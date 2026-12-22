@@ -1,3 +1,4 @@
+use std::sync::PoisonError;
 use std::time::Duration;
 
 use laravel::http::client::reqwest::Url;
@@ -16,9 +17,14 @@ const AS_BROWSER: [&str; 4] = ["--user", "browser", "--workdir", "/home/browser"
 
 /// A stopped container leaves its browser's profile behind, so clear that out before a new one. The
 /// old process ID may belong to something else by now.
+///
+/// Chromium itself refuses the blocked hosts, so nothing on a page can reach them: no redirect, click,
+/// form, image or socket. It takes them only when it starts, so when they change, agent-browser
+/// starts it again and the open page is gone.
 const SCRIPT: &str = "\
     pid=$(cat .agent-browser/default.pid 2>/dev/null)
     [ \"$(cat \"/proc/$pid/comm\" 2>/dev/null)\" = agent-browser ] || rm -rf /tmp/agent-browser-chrome-*
+    [ -z \"$BLOCKED\" ] || export AGENT_BROWSER_ARGS=\"${AGENT_BROWSER_ARGS:+$AGENT_BROWSER_ARGS,}--host-resolver-rules=$BLOCKED\"
     exec agent-browser batch \"$@\" --json --omit-command";
 
 const TIME_LIMIT: Duration = Duration::from_secs(45);
@@ -101,6 +107,19 @@ impl Sandbox {
             Mode::Fake(fake) if fake.browser => Browser::Ready,
             Mode::Fake(_) => Browser::Offline,
         }
+    }
+
+    /// Keep a nano's browser away from these hosts and everything under them, from its next step on.
+    pub fn block_hosts(&self, name: &str, hosts: Vec<String>) {
+        let mut blocked = self.blocked.lock().unwrap_or_else(PoisonError::into_inner);
+
+        blocked.insert(name.to_owned(), hosts);
+    }
+
+    pub fn blocked_hosts(&self, name: &str) -> Vec<String> {
+        let blocked = self.blocked.lock().unwrap_or_else(PoisonError::into_inner);
+
+        blocked.get(name).cloned().unwrap_or_default()
     }
 
     /// Open a web page and read it.
@@ -296,10 +315,12 @@ impl Sandbox {
             return Err(unavailable("a fake has no browser to ask"));
         };
         let commands = serde_json::to_vec(commands)?;
+        let blocked = format!("BLOCKED={}", resolver_rules(&self.blocked_hosts(name)));
+        let settings = [AS_BROWSER.as_slice(), &["--env", &blocked]].concat();
         let (_, answer) = docker
             .run_script(
                 name,
-                &AS_BROWSER,
+                &settings,
                 TIME_LIMIT,
                 (SCRIPT, options),
                 &commands,
@@ -315,6 +336,18 @@ impl Sandbox {
             )
         })
     }
+}
+
+/// Chromium's way of saying that these hosts, and any name under them, don't exist.
+fn resolver_rules(hosts: &[String]) -> String {
+    let rules: Vec<_> = hosts
+        .iter()
+        // It matches an IPv6 address without its brackets, and ignores a rule that has them...
+        .map(|host| host.trim_matches(['[', ']']))
+        .map(|host| format!("MAP {host} ~NOTFOUND, MAP *.{host} ~NOTFOUND"))
+        .collect();
+
+    rules.join(", ")
 }
 
 fn first(answers: &[Answer]) -> laravel::Result<&Answer> {

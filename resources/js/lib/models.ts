@@ -20,11 +20,20 @@ export interface Section {
 }
 
 export function optionKey(connectionId: number | null, model: string | null): string {
-    return connectionId === null ? 'default' : `${connectionId}:${model}`;
+    if (connectionId === null) {
+        return model === null ? 'default' : `server:${model}`;
+    }
+
+    return `${connectionId}:${model}`;
 }
 
 /** The picker's rows for a search. An ID nobody listed can still be used with any connection. */
-export function sections(groups: ModelGroup[], fallback: string, query: string): Section[] {
+export function sections(
+    groups: ModelGroup[],
+    fallback: string,
+    query: string,
+    server: string | null = null,
+): Section[] {
     const typed = query.trim();
     const words = typed.toLowerCase().split(/\s+/);
 
@@ -66,6 +75,16 @@ export function sections(groups: ModelGroup[], fallback: string, query: string):
         more: 0,
         items: [{ key: 'default', label: fallback, detail: null, connectionId: null, model: null }],
     };
+
+    if (server) {
+        first.items.push({
+            key: optionKey(null, server),
+            label: server,
+            detail: 'This server’s model',
+            connectionId: null,
+            model: server,
+        });
+    }
 
     return [...(typed ? [] : [first]), ...listed.filter(({ items }) => items.length > 0)];
 }

@@ -1,4 +1,4 @@
-use laravel::ai;
+use laravel::ai::{self, ToolContext};
 use laravel::container::Inject;
 use serde_json::{Value, json};
 
@@ -13,11 +13,14 @@ const MAX_CHARS: usize = 32_000;
 #[ai::tool]
 pub async fn list_files(
     agent: &NanoAgent,
+    call: ToolContext,
     sandbox: Inject<Sandbox>,
     /// The folder, such as `notes` or `/workspace/notes`. Leave it empty for /workspace itself.
     #[validate(max_length = 1024)]
     folder: String,
 ) -> laravel::Result<Value> {
+    agent.check(&call, "list_files", json!({})).await?;
+
     let files = sandbox.list_files(&agent.nano.sandbox, &folder).await?;
 
     Ok(json!(files))
@@ -27,6 +30,7 @@ pub async fn list_files(
 #[ai::tool]
 pub async fn read_file(
     agent: &NanoAgent,
+    call: ToolContext,
     sandbox: Inject<Sandbox>,
     /// The file's path in /workspace.
     #[validate(min_length = 1, max_length = 1024)]
@@ -34,6 +38,8 @@ pub async fn read_file(
     /// The first line to read, counting from 1. Leave it out to start at the top.
     first_line: Option<u32>,
 ) -> laravel::Result<String> {
+    agent.check(&call, "read_file", json!({})).await?;
+
     let text = read_text(&sandbox, agent, &path).await?;
     let start = first_line.unwrap_or(1).max(1);
 
@@ -44,6 +50,7 @@ pub async fn read_file(
 #[ai::tool(sequential)]
 pub async fn write_file(
     agent: &NanoAgent,
+    call: ToolContext,
     sandbox: Inject<Sandbox>,
     /// The file's path in /workspace.
     #[validate(min_length = 1, max_length = 1024)]
@@ -52,6 +59,8 @@ pub async fn write_file(
     #[validate(max_length = 500_000)]
     content: String,
 ) -> laravel::Result<String> {
+    agent.check(&call, "write_file", json!({})).await?;
+
     sandbox
         .write_file(&agent.nano.sandbox, &path, content.as_bytes())
         .await?;
@@ -63,6 +72,7 @@ pub async fn write_file(
 #[ai::tool(sequential)]
 pub async fn edit_file(
     agent: &NanoAgent,
+    call: ToolContext,
     sandbox: Inject<Sandbox>,
     /// The file's path in /workspace.
     #[validate(min_length = 1, max_length = 1024)]
@@ -74,6 +84,8 @@ pub async fn edit_file(
     #[validate(max_length = 100_000)]
     new: String,
 ) -> laravel::Result<String> {
+    agent.check(&call, "edit_file", json!({})).await?;
+
     let text = read_text(&sandbox, agent, &path).await?;
 
     match text.matches(&old).count() {

@@ -17,13 +17,15 @@ interface Props {
     model: string | null;
     /** What the first option is called, which means having no model of its own. */
     fallback: string;
+    /** The server's own model, where it has to be picked by name. */
+    server?: string | null;
 }
 
 /**
  * Names the model in use, and opens a list to choose another. Any page can show it if it has an
  * optional `modelGroups` prop, which is only loaded when the list opens.
  */
-export default function ModelPicker({ label, url, connectionId, model, fallback }: Props) {
+export default function ModelPicker({ label, url, connectionId, model, fallback, server }: Props) {
     const { modelGroups } = usePage<{ modelGroups?: ModelGroup[] }>().props;
     const [query, setQuery] = useState('');
     const [saving, setSaving] = useState(false);
@@ -70,7 +72,7 @@ export default function ModelPicker({ label, url, connectionId, model, fallback 
     return (
         <div className="space-y-1.5">
             <Combobox.Root
-                items={sections(modelGroups ?? [], fallback, query)}
+                items={sections(modelGroups ?? [], fallback, query, server)}
                 filter={null}
                 value={value}
                 isItemEqualToValue={(item: Option, chosen: Option) => item.key === chosen.key}

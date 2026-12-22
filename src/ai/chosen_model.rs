@@ -1,11 +1,10 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use laravel::ai::{InsufficientCredits, Overloaded, PendingPrompt, ProviderError, RateLimited, Step};
+use laravel::ai::{Agent, InsufficientCredits, Overloaded, PendingPrompt, ProviderError, RateLimited, Step};
 use laravel::config::ai::{Ai, ProviderConfig};
 use laravel::http::client::{self, ConnectionError};
 
-use crate::ai::NanoAgent;
 use crate::models::{ModelConnection, Nano, Provider, User};
 use crate::services::addresses::Address;
 use crate::services::providers::{self, Access, Refusal};
@@ -42,31 +41,49 @@ impl ChosenModel {
             return Ok(Self { connected: None });
         };
 
+        Ok(Self::connected(nano.user_id, connection_id, model)
+            .await?
+            .unwrap_or(Self { connected: None }))
+    }
+
+    /// The model someone picked to check actions, or nothing if they haven't or it's gone. It's never
+    /// swapped for another one, because they didn't choose that to decide for them.
+    pub async fn for_approvals(user_id: u64) -> laravel::Result<Option<Self>> {
+        let user = User::find_or_fail(user_id).await?;
+
+        match (user.approval_connection_id, user.approval_model_name) {
+            (Some(connection_id), Some(model)) => Self::connected(user_id, connection_id, model).await,
+            (None, Some(model)) if server_model().as_ref() == Some(&model) => Ok(Some(Self { connected: None })),
+            _ => Ok(None),
+        }
+    }
+
+    async fn connected(user_id: u64, connection_id: u64, model: String) -> laravel::Result<Option<Self>> {
         // Never someone else's key, whatever the row says...
         let connection = ModelConnection::query()
             .filter(ModelConnection::id.eq(connection_id))
-            .filter(ModelConnection::user_id.eq(nano.user_id))
+            .filter(ModelConnection::user_id.eq(user_id))
             .first()
             .await?;
 
         let Some(connection) = connection else {
-            return Ok(Self { connected: None });
+            return Ok(None);
         };
 
         let access = access(&connection)
             .await?
             .map_err(|refusal| RunFailure::new(refusal.message, "the saved connection can't be used"))?;
 
-        Ok(Self {
+        Ok(Some(Self {
             connected: Some(Connected {
                 name: format!("connection-{}", connection.version),
                 access,
                 model,
             }),
-        })
+        }))
     }
 
-    pub fn apply(&self, prompt: PendingPrompt<NanoAgent>) -> PendingPrompt<NanoAgent> {
+    pub fn apply<A: Agent>(&self, prompt: PendingPrompt<A>) -> PendingPrompt<A> {
         match &self.connected {
             Some(Connected { access, name, model }) => {
                 prompt.provider(access.target(name.clone())).model(model.as_str())
@@ -228,6 +245,13 @@ impl RunFailure {
             Some(404 | 422) => names_it,
             _ => false,
         }
+    }
+
+    pub fn kept_going() -> Self {
+        Self::new(
+            "It kept trying things that are blocked, so it was stopped. Check your rules in Settings, under Approvals.",
+            "too many blocked calls in one run",
+        )
     }
 
     pub fn refused_image() -> Self {

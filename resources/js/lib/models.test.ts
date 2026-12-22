@@ -17,6 +17,15 @@ describe('sections', () => {
         expect(keys([group(1, 'a'), group(2, 'b')], '')).toEqual(['default', '1:a', '2:b']);
     });
 
+    test('offers the server’s model by name where it has to be picked', () => {
+        const [first] = sections([], 'None', '', 'big-one');
+
+        expect(first?.items.map(({ key, model }) => [key, model])).toEqual([
+            ['default', null],
+            ['server:big-one', 'big-one'],
+        ]);
+    });
+
     test('finds a model by words in any order', () => {
         expect(keys([group(1, 'big-fast-one', 'big-slow-one')], 'FAST big')).toEqual([
             '1:big-fast-one',
@@ -48,7 +57,7 @@ test('a nano with its own model needs no main one', () => {
         color: 'orange' as const,
         glyph: 1,
         archived_at: null,
-        auto_approve: false,
+        approval_mode: null,
         model_connection_id: 1,
         model_name: 'm',
     };

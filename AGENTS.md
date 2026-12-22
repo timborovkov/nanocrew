@@ -6,7 +6,7 @@ Self-hosted AI teammates, called nanos. Each nano has a job, a memory, a convers
 
 1. Anything that wants a nano to work calls `actions::runs::enqueue` with a `Trigger`. That saves a row in `runs` and wakes the `Runner`.
 2. `services::runner` works through each nano's queued runs, one at a time per nano, as background work that outlives the request.
-3. `actions::runs` picks the run's `ChosenModel`, runs `NanoAgent` and follows its events. Tools that change something or reach outside pause for approval unless the nano's `auto_approve` is on. The run is then `waiting` until `approvals::store` queues it again. Between steps, `actions::steering` adds messages the owner sent meanwhile. Their runs become `steered`, and go back to `queued` if the run ends before it says something to the owner.
+3. `actions::runs` picks the run's `ChosenModel`, runs `NanoAgent` and follows its events. A call the owner's rules and mode don't let through pauses, and `actions::approvals` settles it: blocked calls are refused, the checking model answers on Auto, and the rest make the run `waiting` until `approvals::store` queues it again. Between steps, `actions::steering` adds messages the owner sent meanwhile. Their runs become `steered`, and go back to `queued` if the run ends before it says something to the owner.
 4. The framework stores each finished step. `actions::transcripts` turns those rows into what the page shows. Until a step is stored, it's a `Draft`.
 5. `services::feed` tells the owner's open pages that something changed, and they read their props again. Only drafts carry data.
 
@@ -21,6 +21,13 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - A message whose run ended before the nano read it stays in the chat, whether the run was stopped, archived or failed. The nano reads it when the owner writes again.
 - End a run with `finish` in `actions::runs`, so messages it never replied to are released.
 - An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.
+- `Standing::decide` in `services/approvals.rs` is the one place that says whether a call runs, waits or is refused. Declare every new tool in `Declared::of`, and add it to `TOOLS` there. An undeclared one asks in every mode. A tool starts with `agent.check`, because the rules may have changed since its step began. Whatever fails or isn't clear goes to the owner.
+- A tool whose results may hold a stranger's words sets `brings_outside`, and a trigger whose message may has it in `Trigger::brings_outside`. After that, anything lasting (`Reach::Lasts`) needs a check, and no rule skips it. A nano's instructions always go to the owner on Ask and Auto. On Never ask, saves run unchecked, as in Rakazo, but the memory is marked `unchecked` until the owner keeps or edits it. Showing a marked one to a nano brings in outside content too (`Gate::saw_outside`).
+- When one nano's words, a helper's answer or a webhook's body start a run, use `runs::enqueue_carrying`. Pass `gate.has_outside()` from a tool, `approvals::has_outside_content` elsewhere, and `true` for a webhook, so the mark follows the words.
+- Outside content is worked out from the saved conversation, so a restart can't lose it. It counts for the last 200 messages, twice what the model gets, so it only clears once the content and the replies written while it was in sight are gone. What the messages don't show, a run remembers in `outside`.
+- Known limit: a nano can repeat outside content in reply after reply. Once the original has left the last 200 messages, the repeats count as clean.
+- A step's calls are answered together: a no covers all of them, and calls with an empty or repeated ID never run. Calls that need no check have already run by then.
+- What counts as a hidden character is written down twice, in `services/hidden.rs` and `resources/js/lib/reveal.ts`. Change both, and add the case to `tests/fixtures/hidden-characters.json`.
 - After saving something a page shows, call `Feed::changed`. Add the prop's name to `LIVE_PROPS` in `resources/js/lib/feed.ts`.
 - A provider key never leaves the server. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
 - Requests to an address someone typed in must carry `Address::guard`, so they stay where that person may go.

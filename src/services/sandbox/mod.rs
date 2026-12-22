@@ -30,6 +30,8 @@ use railway::Railway;
 pub struct Sandbox {
     mode: Mode,
     lifecycles: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Lifecycle>>>>,
+    /// The hosts each nano's browser may not reach.
+    blocked: Mutex<HashMap<String, Vec<String>>>,
 }
 
 enum Mode {
@@ -83,6 +85,7 @@ impl Sandbox {
         Self {
             mode,
             lifecycles: Mutex::default(),
+            blocked: Mutex::default(),
         }
     }
 

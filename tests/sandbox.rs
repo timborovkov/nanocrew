@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use app::actions::nanos;
 use app::config::services::SandboxConfig;
-use app::models::{Nano, User};
+use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
+use app::services::approvals::{Rule, Standing};
 use app::services::sandbox::{Act, Kind, Sandbox, Target};
 use laravel::stream::{StreamExt, TryStreamExt};
 use laravel::testing::prelude::*;
@@ -430,6 +431,108 @@ async fn enter_is_not_pressed_when_typing_fails() -> laravel::Result<()> {
     let error = failed.expect_err("a read-only field took text").to_string();
     assert!(error.contains("Enter wasn't pressed"), "{error}");
     assert!(after.text.contains("none"), "{}", after.text);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the browser's image"]
+async fn nothing_on_a_page_reaches_a_blocked_site() -> laravel::Result<()> {
+    const PAGES: &str = r#"cat > /tmp/pages.pl <<'END'
+use IO::Socket::INET;
+open(HITS, '>>', '/tmp/hits');
+HITS->autoflush(1);
+my $server = IO::Socket::INET->new(LocalPort => 8000, LocalAddr => '0.0.0.0', Listen => 20) or die;
+while (my $client = $server->accept) {
+    my $request = <$client>;
+    my $host = '';
+    while (<$client>) { $host = $1 if /^Host: (\S+)/i; last if /^\r?\n$/ }
+    my ($path) = $request =~ m{ (\S*)};
+    print HITS "$host$path\n";
+    if ($path eq '/away') {
+        print $client "HTTP/1.0 302 Found\r\nLocation: http://bad.localhost:8000/redirect\r\n\r\n";
+    } else {
+        print $client "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<title>Good</title><p>Good page</p>",
+            "<img src=http://bad.localhost:8000/image><iframe src=http://deep.bad.localhost:8000/frame></iframe>",
+            "<a href=http://BAD.localhost.:8000/link>Link</a><a target=_blank href=http://127.0.0.2:8000/tab>Tab</a>",
+            "<form action=http://bad.localhost:8000/form><button>Send</button></form>",
+            "<script>fetch('http://bad.localhost:8000/fetch', { mode: 'no-cors' }); new WebSocket('ws://bad.localhost:8000/socket')</script>";
+    }
+    close $client;
+}
+END
+perl /tmp/pages.pl >/dev/null 2>&1 &"#;
+
+    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let name = new_name();
+    let home = "http://good.localhost:8000/";
+    let standing = Standing {
+        mode: ApprovalMode::Never,
+        rules: ["bad.localhost", "127.0.0.2", "[::1]"]
+            .map(|site| Rule {
+                kind: RuleKind::Site,
+                value: site.to_owned(),
+                effect: Effect::Block,
+            })
+            .to_vec(),
+        outside: false,
+    };
+
+    sandbox.run(&name, PAGES).await?;
+    // The browser is already running when the owner blocks something...
+    sandbox.open_page(&name, "http://good.localhost:8000/away").await?;
+    let before = sandbox.run(&name, "cat /tmp/hits; : > /tmp/hits").await?;
+    sandbox.block_hosts(&name, standing.blocked_hosts());
+
+    let mut ended = Vec::new();
+    for label in ["Link", "Tab", "Send"] {
+        let page = sandbox.open_page(&name, home).await?;
+        let on = Target {
+            site: home,
+            reference: &target(&page.controls, label),
+            label,
+        };
+        assert_eq!(page.title, "Good");
+        // Whatever the browser says about it, what counts is what went out...
+        ended.push(sandbox.use_control(&name, &on, Act::Click).await);
+    }
+    for address in [
+        "http://good.localhost:8000/away",
+        "http://bad.localhost:8000/direct",
+        "http://[::ffff:127.0.0.2]:8000/mapped",
+    ] {
+        ended.push(sandbox.open_page(&name, address).await);
+    }
+    let mut refused = Vec::new();
+    for address in ["http://[::ffff:127.0.0.2]:8000/", "http://[::1]:8000/"] {
+        refused.push(sandbox.open_page(&name, address).await);
+    }
+    let after = sandbox.run(&name, "cat /tmp/hits").await?;
+    sandbox.destroy(&name).await?;
+
+    assert!(
+        before.output.contains("bad.localhost:8000/redirect"),
+        "{}",
+        before.output
+    );
+    assert!(
+        after.output.contains("good.localhost:8000/away") && !after.output.to_lowercase().contains("bad.localhost"),
+        "{}",
+        after.output
+    );
+    assert!(!after.output.contains("127.0.0.2"), "{}", after.output);
+    assert!(!after.output.contains("mapped"), "{}", after.output);
+
+    // Nothing listens there, so what matters is that the browser never tried...
+    for refused in refused {
+        let error = refused.expect_err("a blocked address").to_string();
+        assert!(error.contains("NAME_NOT_RESOLVED"), "{error}");
+    }
+
+    // A page that a blocked site was meant to replace isn't one the nano gets to read...
+    for page in ended.into_iter().flatten().filter(|page| page.address != home) {
+        assert!(standing.refuses_page(&page.address).is_some(), "{}", page.address);
+    }
 
     Ok(())
 }

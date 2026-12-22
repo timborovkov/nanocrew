@@ -23,6 +23,7 @@ impl Fake {
     pub fn endless() -> Self {
         Self {
             endless: true,
+            browser: true,
             ..Self::default()
         }
     }

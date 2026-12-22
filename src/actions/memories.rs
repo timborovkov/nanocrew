@@ -19,6 +19,23 @@ pub enum Saved {
     Stale,
 }
 
+/// Who writes a memory. The owner, unless it says which nano.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Author {
+    pub nano_id: Option<u64>,
+    /// Whether it may be a stranger's words that nobody checked.
+    pub unchecked: bool,
+}
+
+impl From<Option<u64>> for Author {
+    fn from(nano_id: Option<u64>) -> Self {
+        Self {
+            nano_id,
+            unchecked: false,
+        }
+    }
+}
+
 /// What a nano remembers by itself, oldest first.
 pub async fn own(nano: &Nano) -> laravel::Result<Vec<Memory>> {
     kept(nano.user_id, Some(nano.id)).await
@@ -38,14 +55,26 @@ async fn kept(user_id: u64, nano_id: Option<u64>) -> laravel::Result<Vec<Memory>
         .await
 }
 
-/// Remember something, for one nano or for all of a person's nanos. No author means the owner.
-pub async fn save(user_id: u64, nano_id: Option<u64>, author: Option<u64>, text: &str) -> laravel::Result<Saved> {
-    let text = text.trim();
+/// Remember something, for one nano or for all of a person's nanos. An author of `None` means the owner.
+pub async fn save(user_id: u64, nano_id: Option<u64>, author: impl Into<Author>, text: &str) -> laravel::Result<Saved> {
+    let (author, text) = (author.into(), text.trim());
 
     let saved = db::transaction(async |_tx| {
-        let kept = kept(user_id, nano_id).await?;
+        let mut kept = kept(user_id, nano_id).await?;
 
-        if kept.iter().any(|memory| memory.text == text) {
+        if let Some(known) = kept.iter_mut().find(|memory| memory.text == text) {
+            // Said again by someone who can vouch for it...
+            if known.unchecked && !author.unchecked {
+                update!(known {
+                    unchecked: false,
+                    author_id: author.nano_id,
+                    by_owner: author.nano_id.is_none(),
+                })
+                .await?;
+
+                return Ok(Saved::Done);
+            }
+
             return Ok(Saved::Known);
         }
 
@@ -56,8 +85,9 @@ pub async fn save(user_id: u64, nano_id: Option<u64>, author: Option<u64>, text:
         create!(Memory {
             user_id: user_id,
             nano_id: nano_id,
-            author_id: author,
-            by_owner: author.is_none(),
+            author_id: author.nano_id,
+            by_owner: author.nano_id.is_none(),
+            unchecked: author.unchecked,
             text: text,
         })
         .await?;
@@ -71,9 +101,14 @@ pub async fn save(user_id: u64, nano_id: Option<u64>, author: Option<u64>, text:
     Ok(saved)
 }
 
-/// Rewrite a memory, unless it no longer says what the writer saw. No author means the owner.
-pub async fn correct(memory: &Memory, author: Option<u64>, seen: Option<&str>, text: &str) -> laravel::Result<Saved> {
-    let text = text.trim();
+/// Rewrite a memory, unless it no longer says what the writer saw. An author of `None` means the owner.
+pub async fn correct(
+    memory: &Memory,
+    author: impl Into<Author>,
+    seen: Option<&str>,
+    text: &str,
+) -> laravel::Result<Saved> {
+    let (author, text) = (author.into(), text.trim());
 
     let saved = db::transaction(async |_tx| {
         let mut memory = Memory::find_or_fail(memory.id).await?;
@@ -92,8 +127,9 @@ pub async fn correct(memory: &Memory, author: Option<u64>, seen: Option<&str>, t
 
         update!(memory {
             text: text,
-            author_id: author,
-            by_owner: author.is_none(),
+            author_id: author.nano_id,
+            by_owner: author.nano_id.is_none(),
+            unchecked: author.unchecked,
         })
         .await?;
 

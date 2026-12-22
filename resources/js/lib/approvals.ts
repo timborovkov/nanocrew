@@ -1,0 +1,175 @@
+import { reveal } from '@/lib/reveal';
+import type { ApprovalMode, Chat, Question, Rule, RuleTarget, ToolUse } from '@/lib/types';
+
+interface Choice {
+    label: string;
+    detail: string;
+}
+
+export const MODE_IDS: ApprovalMode[] = ['ask', 'auto', 'never'];
+
+export const MODES: Record<ApprovalMode, Choice> = {
+    ask: {
+        label: 'Ask',
+        detail: 'You say yes before a nano runs a command, changes a file or uses the web. Once it has read something from outside, you also say yes to what it saves to memory.',
+    },
+    auto: {
+        label: 'Auto',
+        detail: 'A model checks each action against what you asked for. If it isn’t sure, or you haven’t picked one, you decide.',
+    },
+    never: {
+        label: 'Never ask',
+        detail: 'Nanos act without asking. What they save to memory isn’t checked either, even after reading a web page, and shared memory carries it to all your nanos. Blocks still count.',
+    },
+};
+
+const TOOLS: Record<string, string> = {
+    run_command: 'Run commands',
+    write_file: 'Write files',
+    edit_file: 'Edit files',
+    open_page: 'Open web pages',
+    click: 'Click on web pages',
+    type_text: 'Type on web pages',
+    list_files: 'List files',
+    read_file: 'Read files',
+    read_page: 'Read the open page',
+    take_screenshot: 'Take screenshots',
+    remember: 'Save to memory',
+    correct_memory: 'Correct its memory',
+    forget_memory: 'Delete from memory',
+    recall_memory: 'Search its memory',
+};
+
+export function toolName(tool: string): string {
+    return TOOLS[tool] ?? tool;
+}
+
+export function ruleName({ kind, value }: RuleTarget): string {
+    return kind === 'tool' ? toolName(value) : value;
+}
+
+/**
+ * The site a rule will be saved for, or nothing if it can't be one. The server has the last word, in
+ * `Site::typed` in `src/services/approvals.rs`.
+ */
+export function ruleSite(text: string, effect: Rule['effect']): string | undefined {
+    const typed = text.trim();
+    const hasScheme = typed.includes('://');
+    const address = hasScheme ? typed : `https://${typed}`;
+
+    if (!URL.canParse(address)) {
+        return undefined;
+    }
+
+    const { protocol, hostname, port } = new URL(address);
+    const host = plainAddress(hostname.replace(/\.+$/, ''));
+
+    if (!/^https?:$/.test(protocol) || !/^[a-z0-9\-._:[\]]+$/.test(host)) {
+        return undefined;
+    }
+
+    // Only an allowed site keeps its port, and only an unusual one...
+    const isUsual = port === '' || (!hasScheme && port === '80');
+
+    return effect !== 'allow' || isUsual ? host : `${host}:${port}`;
+}
+
+/** An IPv4 address in IPv6 clothes leads to the same place as the plain one. */
+function plainAddress(host: string): string {
+    const [, high, low] = /^\[::ffff:([0-9a-f]+):([0-9a-f]+)\]$/.exec(host) ?? [];
+
+    return high && low
+        ? [high, low]
+              .map((part) => Number.parseInt(part, 16))
+              .flatMap((part) => [part >> 8, part & 255])
+              .join('.')
+        : host;
+}
+
+/** Exactly how much a rule covers, so nobody allows more than they meant to. */
+export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effect'>): string {
+    if (effect === 'block') {
+        return kind === 'site'
+            ? `No nano can open ${value} or sites under it in its browser. A command could still reach it.`
+            : 'No nano can do this, in any mode.';
+    }
+
+    if (effect === 'ask') {
+        return kind === 'site'
+            ? `You’re always asked before a nano opens, clicks or types on ${value} or sites under it. On Never ask, you’re not.`
+            : 'You’re always asked before a nano does this. On Never ask, you’re not.';
+    }
+
+    if (kind === 'site') {
+        return `Every nano can open pages on ${value}, and click, type and send forms there, without asking.`;
+    }
+
+    switch (value) {
+        case 'run_command':
+            return 'Every nano can run any command without asking. That includes commands that delete its files or send data to the internet.';
+        case 'write_file':
+        case 'edit_file':
+            return 'Every nano can change any file on its computer without asking.';
+        default:
+            return 'Every nano can do this on any site without asking.';
+    }
+}
+
+/** What the card asks. */
+export function question(asked: Question[]): string {
+    const count = asked.length;
+
+    if (asked.every(({ tool }) => tool === 'run_command')) {
+        return count === 1 ? 'Run this command?' : `Run these ${count} commands?`;
+    }
+
+    if (asked.every(({ tool }) => MEMORY.has(tool))) {
+        return count === 1
+            ? 'Allow this change to memory?'
+            : `Allow these ${count} changes to memory?`;
+    }
+
+    const [only] = asked;
+
+    return count === 1 && only
+        ? (QUESTIONS[only.tool] ?? 'Allow this?')
+        : `Allow these ${count} actions?`;
+}
+
+const QUESTIONS: Record<string, string> = {
+    write_file: 'Write this file?',
+    edit_file: 'Change this file?',
+    read_file: 'Read this file?',
+    open_page: 'Open this page?',
+    click: 'Click this?',
+    type_text: 'Type this?',
+};
+
+const MEMORY = new Set(['remember', 'correct_memory', 'forget_memory']);
+
+/**
+ * Whether a call waits because its step does. Nothing in a step runs until its owner answers. Without
+ * an open card nothing waits, and a call without a result is running or was stopped.
+ */
+export function isHeld(use: ToolUse, chat: Pick<Chat, 'approvals' | 'approvals_in'>): boolean {
+    return chat.approvals.length > 0 && !use.output && use.key.startsWith(`${chat.approvals_in}-`);
+}
+
+/** What else the answer decides. */
+export function alsoHeld(count: number): string {
+    return count === 1
+        ? 'One more action in this step waits for your answer. Deny stops it too.'
+        : `${count} more actions in this step wait for your answer. Deny stops them too.`;
+}
+
+/** Why the owner is asked, once each. A model may have written it, so nothing in it stays hidden. */
+export function reasons(asked: Question[]): string[] {
+    const given = asked.map(({ tool, reason }) =>
+        reason ? reveal(reason) : MEMORY.has(tool) ? OUTSIDE : '',
+    );
+
+    return [...new Set(given.filter(Boolean))];
+}
+
+const OUTSIDE =
+    'This chat has content from outside, such as a file or a web page. Check that this is something you want remembered.';

@@ -1,4 +1,4 @@
-use laravel::ai;
+use laravel::ai::{self, ToolContext};
 use laravel::container::Inject;
 use serde_json::{Value, json};
 
@@ -10,25 +10,36 @@ use crate::services::sandbox::{Act, Page, Sandbox, Target, UNTRUSTED};
 #[ai::tool(sequential)]
 pub async fn open_page(
     agent: &NanoAgent,
+    call: ToolContext,
     sandbox: Inject<Sandbox>,
     /// The full address, starting with http:// or https://.
     #[validate(min_length = 1, max_length = 2000)]
     address: String,
 ) -> laravel::Result<Value> {
-    Ok(untrusted(sandbox.open_page(&agent.nano.sandbox, &address).await?))
+    agent.check(&call, "open_page", json!({ "address": address })).await?;
+
+    untrusted(
+        agent,
+        browser(agent, &sandbox)
+            .open_page(&agent.nano.sandbox, &address)
+            .await?,
+    )
 }
 
 /// Read the page that's open in your browser again. Lists what you can click or type in, each with
 /// a ref such as e5.
 #[ai::tool(sequential)]
-pub async fn read_page(agent: &NanoAgent, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
-    Ok(untrusted(sandbox.read_page(&agent.nano.sandbox).await?))
+pub async fn read_page(agent: &NanoAgent, call: ToolContext, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
+    agent.check(&call, "read_page", json!({})).await?;
+
+    untrusted(agent, browser(agent, &sandbox).read_page(&agent.nano.sandbox).await?)
 }
 
 /// Click something on the open page, then read the page again.
 #[ai::tool(sequential)]
 pub async fn click(
     agent: &NanoAgent,
+    call: ToolContext,
     sandbox: Inject<Sandbox>,
     /// The site it's on: the start of the page's address, such as https://example.com. Nothing happens
     /// if the browser is on another site by then.
@@ -41,20 +52,29 @@ pub async fn click(
     #[validate(max_length = 1000)]
     label: String,
 ) -> laravel::Result<Value> {
+    agent.check(&call, "click", json!({ "site": site })).await?;
+
     let target = Target {
         site: &site,
         reference: &target,
         label: &label,
     };
-    let page = sandbox.use_control(&agent.nano.sandbox, &target, Act::Click).await?;
+    let page = browser(agent, &sandbox)
+        .use_control(&agent.nano.sandbox, &target, Act::Click)
+        .await?;
 
-    Ok(untrusted(page))
+    untrusted(agent, page)
 }
 
 /// Type in a field on the open page, replacing what's there, then read the page again.
 #[ai::tool(sequential)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is something the model fills in or the framework hands over"
+)]
 pub async fn type_text(
     agent: &NanoAgent,
+    call: ToolContext,
     sandbox: Inject<Sandbox>,
     /// The site it's on: the start of the page's address, such as https://example.com. Nothing happens
     /// if the browser is on another site by then.
@@ -72,22 +92,31 @@ pub async fn type_text(
     /// Whether to press Enter afterwards.
     submit: bool,
 ) -> laravel::Result<Value> {
+    agent.check(&call, "type_text", json!({ "site": site })).await?;
+
     let target = Target {
         site: &site,
         reference: &target,
         label: &label,
     };
     let act = Act::Type { text: &text, submit };
-    let page = sandbox.use_control(&agent.nano.sandbox, &target, act).await?;
+    let page = browser(agent, &sandbox)
+        .use_control(&agent.nano.sandbox, &target, act)
+        .await?;
 
-    Ok(untrusted(page))
+    untrusted(agent, page)
 }
 
 /// Take a screenshot of the open page for your owner. They see it in the chat. You don't, so use
 /// `read_page` when you need to know what's on the page.
 #[ai::tool(sequential)]
-pub async fn take_screenshot(agent: &NanoAgent, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
-    let screenshot = keep_screenshot(&agent.nano, &sandbox).await?;
+pub async fn take_screenshot(agent: &NanoAgent, call: ToolContext, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
+    agent.check(&call, "take_screenshot", json!({})).await?;
+
+    let screenshot = keep_screenshot(&agent.nano, browser(agent, &sandbox), |address| {
+        agent.gate.refuses_page(address)
+    })
+    .await?;
 
     Ok(json!({
         "screenshot": screenshot.id,
@@ -95,6 +124,18 @@ pub async fn take_screenshot(agent: &NanoAgent, sandbox: Inject<Sandbox>) -> lar
     }))
 }
 
-fn untrusted(page: Page) -> Value {
-    json!({ "warning": UNTRUSTED, "page": page })
+/// The browser, kept away from what the owner blocks. Every tool gets it from here.
+fn browser<'a>(agent: &NanoAgent, sandbox: &'a Sandbox) -> &'a Sandbox {
+    sandbox.block_hosts(&agent.nano.sandbox, agent.gate.blocked_hosts());
+
+    sandbox
+}
+
+/// A page can lead anywhere by itself, so where it ended up is checked too.
+fn untrusted(agent: &NanoAgent, page: Page) -> laravel::Result<Value> {
+    if let Some(reason) = agent.gate.refuses_page(&page.address) {
+        return Err(laravel::abort_with(403, reason));
+    }
+
+    Ok(json!({ "warning": UNTRUSTED, "page": page }))
 }

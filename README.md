@@ -2,7 +2,7 @@
 
 Self-hosted AI teammates, written in Rust. Each one is a **nano**: it has a job, a memory, and its own computer.
 
-Nanocrew is based on [Rakazo](https://github.com/elie222/rakazo) and built with [Laravel for Rust](https://github.com/laravel/rust). It's early, so expect rough edges.
+Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's early, so expect rough edges.
 
 ## What works
 
@@ -10,7 +10,8 @@ Nanocrew is based on [Rakazo](https://github.com/elie222/rakazo) and built with 
 - Each nano runs commands in its own Docker container, and its files persist
 - See what's on a nano's computer: browse, preview, upload, download and delete its files, or stop and reset it
 - Nanos can browse the web in their own container, once you [turn that on](#give-nanos-a-browser)
-- Nanos ask before they run a command, change a file or use the web, unless you turn that off for one you trust
+- Nanos ask before they run a command, change a file or use the web. You can let a model check instead, turn asking off, and always allow, always ask about or block a tool or a site
+- Once a nano has read something from outside, such as a web page or a file, what it saves to memory is checked first
 - Nanos remember facts between chats, on their own or shared by the whole crew, and you can edit what they remember
 - Archive a nano you don't need now, and restore it later with everything it had
 - A nano keeps working if you close the tab, and picks up again if the server restarts
@@ -62,6 +63,8 @@ Rebuild it now and then with `--pull --no-cache` added, to get security updates 
 
 A computer is replaced when its image or settings change, and once after upgrading to this version. Files in `/workspace` are kept, but anything a nano installed elsewhere is lost.
 
+Memories saved before this version aren't marked as unchecked, even if a nano saved them after reading something from outside. Look through shared memory once after upgrading, because all your nanos read it.
+
 Known limit: a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
 
 ### Run it on Railway
@@ -91,7 +94,9 @@ A nano's files only exist in its sandbox. Deleting the sandbox in Railway delete
 Nanos run commands a model wrote, so treat this as software for you and people you trust.
 
 - Containers start with no network, no Linux capabilities, and memory, CPU and process limits. `SANDBOX_NETWORK=bridge` gives them internet access. A nano can then also reach the machine it runs on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. Block those with firewall rules on the host, in Docker's `DOCKER-USER` chain and in `INPUT`, before you turn this on somewhere that matters.
-- Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking.
+- Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking. On Never ask, what it saves to memory isn't checked either, so a page could plant something there for later chats and, through shared memory, for your other nanos. Such entries are marked on the Memory page until you keep, edit or delete them.
+- On Auto a model decides, and it can be wrong. It asks you when it isn't sure, fails or takes too long.
+- Blocking a site covers the sites under it too. The nano's browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page and signs it out of the sites it was signed in to. A command can still reach it when the container has internet access.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
 - On Railway, `RAILWAY_SANDBOX_TOKEN` can change everything in its environment, so give Nanocrew a project of its own. Nanos never get the token, and their sandboxes are kept off the project's private network.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
@@ -117,4 +122,4 @@ The frontend checks include [React Doctor](https://react.doctor), which has to r
 
 ## License
 
-[Apache 2.0](LICENSE). Parts are adapted from Rakazo, see [NOTICE](NOTICE).
+[Apache 2.0](LICENSE). Code from other projects is listed in [NOTICE](NOTICE).
