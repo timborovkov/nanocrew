@@ -4,10 +4,13 @@ use laravel::db;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::runs;
+use crate::actions::{previews, runs};
 use crate::models::{Nano, Run, RunStatus, User};
 
 const PREVIEW_CHARS: usize = 120;
+
+/// Enough of a message to find that many words in.
+const READ_CHARS: usize = 1_000;
 
 /// One nano in the sidebar.
 #[derive(Serialize)]
@@ -46,8 +49,23 @@ impl Status {
 #[derive(db::FromRow)]
 struct Latest {
     conversation_id: String,
+    role: String,
     content: String,
     created_at: Timestamp,
+}
+
+impl Latest {
+    fn preview(&self) -> String {
+        let start: String = self.content.chars().take(READ_CHARS).collect();
+        // Only a nano's words are shown as Markdown in the chat...
+        let start = if self.role == "assistant" {
+            previews::plain(&start)
+        } else {
+            start
+        };
+
+        start.chars().take(PREVIEW_CHARS).collect()
+    }
 }
 
 pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
@@ -63,7 +81,7 @@ pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
     let unfinished = runs::unfinished(ids).await?;
 
     let latest: Vec<Latest> = db::query!(
-        "SELECT conversation_id, content, created_at FROM agent_conversation_messages WHERE id IN (
+        "SELECT conversation_id, role, content, created_at FROM agent_conversation_messages WHERE id IN (
             SELECT MAX(messages.id) FROM agent_conversation_messages AS messages
             JOIN nanos ON nanos.conversation_id = messages.conversation_id
             WHERE nanos.user_id = {user_id} AND messages.role IN ('user', 'assistant') AND messages.content != ''
@@ -87,9 +105,7 @@ pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
                 name: nano.name,
                 status: Status::of(nano.id, &unfinished),
                 at: latest.as_ref().map(|message| message.created_at),
-                preview: latest.map_or_else(String::new, |message| {
-                    message.content.chars().take(PREVIEW_CHARS).collect()
-                }),
+                preview: latest.map_or_else(String::new, |message| message.preview()),
             }
         })
         .collect())

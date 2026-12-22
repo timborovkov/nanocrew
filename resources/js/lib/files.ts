@@ -1,6 +1,6 @@
 // Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
 /** The server has the same limits, in `messages.rs`. */
-const MAX_FILES = 4;
+export const MAX_FILES = 4;
 const MAX_BYTES = 10 * 1024 * 1024;
 
 const MAX_EDGE = 1600;
@@ -102,4 +102,8 @@ export async function isAnimatedPng(file: File): Promise<boolean> {
     const picture = start.indexOf('IDAT');
 
     return control !== -1 && (picture === -1 || control < picture);
+}
+
+export function fileCount(count: number): string {
+    return count === 1 ? '1 file' : `${count} files`;
 }

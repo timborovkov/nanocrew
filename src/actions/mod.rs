@@ -3,6 +3,7 @@ pub mod crew;
 pub mod deliveries;
 pub mod models;
 pub mod nanos;
+pub mod previews;
 pub mod runs;
 pub mod steering;
 pub mod transcripts;

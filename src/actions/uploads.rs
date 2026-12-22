@@ -1,6 +1,9 @@
+use std::time::Duration;
+
 use laravel::http::UploadedFile;
 use laravel::model::create;
 use laravel::storage::{self, Disk, FileResponse};
+use laravel::stream::StreamExt;
 use serde::Serialize;
 
 use crate::models::{Nano, Run, Upload};
@@ -8,7 +11,16 @@ use crate::models::{Nano, Run, Upload};
 /// The disk that nothing on the web can reach, except through `serve`.
 const DISK: &str = "local";
 
-const MAX_NAME_CHARS: usize = 100;
+const FOLDER: &str = "uploads";
+
+/// File systems allow 255 bytes, and the name gets an ending while it's being written.
+const MAX_NAME_BYTES: usize = 200;
+
+/// Longer than any message takes to be saved after its files are.
+const ORPHAN_AGE: Duration = Duration::from_hours(1);
+
+/// How much one nano's files may take up together.
+const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 
 const BINARY: &str = "application/octet-stream";
 
@@ -38,6 +50,38 @@ impl From<&Upload> for Sent {
             image: upload.is_image(),
         }
     }
+}
+
+/// Whether a nano has room for more files.
+pub async fn fit(nano: &Nano, files: &[UploadedFile]) -> laravel::Result<bool> {
+    let kept = Upload::query().filter(Upload::nano_id.eq(nano.id)).get().await?;
+    let total: u64 = kept.iter().map(|upload| upload.size).sum();
+    let new: u64 = files.iter().map(UploadedFile::size).sum();
+
+    Ok(total + new <= MAX_TOTAL_BYTES)
+}
+
+/// Remove files a crash left behind before their message was saved.
+pub async fn sweep() -> laravel::Result<()> {
+    let disk = disk()?;
+    let mut paths = disk.all_files(FOLDER);
+
+    while let Some(path) = paths.next().await {
+        let path = path?;
+        let wanted = Upload::query().filter(Upload::path.eq(&path)).exists().await?;
+
+        if !wanted
+            && disk
+                .last_modified(&path)
+                .await?
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age > ORPHAN_AGE)
+        {
+            disk.delete(&path).await?;
+        }
+    }
+
+    Ok(())
 }
 
 /// Save files to disk, all or none.
@@ -138,7 +182,7 @@ fn disk() -> laravel::Result<Disk> {
 }
 
 fn folder(nano_id: u64) -> String {
-    format!("uploads/{nano_id}")
+    format!("{FOLDER}/{nano_id}")
 }
 
 /// A file name that means the same thing everywhere it's shown, and can't leave its folder.
@@ -154,14 +198,10 @@ fn safe_name(name: &str) -> String {
         return "file".to_owned();
     }
 
-    let length = clean.chars().count();
-
-    if length <= MAX_NAME_CHARS {
-        return clean.to_owned();
-    }
-
     // Keep the end, because that's where the extension is...
-    clean.chars().skip(length - MAX_NAME_CHARS).collect()
+    let start = clean.len().saturating_sub(MAX_NAME_BYTES);
+
+    clean[clean.ceil_char_boundary(start)..].to_owned()
 }
 
 /// Characters that reorder or hide text, so `exe.gpj` can't be shown as `jpg.exe`.
@@ -180,7 +220,8 @@ mod tests {
         assert_eq!(safe_name(r"C:\Users\me\a.txt"), "a.txt");
         assert_eq!(safe_name(".."), "file");
         assert_eq!(safe_name("a\n\u{202e}b.txt"), "ab.txt");
-        assert_eq!(safe_name(&format!("{}.pdf", "é".repeat(200))).chars().count(), 100);
-        assert!(safe_name(&format!("{}.pdf", "é".repeat(200))).ends_with(".pdf"));
+
+        let long = safe_name(&format!("{}.pdf", "報".repeat(200)));
+        assert!(long.len() <= MAX_NAME_BYTES && long.ends_with("報.pdf"));
     }
 }

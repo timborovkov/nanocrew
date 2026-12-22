@@ -1,13 +1,31 @@
-import { useForm } from '@inertiajs/react';
-import { useRef, useState } from 'react';
+import { router } from '@inertiajs/react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 
-import { choose, pick, release, shrink } from '@/lib/files';
+import {
+    changeDraft,
+    finishSending,
+    leaveDraft,
+    readDraft,
+    returnSending,
+    startSending,
+    subscribe,
+} from '@/lib/drafts';
+import { choose, fileCount, MAX_FILES, pick, release, shrink } from '@/lib/files';
 import type { Picked } from '@/lib/files';
+
+/** The server has the same limit, in `messages.rs`. */
+export const MAX_TEXT = 20_000;
+
+const FAILED = 'Your message wasn’t sent. Try again.';
+const UNREACHABLE = 'Your message wasn’t sent. Check your connection and try again.';
+const SIGNED_OUT = 'Your message wasn’t sent, because you were signed out. Send it again.';
 
 /** The message being written, and the files that go with it. */
 export interface MessageForm {
     text: string;
     picks: Picked[];
+    /** What's being sent right now, in a few words. */
+    sending?: string;
     /** Why files were left out, or why the last send failed. */
     problem?: string;
     canSend: boolean;
@@ -18,38 +36,49 @@ export interface MessageForm {
 }
 
 export function useMessage(nanoId: number, onSent: () => void): MessageForm {
-    const form = useForm<{ message: string; files: File[] }>({ message: '', files: [] });
-    const [picks, setPicks] = useState<Picked[]>([]);
-    // Shrinking takes a moment, and files can be added or removed meanwhile...
-    const latest = useRef<Picked[]>([]);
-    const [left, setLeft] = useState<string>();
-    const [shrinking, setShrinking] = useState(false);
+    const read = () => readDraft(nanoId);
+    const draft = useSyncExternalStore(subscribe, read, read);
+    const isOpen = useRef(false);
 
-    const empty = form.data.message.trim() === '' && picks.length === 0;
-    const canSend = !empty && !form.processing && !shrinking;
+    useEffect(() => {
+        isOpen.current = true;
 
-    function keep(next: Picked[]) {
-        latest.current = next;
-        setPicks(next);
-    }
+        return () => {
+            isOpen.current = false;
+            leaveDraft(nanoId);
+        };
+    }, [nanoId]);
+
+    const isEmpty = draft.text.trim() === '' && draft.picks.length === 0;
+    const canSend = !isEmpty && !draft.sending && draft.preparing === 0;
 
     async function add(files: File[]) {
-        setShrinking(true);
+        changeDraft(nanoId, ({ preparing }) => ({ preparing: preparing + 1 }));
 
         // Shrink first, because a photo over the limit may fit afterwards...
         const smaller = await Promise.all(files.map(shrink));
 
-        const chosen = choose(smaller, latest.current.length);
+        changeDraft(nanoId, ({ picks, preparing }) => {
+            if (!isOpen.current) {
+                return { preparing: preparing - 1 };
+            }
 
-        setLeft(chosen.problem);
-        keep([...latest.current, ...chosen.files.map(pick)]);
-        setShrinking(false);
+            const chosen = choose(smaller, picks.length);
+
+            return {
+                preparing: preparing - 1,
+                picks: [...picks, ...chosen.files.map(pick)],
+                problem: chosen.problem,
+            };
+        });
     }
 
     function remove(removed: Picked) {
         release(removed);
-        setLeft(undefined);
-        keep(latest.current.filter(({ id }) => id !== removed.id));
+        changeDraft(nanoId, ({ picks }) => ({
+            picks: picks.filter(({ id }) => id !== removed.id),
+            problem: undefined,
+        }));
     }
 
     function send() {
@@ -57,31 +86,100 @@ export function useMessage(nanoId: number, onSent: () => void): MessageForm {
             return;
         }
 
-        // The server expects a real upload in `files`, so leave it out when there is none...
-        form.transform(({ message }) =>
-            picks.length > 0 ? { message, files: picks.map(({ file }) => file) } : { message },
-        );
-        form.post(`/nanos/${nanoId}/messages`, {
-            preserveScroll: true,
-            preserveState: true,
-            onSuccess: () => {
-                picks.forEach(release);
-                keep([]);
-                setLeft(undefined);
-                form.setData('message', '');
-                onSent();
-            },
-        });
+        const problem = whyTooMuch(draft);
+
+        if (problem) {
+            changeDraft(nanoId, () => ({ problem }));
+        } else {
+            post(nanoId, () => {
+                if (isOpen.current) {
+                    onSent();
+                }
+            });
+        }
     }
 
     return {
-        text: form.data.message,
-        picks,
-        problem: left ?? form.errors.message ?? form.errors.files,
+        text: draft.text,
+        picks: draft.picks,
+        sending: draft.sending && (draft.sending.text || fileCount(draft.sending.picks.length)),
+        problem: draft.problem,
         canSend,
-        write: (text) => form.setData('message', text),
+        write: (text) => changeDraft(nanoId, () => ({ text })),
         add: (files) => void add(files),
         remove,
         send,
     };
+}
+
+/** A message that came back may be more than one can hold, together with what was added since. */
+function whyTooMuch({ text, picks }: { text: string; picks: Picked[] }): string | undefined {
+    if (picks.length > MAX_FILES) {
+        return `Send at most ${MAX_FILES} files at a time.`;
+    }
+
+    return text.length > MAX_TEXT ? 'That message is too long. Split it up.' : undefined;
+}
+
+/** Send the draft. It carries on if they open another page, and ends in exactly one way. */
+function post(nanoId: number, onSent: () => void): void {
+    const { text, picks } = startSending(nanoId);
+    let isOver = false;
+
+    const end = (problem?: string) => {
+        if (isOver) {
+            return;
+        }
+
+        isOver = true;
+
+        if (problem) {
+            returnSending(nanoId, problem);
+        } else {
+            finishSending(nanoId);
+            onSent();
+        }
+    };
+
+    router.post(
+        `/nanos/${nanoId}/messages`,
+        // The server expects a real upload in `files`, so leave it out when there is none...
+        picks.length > 0
+            ? { message: text, files: picks.map(({ file }) => file) }
+            : { message: text },
+        {
+            async: true,
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: ({ component }) =>
+                end(component.startsWith('Auth/') ? SIGNED_OUT : undefined),
+            // On another page these may be that page's own errors...
+            onError: (errors) => end(messageProblem(errors)),
+            onHttpException: ({ data }) => {
+                end(messageIn(data) ?? FAILED);
+
+                return false;
+            },
+            onNetworkError: () => {
+                end(UNREACHABLE);
+
+                return false;
+            },
+            onCancel: () => end(FAILED),
+            // The server took it, but this page is from an older version of the app...
+            onFinish: () => end(),
+        },
+    );
+}
+
+/** Leave out errors that aren't about a message. A bad file's error is under `files.0`. */
+export function messageProblem(errors: Record<string, string>): string | undefined {
+    return Object.entries(errors).find(([field]) => /^(message|files)(\.|$)/.test(field))?.[1];
+}
+
+/** What the server's error page says. */
+function messageIn(page: unknown): string | undefined {
+    const { props } = (page ?? {}) as { props?: { error?: { message?: string } } };
+
+    return props?.error?.message;
 }

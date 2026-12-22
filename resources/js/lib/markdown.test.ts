@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
-import { imageHost, safeUrl, settleStreaming } from '@/lib/markdown';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+
+import { imageHost, isTooMuch, refuseHuge, safeUrl, settleStreaming } from '@/lib/markdown';
 
 describe('safeUrl', () => {
     test('keeps ordinary links', () => {
@@ -64,5 +69,31 @@ describe('settleStreaming', () => {
         ]) {
             expect(settleStreaming(text)).toBe(text);
         }
+    });
+});
+
+describe('text that is short to write but huge to draw', () => {
+    const read = (markdown: string) => () =>
+        renderToStaticMarkup(
+            createElement(ReactMarkdown, { remarkPlugins: [remarkGfm, refuseHuge] }, markdown),
+        );
+    const table = (columns: number, rows: number) =>
+        `${'|a'.repeat(columns)}|\n${'|-'.repeat(columns)}|\n${'|x|\n'.repeat(rows)}`;
+
+    test('is refused', () => {
+        expect(read(table(200, 200))).toThrow('too many parts');
+        expect(read(`${table(90, 90)}\n${table(90, 90)}`)).toThrow('too many parts');
+        expect(read(`[a]: https://a.test/${'z'.repeat(10_000)}\n\n${'[a] '.repeat(50)}`)).toThrow(
+            'addresses',
+        );
+        expect(isTooMuch('*a_ '.repeat(5_000))).toBe(true);
+        expect(isTooMuch('a]'.repeat(10_000))).toBe(true);
+    });
+
+    test('leaves ordinary text alone', () => {
+        const ordinary = `${table(10, 100)}\n${'- **a** [b](https://a.test)\n'.repeat(200)}`;
+
+        expect(read(ordinary)).not.toThrow();
+        expect(isTooMuch(ordinary)).toBe(false);
     });
 });

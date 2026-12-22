@@ -79,6 +79,7 @@ pub async fn join(step: PendingStep, nano: &Nano, run_id: u64, changed: impl Fn(
 
     let mut messages = step.messages().to_vec();
     messages.extend(deliveries.iter().map(|(_, delivery)| delivery.message()));
+    deliveries::trim_older_images(nano, &mut messages).await?;
 
     Ok(step.replace_history(messages))
 }
@@ -86,16 +87,7 @@ pub async fn join(step: PendingStep, nano: &Nano, run_id: u64, changed: impl Fn(
 /// Give messages a run took in but never replied to a turn of their own. Call it in the
 /// transaction that ends the run, so a message is always either answered or queued.
 pub async fn release(nano: &Nano) -> laravel::Result<()> {
-    let last_reply = deliveries::last_reply(nano).await?;
-
-    let unanswered = Run::query()
-        .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::status.eq(RunStatus::Steered))
-        .filter(Run::message_id.gt(last_reply))
-        .get()
-        .await?;
-
-    for run in unanswered {
+    for run in unanswered(nano).await? {
         db::table("agent_conversation_messages")
             .filter(db::col("id").eq(run.message_id))
             .delete()
@@ -111,4 +103,27 @@ pub async fn release(nano: &Nano) -> laravel::Result<()> {
     }
 
     Ok(())
+}
+
+/// Leave those messages as they are, because the owner stopped the run. The nano sees them in the
+/// conversation, and no later run starts on them. Call it in the transaction that ends the run.
+pub async fn let_go(nano: &Nano) -> laravel::Result<()> {
+    for run in unanswered(nano).await? {
+        Run::query()
+            .filter(Run::id.eq(run.id))
+            .update()
+            .status(RunStatus::Stopped)
+            .await?;
+    }
+
+    Ok(())
+}
+
+async fn unanswered(nano: &Nano) -> laravel::Result<Vec<Run>> {
+    Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::status.eq(RunStatus::Steered))
+        .filter(Run::message_id.gt(deliveries::last_answer(nano).await?))
+        .get()
+        .await
 }

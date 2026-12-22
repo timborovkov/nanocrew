@@ -124,3 +124,63 @@ function closeInline(block: string): string {
             : `${text.trimEnd()}${text.endsWith('*') && mark === '**' ? '*' : mark}`;
     }, block);
 }
+
+/** More than this takes the browser too long to read or to draw. */
+const MAX_LENGTH = 200_000;
+const MAX_MARKS = 5_000;
+const MAX_PARTS = 10_000;
+const MAX_ADDRESSES = 100_000;
+
+interface Node {
+    type: string;
+    identifier?: string;
+    url?: string;
+    title?: string | null;
+    children?: Node[];
+}
+
+/** Whether text is too much to even read. Unmatched marks take the parser quadratic time. */
+export function isTooMuch(markdown: string): boolean {
+    return markdown.length > MAX_LENGTH || (markdown.match(/[*_~\]]/g)?.length ?? 0) > MAX_MARKS;
+}
+
+/**
+ * A remark plugin that refuses text which is short to write but huge to draw. A table is filled
+ * up to the width of its heading, and every link by name repeats the whole address.
+ */
+export function refuseHuge() {
+    return (tree: Node): void => {
+        const addresses = new Map<string | undefined, number>();
+        const references: (string | undefined)[] = [];
+        const left = [tree];
+        let parts = 0;
+
+        for (let node = left.pop(); node; node = left.pop()) {
+            const children = node.children ?? [];
+
+            parts +=
+                node.type === 'table' ? children.length * (children[0]?.children?.length ?? 0) : 1;
+
+            if (node.type === 'definition') {
+                const length = (node.url?.length ?? 0) + (node.title?.length ?? 0);
+                addresses.set(node.identifier, length);
+            } else if (node.type === 'linkReference' || node.type === 'imageReference') {
+                references.push(node.identifier);
+            }
+
+            if (parts > MAX_PARTS) {
+                throw new RangeError('This text has too many parts to draw.');
+            }
+
+            for (const child of children) {
+                left.push(child);
+            }
+        }
+
+        const total = references.reduce((sum, name) => sum + (addresses.get(name) ?? 0), 0);
+
+        if (total > MAX_ADDRESSES) {
+            throw new RangeError('This text repeats too many addresses to draw.');
+        }
+    };
+}

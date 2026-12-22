@@ -51,5 +51,6 @@ pub enum RunStatus {
     Steered,
     Completed,
     Failed,
+    /// Ended by the owner. The nano hasn't read its message if `prompt_saved` is still false.
     Stopped,
 }

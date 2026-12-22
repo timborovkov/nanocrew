@@ -120,6 +120,50 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
         .await
 }
 
+/// Stop what a nano is doing, and everything its owner asked for before now. Work that something
+/// else started keeps its place in the queue.
+///
+/// Messages the nano hasn't read stay in the chat. It reads them when the owner writes again.
+pub async fn stop(nano: &Nano) -> laravel::Result<()> {
+    let running = db::transaction(async |_tx| {
+        Run::query()
+            .filter(Run::nano_id.eq(nano.id))
+            .filter(Run::status.eq(RunStatus::Queued))
+            .filter(Run::trigger.eq(Trigger::Message))
+            .update()
+            .status(RunStatus::Stopped)
+            .await?;
+
+        Run::query()
+            .filter(Run::nano_id.eq(nano.id))
+            .filter(Run::status.eq(RunStatus::Running))
+            .exists()
+            .await
+    })
+    .await?;
+
+    // Without a run to end, the stop would hit the next one instead...
+    if running {
+        laravel::resolve::<Runner>().await?.stop(nano.id);
+    }
+
+    laravel::resolve::<Feed>().await?.changed(nano.user_id, nano.id);
+
+    Ok(())
+}
+
+/// Messages that were stopped before the nano read them, oldest first.
+pub async fn held(nano: &Nano) -> laravel::Result<Vec<Run>> {
+    Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::status.eq(RunStatus::Stopped))
+        .filter(Run::trigger.eq(Trigger::Message))
+        .filter(Run::prompt_saved.eq(false))
+        .order_by(Run::id.asc())
+        .get()
+        .await
+}
+
 /// Queue a run that was cut off, or give up on it if it keeps happening.
 pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
     let Some(nano) = Nano::find(run.nano_id).await? else {
@@ -155,7 +199,11 @@ async fn finish(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str>) 
             .error(error.map(ToOwned::to_owned))
             .await?;
 
-        steering::release(nano).await
+        if status == RunStatus::Stopped {
+            steering::let_go(nano).await
+        } else {
+            steering::release(nano).await
+        }
     })
     .await
 }
@@ -233,7 +281,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     } else {
         transcript.settle_interrupted_calls(&nano).await?;
 
-        if run.prompt_saved {
+        if run.prompt_saved || deliveries::recognise(&nano, run).await? {
             agent
                 .prompt(INTERRUPTED)
                 .meta(json!({ "trigger": Trigger::Recovery, "run_id": run.id }))
@@ -244,7 +292,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     let prompt = model.apply(take_in_messages(prompt, run, &nano, progress));
 
-    match follow(prompt, &model, progress).await {
+    match follow(prompt, &nano, &model, progress).await {
         // Read from the provider's own error, before that's turned into words for the owner...
         Err(error) if RunFailure::may_be_an_image(&error) && deliveries::forget_unanswered_images(&nano).await? => {
             Err(RunFailure::refused_image().into())
@@ -281,6 +329,13 @@ async fn deliver(
     nano: &Nano,
     progress: &Progress,
 ) -> laravel::Result<PendingPrompt<NanoAgent>> {
+    // The owner is back, so the nano can read what they wrote before they stopped it...
+    if run.trigger == Trigger::Message {
+        for held in held(nano).await? {
+            deliveries::catch_up(nano, &held).await?;
+        }
+    }
+
     deliveries::forget_older_images(nano).await?;
 
     let delivery = Arc::new(Delivery::prepare(nano, run).await?);
@@ -289,27 +344,15 @@ async fn deliver(
         .fold(agent.prompt(delivery.text()), PendingPrompt::attach)
         .meta(json!({ "trigger": run.trigger, "run_id": run.id }));
 
-    let (run_id, conversation_id, changed) = (run.id, nano.conversation_id.clone(), progress.announcer());
+    let (conversation_id, changed) = (nano.conversation_id.clone(), progress.announcer());
 
     // By now the framework has saved the prompt, and it hasn't called the provider yet...
     Ok(prompt.on_start(move |_, _, _| {
         let (delivery, conversation_id, changed) = (Arc::clone(&delivery), conversation_id.clone(), changed.clone());
 
         async move {
-            let saved = db::transaction(async |_tx| {
-                if delivery.has_files() {
-                    delivery.tidy(&conversation_id).await?;
-                }
-
-                Run::query()
-                    .filter(Run::id.eq(run_id))
-                    .update()
-                    .prompt_saved(true)
-                    .await
-            });
-
-            match saved.await {
-                Ok(_) => changed(),
+            match delivery.settle(&conversation_id).await {
+                Ok(()) => changed(),
                 Err(error) => laravel::report(error),
             }
         }
@@ -326,6 +369,7 @@ fn decide(approved: bool) -> Decision {
 
 async fn follow(
     prompt: PendingPrompt<NanoAgent>,
+    nano: &Nano,
     model: &ChosenModel,
     progress: &Progress,
 ) -> laravel::Result<Outcome> {
@@ -369,7 +413,12 @@ async fn follow(
                 draft.returned(&result);
                 unsent = true;
             }
-            Event::StepFinish(step) => model.check_finished(&step)?,
+            Event::StepFinish(step) => {
+                if let Err(failure) = model.check_finished(&step) {
+                    deliveries::mark_cut_short(nano).await?;
+                    return Err(failure.into());
+                }
+            }
             Event::Finished(response) => {
                 return Ok(if response.is_awaiting_approval() {
                     Outcome::NeedsApproval

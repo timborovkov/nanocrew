@@ -37,10 +37,20 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
     // Read before the conversation, so a message that's added to it in between is in both and can
     // be left out here. The other way around, it would be in neither...
     let unfinished = runs::unfinished(vec![nano.id]).await?;
+    let held = runs::held(nano).await?;
     let transcript = Transcript::load(nano).await?;
     let read = transcript.run_ids();
-    let mut files = files_of(&read, &unfinished).await?;
     let waiting = unfinished.iter().any(|run| run.status == RunStatus::Waiting);
+
+    let working = !waiting && !unfinished.is_empty();
+
+    // Held messages are older than any that were sent after the stop...
+    let unread: Vec<Run> = held
+        .into_iter()
+        .chain(unfinished)
+        .filter(|run| !run.prompt_saved && !read.contains(&run.id))
+        .collect();
+    let mut files = files_of(&read, &unread).await?;
 
     let latest = Run::query()
         .filter(Run::nano_id.eq(nano.id))
@@ -57,10 +67,9 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
         } else {
             Vec::new()
         },
-        working: !waiting && !unfinished.is_empty(),
-        queued: unfinished
+        working,
+        queued: unread
             .into_iter()
-            .filter(|run| !run.prompt_saved && !read.contains(&run.id))
             .map(|run| Queued {
                 id: run.id,
                 text: run.prompt,
@@ -73,8 +82,8 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
 }
 
 /// The files each message came with, by run.
-async fn files_of(read: &[u64], unfinished: &[Run]) -> laravel::Result<HashMap<u64, Vec<Sent>>> {
-    let run_ids = read.iter().copied().chain(unfinished.iter().map(|run| run.id));
+async fn files_of(read: &[u64], unread: &[Run]) -> laravel::Result<HashMap<u64, Vec<Sent>>> {
+    let run_ids = read.iter().copied().chain(unread.iter().map(|run| run.id));
     let mut files: HashMap<u64, Vec<Sent>> = HashMap::new();
 
     for upload in uploads::of_runs(run_ids.collect()).await? {

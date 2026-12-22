@@ -6,6 +6,8 @@ import type { ClipboardEvent, FormEvent, KeyboardEvent } from 'react';
 
 import Picks from '@/components/chat/Picks';
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
+import { MAX_TEXT } from '@/lib/message';
 import type { MessageForm } from '@/lib/message';
 import type { Nano } from '@/lib/types';
 
@@ -53,6 +55,14 @@ export default function Composer({ nano, working, message }: Props) {
                     {message.problem}
                 </p>
             )}
+            {message.sending && (
+                <p
+                    role="status"
+                    className="mb-3 w-fit max-w-full animate-in truncate rounded-xl border bg-dialog px-4 py-2 text-body-sm text-muted-foreground delay-500 fill-mode-backwards fade-in"
+                >
+                    Sending {message.sending}
+                </p>
+            )}
             {message.picks.length > 0 && <Picks picks={message.picks} onRemove={message.remove} />}
             <div className="flex items-end gap-2 rounded-[26px] border bg-background p-2 focus-within:border-ring dark:bg-card">
                 <input
@@ -81,7 +91,7 @@ export default function Composer({ nano, working, message }: Props) {
                     placeholder={`Message ${nano.name}`}
                     value={message.text}
                     rows={1}
-                    maxLength={20000}
+                    maxLength={MAX_TEXT}
                     onChange={(event) => message.write(event.target.value)}
                     onKeyDown={sendOnEnter}
                     onPaste={pasteFiles}
@@ -97,7 +107,8 @@ export default function Composer({ nano, working, message }: Props) {
                             router.post(
                                 `/nanos/${nano.id}/stop`,
                                 {},
-                                { preserveScroll: true, preserveState: true },
+                                // A second visit that isn't async would cancel the first...
+                                { async: true, preserveScroll: true, preserveState: true },
                             )
                         }
                     >
@@ -111,7 +122,7 @@ export default function Composer({ nano, working, message }: Props) {
                     className="rounded-full"
                     disabled={!message.canSend}
                 >
-                    <ArrowUpIcon />
+                    {message.sending ? <Spinner /> : <ArrowUpIcon />}
                 </Button>
             </div>
         </form>
