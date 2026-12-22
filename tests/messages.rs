@@ -958,6 +958,120 @@ async fn a_crash_after_a_stop_does_not_start_the_run_again(app: Application) -> 
     Ok(())
 }
 
+/// Record a stop the way `runs::stop` does, for a run that ends before it hears of it.
+async fn mark_stopping() -> laravel::Result<()> {
+    db::table("runs")
+        .filter(db::col("status").is_in(["queued", "running"]))
+        .update(db::values! { stopping: true })
+        .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_run_that_fails_during_a_stop_counts_as_stopped(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (_http, requests) = answer_with(vec![events(&calls_ls()), events(&calls_ls()), refuses("no")]);
+
+    start_command(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "This one joins").await?;
+    sandbox.finish_command();
+    reach(&nano, 4).await?;
+    mark_stopping().await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped; 2]);
+    assert!(chat(&nano).await?["error"].is_null());
+    assert_eq!(requests.lock().expect("lock").len(), 3);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stopped_run_does_not_ask_for_approval(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    open_conversation(&nano).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
+    let runner = laravel::resolve::<Runner>().await?;
+
+    let held = runner.reserve(nano.id).expect("a free nano");
+    runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
+    mark_stopping().await?;
+    drop(held);
+    runner.wake(nano.id)?;
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped]);
+    assert_eq!(chat(&nano).await?["approvals"], json!([]));
+    assert!(Transcript::load(&nano).await?.pending_approvals().is_empty());
+    assert!(sandbox.commands().is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn held_messages_are_read_before_newer_ones(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    open_conversation(&nano).await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
+
+    runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
+    settle(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "First").await?;
+    runs::stop(&nano).await?;
+    drop(fake);
+
+    let _fake = NanoAgent::fake()
+        .reply("One file.")
+        .reply("Both.")
+        .prevent_stray_prompts();
+    let waiting = chat(&nano).await?;
+    let calls = vec![waiting["approvals"][0]["id"].as_str().unwrap_or_default().to_owned()];
+    let message = waiting["approvals_in"].as_u64().expect("a message");
+
+    assert!(runs::answer(&nano, message, &calls, true).await?);
+    runs::enqueue(&nano, Trigger::Message, "Second").await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    assert_eq!(
+        said(&nano).await?,
+        ["What's there?", "One file.", "First", "Second", "Both."]
+    );
+    assert_eq!(queued(&nano).await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn stopping_a_requeued_run_lets_go_of_what_joined_it(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (_http, _) = answer_with(vec![events(&calls_ls()), events(&calls_ls())]);
+
+    start_command(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "This one joins").await?;
+    sandbox.finish_command();
+    reach(&nano, 4).await?;
+    crash(&nano, 0).await?;
+    db::table("runs")
+        .filter(db::col("status").eq("running"))
+        .update(db::values! { status: "queued" })
+        .await?;
+
+    runs::stop(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped; 2]);
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn stopping_leaves_other_work_in_the_queue(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano().await?;

@@ -133,6 +133,9 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
 /// Messages the nano hasn't read stay in the chat. It reads them when the owner writes again.
 pub async fn stop(nano: &Nano) -> laravel::Result<()> {
     let running = db::transaction(async |_tx| {
+        // These may have joined a run that a restart put back in the queue...
+        steering::let_go(nano).await?;
+
         Run::query()
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::status.eq(RunStatus::Queued))
@@ -203,9 +206,16 @@ pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
     .await
 }
 
-/// End a run for good.
+/// End a run for good. If its owner pressed Stop just before, that's how it ended.
 async fn finish(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str>) -> laravel::Result<()> {
     db::transaction(async |_tx| {
+        let stopping = Run::find(run.id).await?.is_some_and(|run| run.stopping);
+        let (status, error) = if stopping && status != RunStatus::Completed {
+            (RunStatus::Stopped, None)
+        } else {
+            (status, error)
+        };
+
         Run::query()
             .filter(Run::id.eq(run.id))
             .update()
@@ -213,7 +223,7 @@ async fn finish(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str>) 
             .error(error.map(ToOwned::to_owned))
             .await?;
 
-        if status == RunStatus::Stopped {
+        if stopping || status == RunStatus::Stopped {
             steering::let_go(nano).await
         } else {
             steering::release(nano).await
@@ -246,10 +256,18 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
     match outcome {
         Some(Ok(Outcome::Finished)) => finish(&run, &nano, RunStatus::Completed, None).await?,
         Some(Ok(Outcome::NeedsApproval)) => {
-            update!(run {
-                status: RunStatus::Waiting
-            })
-            .await?;
+            let waiting = Run::query()
+                .filter(Run::id.eq(run.id))
+                .filter(Run::stopping.eq(false))
+                .update()
+                .status(RunStatus::Waiting)
+                .await?;
+
+            // Stopped a moment ago, so there's nothing left to ask...
+            if waiting == 0 {
+                Transcript::load(&nano).await?.decline_pending_calls(&nano).await?;
+                finish(&run, &nano, RunStatus::Stopped, None).await?;
+            }
         }
         Some(Err(error)) => {
             let reason = RunFailure::reason(&error).to_owned();

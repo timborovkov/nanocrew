@@ -2,6 +2,7 @@ use laravel::ai::PendingStep;
 use laravel::db;
 
 use crate::actions::deliveries::{self, Delivery};
+use crate::actions::runs;
 use crate::models::{Nano, Run, RunStatus, Trigger};
 
 /// Whether a new message may join the work in progress. One sent while an approval is waiting is
@@ -40,6 +41,11 @@ impl Steering {
 pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> laravel::Result<PendingStep> {
     // The last step may end in a command instead of a reply, so let the next run answer...
     if step.is_final() {
+        return Ok(step);
+    }
+
+    // Only a new run reads the messages held since a stop, and those come first...
+    if !runs::held(nano).await?.is_empty() {
         return Ok(step);
     }
 
