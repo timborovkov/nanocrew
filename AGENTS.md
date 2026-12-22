@@ -37,6 +37,7 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - A provider key never leaves the server. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
 - A ChatGPT plan only takes requests shaped as in `ai/chatgpt.rs`, and only through OpenAI's sign-in for open-source apps. Never use the Codex client ID or ChatGPT's own endpoints. Its tokens change on every refresh, so get one with `actions::chatgpt::token` for each request, and hold `changing` when you save an account.
 - Requests to an address someone typed in must carry `Address::guard`, so they stay where that person may go.
+- `Host` in `services::sandbox::docker` decides where a nano's container is: on this machine, or in a Railway Sandbox of its own. Everything else about a computer is the same for both, so keep it that way. Looking at a computer must never wake its machine.
 - Known limit: a chat reply from a connected server has no size limit, only the run's 15 minutes.
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
 
@@ -69,7 +70,7 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - `src/models/` — Database models and factories.
 - `src/actions/` — Hiring, archiving and retiring nanos, their memory, doing runs, taking in messages and files, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
-- `src/services/` — The Docker sandbox, the runner, the feed, and model providers.
+- `src/services/` — The Docker sandbox, here or on Railway, the runner, the feed, and model providers.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
 - `src/events/` & `src/listeners/` — Application events and listeners.
@@ -85,7 +86,7 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - Format Rust: `cargo fmt`
 - Check everything in the frontend: `bun run verify`
 - Format frontend: `bun fmt`
-- Run the Docker sandbox tests too: `docker build --tag nanocrew-browser docker/browser`, then `cargo test -- --include-ignored`
+- Run the Docker sandbox tests too: `docker build --tag nanocrew-browser docker/browser` and `docker build --tag nanocrew-computer docker/computer`, then `cargo test -- --include-ignored`
 - Build frontend assets: `bun run build`
 
 ## Conventions

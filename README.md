@@ -47,6 +47,16 @@ Connect a model in Settings, under Models. For a default that everyone on the in
 
 To use a ChatGPT plan, choose ChatGPT plan under Add provider and sign in. This uses OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source), which is a preview. OpenAI only sends you back to `127.0.0.1`, so if Nanocrew runs on another machine, your browser ends up at a page that can't load. Copy that page's address into Nanocrew to finish. A paid or hosted service built on Nanocrew needs OpenAI's approval first.
 
+### Give nanos more tools
+
+The standard image is plain Debian, and a nano without internet access can't install anything. Build the one that comes with Python, Node.js, Git, and libraries for spreadsheets, charts, Word files and PDFs:
+
+```sh
+docker build --tag nanocrew-computer docker/computer
+```
+
+Then set `SANDBOX_IMAGE=nanocrew-computer` in `.env` and restart. It has no browser.
+
 ### Behind a reverse proxy
 
 If nginx, Caddy or a load balancer sits in front, set `TRUSTED_PROXIES` in `.env` to its address or network, like `127.0.0.1` or `10.0.0.0/8`, with commas between several. Without it, everyone seems to come from the same address, so one person guessing webhook keys counts for all who guess. List only your own proxies, because Nanocrew believes what they say about where a request comes from. `*` trusts whatever connects, so use it only if nothing else can reach the port.
@@ -79,6 +89,32 @@ Memories saved before this version aren't marked as unchecked, even if a nano sa
 
 Known limit: a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
 
+### Run it on Railway
+
+[Railway](https://railway.com) services can't run Docker, so there each nano gets a [Railway Sandbox](https://docs.railway.com/sandboxes): a virtual machine of its own, with its usual container inside. The sandbox sleeps after 5 idle minutes, which costs nothing, and wakes when the nano needs it. This needs the Hobby or Pro plan, because on others Railway deletes idle sandboxes.
+
+1. Create a service from this repository. It builds the `Dockerfile`.
+2. Attach a volume at `/app/storage`. The database, uploads and the key that protects saved provider keys are there, so without it every deploy starts from nothing. Set `APP_KEY` yourself if you'd rather keep that key elsewhere.
+3. Set these variables on the service:
+
+```sh
+APP_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
+TRUSTED_PROXIES=*
+# Optional, for nanos with more tools.
+SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
+```
+
+Add `SIGN_UP_CODE` too, with something long and random that only you know.
+
+4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`. Nanos can chat without it, but have no computer.
+5. Give the service a domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
+
+Keep it at one replica, and don't turn on app sleeping: nanos work in the background.
+
+A nano's files only exist in its sandbox. Deleting the sandbox in Railway deletes them. Programs a nano left running stop when its sandbox sleeps. Nanos can't have a browser on Railway yet.
+
+A nano keeps the version of `SANDBOX_IMAGE` its sandbox first downloaded. For a newer one, name it by its digest, like `ghcr.io/timborovkov/nanocrew-computer@sha256:…`. Every nano moves to it the next time its computer turns on, and files in `/workspace` are kept. Resetting a computer also gets a newer image, but deletes its files.
+
 ## Security
 
 Nanos run commands a model wrote, so treat this as software for you and people you trust.
@@ -88,6 +124,7 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - On Auto a model decides, and it can be wrong. It asks you when it isn't sure, fails or takes too long.
 - Blocking a site covers the sites under it too. The nano's browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page and signs it out of the sites it was signed in to. A command can still reach it when the container has internet access.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
+- On Railway, `RAILWAY_SANDBOX_TOKEN` can change everything in its environment, so give Nanocrew a project of its own. Nanos never get the token, and their sandboxes are kept off the project's private network.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
 - Saved API keys are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again.
 - A ChatGPT sign-in is saved the same way, and only ever used for its owner's nanos. Remove it in Settings, under Models, or disconnect Nanocrew in ChatGPT's settings.

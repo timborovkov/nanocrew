@@ -3,6 +3,8 @@ use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
+use laravel::validation::invalid;
+use subtle::ConstantTimeEq;
 
 use crate::config::services::Registration;
 use crate::http::handlers::nanos;
@@ -18,6 +20,8 @@ pub struct SignUp {
     pub email: String,
     #[validate(required, password, confirmed)]
     pub password: Password,
+    #[validate(max_length(255))]
+    pub code: Option<String>,
 }
 
 /// The first person to sign up owns the install. After that, sign-up is off unless enabled.
@@ -32,13 +36,22 @@ pub async fn is_open() -> laravel::Result<bool> {
 pub async fn create() -> laravel::Result<Page> {
     ensure_open().await?;
 
-    Ok(inertia::render("Auth/Register", props! {}))
+    Ok(inertia::render(
+        "Auth/Register",
+        props! { needs_code => first_code().await?.is_some() },
+    ))
 }
 
 pub async fn store(auth: Auth<User>, Valid(form): Valid<SignUp>) -> laravel::Result<Redirect> {
     // Check and insert under one write lock, so two people can't both become the first user...
     let user = laravel::db::transaction(async |_tx| {
         ensure_open().await?;
+
+        if let Some(code) = first_code().await?
+            && !matches(form.code.as_deref().unwrap_or_default(), &code)
+        {
+            invalid!(code => "That isn't the code.");
+        }
 
         create!(User {
             name: &form.name,
@@ -52,6 +65,32 @@ pub async fn store(auth: Auth<User>, Valid(form): Valid<SignUp>) -> laravel::Res
     auth.login(&user).remember(true).await?;
 
     Ok(redirect!(nanos::index))
+}
+
+/// The code the first person needs. Nobody after them does.
+async fn first_code() -> laravel::Result<Option<String>> {
+    let code = laravel::config().section::<Registration>().code.clone();
+
+    match code.filter(|code| !code.trim().is_empty()) {
+        Some(code) if User::query().count().await? == 0 => Ok(Some(code)),
+        _ => Ok(None),
+    }
+}
+
+fn matches(given: &str, code: &str) -> bool {
+    given.trim().as_bytes().ct_eq(code.trim().as_bytes()).into()
+}
+
+/// Say in the log that anyone could take this install, if nothing prevents it.
+pub async fn warn_if_unclaimed() -> laravel::Result<()> {
+    if User::query().count().await? == 0 && first_code().await?.is_none() {
+        tracing::warn!(
+            "nobody has signed up yet, and whoever does first owns this install. If others can reach it, set \
+             SIGN_UP_CODE."
+        );
+    }
+
+    Ok(())
 }
 
 async fn ensure_open() -> laravel::Result<()> {
