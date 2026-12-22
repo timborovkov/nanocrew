@@ -12,12 +12,15 @@ use laravel::ai::{
     ReplayBlock, ResponseFormat, Role, StepEvent, StepRequest, StepResponse, StepStream, TextProvider, ToolCall,
     ToolChoice, ToolDefinition, Usage,
 };
-use laravel::http::client;
+use laravel::http::client::{self, StreamedResponse};
+use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
 use super::RunFailure;
+use super::chosen_model::plain_code;
 use crate::actions::chatgpt;
 use crate::services::chatgpt::API;
+use crate::services::providers::Refusal;
 
 const NAMESPACE: &str = "nanocrew";
 
@@ -28,19 +31,21 @@ pub struct ChatGpt {
 
 impl TextProvider for ChatGpt {
     async fn stream_step(&self, request: &StepRequest) -> laravel::Result<StepStream> {
-        let token = chatgpt::token(self.connection_id)
-            .await?
-            .map_err(|refusal| RunFailure::new(refusal.message, "there's no working ChatGPT sign-in"))?;
+        let no_sign_in = |refusal: Refusal| RunFailure::new(refusal.message, "there's no working ChatGPT sign-in");
+        let token = chatgpt::token(self.connection_id).await?.map_err(no_sign_in)?;
+        let mut response = send(request, &token).await?;
 
-        let mut call = client::post(format!("{API}/responses"))
-            .token(token)
-            .json(body(request));
+        // It may have been ended in ChatGPT, or only this token...
+        if response.status() == 401 {
+            let new = chatgpt::renew(self.connection_id, token.clone())
+                .await?
+                .map_err(no_sign_in)?;
 
-        if let Some(timeout) = request.timeout {
-            call = call.total_timeout(timeout);
+            if new != token {
+                response = send(request, &new).await?;
+            }
         }
 
-        let response = call.stream().await?;
         let status = response.status().as_u16();
 
         if !response.successful() {
@@ -70,6 +75,20 @@ impl TextProvider for ChatGpt {
 
         Ok(events.boxed())
     }
+}
+
+async fn send(request: &StepRequest, token: &str) -> laravel::Result<StreamedResponse> {
+    let mut call = client::post(format!("{API}/responses"))
+        .token(token)
+        // A model can think for minutes without a word...
+        .timeout(5.minutes())
+        .json(body(request));
+
+    if let Some(timeout) = request.timeout {
+        call = call.total_timeout(timeout);
+    }
+
+    Ok(call.stream().await?)
 }
 
 /// A reply as it comes in.
@@ -377,12 +396,12 @@ fn failure(provider: &str, status: Option<u16>, body: &Value) -> laravel::Error 
         .into(),
         (Some(401), _) => RunFailure::new(
             "ChatGPT didn't accept your sign-in. Sign in again in Settings, under Models.",
-            "the ChatGPT sign-in was refused",
+            format!("the ChatGPT sign-in was refused with code {}", plain_code(code)),
         )
         .into(),
         (Some(403), _) => RunFailure::new(
             "OpenAI doesn't let your ChatGPT plan be used for this. Choose another model.",
-            "the ChatGPT plan was refused",
+            format!("the ChatGPT plan was refused with code {}", plain_code(code)),
         )
         .into(),
         (Some(429), _) => RateLimited::new(provider, message, None).into(),

@@ -421,9 +421,14 @@ async fn tokens_are_renewed_once_and_a_sign_in_can_end(app: Application) -> lara
 
     // OpenAI having trouble doesn't end anything...
     {
-        let _http = client::fake().with("auth.openai.com/*", client::response().status(503));
+        let http = client::fake().with("auth.openai.com/*", client::response().status(503));
         assert!(chatgpt::token(connection.id).await?.is_ok());
+        let tries = http.sent().len();
+        assert!(chatgpt::token(connection.id).await?.is_ok());
+        assert_eq!(http.sent().len(), tries, "the next one doesn't wait for OpenAI again");
     }
+
+    app.travel(31.seconds());
 
     let _http = client::fake()
         .with(
@@ -460,12 +465,14 @@ async fn the_plans_own_errors_say_what_to_do(app: Application) -> laravel::Resul
         (401, "subscription_sharing_invalid_user", "Sign in again"),
         (503, "subscription_sharing_usage_unavailable", "having trouble"),
     ] {
-        let _http = client::fake().with(
-            "api.openai.com/v1/responses",
-            client::response()
-                .status(status)
-                .json(json!({ "error": { "code": code, "message": "leaky access-1" } })),
-        );
+        let _http = client::fake()
+            .with(
+                "api.openai.com/v1/responses",
+                client::response()
+                    .status(status)
+                    .json(json!({ "error": { "code": code, "message": "leaky access-1" } })),
+            )
+            .with("auth.openai.com/*", client::response().status(503));
         let error = send(&app, &user, &nano).await?.expect("an error");
 
         assert!(error.contains(expected), "{status}: {error}");
@@ -524,6 +531,70 @@ async fn an_unreadable_account_asks_to_sign_in_again(app: Application) -> larave
     let url = format!("/settings/chatgpt/sign-in?connection={}", connection.id);
     let started = start(&app, &user, "localhost:8000", &url).await;
     assert_eq!(started.asked("client_id").as_deref(), Some("dynamic_agent_client"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_refused_token_is_renewed_once(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let connection = signed_in(&app, &user, 3600).await?;
+    let nano = crew_of(&user).await?;
+    let refused = || {
+        client::response()
+            .status(401)
+            .json(json!({ "error": { "code": "token_revoked" } }))
+    };
+
+    {
+        let http = openai(tokens("not-checked-again", "2", 3600)).with(
+            "api.openai.com/v1/responses",
+            client::sequence().push(refused()).push(says(&[text("Hello.")])),
+        );
+        assert_eq!(send(&app, &user, &nano).await?, None);
+        http.assert_sent(|request| {
+            request.url().ends_with("/responses") && request.has_header("authorization", "Bearer access-2")
+        });
+    }
+
+    // Now it was ended in ChatGPT, which the settings should show...
+    let _http = client::fake().with("api.openai.com/v1/responses", refused()).with(
+        "auth.openai.com/*",
+        client::response().status(400).json(json!({ "error": "invalid_grant" })),
+    );
+    let error = send(&app, &user, &nano).await?.expect("an error");
+
+    assert!(error.contains("Sign in again"), "{error}");
+    assert!(!ModelConnection::find_or_fail(connection.id).await?.checked);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_new_sign_in_that_cannot_be_saved_is_ended(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let started = start(&app, &user, "localhost:8000", "/settings/chatgpt/sign-in").await;
+    let http = client::fake()
+        .with("api.openai.com/v1/models", client::response().status(503))
+        .with("auth.openai.com/api/accounts/oauth/revoke", "")
+        .with(
+            "auth.openai.com/api/accounts/oauth/token",
+            tokens(&started.id_token("me"), "1", 3600),
+        )
+        .with(
+            "auth.openai.com/.well-known/jwks.json",
+            serde_json::from_str::<Value>(KEYS)?,
+        );
+
+    app.get(started.answer())
+        .header("host", "localhost:8000")
+        .acting_as(&user)
+        .with_session(&started.session)
+        .await
+        .assert_redirect_to("/settings/models");
+
+    http.assert_sent(|request| request.url().ends_with("/revoke") && request.data()["token"] == "refresh-1");
+    assert_eq!(ModelConnection::query().count().await?, 0);
 
     Ok(())
 }

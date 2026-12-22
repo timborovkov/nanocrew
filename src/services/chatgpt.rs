@@ -65,7 +65,7 @@ struct Registration {
 }
 
 /// What OpenAI adds to the address it sends people back to.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Callback {
     code: Option<String>,
     state: Option<String>,
