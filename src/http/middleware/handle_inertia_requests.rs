@@ -16,12 +16,15 @@ impl inertia::Middleware for HandleInertiaRequests {
 
         let main_model = user.as_ref().map(models::main_model);
 
+        let timezone = user.as_ref().and_then(|user| user.timezone.clone());
+
         Ok(props! {
             appName => laravel::config().app.name.clone(),
             userName => user.map(|user| user.name),
             crew => crew,
             archived => archived,
             mainModel => main_model,
+            timezone => timezone,
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
         })
     }

@@ -11,7 +11,7 @@ export const MODE_IDS: ApprovalMode[] = ['ask', 'auto', 'never'];
 export const MODES: Record<ApprovalMode, Choice> = {
     ask: {
         label: 'Ask',
-        detail: 'You say yes before a nano runs a command, changes a file or uses the web. Once it has read something from outside, you also say yes to what it saves to memory.',
+        detail: 'You say yes before a nano runs a command, changes a file or uses the web. Once it has read something from outside, you also say yes to what it saves to memory and to changes in its routines.',
     },
     auto: {
         label: 'Auto',
@@ -19,7 +19,7 @@ export const MODES: Record<ApprovalMode, Choice> = {
     },
     never: {
         label: 'Never ask',
-        detail: 'Nanos act without asking. What they save to memory isn’t checked either, even after reading a web page, and shared memory carries it to all your nanos. Blocks still count.',
+        detail: 'Nanos act without asking. What they save to memory and the routines they set up aren’t checked either, even after reading a web page, and shared memory carries it to all your nanos. Blocks still count.',
     },
 };
 
@@ -38,6 +38,10 @@ const TOOLS: Record<string, string> = {
     correct_memory: 'Correct its memory',
     forget_memory: 'Delete from memory',
     recall_memory: 'Search its memory',
+    create_routine: 'Set up routines',
+    change_routine: 'Change its routines',
+    delete_routine: 'Delete its routines',
+    list_routines: 'Look at its routines',
 };
 
 export function toolName(tool: string): string {
@@ -147,9 +151,13 @@ const QUESTIONS: Record<string, string> = {
     open_page: 'Open this page?',
     click: 'Click this?',
     type_text: 'Type this?',
+    create_routine: 'Set up this routine?',
+    change_routine: 'Change this routine?',
+    delete_routine: 'Delete this routine?',
 };
 
 const MEMORY = new Set(['remember', 'correct_memory', 'forget_memory']);
+const ROUTINES = new Set(['create_routine', 'change_routine', 'delete_routine']);
 
 /**
  * Whether a call waits because its step does. Nothing in a step runs until its owner answers. Without
@@ -169,11 +177,17 @@ export function alsoHeld(count: number): string {
 /** Why the owner is asked, once each. A model may have written it, so nothing in it stays hidden. */
 export function reasons(asked: Question[]): string[] {
     const given = asked.map(({ tool, reason }) =>
-        reason ? reveal(reason) : MEMORY.has(tool) ? OUTSIDE : '',
+        reason ? reveal(reason) : (outside(tool) ?? ''),
     );
 
     return [...new Set(given.filter(Boolean))];
 }
 
-const OUTSIDE =
-    'This chat has content from outside, such as a file or a web page. Check that this is something you want remembered.';
+function outside(tool: string): string | undefined {
+    const wanted = MEMORY.has(tool) ? 'remembered' : ROUTINES.has(tool) ? 'done' : undefined;
+
+    return (
+        wanted &&
+        `This chat has content from outside, such as a file or a web page. Check that this is something you want ${wanted}.`
+    );
+}

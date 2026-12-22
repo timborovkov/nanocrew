@@ -10,7 +10,7 @@ Self-hosted AI teammates, called nanos. Each nano has a job, a memory, a convers
 4. The framework stores each finished step. `actions::transcripts` turns those rows into what the page shows. Until a step is stored, it's a `Draft`.
 5. `services::feed` tells the owner's open pages that something changed, and they read their props again. Only drafts carry data.
 
-The `runs` table is the source of truth. After a crash or restart, the `recover-runs` tick queues whatever was cut off. The runner and feed live in memory, so run a single server process.
+The `runs` table is the source of truth. After a crash or restart, the `recover-runs` tick queues whatever was cut off. The runner and feed live in memory, so only one server process can use a database. `services::server_lock` makes sure of that when `serve` starts.
 
 ## Rules to keep
 
@@ -18,15 +18,20 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - Work a nano does always goes through `runs::enqueue` (`enqueue_with_files` for a message with files), never straight to `NanoAgent`, so it survives a restart.
 - Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens.
 - When the owner says stop, call `runs::stop`, not `Runner::stop`. It also stops every message they sent before. Runs with other triggers keep their place in the queue.
+- Start a routine with `routine_runs::start`, never `runs::enqueue`. It skips a routine that's still busy. Nobody may be watching a routine's run, so what it asks expires after 30 minutes, and anything else it asks after that is turned down at once. Questions in the owner's own chat keep waiting.
+- What a webhook sent is only there while its run lasts. Whatever ends a run calls `routine_runs::forget_webhook`, as `finish` does.
+- Save a routine with its `Author`. Text a nano wrote reaches the model as its own note, never as its owner's message.
+- Routine runs get a small, separate share of the chat page and of what the model sees, in `actions::transcripts` and `actions::history`.
 - A message whose run ended before the nano read it stays in the chat, whether the run was stopped, archived or failed. The nano reads it when the owner writes again.
 - End a run with `finish` in `actions::runs`, so messages it never replied to are released.
 - An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.
 - `Standing::decide` in `services/approvals.rs` is the one place that says whether a call runs, waits or is refused. Declare every new tool in `Declared::of`, and add it to `TOOLS` there. An undeclared one asks in every mode. A tool starts with `agent.check`, because the rules may have changed since its step began. Whatever fails or isn't clear goes to the owner.
 - One yes to a page covers its whole site, not only that address, until the next card or the end of the run.
+- On Auto, a routine's own instruction tells the checking model what its run is for. The owner's text counts as their words. A nano's counts for less, and only while it's unmarked: written before anything from outside was in sight, or with the owner's yes to exactly that text. The checking model's own yes doesn't clear the mark (`Author`). The owner clears it by rewriting the marked text, or with "Looks right" (`routines::vouch`), which only counts for the text they saw. Whatever a marked one asks for goes to the owner.
 - A tool whose results may hold a stranger's words sets `brings_outside`, and a trigger whose message may has it in `Trigger::brings_outside`. After that, anything lasting (`Reach::Lasts`) needs a check, and no rule skips it. A nano's instructions always go to the owner on Ask and Auto. On Never ask, saves run unchecked, as in Rakazo, but the memory is marked `unchecked` until the owner keeps or edits it. Showing a marked one to a nano brings in outside content too (`Gate::saw_outside`).
-- When one nano's words, a helper's answer or a webhook's body start a run, use `runs::enqueue_carrying`. Pass `gate.has_outside()` from a tool, `approvals::has_outside_content` elsewhere, and `true` for a webhook, so the mark follows the words.
-- Outside content is worked out from the saved conversation, so a restart can't lose it. It counts for the last 200 messages, twice what the model gets, so it only clears once the content and the replies written while it was in sight are gone. What the messages don't show, a run remembers in `outside`.
-- Known limit: a nano can repeat outside content in reply after reply. Once the original has left the last 200 messages, the repeats count as clean.
+- When one nano's words or a helper's answer start a run, use `runs::enqueue_carrying`. Pass `gate.has_outside()` from a tool and `approvals::has_outside_content` elsewhere, so the mark follows the words. A routine's run gets the same mark, `outside`, in `routine_runs::queue`: always for a webhook, and otherwise when the routine's name or instruction is marked (`Routine::is_marked`).
+- Outside content is worked out from the saved conversation, so a restart can't lose it. It counts for the last 200 messages, twice what the model gets, so it only clears once the content and the replies written while it was in sight are gone. What the messages don't show, a run remembers in `outside`. A nano can still see a routine's run after that, so such a run marks everything it read, and it counts for as long as the nano sees it. So does a run that could see one, and a routine's run that could see outside content in the chat, but that mark (`repeats_outside`) isn't passed on to a routine's next run, or it would never end.
+- Known limit: a nano, or a routine in run after run, can repeat outside content each time. Once the original is out of sight, the repeats count as clean.
 - A step's calls are answered together: a no covers all of them, and calls with an empty or repeated ID never run. Calls that need no check have already run by then.
 - What counts as a hidden character is written down twice, in `services/hidden.rs` and `resources/js/lib/reveal.ts`. Change both, and add the case to `tests/fixtures/hidden-characters.json`.
 - After saving something a page shows, call `Feed::changed`. Add the prop's name to `LIVE_PROPS` in `resources/js/lib/feed.ts`.

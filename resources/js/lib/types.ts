@@ -6,6 +6,8 @@ export interface SharedProps {
     crew: Member[];
     archived: Archived[];
     mainModel: MainModel | null;
+    /** Empty until the browser has said where they are. */
+    timezone: string | null;
 }
 
 export type ApprovalMode = 'ask' | 'auto' | 'never';
@@ -124,7 +126,9 @@ export interface Said {
     key: string;
     by: 'user' | 'assistant';
     text: string;
-    trigger: 'message' | 'recovery';
+    trigger: 'message' | 'recovery' | 'routine';
+    /** The routine it belongs to. */
+    routine?: string | null;
     files: SentFile[];
     /** When it was saved. A reply that's still being written has no time yet. */
     at?: string;
@@ -145,7 +149,15 @@ export interface ToolOutput {
     value: unknown;
 }
 
-export type Entry = Said | ({ kind: 'used' } & ToolUse);
+/** Older runs of a routine that the chat leaves out. */
+export interface HiddenRuns {
+    kind: 'hidden';
+    key: string;
+    routine: string;
+    runs: number;
+}
+
+export type Entry = Said | ({ kind: 'used' } & ToolUse) | HiddenRuns;
 
 /** What a nano has done in its current step, before it's saved. */
 export interface Draft {
@@ -185,6 +197,59 @@ export interface Computer {
     files: { entries: FileEntry[]; truncated: boolean } | null;
     preview: { path: string; text: string | null } | null;
     error: string | null;
+}
+
+export type WhenKind =
+    | 'manual'
+    | 'hourly'
+    | 'daily'
+    | 'weekdays'
+    | 'weekly'
+    | 'monthly'
+    | 'interval'
+    | 'cron'
+    | 'once';
+
+/** When a routine runs. Only what its kind needs is filled in. */
+export type When = {
+    kind: WhenKind;
+    minute: number | null;
+    time: string | null;
+    /** From 1 for Monday. */
+    weekday: number | null;
+    day: number | null;
+    minutes: number | null;
+    cron: string | null;
+    at: string | null;
+};
+
+export interface RoutineRun {
+    id: number;
+    status: 'queued' | 'running' | 'waiting' | 'completed' | 'failed' | 'stopped';
+    result: string;
+    /** It asked for something, and nobody answered in time. */
+    expired: boolean;
+    started_at: string;
+    webhook: boolean;
+}
+
+export interface Routine {
+    id: number;
+    name: string;
+    instruction: string;
+    /** Its nano wrote some of that after reading something from outside, and nobody checked it. */
+    unchecked: boolean;
+    when: When;
+    active: boolean;
+    next_run_at: string | null;
+    /** It was paused because it kept failing. */
+    gave_up: boolean;
+    /** Its only time has passed. */
+    over: boolean;
+    webhook_id: string | null;
+    /** How many keys its webhook has had. */
+    webhook_version: number;
+    runs: RoutineRun[];
 }
 
 export type FeedEvent =
