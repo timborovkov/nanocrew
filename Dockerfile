@@ -25,7 +25,8 @@ COPY --from=server /app/resources/views ./resources/views
 COPY --from=frontend /app/public ./public
 COPY docker/start.sh ./
 
-ENV APP_ENV=production \
+ENV APP_NAME=Nanocrew \
+    APP_ENV=production \
     APP_DEBUG=false \
     LOG_CHANNEL=stderr \
     DB_CONNECTION=sqlite \
