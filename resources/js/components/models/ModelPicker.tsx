@@ -81,7 +81,8 @@ export default function ModelPicker({ label, url, connectionId, model, fallback 
                         setQuery(next);
                     }
                 }}
-                onValueChange={choose}
+                // Typing on the closed picker would save the first match, before they see it.
+                onValueChange={(option, { reason }) => reason === 'item-press' && choose(option)}
                 onOpenChange={openChange}
                 disabled={saving}
                 autoHighlight
