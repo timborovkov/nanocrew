@@ -8,6 +8,7 @@ const PAGES = [
     { href: '/settings/appearance', label: 'Appearance' },
     { href: '/settings/memory', label: 'Memory' },
     { href: '/settings/models', label: 'Models' },
+    { href: '/settings/timezone', label: 'Timezone' },
 ];
 
 export default function SettingsLayout({ children }: { children: ReactNode }) {

@@ -7,11 +7,12 @@ use laravel::db;
 use laravel::http::UploadedFile;
 use laravel::model::{create, update};
 use laravel::task;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::actions::deliveries::{self, Delivery};
 use crate::actions::nanos::PARTICIPANT;
+use crate::actions::routine_runs;
 use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::uploads;
@@ -102,6 +103,7 @@ pub async fn answer(nano: &Nano, message_id: u64, calls: &[String], approve: boo
             status: RunStatus::Queued,
             approved: Some(approve),
             stopping: false,
+            expired: false,
             attempts: 0,
         })
         .await?;
@@ -223,6 +225,8 @@ async fn finish(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str>) 
             .error(error.map(ToOwned::to_owned))
             .await?;
 
+        routine_runs::ended(run, status).await?;
+
         if stopping || status == RunStatus::Stopped {
             steering::let_go(nano).await
         } else {
@@ -241,7 +245,8 @@ async fn interrupt_command(sandbox: &str) {
     }
 }
 
-async fn start(nano: &Nano) -> laravel::Result<()> {
+/// Get a nano going on what's in its queue. Not in a transaction, because it can't see that yet.
+pub async fn start(nano: &Nano) -> laravel::Result<()> {
     laravel::resolve::<Feed>().await?.changed(nano.user_id, nano.id);
     laravel::resolve::<Runner>().await?.wake(nano.id)
 }
@@ -261,6 +266,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
                 .filter(Run::stopping.eq(false))
                 .update()
                 .status(RunStatus::Waiting)
+                .waiting_since(Some(laravel::now()))
                 .await?;
 
             // Stopped a moment ago, so there's nothing left to ask...
@@ -309,17 +315,15 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         let decisions = pending.iter().fold(Decisions::new(), |decisions, approval| {
             let offered = tools.find(&approval.tool).is_some();
 
-            decisions.with(&approval.id, decide(approved, offered))
+            decisions.with(&approval.id, decide(approved, offered, run.expired))
         });
 
-        agent.approvals(decisions)
+        agent.approvals(decisions).meta(meta(run, run.trigger))
     } else {
         transcript.settle_interrupted_calls(&nano).await?;
 
         if run.prompt_saved || deliveries::recognise(&nano, run).await? {
-            agent
-                .prompt(INTERRUPTED)
-                .meta(json!({ "trigger": Trigger::Recovery, "run_id": run.id }))
+            agent.prompt(INTERRUPTED).meta(meta(run, Trigger::Recovery))
         } else {
             deliver(agent, run, &nano, progress).await?
         }
@@ -334,6 +338,11 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         }
         result => result.map_err(|error| model.explain(error)),
     }
+}
+
+/// What to save with each message of a run, so the chat can tell where it came from.
+fn meta(run: &Run, trigger: Trigger) -> Value {
+    json!({ "trigger": trigger, "run_id": run.id, "routine": run.routine_name })
 }
 
 /// Lets the owner's messages join the run between its steps. Only their own work takes them in.
@@ -362,7 +371,7 @@ async fn deliver(
     let prompt = delivery
         .attachments()
         .fold(agent.prompt(delivery.text()), PendingPrompt::attach)
-        .meta(json!({ "trigger": run.trigger, "run_id": run.id }));
+        .meta(meta(run, run.trigger));
 
     let (conversation_id, changed) = (nano.conversation_id.clone(), progress.announcer());
 
@@ -380,7 +389,14 @@ async fn deliver(
 }
 
 /// A setting may have taken the tool away while the call waited, and then it can't run.
-fn decide(approved: bool, offered: bool) -> Decision {
+fn decide(approved: bool, offered: bool, expired: bool) -> Decision {
+    if expired {
+        return Decision::reject(
+            "Nobody answered within 30 minutes, so this wasn't done. Don't ask again now. Say in your reply \
+             that it wasn't done because nobody approved it in time.",
+        );
+    }
+
     match (approved, offered) {
         (true, true) => Decision::approve(),
         (true, false) => Decision::reject("Your owner said yes, but you don't have this tool any more."),

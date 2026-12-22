@@ -4,7 +4,8 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     approvals, archives, computers, connection_tests, feed, files, images, memories, messages, model_choices,
-    model_connections, nanos, registrations, screenshots, sessions, settings, shared_memories, stops, uploads,
+    model_connections, nanos, registrations, routine_runs, routine_webhooks, routines, screenshots, sessions, settings,
+    shared_memories, stops, timezones, uploads,
 };
 
 pub fn routes(route: &mut Router) {
@@ -59,6 +60,14 @@ pub fn routes(route: &mut Router) {
         route.patch("/memories/{memory}", memories::update);
         route.delete("/memories/{memory}", memories::destroy);
 
+        route.post("/nanos/{nano}/routines", routines::store);
+        route.patch("/routines/{routine}", routines::update);
+        route.delete("/routines/{routine}", routines::destroy);
+        route.post("/routines/{routine}/run", routine_runs::store);
+        route.delete("/routines/{routine}/run", routine_runs::destroy);
+        route.post("/routines/{routine}/webhook", routine_webhooks::store);
+        route.delete("/routines/{routine}/webhook", routine_webhooks::destroy);
+
         route.get("/settings", settings::index);
         route.get("/settings/appearance", settings::appearance);
         route.get("/settings/memory", shared_memories::index);
@@ -69,6 +78,8 @@ pub fn routes(route: &mut Router) {
         route.delete("/settings/models/{model_connection}", model_connections::destroy);
         route.post("/settings/models/{model_connection}/test", connection_tests::store);
         route.put("/settings/main-model", model_choices::main);
+        route.get("/settings/timezone", timezones::show);
+        route.put("/settings/timezone", timezones::update);
     });
 
     // Answers guests itself, so logging in never lands someone on a stream...

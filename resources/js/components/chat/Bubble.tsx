@@ -1,4 +1,5 @@
 // Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
+import { ClockIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import CopyButton from '@/components/chat/CopyButton';
@@ -16,6 +17,10 @@ export function Bubble({ nanoId, entry }: { nanoId: number; entry: Said }) {
         );
     }
 
+    if (entry.routine && entry.by === 'user') {
+        return <RoutineStart name={entry.routine} instruction={entry.text} />;
+    }
+
     if (entry.by === 'user') {
         return <UserBubble nanoId={nanoId} text={entry.text} files={entry.files} />;
     }
@@ -23,9 +28,29 @@ export function Bubble({ nanoId, entry }: { nanoId: number; entry: Said }) {
     return (
         <Row text={entry.text} className="mr-auto">
             <div className="max-w-full min-w-0 rounded-2xl bg-muted px-4 py-2.5 text-body-lg">
+                {entry.routine && (
+                    <p className="flex items-center gap-1.5 pb-1 text-label text-muted-foreground">
+                        <ClockIcon aria-hidden className="size-3.5 shrink-0" />
+                        <span className="min-w-0 wrap-anywhere">{entry.routine}</span>
+                    </p>
+                )}
                 <Markdown text={entry.text} streaming={!entry.at} />
             </div>
         </Row>
+    );
+}
+
+/** Nobody typed this, so it doesn't look like a message. */
+function RoutineStart({ name, instruction }: { name: string; instruction: string }) {
+    return (
+        <details className="mx-auto max-w-full py-2 text-center text-label text-muted-foreground md:max-w-[36rem]">
+            <summary className="cursor-pointer rounded-md wrap-anywhere outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+                Routine started: {name}
+            </summary>
+            <p dir="auto" className="pt-2 wrap-anywhere whitespace-pre-wrap">
+                {instruction}
+            </p>
+        </details>
     );
 }
 

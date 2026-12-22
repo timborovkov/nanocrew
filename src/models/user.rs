@@ -2,6 +2,7 @@ use laravel::auth::{Authenticatable, RememberToken};
 use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
+use laravel::time::tz::TimeZone;
 
 #[model]
 #[derive(Authenticatable)]
@@ -17,8 +18,19 @@ pub struct User {
     /// Their main model, which nanos use unless they have one of their own.
     pub model_connection_id: Option<u64>,
     pub model_name: Option<String>,
+    /// Where their day starts. It's the browser's until they choose one.
+    pub timezone: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl User {
+    pub fn zone(&self) -> TimeZone {
+        self.timezone
+            .as_deref()
+            .and_then(|name| TimeZone::get(name).ok())
+            .unwrap_or(TimeZone::UTC)
+    }
 }
 
 #[factory(User)]

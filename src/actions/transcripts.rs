@@ -23,6 +23,8 @@ pub enum Entry {
         text: String,
         /// What started this, for messages nobody typed.
         trigger: Trigger,
+        /// The routine it belongs to.
+        routine: Option<String>,
         files: Vec<Sent>,
         at: Timestamp,
     },
@@ -63,6 +65,7 @@ struct Row {
 struct Meta {
     trigger: Option<Trigger>,
     run_id: Option<u64>,
+    routine: Option<String>,
 }
 
 struct Saved {
@@ -72,6 +75,7 @@ struct Saved {
     said: String,
     trigger: Trigger,
     run_id: Option<u64>,
+    routine: Option<String>,
     at: Timestamp,
 }
 
@@ -183,6 +187,7 @@ impl Transcript {
                 said: row.content,
                 run_id: meta.run_id,
                 trigger: meta.trigger.unwrap_or(Trigger::Message),
+                routine: meta.routine,
                 at: row.created_at,
             });
         }
@@ -209,6 +214,7 @@ impl Transcript {
                     by: Role::User,
                     text: saved.said.clone(),
                     trigger: saved.trigger,
+                    routine: saved.routine.clone(),
                     files: saved
                         .asked_by()
                         .and_then(|run_id| files.get(&run_id).cloned())
@@ -226,6 +232,7 @@ impl Transcript {
                         by: saved.message.role,
                         text: text.clone(),
                         trigger: saved.trigger,
+                        routine: saved.routine.clone(),
                         files: Vec::new(),
                         at: saved.at,
                     }),
@@ -345,7 +352,7 @@ fn record_result(entries: &mut [Entry], result: &ToolResult) {
 
 fn declined(call: ToolCall) -> ToolResult {
     ToolResult {
-        output: ToolOutput::text("Your owner archived you instead of answering, so this never ran."),
+        output: ToolOutput::text("Your owner stopped you instead of answering, so this never ran."),
         failed: false,
         denied: true,
         ..interrupted(call)

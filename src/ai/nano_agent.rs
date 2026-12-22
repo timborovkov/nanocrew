@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
-use super::tools::{browser, files};
+use super::tools::{browser, files, routines};
 use crate::actions::steering::{self, Steering};
 use crate::models::Nano;
 use crate::services::sandbox::{Browser, Sandbox};
@@ -95,6 +95,10 @@ impl Agent for NanoAgent {
             files::read_file,
             self.asks_first(files::write_file::tool()),
             self.asks_first(files::edit_file::tool()),
+            self.asks_first(routines::create_routine::tool()),
+            routines::list_routines,
+            self.asks_first(routines::change_routine::tool()),
+            self.asks_first(routines::delete_routine::tool()),
         ];
 
         if self.browser == Browser::Ready {

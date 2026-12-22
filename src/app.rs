@@ -5,7 +5,7 @@ use laravel::validation::InvalidInput;
 use laravel::{Application, inertia, model};
 use serde_json::json;
 
-use crate::actions::uploads;
+use crate::actions::{routine_runs, uploads};
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
 use crate::routes;
@@ -40,6 +40,16 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(30.seconds(), recover_runs)
                 .name("recover-runs")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(15.seconds(), routine_runs::start_due)
+                .name("start-due-routines")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(1.minute(), routine_runs::expire_approvals)
+                .name("expire-approvals")
                 .immediately()
                 .when(|host| host.is_server());
             ticks

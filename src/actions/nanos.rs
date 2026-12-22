@@ -3,7 +3,7 @@ use laravel::model::{create, update};
 use laravel::time::Timestamp;
 
 use crate::actions::transcripts::Transcript;
-use crate::actions::{runs, steering, uploads};
+use crate::actions::{routines, runs, steering, uploads};
 use crate::models::{Color, Memory, Nano, Run, RunStatus, User};
 use crate::services::sandbox::Sandbox;
 
@@ -140,6 +140,7 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
         })
         .await?;
 
+        routines::set_aside(nano).await?;
         steering::let_go(nano).await
     })
     .await?;
@@ -153,8 +154,13 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
 }
 
 pub async fn restore(nano: &mut Nano) -> laravel::Result<()> {
-    update!(nano {
-        archived_at: None::<Timestamp>
+    db::transaction(async |_tx| {
+        update!(nano {
+            archived_at: None::<Timestamp>
+        })
+        .await?;
+
+        routines::take_up(nano).await
     })
     .await
 }

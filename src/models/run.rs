@@ -26,6 +26,16 @@ pub struct Run {
     #[default]
     pub stopping: bool,
     pub attempts: u32,
+    /// The routine it belongs to, and what that was called at the time.
+    pub routine_id: Option<u64>,
+    pub routine_name: Option<String>,
+    /// What a webhook sent along. Strangers can write it.
+    pub webhook_body: Option<String>,
+    /// Since when it's been waiting for an answer.
+    pub waiting_since: Option<Timestamp>,
+    /// Nobody answered in time.
+    #[default]
+    pub expired: bool,
     pub error: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -41,6 +51,8 @@ pub enum Trigger {
     Message,
     /// The server restarted partway through a run.
     Recovery,
+    /// One of the nano's routines. Nobody may be watching.
+    Routine,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]

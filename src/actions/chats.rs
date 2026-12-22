@@ -6,7 +6,7 @@ use serde::Serialize;
 use crate::actions::runs;
 use crate::actions::transcripts::{Draft, Entry, Transcript};
 use crate::actions::uploads::{self, Sent};
-use crate::models::{Nano, Run, RunStatus};
+use crate::models::{Nano, Run, RunStatus, Trigger};
 use crate::services::runner::Runner;
 
 /// Everything a chat page shows.
@@ -48,6 +48,8 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
     let unread: Vec<Run> = held
         .into_iter()
         .chain(unfinished)
+        // Nobody wrote a routine's message, so it only shows once there's work to go with it...
+        .filter(|run| run.trigger != Trigger::Routine)
         .filter(|run| !run.prompt_saved && !read.contains(&run.id))
         .collect();
     let mut files = files_of(&read, &unread).await?;
@@ -77,7 +79,16 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
             })
             .collect(),
         draft: runner.draft(nano.id),
-        error: latest.and_then(|run| run.error),
+        error: latest.and_then(why_it_failed),
+    })
+}
+
+fn why_it_failed(run: Run) -> Option<String> {
+    let error = run.error?;
+
+    Some(match run.routine_name {
+        Some(name) => format!("The routine “{name}” failed. {error}"),
+        None => error,
     })
 }
 

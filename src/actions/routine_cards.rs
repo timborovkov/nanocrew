@@ -1,0 +1,142 @@
+use std::collections::HashMap;
+
+use laravel::db;
+use laravel::time::Timestamp;
+use serde::Serialize;
+
+use crate::actions::routine_runs::MAX_FAILURES;
+use crate::actions::{previews, routines};
+use crate::models::{Nano, Routine, RunStatus, When};
+
+const MAX_RUNS: u64 = 10;
+
+const RESULT_CHARS: usize = 280;
+
+/// Enough of a reply to find that many words in.
+const READ_CHARS: usize = 2_000;
+
+/// One routine, as its panel shows it.
+#[derive(Serialize)]
+pub struct Card {
+    id: u64,
+    name: String,
+    instruction: String,
+    when: When,
+    active: bool,
+    next_run_at: Option<Timestamp>,
+    /// It was paused because it kept failing.
+    gave_up: bool,
+    /// It had one time to run, and that has passed.
+    over: bool,
+    webhook_id: Option<String>,
+    /// Newest first.
+    runs: Vec<Past>,
+}
+
+/// One run, going or gone.
+#[derive(Serialize)]
+pub struct Past {
+    id: u64,
+    status: RunStatus,
+    /// The start of what it replied, or why it failed.
+    result: String,
+    /// It wanted to do something, and nobody said yes in time.
+    expired: bool,
+    started_at: Timestamp,
+    /// Whether a webhook started it.
+    webhook: bool,
+}
+
+#[derive(db::FromRow)]
+struct Row {
+    id: u64,
+    routine_id: u64,
+    status: String,
+    error: Option<String>,
+    expired: bool,
+    webhook: bool,
+    created_at: Timestamp,
+}
+
+#[derive(db::FromRow)]
+struct Reply {
+    run_id: u64,
+    content: String,
+}
+
+pub async fn load(nano: &Nano) -> laravel::Result<Vec<Card>> {
+    let zone = routines::zone(nano.user_id).await?;
+    let now = laravel::now().timestamp();
+    let mut history = history(nano).await?;
+
+    Ok(routines::of(nano.id)
+        .await?
+        .into_iter()
+        .map(|routine: Routine| Card {
+            runs: history.remove(&routine.id).unwrap_or_default(),
+            when: routine.schedule.written(&zone),
+            gave_up: !routine.active && routine.failures >= MAX_FAILURES,
+            over: !routine.active && routine.schedule.is_over(now),
+            id: routine.id,
+            name: routine.name,
+            instruction: routine.instruction,
+            active: routine.active,
+            next_run_at: routine.next_run_at,
+            webhook_id: routine.webhook_id,
+        })
+        .collect())
+}
+
+/// The latest runs of each routine.
+async fn history(nano: &Nano) -> laravel::Result<HashMap<u64, Vec<Past>>> {
+    let (nano_id, conversation_id) = (nano.id, nano.conversation_id.as_str());
+
+    let rows: Vec<Row> = db::query!(
+        "SELECT id, routine_id, status, error, expired, webhook_body IS NOT NULL AS webhook, created_at FROM (
+            SELECT *, ROW_NUMBER() OVER (PARTITION BY routine_id ORDER BY id DESC) AS place
+            FROM runs WHERE nano_id = {nano_id} AND routine_id IS NOT NULL
+        ) AS latest WHERE place <= {MAX_RUNS} ORDER BY id DESC"
+    )
+    .select_as()
+    .await?;
+
+    let Some(oldest) = rows.last().map(|row| row.id) else {
+        return Ok(HashMap::new());
+    };
+
+    // The last thing each run said, because that's what it came to...
+    let replies: Vec<Reply> = db::query!(
+        "SELECT json_extract(meta, '$.run_id') AS run_id, content FROM agent_conversation_messages WHERE id IN (
+            SELECT MAX(id) FROM agent_conversation_messages
+            WHERE conversation_id = {conversation_id} AND role = 'assistant' AND content != ''
+            AND json_extract(meta, '$.run_id') >= {oldest} AND json_extract(meta, '$.routine') IS NOT NULL
+            GROUP BY json_extract(meta, '$.run_id')
+        )"
+    )
+    .select_as()
+    .await?;
+    let mut replies: HashMap<_, _> = replies.into_iter().map(|reply| (reply.run_id, reply.content)).collect();
+
+    let mut history: HashMap<u64, Vec<Past>> = HashMap::new();
+
+    for row in rows {
+        let reply = replies.remove(&row.id).map(|reply| shorten(&reply));
+
+        history.entry(row.routine_id).or_default().push(Past {
+            id: row.id,
+            status: serde_json::from_value(row.status.into())?,
+            result: row.error.or(reply).unwrap_or_default(),
+            expired: row.expired,
+            started_at: row.created_at,
+            webhook: row.webhook,
+        });
+    }
+
+    Ok(history)
+}
+
+fn shorten(reply: &str) -> String {
+    let start: String = reply.chars().take(READ_CHARS).collect();
+
+    previews::plain(&start).chars().take(RESULT_CHARS).collect()
+}

@@ -15,10 +15,11 @@ Nanocrew is based on [Rakazo](https://github.com/elie222/rakazo) and built with 
 - Archive a nano you don't need now, and restore it later with everything it had
 - A nano keeps working if you close the tab, and picks up again if the server restarts
 - Send more messages while it works and it reads them at its next step, or stop it
+- Give a nano routines: work it does on a schedule, or when another app calls a webhook. Set them up yourself or ask in the chat
 - Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
 
-Not built yet: scheduled routines, MCP, and chats with several nanos.
+Not built yet: MCP and chats with several nanos.
 
 ## Run it
 
