@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use laravel::ai::{Decision, Decisions, PendingApproval};
+use laravel::db;
 use laravel::model::create;
 use laravel::time::Timestamp;
 use serde::Serialize;
@@ -12,8 +13,10 @@ use crate::actions::uploads;
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
-use crate::models::{ApprovalRule, Effect, Entry, Finding, Memory, Nano, Reviewed, RuleKind, Run, RunStatus, User};
-use crate::services::approvals::{Declared, Lasting, Reach, Rule, Standing, Verdict};
+use crate::models::{
+    ApprovalMode, ApprovalRule, Effect, Entry, Finding, Memory, Nano, Reviewed, RuleKind, Run, RunStatus, User,
+};
+use crate::services::approvals::{Declared, Lasting, Reach, Rule, Site, Standing, Verdict};
 
 /// How many of the owner's earlier messages the checking model reads, and how old they may be.
 const EARLIER_MESSAGES: usize = 3;
@@ -21,13 +24,23 @@ const EARLIER_FOR: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// What a run knows about asking, kept up to date before every step and shared by its agents.
 #[derive(Clone, Default)]
-pub struct Gate(Arc<Mutex<Option<Standing>>>);
+pub struct Gate {
+    standing: Arc<Mutex<Option<Standing>>>,
+    run_id: Option<u64>,
+}
 
 impl Gate {
+    pub fn of(run: &Run) -> Self {
+        Self {
+            run_id: Some(run.id),
+            ..Self::default()
+        }
+    }
+
     /// Read the rules again, and whether outside content has come in.
     pub async fn refresh(&self, nano: &Nano) -> laravel::Result<Standing> {
         let mut now = standing(nano).await?;
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.standing.lock().unwrap_or_else(PoisonError::into_inner);
 
         // Within one run it never goes back, however much comes after it...
         now.outside |= kept.as_ref().is_some_and(|kept| kept.outside);
@@ -38,17 +51,56 @@ impl Gate {
 
     /// Whether a call has to wait. Before anything is known, it does.
     pub fn holds(&self, tool: &str, arguments: &Value) -> bool {
-        let standing = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-
-        standing
-            .as_ref()
-            .is_none_or(|standing| standing.decide(tool, arguments) != Verdict::Allow)
+        self.read(|standing| standing.decide(tool, arguments) != Verdict::Allow)
+            .unwrap_or(true)
     }
 
     pub fn refuses_page(&self, address: &str) -> Option<String> {
-        let standing = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        self.read(|standing| standing.refuses_page(address)).flatten()
+    }
 
-        standing.as_ref()?.refuses_page(address)
+    pub fn blocked_hosts(&self) -> Vec<String> {
+        self.read(Standing::blocked_hosts).unwrap_or_default()
+    }
+
+    /// Whether outside content has come in. Pass it on with `runs::enqueue_carrying` whenever this
+    /// nano's words start work somewhere else.
+    pub fn has_outside(&self) -> bool {
+        self.read(|standing| standing.outside).unwrap_or(true)
+    }
+
+    /// Whether what the nano saves now may be a stranger's words that nobody looks at.
+    pub fn saves_unchecked(&self) -> bool {
+        self.read(|standing| standing.outside && standing.mode == ApprovalMode::Never)
+            .unwrap_or(true)
+    }
+
+    /// The nano was shown something from outside that its conversation won't say, so it's written
+    /// down on the run.
+    pub async fn saw_outside(&self) -> laravel::Result<()> {
+        if let Some(run_id) = self.run_id {
+            Run::query()
+                .filter(Run::id.eq(run_id))
+                .filter(Run::outside.eq(false))
+                .update()
+                .outside(true)
+                .await?;
+        }
+
+        let mut standing = self.standing.lock().unwrap_or_else(PoisonError::into_inner);
+
+        if let Some(standing) = standing.as_mut() {
+            standing.outside = true;
+        }
+
+        Ok(())
+    }
+
+    /// Nothing before the rules are known.
+    fn read<T>(&self, get: impl FnOnce(&Standing) -> T) -> Option<T> {
+        let standing = self.standing.lock().unwrap_or_else(PoisonError::into_inner);
+
+        standing.as_ref().map(get)
     }
 }
 
@@ -81,12 +133,36 @@ async fn standing(nano: &Nano) -> laravel::Result<Standing> {
 /// only once outside content is out of the model's sight, as in Rakazo. The transcript covers twice
 /// as many messages as the model gets, so by then the replies that were written while the model
 /// could still see it are gone too.
-async fn has_outside_content(nano: &Nano) -> laravel::Result<bool> {
+pub async fn has_outside_content(nano: &Nano) -> laravel::Result<bool> {
     let transcript = Transcript::load(nano).await?;
 
     // The owner may have sent a file without having read it...
-    Ok(transcript.brings_outside() || !uploads::of_runs(transcript.run_ids()).await?.is_empty())
+    Ok(transcript.brings_outside()
+        || !uploads::of_runs(transcript.run_ids()).await?.is_empty()
+        || has_outside_run(nano, &transcript).await?)
 }
+
+/// Whether a run that wrote part of this conversation brought in something the messages don't show.
+async fn has_outside_run(nano: &Nano, transcript: &Transcript) -> laravel::Result<bool> {
+    let active = Run::status.is_in([RunStatus::Running, RunStatus::Waiting]);
+    let read = Run::prompt_saved.eq(true);
+
+    Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::outside.eq(true))
+        // Its row changed when it ended, so one from before the oldest message left nothing here...
+        .filter(match transcript.reaches_back_to() {
+            Some(oldest) => active | (read & Run::updated_at.ge(oldest)),
+            None => active | read,
+        })
+        .exists()
+        .await
+}
+
+/// Said about every call in a step when some have no ID, or share one. An answer to one of those could
+/// count for another.
+const UNCLEAR: &str =
+    "This didn't run, because the calls in this step couldn't be told apart. Try again, one call at a time.";
 
 /// What happens to the calls a run stopped for.
 pub enum Settled {
@@ -99,14 +175,20 @@ pub enum Settled {
 /// Go through the calls a nano is waiting on. Blocked ones are refused, the checking model answers
 /// those it may, and the rest go to the owner.
 pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_review: bool) -> laravel::Result<Settled> {
-    let pending = Transcript::load(nano).await?.pending_approvals();
+    let mut transcript = Transcript::load(nano).await?;
+
+    if transcript.repair_call_ids().await? {
+        return Ok(Settled::Resume(Decisions::reject_all(UNCLEAR)));
+    }
+
+    let pending = transcript.pending_approvals();
     let standing = gate.refresh(nano).await?;
     let mut reviewed = Vec::with_capacity(pending.len());
 
     for call in pending {
         let entry = entry(shown, &call).await?;
         let finding = match standing.decide(&call.tool, &call.arguments) {
-            Verdict::Allow => Finding::Passed,
+            Verdict::Allow => Finding::Allowed,
             Verdict::Refuse(reason) => Finding::Refused(reason),
             Verdict::Ask => Finding::Asked(None),
             Verdict::Review if !may_review => Finding::Asked(Some(
@@ -132,6 +214,13 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
         });
     }
 
+    // The owner may have changed their mind while the model was thinking...
+    let standing = gate.refresh(nano).await?;
+
+    for item in &mut reviewed {
+        item.finding = again(standing.decide(&item.tool, &item.arguments), item.finding.clone());
+    }
+
     if reviewed.iter().any(needs_owner) {
         return Ok(Settled::Waiting(reviewed));
     }
@@ -140,7 +229,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
         Decisions::new(),
         |decisions, item| {
             let decision = match item.finding {
-                Finding::Passed => Decision::approve(),
+                Finding::Allowed | Finding::Passed => Decision::approve(),
                 Finding::Refused(reason) => Decision::reject(reason),
                 Finding::Asked(_) => Decision::reject("Your owner hasn't answered this."),
             };
@@ -148,6 +237,18 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
             decisions.with(item.call, decision)
         },
     )))
+}
+
+/// What still holds of a finding under the rules as they are now.
+fn again(verdict: Verdict, finding: Finding) -> Finding {
+    match (verdict, finding) {
+        (Verdict::Refuse(reason), _) => Finding::Refused(reason),
+        // Only the rules let it through, and now they don't...
+        (Verdict::Ask, Finding::Allowed | Finding::Passed) | (Verdict::Review, Finding::Allowed) => {
+            Finding::Asked(None)
+        }
+        (_, finding) => finding,
+    }
 }
 
 fn needs_owner(item: &Reviewed) -> bool {
@@ -219,7 +320,7 @@ async fn entry(shown: &Shown, call: &PendingApproval) -> laravel::Result<Option<
 }
 
 /// Turn the owner's answer into one for each waiting call. It covers only what they were shown, and
-/// a rule they've added since still counts.
+/// a rule they've added since still counts. A no covers the whole step.
 pub async fn resolve(
     nano: &Nano,
     approved: bool,
@@ -228,10 +329,22 @@ pub async fn resolve(
     gate: &Gate,
     offers: impl Fn(&str) -> bool,
 ) -> laravel::Result<Decisions> {
+    // Runs that waited before this was checked...
+    if Transcript::load(nano).await?.repair_call_ids().await? {
+        return Ok(Decisions::reject_all(UNCLEAR));
+    }
+
     let standing = gate.refresh(nano).await?;
+    let asked = reviewed.and_then(|reviewed| reviewed.iter().find(|item| needs_owner(item)));
+    let turned_down = asked.map_or("something", |item| item.tool.as_str());
 
     Ok(pending.iter().fold(Decisions::new(), |decisions, call| {
-        let decision = answer(&standing, approved, reviewed, call, offers(&call.tool));
+        let decision = match answer(&standing, approved, reviewed, call, offers(&call.tool)) {
+            Decision::Approve if !approved => Decision::reject(format!(
+                "Your owner said no to {turned_down} in the same step, so this didn't run either."
+            )),
+            decision => decision,
+        };
 
         decisions.with(&call.id, decision)
     }))
@@ -257,7 +370,9 @@ fn answer(
         (_, Finding::Asked(_)) if !approved => Decision::reject("Your owner said no to this."),
         // A setting may have taken the tool away while the call waited, and then it can't run...
         _ if !offered => Decision::reject("You don't have this tool any more."),
-        (Verdict::Ask, Finding::Passed) => Decision::reject("Your owner wants to be asked about this. Try it again."),
+        (Verdict::Ask, Finding::Allowed | Finding::Passed) | (Verdict::Review, Finding::Allowed) => {
+            Decision::reject("Your owner wants to be asked about this. Try it again.")
+        }
         _ => Decision::approve(),
     }
 }
@@ -352,4 +467,78 @@ pub async fn set_rule(user_id: u64, kind: RuleKind, value: &str, effect: Effect)
     .await?;
 
     Ok(())
+}
+
+/// Turn an allow into a block, or back. A block covers every port, so it goes without one.
+pub async fn change_rule(rule: ApprovalRule, effect: Effect) -> laravel::Result<()> {
+    let value = match rule.kind {
+        RuleKind::Site => Site::typed(&rule.value, effect).map(|site| site.to_string()),
+        RuleKind::Tool => None,
+    }
+    .unwrap_or_else(|| rule.value.clone());
+
+    db::transaction(async |_tx| {
+        set_rule(rule.user_id, rule.kind, &value, effect).await?;
+
+        if value != rule.value {
+            ApprovalRule::query()
+                .filter(ApprovalRule::id.eq(rule.id))
+                .delete()
+                .await?;
+        }
+
+        Ok(())
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_only_the_rules_allowed_needs_a_check_once_they_change() {
+        let reason = || "blocked".to_owned();
+
+        for (verdict, finding, now) in [
+            (Verdict::Allow, Finding::Allowed, Finding::Allowed),
+            (Verdict::Review, Finding::Allowed, Finding::Asked(None)),
+            (Verdict::Ask, Finding::Allowed, Finding::Asked(None)),
+            (Verdict::Review, Finding::Passed, Finding::Passed),
+            (Verdict::Ask, Finding::Passed, Finding::Asked(None)),
+            (Verdict::Allow, Finding::Asked(None), Finding::Asked(None)),
+            (Verdict::Refuse(reason()), Finding::Passed, Finding::Refused(reason())),
+        ] {
+            assert_eq!(again(verdict, finding), now);
+        }
+    }
+
+    #[test]
+    fn an_answer_covers_no_call_the_rules_stopped_allowing() {
+        let call: PendingApproval =
+            serde_json::from_value(serde_json::json!({ "id": "a", "tool": "run_command", "arguments": {} }))
+                .expect("a call");
+        let reviewed = [Reviewed {
+            call: call.id.clone(),
+            tool: call.tool.clone(),
+            arguments: call.arguments.clone(),
+            finding: Finding::Allowed,
+            entry: None,
+        }];
+
+        for (mode, approves) in [
+            (ApprovalMode::Never, true),
+            (ApprovalMode::Auto, false),
+            (ApprovalMode::Ask, false),
+        ] {
+            let standing = Standing {
+                mode,
+                rules: Vec::new(),
+                outside: false,
+            };
+            let decision = answer(&standing, true, Some(&reviewed), &call, true);
+
+            assert_eq!(matches!(decision, Decision::Approve), approves, "{mode:?}");
+        }
+    }
 }

@@ -15,14 +15,19 @@ pub async fn open_page(
     #[validate(min_length = 1, max_length = 2000)]
     address: String,
 ) -> laravel::Result<Value> {
-    untrusted(agent, sandbox.open_page(&agent.nano.sandbox, &address).await?)
+    untrusted(
+        agent,
+        browser(agent, &sandbox)
+            .open_page(&agent.nano.sandbox, &address)
+            .await?,
+    )
 }
 
 /// Read the page that's open in your browser again. Lists what you can click or type in, each with
 /// a ref such as e5.
 #[ai::tool(sequential)]
 pub async fn read_page(agent: &NanoAgent, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
-    untrusted(agent, sandbox.read_page(&agent.nano.sandbox).await?)
+    untrusted(agent, browser(agent, &sandbox).read_page(&agent.nano.sandbox).await?)
 }
 
 /// Click something on the open page, then read the page again.
@@ -46,7 +51,9 @@ pub async fn click(
         reference: &target,
         label: &label,
     };
-    let page = sandbox.use_control(&agent.nano.sandbox, &target, Act::Click).await?;
+    let page = browser(agent, &sandbox)
+        .use_control(&agent.nano.sandbox, &target, Act::Click)
+        .await?;
 
     untrusted(agent, page)
 }
@@ -78,7 +85,9 @@ pub async fn type_text(
         label: &label,
     };
     let act = Act::Type { text: &text, submit };
-    let page = sandbox.use_control(&agent.nano.sandbox, &target, act).await?;
+    let page = browser(agent, &sandbox)
+        .use_control(&agent.nano.sandbox, &target, act)
+        .await?;
 
     untrusted(agent, page)
 }
@@ -87,12 +96,22 @@ pub async fn type_text(
 /// `read_page` when you need to know what's on the page.
 #[ai::tool(sequential)]
 pub async fn take_screenshot(agent: &NanoAgent, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
-    let screenshot = keep_screenshot(&agent.nano, &sandbox).await?;
+    let screenshot = keep_screenshot(&agent.nano, browser(agent, &sandbox), |address| {
+        agent.gate.refuses_page(address)
+    })
+    .await?;
 
     Ok(json!({
         "screenshot": screenshot.id,
         "note": "Your owner can see this screenshot. You can't.",
     }))
+}
+
+/// The browser, kept away from what the owner blocks. Every tool gets it from here.
+fn browser<'a>(agent: &NanoAgent, sandbox: &'a Sandbox) -> &'a Sandbox {
+    sandbox.block_hosts(&agent.nano.sandbox, agent.gate.blocked_hosts());
+
+    sandbox
 }
 
 /// A page can lead anywhere by itself, so where it ended up is checked too.

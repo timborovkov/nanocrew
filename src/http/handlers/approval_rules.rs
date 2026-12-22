@@ -29,7 +29,7 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let value = match input.kind {
         RuleKind::Tool => input.value,
-        RuleKind::Site => match Site::typed(&input.value) {
+        RuleKind::Site => match Site::typed(&input.value, input.effect) {
             Some(site) => site.to_string(),
             None => invalid!(value => "Enter a site, such as example.com."),
         },
@@ -50,15 +50,13 @@ pub async fn update(
     feed: Inject<Feed>,
     Valid(input): Valid<EditRule>,
 ) -> laravel::Result<Redirect> {
-    let ApprovalRule {
-        user_id, kind, value, ..
-    } = approval_rule;
+    let user_id = approval_rule.user_id;
 
-    if !fits(kind, &value, input.effect) {
+    if !fits(approval_rule.kind, &approval_rule.value, input.effect) {
         invalid!(effect => "This tool can only be blocked.");
     }
 
-    approvals::set_rule(user_id, kind, &value, input.effect).await?;
+    approvals::change_rule(approval_rule, input.effect).await?;
     feed.shared_changed(user_id);
 
     Ok(redirect!(index))

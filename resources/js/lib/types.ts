@@ -75,6 +75,8 @@ export interface Memory {
     id: number;
     text: string;
     by_owner: boolean;
+    /** Whether a nano saved it after reading something from outside, and nobody checked it. */
+    unchecked: boolean;
     author_id: number | null;
     updated_at: string;
 }

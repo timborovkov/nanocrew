@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use laravel::ai::{ContentPart, Message, PendingApproval, Role, ToolCall, ToolOutput, ToolResult};
@@ -192,6 +192,78 @@ impl Transcript {
             messages,
             awaiting_approval,
         })
+    }
+
+    /// When the oldest message here was written, if there may be older ones the model can't see.
+    pub fn reaches_back_to(&self) -> Option<Timestamp> {
+        let full = self.messages.len() as u64 >= MAX_ROWS;
+
+        self.messages.first().filter(|_| full).map(|saved| saved.at)
+    }
+
+    /// Give the calls in the latest step IDs of their own, if some have none or share one. Returns
+    /// whether they needed it.
+    ///
+    /// Answers and results find their call by its ID, so without this one call's yes could count for
+    /// another. Some servers send calls like that.
+    pub async fn repair_call_ids(&mut self) -> laravel::Result<bool> {
+        let Some(last) = self
+            .messages
+            .iter()
+            .rposition(|saved| saved.message.role == Role::Assistant)
+        else {
+            return Ok(false);
+        };
+        let step = self.messages[last].id;
+        let (reply, results) = self.messages[last..].split_at_mut(1);
+        let mut seen = HashSet::new();
+
+        if reply[0]
+            .message
+            .tool_calls()
+            .all(|call| !call.id.is_empty() && seen.insert(call.id.as_str()))
+        {
+            return Ok(false);
+        }
+
+        let mut results: Vec<_> = results
+            .iter_mut()
+            .flat_map(|saved| &mut saved.message.content)
+            .filter_map(|part| match part {
+                ContentPart::ToolResult(result) => Some(result),
+                _ => None,
+            })
+            .collect();
+
+        for (index, part) in reply[0].message.content.iter_mut().enumerate() {
+            let ContentPart::ToolCall(call) = part else {
+                continue;
+            };
+            let id = format!("call_{step}_{index}");
+            let answer = results.iter().position(|result| {
+                result.id == call.id && result.name == call.name && result.arguments == call.arguments
+            });
+
+            if let Some(answer) = answer {
+                results.swap_remove(answer).id.clone_from(&id);
+            }
+
+            call.id = id;
+        }
+
+        db::transaction(async |_tx| {
+            for saved in &self.messages[last..] {
+                db::table("agent_conversation_messages")
+                    .filter(db::col("id").eq(saved.id))
+                    .update(values! { payload: serde_json::to_string(&saved.message)? })
+                    .await?;
+            }
+
+            Ok(())
+        })
+        .await?;
+
+        Ok(true)
     }
 
     /// The runs whose message is in this part of the conversation.

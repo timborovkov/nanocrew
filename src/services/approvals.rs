@@ -1,3 +1,5 @@
+use std::net::{Ipv4Addr, Ipv6Addr};
+
 use laravel::http::client::reqwest::Url;
 use serde::Serialize;
 use serde_json::Value;
@@ -134,19 +136,45 @@ impl Site {
 
         // Both spellings of a name lead to the same place...
         let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+        let host = plain_ipv4(&host).unwrap_or(host);
         let is_plain = |c: char| c.is_ascii_alphanumeric() || "-._:[]".contains(c);
 
         (!host.is_empty() && host.chars().all(is_plain)).then(|| Self { host, port: url.port() })
     }
 
     /// Read what someone typed for a rule, with or without the `https://`.
-    pub fn typed(text: &str) -> Option<Self> {
+    ///
+    /// A block covers every port. An allowed site means its usual ones, unless another is given.
+    /// `ruleSite` in `resources/js/lib/approvals.ts` shows someone the same before they save it.
+    pub fn typed(text: &str, effect: Effect) -> Option<Self> {
         let text = text.trim();
-
-        if text.contains("://") {
+        let has_scheme = text.contains("://");
+        let site = if has_scheme {
             Self::of(text)
         } else {
             Self::of(&format!("https://{text}"))
+        }?;
+        let is_usual = !has_scheme && site.port == Some(80);
+
+        Some(Self {
+            port: site.port.filter(|_| effect == Effect::Allow && !is_usual),
+            ..site
+        })
+    }
+
+    /// Every way the browser may write this host.
+    fn spellings(&self) -> Vec<String> {
+        match self.host.parse::<Ipv4Addr>() {
+            Ok(address) => {
+                let [a, b, c, d] = address.octets().map(u16::from);
+
+                vec![
+                    self.host.clone(),
+                    format!("[::ffff:{:x}:{:x}]", (a << 8) | b, (c << 8) | d),
+                ]
+            }
+            Err(_) if self.host.starts_with('[') => vec![self.host.clone()],
+            Err(_) => vec![self.host.clone(), format!("{}.", self.host)],
         }
     }
 
@@ -158,6 +186,13 @@ impl Site {
                 .strip_suffix(&other.host)
                 .is_some_and(|rest| rest.ends_with('.'))
     }
+}
+
+/// An IPv4 address in IPv6 clothes leads to the same place as the plain one.
+fn plain_ipv4(host: &str) -> Option<String> {
+    let address: Ipv6Addr = host.strip_prefix('[')?.strip_suffix(']')?.parse().ok()?;
+
+    address.to_ipv4_mapped().map(|address| address.to_string())
 }
 
 /// Something that's always allowed, or never.
@@ -216,11 +251,7 @@ impl Standing {
             (Reach::Unknown, _) => Verdict::Ask,
             (Reach::Looks, _) | (_, ApprovalMode::Never) => Verdict::Allow,
             // These are what planted text aims for, so no rule skips the check...
-            (Reach::Lasts(kind), mode) => match (kind, self.outside, mode) {
-                (Lasting::Instructions, false, _) | (_, true, ApprovalMode::Ask) => Verdict::Ask,
-                (_, true, _) => Verdict::Review,
-                (Lasting::Memory | Lasting::Routine, false, _) => Verdict::Allow,
-            },
+            (Reach::Lasts(kind), mode) => lasting(kind, self.outside, mode),
             (Reach::Acts, _) if self.has(RuleKind::Tool, tool, Effect::Allow) => Verdict::Allow,
             (Reach::Visits(_), _) if self.has(RuleKind::Tool, tool, Effect::Allow) => Verdict::Allow,
             (Reach::Visits(_), _) if site.flatten().is_some_and(|site| self.allows(&site)) => Verdict::Allow,
@@ -229,13 +260,21 @@ impl Standing {
         }
     }
 
-    /// Why a nano may not read the page at an address, if its owner blocked the site. A page can lead
-    /// there by itself.
+    /// Why a nano may not see the page at an address, if its owner blocked the site. A page can lead
+    /// anywhere by itself.
     pub fn refuses_page(&self, address: &str) -> Option<String> {
+        self.blocked_sites().next()?;
+
         match Site::of(address) {
             Some(site) => self.blocks(&site).then(|| blocked(&site)),
-            None => None,
+            // The browser's own error page, for one, which is where a blocked site ends up...
+            None => Some("The browser isn't on a normal web page, and your owner blocked some sites.".into()),
         }
+    }
+
+    /// The hosts the browser may not reach, along with everything under them.
+    pub fn blocked_hosts(&self) -> Vec<String> {
+        self.blocked_sites().flat_map(|site| site.spellings()).collect()
     }
 
     fn has(&self, kind: RuleKind, value: &str, effect: Effect) -> bool {
@@ -258,7 +297,17 @@ impl Standing {
         self.rules
             .iter()
             .filter(|rule| rule.kind == RuleKind::Site && rule.effect == Effect::Block)
-            .filter_map(|rule| Site::typed(&rule.value))
+            .filter_map(|rule| Site::typed(&rule.value, Effect::Block))
+    }
+}
+
+fn lasting(kind: Lasting, outside: bool, mode: ApprovalMode) -> Verdict {
+    match (kind, outside, mode) {
+        (_, _, ApprovalMode::Never) => Verdict::Allow,
+        // The rest of a nano's work follows from these, so only its owner answers for them...
+        (Lasting::Instructions, _, _) | (_, true, ApprovalMode::Ask) => Verdict::Ask,
+        (Lasting::Memory | Lasting::Routine, true, ApprovalMode::Auto) => Verdict::Review,
+        (Lasting::Memory | Lasting::Routine, false, _) => Verdict::Allow,
     }
 }
 
@@ -439,18 +488,98 @@ mod tests {
     fn a_rule_is_read_the_same_way_as_an_address() {
         for text in ["example.com", " https://Example.com/path ", "EXAMPLE.com."] {
             assert_eq!(
-                Site::typed(text).map(|site| site.to_string()).as_deref(),
+                Site::typed(text, Effect::Allow).map(|site| site.to_string()).as_deref(),
                 Some("example.com")
             );
         }
 
         for text in ["", "*.example.com", "ftp://example.com", "a b.com"] {
-            assert!(Site::typed(text).is_none(), "{text}");
+            assert!(Site::typed(text, Effect::Allow).is_none(), "{text}");
         }
 
         assert_eq!(
-            Site::typed("b\u{fc}cher.test").map(|site| site.host).as_deref(),
+            Site::typed("b\u{fc}cher.test", Effect::Allow)
+                .map(|site| site.host)
+                .as_deref(),
             Some("xn--bcher-kva.test")
         );
+    }
+
+    #[test]
+    fn a_port_only_matters_for_an_allowed_site() {
+        for (text, allowed, blocked) in [
+            ("example.com:80", "example.com", "example.com"),
+            ("example.com:443", "example.com", "example.com"),
+            ("http://example.com:80", "example.com", "example.com"),
+            ("example.com:8443", "example.com:8443", "example.com"),
+        ] {
+            for (effect, expected) in [(Effect::Allow, allowed), (Effect::Block, blocked)] {
+                let site = Site::typed(text, effect).expect("a site").to_string();
+
+                assert_eq!(site, expected, "{text}");
+            }
+        }
+
+        let standing = standing(
+            ApprovalMode::Ask,
+            false,
+            vec![rule(RuleKind::Site, "example.com", Effect::Allow)],
+        );
+        assert_eq!(
+            standing.decide("open_page", &open("http://example.com/")),
+            Verdict::Allow
+        );
+    }
+
+    #[test]
+    fn nothing_unreadable_gets_past_a_block() {
+        let blocking = standing(
+            ApprovalMode::Never,
+            false,
+            vec![rule(RuleKind::Site, "10.1.2.3", Effect::Block)],
+        );
+
+        for address in [
+            "http://10.1.2.3",
+            "http://[::ffff:10.1.2.3]/",
+            "http://[::ffff:a01:203]:8080",
+            "http://167838211",
+            "https://a!b.example.com",
+            "blob:https://example.com/1",
+            "chrome-error://chromewebdata/",
+        ] {
+            assert!(
+                matches!(blocking.decide("open_page", &open(address)), Verdict::Refuse(_)),
+                "{address}"
+            );
+            assert!(blocking.refuses_page(address).is_some(), "{address}");
+        }
+
+        assert_eq!(blocking.blocked_hosts(), ["10.1.2.3", "[::ffff:a01:203]"]);
+
+        // Without a block there's nothing to get past...
+        let open_to_all = standing(ApprovalMode::Never, false, Vec::new());
+        assert!(open_to_all.refuses_page("blob:https://example.com/1").is_none());
+    }
+
+    #[test]
+    fn everything_that_lasts_has_its_own_door() {
+        use ApprovalMode::{Ask, Auto, Never};
+
+        for (kind, outside, verdicts) in [
+            (Lasting::Memory, false, [Verdict::Allow, Verdict::Allow]),
+            (Lasting::Memory, true, [Verdict::Ask, Verdict::Review]),
+            (Lasting::Routine, false, [Verdict::Allow, Verdict::Allow]),
+            (Lasting::Routine, true, [Verdict::Ask, Verdict::Review]),
+            (Lasting::Instructions, false, [Verdict::Ask, Verdict::Ask]),
+            (Lasting::Instructions, true, [Verdict::Ask, Verdict::Ask]),
+        ] {
+            assert_eq!(
+                [Ask, Auto].map(|mode| lasting(kind, outside, mode)),
+                verdicts,
+                "{kind:?} {outside}"
+            );
+            assert_eq!(lasting(kind, outside, Never), Verdict::Allow);
+        }
     }
 }

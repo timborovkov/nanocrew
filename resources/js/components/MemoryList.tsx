@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { listMemories } from '@/lib/memory';
+import { reveal } from '@/lib/reveal';
 import { inBackground } from '@/lib/saves';
 import { shortTime } from '@/lib/time';
 import type { Memory, SharedProps } from '@/lib/types';
@@ -117,7 +118,8 @@ function Entry({ memory, onEdit }: { memory: Memory; onEdit: () => void }) {
 
     return (
         <>
-            <p className="text-body break-words whitespace-pre-wrap">{memory.text}</p>
+            <p className="text-body break-words whitespace-pre-wrap">{reveal(memory.text)}</p>
+            {memory.unchecked && <Unchecked memory={memory} />}
             <div className="mt-1 flex items-center gap-1">
                 <p className="min-w-0 flex-1 truncate text-label text-muted-foreground">
                     {author} ·{' '}
@@ -135,6 +137,28 @@ function Entry({ memory, onEdit }: { memory: Memory; onEdit: () => void }) {
                 <DeleteMemory memory={memory} />
             </div>
         </>
+    );
+}
+
+/** Keeping it as it is counts as the owner's word, just like editing it. */
+function Unchecked({ memory }: { memory: Memory }) {
+    const { transform, patch, processing } = useForm({});
+
+    function keep() {
+        transform(() => ({ text: memory.text, seen: memory.text }));
+        patch(`/memories/${memory.id}`, inBackground);
+    }
+
+    return (
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-muted px-3 py-2">
+            <p className="min-w-48 flex-1 text-body-sm text-muted-foreground">
+                Nobody checked this. The nano saved it after reading something from outside, such as
+                a web page.
+            </p>
+            <Button variant="secondary" size="sm" disabled={processing} onClick={keep}>
+                Looks right
+            </Button>
+        </div>
     );
 }
 

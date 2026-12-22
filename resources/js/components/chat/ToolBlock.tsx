@@ -8,13 +8,15 @@ interface Props {
     use: ToolUse;
     /** Set while its owner has to answer it. */
     asked?: Question;
+    /** Whether it waits because something else in its step does. */
+    held: boolean;
     /** Whether the nano is still at it. A call left without a result is over once it stops. */
     working: boolean;
 }
 
-export default function ToolBlock({ nanoId, use, asked, working }: Props) {
+export default function ToolBlock({ nanoId, use, asked, held, working }: Props) {
     const view = describeTool(use, asked?.entry);
-    const note = asked ? undefined : memoryNote(use);
+    const note = asked || held ? undefined : memoryNote(use);
 
     if (note) {
         return <p className="my-1 border-l-2 pl-3 text-body text-muted-foreground">{note}</p>;
@@ -31,7 +33,7 @@ export default function ToolBlock({ nanoId, use, asked, working }: Props) {
                     {lines && <span className="text-muted-foreground"> ({lines})</span>}
                 </code>
                 <span className="shrink-0 text-muted-foreground">
-                    {statusOf(use, view, Boolean(asked), working)}
+                    {asked ? 'waiting for you' : held ? 'waiting' : statusOf(use, view, working)}
                 </span>
             </figcaption>
             {view.input && (
@@ -55,11 +57,7 @@ export default function ToolBlock({ nanoId, use, asked, working }: Props) {
     );
 }
 
-function statusOf(use: ToolUse, view: ToolView, waiting: boolean, working: boolean): string {
-    if (waiting) {
-        return 'waiting for you';
-    }
-
+function statusOf(use: ToolUse, view: ToolView, working: boolean): string {
     if (use.denied) {
         return 'not run';
     }

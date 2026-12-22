@@ -30,6 +30,10 @@ pub struct Run {
     /// The owner said stop, but the run hasn't ended yet. A restart shouldn't pick it up again.
     #[default]
     pub stopping: bool,
+    /// It brought words from outside that the conversation doesn't show: its message was passed on by
+    /// something that had read some, or the nano was shown an unchecked memory.
+    #[default]
+    pub outside: bool,
     pub attempts: u32,
     pub error: Option<String>,
     pub created_at: Timestamp,
@@ -58,7 +62,8 @@ impl Trigger {
         }
     }
 
-    /// Whether the message holds words from outside: another nano's, or whatever a webhook sent.
+    /// Whether the message always holds words from outside, such as whatever a webhook sent. When it
+    /// depends on who sent it, say so with `runs::enqueue_carrying` instead.
     pub fn brings_outside(self) -> bool {
         match self {
             Self::Message | Self::Recovery => false,
@@ -80,6 +85,9 @@ pub struct Reviewed {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", content = "reason", rename_all = "snake_case")]
 pub enum Finding {
+    /// The rules let it through without a check, for as long as they do.
+    Allowed,
+    /// The checking model said yes.
     Passed,
     Refused(String),
     /// The owner decides, with a reason if there's more to say than that.

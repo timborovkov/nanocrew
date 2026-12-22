@@ -55,11 +55,29 @@ pub async fn enqueue(nano: &Nano, trigger: Trigger, prompt: &str) -> laravel::Re
     enqueue_with_files(nano, trigger, prompt, &[]).await
 }
 
+/// `enqueue`, for a message that something else passes on: another nano, a helper with its answer, or
+/// a routine. `outside` says whether whoever wrote it had taken in outside content, so the mark
+/// follows the words. A nano's tool gets it from `Gate::has_outside`, and anything else from
+/// `approvals::has_outside_content`.
+pub async fn enqueue_carrying(nano: &Nano, trigger: Trigger, prompt: &str, outside: bool) -> laravel::Result<Run> {
+    queue(nano, trigger, prompt, &[], outside).await
+}
+
 pub async fn enqueue_with_files(
     nano: &Nano,
     trigger: Trigger,
     prompt: &str,
     files: &[UploadedFile],
+) -> laravel::Result<Run> {
+    queue(nano, trigger, prompt, files, false).await
+}
+
+async fn queue(
+    nano: &Nano,
+    trigger: Trigger,
+    prompt: &str,
+    files: &[UploadedFile],
+    outside: bool,
 ) -> laravel::Result<Run> {
     let kept = uploads::keep(nano, files).await?;
 
@@ -76,6 +94,7 @@ pub async fn enqueue_with_files(
             prompt: prompt,
             prompt_saved: false,
             steers: trigger == Trigger::Message && steering::allowed(nano).await?,
+            outside: outside,
             attempts: 0,
         })
         .await?;
@@ -334,7 +353,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     let browser = laravel::resolve::<Sandbox>().await?.browser().await;
     let (approved, reviewed) = (run.approved, run.review.take());
-    let (shown, gate) = (Shown::default(), Gate::default());
+    let (shown, gate) = (Shown::default(), Gate::of(run));
 
     // An answer counts once. If this stops partway, asking again beats running something twice...
     if approved.is_some() {

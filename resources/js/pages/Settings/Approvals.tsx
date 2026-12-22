@@ -14,7 +14,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
-import { MODE_IDS, MODES, ruleName, ruleScope, toolName } from '@/lib/approvals';
+import { MODE_IDS, MODES, ruleName, ruleScope, ruleSite, toolName } from '@/lib/approvals';
 import { inBackground, inTurn } from '@/lib/saves';
 import type { ApprovalMode, MainModel, Rule } from '@/lib/types';
 
@@ -50,8 +50,10 @@ export default function Approvals({
                     Checking model
                 </h2>
                 <p className="mb-4 text-body text-muted-foreground">
-                    Checks actions on Auto. It sees the action and your own messages, not what the
-                    nano read. Without one, you’re asked.
+                    Checks actions on Auto. It gets your messages, the action, any memory entry it
+                    changes, and the nano’s name, role and instructions, even if it’s from another
+                    provider. The nano may have put things it read in the action. Without a checking
+                    model, you’re asked.
                 </p>
                 <ModelPicker
                     label="Model"
@@ -209,6 +211,7 @@ function AddRule({ tools }: { tools: ListedTool[] }) {
     const value = isSite ? data.value : target;
     const allowed = canAllow(tools, { kind, value });
     const effect = allowed ? data.effect : 'block';
+    const covered = isSite ? ruleSite(value, effect) : value;
     const names: Record<string, string> = {
         [SITE]: 'A site',
         ...Object.fromEntries(tools.map(({ name }) => [name, toolName(name)])),
@@ -271,9 +274,9 @@ function AddRule({ tools }: { tools: ListedTool[] }) {
                     )}
                 </Field>
             )}
-            {value.trim() && (
+            {covered && (
                 <p className="text-body-sm break-words text-muted-foreground">
-                    {ruleScope({ kind, value: value.trim(), effect })}
+                    {ruleScope({ kind, value: covered, effect })}
                 </p>
             )}
             <Button type="submit" variant="secondary" disabled={processing || value.trim() === ''}>

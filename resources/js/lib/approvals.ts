@@ -1,5 +1,5 @@
 import { reveal } from '@/lib/reveal';
-import type { ApprovalMode, Question, Rule, RuleTarget } from '@/lib/types';
+import type { ApprovalMode, Chat, Question, Rule, RuleTarget, ToolUse } from '@/lib/types';
 
 interface Choice {
     label: string;
@@ -11,7 +11,7 @@ export const MODE_IDS: ApprovalMode[] = ['ask', 'auto', 'never'];
 export const MODES: Record<ApprovalMode, Choice> = {
     ask: {
         label: 'Ask',
-        detail: 'You say yes before a nano runs a command, changes a file or uses the web.',
+        detail: 'You say yes before a nano runs a command, changes a file or uses the web. Once it has read something from outside, you also say yes to what it saves to memory.',
     },
     auto: {
         label: 'Auto',
@@ -19,7 +19,7 @@ export const MODES: Record<ApprovalMode, Choice> = {
     },
     never: {
         label: 'Never ask',
-        detail: 'Nanos act without asking. What they save to memory isn’t checked either, even after reading a web page. Blocks still count.',
+        detail: 'Nanos act without asking. What they save to memory isn’t checked either, even after reading a web page, and shared memory carries it to all your nanos. Blocks still count.',
     },
 };
 
@@ -46,6 +46,44 @@ export function toolName(tool: string): string {
 
 export function ruleName({ kind, value }: RuleTarget): string {
     return kind === 'tool' ? toolName(value) : value;
+}
+
+/**
+ * The site a rule will be saved for, or nothing if it can't be one. The server has the last word, in
+ * `Site::typed` in `src/services/approvals.rs`.
+ */
+export function ruleSite(text: string, effect: Rule['effect']): string | undefined {
+    const typed = text.trim();
+    const hasScheme = typed.includes('://');
+    const address = hasScheme ? typed : `https://${typed}`;
+
+    if (!URL.canParse(address)) {
+        return undefined;
+    }
+
+    const { protocol, hostname, port } = new URL(address);
+    const host = plainAddress(hostname.replace(/\.+$/, ''));
+
+    if (!/^https?:$/.test(protocol) || !/^[a-z0-9\-._:[\]]+$/.test(host)) {
+        return undefined;
+    }
+
+    // A block covers every port, and an allowed site its usual ones...
+    const isUsual = port === '' || (!hasScheme && port === '80');
+
+    return effect === 'block' || isUsual ? host : `${host}:${port}`;
+}
+
+/** An IPv4 address in IPv6 clothes leads to the same place as the plain one. */
+function plainAddress(host: string): string {
+    const [, high, low] = /^\[::ffff:([0-9a-f]+):([0-9a-f]+)\]$/.exec(host) ?? [];
+
+    return high && low
+        ? [high, low]
+              .map((part) => Number.parseInt(part, 16))
+              .flatMap((part) => [part >> 8, part & 255])
+              .join('.')
+        : host;
 }
 
 /** Exactly how much a rule covers, so nobody allows more than they meant to. */
@@ -89,6 +127,18 @@ export function question(asked: Question[]): string {
 }
 
 const MEMORY = new Set(['remember', 'correct_memory', 'forget_memory']);
+
+/** Whether a call waits because its step does. Nothing in a step runs until its owner answers. */
+export function isHeld(use: ToolUse, chat: Pick<Chat, 'approvals_in'>): boolean {
+    return chat.approvals_in !== null && !use.output && use.key.startsWith(`${chat.approvals_in}-`);
+}
+
+/** What else the answer decides. */
+export function alsoHeld(count: number): string {
+    return count === 1
+        ? 'One more action in this step waits for your answer. Deny stops it too.'
+        : `${count} more actions in this step wait for your answer. Deny stops them too.`;
+}
 
 /** Why the owner is asked, once each. A model may have written it, so nothing in it stays hidden. */
 export function reasons(asked: Question[]): string[] {

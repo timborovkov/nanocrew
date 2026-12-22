@@ -13,7 +13,7 @@ import {
     AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { question, reasons, ruleName, ruleScope } from '@/lib/approvals';
+import { alsoHeld, question, reasons, ruleName, ruleScope } from '@/lib/approvals';
 import type { Question, RuleTarget } from '@/lib/types';
 
 interface Props {
@@ -21,11 +21,13 @@ interface Props {
     /** The message the calls are in, because a provider can use their IDs again later. */
     messageId: number | null;
     asked: Question[];
+    /** How many other calls in the same step wait for the answer. */
+    held: number;
     /** The rule that would cover all of them, if there is one. */
     offer: RuleTarget | null;
 }
 
-export default function ApprovalCard({ nanoId, messageId, asked, offer }: Props) {
+export default function ApprovalCard({ nanoId, messageId, asked, held, offer }: Props) {
     const [sending, setSending] = useState(false);
 
     function answer(approve: boolean, always = false) {
@@ -53,6 +55,7 @@ export default function ApprovalCard({ nanoId, messageId, asked, offer }: Props)
                         {reason}
                     </p>
                 ))}
+                {held > 0 && <p className="text-body-sm text-muted-foreground">{alsoHeld(held)}</p>}
             </div>
             <div className="flex flex-wrap gap-2">
                 <Button variant="secondary" disabled={sending} onClick={() => answer(false)}>

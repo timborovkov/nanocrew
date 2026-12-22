@@ -71,7 +71,7 @@ async fn other_people_cannot_reach_a_computer(app: Application) -> laravel::Resu
 
     sandbox.start(&nano.sandbox).await?;
     sandbox.write_file(&nano.sandbox, "a.txt", b"private").await?;
-    let screenshot = computers::take_screenshot(&nano, &sandbox).await?.id;
+    let screenshot = computers::take_screenshot(&nano, &sandbox, |_| None).await?.id;
 
     for path in [
         "files?path=a.txt".to_owned(),
@@ -192,8 +192,8 @@ async fn resetting_deletes_files_and_screenshots(app: Application) -> laravel::R
     let (_, other) = self::nano(true).await?;
 
     sandbox.write_file(&nano.sandbox, "a.txt", b"gone").await?;
-    computers::take_screenshot(&nano, &sandbox).await?;
-    computers::take_screenshot(&other, &sandbox).await?;
+    computers::take_screenshot(&nano, &sandbox, |_| None).await?;
+    computers::take_screenshot(&other, &sandbox, |_| None).await?;
 
     app.delete(format!("/nanos/{}/computer", nano.id))
         .acting_as(&user)
@@ -211,10 +211,10 @@ async fn resetting_deletes_files_and_screenshots(app: Application) -> laravel::R
 async fn old_screenshots_are_dropped(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake_with_browser());
     let (_, nano) = nano(true).await?;
-    let first = computers::take_screenshot(&nano, &sandbox).await?;
+    let first = computers::take_screenshot(&nano, &sandbox, |_| None).await?;
 
     for _ in 0..50 {
-        computers::take_screenshot(&nano, &sandbox).await?;
+        computers::take_screenshot(&nano, &sandbox, |_| None).await?;
     }
 
     assert_eq!(Screenshot::query().count().await?, 50);
