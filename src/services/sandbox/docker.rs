@@ -22,7 +22,7 @@ const GRACE: Duration = Duration::from_secs(10);
 /// Keeps a container for each nano.
 pub struct Docker {
     pub config: SandboxConfig,
-    host: Host,
+    pub host: Host,
 }
 
 /// Where the containers are.

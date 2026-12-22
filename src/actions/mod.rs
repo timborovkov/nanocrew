@@ -1,4 +1,5 @@
 pub mod approvals;
+pub mod backups;
 pub mod chats;
 pub mod computers;
 pub mod crew;

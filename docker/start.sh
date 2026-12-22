@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts Nanocrew in its image. Hosts like Railway give the volume to root, so only this part runs as root.
+# Starts Nanocrew in its image, or runs one of its commands, like `start.sh backup`. Hosts like Railway give the volume to root, so only this part runs as root.
 set -eu
 
 mkdir -p storage/app storage/logs
@@ -20,4 +20,14 @@ fi
 chown -R nanocrew: storage
 export SERVER_PORT="${PORT:-8000}"
 
-exec setpriv --reuid nanocrew --regid nanocrew --init-groups sh -c './nanocrew migrate --force && exec ./nanocrew serve'
+# With the machine's Docker handed in, nanocrew needs the group its socket belongs to there.
+groups=--init-groups
+if [ -S /var/run/docker.sock ]; then
+    groups="--groups=$(stat --format %g /var/run/docker.sock)"
+fi
+
+if [ $# -gt 0 ]; then
+    exec setpriv --reuid nanocrew --regid nanocrew "$groups" ./nanocrew "$@"
+fi
+
+exec setpriv --reuid nanocrew --regid nanocrew "$groups" sh -c './nanocrew migrate --force && exec ./nanocrew serve'
