@@ -60,6 +60,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, nano: Nano) -> larav
         props! {
             nano => &nano,
             chat => chat,
+            modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
         },
     ))
 }

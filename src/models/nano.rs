@@ -15,6 +15,9 @@ pub struct Nano {
     pub memory: String,
     /// Whether commands run without asking the owner first.
     pub auto_approve: bool,
+    /// The model it thinks with, or its owner's main model if this is empty.
+    pub model_connection_id: Option<u64>,
+    pub model_name: Option<String>,
     #[serde(skip)]
     pub conversation_id: String,
     #[serde(skip)]

@@ -10,7 +10,7 @@ use tokio::time::Instant;
 
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::transcripts::{Draft, Transcript};
-use crate::ai::NanoAgent;
+use crate::ai::{ChosenModel, NanoAgent, RunFailure};
 use crate::models::{Nano, Run, RunStatus, Trigger};
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
@@ -45,16 +45,20 @@ pub async fn enqueue(nano: &Nano, trigger: Trigger, prompt: &str) -> laravel::Re
 /// Answer the approval a nano is waiting on, and let it carry on.
 ///
 /// Returns false if those exact calls aren't waiting any more.
-pub async fn answer(nano: &Nano, calls: &[String], approve: bool) -> laravel::Result<bool> {
+pub async fn answer(nano: &Nano, message_id: u64, calls: &[String], approve: bool) -> laravel::Result<bool> {
     let answered = db::transaction(async |_tx| {
         let waiting = Run::query()
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::status.eq(RunStatus::Waiting))
             .first()
             .await?;
-        let pending = Transcript::load(nano).await?.pending_approvals();
+        let transcript = Transcript::load(nano).await?;
+        let pending = transcript.pending_approvals();
 
-        let same_calls = pending.len() == calls.len() && pending.iter().all(|approval| calls.contains(&approval.id));
+        // Some providers reuse the IDs of calls, so the message they're in has to match too...
+        let same_calls = transcript.latest_reply() == Some(message_id)
+            && pending.len() == calls.len()
+            && pending.iter().all(|approval| calls.contains(&approval.id));
 
         let Some(mut run) = waiting.filter(|_| same_calls) else {
             return Ok(false);
@@ -146,11 +150,12 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
             .await?;
         }
         Some(Err(error)) => {
+            let reason = RunFailure::reason(&error).to_owned();
             laravel::report(error);
 
             update!(run {
                 status: RunStatus::Failed,
-                error: Some("Something went wrong. Check your AI provider settings and the server log.".to_owned()),
+                error: Some(reason),
             })
             .await?;
         }
@@ -170,6 +175,8 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 }
 
 async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Result<Outcome> {
+    // Chosen once, so changing a model or key never disturbs a run that already started...
+    let model = ChosenModel::of(&nano).await?;
     let transcript = Transcript::load(&nano).await?;
     let pending = transcript.pending_approvals();
     let conversation_id = nano.conversation_id.clone();
@@ -211,7 +218,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let changed = progress.announcer();
 
     // By now the framework has saved the prompt, and it hasn't called the provider yet...
-    let prompt = prompt.on_start(move |_, _, _| {
+    let prompt = model.apply(prompt).on_start(move |_, _, _| {
         let changed = changed.clone();
 
         async move {
@@ -228,7 +235,9 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         }
     });
 
-    follow(prompt, progress).await
+    follow(prompt, &model, progress)
+        .await
+        .map_err(|error| model.explain(error))
 }
 
 fn decide(approved: bool) -> Decision {
@@ -239,7 +248,11 @@ fn decide(approved: bool) -> Decision {
     }
 }
 
-async fn follow(prompt: PendingPrompt<NanoAgent>, progress: &Progress) -> laravel::Result<Outcome> {
+async fn follow(
+    prompt: PendingPrompt<NanoAgent>,
+    model: &ChosenModel,
+    progress: &Progress,
+) -> laravel::Result<Outcome> {
     let mut events: Stream<String> = prompt.stream();
     let mut draft = Draft::default();
     let mut last_sent = Instant::now();
@@ -280,6 +293,7 @@ async fn follow(prompt: PendingPrompt<NanoAgent>, progress: &Progress) -> larave
                 draft.returned(&result);
                 unsent = true;
             }
+            Event::StepFinish(step) => model.check_finished(&step)?,
             Event::Finished(response) => {
                 return Ok(if response.is_awaiting_approval() {
                     Outcome::NeedsApproval

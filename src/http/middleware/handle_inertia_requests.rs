@@ -1,7 +1,7 @@
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 
-use crate::actions::crew;
+use crate::actions::{crew, models};
 use crate::models::User;
 
 pub struct HandleInertiaRequests;
@@ -14,10 +14,13 @@ impl inertia::Middleware for HandleInertiaRequests {
             None => Vec::new(),
         };
 
+        let main_model = user.as_ref().map(models::main_model);
+
         Ok(props! {
             appName => laravel::config().app.name.clone(),
             userName => user.map(|user| user.name),
             crew => crew,
+            mainModel => main_model,
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
         })
     }
