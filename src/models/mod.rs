@@ -1,4 +1,5 @@
 pub mod approval_rule;
+pub mod leftover_computer;
 pub mod mcp_server;
 pub mod mcp_tool;
 pub mod memory;
@@ -13,6 +14,7 @@ pub mod upload;
 pub mod user;
 
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
+pub use leftover_computer::LeftoverComputer;
 pub use mcp_server::{McpServer, McpServerPolicy, SignIn};
 pub use mcp_tool::{McpTool, Review, ToolRule};
 pub use memory::{Memory, MemoryPolicy};

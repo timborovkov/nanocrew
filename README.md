@@ -45,6 +45,16 @@ Open <http://localhost:8000> and sign up. The first account owns the install, an
 
 Connect a model in Settings, under Models. For a default that everyone on the install can use, put a key in `.env` as `ANTHROPIC_API_KEY`, or change `AI_PROVIDER`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
 
+### Give nanos more tools
+
+The standard image is plain Debian, and a nano without internet access can't install anything. Build the one that comes with Python, Node.js, Git, and libraries for spreadsheets, charts, Word files and PDFs:
+
+```sh
+docker build --tag nanocrew-computer docker/computer
+```
+
+Then set `SANDBOX_IMAGE=nanocrew-computer` in `.env` and restart. It has no browser.
+
 ### Behind a reverse proxy
 
 If nginx, Caddy or a load balancer sits in front, set `TRUSTED_PROXIES` in `.env` to its address or network, like `127.0.0.1` or `10.0.0.0/8`, with commas between several. Without it, everyone seems to come from the same address, so one person guessing webhook keys counts for all who guess. List only your own proxies, because Nanocrew believes what they say about where a request comes from. `*` trusts whatever connects, so use it only if nothing else can reach the port.
@@ -77,6 +87,32 @@ Memories saved before this version aren't marked as unchecked, even if a nano sa
 
 Known limit: a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
 
+### Run it on Railway
+
+[Railway](https://railway.com) services can't run Docker, so there each nano gets a [Railway Sandbox](https://docs.railway.com/sandboxes): a virtual machine of its own, with its usual container inside. The sandbox sleeps after 5 idle minutes, which costs nothing, and wakes when the nano needs it. This needs the Hobby or Pro plan, because on others Railway deletes idle sandboxes.
+
+1. Create a service from this repository. It builds the `Dockerfile`.
+2. Attach a volume at `/app/storage`. The database, uploads and the key that protects saved provider keys are there, so without it every deploy starts from nothing. Set `APP_KEY` yourself if you'd rather keep that key elsewhere.
+3. Set these variables on the service:
+
+```sh
+APP_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
+TRUSTED_PROXIES=*
+# Optional, for nanos with more tools.
+SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
+```
+
+Add `SIGN_UP_CODE` too, with something long and random that only you know.
+
+4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`. Nanos can chat without it, but have no computer.
+5. Give the service a domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
+
+Keep it at one replica, and don't turn on app sleeping: nanos work in the background.
+
+A nano's files only exist in its sandbox. Deleting the sandbox in Railway deletes them. Programs a nano left running stop when its sandbox sleeps. Nanos can't have a browser on Railway yet.
+
+A nano keeps the version of `SANDBOX_IMAGE` its sandbox first downloaded. For a newer one, name it by its digest, like `ghcr.io/timborovkov/nanocrew-computer@sha256:…`. Every nano moves to it the next time its computer turns on, and files in `/workspace` are kept. Resetting a computer also gets a newer image, but deletes its files.
+
 ## Security
 
 Nanos run commands a model wrote, so treat this as software for you and people you trust.
@@ -89,6 +125,7 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Connected services can read what a nano sends them, and what they send back is written by others. It's marked as untrusted, like web pages. A tool that's new or that changed asks you again, whatever you allowed before. What tools say about themselves is written by others too, so read it on the connection's page. Until you've looked at a tool as it is now, a nano that has it also asks before it saves to memory or sets up a routine on Ask, and the checking model looks at it on Auto.
 - Connections only go to addresses on the internet. To let the first account use a server on your own network, set `CONNECTIONS_ON_OWN_NETWORK=true` in `.env`.
 - Signing in to a service sends you back to `APP_URL`, so set that to the address you open Nanocrew at.
+- On Railway, `RAILWAY_SANDBOX_TOKEN` can change everything in its environment, so give Nanocrew a project of its own. Nanos never get the token, and their sandboxes are kept off the project's private network.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
 - Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again.
 - Only the first account can connect a model server on Nanocrew's own network, such as Ollama on localhost. Others need a public `https://` address.
