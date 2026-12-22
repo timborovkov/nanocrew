@@ -435,7 +435,7 @@ async fn old_memory_text_becomes_entries_without_losing_any(_app: Application) -
     let nano = nano_of(&User::factory().create().await?).await?;
     let long = "word ".repeat(500);
     let old = format!(
-        "Written by hand,\nover two lines.\n\n- Likes oats.\n- Has a list:\n  - oats\n  - rye\n- Pays with a <card>.\n\nAllergies:\n- nuts\n- shellfish\n\n{long}\n{}",
+        "Written by hand,\nover two lines.\n\n- Likes oats.\n- Has a list:\n  - oats\n  - rye\n- Pays with a <card>.\n\nAllergies:\n\n- nuts\n- shellfish\n\n{long}\n{}",
         "ä".repeat(1_500)
     );
 

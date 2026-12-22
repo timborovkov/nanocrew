@@ -60,7 +60,16 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 
 /// Each bullet becomes an entry of its own, and so does each paragraph.
 fn entries(memory: &str) -> Vec<String> {
-    let lines: Vec<&str> = memory.lines().collect();
+    let mut lines: Vec<&str> = Vec::new();
+
+    for line in memory.lines() {
+        // A heading stays with what it's about, even with space between them...
+        if line.trim().is_empty() && lines.last().is_some_and(|line| is_heading(line)) {
+            continue;
+        }
+
+        lines.push(line);
+    }
 
     lines
         .split(|line| line.trim().is_empty())
@@ -74,6 +83,10 @@ fn entries(memory: &str) -> Vec<String> {
         .flat_map(|entry| pieces(entry.trim()))
         .filter(|piece| !piece.is_empty())
         .collect()
+}
+
+fn is_heading(line: &str) -> bool {
+    line.starts_with('#') || (line.trim_end().ends_with(':') && unbulleted(line).is_none())
 }
 
 fn unbulleted(line: &str) -> Option<&str> {
