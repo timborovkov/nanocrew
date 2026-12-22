@@ -3,7 +3,7 @@
     "type": "module",
     "packageManager": "bun@1.5.0",
     "scripts": {
-        "dev": "concurrently --kill-others --names server,vite --prefix-colors blue,magenta \"bun run dev:server\" \"bun run dev:vite\"",
+        "dev": "bun run --parallel dev:server dev:vite",
         "dev:server": "nodemon --watch src --watch database/migrations --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run\"",
         "dev:vite": "vite dev",
         "build": "vite build",
@@ -33,7 +33,6 @@
         "@types/bun": "1.5.0",
         "@types/react": "19.3.4",
         "@types/react-dom": "19.3.0",
-        "concurrently": "10.1.0",
         "lefthook": "2.3.3",
         "nodemon": "3.1.14",
         "react-doctor": "0.9.23"

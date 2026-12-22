@@ -2,6 +2,10 @@
 # Give a bad release time to be noticed before it gets here.
 minimumReleaseAge = 259200
 
+# Run tools like Vite on Bun, even when Node is installed.
+[run]
+bun = true
+
 [lint]
 typeAware = true
 maxWarnings = 0
