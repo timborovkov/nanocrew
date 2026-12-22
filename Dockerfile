@@ -23,6 +23,7 @@ RUN useradd --system nanocrew
 COPY --from=server /app/target/release/nanocrew ./
 COPY --from=server /app/resources/views ./resources/views
 COPY --from=frontend /app/public ./public
+COPY docker/start.sh ./
 
 ENV APP_ENV=production \
     APP_DEBUG=false \
@@ -33,6 +34,5 @@ ENV APP_ENV=production \
     QUEUE_CONNECTION=database \
     SERVER_HOST=0.0.0.0
 
-# The database and uploads are in /app/storage, so mount a volume there. It starts out empty, and hosts
-# like Railway give it to root, so only that part runs as root.
-CMD ["sh", "-c", "mkdir -p storage/app storage/logs && chown -R nanocrew: storage && export SERVER_PORT=${PORT:-8000} && exec setpriv --reuid nanocrew --regid nanocrew --init-groups sh -c './nanocrew migrate --force && exec ./nanocrew serve'"]
+# The database, uploads and APP_KEY are in /app/storage, so mount a volume there. It starts out empty.
+CMD ["./start.sh"]

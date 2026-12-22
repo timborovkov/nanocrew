@@ -72,12 +72,11 @@ Known limit: a page can lay an invisible frame from another site over its own bu
 [Railway](https://railway.com) services can't run Docker, so there each nano gets a [Railway Sandbox](https://docs.railway.com/sandboxes): a virtual machine of its own, with its usual container inside. The sandbox sleeps after 5 idle minutes, which costs nothing, and wakes when the nano needs it. This needs the Hobby or Pro plan, because on others Railway deletes idle sandboxes.
 
 1. Create a service from this repository. It builds the `Dockerfile`.
-2. Attach a volume at `/app/storage`. The database and uploads are there, so without it every deploy starts from nothing.
+2. Attach a volume at `/app/storage`. The database, uploads and the key that protects saved provider keys are there, so without it every deploy starts from nothing. Set `APP_KEY` yourself if you'd rather keep that key elsewhere.
 3. In the project's settings, under Tokens, create a token for the service's environment.
 4. Set these variables on the service:
 
 ```sh
-APP_KEY=                 # "base64:" and the output of: openssl rand -base64 32
 APP_URL=                 # https:// and the service's domain
 RAILWAY_SANDBOX_TOKEN=   # the token from step 3
 TRUSTED_PROXIES=*
