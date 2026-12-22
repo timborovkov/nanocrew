@@ -85,9 +85,7 @@ async fn start_if_due(routine_id: u64) -> laravel::Result<()> {
             return Ok(None);
         }
 
-        let next = routine
-            .schedule
-            .next(routine.next_run_at, &zone(routine.user_id).await?, now);
+        let next = routine.schedule.next(routine.next_run_at, &zone(&routine).await?, now);
         let active = next.is_some() || routine.webhook_id.is_some();
 
         update!(routine {
@@ -155,6 +153,7 @@ pub async fn queue(routine: &Routine, nano: &Nano, cause: Cause<'_>) -> laravel:
 
     create!(Run {
         nano: nano,
+        user_id: routine.user_id,
         trigger: Trigger::Routine,
         status: RunStatus::Queued,
         prompt: &routine.instruction,
@@ -339,7 +338,7 @@ pub async fn forget_webhook(run: &Run) -> laravel::Result<()> {
         webhook_body: None,
         ..run.clone()
     };
-    let told = told(&nano, &without).await?.unwrap_or_default();
+    let told = told(&without).await?.unwrap_or_default();
     let (said, payload) = (run.prompt.as_str(), serde_json::to_string(&Message::user(told))?);
 
     // A run that was cut off has a second message, which only says so...
@@ -361,13 +360,13 @@ pub async fn forget_webhook(run: &Run) -> laravel::Result<()> {
 }
 
 /// What the model reads for a routine's run. The owner only sees the instruction.
-pub async fn told(nano: &Nano, run: &Run) -> laravel::Result<Option<String>> {
+pub async fn told(run: &Run) -> laravel::Result<Option<String>> {
     let Some(name) = &run.routine_name else {
         return Ok(None);
     };
     // The nano may have chosen the name, so it can't end its quotes and go on...
     let name = name.replace(['“', '”', '<', '\n'], " ");
-    let zone = zone(nano.user_id).await?;
+    let zone = zone(run).await?;
     let started = run
         .created_at
         .to_zoned_datetime(zone)

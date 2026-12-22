@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::actions::routine_runs::MAX_FAILURES;
 use crate::actions::{previews, routines};
-use crate::models::{Nano, Routine, RunStatus, When};
+use crate::models::{Nano, RunStatus, When};
 
 const MAX_RUNS: u64 = 10;
 
@@ -68,18 +68,17 @@ struct Reply {
 }
 
 pub async fn load(nano: &Nano) -> laravel::Result<Vec<Card>> {
-    let zone = routines::zone(nano.user_id).await?;
     let now = laravel::now().timestamp();
     let mut history = history(nano).await?;
 
-    Ok(routines::of(nano.id)
-        .await?
-        .into_iter()
-        .map(|routine: Routine| Card {
+    let mut cards = Vec::new();
+
+    for routine in routines::of(nano.id).await? {
+        cards.push(Card {
+            when: routine.schedule.written(&routines::zone(&routine).await?),
             unchecked: routine.is_marked(),
             webhook_version: routine.webhook_version,
             runs: history.remove(&routine.id).unwrap_or_default(),
-            when: routine.schedule.written(&zone),
             gave_up: !routine.active && routine.failures >= MAX_FAILURES,
             over: !routine.active && routine.webhook_id.is_none() && routine.schedule.is_over(now),
             id: routine.id,
@@ -88,8 +87,10 @@ pub async fn load(nano: &Nano) -> laravel::Result<Vec<Card>> {
             active: routine.active,
             next_run_at: routine.next_run_at,
             webhook_id: routine.webhook_id,
-        })
-        .collect())
+        });
+    }
+
+    Ok(cards)
 }
 
 /// The latest runs of each routine.

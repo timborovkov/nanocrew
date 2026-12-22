@@ -5,13 +5,15 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::Nano;
+use super::{Nano, User};
 
 /// One piece of work for a nano, from the message that asked for it to the final reply.
 #[model]
 pub struct Run {
     pub id: u64,
     pub nano_id: u64,
+    /// Who the nano works for in this run. See `Person`.
+    pub user_id: u64,
     pub trigger: Trigger,
     pub status: RunStatus,
     pub prompt: String,
@@ -71,6 +73,8 @@ pub struct Run {
     pub updated_at: Timestamp,
     #[belongs_to]
     pub nano: BelongsTo<Nano>,
+    #[belongs_to]
+    pub user: BelongsTo<User>,
 }
 
 /// What asked for a run.

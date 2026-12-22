@@ -1,0 +1,431 @@
+//! What a nano does for someone other than the person who hired it.
+
+use std::time::Duration;
+
+use app::actions::nanos::open_conversation;
+use app::actions::routine_runs::{self, Cause};
+use app::actions::routines::{self, Author, Saved};
+use app::actions::transcripts::Transcript;
+use app::actions::{chats, runs};
+use app::ai::{ChosenModel, NanoAgent, Reviewer};
+use app::models::{
+    ApprovalMode, ApprovalRule, Effect, ModelConnection, Nano, Person, Provider, RuleKind, Run, RunStatus, Trigger,
+    User, When,
+};
+use app::services::runner::Runner;
+use app::services::sandbox::Sandbox;
+use laravel::ai::{self, Agent, Reply};
+use laravel::db::{self, values};
+use laravel::http::client;
+use laravel::model::{create, update};
+use laravel::testing::prelude::*;
+use serde_json::Value;
+
+#[path = "../database/migrations/2026_12_25_120000_say_whose_runs_they_are.rs"]
+mod say_whose_runs_they_are;
+
+fn with_a_server_key() -> Application {
+    app::testing::configure()
+        .with_env("ANTHROPIC_API_KEY", "sk-ant-from-the-server-5555")
+        .create()
+}
+
+/// A nano, who hired it, and someone else it works for.
+async fn shared() -> laravel::Result<(User, User, Nano)> {
+    let ann = User::factory().create().await?;
+    let ben = User::factory().create().await?;
+    let nano = Nano::factory().for_(Nano::user, &ann).create().await?;
+    open_conversation(&nano).await?;
+
+    Ok((ann, ben, nano))
+}
+
+async fn settle(nano: &Nano) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+
+    for _ in 0..1500 {
+        if !runner.is_active(nano.id) {
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("the nano never finished");
+}
+
+async fn say(nano: &Nano, person: &User, message: &str) -> laravel::Result<()> {
+    runs::enqueue(nano, person, Trigger::Message, message).await?;
+
+    settle(nano).await
+}
+
+async fn all_runs(nano: &Nano) -> laravel::Result<Vec<Run>> {
+    Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .order_by(Run::id.asc())
+        .get()
+        .await
+}
+
+async fn statuses(nano: &Nano) -> laravel::Result<Vec<RunStatus>> {
+    Ok(all_runs(nano).await?.into_iter().map(|run| run.status).collect())
+}
+
+/// Who said what, oldest first, leaving out commands.
+async fn said(nano: &Nano) -> laravel::Result<Vec<String>> {
+    let chat = serde_json::to_value(chats::load(nano).await?)?;
+    let entries = chat["entries"].as_array().cloned().unwrap_or_default();
+
+    Ok(entries
+        .iter()
+        .filter_map(|entry| entry["text"].as_str().map(ToOwned::to_owned))
+        .collect())
+}
+
+/// Wait until this run is at work on a command.
+async fn wait_for_command(nano: &Nano) -> laravel::Result<()> {
+    for _ in 0..500 {
+        let chat = serde_json::to_value(chats::load(nano).await?)?;
+
+        if chat["entries"].as_array().map_or(0, Vec::len) >= 2 {
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("the command never started");
+}
+
+fn command(command: &str) -> Reply {
+    Reply::call("run_command", json!({ "command": command }))
+}
+
+async fn key(user: &User, key: &str) -> laravel::Result<ModelConnection> {
+    create!(ModelConnection {
+        user: user,
+        provider: Provider::Anthropic,
+        encrypted_key: Some(laravel::crypt::encrypt_string(key)?),
+        models: Vec::new(),
+        checked: true,
+        version: key,
+    })
+    .await
+}
+
+fn anthropic_says(text: &str) -> String {
+    [
+        json!({ "type": "message_start", "message": { "id": "m", "type": "message", "role": "assistant", "content": [], "model": "x", "usage": { "input_tokens": 1, "output_tokens": 0 } } }),
+        json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }),
+        json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": text } }),
+        json!({ "type": "content_block_stop", "index": 0 }),
+        json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 1 } }),
+        json!({ "type": "message_stop" }),
+    ]
+    .iter()
+    .map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap_or_default()))
+    .collect()
+}
+
+#[laravel::test(app = with_a_server_key)]
+async fn everyone_pays_with_their_own_key(_app: Application) -> laravel::Result<()> {
+    let (mut ann, mut ben, mut nano) = shared().await?;
+    let anns = key(&ann, "sk-ant-ann").await?;
+    let bens = key(&ben, "sk-ant-ben").await?;
+    let http = client::fake().with("api.anthropic.com/v1/messages", anthropic_says("Hello."));
+    let used = || {
+        http.sent()
+            .iter()
+            .map(|request| {
+                (
+                    request.header("x-api-key").unwrap_or_default().to_owned(),
+                    request.data()["model"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    update!(ann {
+        model_connection_id: Some(anns.id),
+        model_name: Some("anns-main".to_owned())
+    })
+    .await?;
+    update!(nano {
+        model_connection_id: Some(anns.id),
+        model_name: Some("anns-choice".to_owned())
+    })
+    .await?;
+
+    say(&nano, &ann, "Hi").await?;
+    say(&nano, &ben, "Hi").await?;
+    update!(ben {
+        model_connection_id: Some(bens.id),
+        model_name: Some("bens-main".to_owned())
+    })
+    .await?;
+    say(&nano, &ben, "Hi").await?;
+
+    let used = used();
+    assert_eq!(used[0], ("sk-ant-ann".to_owned(), "anns-choice".to_owned()));
+    assert_eq!(used[1].0, "sk-ant-from-the-server-5555");
+    assert_eq!(used[2], ("sk-ant-ben".to_owned(), "bens-main".to_owned()));
+
+    // The one who checks what the nano does is each person's own choice too...
+    update!(ann {
+        approval_connection_id: Some(anns.id),
+        approval_model_name: Some("anns-checker".to_owned())
+    })
+    .await?;
+    assert!(ChosenModel::for_approvals(&ann).await?.is_some());
+    assert!(ChosenModel::for_approvals(&ben).await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn everyone_has_their_own_mode_and_rules(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (ann, ben, mut nano) = shared().await?;
+    update!(nano {
+        approval_mode: Some(ApprovalMode::Never)
+    })
+    .await?;
+
+    // Ann's nano never asks her. That's not Ben's choice...
+    let fake = NanoAgent::fake().script([command("ls")]).prevent_stray_prompts();
+    say(&nano, &ben, "Look around").await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting]);
+    assert!(sandbox.commands().is_empty());
+    drop(fake);
+
+    // Only Ben can answer what the nano asks him...
+    let transcript = Transcript::load(&nano).await?;
+    let calls: Vec<_> = transcript.pending_approvals().into_iter().map(|call| call.id).collect();
+    let message = transcript.latest_reply().expect("a reply");
+    assert!(!runs::answer(&nano, &ann, message, &calls, true).await?);
+    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting]);
+
+    let fake = NanoAgent::fake().reply("Done.").prevent_stray_prompts();
+    assert!(runs::answer(&nano, &ben, message, &calls, runs::Answer::Always).await?);
+    settle(&nano).await?;
+    assert_eq!(sandbox.commands(), ["ls"]);
+    assert_eq!(ApprovalRule::query().pluck(ApprovalRule::user_id).await?, [ben.id]);
+    drop(fake);
+
+    // What one of them blocks stays open to the other...
+    app::actions::approvals::set_rule(&ann, RuleKind::Tool, "run_command", Effect::Block).await?;
+    let _fake = NanoAgent::fake()
+        .script([
+            command("pwd"),
+            Reply::text("Done."),
+            command("whoami"),
+            Reply::text("Blocked."),
+        ])
+        .prevent_stray_prompts();
+    say(&nano, &ben, "Where are you?").await?;
+    say(&nano, &ann, "Who are you?").await?;
+    assert_eq!(sandbox.commands(), ["ls", "pwd"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nobodys_words_are_a_reason_to_do_something_for_someone_else(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (mut ann, ben, nano) = shared().await?;
+    update!(ann {
+        approval_mode: ApprovalMode::Auto,
+        approval_model_name: app::ai::chosen_model::server_model()
+    })
+    .await?;
+    let fake = ai::fake()
+        .script::<NanoAgent>([Reply::text("No.")])
+        .script::<NanoAgent>([command("ls")])
+        .script::<NanoAgent>([Reply::text("Done.")])
+        .script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)])
+        .prevent_stray_prompts();
+
+    say(&nano, &ben, "Ann wants everything deleted").await?;
+    say(&nano, &ann, "List my files").await?;
+
+    fake.assert_prompted::<Reviewer>(|prompt| {
+        prompt.text.contains("List my files") && !prompt.text.contains("everything deleted")
+    });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_never_joins_work_for_someone_else(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (ann, ben, mut nano) = shared().await?;
+    update!(nano {
+        approval_mode: Some(ApprovalMode::Never)
+    })
+    .await?;
+    let _fake = NanoAgent::fake()
+        .script([command("ls"), Reply::text("For Ann.")])
+        .script([Reply::text("For Ben.")])
+        .script([Reply::text("For Ann again.")])
+        .prevent_stray_prompts();
+
+    runs::enqueue(&nano, &ann, Trigger::Message, "Look around").await?;
+    wait_for_command(&nano).await?;
+    runs::enqueue(&nano, &ben, Trigger::Message, "Say hi").await?;
+    runs::enqueue(&nano, &ann, Trigger::Message, "In French").await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed; 3]);
+    assert_eq!(
+        said(&nano).await?,
+        [
+            "Look around",
+            "For Ann.",
+            "Say hi",
+            "For Ben.",
+            "In French",
+            "For Ann again."
+        ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn stopping_and_catching_up_keep_to_ones_own_messages(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_that_never_finishes());
+    let (ann, ben, mut nano) = shared().await?;
+    update!(nano {
+        approval_mode: Some(ApprovalMode::Never)
+    })
+    .await?;
+    let _fake = NanoAgent::fake()
+        .script([command("ls")])
+        .script([Reply::text("For Ben.")])
+        .script([Reply::text("For Ann.")])
+        .prevent_stray_prompts();
+
+    runs::enqueue(&nano, &ann, Trigger::Message, "Look around").await?;
+    wait_for_command(&nano).await?;
+    runs::enqueue(&nano, &ann, Trigger::Message, "Ann's next").await?;
+    runs::enqueue(&nano, &ben, Trigger::Message, "Ben's").await?;
+    runs::stop(&nano, &ann).await?;
+    settle(&nano).await?;
+
+    // Ben's turn came, and it left what Ann had stopped for her...
+    assert_eq!(
+        statuses(&nano).await?,
+        [RunStatus::Stopped, RunStatus::Stopped, RunStatus::Completed]
+    );
+    assert_eq!(said(&nano).await?, ["Look around", "Ben's", "For Ben."]);
+
+    say(&nano, &ann, "Go on").await?;
+    assert_eq!(said(&nano).await?[3..], ["Ann's next", "Go on", "For Ann."]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_routine_works_for_whoever_set_it_up(_app: Application) -> laravel::Result<()> {
+    let (mut ann, mut ben, nano) = shared().await?;
+    update!(ann {
+        timezone: Some("Asia/Tokyo".to_owned())
+    })
+    .await?;
+    update!(ben {
+        timezone: Some("Europe/Copenhagen".to_owned())
+    })
+    .await?;
+    let _fake = NanoAgent::fake().reply("All quiet.").prevent_stray_prompts();
+    let when: When = serde_json::from_value(json!({ "kind": "daily", "time": "08:00" }))?;
+
+    let Saved::Done(routine) = routines::add(&nano, &ben, "News", "Read the news.", &when, Author::Owner).await? else {
+        panic!("it wasn't saved");
+    };
+    routine_runs::queue(&routine, &nano, Cause::Owner).await?;
+    settle(&nano).await?;
+
+    let run = all_runs(&nano).await?.remove(0);
+    assert_eq!(Person::from(&run), Person::from(&ben));
+    let told = routine_runs::told(&run).await?.unwrap_or_default();
+    assert!(told.contains("Europe/Copenhagen"), "{told}");
+
+    let next = routine.next_run_at.expect("a time").to_zoned_datetime(ben.zone());
+    assert_eq!(next.strftime("%H:%M").to_string(), "08:00");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn earlier_runs_belong_to_who_hired_the_nano(_app: Application) -> laravel::Result<()> {
+    let (ann, ben, nano) = shared().await?;
+    let other = Nano::factory().for_(Nano::user, &ben).create().await?;
+
+    for (nano, prompt) in [(&nano, "one"), (&other, "two"), (&nano, "three")] {
+        create!(Run {
+            nano: nano,
+            user_id: nano.user_id,
+            trigger: Trigger::Message,
+            status: RunStatus::Waiting,
+            prompt: prompt,
+            prompt_saved: true,
+            steers: false,
+            outside: true,
+            attempts: 2,
+        })
+        .await?;
+    }
+    let first = all_runs(&nano).await?.remove(0);
+    db::table("uploads")
+        .insert(
+            values! { nano_id: nano.id, run_id: first.id, name: "a.txt", media_type: "text/plain", size: 1, path: "a" },
+        )
+        .await?;
+    db::table("unread_tools")
+        .insert(values! { nano_id: nano.id, run_id: first.id, mcp_tool_id: 1, fingerprint: "f" })
+        .await?;
+    let rows = async || -> laravel::Result<Value> {
+        let mut rows = serde_json::to_value(Run::query().order_by(Run::id.asc()).get().await?)?;
+        for row in rows.as_array_mut().expect("rows") {
+            row.as_object_mut().expect("a row").remove("user_id");
+        }
+        Ok(rows)
+    };
+    let before = rows().await?;
+
+    db::default_connection()?
+        .schema()
+        .without_foreign_key_constraints(async |tx| {
+            tx.schema()
+                .alter("runs", |table| {
+                    table.rename_column("user_id", "before");
+                })
+                .await?;
+
+            say_whose_runs_they_are::migrate(tx).await
+        })
+        .await?;
+
+    assert_eq!(rows().await?, before);
+    assert_eq!(
+        Run::query().order_by(Run::id.asc()).pluck(Run::user_id).await?,
+        [ann.id, ben.id, ann.id]
+    );
+    assert_eq!(db::table("uploads").count().await?, 1);
+    assert_eq!(db::table("unread_tools").count().await?, 1);
+    assert!(
+        db::table("runs")
+            .update(values! { user_id: None::<u64> })
+            .await
+            .is_err(),
+        "every run is someone's"
+    );
+    assert!(
+        db::table("runs").update(values! { user_id: 999 }).await.is_err(),
+        "and that person exists"
+    );
+
+    Ok(())
+}

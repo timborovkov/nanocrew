@@ -100,7 +100,7 @@ pub async fn show(
     let planned = nano.clone();
     let memories = actions::memories::own(&nano).await?;
     let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
-    let services = actions::connections::labels(user.id).await?;
+    let services = actions::connections::labels(&user).await?;
 
     Ok(inertia::render(
         "Nanos/Show",
