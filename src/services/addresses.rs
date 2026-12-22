@@ -1,0 +1,258 @@
+use std::net::{IpAddr, SocketAddr};
+
+use laravel::http::client::reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use laravel::http::client::reqwest::redirect::Policy;
+use laravel::http::client::{Client, PendingRequest, reqwest};
+
+/// Marks a request to an address someone typed in, with what that person may reach.
+const REACH_HEADER: &str = "x-nanocrew-reach";
+
+const OWN_NETWORK: &str = "own-network";
+const INTERNET: &str = "internet";
+
+pub const NOT_YOURS: &str = "Only the person who set up Nanocrew can use an address on its own network.";
+pub const NEEDS_HTTPS: &str = "Use https:// for an address outside your own network.";
+
+/// Where to find a model server someone runs themselves.
+///
+/// The person who set up this install may use addresses on the server's own network, so Ollama on
+/// localhost works. Everyone else only reaches the public internet. Names are checked again each
+/// time a request connects, because what they point to can change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Address {
+    pub url: String,
+    pub host: String,
+    trusted: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Reach {
+    trusted: bool,
+    encrypted: bool,
+}
+
+impl Address {
+    /// Read an address, or say what's wrong with it.
+    pub fn parse(text: &str, trusted: bool) -> Result<Self, &'static str> {
+        let text = text.trim().trim_end_matches('/');
+
+        if !text.starts_with("http://") && !text.starts_with("https://") {
+            return Err("Start the address with http:// or https://.");
+        }
+
+        let url = reqwest::Url::parse(text).map_err(|_| "That isn't a valid address.")?;
+
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err("Put the key in its own field, not in the address.");
+        }
+
+        if url.query().is_some() || url.fragment().is_some() {
+            return Err("Leave out everything from the ? or # on.");
+        }
+
+        let host = url.host_str().ok_or("That isn't a valid address.")?;
+        let reach = Reach {
+            trusted,
+            encrypted: url.scheme() == "https",
+        };
+
+        if let Ok(ip) = host.trim_matches(['[', ']']).parse() {
+            reach.check(ip)?;
+        } else if !trusted && !reach.encrypted {
+            return Err(NEEDS_HTTPS);
+        }
+
+        Ok(Self {
+            host: url
+                .port()
+                .map_or_else(|| host.to_owned(), |port| format!("{host}:{port}")),
+            url: url.as_str().trim_end_matches('/').to_owned(),
+            trusted,
+        })
+    }
+
+    /// The same server with `/v1` at the end, if the address is only a host.
+    pub fn with_version(&self) -> Option<Self> {
+        let bare = reqwest::Url::parse(&self.url).is_ok_and(|url| url.path() == "/");
+
+        bare.then(|| Self {
+            url: format!("{}/v1", self.url),
+            ..self.clone()
+        })
+    }
+
+    /// The header every request to this address has to carry, so [`client`] guards it.
+    pub fn guard(&self) -> (&'static str, &'static str) {
+        (REACH_HEADER, if self.trusted { OWN_NETWORK } else { INTERNET })
+    }
+}
+
+/// The app's HTTP client, which keeps requests to typed-in addresses where they're allowed to go.
+pub fn client() -> Client {
+    Client::new().before_sending(|request| match request.header_value(REACH_HEADER) {
+        Some(reach) => {
+            let trusted = reach == OWN_NETWORK;
+            confine(request, trusted)
+        }
+        None => request,
+    })
+}
+
+fn confine(request: PendingRequest, trusted: bool) -> PendingRequest {
+    let encrypted = request.url().is_ok_and(|url| url.scheme() == "https");
+    let reach = Reach { trusted, encrypted };
+
+    request.configure_transport(move |transport| {
+        transport
+            .redirect(Policy::none())
+            // A proxy would look the name up itself, past the check below...
+            .no_proxy()
+            .dns_resolver(reach)
+    })
+}
+
+impl Reach {
+    fn check(self, ip: IpAddr) -> Result<(), &'static str> {
+        let ip = ip.to_canonical();
+
+        if is_off_limits(ip) {
+            Err("Nanocrew can't use that address.")
+        } else if is_private(ip) {
+            if self.trusted { Ok(()) } else { Err(NOT_YOURS) }
+        } else if self.encrypted {
+            Ok(())
+        } else {
+            Err(NEEDS_HTTPS)
+        }
+    }
+}
+
+impl Resolve for Reach {
+    fn resolve(&self, name: Name) -> Resolving {
+        let reach = *self;
+
+        Box::pin(async move {
+            let mut refusal = None;
+            let mut allowed: Vec<SocketAddr> = Vec::new();
+
+            for found in tokio::net::lookup_host((name.as_str(), 0)).await? {
+                match reach.check(found.ip()) {
+                    Ok(()) => allowed.push(found),
+                    Err(reason) => refusal = Some(reason),
+                }
+            }
+
+            match refusal {
+                Some(reason) if allowed.is_empty() => Err(reason.into()),
+                _ => Ok(Box::new(allowed.into_iter()) as Addrs),
+            }
+        })
+    }
+}
+
+/// Addresses no model server has. Link-local ones include a cloud machine's credentials.
+fn is_off_limits(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_link_local() || ip.is_unspecified() || ip.is_multicast() || ip.octets()[0] >= 240,
+        IpAddr::V6(ip) => {
+            // The last two carry an IPv4 address inside, which would get past these checks...
+            ip.is_unicast_link_local()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || ip.segments()[..2] == [0x64, 0xff9b]
+                || ip.segments()[0] == 0x2002
+        }
+    }
+}
+
+fn is_private(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, c, _] = ip.octets();
+
+            ip.is_loopback()
+                || ip.is_private()
+                || a == 0
+                // Shared by carriers and VPNs such as Tailscale...
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 192 && b == 0 && c == 0)
+                || (a == 198 && (18..20).contains(&b))
+        }
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
+    use super::*;
+
+    #[test]
+    fn the_owner_can_use_their_own_network() {
+        for address in [
+            "http://localhost:11434/v1",
+            "http://127.0.0.1:11434",
+            "http://192.168.1.9:8000/v1/",
+        ] {
+            assert!(Address::parse(address, true).is_ok(), "{address}");
+        }
+
+        assert_eq!(
+            Address::parse("http://192.168.1.9:8000/v1/", true).map(|address| address.url),
+            Ok("http://192.168.1.9:8000/v1".to_owned())
+        );
+    }
+
+    #[test]
+    fn everyone_else_only_reaches_the_internet() {
+        for address in [
+            "https://127.0.0.1/v1",
+            "https://10.0.0.1/v1",
+            "https://100.100.100.200/v1",
+            "https://2130706433/v1",
+            "https://0x7f.1/v1",
+            "https://[::1]/v1",
+            "https://[::ffff:127.0.0.1]/v1",
+            "https://[fd00::1]/v1",
+        ] {
+            assert_eq!(Address::parse(address, false), Err(NOT_YOURS), "{address}");
+        }
+
+        assert!(Address::parse("https://1.1.1.1/v1", false).is_ok());
+        assert_eq!(Address::parse("http://localhost/v1", false), Err(NEEDS_HTTPS));
+    }
+
+    #[test]
+    fn some_addresses_are_off_limits_to_everyone() {
+        for address in [
+            "http://169.254.169.254/v1",
+            "http://0.0.0.0/v1",
+            "http://[fe80::1]/v1",
+            "http://[64:ff9b::7f00:1]/v1",
+            "http://1.1.1.1/v1",
+            "http://user:secret@127.0.0.1/v1",
+            "http://127.0.0.1/v1?key=secret",
+            "file:///etc/passwd",
+            "localhost:11434",
+        ] {
+            assert!(Address::parse(address, true).is_err(), "{address}");
+        }
+    }
+
+    #[test]
+    fn a_public_name_that_points_inside_is_caught() {
+        let internet = Reach {
+            trusted: false,
+            encrypted: true,
+        };
+        let home = Reach {
+            trusted: true,
+            encrypted: false,
+        };
+
+        assert_eq!(internet.check(Ipv4Addr::LOCALHOST.into()), Err(NOT_YOURS));
+        assert_eq!(internet.check(Ipv6Addr::LOCALHOST.into()), Err(NOT_YOURS));
+        assert_eq!(home.check(Ipv4Addr::new(1, 1, 1, 1).into()), Err(NEEDS_HTTPS));
+    }
+}

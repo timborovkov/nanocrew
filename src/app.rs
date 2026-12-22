@@ -5,6 +5,7 @@ use laravel::{Application, inertia, model};
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
 use crate::routes;
+use crate::services::addresses;
 use crate::services::runner::Runner;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
@@ -15,6 +16,13 @@ pub fn configure() -> ApplicationBuilder {
         .with_schema(laravel::db::schema!("database/schema"))
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
+        })
+        .with_services(|app| {
+            app.instance(addresses::client());
+        })
+        // A provider's key has no business in the session, even after a typo...
+        .with_errors(|errors, _| {
+            errors.dont_flash(["key"]);
         })
         .with_ticks(|ticks, _| {
             ticks

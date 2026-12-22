@@ -1,0 +1,350 @@
+use std::fmt;
+
+use laravel::ai::{InsufficientCredits, Overloaded, PendingPrompt, ProviderError, RateLimited};
+use laravel::config::ai::{Ai, ProviderConfig};
+use laravel::http::client::{self, ConnectionError};
+
+use crate::ai::NanoAgent;
+use crate::models::{ModelConnection, Nano, Provider, User};
+use crate::services::addresses::Address;
+use crate::services::providers::{self, Access};
+
+const NO_MODEL: &str = "No model is connected yet. Connect one in Settings, under Models.";
+const UNKNOWN: &str = "Something went wrong. Check your AI provider settings and the server log.";
+
+/// The model and key one run uses: the nano's own, or its owner's main one, or the server's.
+pub struct ChosenModel {
+    connected: Option<Connected>,
+}
+
+struct Connected {
+    access: Access,
+    /// What the framework files this connection's replies under. Reasoning is only sent back to
+    /// the connection it came from, so a new key gets a new name.
+    name: String,
+    model: String,
+}
+
+impl ChosenModel {
+    pub async fn of(nano: &Nano) -> laravel::Result<Self> {
+        let own = nano.model_connection_id.zip(nano.model_name.clone());
+        let choice = match own {
+            Some(own) => Some(own),
+            None => {
+                let owner = User::find_or_fail(nano.user_id).await?;
+                owner.model_connection_id.zip(owner.model_name)
+            }
+        };
+
+        let Some((connection_id, model)) = choice else {
+            return Ok(Self { connected: None });
+        };
+
+        // Never someone else's key, whatever the row says...
+        let connection = ModelConnection::query()
+            .filter(ModelConnection::id.eq(connection_id))
+            .filter(ModelConnection::user_id.eq(nano.user_id))
+            .first()
+            .await?;
+
+        let Some(connection) = connection else {
+            return Ok(Self { connected: None });
+        };
+
+        let hint = connection.key_hint.as_deref().unwrap_or("no-key");
+
+        Ok(Self {
+            connected: Some(Connected {
+                name: format!("connection-{}-{hint}", connection.id),
+                access: access(&connection).await?,
+                model,
+            }),
+        })
+    }
+
+    pub fn apply(&self, prompt: PendingPrompt<NanoAgent>) -> PendingPrompt<NanoAgent> {
+        match &self.connected {
+            Some(Connected { access, name, model }) => {
+                prompt.provider(access.target(name.clone())).model(model.as_str())
+            }
+            None => prompt,
+        }
+    }
+
+    /// Say what a provider's error means, and drop its own words. They can hold part of a key.
+    pub fn explain(&self, error: laravel::Error) -> laravel::Error {
+        let provider = self.connected.as_ref().map(|connected| connected.access.provider);
+
+        if let Some(failure) = RunFailure::read(&error, provider) {
+            return failure.into();
+        }
+
+        if provider.is_none() && !server_has_model() {
+            return RunFailure::new(NO_MODEL, "the server has no AI key").into();
+        }
+
+        error
+    }
+}
+
+/// How to reach a connection's provider, checked against what its owner may use today.
+pub async fn access(connection: &ModelConnection) -> laravel::Result<Access> {
+    let address = match &connection.address {
+        Some(address) => {
+            let trusted = is_install_owner(connection.user_id).await?;
+
+            Some(
+                Address::parse(address, trusted)
+                    .map_err(|reason| RunFailure::new(reason, "the address isn't allowed"))?,
+            )
+        }
+        None => None,
+    };
+
+    let key = connection
+        .encrypted_key
+        .as_deref()
+        .map(laravel::crypt::decrypt_string)
+        .transpose()
+        .map_err(|_| {
+            RunFailure::new(
+                "Your saved key can't be read any more. Enter it again in Settings, under Models.",
+                "a saved key can't be decrypted, which happens after APP_KEY changes",
+            )
+        })?;
+
+    Ok(Access {
+        provider: connection.provider,
+        address,
+        key,
+    })
+}
+
+/// Whether this person set up the install. They signed up first.
+pub async fn is_install_owner(user_id: u64) -> laravel::Result<bool> {
+    let first = User::query().order_by(User::id.asc()).first().await?;
+
+    Ok(first.is_some_and(|first| first.id == user_id))
+}
+
+/// The model in `.env`, if it's ready to use.
+pub fn server_model() -> Option<String> {
+    let config = laravel::config();
+    let ai = config.section::<Ai>();
+
+    usable(ai, &ai.default)
+        .and_then(ProviderConfig::default_model)
+        .map(str::to_owned)
+}
+
+fn server_has_model() -> bool {
+    let config = laravel::config();
+    let ai = config.section::<Ai>();
+
+    usable(ai, &ai.default).is_some()
+}
+
+fn usable<'a>(ai: &'a Ai, name: &str) -> Option<&'a ProviderConfig> {
+    let config = ai.provider(name)?;
+
+    let has_key = match config {
+        ProviderConfig::Anthropic(config) => config.api_key.is_some(),
+        ProviderConfig::OpenAi(config) => config.api_key.is_some(),
+        ProviderConfig::Gemini(config) => config.api_key.is_some(),
+        ProviderConfig::LaravelCloud(config) => config.api_key.is_some(),
+        ProviderConfig::Xai(config) => config.api_key.is_some(),
+        ProviderConfig::Failover(failover) => {
+            return failover.providers.iter().find_map(|name| usable(ai, name));
+        }
+        _ => true,
+    };
+
+    has_key.then_some(config)
+}
+
+/// Why a run failed: what to tell the owner, and what to log.
+#[derive(Debug)]
+pub struct RunFailure {
+    reason: &'static str,
+    detail: String,
+}
+
+impl fmt::Display for RunFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a nano's model failed: {}", self.detail)
+    }
+}
+
+impl std::error::Error for RunFailure {}
+
+impl RunFailure {
+    fn new(reason: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            reason,
+            detail: detail.into(),
+        }
+    }
+
+    /// What to tell the owner about an error that ended a run.
+    pub fn reason(error: &laravel::Error) -> &'static str {
+        error.downcast_ref::<Self>().map_or(UNKNOWN, |failure| failure.reason)
+    }
+
+    /// Recognise a provider's error. `provider` is empty for the server's own.
+    fn read(error: &laravel::Error, provider: Option<Provider>) -> Option<Self> {
+        if let Some(error) = error.downcast_ref::<RateLimited>() {
+            // OpenAI says 429 for an empty account too. Gemini uses the same words for a plain limit...
+            let is_out_of_credit =
+                provider != Some(Provider::Gemini) && error.message.contains("check your plan and billing");
+
+            return Some(if is_out_of_credit && !error.provider.contains("gemini") {
+                Self::out_of_credit()
+            } else {
+                Self::new(
+                    "The model's provider is limiting how much you can send. Try again in a minute.",
+                    "rate limited",
+                )
+            });
+        }
+
+        if error.is::<InsufficientCredits>() {
+            return Some(Self::out_of_credit());
+        }
+
+        if error.is::<Overloaded>() {
+            return Some(Self::busy("overloaded".to_owned()));
+        }
+
+        if let Some(error) = connection_error(error) {
+            return Some(Self::new(
+                providers::unreachable(error),
+                "couldn't connect to the provider",
+            ));
+        }
+
+        error
+            .downcast_ref::<ProviderError>()
+            .map(|error| Self::read_provider_error(error, provider))
+    }
+
+    fn read_provider_error(error: &ProviderError, provider: Option<Provider>) -> Self {
+        let status = error.status.unwrap_or_default();
+        let code = error
+            .code
+            .as_deref()
+            .filter(|code| is_plain_code(code))
+            .unwrap_or("none");
+        let detail = format!("the provider answered with status {status} and code {code}");
+        let words = error.message.to_ascii_lowercase();
+
+        let reason = match status {
+            _ if status == 401 || (status == 400 && providers::blames_the_key(&words)) => match provider {
+                Some(_) => "Your model's key didn't work. Replace it in Settings, under Models.",
+                None => "The key in the server's .env file didn't work.",
+            },
+            _ if words.contains("support") && words.contains("tool") => {
+                "This model can't use tools, and nanos need them. Choose another one."
+            }
+            404 => "The provider doesn't know this model. Choose another one.",
+            400 if words.contains("not a valid model") || words.contains("model") && words.contains("not") => {
+                "The provider doesn't accept this model. Choose another one."
+            }
+            403 => "Your key isn't allowed to use this model. Choose another one, or use another key.",
+            500.. => return Self::busy(detail),
+            _ => "The model's provider turned the request down. Try again, or choose another model.",
+        };
+
+        Self::new(reason, detail)
+    }
+
+    fn out_of_credit() -> Self {
+        Self::new(
+            "The account behind this key is out of credit. Top it up with the provider, then try again.",
+            "out of credit",
+        )
+    }
+
+    fn busy(detail: String) -> Self {
+        Self::new("The model's provider is having trouble. Try again in a minute.", detail)
+    }
+}
+
+/// A reply that never came. The framework leaves it as the HTTP client's own error in some places.
+fn connection_error(error: &laravel::Error) -> Option<&ConnectionError> {
+    error
+        .downcast_ref()
+        .or_else(|| match error.downcast_ref::<client::Error>()? {
+            client::Error::Connection(error) => Some(error),
+            _ => None,
+        })
+}
+
+/// Whether a provider's error code is a short name, such as `invalid_request_error`.
+fn is_plain_code(code: &str) -> bool {
+    code.len() <= 40 && code.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failed(status: u16, message: &str) -> &'static str {
+        RunFailure::read_provider_error(
+            &ProviderError::new("connection-1", Some(status), message, false),
+            Some(Provider::OpenAi),
+        )
+        .reason
+    }
+
+    #[test]
+    fn a_wrong_key_is_named_whatever_the_status() {
+        for (status, message) in [
+            (401, "invalid x-api-key"),
+            (
+                400,
+                "Incorrect API key provided. You can obtain an API key from the console.",
+            ),
+            (400, "API key not valid. Please pass a valid API key."),
+        ] {
+            assert!(failed(status, message).contains("key didn't work"), "{message}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_model_is_named_whatever_the_status() {
+        for (status, message) in [
+            (404, "model: nope"),
+            (400, "nope is not a valid model ID"),
+            (400, "The requested model 'nope' does not exist."),
+        ] {
+            assert!(failed(status, message).contains("this model"), "{message}");
+        }
+
+        assert!(failed(400, "registry.ollama.ai/library/gemma does not support tools").contains("tools"));
+        assert!(failed(400, "messages: too long").contains("turned the request down"));
+    }
+
+    #[test]
+    fn an_empty_openai_account_is_not_a_rate_limit() {
+        let quota = "You exceeded your current quota, please check your plan and billing details.";
+        let read = |provider| {
+            RunFailure::read(&RateLimited::new("connection-1", quota, None).into(), Some(provider))
+                .expect("a failure")
+                .reason
+        };
+
+        assert!(read(Provider::OpenAi).contains("out of credit"));
+        assert!(read(Provider::Gemini).contains("limiting"));
+    }
+
+    #[test]
+    fn a_provider_never_gets_its_own_words_through() {
+        let secret = "sk-secret-1234";
+        let mut error = ProviderError::new("connection-1", Some(400), format!("bad key {secret}"), false);
+        error.code = Some(secret.to_owned());
+
+        let failure = RunFailure::read(&error.into(), Some(Provider::Compatible)).expect("a failure");
+
+        assert!(!format!("{failure} {failure:?}").contains(secret));
+    }
+}

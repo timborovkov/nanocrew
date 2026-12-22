@@ -4,6 +4,7 @@ export interface SharedProps {
     appName: string;
     userName: string | null;
     crew: Member[];
+    mainModel: MainModel | null;
 }
 
 export type Status = 'ready' | 'working' | 'waiting';
@@ -23,6 +24,36 @@ export interface Nano {
     job: string;
     memory: string;
     auto_approve: boolean;
+    model_connection_id: number | null;
+    model_name: string | null;
+}
+
+/** The model nanos use when they don't have their own. */
+export interface MainModel {
+    /** Empty while it's the one from the server's `.env`. */
+    connection_id: number | null;
+    name: string | null;
+    /** The one from the server's `.env`, if it can be used. */
+    server: string | null;
+}
+
+export type Provider = 'anthropic' | 'open_ai' | 'open_router' | 'gemini' | 'xai' | 'compatible';
+
+/** A provider someone connected. Its key stays on the server. */
+export interface Connection {
+    id: number;
+    provider: Provider;
+    label: string;
+    address: string | null;
+    has_key: boolean;
+    key_hint: string | null;
+}
+
+/** The models one connection offers. */
+export interface ModelGroup {
+    connection_id: number;
+    label: string;
+    models: { id: string; name: string }[];
 }
 
 export interface Said {

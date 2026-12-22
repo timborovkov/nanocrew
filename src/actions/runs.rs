@@ -10,7 +10,7 @@ use tokio::time::Instant;
 
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::transcripts::{Draft, Transcript};
-use crate::ai::NanoAgent;
+use crate::ai::{ChosenModel, NanoAgent, RunFailure};
 use crate::models::{Nano, Run, RunStatus, Trigger};
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
@@ -146,11 +146,12 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
             .await?;
         }
         Some(Err(error)) => {
+            let reason = RunFailure::reason(&error).to_owned();
             laravel::report(error);
 
             update!(run {
                 status: RunStatus::Failed,
-                error: Some("Something went wrong. Check your AI provider settings and the server log.".to_owned()),
+                error: Some(reason),
             })
             .await?;
         }
@@ -170,6 +171,8 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 }
 
 async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Result<Outcome> {
+    // Chosen once, so changing a model or key never disturbs a run that already started...
+    let model = ChosenModel::of(&nano).await?;
     let transcript = Transcript::load(&nano).await?;
     let pending = transcript.pending_approvals();
     let conversation_id = nano.conversation_id.clone();
@@ -211,7 +214,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let changed = progress.announcer();
 
     // By now the framework has saved the prompt, and it hasn't called the provider yet...
-    let prompt = prompt.on_start(move |_, _, _| {
+    let prompt = model.apply(prompt).on_start(move |_, _, _| {
         let changed = changed.clone();
 
         async move {
@@ -228,7 +231,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         }
     });
 
-    follow(prompt, progress).await
+    follow(prompt, progress).await.map_err(|error| model.explain(error))
 }
 
 fn decide(approved: bool) -> Decision {

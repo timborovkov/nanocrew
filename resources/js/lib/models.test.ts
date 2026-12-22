@@ -1,0 +1,55 @@
+import { describe, expect, test } from 'bun:test';
+
+import { hasModel, sections } from '@/lib/models';
+import type { ModelGroup } from '@/lib/types';
+
+const group = (id: number, ...models: string[]): ModelGroup => ({
+    connection_id: id,
+    label: `Provider ${id}`,
+    models: models.map((model) => ({ id: model, name: model.toUpperCase() })),
+});
+
+const keys = (groups: ModelGroup[], query: string) =>
+    sections(groups, 'Main model', query).flatMap(({ items }) => items.map(({ key }) => key));
+
+describe('sections', () => {
+    test('starts with the default, then everything on offer', () => {
+        expect(keys([group(1, 'a'), group(2, 'b')], '')).toEqual(['default', '1:a', '2:b']);
+    });
+
+    test('finds a model by words in any order', () => {
+        expect(keys([group(1, 'big-fast-one', 'big-slow-one')], 'FAST big')).toEqual([
+            '1:big-fast-one',
+        ]);
+    });
+
+    test('offers a typed ID to each connection that does not list it', () => {
+        expect(keys([group(1, 'new', 'new-mini'), group(2)], 'new')).toEqual([
+            '1:new',
+            '1:new-mini',
+            '2:new',
+        ]);
+    });
+
+    test('says how many models are left out', () => {
+        const many = group(1, ...Array.from({ length: 60 }, (_, index) => `m${index}`));
+
+        expect(sections([many], 'Main model', '').map(({ more }) => more)).toEqual([0, 10]);
+    });
+});
+
+test('a nano with its own model needs no main one', () => {
+    const none = { connection_id: null, name: null, server: null };
+    const nano = {
+        id: 1,
+        name: 'Pip',
+        job: '',
+        memory: '',
+        auto_approve: false,
+        model_connection_id: 1,
+        model_name: 'm',
+    };
+
+    expect(hasModel(none)).toBe(false);
+    expect(hasModel(none, nano)).toBe(true);
+});

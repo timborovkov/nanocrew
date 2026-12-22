@@ -1,0 +1,363 @@
+use futures_util::StreamExt;
+use laravel::ai::ProviderTarget;
+use laravel::config::ai::{Anthropic, Gemini, OpenAi, OpenAiCompatible, Xai};
+use laravel::http::client::{self, ConnectionError, PendingRequest};
+use laravel::prelude::*;
+use serde_json::Value;
+
+use crate::models::{ListedModel, Provider};
+use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
+
+const OPENROUTER: &str = "https://openrouter.ai/api/v1";
+
+/// OpenRouter lists hundreds of models in about a megabyte.
+const MAX_LIST_BYTES: usize = 8 * 1024 * 1024;
+const MAX_MODELS: usize = 2_000;
+pub const MAX_MODEL_ID_CHARS: usize = 200;
+
+/// Parts of the names of models that can't hold a conversation. Providers list them with the rest.
+const NOT_FOR_CHAT: [&str; 14] = [
+    "embedding",
+    "tts",
+    "whisper",
+    "transcribe",
+    "moderation",
+    "image",
+    "imagine",
+    "video",
+    "audio",
+    "realtime",
+    "dall-e",
+    "sora",
+    "babbage",
+    "davinci",
+];
+
+/// What it takes to reach a provider.
+#[derive(Clone)]
+pub struct Access {
+    pub provider: Provider,
+    /// Only for a [`Provider::Compatible`] server.
+    pub address: Option<Address>,
+    pub key: Option<String>,
+}
+
+/// Why a provider couldn't be connected, and the form field to say it next to.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub field: &'static str,
+    pub message: String,
+}
+
+/// A provider that answered.
+pub struct Connected {
+    pub access: Access,
+    pub models: Vec<ListedModel>,
+}
+
+impl Refusal {
+    pub fn key(message: impl Into<String>) -> Self {
+        Self {
+            field: "key",
+            message: message.into(),
+        }
+    }
+
+    pub fn address(message: impl Into<String>) -> Self {
+        Self {
+            field: "address",
+            message: message.into(),
+        }
+    }
+}
+
+impl Access {
+    /// The provider to run a nano with, filed under `name` in its conversation.
+    pub fn target(&self, name: String) -> ProviderTarget {
+        let key = self.key.clone().unwrap_or_default();
+
+        let target = match self.provider {
+            Provider::Anthropic => ProviderTarget::from(Anthropic::with_api_key(key)),
+            Provider::OpenAi => OpenAi::with_api_key(key).into(),
+            Provider::Gemini => Gemini::with_api_key(key).into(),
+            Provider::Xai => Xai::with_api_key(key).into(),
+            Provider::OpenRouter => OpenAiCompatible::new(OPENROUTER).api_key(key).into(),
+            Provider::Compatible => {
+                let mut server = OpenAiCompatible::new(self.server());
+
+                if let Some((name, value)) = self.address.as_ref().map(Address::guard) {
+                    server = server.header(name, value);
+                }
+
+                match &self.key {
+                    Some(key) => server.api_key(key).into(),
+                    None => server.into(),
+                }
+            }
+        };
+
+        target.with_name(name)
+    }
+
+    /// The model the framework picks for this provider, if it has an opinion.
+    pub fn usual_model(&self) -> Option<String> {
+        match self.provider {
+            Provider::Anthropic => Some(Anthropic::default().default_model),
+            Provider::OpenAi => Some(OpenAi::default().default_model),
+            Provider::Gemini => Some(Gemini::default().default_model),
+            Provider::Xai => Some(Xai::default().default_model),
+            Provider::OpenRouter | Provider::Compatible => None,
+        }
+    }
+
+    /// Ask the provider for its models, which also shows whether the key works.
+    pub async fn connect(self) -> Result<Connected, Refusal> {
+        // Its model list is public, so ask about the key first...
+        if self.provider == Provider::OpenRouter {
+            self.fetch(&format!("{OPENROUTER}/key")).await?.check(&self)?;
+        }
+
+        let answer = self.fetch(&self.list_url()).await?;
+
+        if self.provider == Provider::Compatible && answer.status == 404 {
+            return self.connect_without_a_list().await;
+        }
+
+        let models = answer.check(&self)?.models(self.provider);
+
+        match models {
+            Some(models) => Ok(Connected { access: self, models }),
+            None if self.provider == Provider::Compatible => Err(Refusal::address(
+                "That address doesn't answer like an OpenAI-compatible server. It usually ends in /v1.",
+            )),
+            None => Err(Refusal::key(format!(
+                "{} sent back something unexpected. Try again in a minute.",
+                self.provider.label()
+            ))),
+        }
+    }
+
+    /// Someone may have left out `/v1`, and some servers don't list their models at all.
+    async fn connect_without_a_list(self) -> Result<Connected, Refusal> {
+        let Some(address) = self.address.as_ref().and_then(Address::with_version) else {
+            return Ok(Connected {
+                access: self,
+                models: Vec::new(),
+            });
+        };
+
+        let versioned = Self {
+            address: Some(address),
+            ..self
+        };
+        let answer = versioned.fetch(&versioned.list_url()).await?;
+
+        match answer.check(&versioned)?.models(Provider::Compatible) {
+            Some(models) => Ok(Connected {
+                access: versioned,
+                models,
+            }),
+            None => Err(Refusal::address("Nothing at that address answers like a model server.")),
+        }
+    }
+
+    fn server(&self) -> &str {
+        self.address.as_ref().map_or("", |address| &address.url)
+    }
+
+    fn list_url(&self) -> String {
+        match self.provider {
+            Provider::Anthropic => format!("{}/models?limit=1000", Anthropic::default().base_url),
+            Provider::OpenAi => format!("{}/models", OpenAi::default().base_url),
+            Provider::Gemini => format!("{}/models?pageSize=1000", Gemini::default().base_url),
+            Provider::Xai => format!("{}/models", Xai::default().base_url),
+            Provider::OpenRouter => format!("{OPENROUTER}/models"),
+            Provider::Compatible => format!("{}/models", self.server()),
+        }
+    }
+
+    fn sign(&self, request: PendingRequest) -> PendingRequest {
+        let request = match &self.address {
+            Some(address) => {
+                let (name, value) = address.guard();
+                request.header(name, value)
+            }
+            None => request,
+        };
+
+        match (&self.key, self.provider) {
+            (None, _) => request,
+            (Some(key), Provider::Anthropic) => request
+                .header("x-api-key", key)
+                .header("anthropic-version", Anthropic::default().version),
+            (Some(key), Provider::Gemini) => request.header("x-goog-api-key", key),
+            (Some(key), _) => request.header("authorization", format!("Bearer {key}")),
+        }
+    }
+
+    async fn fetch(&self, url: &str) -> Result<Answer, Refusal> {
+        let sent = async {
+            let response = self.sign(client::get(url)).total_timeout(15.seconds()).stream().await?;
+            let status = response.status().as_u16();
+            let mut chunks = response.chunks();
+            let mut body = Vec::new();
+
+            while let Some(chunk) = chunks.next().await {
+                body.extend_from_slice(&chunk?);
+
+                if body.len() > MAX_LIST_BYTES {
+                    body.clear();
+                    break;
+                }
+            }
+
+            Ok::<_, client::Error>(Answer { status, body })
+        };
+
+        sent.await.map_err(|error| self.unreachable(&error))
+    }
+
+    fn unreachable(&self, error: &client::Error) -> Refusal {
+        let reason = error.to_string();
+
+        if self.provider != Provider::Compatible {
+            return Refusal::key(format!("Nanocrew couldn't reach {}.", self.provider.label()));
+        }
+
+        match [NOT_YOURS, NEEDS_HTTPS]
+            .into_iter()
+            .find(|known| reason.contains(known))
+        {
+            Some(known) => Refusal::address(known),
+            None => Refusal::address("Nanocrew couldn't reach that address."),
+        }
+    }
+}
+
+/// What a run says when its provider can't be reached.
+pub fn unreachable(error: &ConnectionError) -> &'static str {
+    let reason = error.to_string();
+
+    [NOT_YOURS, NEEDS_HTTPS]
+        .into_iter()
+        .find(|known| reason.contains(known))
+        .unwrap_or("Nanocrew couldn't reach the model's provider. Try again in a minute.")
+}
+
+struct Answer {
+    status: u16,
+    body: Vec<u8>,
+}
+
+impl Answer {
+    /// Say what went wrong without repeating the provider, because its words can hold the key.
+    fn check(self, access: &Access) -> Result<Self, Refusal> {
+        let name = access.provider.label();
+        let custom = access.provider == Provider::Compatible;
+
+        match self.status {
+            200..=299 => Ok(self),
+            300..=399 if custom => Err(Refusal::address(
+                "That address redirects somewhere else. Use the one it ends up at.",
+            )),
+            401 if access.key.is_none() => Err(Refusal::key("This server needs a key.")),
+            401 => Err(Refusal::key("That key didn't work. Check it and try again.")),
+            400 if self.blames_the_key() => Err(Refusal::key("That key didn't work. Check it and try again.")),
+            403 => Err(Refusal::key(
+                "That key isn't allowed to list models. Allow it to, or use another key.",
+            )),
+            404 if custom => Err(Refusal::address("Nothing at that address answers like a model server.")),
+            429 => Err(Refusal::key("Too many requests with that key. Try again in a minute.")),
+            _ if custom => Err(Refusal::address("That server isn't working properly right now.")),
+            _ => Err(Refusal::key(format!(
+                "{name} isn't working properly right now. Try again in a minute."
+            ))),
+        }
+    }
+
+    fn blames_the_key(&self) -> bool {
+        blames_the_key(&String::from_utf8_lossy(&self.body))
+    }
+
+    /// The models that can chat, newest first where the provider says when they came out.
+    fn models(&self, provider: Provider) -> Option<Vec<ListedModel>> {
+        let body: Value = serde_json::from_slice(&self.body).ok()?;
+        let listed = body
+            .get("data")
+            .or_else(|| body.get("models"))
+            .unwrap_or(&body)
+            .as_array()?;
+
+        let mut models: Vec<(i64, ListedModel)> = listed
+            .iter()
+            .filter(|entry| can_chat(entry, provider))
+            .filter_map(|entry| {
+                let created = entry.get("created").and_then(Value::as_i64).unwrap_or_default();
+
+                Some((created, read_model(entry)?))
+            })
+            .collect();
+
+        models.sort_by_key(|(created, _)| std::cmp::Reverse(*created));
+        models.truncate(MAX_MODELS);
+
+        Some(models.into_iter().map(|(_, model)| model).collect())
+    }
+}
+
+/// xAI and Gemini answer a wrong key with a 400.
+pub fn blames_the_key(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+
+    text.contains("api key") || text.contains("api_key_invalid")
+}
+
+fn can_chat(entry: &Value, provider: Provider) -> bool {
+    let includes = |field: &str, value: &str| {
+        entry
+            .get(field)
+            .and_then(Value::as_array)
+            .is_none_or(|items| items.iter().any(|item| item == value))
+    };
+
+    match provider {
+        // Nanos can't work without tools...
+        Provider::OpenRouter => includes("supported_parameters", "tools"),
+        Provider::Gemini => includes("supportedGenerationMethods", "generateContent") && is_named_for_chat(entry),
+        Provider::OpenAi | Provider::Xai => is_named_for_chat(entry),
+        Provider::Anthropic | Provider::Compatible => true,
+    }
+}
+
+fn is_named_for_chat(entry: &Value) -> bool {
+    let id = model_id(entry).unwrap_or_default();
+
+    !NOT_FOR_CHAT.iter().any(|part| id.contains(part))
+}
+
+fn model_id(entry: &Value) -> Option<&str> {
+    let id = entry.get("id").or_else(|| entry.get("name"))?.as_str()?;
+
+    // Gemini lists `models/gemini-…` and takes `gemini-…`...
+    Some(id.strip_prefix("models/").unwrap_or(id))
+}
+
+fn read_model(entry: &Value) -> Option<ListedModel> {
+    let id = model_id(entry).filter(|id| is_model_id(id))?;
+    let name = ["display_name", "displayName", "name"]
+        .iter()
+        .find_map(|field| entry.get(field)?.as_str())
+        .filter(|name| !name.starts_with("models/") && !name.trim().is_empty())
+        .unwrap_or(id);
+
+    Some(ListedModel {
+        id: id.to_owned(),
+        name: name.chars().take(MAX_MODEL_ID_CHARS).collect(),
+    })
+}
+
+pub fn is_model_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.chars().count() <= MAX_MODEL_ID_CHARS
+        && !id.chars().any(|c| c.is_control() || c.is_whitespace())
+}
