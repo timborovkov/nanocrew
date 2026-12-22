@@ -17,7 +17,10 @@ pub struct UsageRecord {
     pub connection_id: Option<u64>,
     /// Empty if the server's key is for a provider Nanocrew doesn't know.
     pub provider: Option<Provider>,
+    /// The model that answered, by the provider's own name for it.
     pub model: String,
+    /// The one that was asked for, which providers can answer with a more exact name.
+    pub asked_model: String,
     pub purpose: Purpose,
     /// Everything the model read, with what came from the provider's cache.
     pub input_tokens: u64,
@@ -26,8 +29,8 @@ pub struct UsageRecord {
     pub output_tokens: u64,
     /// In dollars, at the provider's list price when it was priced. On a plan nobody pays this.
     pub cost: Option<f64>,
-    /// Whether a price was looked for. There may be none.
-    pub priced: bool,
+    /// When to look for a price next, or nothing once that's settled. There may be none.
+    pub price_after: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]

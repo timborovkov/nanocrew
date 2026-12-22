@@ -20,6 +20,8 @@ use crate::services::providers::Allowance;
 
 /// How many answers to price at once.
 const BATCH: u64 = 500;
+/// How long a new model may take to get on the price list.
+const KEEP_TRYING_DAYS: i64 = 14;
 
 /// Who a model works for, and through which connection.
 #[derive(Clone)]
@@ -38,22 +40,24 @@ impl Meter {
     pub fn middleware(self) -> BoxedMiddleware {
         middleware_fn(move |step, next| {
             let meter = self.clone();
+            let asked = step.model.clone();
 
             async move {
                 Ok(next.run(step).await?.on_complete(move |response| {
-                    let record = meter.record(response);
-
-                    task::spawn(async move {
-                        if let Err(error) = record.await {
-                            laravel::report(error);
-                        }
-                    });
+                    // A server that's shutting down still waits for this...
+                    if let Err(error) = task::background(meter.record(asked, response)) {
+                        laravel::report(error);
+                    }
                 }))
             }
         })
     }
 
-    fn record(self, response: &StepResponse) -> impl Future<Output = laravel::Result<()>> + Send + use<> {
+    fn record(
+        self,
+        asked_model: String,
+        response: &StepResponse,
+    ) -> impl Future<Output = laravel::Result<()>> + Send + use<> {
         let (usage, model) = (response.usage.clone(), response.model.clone());
         let provider = match self.connection {
             Some((_, provider)) => Some(provider),
@@ -61,6 +65,11 @@ impl Meter {
         };
 
         async move {
+            // It broke off, or the provider doesn't count...
+            if usage.total_tokens() == 0 {
+                return Ok(());
+            }
+
             create!(UsageRecord {
                 user_id: self.user_id,
                 nano_id: self.nano_id,
@@ -68,13 +77,14 @@ impl Meter {
                 connection_id: self.connection.map(|(id, _)| id),
                 provider: provider,
                 model: model,
+                asked_model: asked_model,
                 purpose: self.purpose,
                 input_tokens: usage.input_tokens,
                 cached_tokens: usage.cache_read_input_tokens.unwrap_or_default(),
                 cache_write_tokens: usage.cache_write_input_tokens.unwrap_or_default(),
                 output_tokens: usage.output_tokens,
                 cost: None::<f64>,
-                priced: !prices::may_know(provider) || usage.total_tokens() == 0,
+                price_after: prices::may_know(provider).then(|| Timestamp::from(laravel::now())),
             })
             .await?;
 
@@ -85,11 +95,14 @@ impl Meter {
     }
 }
 
-/// Work out the cost of new answers. The price of the day stays with them.
+/// Work out the cost of new answers. The price they get stays with them.
+///
+/// A model can be newer than the list, so one without a price is tried again for a while.
 pub async fn price_new() -> laravel::Result<()> {
+    let now = laravel::now();
     let records = UsageRecord::query()
-        .filter(UsageRecord::priced.eq(false))
-        .order_by(UsageRecord::id.asc())
+        .filter(UsageRecord::price_after.le(Timestamp::from(now.clone())))
+        .order_by(UsageRecord::price_after.asc())
         .limit(BATCH)
         .get()
         .await?;
@@ -102,17 +115,24 @@ pub async fn price_new() -> laravel::Result<()> {
         return Ok(());
     };
 
+    let gave_up = Timestamp::from(&now - KEEP_TRYING_DAYS.days());
+    let next_list = Timestamp::from(&now + 1.day());
     let mut priced = BTreeSet::new();
 
     for record in records {
+        let cost = prices.cost(&record);
+        let try_again = cost.is_none() && record.created_at > gave_up;
+
         UsageRecord::query()
             .filter(UsageRecord::id.eq(record.id))
             .update()
-            .cost(prices.cost(&record))
-            .priced(true)
+            .cost(cost)
+            .price_after(try_again.then_some(next_list))
             .await?;
 
-        priced.insert((record.user_id, record.nano_id));
+        if cost.is_some() {
+            priced.insert((record.user_id, record.nano_id));
+        }
     }
 
     let feed = laravel::resolve::<Feed>().await?;
@@ -439,14 +459,12 @@ pub async fn plans(user_id: u64) -> laravel::Result<Vec<PlanUsage>> {
 
 async fn tokens_since(connection_id: u64, hours: i64) -> laravel::Result<i64> {
     let since = Timestamp::from(laravel::now() - hours.hours());
-    let records = || {
-        db::table("usage_records")
-            .filter(col("connection_id").eq(connection_id))
-            .filter(col("created_at").ge(since))
-    };
-
-    let input: Option<i64> = records().sum("input_tokens").await?;
-    let output: Option<i64> = records().sum("output_tokens").await?;
+    let (input, output): (Option<i64>, Option<i64>) = db::table("usage_records")
+        .filter(col("connection_id").eq(connection_id))
+        .filter(col("created_at").ge(since))
+        .select((col("input_tokens").sum(), col("output_tokens").sum()))
+        .first_or_fail()
+        .await?;
 
     Ok(input.unwrap_or_default() + output.unwrap_or_default())
 }

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use app::actions::nanos::open_conversation;
+use app::actions::nanos::{open_conversation, retire};
 use app::actions::{runs, usage};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{ApprovalMode, ModelConnection, Nano, Provider, Purpose, Trigger, UsageRecord, User};
@@ -10,6 +10,7 @@ use laravel::ai::{self, Agent, Reply, Usage};
 use laravel::http::client::{self, HttpFake};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 
 const PRICES: &str = "https://models.dev/*";
 
@@ -30,13 +31,14 @@ async fn used(nano: &Nano, provider: Provider, model: &str, input: u64) -> larav
         connection_id: None::<u64>,
         provider: Some(provider),
         model: model,
+        asked_model: model,
         purpose: Purpose::Work,
         input_tokens: input,
         cached_tokens: 0_u64,
         cache_write_tokens: 0_u64,
         output_tokens: 0_u64,
         cost: None::<f64>,
-        priced: false,
+        price_after: Some(Timestamp::from(laravel::now())),
     })
     .await
 }
@@ -104,7 +106,7 @@ async fn written(count: usize) -> laravel::Result<Vec<UsageRecord>> {
 
 async fn cost_of(record: &UsageRecord) -> laravel::Result<Option<f64>> {
     let record = UsageRecord::find_or_fail(record.id).await?;
-    assert!(record.priced);
+    assert_eq!(record.price_after, None);
 
     Ok(record.cost)
 }
@@ -197,7 +199,8 @@ async fn answers_get_the_price_of_the_day(_app: Application) -> laravel::Result<
         .await?;
     let long = used(&nano, Provider::OpenAi, "gpt-x", 1_000_000).await?;
     let routed = used(&nano, Provider::OpenRouter, "maker/model:nitro", 1_000_000).await?;
-    let unlisted = used(&nano, Provider::OpenAi, "gpt-unheard-of", 1_000_000).await?;
+    // Cheaper than the plain one, but nobody says how much...
+    let batch = used(&nano, Provider::OpenRouter, "maker/model:batch", 1_000_000).await?;
 
     usage::price_new().await?;
 
@@ -206,11 +209,71 @@ async fn answers_get_the_price_of_the_day(_app: Application) -> laravel::Result<
     assert!((cost - 0.24).abs() < 1e-9, "{cost}");
     assert_eq!(cost_of(&long).await?, Some(4.0));
     assert_eq!(cost_of(&routed).await?, Some(1.0));
-    assert_eq!(cost_of(&unlisted).await?, None);
+    assert_eq!(UsageRecord::find_or_fail(batch.id).await?.cost, None);
 
     used(&nano, Provider::OpenAi, "gpt-x", 1).await?;
     usage::price_new().await?;
     assert_eq!(http.sent().len(), 1, "the list is kept for a day");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_model_can_answer_under_a_more_exact_name(_app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let _http = fake_prices();
+    let dated = used(&nano, Provider::OpenAi, "gpt-x-2026-10-01", 100_000).await?;
+    let renamed = used(&nano, Provider::OpenAi, "something-else", 100_000).await?;
+    UsageRecord::query()
+        .filter(UsageRecord::id.eq(renamed.id))
+        .update()
+        .asked_model("gpt-x")
+        .await?;
+
+    usage::price_new().await?;
+
+    assert_eq!(cost_of(&dated).await?, Some(0.2));
+    assert_eq!(cost_of(&renamed).await?, Some(0.2));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_model_too_new_for_the_list_gets_its_price_later(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let record = used(&nano, Provider::OpenAi, "gpt-x", 1_000_000).await?;
+    let unheard_of = used(&nano, Provider::OpenAi, "gpt-unheard-of", 1).await?;
+
+    {
+        let _http = client::fake().with(PRICES, json!({ "openai": { "models": {} } }));
+        usage::price_new().await?;
+        assert_eq!(UsageRecord::find_or_fail(record.id).await?.cost, None);
+    }
+
+    let _http = fake_prices();
+    app.travel(25.hours());
+    usage::price_new().await?;
+    assert_eq!(cost_of(&record).await?, Some(4.0));
+
+    // Nobody waits forever...
+    app.travel(20.days());
+    usage::price_new().await?;
+    assert_eq!(cost_of(&unheard_of).await?, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_answer_that_broke_off_is_not_counted(_app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let _fake = NanoAgent::fake().script([
+        Reply::call("recall_memory", json!({ "query": "tea" })).with_usage(Usage::default()),
+        Reply::text("Done."),
+    ]);
+
+    send(&nano).await?;
+
+    assert_eq!(written(1).await?.len(), 1);
 
     Ok(())
 }
@@ -227,7 +290,7 @@ async fn prices_wait_until_the_list_can_be_reached(app: Application) -> laravel:
         usage::price_new().await?;
 
         assert_eq!(http.sent().len(), 1);
-        assert!(!UsageRecord::find_or_fail(record.id).await?.priced);
+        assert!(UsageRecord::find_or_fail(record.id).await?.price_after.is_some());
     }
 
     let _http = fake_prices();
@@ -302,16 +365,17 @@ async fn the_page_adds_up_only_your_own_usage(app: Application) -> laravel::Resu
 
 #[laravel::test]
 async fn usage_outlives_the_nano(app: Application) -> laravel::Result<()> {
-    let (user, nano) = nano().await?;
+    let (user, mut nano) = nano().await?;
     used(&nano, Provider::OpenAi, "gpt-x", 10).await?;
 
-    nano.clone().delete().await?;
+    update!(nano { name: "Renamed" }).await?;
+    retire(nano, &Sandbox::fake(), false).await?;
 
     app.get("/settings/usage")
         .acting_as(&user)
         .await
         .assert_inertia()
-        .equals("usage.nanos.0.name", format!("{} (deleted)", nano.name))
+        .equals("usage.nanos.0.name", "Renamed (deleted)")
         .equals("usage.totals.input_tokens", 10);
 
     Ok(())

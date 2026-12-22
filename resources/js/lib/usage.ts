@@ -1,5 +1,23 @@
 import type { Figures, UsageReport } from '@/lib/types';
 
+/** A type and not an interface, so it can be sent as a query. */
+export type UsageChoices = { range: string; nano: string; model: string };
+
+/** Stands for no choice. */
+export const EVERYTHING = '';
+
+/** What a report covers, as the choices that lead to it. */
+export function choicesOf({ range, nano, model }: Pick<UsageReport, 'range' | 'nano' | 'model'>) {
+    return { range, nano: nano?.toString() ?? EVERYTHING, model: model ?? EVERYTHING };
+}
+
+/** Whether this report answers these choices, and not older ones. */
+export function answers(report: Parameters<typeof choicesOf>[0], shown: UsageChoices): boolean {
+    const { range, nano, model } = choicesOf(report);
+
+    return range === shown.range && nano === shown.nano && model === shown.model;
+}
+
 const DAY = 86_400_000;
 /** More days than this are shown by month. */
 const MOST_DAYS = 62;

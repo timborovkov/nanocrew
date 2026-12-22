@@ -11,16 +11,19 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.big_integer("connection_id").unsigned().nullable();
             table.string("provider").nullable();
             table.string("model");
+            table.string("asked_model");
             table.string("purpose");
             table.big_integer("input_tokens").unsigned();
             table.big_integer("cached_tokens").unsigned();
             table.big_integer("cache_write_tokens").unsigned();
             table.big_integer("output_tokens").unsigned();
             table.double("cost").nullable();
-            table.boolean("priced");
+            table.timestamp("price_after").nullable();
             table.timestamps();
             table.index(["user_id", "created_at"]);
-            table.index(["priced"]);
+            table.index(["nano_id", "created_at"]);
+            table.index(["connection_id", "created_at"]);
+            table.index(["price_after"]);
         })
         .await
 }

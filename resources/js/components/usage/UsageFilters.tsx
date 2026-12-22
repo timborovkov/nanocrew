@@ -1,5 +1,3 @@
-import { router } from '@inertiajs/react';
-
 import Field from '@/components/Field';
 import {
     Select,
@@ -9,6 +7,7 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import type { UsageChoice, UsageReport } from '@/lib/types';
+import { EVERYTHING, type UsageChoices } from '@/lib/usage';
 
 const RANGES: UsageChoice[] = [
     { value: 'today', label: 'Today' },
@@ -17,25 +16,15 @@ const RANGES: UsageChoice[] = [
     { value: 'all', label: 'All time' },
 ];
 
-const EVERYTHING = '';
+interface UsageFiltersProps {
+    usage: UsageReport;
+    /** What they chose, which the report can still be on its way to. */
+    shown: UsageChoices;
+    onShow: (choices: UsageChoices) => void;
+}
 
-export default function UsageFilters({ usage }: { usage: UsageReport }) {
-    const shown = {
-        range: usage.range,
-        nano: usage.nano?.toString() ?? EVERYTHING,
-        model: usage.model ?? EVERYTHING,
-    };
-
-    function show(change: Partial<Record<keyof typeof shown, string>>) {
-        const query = Object.entries({ ...shown, ...change }).filter(([, value]) => value);
-
-        router.get('/settings/usage', Object.fromEntries(query), {
-            only: ['usage'],
-            preserveState: true,
-            preserveScroll: true,
-            replace: true,
-        });
-    }
+export default function UsageFilters({ usage, shown, onShow }: UsageFiltersProps) {
+    const show = (change: Partial<UsageChoices>) => onShow({ ...shown, ...change });
 
     return (
         <div className="grid gap-3 sm:grid-cols-3">

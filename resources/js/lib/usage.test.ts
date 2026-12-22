@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import type { Figures } from '@/lib/types';
-import { bars, money, spend } from '@/lib/usage';
+import { answers, bars, choicesOf, money, spend } from '@/lib/usage';
 
 function used(input_tokens: number, more: Partial<Figures> = {}): Figures {
     return {
@@ -22,6 +22,16 @@ test('a cost says when it is incomplete or tiny', () => {
     expect(spend(used(1, { cost: 1.5 }))).toBe('$1.50');
     expect(spend(used(1, { cost: 1.5, unpriced: 2 }))).toBe('$1.50+');
     expect(spend(used(1, { unpriced: 1 }))).toBe('—');
+});
+
+test('a report only answers the choices it was made for', () => {
+    const report = { range: 'week', nano: 3, model: null } as const;
+    const shown = choicesOf(report);
+
+    expect(shown).toEqual({ range: 'week', nano: '3', model: '' });
+    expect(answers(report, shown)).toBe(true);
+    expect(answers(report, { ...shown, range: 'today' })).toBe(false);
+    expect(answers(report, { ...shown, nano: '' })).toBe(false);
 });
 
 test('days without use are there too', () => {

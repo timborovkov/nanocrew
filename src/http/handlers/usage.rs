@@ -18,16 +18,13 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(shown): Query
         nano_id: shown.nano,
         model: shown.model,
     };
-    let report = usage::report(user.id, selection).await?;
-    let plans = usage::plans(user.id).await?;
-    let keys = usage::limited_keys(user.id).await?;
 
     Ok(inertia::render(
         "Settings/Usage",
         props! {
-            usage => report,
-            plans => plans,
-            keys => keys,
+            usage => inertia::lazy(async move || usage::report(user.id, selection).await),
+            plans => inertia::lazy(async move || usage::plans(user.id).await),
+            keys => inertia::lazy(async move || usage::limited_keys(user.id).await),
             // Asks the provider, so the page doesn't wait for it...
             allowances => inertia::defer(async move || usage::allowances(user.id).await),
         },

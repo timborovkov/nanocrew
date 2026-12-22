@@ -28,11 +28,11 @@ export default function NanoUsage({ nano }: { nano: Nano }) {
 }
 
 function worth(used: Figures): string {
-    if (used.cost > 0) {
-        return `, about ${spend(used)}`;
-    }
+    const paid = used.cost > 0 ? `, about ${spend(used)}` : '';
+    const plan =
+        used.plan_value > 0
+            ? `${paid ? ' and' : ','} ${money(used.plan_value)} worth on your ChatGPT plan`
+            : '';
 
-    return used.plan_value > 0 && used.unpriced === 0
-        ? `, worth about ${money(used.plan_value)}, on your ChatGPT plan`
-        : '';
+    return paid + plan;
 }

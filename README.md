@@ -49,9 +49,9 @@ To use a ChatGPT plan, choose ChatGPT plan under Add provider and sign in. This 
 
 ### What it costs
 
-Settings, under Usage, counts every answer from a model. It starts with this version, so earlier work isn't there. An answer that was stopped or failed halfway isn't counted, because the provider doesn't say what it took.
+Settings, under Usage, counts every answer from a model. It starts with this version, so earlier work isn't there. An answer that was stopped or failed halfway isn't counted, because the provider often doesn't say what it took.
 
-Costs are estimates. Nanocrew gets the public price list from [models.dev](https://models.dev) at most once a day and keeps the price an answer had at the time. Your provider's bill is what counts. What a ChatGPT plan covers is shown apart from what you spend.
+Costs are estimates. Nanocrew gets the public price list from [models.dev](https://models.dev) at most once a day and keeps the price an answer got. A model that isn't on the list yet is tried again for two weeks. Your provider's bill is what counts. What a ChatGPT plan covers is shown apart from what you spend.
 
 OpenRouter tells Nanocrew what's left on a key. The other providers don't tell a normal API key, and OpenAI doesn't let other apps see what's left of a ChatGPT plan, so for those you see what your nanos used.
 

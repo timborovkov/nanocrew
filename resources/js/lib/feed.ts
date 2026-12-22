@@ -156,7 +156,6 @@ const LIVE_PROPS = [
     'approvalModel',
     'approvalRules',
     'nanoUsage',
-    'usage',
     'plans',
 ];
 

@@ -133,9 +133,20 @@ impl Prices {
     /// What an answer costs, in dollars.
     pub fn cost(&self, record: &UsageRecord) -> Option<f64> {
         let models = self.0.get(listed_as(record.provider?)?)?;
-        let price = models
-            .get(&record.model)
-            .or_else(|| models.get(plain_name(&record.model)))?;
+        let price = models.get(&record.asked_model).or_else(|| {
+            // It costs something else then, and nobody says what...
+            if has_own_price(&record.asked_model) || has_own_price(&record.model) {
+                return models.get(&record.model);
+            }
+
+            [
+                &record.model,
+                plain_name(&record.model),
+                plain_name(&record.asked_model),
+            ]
+            .into_iter()
+            .find_map(|name| models.get(name))
+        })?;
         let rates = price
             .tiers
             .iter()
@@ -161,29 +172,51 @@ impl Prices {
     }
 }
 
-/// A model's name without its date, such as `-20260101`, or how OpenRouter should route it, such as
-/// `:nitro`. Free ones keep theirs, because they'd get the price of the paid one.
+/// How OpenRouter should route a request, which leaves the price about the same.
+const ROUTES: [&str; 3] = ["nitro", "floor", "exacto"];
+
+/// Whether this is a variant with a price of its own, such as `:free` or `:batch`.
+fn has_own_price(model: &str) -> bool {
+    model
+        .split_once(':')
+        .is_some_and(|(_, variant)| !ROUTES.contains(&variant))
+}
+
+/// A model's name without its route or its date, such as `-20260101` or `-2026-01-01`.
 fn plain_name(model: &str) -> &str {
-    let model = match model.split_once(':') {
-        Some((name, routing)) if routing != "free" => name,
-        _ => model,
+    let model = model.split_once(':').map_or(model, |(name, _)| name);
+    let is_date = |date: &str| {
+        date.bytes().filter(u8::is_ascii_digit).count() == 8
+            && match date.len() {
+                8 => true,
+                10 => date.as_bytes()[4] == b'-' && date.as_bytes()[7] == b'-',
+                _ => false,
+            }
     };
 
-    match model.rsplit_once('-') {
-        Some((name, date)) if date.len() == 8 && date.bytes().all(|byte| byte.is_ascii_digit()) => name,
-        _ => model,
-    }
+    [8, 10]
+        .into_iter()
+        .filter_map(|length| model.split_at_checked(model.len().checked_sub(length + 1)?))
+        .find(|(_, end)| end.strip_prefix('-').is_some_and(is_date))
+        .map_or(model, |(name, _)| name)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::plain_name;
+    use super::{has_own_price, plain_name};
 
     #[test]
     fn a_date_or_route_is_not_part_of_the_name() {
         assert_eq!(plain_name("claude-x-4-5-20251001"), "claude-x-4-5");
+        assert_eq!(plain_name("gpt-6-2026-10-01"), "gpt-6");
         assert_eq!(plain_name("maker/model:nitro"), "maker/model");
-        assert_eq!(plain_name("maker/model:free"), "maker/model:free");
         assert_eq!(plain_name("gpt-6"), "gpt-6");
+        assert_eq!(plain_name("x"), "x");
+    }
+
+    #[test]
+    fn some_variants_have_a_price_of_their_own() {
+        assert!(has_own_price("maker/model:batch") && has_own_price("maker/model:free"));
+        assert!(!has_own_price("maker/model:nitro") && !has_own_price("maker/model"));
     }
 }

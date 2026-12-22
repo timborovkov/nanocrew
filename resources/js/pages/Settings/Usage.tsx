@@ -1,13 +1,19 @@
 import { Head } from '@inertiajs/react';
+import { useState } from 'react';
 
 import Limits, { type LimitsProps } from '@/components/usage/Limits';
 import UsageBars from '@/components/usage/UsageBars';
 import UsageFilters from '@/components/usage/UsageFilters';
 import UsageTable from '@/components/usage/UsageTable';
+import { useLiveProp } from '@/lib/feed';
 import type { UsageReport } from '@/lib/types';
-import { count, money, spend, tokens } from '@/lib/usage';
+import { type UsageChoices, answers, choicesOf, count, money, spend, tokens } from '@/lib/usage';
 
 export default function Usage({ usage, ...limits }: { usage: UsageReport } & LimitsProps) {
+    const [shown, setShown] = useState<UsageChoices>(() => choicesOf(usage));
+
+    useLiveProp('usage', shown);
+
     return (
         <div className="space-y-8">
             <Head title="Usage" />
@@ -22,12 +28,17 @@ export default function Usage({ usage, ...limits }: { usage: UsageReport } & Lim
                         your provider’s bill can differ. Days are in UTC.
                     </p>
                 </div>
-                <UsageFilters usage={usage} />
-                {usage.totals.calls === 0 ? (
-                    <p className="text-body text-muted-foreground">Nothing used here yet.</p>
-                ) : (
-                    <Report usage={usage} />
-                )}
+                <UsageFilters usage={usage} shown={shown} onShow={setShown} />
+                <div
+                    aria-busy={!answers(usage, shown)}
+                    className="space-y-4 transition-opacity aria-busy:opacity-50"
+                >
+                    {usage.totals.calls === 0 ? (
+                        <p className="text-body text-muted-foreground">Nothing used here yet.</p>
+                    ) : (
+                        <Report usage={usage} />
+                    )}
+                </div>
             </section>
         </div>
     );
@@ -61,7 +72,8 @@ function Report({ usage }: { usage: UsageReport }) {
                 <p className="text-body-sm text-muted-foreground">
                     The cost of {count(totals.unpriced)} {totals.unpriced === 1 ? 'call' : 'calls'}{' '}
                     isn’t known, so + or — stands in for it. New calls get a cost within a minute or
-                    two, and your own server’s never do.
+                    two, and models too new for the price list can take some days. Your own server’s
+                    never do.
                 </p>
             )}
             <UsageBars usage={usage} />
