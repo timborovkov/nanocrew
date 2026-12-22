@@ -167,3 +167,24 @@ async fn a_refusal_is_never_quoted(_app: Application) {
     assert!(error.contains("403"), "{error}");
     assert!(!error.contains("private"), "{error}");
 }
+
+#[laravel::test]
+async fn a_token_that_stopped_working_is_replaced(_app: Application) -> laravel::Result<()> {
+    let logs = client::sequence().push(client::response().status(401)).push(
+        client::response()
+            .body("{\"type\":\"stdout\",\"seq\":1,\"data\":\"Y29udGFpbmVy\"}\n{\"type\":\"exit\",\"exitCode\":0}\n"),
+    );
+    let http = fake("RUNNING", logs);
+    let sandbox = railway(Some(TOKEN)).expect("on");
+
+    assert!(sandbox.is_running("nano-1").await?);
+
+    let sent = http.sent();
+    let asked = sent
+        .iter()
+        .filter(|request| request.url().ends_with("shell-sessions"))
+        .count();
+    assert_eq!(asked, 2);
+
+    Ok(())
+}
