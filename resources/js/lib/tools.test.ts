@@ -5,6 +5,7 @@ import type { ToolUse } from '@/lib/types';
 
 const use = (tool: string, input: Record<string, unknown>, value?: unknown): ToolUse => ({
     key: 'a',
+    run_id: 1,
     id: 'a',
     tool,
     arguments: input,

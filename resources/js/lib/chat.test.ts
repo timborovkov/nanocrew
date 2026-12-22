@@ -5,6 +5,7 @@ import type { Chat, Draft, Entry, ToolUse } from '@/lib/types';
 
 const tool = (id: string, output: string | null = null): ToolUse => ({
     key: id,
+    run_id: 1,
     id,
     tool: 'run_command',
     arguments: { command: 'ls' },
@@ -15,15 +16,15 @@ const tool = (id: string, output: string | null = null): ToolUse => ({
 
 const draft = (version: number, text = '', tools: ToolUse[] = []): Draft => ({
     version,
+    run_id: 1,
     text,
     tools,
 });
 
 const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
     entries,
-    approvals: [],
-    approval_offer: null,
-    approvals_in: null,
+    runs: {},
+    cards: [],
     queued: [],
     draft: saved,
     working: true,
@@ -37,6 +38,7 @@ const said = (text: string): Entry => ({
     text,
     trigger: 'message',
     files: [],
+    reply_to: null,
 });
 
 describe('currentEntries', () => {

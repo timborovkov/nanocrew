@@ -27,6 +27,7 @@ export function currentEntries(chat: Chat, streamed: Draft | undefined): Entry[]
             text: draft.text,
             trigger: 'message',
             files: [],
+            reply_to: null,
         });
     }
 

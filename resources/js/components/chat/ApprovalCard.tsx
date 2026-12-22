@@ -15,25 +15,24 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { alsoHeld, question, reasons, ruleName, ruleScope } from '@/lib/approvals';
-import type { Question, RuleTarget } from '@/lib/types';
+import { cardId } from '@/lib/jump';
+import type { Card, RuleTarget } from '@/lib/types';
 
 interface Props {
     nanoId: number;
-    /** The message the calls are in, because a provider can use their IDs again later. */
-    messageId: number | null;
-    asked: Question[];
+    card: Card;
     /** How many other calls in the same step wait for the answer. */
     held: number;
-    /** The rule that would cover all of them, if there is one. */
-    offer: RuleTarget | null;
 }
 
-export default function ApprovalCard({ nanoId, messageId, asked, held, offer }: Props) {
+export default function ApprovalCard({ nanoId, card, held }: Props) {
+    const { message_id: messageId, questions: asked, offer } = card;
     const [sending, setSending] = useState(false);
 
     function answer(approve: boolean, always = false) {
         router.post(
             `/nanos/${nanoId}/approvals`,
+            // A provider can use the calls' IDs again later, so say which message they're in...
             { message_id: messageId, calls: asked.map(({ id }) => id), approve, always },
             {
                 preserveScroll: true,
@@ -46,6 +45,7 @@ export default function ApprovalCard({ nanoId, messageId, asked, held, offer }: 
 
     return (
         <ChatCard
+            id={cardId(messageId)}
             label="Needs your OK"
             title={question(asked)}
             actions={

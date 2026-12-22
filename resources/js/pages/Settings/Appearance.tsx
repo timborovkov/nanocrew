@@ -1,7 +1,11 @@
 import { Head } from '@inertiajs/react';
 import { MonitorIcon, MoonIcon, SunIcon } from 'lucide-react';
 
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { useFolding } from '@/lib/folding';
 import { THEMES, useTheme } from '@/lib/theme';
+import type { Theme as ThemeName } from '@/lib/theme';
 
 const LOOKS = {
     system: { label: 'System', Icon: MonitorIcon },
@@ -13,8 +17,42 @@ export default function Appearance() {
     const [theme, setTheme] = useTheme();
 
     return (
-        <fieldset>
+        <div className="space-y-8">
             <Head title="Appearance" />
+            <Theme theme={theme} onChange={setTheme} />
+            <Folding />
+        </div>
+    );
+}
+
+function Folding() {
+    const [folds, setFolds] = useFolding();
+
+    return (
+        <section>
+            <h2 className="mb-3 text-heading3 font-medium">Chats</h2>
+            <Label className="flex items-start justify-between gap-4 text-body font-normal">
+                <span>
+                    Fold what a nano did
+                    <span className="mt-0.5 block text-muted-foreground">
+                        Shows one line for all its steps. What failed or needs you always shows.
+                        Saved in this browser.
+                    </span>
+                </span>
+                <Switch checked={folds} onCheckedChange={setFolds} />
+            </Label>
+        </section>
+    );
+}
+
+interface ThemeProps {
+    theme: ThemeName;
+    onChange: (theme: ThemeName) => void;
+}
+
+function Theme({ theme, onChange }: ThemeProps) {
+    return (
+        <fieldset>
             <legend className="mb-1 text-heading3 font-medium">Theme</legend>
             <p className="mb-4 text-body text-muted-foreground">Saved in this browser.</p>
             <div className="grid grid-cols-3 gap-3">
@@ -31,7 +69,7 @@ export default function Appearance() {
                                 name="theme"
                                 className="sr-only"
                                 checked={theme === option}
-                                onChange={() => setTheme(option)}
+                                onChange={() => onChange(option)}
                             />
                             <Icon className="size-5 text-muted-foreground" />
                             {label}

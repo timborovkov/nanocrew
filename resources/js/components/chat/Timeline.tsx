@@ -10,11 +10,13 @@ const NEAR = 120;
 
 interface Props {
     scroller: RefObject<HTMLDivElement | null>;
+    /** Whether an earlier part is on its way. */
+    loading: boolean;
     children: ReactNode;
 }
 
 /** The scrolling part of a chat. It follows new messages, unless someone scrolled up to read. */
-export default function Timeline({ scroller, children }: Props) {
+export default function Timeline({ scroller, loading, children }: Props) {
     const content = useRef<HTMLDivElement>(null);
     const [atEnd, setAtEnd] = useState(true);
 
@@ -64,6 +66,15 @@ export default function Timeline({ scroller, children }: Props) {
                     <div className="chat-log">{children}</div>
                 </div>
             </div>
+            <p
+                role="status"
+                className={cn(
+                    'pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded-full border bg-popover px-3 py-1 text-label text-muted-foreground transition-opacity',
+                    !loading && 'opacity-0',
+                )}
+            >
+                {loading && 'Loading earlier messages'}
+            </p>
             <Button
                 variant="outline"
                 size="icon"

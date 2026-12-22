@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
 import {
     changeDraft,
@@ -54,4 +54,58 @@ test('leaving keeps the text, and a message on its way', () => {
 
     returnSending(5, 'No connection.');
     expect(names(5)).toEqual(['sent.txt']);
+});
+
+describe('a reload of the page', () => {
+    const kept = new Map<string, string>();
+    const answers = { key: '4-0', by: 'assistant', text: 'The plan' } as const;
+    // What the next page would find...
+    const reloaded = (nanoId: number) => {
+        const [text = '{}'] = [kept.get(`draft-${nanoId}`)];
+
+        return JSON.parse(text) as unknown;
+    };
+
+    beforeEach(() => {
+        Object.assign(globalThis, {
+            sessionStorage: {
+                getItem: (name: string) => kept.get(name) ?? null,
+                setItem: (name: string, value: string) => kept.set(name, value),
+                removeItem: (name: string) => kept.delete(name),
+            },
+        });
+    });
+
+    afterEach(() => {
+        kept.clear();
+        Reflect.deleteProperty(globalThis, 'sessionStorage');
+    });
+
+    test('brings back the words and what they answer', () => {
+        kept.set('draft-6', JSON.stringify({ text: 'Yes', answers }));
+
+        expect(readDraft(6)).toMatchObject({ text: 'Yes', answers, picks: [] });
+        changeDraft(6, () => ({ answers: undefined }));
+        expect(reloaded(6)).toEqual({ text: 'Yes' });
+    });
+
+    test('keeps a message until the server has it', () => {
+        changeDraft(7, () => ({ text: 'Sent', answers }));
+        expect(startSending(7).answers).toEqual(answers);
+        expect(readDraft(7).answers).toBeUndefined();
+        expect(reloaded(7)).toEqual({ text: 'Sent', answers });
+
+        returnSending(7, 'No connection.');
+        expect(readDraft(7)).toMatchObject({ text: 'Sent', answers });
+
+        startSending(7);
+        finishSending(7);
+        expect(kept.has('draft-7')).toBe(false);
+    });
+
+    test('shrugs off something it can’t read', () => {
+        kept.set('draft-8', '{');
+
+        expect(readDraft(8).text).toBe('');
+    });
 });

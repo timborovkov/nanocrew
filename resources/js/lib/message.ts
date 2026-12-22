@@ -12,6 +12,7 @@ import {
 } from '@/lib/drafts';
 import { choose, fileCount, MAX_FILES, pick, release, shrink } from '@/lib/files';
 import type { Picked } from '@/lib/files';
+import type { Answered } from '@/lib/replies';
 
 /** The server has the same limit, in `messages.rs`. */
 export const MAX_TEXT = 20_000;
@@ -24,6 +25,8 @@ const SIGNED_OUT = 'Your message wasn’t sent, because you were signed out. Sen
 export interface MessageForm {
     text: string;
     picks: Picked[];
+    /** The message it answers. */
+    answers?: Answered;
     /** What's being sent right now, in a few words. */
     sending?: string;
     /** Why files were left out, or why the last send failed. */
@@ -32,6 +35,8 @@ export interface MessageForm {
     write: (text: string) => void;
     add: (files: File[]) => void;
     remove: (pick: Picked) => void;
+    /** Answer a message, or nothing in particular any more. */
+    reply: (answers: Answered | undefined) => void;
     send: () => void;
 }
 
@@ -102,12 +107,14 @@ export function useMessage(nanoId: number, onSent: () => void): MessageForm {
     return {
         text: draft.text,
         picks: draft.picks,
+        answers: draft.answers,
         sending: draft.sending && (draft.sending.text || fileCount(draft.sending.picks.length)),
         problem: draft.problem,
         canSend,
         write: (text) => changeDraft(nanoId, () => ({ text })),
         add: (files) => void add(files),
         remove,
+        reply: (answers) => changeDraft(nanoId, () => ({ answers, problem: undefined })),
         send,
     };
 }
@@ -123,7 +130,8 @@ function whyTooMuch({ text, picks }: { text: string; picks: Picked[] }): string 
 
 /** Send the draft. It carries on if they open another page, and ends in exactly one way. */
 function post(nanoId: number, onSent: () => void): void {
-    const { text, picks } = startSending(nanoId);
+    const { text, picks, answers } = startSending(nanoId);
+    const message = { message: text, ...(answers && { reply_to: answers.key }) };
     let isOver = false;
 
     const end = (problem?: string) => {
@@ -144,9 +152,7 @@ function post(nanoId: number, onSent: () => void): void {
     router.post(
         `/nanos/${nanoId}/messages`,
         // The server expects a real upload in `files`, so leave it out when there is none...
-        picks.length > 0
-            ? { message: text, files: picks.map(({ file }) => file) }
-            : { message: text },
+        picks.length > 0 ? { ...message, files: picks.map(({ file }) => file) } : message,
         {
             async: true,
             preserveScroll: true,

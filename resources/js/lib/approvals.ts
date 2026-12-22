@@ -1,5 +1,5 @@
 import { reveal } from '@/lib/reveal';
-import type { ApprovalMode, Chat, Question, Rule, RuleTarget, ToolUse } from '@/lib/types';
+import type { ApprovalMode, Card, Question, Rule, RuleTarget, ToolUse } from '@/lib/types';
 
 interface Choice {
     label: string;
@@ -148,11 +148,13 @@ const QUESTIONS: Record<string, string> = {
 const MEMORY = new Set(['remember', 'correct_memory', 'forget_memory']);
 
 /**
- * Whether a call waits because its step does. Nothing in a step runs until its owner answers. Without
- * an open card nothing waits, and a call without a result is running or was stopped.
+ * The card a call waits for. Nothing in a step runs until its owner answers, so that may be a card about
+ * another call. Without one, a call that has no result is running or was stopped.
  */
-export function isHeld(use: ToolUse, chat: Pick<Chat, 'approvals' | 'approvals_in'>): boolean {
-    return chat.approvals.length > 0 && !use.output && use.key.startsWith(`${chat.approvals_in}-`);
+export function cardOf(use: ToolUse, cards: Card[]): Card | undefined {
+    return use.output
+        ? undefined
+        : cards.find(({ message_id: id }) => use.key.startsWith(`${id}-`));
 }
 
 /** What else the answer decides. */

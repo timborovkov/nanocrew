@@ -119,6 +119,13 @@ export interface SentFile {
     image: boolean;
 }
 
+/** A message that was answered, as it shows above the answer. */
+export interface Quote {
+    key: string;
+    /** Null once it's gone. */
+    original: { by: Said['by']; text: string } | null;
+}
+
 export interface Said {
     kind: 'said';
     key: string;
@@ -126,12 +133,16 @@ export interface Said {
     text: string;
     trigger: 'message' | 'recovery';
     files: SentFile[];
+    /** The message this one answers. */
+    reply_to: Quote | null;
     /** When it was saved. A reply that's still being written has no time yet. */
     at?: string;
 }
 
 export interface ToolUse {
     key: string;
+    /** The run it belongs to. */
+    run_id: number | null;
     id: string;
     tool: string;
     arguments: Record<string, unknown>;
@@ -150,18 +161,48 @@ export type Entry = Said | ({ kind: 'used' } & ToolUse);
 /** What a nano has done in its current step, before it's saved. */
 export interface Draft {
     version: number;
+    run_id: number | null;
     text: string;
     tools: ToolUse[];
 }
 
+/** The calls of one step that wait for one answer. */
+export interface Card {
+    /** The message they're in. */
+    message_id: number;
+    questions: Question[];
+    /** What “Always allow” would save. Null when these can only be allowed once. */
+    offer: RuleTarget | null;
+}
+
+/** How one piece of work went. */
+export interface Work {
+    status: 'queued' | 'running' | 'waiting' | 'steered' | 'completed' | 'failed' | 'stopped';
+    /** Without the time it waited for an answer. */
+    worked_ms: number;
+}
+
+/** Part of a chat from before what `Chat` has, around one message. */
+export interface Earlier {
+    entries: Entry[];
+    runs: Record<string, Work>;
+    /** Whether messages between this part and the rest are missing. */
+    gap: boolean;
+}
+
 export interface Chat {
     entries: Entry[];
-    approvals: Question[];
-    /** What “Always allow” would save. Null when these can only be allowed once. */
-    approval_offer: RuleTarget | null;
-    /** The message those calls are in. */
-    approvals_in: number | null;
-    queued: { id: number; text: string; files: SentFile[] }[];
+    /** How the runs behind the entries went, by their ID. */
+    runs: Record<string, Work>;
+    /** What waits for an answer, oldest first. The nano may have moved on to something else. */
+    cards: Card[];
+    queued: {
+        id: number;
+        key: string;
+        text: string;
+        files: SentFile[];
+        reply_to: Quote | null;
+    }[];
     draft: Draft;
     working: boolean;
     error: string | null;

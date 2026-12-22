@@ -7,6 +7,7 @@ import Conversation from '@/components/chat/Conversation';
 import DropZone from '@/components/chat/DropZone';
 import ModelHint from '@/components/models/ModelHint';
 import { useMessage } from '@/lib/message';
+import type { Answered } from '@/lib/replies';
 import type { Chat as ChatData, Nano } from '@/lib/types';
 
 interface Props {
@@ -18,9 +19,15 @@ interface Props {
 
 export default function Chat({ nano, chat, openPanel, onOpenPanel }: Props) {
     const scroller = useRef<HTMLDivElement>(null);
+    const box = useRef<HTMLTextAreaElement>(null);
     const message = useMessage(nano.id, () =>
         scroller.current?.scrollTo({ top: scroller.current.scrollHeight }),
     );
+
+    function reply(answer: Answered) {
+        message.reply(answer);
+        box.current?.focus();
+    }
 
     return (
         <DropZone
@@ -30,13 +37,18 @@ export default function Chat({ nano, chat, openPanel, onOpenPanel }: Props) {
             onFiles={message.add}
         >
             <ChatHeader nano={nano} chat={chat} openPanel={openPanel} onOpenPanel={onOpenPanel} />
-            <Conversation nano={nano} chat={chat} scroller={scroller} />
+            <Conversation
+                nano={nano}
+                chat={chat}
+                scroller={scroller}
+                onReply={nano.archived_at ? undefined : reply}
+            />
             {nano.archived_at ? (
                 <ArchivedNotice nano={nano} />
             ) : (
                 <>
                     <ModelHint nano={nano} />
-                    <Composer nano={nano} working={chat.working} message={message} />
+                    <Composer nano={nano} working={chat.working} message={message} box={box} />
                 </>
             )}
         </DropZone>

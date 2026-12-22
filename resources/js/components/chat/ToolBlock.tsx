@@ -42,15 +42,17 @@ interface Props {
     held: boolean;
     /** Whether the nano is still at it. A call left without a result is over once it stops. */
     working: boolean;
+    /** Called when someone looks into it. */
+    onOpen: () => void;
 }
 
-export default function ToolBlock({ nanoId, use, asked, held, working }: Props) {
+export default function ToolBlock({ nanoId, use, asked, held, working, onOpen }: Props) {
     const icon = ICONS[use.tool] ?? WrenchIcon;
     const isWaiting = Boolean(asked) || held;
     const note = isWaiting ? undefined : memoryNote(use);
 
     if (note) {
-        return <ToolLine icon={icon} title={note} />;
+        return <ToolLine icon={icon} title={note} onOpen={onOpen} />;
     }
 
     const view = describeTool(use, asked?.entry);
@@ -64,6 +66,7 @@ export default function ToolBlock({ nanoId, use, asked, held, working }: Props) 
             code={command}
             pinned={isWaiting}
             open={Boolean(screenshot)}
+            onOpen={onOpen}
             status={
                 isWaiting ? (
                     asked ? (
