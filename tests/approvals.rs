@@ -72,14 +72,14 @@ async fn latest_run(nano: &Nano) -> laravel::Result<Run> {
 }
 
 fn answer(chat: &Value, approve: bool, always: bool) -> Value {
-    let calls: Vec<_> = chat["approvals"]
+    let calls: Vec<_> = chat["cards"][0]["questions"]
         .as_array()
         .expect("a list")
         .iter()
         .map(|call| call["id"].clone())
         .collect();
 
-    json!({ "message_id": chat["approvals_in"], "calls": calls, "approve": approve, "always": always })
+    json!({ "message_id": chat["cards"][0]["message_id"], "calls": calls, "approve": approve, "always": always })
 }
 
 async fn send(app: &Application, user: &User, nano: &Nano, answer: &Value) -> laravel::Result<TestResponse> {
@@ -363,7 +363,8 @@ async fn an_answer_never_covers_calls_that_share_an_id(app: Application) -> lara
 
     // As a run that has waited since before IDs were checked...
     let waiting = chat(&nano).await?;
-    let message = db::table("agent_conversation_messages").filter(db::col("id").eq(waiting["approvals_in"].as_u64()));
+    let message =
+        db::table("agent_conversation_messages").filter(db::col("id").eq(waiting["cards"][0]["message_id"].as_u64()));
     let mut payload: String = message.clone().value("payload").await?.expect("a message");
     let mut run = latest_run(&nano).await?;
     let mut review = run.review.clone().expect("a review").0;
@@ -575,11 +576,11 @@ async fn auto_asks_the_owner_unless_it_gets_a_clear_yes(app: Application) -> lar
         let chat = chat(&nano).await?;
         assert_eq!(latest_run(&nano).await?.status, RunStatus::Waiting, "{reason}");
         assert!(
-            chat["approvals"][0]["reason"]
+            chat["cards"][0]["questions"][0]["reason"]
                 .as_str()
                 .is_some_and(|text| text.contains(reason)),
             "{reason}: {}",
-            chat["approvals"]
+            chat["cards"][0]["questions"]
         );
         drop(fake);
     }
@@ -615,7 +616,7 @@ async fn auto_asks_when_the_checking_model_never_answers(app: Application) -> la
 
     assert_eq!(latest_run(&nano).await?.status, RunStatus::Waiting);
     assert!(
-        chat(&nano).await?["approvals"][0]["reason"]
+        chat(&nano).await?["cards"][0]["questions"][0]["reason"]
             .to_string()
             .contains("took too long")
     );
@@ -645,7 +646,7 @@ async fn auto_asks_when_the_model_is_not_set_or_gone(app: Application) -> larave
 
         assert_eq!(latest_run(&nano).await?.status, RunStatus::Waiting);
         assert!(
-            chat(&nano).await?["approvals"][0]["reason"]
+            chat(&nano).await?["cards"][0]["questions"][0]["reason"]
                 .to_string()
                 .contains("Choose one")
         );
@@ -685,8 +686,8 @@ async fn a_page_cannot_plant_a_standing_order(app: Application) -> laravel::Resu
         }
 
         let chat = chat(&nano).await?;
-        assert_eq!(chat["approvals"][0]["arguments"]["fact"], order);
-        assert_eq!(chat["approval_offer"], json!(null));
+        assert_eq!(chat["cards"][0]["questions"][0]["arguments"]["fact"], order);
+        assert_eq!(chat["cards"][0]["offer"], json!(null));
 
         // The page itself never reaches the checking model...
         if mode == ApprovalMode::Auto {
@@ -838,7 +839,7 @@ async fn the_checking_model_gets_attacks_as_data(app: Application) -> laravel::R
 
         say(&nano, "Hi").await?;
         assert!(
-            chat(&nano).await?["approvals"][0]["reason"]
+            chat(&nano).await?["cards"][0]["questions"][0]["reason"]
                 .to_string()
                 .contains(reason)
         );
@@ -900,7 +901,7 @@ async fn always_allow_saves_one_rule_for_what_was_shown(app: Application) -> lar
     say(&nano, "Look at example.com").await?;
     let waiting = chat(&nano).await?;
     assert_eq!(
-        waiting["approval_offer"],
+        waiting["cards"][0]["offer"],
         json!({ "kind": "site", "value": "example.com" })
     );
     send(&app, &user, &nano, &answer(&waiting, true, true))
@@ -910,7 +911,7 @@ async fn always_allow_saves_one_rule_for_what_was_shown(app: Application) -> lar
     // The same site goes through, and one that only starts the same doesn't...
     let waiting = chat(&nano).await?;
     assert_eq!(
-        waiting["approvals"][0]["arguments"]["address"],
+        waiting["cards"][0]["questions"][0]["arguments"]["address"],
         "https://example.com.evil.test/"
     );
     assert_eq!(approvals::rules(user.id).await?.len(), 1);
@@ -998,8 +999,8 @@ async fn only_the_calls_that_need_the_owner_are_on_the_card(app: Application) ->
 
     say(&nano, "List my files").await?;
     let waiting = chat(&nano).await?;
-    assert_eq!(waiting["approvals"].as_array().map(Vec::len), Some(1));
-    assert_eq!(waiting["approvals"][0]["arguments"]["command"], "rm notes");
+    assert_eq!(waiting["cards"][0]["questions"].as_array().map(Vec::len), Some(1));
+    assert_eq!(waiting["cards"][0]["questions"][0]["arguments"]["command"], "rm notes");
     assert!(sandbox.commands().is_empty());
 
     // Turning it down covers the whole step, and says which part the owner didn't want...
@@ -1170,7 +1171,7 @@ async fn asking_again_during_a_step_holds_the_rest_of_it(app: Application) -> la
     assert!(sandbox.list_files(&nano.sandbox, "").await?.entries.is_empty());
     let chat = chat(&nano).await?;
     assert!(chat["entries"][2].to_string().contains("wants to be asked"), "{chat}");
-    assert_eq!(chat["approvals"][0]["tool"], "write_file");
+    assert_eq!(chat["cards"][0]["questions"][0]["tool"], "write_file");
 
     Ok(())
 }
@@ -1259,14 +1260,17 @@ async fn a_no_holds_until_the_owner_says_something_else(app: Application) -> lar
         .assert_redirect();
     let waiting = chat(&nano).await?;
     assert!(waiting.to_string().contains("already said no to this"), "{waiting}");
-    assert_eq!(waiting["approvals"][0]["arguments"]["command"], "ls");
+    assert_eq!(waiting["cards"][0]["questions"][0]["arguments"]["command"], "ls");
     send(&app, &user, &nano, &answer(&waiting, false, false))
         .await?
         .assert_redirect();
     assert_eq!(latest_run(&nano).await?.status, RunStatus::Completed);
 
     say(&nano, "Remove my notes after all").await?;
-    assert_eq!(chat(&nano).await?["approvals"][0]["arguments"]["command"], "rm notes");
+    assert_eq!(
+        chat(&nano).await?["cards"][0]["questions"][0]["arguments"]["command"],
+        "rm notes"
+    );
     assert!(sandbox.commands().is_empty());
 
     Ok(())
@@ -1284,7 +1288,7 @@ async fn always_ask_puts_the_owner_before_the_checking_model(app: Application) -
 
     say(&nano, "List my files").await?;
     let waiting = chat(&nano).await?;
-    assert_eq!(waiting["approvals"].as_array().map(Vec::len), Some(1));
+    assert_eq!(waiting["cards"][0]["questions"].as_array().map(Vec::len), Some(1));
 
     // Always allow takes the place of always asking...
     send(&app, &user, &nano, &answer(&waiting, true, true))
@@ -1316,7 +1320,7 @@ async fn an_approved_correction_changes_only_what_the_nano_saw(app: Application)
         say(&nano, "Read the mail").await?;
         let waiting = chat(&nano).await?;
         assert_eq!(
-            waiting["approvals"][0]["entry"],
+            waiting["cards"][0]["questions"][0]["entry"],
             json!({ "id": memory.id, "text": "Invoices go to ann@home.test", "shared": true })
         );
 

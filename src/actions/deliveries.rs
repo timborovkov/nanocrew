@@ -4,7 +4,7 @@ use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message};
 use laravel::db::{self, values};
 use serde_json::json;
 
-use crate::actions::uploads;
+use crate::actions::{replies, uploads};
 use crate::models::{Nano, Run, Trigger, Upload};
 use crate::services::sandbox::Sandbox;
 
@@ -25,7 +25,8 @@ const MAX_OLDER_IMAGE_BYTES: u64 = 9_000_000;
 pub struct Delivery {
     run_id: u64,
     said: String,
-    /// Tells the model where the files are. The owner never sees it.
+    /// Tells the model where the files are, and which message this one answers. The owner never
+    /// sees it.
     note: Option<String>,
     images: Vec<Image>,
 }
@@ -71,10 +72,16 @@ impl Delivery {
             }
         }
 
+        let files = (!lines.is_empty()).then(|| format!("Files sent with this message:\n{}", lines.join("\n")));
+        let notes: Vec<_> = [replies::framed(nano, run).await?, files]
+            .into_iter()
+            .flatten()
+            .collect();
+
         Ok(Self {
             run_id: run.id,
             said: run.prompt.clone(),
-            note: (!lines.is_empty()).then(|| format!("Files sent with this message:\n{}", lines.join("\n"))),
+            note: (!notes.is_empty()).then(|| notes.join("\n\n")),
             images,
         })
     }

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use laravel::ai::{ContentPart, Message, PendingApproval, Role, ToolCall, ToolOutput, ToolResult};
@@ -7,11 +7,18 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::actions::replies::{self, Quote};
 use crate::actions::uploads::Sent;
 use crate::models::{Nano, Trigger};
 use crate::services::approvals::Declared;
 
 const MAX_ROWS: u64 = 200;
+
+/// How many messages to show on each side of an earlier one.
+const AROUND: u64 = 20;
+
+/// The status of results that only say a call still waits for the owner.
+pub const SET_ASIDE: &str = "set_aside";
 
 /// One thing shown in a chat.
 #[derive(Debug, Clone, Serialize)]
@@ -25,6 +32,8 @@ pub enum Entry {
         /// What started this, for messages nobody typed.
         trigger: Trigger,
         files: Vec<Sent>,
+        /// The message this one answers.
+        reply_to: Option<Quote>,
         at: Timestamp,
     },
     Used(ToolUse),
@@ -33,6 +42,8 @@ pub enum Entry {
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolUse {
     pub key: String,
+    /// The run it belongs to, so a page can fold everything one did.
+    pub run_id: Option<u64>,
     pub id: String,
     pub tool: String,
     pub arguments: Value,
@@ -46,6 +57,7 @@ pub struct ToolUse {
 pub struct Draft {
     /// Only goes up, so a page can tell which of two drafts is newer.
     pub version: u64,
+    pub run_id: Option<u64>,
     pub text: String,
     pub tools: Vec<ToolUse>,
 }
@@ -53,6 +65,7 @@ pub struct Draft {
 #[derive(db::FromRow)]
 struct Row {
     id: u64,
+    role: String,
     status: String,
     content: String,
     payload: String,
@@ -73,6 +86,8 @@ struct Saved {
     said: String,
     trigger: Trigger,
     run_id: Option<u64>,
+    /// Its results only say that the calls still wait.
+    set_aside: bool,
     at: Timestamp,
 }
 
@@ -92,9 +107,10 @@ pub struct Transcript {
 static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 impl ToolUse {
-    fn new(key: String, call: ToolCall) -> Self {
+    fn new(key: String, run_id: Option<u64>, call: ToolCall) -> Self {
         Self {
             key,
+            run_id,
             id: call.id,
             tool: call.name,
             arguments: call.arguments,
@@ -112,8 +128,15 @@ impl ToolUse {
 }
 
 impl Draft {
+    pub fn of(run_id: u64) -> Self {
+        Self {
+            run_id: Some(run_id),
+            ..Self::default()
+        }
+    }
+
     pub fn called(&mut self, call: ToolCall) {
-        self.tools.push(ToolUse::new(call.id.clone(), call));
+        self.tools.push(ToolUse::new(call.id.clone(), self.run_id, call));
     }
 
     pub fn returned(&mut self, result: &ToolResult) {
@@ -137,7 +160,10 @@ impl Draft {
     }
 
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            run_id: self.run_id,
+            ..Self::default()
+        };
     }
 
     /// A copy with a newer version than any before it.
@@ -151,18 +177,52 @@ impl Draft {
 
 impl Transcript {
     pub async fn load(nano: &Nano) -> laravel::Result<Self> {
-        let mut rows = db::table("agent_conversation_messages")
-            .select(["id", "status", "content", "payload", "meta", "created_at"])
-            .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
-            .order_by(db::col("id").desc())
+        Self::of(newest(rows_of(nano), MAX_ROWS).await?)
+    }
+
+    /// The conversation as it was right after this message.
+    pub async fn until(nano: &Nano, message_id: u64) -> laravel::Result<Self> {
+        Self::of(newest(rows_of(nano).filter(db::col("id").le(message_id)), MAX_ROWS).await?)
+    }
+
+    /// A few messages around an earlier one, all from before `self`. The second value says whether
+    /// some between the two are missing.
+    pub async fn around(&self, nano: &Nano, message_id: u64) -> laravel::Result<Option<(Self, bool)>> {
+        let Some(start) = self
+            .messages
+            .first()
+            .map(|saved| saved.id)
+            .filter(|start| message_id < *start)
+        else {
+            return Ok(None);
+        };
+
+        let mut rows = newest(rows_of(nano).filter(db::col("id").le(message_id)), AROUND).await?;
+        let mut after = rows_of(nano)
+            .filter(db::col("id").gt(message_id))
+            .filter(db::col("id").lt(start))
+            .order_by(db::col("id").asc())
             .limit(MAX_ROWS)
             .get::<Row>()
             .await?;
+        let all = after.len();
 
-        rows.reverse();
+        // A step's results come after it, and without them it would look unfinished...
+        let end = after
+            .iter()
+            .enumerate()
+            .position(|(index, row)| index >= AROUND as usize && row.role != "tool")
+            .unwrap_or(all);
+        after.truncate(end);
+        rows.extend(after);
 
+        Ok(Some((Self::of(rows)?, end < all)))
+    }
+
+    fn of(rows: Vec<Row>) -> laravel::Result<Self> {
         let mut messages = Vec::with_capacity(rows.len());
         let mut awaiting_approval = false;
+        let mut latest_run = None;
 
         for row in rows {
             let message: Message = serde_json::from_str(&row.payload)?;
@@ -178,13 +238,21 @@ impl Transcript {
                 .transpose()?
                 .unwrap_or_default();
 
+            // Work that went on after an answer didn't always say whose it was...
+            latest_run = meta.run_id.or(latest_run);
+
             messages.push(Saved {
                 id: row.id,
-                message,
                 said: row.content,
-                run_id: meta.run_id,
+                run_id: if message.role == Role::User {
+                    meta.run_id
+                } else {
+                    latest_run
+                },
+                set_aside: row.status == SET_ASIDE,
                 trigger: meta.trigger.unwrap_or(Trigger::Message),
                 at: row.created_at,
+                message,
             });
         }
 
@@ -302,21 +370,28 @@ impl Transcript {
         })
     }
 
-    /// What to show, with the files that came with each run's message.
-    pub fn entries(&self, files: &HashMap<u64, Vec<Sent>>) -> Vec<Entry> {
+    /// Every run that wrote something here, or whose message is here.
+    pub fn all_run_ids(&self) -> Vec<u64> {
+        let ids: BTreeSet<_> = self.messages.iter().filter_map(|saved| saved.run_id).collect();
+
+        ids.into_iter().collect()
+    }
+
+    /// What to show, with the files that came with each run's message, and the message it answers.
+    pub fn entries(&self, files: &HashMap<u64, Vec<Sent>>, quotes: &HashMap<u64, Quote>) -> Vec<Entry> {
         let mut entries = Vec::new();
 
-        for saved in &self.messages {
+        for saved in self.messages.iter().filter(|saved| !saved.set_aside) {
             if saved.message.role == Role::User {
+                let run_id = saved.asked_by();
+
                 entries.push(Entry::Said {
-                    key: format!("{}-0", saved.id),
+                    key: run_id.map_or_else(|| replies::key_of_part(saved.id, 0), replies::key_of_run),
                     by: Role::User,
                     text: saved.said.clone(),
                     trigger: saved.trigger,
-                    files: saved
-                        .asked_by()
-                        .and_then(|run_id| files.get(&run_id).cloned())
-                        .unwrap_or_default(),
+                    files: run_id.and_then(|id| files.get(&id).cloned()).unwrap_or_default(),
+                    reply_to: run_id.and_then(|id| quotes.get(&id).cloned()),
                     at: saved.at,
                 });
 
@@ -324,18 +399,21 @@ impl Transcript {
             }
 
             for (index, part) in saved.message.content.iter().enumerate() {
+                let key = replies::key_of_part(saved.id, index);
+
                 match part {
                     ContentPart::Text { text } if !text.is_empty() => entries.push(Entry::Said {
-                        key: format!("{}-{index}", saved.id),
+                        key,
                         by: saved.message.role,
                         text: text.clone(),
                         trigger: saved.trigger,
                         files: Vec::new(),
+                        reply_to: None,
                         at: saved.at,
                     }),
                     ContentPart::ToolCall(call) => {
                         // Its own ID may come back in a later message...
-                        entries.push(Entry::Used(ToolUse::new(format!("{}-{index}", saved.id), call.clone())));
+                        entries.push(Entry::Used(ToolUse::new(key, saved.run_id, call.clone())));
                     }
                     ContentPart::ToolResult(result) => record_result(&mut entries, result),
                     _ => {}
@@ -439,6 +517,20 @@ impl Transcript {
     }
 }
 
+fn rows_of(nano: &Nano) -> db::Builder {
+    db::table("agent_conversation_messages")
+        .select(["id", "role", "status", "content", "payload", "meta", "created_at"])
+        .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
+}
+
+/// The last of these, oldest first.
+async fn newest(rows: db::Builder, limit: u64) -> laravel::Result<Vec<Row>> {
+    let mut rows = rows.order_by(db::col("id").desc()).limit(limit).get::<Row>().await?;
+    rows.reverse();
+
+    Ok(rows)
+}
+
 fn record_result(entries: &mut [Entry], result: &ToolResult) {
     let tool = entries.iter_mut().rev().find_map(|entry| match entry {
         Entry::Used(tool) if tool.id == result.id => Some(tool),
@@ -450,7 +542,7 @@ fn record_result(entries: &mut [Entry], result: &ToolResult) {
     }
 }
 
-fn declined(call: ToolCall) -> ToolResult {
+pub fn declined(call: ToolCall) -> ToolResult {
     ToolResult {
         output: ToolOutput::text("This was never answered, so it never ran."),
         failed: false,

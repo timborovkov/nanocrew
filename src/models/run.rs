@@ -22,6 +22,8 @@ pub struct Run {
     /// What the owner is asked about those calls, and what was decided without them.
     #[serde(skip)]
     pub review: Option<Json<Vec<Reviewed>>>,
+    /// The message whose calls wait for the owner, until their answer is acted on.
+    pub waits_in: Option<u64>,
     /// Whether an earlier run may take this message in while it works.
     #[default]
     pub steers: bool,
@@ -34,6 +36,11 @@ pub struct Run {
     /// something that had read some, or the nano was shown an unchecked memory.
     #[default]
     pub outside: bool,
+    /// The message this one answers, by its key in the chat.
+    pub reply_to: Option<String>,
+    /// How long the nano worked on it. Waiting for an answer doesn't count.
+    #[default]
+    pub worked_ms: u64,
     pub attempts: u32,
     pub error: Option<String>,
     pub created_at: Timestamp,

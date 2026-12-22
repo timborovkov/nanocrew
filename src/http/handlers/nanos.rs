@@ -79,12 +79,14 @@ pub async fn store(
     Ok(redirect!(show, &nano))
 }
 
-/// Where the Computer panel is looking.
+/// Where the page is looking: the Computer panel, and the chat.
 #[laravel::query]
 pub struct Place {
     #[default]
     pub folder: String,
     pub file: Option<String>,
+    /// The key of an earlier message to show the chat around.
+    pub around: Option<String>,
 }
 
 pub async fn show(
@@ -96,7 +98,7 @@ pub async fn show(
     user.authorize(NanoPolicy::manage, &nano).await?;
 
     let chat = actions::chats::load(&nano).await?;
-    let looked_at = nano.clone();
+    let (looked_at, scrolled) = (nano.clone(), nano.clone());
     let memories = actions::memories::own(&nano).await?;
     let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
 
@@ -108,6 +110,9 @@ pub async fn show(
             // Asks Docker, so only for a page with the panel open...
             computer => inertia::optional(async move || {
                 actions::computers::load(&looked_at, &sandbox, place.folder, place.file).await
+            }),
+            earlier => inertia::optional(async move || {
+                actions::chats::around(&scrolled, &place.around.unwrap_or_default()).await
             }),
             memories => memories,
             memoryFitsShared => memory_fits_shared,

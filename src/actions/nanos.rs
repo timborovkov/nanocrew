@@ -2,8 +2,7 @@ use laravel::db::{self, values};
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 
-use crate::actions::transcripts::Transcript;
-use crate::actions::{runs, steering, uploads};
+use crate::actions::{steering, uploads, waiting};
 use crate::models::{ApprovalMode, Color, Memory, Nano, Run, RunStatus, User};
 use crate::services::sandbox::Sandbox;
 
@@ -121,12 +120,8 @@ pub async fn edit(nano: &Nano, edit: &Edit) -> laravel::Result<bool> {
 /// The caller holds `Runner::reserve`, so nothing is running.
 pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
     db::transaction(async |_tx| {
-        let unfinished = runs::unfinished(vec![nano.id]).await?;
-
-        // Nobody will answer it now, and it never ran...
-        if unfinished.iter().any(|run| run.status == RunStatus::Waiting) {
-            Transcript::load(nano).await?.decline_pending_calls(nano).await?;
-        }
+        // Nobody will answer these now, and they never ran...
+        waiting::close_all(nano).await?;
 
         update!(Nano::query().filter(Nano::id.eq(nano.id)) {
             archived_at: laravel::now(),

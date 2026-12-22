@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::actions::transcripts::Transcript;
-use crate::actions::uploads;
+use crate::actions::{uploads, waiting};
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
@@ -182,22 +182,31 @@ async fn standing(nano: &Nano) -> laravel::Result<Standing> {
 /// as many messages as the model gets, so by then the replies that were written while the model
 /// could still see it are gone too.
 pub async fn has_outside_content(nano: &Nano) -> laravel::Result<bool> {
-    let transcript = Transcript::load(nano).await?;
+    outside_in(nano, &Transcript::load(nano).await?, None).await
+}
 
+/// The same, for the moment the nano wrote an earlier message.
+pub async fn had_outside_content(nano: &Nano, message_id: u64, at: Timestamp) -> laravel::Result<bool> {
+    outside_in(nano, &Transcript::until(nano, message_id).await?, Some(at)).await
+}
+
+async fn outside_in(nano: &Nano, transcript: &Transcript, until: Option<Timestamp>) -> laravel::Result<bool> {
     // The owner may have sent a file without having read it...
     Ok(transcript.brings_outside()
         || !uploads::of_runs(transcript.run_ids()).await?.is_empty()
-        || has_outside_run(nano, &transcript).await?)
+        || has_outside_run(nano, transcript, until).await?)
 }
 
 /// Whether a run that wrote part of this conversation brought in something the messages don't show.
-async fn has_outside_run(nano: &Nano, transcript: &Transcript) -> laravel::Result<bool> {
+async fn has_outside_run(nano: &Nano, transcript: &Transcript, until: Option<Timestamp>) -> laravel::Result<bool> {
     let active = Run::status.is_in([RunStatus::Running, RunStatus::Waiting]);
     let read = Run::prompt_saved.eq(true);
+    let until = until.unwrap_or_else(|| Timestamp::from(laravel::now()));
 
     Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::outside.eq(true))
+        .filter(Run::created_at.le(until))
         // Its row changed when it ended, so one from before the oldest message left nothing here...
         .filter(match transcript.reaches_back_to() {
             Some(oldest) => active | (read & Run::updated_at.ge(oldest)),
@@ -211,6 +220,10 @@ async fn has_outside_run(nano: &Nano, transcript: &Transcript) -> laravel::Resul
 /// `resources/js/lib/tools.ts` goes by how these start.
 const TURNED_DOWN: &str = "Your owner said no to this.";
 const TURNED_DOWN_BEFORE: &str = "Your owner already said no to this. Don't try it again unless they ask for it.";
+
+/// Said when a nano asks for exactly what already waits, so a message can't get a second card for it.
+const ALREADY_ASKED: &str =
+    "Your owner has already been asked for exactly this, and hasn't answered yet. It runs if they say yes.";
 
 const ASK_AGAIN: &str = "Your owner wants to be asked about this. Try it again.";
 
@@ -237,6 +250,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
     }
 
     let pending = transcript.pending_approvals();
+    let elsewhere = waiting::elsewhere(nano, run).await?;
     let standing = gate.refresh(nano).await?;
     let mut reviewed = Vec::with_capacity(pending.len());
 
@@ -247,6 +261,12 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
             Verdict::Refuse(reason) => Finding::Refused(reason),
             _ if transcript.was_refused(&call.tool, &call.arguments, TURNED_DOWN) => {
                 Finding::Refused(TURNED_DOWN_BEFORE.into())
+            }
+            _ if elsewhere
+                .iter()
+                .any(|other| other.tool == call.tool && other.arguments == call.arguments) =>
+            {
+                Finding::Refused(ALREADY_ASKED.into())
             }
             Verdict::Ask => Finding::Asked(None),
             Verdict::Review if !may_review => Finding::Asked(Some(
@@ -332,7 +352,7 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>) -> laravel::Result<F
     })
 }
 
-/// What the owner wrote for this run, what joined it, and a little from before.
+/// What the owner wrote for this run and since, as far as the nano read it, and a little from before.
 async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
     let recent = Run::query()
         .filter(Run::nano_id.eq(run.nano_id))
@@ -345,11 +365,9 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
     let mut words = OwnerWords::default();
 
     for other in recent.into_iter().filter(|other| other.trigger.is_owner()) {
-        let joined = other.id > run.id && other.status == RunStatus::Steered;
-
-        if other.id == run.id || joined {
+        if other.id >= run.id {
             words.now.push(other.prompt);
-        } else if other.id < run.id && other.created_at >= since && words.earlier.len() < EARLIER_MESSAGES {
+        } else if other.created_at >= since && words.earlier.len() < EARLIER_MESSAGES {
             words.earlier.push(other.prompt);
         }
     }
