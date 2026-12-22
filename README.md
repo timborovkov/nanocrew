@@ -97,18 +97,20 @@ Known limit: a page can lay an invisible frame from another site over its own bu
 ```sh
 APP_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
 TRUSTED_PROXIES=*
-SIGN_UP_CODE=   # something long and random that only you know
-SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer   # optional, for nanos with more tools
+# Optional, for nanos with more tools.
+SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
 ```
+
+Add `SIGN_UP_CODE` too, with something long and random that only you know.
 
 4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`. Nanos can chat without it, but have no computer.
 5. Give the service a domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
 
 Keep it at one replica, and don't turn on app sleeping: nanos work in the background.
 
-A nano's files only exist in its sandbox. Deleting the sandbox in Railway deletes them. Nanos can't have a browser on Railway yet.
+A nano's files only exist in its sandbox. Deleting the sandbox in Railway deletes them. Programs a nano left running stop when its sandbox sleeps. Nanos can't have a browser on Railway yet.
 
-A nano keeps the version of `SANDBOX_IMAGE` its sandbox first downloaded. For a newer one, name it by its digest, like `ghcr.io/timborovkov/nanocrew-computer@sha256:…`. Every nano moves to it the next time its computer turns on, and files in `/workspace` are kept.
+A nano keeps the version of `SANDBOX_IMAGE` its sandbox first downloaded. For a newer one, name it by its digest, like `ghcr.io/timborovkov/nanocrew-computer@sha256:…`. Every nano moves to it the next time its computer turns on, and files in `/workspace` are kept. Resetting a computer also gets a newer image, but deletes its files.
 
 ## Security
 

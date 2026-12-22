@@ -176,7 +176,6 @@ impl Sandbox {
         }
     }
 
-    /// Keep a fake sandbox from being removed until this is dropped.
     /// Whether the fake refuses to remove a computer, as Railway does when it's down.
     pub fn refuse_removals(&self, refuse: bool) {
         if let Mode::Fake(fake) = &self.mode {
@@ -184,6 +183,7 @@ impl Sandbox {
         }
     }
 
+    /// Keep a fake sandbox from being removed until this is dropped.
     pub async fn hold_removals(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
         match &self.mode {
             Mode::Docker(_) => None,

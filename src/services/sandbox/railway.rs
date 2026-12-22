@@ -41,6 +41,10 @@ const MAX_RECONNECTS: u32 = 5;
 /// the next part waits until it's been read. A multiple of 3, so its Base64 has no padding.
 const PART_BYTES: usize = 3 * 1024 * 1024;
 const PART_CHARS: usize = PART_BYTES / 3 * 4;
+/// Railway takes 256 KiB, and the rest of the request needs some of it.
+const MAX_COMMAND_BYTES: usize = 250 * 1024;
+/// How long a command that stopped taking its input has to say why.
+const LAST_WORDS: Duration = Duration::from_secs(5);
 const INPUT_PART_BYTES: usize = 4 * 1024 * 1024;
 
 pub struct Railway {
@@ -233,7 +237,7 @@ impl Railway {
         // The same name again gives the same command, so this can be sent twice...
         let session = format!("n-{}", laravel::str::uuid7());
         let command = json!({
-            "command": format!("bash -c {}", quote(script)),
+            "command": bash(script)?,
             "sessionName": session,
             "stdin": true,
         });
@@ -395,13 +399,13 @@ impl Railway {
             .await
             .map_err(unavailable)?
             .json()
-            .map_err(unavailable)?;
+            .map_err(|_| unreadable())?;
 
         if let Some(error) = answer["errors"][0]["message"].as_str() {
             return Err(unavailable(format!("Railway said: {error}")));
         }
 
-        T::deserialize(&answer["data"][field]).map_err(unavailable)
+        T::deserialize(&answer["data"][field]).map_err(|_| unreadable())
     }
 
     async fn gateway(&self, name: &str) -> laravel::Result<Gateway> {
@@ -430,7 +434,7 @@ impl Railway {
             .await
             .map_err(unavailable)?
             .json()
-            .map_err(unavailable)?;
+            .map_err(|_| unreadable())?;
         let until = Instant::now() + Duration::from_secs(gateway.expires_in_sec.saturating_sub(60));
         machine.gateway = Some((gateway.clone(), until));
 
@@ -461,6 +465,21 @@ impl Railway {
     }
 }
 
+fn bash(script: &str) -> laravel::Result<String> {
+    let command = format!("bash -c {}", quote(script));
+
+    if command.len() > MAX_COMMAND_BYTES {
+        return Err(unavailable("the command is too long, so put it in a file first"));
+    }
+
+    Ok(command)
+}
+
+/// Never says what was in the answer, because it can hold a token.
+fn unreadable() -> laravel::Error {
+    unavailable("Railway's answer made no sense")
+}
+
 /// A command that's running on a machine.
 struct Call {
     railway: Arc<Railway>,
@@ -472,17 +491,20 @@ impl Call {
     /// Give the command its input and pass its output on, until it ends.
     async fn follow(&self, output: &mut (impl AsyncWrite + Unpin), input: &[u8]) -> laravel::Result<Exit> {
         let feed = async {
-            if !input.is_empty() {
+            if !input.is_empty()
+                && let Err(error) = self.feed(input).await
+            {
                 // One that gives up early doesn't take it all, and its exit code says why...
-                let _ = self.feed(input).await;
+                sleep(LAST_WORDS).await;
+                return error;
             }
 
-            std::future::pending::<()>().await;
+            std::future::pending().await
         };
 
         tokio::select! {
             exit = self.read(output) => exit,
-            () = feed => Err(unavailable("it never ended")),
+            error = feed => Err(error),
         }
     }
 
@@ -701,6 +723,12 @@ mod tests {
     use std::process::{Command, Stdio};
 
     use super::*;
+
+    #[test]
+    fn a_command_too_long_for_railway_is_refused() {
+        assert_eq!(bash("it's").ok().as_deref(), Some(r"bash -c 'it'\''s'"));
+        assert!(bash(&"'".repeat(100_000)).is_err());
+    }
 
     #[test]
     fn pieces_of_output_come_back_whole() {

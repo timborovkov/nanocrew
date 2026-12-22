@@ -122,3 +122,27 @@ async fn a_new_machine_is_isolated_and_keeps_its_files(_app: Application) {
             && input["variables"].is_null()
     });
 }
+
+#[laravel::test]
+async fn an_answer_that_makes_no_sense_is_never_quoted(_app: Application) -> laravel::Result<()> {
+    let _http = client::fake()
+        .with("backboard.railway.com/graphql/v2", |_: &Request| {
+            client::response().json(json!({ "data": { "sandboxes": {
+                "edges": [{ "node": machine("RUNNING") }],
+                "pageInfo": { "hasNextPage": false },
+            } } }))
+        })
+        .with(
+            "backboard.railway.com/api/v1/shell-sessions",
+            json!({ "token": "a-short-lived-token", "url": "https://gateway.test" }),
+        )
+        .prevent_stray_requests();
+    let sandbox = railway(Some(TOKEN)).expect("on");
+
+    let error = sandbox.start("nano-1").await.expect_err("it can't connect").to_string();
+
+    assert!(error.contains("made no sense"), "{error}");
+    assert!(!error.contains("a-short-lived-token"), "{error}");
+
+    Ok(())
+}
