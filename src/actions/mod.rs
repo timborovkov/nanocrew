@@ -1,6 +1,7 @@
 pub mod chats;
 pub mod crew;
 pub mod deliveries;
+pub mod memories;
 pub mod models;
 pub mod nanos;
 pub mod previews;

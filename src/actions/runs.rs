@@ -12,8 +12,9 @@ use tokio::time::Instant;
 
 use crate::actions::deliveries::{self, Delivery};
 use crate::actions::nanos::PARTICIPANT;
+use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
-use crate::actions::{steering, uploads};
+use crate::actions::uploads;
 use crate::ai::{ChosenModel, NanoAgent, RunFailure};
 use crate::models::{Nano, Run, RunStatus, Trigger};
 use crate::services::feed::Feed;
@@ -43,6 +44,11 @@ pub async fn enqueue_with_files(
     let kept = uploads::keep(nano, files).await?;
 
     let queued = db::transaction(async |_tx| {
+        // It may have been archived since the caller loaded it...
+        if Nano::find_or_fail(nano.id).await?.archived_at.is_some() {
+            return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
+        }
+
         let run = create!(Run {
             nano: nano,
             trigger: trigger,
@@ -268,7 +274,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         update!(run { approved: None }).await?;
     }
 
-    let agent = NanoAgent { nano: nano.clone() }
+    let agent = NanoAgent::new(nano.clone())
+        .taking_in(steering(run, progress))
         .for_user(participant)
         .resume(nano.conversation_id.clone());
 
@@ -290,7 +297,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         }
     };
 
-    let prompt = model.apply(take_in_messages(prompt, run, &nano, progress));
+    let prompt = model.apply(prompt);
 
     match follow(prompt, &nano, &model, progress).await {
         // Read from the provider's own error, before that's turned into words for the owner...
@@ -301,25 +308,10 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     }
 }
 
-/// Let the owner's messages join the run between its steps. Only their own work takes them in.
+/// Lets the owner's messages join the run between its steps. Only their own work takes them in.
 /// Anything else keeps to its task.
-fn take_in_messages(
-    prompt: PendingPrompt<NanoAgent>,
-    run: &Run,
-    nano: &Nano,
-    progress: &Progress,
-) -> PendingPrompt<NanoAgent> {
-    if run.trigger != Trigger::Message {
-        return prompt;
-    }
-
-    let (run_id, nano, changed) = (run.id, nano.clone(), progress.announcer());
-
-    prompt.prepare_step(move |step| {
-        let (nano, changed) = (nano.clone(), changed.clone());
-
-        async move { steering::join(step, &nano, run_id, changed).await }
-    })
+fn steering(run: &Run, progress: &Progress) -> Option<Steering> {
+    (run.trigger == Trigger::Message).then(|| Steering::new(run.id, progress.announcer()))
 }
 
 /// Give the model the message a run is for, with its files.

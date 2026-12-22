@@ -1,7 +1,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use app::actions::nanos::{hire, open_conversation};
+use app::actions::memories;
+use app::actions::nanos::{Profile, hire, open_conversation};
 use app::actions::transcripts::Transcript;
 use app::actions::{chats, runs};
 use app::ai::NanoAgent;
@@ -38,6 +39,13 @@ async fn nano() -> laravel::Result<(User, Nano)> {
     open_conversation(&nano).await?;
 
     Ok((user, nano))
+}
+
+fn called(name: &str) -> Profile {
+    Profile {
+        name: name.to_owned(),
+        ..Profile::default()
+    }
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
@@ -83,7 +91,7 @@ async fn reach(nano: &Nano, entries: usize) -> laravel::Result<()> {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    panic!("the chat never got there");
+    panic!("the chat never got there: {}", chat(nano).await?);
 }
 
 /// Start a run and wait until its command is going.
@@ -91,6 +99,24 @@ async fn start_command(nano: &Nano) -> laravel::Result<()> {
     runs::enqueue(nano, Trigger::Message, "Look around").await?;
 
     reach(nano, 2).await
+}
+
+async fn archive(app: &Application, user: &User, nano: &Nano) -> laravel::Result<()> {
+    app.post(format!("/nanos/{}/archive", nano.id))
+        .acting_as(user)
+        .await
+        .assert_redirect();
+
+    Ok(())
+}
+
+async fn restore(app: &Application, user: &User, nano: &Nano) -> laravel::Result<()> {
+    app.delete(format!("/nanos/{}/archive", nano.id))
+        .acting_as(user)
+        .await
+        .assert_redirect();
+
+    settle(nano).await
 }
 
 /// Pretend the server died. Whatever was running is left as it was.
@@ -658,6 +684,121 @@ async fn a_reply_that_breaks_off_does_not_answer_a_joined_message(app: Applicati
 }
 
 #[laravel::test]
+async fn memory_goes_with_a_message_that_just_joined(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (_http, requests) = answer_with(vec![events(&calls_ls()), events(&calls_ls()), events(&says("Hi!"))]);
+
+    // More than fits at once, so only a match with the latest message brings this one in...
+    for number in 0..60 {
+        let subject = if number == 30 { "Zebras are named Zoe" } else { "Note" };
+        let text = format!("{subject} {number}: {}", "something else ".repeat(12));
+
+        memories::save(nano.user_id, Some(nano.id), None, &text).await?;
+    }
+
+    start_command(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "What are zebras named?").await?;
+    sandbox.finish_command();
+    reach(&nano, 4).await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    let requests = requests.lock().expect("lock").clone();
+    let sent: Vec<String> = requests.iter().map(|request| request["messages"].to_string()).collect();
+
+    assert!(!sent[0].contains("Zoe") && sent[1].contains("Zoe"));
+
+    // It never becomes a part of the conversation, not even in the next step...
+    for request in &sent {
+        assert_eq!(request.matches("<memory>").count(), 1, "{request}");
+    }
+
+    let latest = requests[2]["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .rfind(|message| message["role"] == "user" && message.to_string().contains("zebras named"));
+    assert!(
+        latest
+            .expect("the message that joined")
+            .to_string()
+            .contains("<memory>")
+    );
+
+    let saved = db::table("agent_conversation_messages")
+        .filter(db::col("payload").like("%<memory>%"))
+        .count()
+        .await?;
+    assert_eq!(saved, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn archiving_holds_messages_until_the_owner_writes_again(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake()
+        .script([asks_to_list_files()])
+        .script([asks_to_list_files()])
+        .reply("Back.")
+        .prevent_stray_prompts();
+
+    db::table("nanos").update(db::values! { auto_approve: false }).await?;
+    start_command(&nano).await?;
+    settle(&nano).await?;
+
+    // The first command is fine, and the next one waits for an answer too...
+    let transcript = Transcript::load(&nano).await?;
+    let calls: Vec<_> = transcript.pending_approvals().into_iter().map(|call| call.id).collect();
+    let message = transcript.latest_reply().expect("a message");
+    assert!(runs::answer(&nano, message, &calls, true).await?);
+    runs::enqueue(&nano, Trigger::Message, "This one joins").await?;
+    sandbox.finish_command();
+    reach(&nano, 4).await?;
+    settle(&nano).await?;
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .form([("message", "This one waits")])
+        .attach("files[]", Attachment::from_data("a,b", "data.csv"))
+        .await
+        .assert_redirect();
+    archive(&app, &user, &nano).await?;
+
+    // Nothing new gets in, and a refused file isn't kept...
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .attach("files[]", Attachment::from_data("a,b", "late.csv"))
+        .await
+        .assert_status(409);
+    assert_eq!(storage::disk("local")?.all_files("uploads").count().await, 1);
+
+    restore(&app, &user, &nano).await?;
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+
+    let restored = chat(&nano).await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped; 3]);
+    assert_eq!(restored["working"], false);
+    assert_eq!(restored["queued"][0]["text"], "This one waits");
+    assert_eq!(restored["queued"][0]["files"][0]["name"], "data.csv");
+
+    runs::enqueue(&nano, Trigger::Message, "Carry on").await?;
+    settle(&nano).await?;
+
+    assert_eq!(
+        said(&nano).await?,
+        ["Look around", "This one joins", "This one waits", "Carry on", "Back."]
+    );
+    assert_eq!(queued(&nano).await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn stopping_holds_messages_until_the_owner_writes_again(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano().await?;
     let _disk = storage::fake("local")?;
@@ -877,8 +1018,8 @@ async fn files_have_limits(app: Application) -> laravel::Result<()> {
 #[laravel::test]
 async fn only_the_owner_gets_files_and_never_as_a_page(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let nano = hire(&user, "Pip", "Sort my notes.").await?;
-    let other = hire(&user, "Dot", "Sort my photos.").await?;
+    let nano = hire(&user, called("Pip")).await?;
+    let other = hire(&user, called("Dot")).await?;
     let stranger = User::factory().create().await?;
     let _disk = storage::fake("local")?;
     app.swap(Sandbox::fake());

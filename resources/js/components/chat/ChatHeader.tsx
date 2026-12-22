@@ -18,7 +18,7 @@ interface Props {
 
 /** Floats over the messages, which scroll away underneath it. */
 export default function ChatHeader({ nano, chat, openPanel, onOpenPanel }: Props) {
-    const status = statusText(chat);
+    const status = nano.archived_at ? 'Archived' : statusText(chat);
 
     return (
         <>
@@ -41,8 +41,18 @@ export default function ChatHeader({ nano, chat, openPanel, onOpenPanel }: Props
                 </div>
                 <div className="min-w-0">
                     <div className="glass flex h-9 min-w-0 items-center gap-2 rounded-full pr-3.5 pl-2">
-                        <Glyph seed={nano.id} className="size-6" busy={chat.working} />
+                        <Glyph
+                            seed={nano.glyph}
+                            color={nano.color}
+                            className="size-6"
+                            busy={chat.working}
+                        />
                         <h1 className="truncate text-body-lg font-medium">{nano.name}</h1>
+                        {nano.role && (
+                            <p className="hidden truncate text-label text-muted-foreground md:block">
+                                {nano.role}
+                            </p>
+                        )}
                         <p
                             role="status"
                             className={cn(

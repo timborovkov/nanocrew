@@ -5,12 +5,14 @@ import type { DragEvent, ReactNode } from 'react';
 
 interface Props {
     label: string;
+    /** Leave files alone, because there's nowhere to put them. */
+    closed?: boolean;
     onFiles: (files: File[]) => void;
     children: ReactNode;
 }
 
 /** The whole chat takes dropped files, and says so while they're held over it. */
-export default function DropZone({ label, onFiles, children }: Props) {
+export default function DropZone({ label, closed = false, onFiles, children }: Props) {
     const [over, setOver] = useState(false);
     // Moving onto something inside counts as entering that and leaving this...
     const depth = useRef(0);
@@ -24,10 +26,14 @@ export default function DropZone({ label, onFiles, children }: Props) {
 
     function drop(event: DragEvent) {
         if (hasFiles(event)) {
+            // Otherwise the browser leaves the page to open the file...
             event.preventDefault();
             depth.current = 0;
             setOver(false);
-            onFiles([...event.dataTransfer.files]);
+
+            if (!closed) {
+                onFiles([...event.dataTransfer.files]);
+            }
         }
     }
 
@@ -45,7 +51,7 @@ export default function DropZone({ label, onFiles, children }: Props) {
             onDrop={drop}
         >
             {children}
-            {over && (
+            {over && !closed && (
                 <div className="pointer-events-none absolute inset-2 z-30 grid place-items-center rounded-2xl border-2 border-dashed border-ring bg-background/85">
                     <p className="flex flex-col items-center gap-3 text-body-lg font-medium">
                         <PaperclipIcon className="size-6 text-muted-foreground" />

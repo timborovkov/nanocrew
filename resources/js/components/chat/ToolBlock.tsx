@@ -14,13 +14,10 @@ interface Props {
 }
 
 export default function ToolBlock({ use, waiting, working }: Props) {
-    if (use.tool === 'remember') {
-        return (
-            <p className="my-1 border-l-2 pl-3 text-body text-muted-foreground">
-                {use.failed ? 'Couldn’t save to memory: ' : 'Remembered: '}
-                {argument(use, 'fact')}
-            </p>
-        );
+    const note = memoryNote(use);
+
+    if (note) {
+        return <p className="my-1 border-l-2 pl-3 text-body text-muted-foreground">{note}</p>;
     }
 
     const output = outputText(use);
@@ -43,6 +40,26 @@ export default function ToolBlock({ use, waiting, working }: Props) {
             )}
         </figure>
     );
+}
+
+/** One line for a memory tool. Undefined for any other tool. */
+function memoryNote(use: ToolUse): string | undefined {
+    const fact = argument(use, 'fact') ?? '';
+
+    switch (use.tool) {
+        case 'remember':
+            return `${use.failed ? 'Couldn’t save to memory' : 'Remembered'}: ${fact}`;
+        case 'correct_memory':
+            return `${use.failed ? 'Couldn’t correct its memory' : 'Corrected its memory'}: ${fact}`;
+        case 'forget_memory':
+            return use.failed
+                ? 'Couldn’t forget an entry.'
+                : outputText(use) || 'Forgetting an entry';
+        case 'recall_memory':
+            return `Searched its memory for “${argument(use, 'query') ?? ''}”`;
+        default:
+            return undefined;
+    }
 }
 
 /** A model writes the arguments, so they can be anything. */

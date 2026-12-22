@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::{previews, runs};
-use crate::models::{Nano, Run, RunStatus, User};
+use crate::models::{Color, Nano, Run, RunStatus, User};
 
 const PREVIEW_CHARS: usize = 120;
 
@@ -17,11 +17,23 @@ const READ_CHARS: usize = 1_000;
 pub struct Member {
     id: u64,
     name: String,
+    role: String,
+    color: Color,
+    glyph: u32,
     status: Status,
     /// The start of the latest message.
     preview: String,
     /// When that was.
     at: Option<Timestamp>,
+}
+
+/// One nano set aside, in the shelf below the crew.
+#[derive(Serialize)]
+pub struct Archived {
+    id: u64,
+    name: String,
+    color: Color,
+    glyph: u32,
 }
 
 #[derive(Serialize)]
@@ -73,6 +85,7 @@ pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
 
     let nanos = Nano::query()
         .filter(Nano::user_id.eq(user_id))
+        .filter(Nano::archived_at.is_null())
         .order_by(Nano::id.asc())
         .get()
         .await?;
@@ -103,10 +116,32 @@ pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
             Member {
                 id: nano.id,
                 name: nano.name,
+                role: nano.role,
+                color: nano.color,
+                glyph: nano.glyph,
                 status: Status::of(nano.id, &unfinished),
                 at: latest.as_ref().map(|message| message.created_at),
                 preview: latest.map_or_else(String::new, |message| message.preview()),
             }
+        })
+        .collect())
+}
+
+pub async fn archived(user: &User) -> laravel::Result<Vec<Archived>> {
+    let nanos = Nano::query()
+        .filter(Nano::user_id.eq(user.id))
+        .filter(!Nano::archived_at.is_null())
+        .order_by(Nano::archived_at.desc())
+        .get()
+        .await?;
+
+    Ok(nanos
+        .into_iter()
+        .map(|nano| Archived {
+            id: nano.id,
+            name: nano.name,
+            color: nano.color,
+            glyph: nano.glyph,
         })
         .collect())
 }

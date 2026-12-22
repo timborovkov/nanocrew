@@ -1,6 +1,8 @@
 use laravel::auth::{Access, policy};
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
+use laravel::prelude::*;
 use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use super::User;
 
@@ -9,10 +11,16 @@ pub struct Nano {
     pub id: u64,
     pub user_id: u64,
     pub name: String,
+    /// A few words shown under the name.
+    #[default]
+    pub role: String,
     /// What this nano is for, in its owner's words.
     pub job: String,
-    /// Notes the nano keeps between conversations.
-    pub memory: String,
+    #[default]
+    pub color: Color,
+    /// Which pattern its face is drawn from.
+    #[default]
+    pub glyph: u32,
     /// Whether commands run without asking the owner first.
     pub auto_approve: bool,
     /// The model it thinks with, or its owner's main model if this is empty.
@@ -22,10 +30,24 @@ pub struct Nano {
     pub conversation_id: String,
     #[serde(skip)]
     pub sandbox: String,
+    /// An archived nano takes no new work, and keeps everything it has.
+    pub archived_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]
     pub user: BelongsTo<User>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Color {
+    #[default]
+    Orange,
+    Teal,
+    Blue,
+    Amber,
+    Pink,
+    Green,
 }
 
 pub struct NanoPolicy;
@@ -50,7 +72,6 @@ impl NanoFactory {
             user: User::factory(),
             name: fake.name(),
             job: "Keep the workspace tidy.",
-            memory: "",
             auto_approve: false,
             conversation_id: laravel::str::uuid7().to_string(),
             sandbox: format!("nanocrew-{}", laravel::str::uuid7()),

@@ -1,6 +1,8 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::prelude::*;
+use laravel::validation::InvalidInput;
 use laravel::{Application, inertia, model};
+use serde_json::json;
 
 use crate::actions::uploads;
 use crate::http::middleware::HandleInertiaRequests;
@@ -24,6 +26,14 @@ pub fn configure() -> ApplicationBuilder {
         // A provider's key has no business in the session. People paste them into the address too...
         .with_errors(|errors, _| {
             errors.dont_flash(["key", "address"]);
+
+            // Otherwise a refusal waits in the session for the next page load, which can be another
+            // tab's, and the save looks like it worked. `lib/refusals.ts` reads the answer...
+            errors.render(|error: &InvalidInput, request, status| {
+                let refused = request.header("X-Inertia").is_some() && status == 422;
+
+                refused.then(|| (status, Json(json!({ "errors": error }))).into_response())
+            });
         })
         .with_ticks(|ticks, _| {
             ticks

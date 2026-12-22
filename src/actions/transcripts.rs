@@ -272,7 +272,16 @@ impl Transcript {
     /// Answer tool calls cut off by a crash or restart, because providers reject a history that
     /// has a call without a result.
     pub async fn settle_interrupted_calls(&self, nano: &Nano) -> laravel::Result<()> {
-        let results: Vec<_> = self.unanswered_calls().into_iter().map(interrupted).collect();
+        self.settle(nano, interrupted).await
+    }
+
+    /// Answer the calls waiting for the owner, who won't answer them any more.
+    pub async fn decline_pending_calls(&self, nano: &Nano) -> laravel::Result<()> {
+        self.settle(nano, declined).await
+    }
+
+    async fn settle(&self, nano: &Nano, answer: fn(ToolCall) -> ToolResult) -> laravel::Result<()> {
+        let results: Vec<_> = self.unanswered_calls().into_iter().map(answer).collect();
 
         if results.is_empty() {
             return Ok(());
@@ -331,6 +340,15 @@ fn record_result(entries: &mut [Entry], result: &ToolResult) {
 
     if let Some(tool) = tool {
         tool.finish(result);
+    }
+}
+
+fn declined(call: ToolCall) -> ToolResult {
+    ToolResult {
+        output: ToolOutput::text("Your owner archived you instead of answering, so this never ran."),
+        failed: false,
+        denied: true,
+        ..interrupted(call)
     }
 }
 

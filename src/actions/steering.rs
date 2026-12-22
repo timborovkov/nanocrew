@@ -16,12 +16,28 @@ pub async fn allowed(nano: &Nano) -> laravel::Result<bool> {
     Ok(!ahead.is_empty() && ahead.iter().all(|run| run.status != RunStatus::Waiting))
 }
 
+/// What a run needs to take in messages while it works.
+pub struct Steering {
+    run_id: u64,
+    changed: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Steering {
+    /// `changed` is called when the chat has something new to show.
+    pub fn new(run_id: u64, changed: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            run_id,
+            changed: Box::new(changed),
+        }
+    }
+}
+
 /// Add the messages sent since the last step to the conversation, before the model is called again.
 ///
 /// The framework's own steering isn't used: it lives in memory, takes only text, and says a
 /// message was delivered before it's saved, so a crash could lose one. Here the message and the
 /// run it came with change in one transaction.
-pub async fn join(step: PendingStep, nano: &Nano, run_id: u64, changed: impl Fn()) -> laravel::Result<PendingStep> {
+pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> laravel::Result<PendingStep> {
     // The last step may end in a command instead of a reply, so let the next run answer...
     if step.is_final() {
         return Ok(step);
@@ -48,7 +64,7 @@ pub async fn join(step: PendingStep, nano: &Nano, run_id: u64, changed: impl Fn(
     let joined = db::transaction(async |_tx| {
         // This may be the last moment of a run that was just stopped...
         let still_running = Run::query()
-            .filter(Run::id.eq(run_id))
+            .filter(Run::id.eq(steering.run_id))
             .filter(Run::status.eq(RunStatus::Running))
             .exists()
             .await?;
@@ -75,7 +91,7 @@ pub async fn join(step: PendingStep, nano: &Nano, run_id: u64, changed: impl Fn(
         return Ok(step);
     }
 
-    changed();
+    (steering.changed)();
 
     let mut messages = step.messages().to_vec();
     messages.extend(deliveries.iter().map(|(_, delivery)| delivery.message()));
