@@ -1,6 +1,9 @@
 pub mod approvals;
+pub mod connection_tests;
 pub mod feed;
 pub mod messages;
+pub mod model_choices;
+pub mod model_connections;
 pub mod nanos;
 pub mod registrations;
 pub mod sessions;

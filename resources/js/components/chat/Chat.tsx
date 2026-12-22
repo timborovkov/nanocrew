@@ -4,6 +4,7 @@ import ChatHeader from '@/components/chat/ChatHeader';
 import Composer from '@/components/chat/Composer';
 import Conversation from '@/components/chat/Conversation';
 import DropZone from '@/components/chat/DropZone';
+import ModelHint from '@/components/models/ModelHint';
 import { useMessage } from '@/lib/message';
 import type { Chat as ChatData, Nano } from '@/lib/types';
 
@@ -24,6 +25,9 @@ export default function Chat({ nano, chat, openPanel, onOpenPanel }: Props) {
         <DropZone label={`Chat with ${nano.name}`} onFiles={message.add}>
             <ChatHeader nano={nano} chat={chat} openPanel={openPanel} onOpenPanel={onOpenPanel} />
             <Conversation nano={nano} chat={chat} scroller={scroller} />
+            <div className="relative z-10 pb-7 empty:hidden">
+                <ModelHint nano={nano} />
+            </div>
             <Composer nano={nano} working={chat.working} message={message} />
         </DropZone>
     );

@@ -14,6 +14,8 @@ use crate::services::runner::Runner;
 pub struct Chat {
     entries: Vec<Entry>,
     approvals: Vec<PendingApproval>,
+    /// The message those calls are in, to send back with an answer.
+    approvals_in: Option<u64>,
     /// Messages the nano hasn't read yet.
     queued: Vec<Queued>,
     draft: Draft,
@@ -48,6 +50,7 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
         .await?;
 
     Ok(Chat {
+        approvals_in: transcript.latest_reply(),
         entries: transcript.entries(&files),
         approvals: if waiting {
             transcript.pending_approvals()

@@ -2,7 +2,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use laravel::ai::ProviderError;
 use laravel::ai::{Agent, Decision, Decisions, Event, ForUser, PendingPrompt, Stream};
 use laravel::db;
 use laravel::http::UploadedFile;
@@ -15,7 +14,7 @@ use crate::actions::deliveries::{self, Delivery};
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::{steering, uploads};
-use crate::ai::NanoAgent;
+use crate::ai::{ChosenModel, NanoAgent, RunFailure};
 use crate::models::{Nano, Run, RunStatus, Trigger};
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
@@ -74,16 +73,20 @@ pub async fn enqueue_with_files(
 /// Answer the approval a nano is waiting on, and let it carry on.
 ///
 /// Returns false if those exact calls aren't waiting any more.
-pub async fn answer(nano: &Nano, calls: &[String], approve: bool) -> laravel::Result<bool> {
+pub async fn answer(nano: &Nano, message_id: u64, calls: &[String], approve: bool) -> laravel::Result<bool> {
     let answered = db::transaction(async |_tx| {
         let waiting = Run::query()
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::status.eq(RunStatus::Waiting))
             .first()
             .await?;
-        let pending = Transcript::load(nano).await?.pending_approvals();
+        let transcript = Transcript::load(nano).await?;
+        let pending = transcript.pending_approvals();
 
-        let same_calls = pending.len() == calls.len() && pending.iter().all(|approval| calls.contains(&approval.id));
+        // Some providers reuse the IDs of calls, so the message they're in has to match too...
+        let same_calls = transcript.latest_reply() == Some(message_id)
+            && pending.len() == calls.len()
+            && pending.iter().all(|approval| calls.contains(&approval.id));
 
         let Some(mut run) = waiting.filter(|_| same_calls) else {
             return Ok(false);
@@ -187,9 +190,9 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
             .await?;
         }
         Some(Err(error)) => {
-            let reason = explain(&error, &nano).await?;
+            let reason = RunFailure::reason(&error).to_owned();
             laravel::report(error);
-            finish(&run, &nano, RunStatus::Failed, Some(reason)).await?;
+            finish(&run, &nano, RunStatus::Failed, Some(&reason)).await?;
         }
         None => {
             interrupt_command(&nano.sandbox).await;
@@ -203,20 +206,9 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
     Ok(())
 }
 
-/// What to tell the owner about a failed run.
-async fn explain(error: &laravel::Error, nano: &Nano) -> laravel::Result<&'static str> {
-    let refused = error
-        .downcast_ref::<ProviderError>()
-        .is_some_and(|error| matches!(error.status, Some(400 | 413)));
-
-    if refused && deliveries::forget_unanswered_images(nano).await? {
-        return Ok("Your AI provider turned down the message with its image. Try again without the image.");
-    }
-
-    Ok("Something went wrong. Check your AI provider settings and the server log.")
-}
-
 async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Result<Outcome> {
+    // Chosen once, so changing a model or key never disturbs a run that already started...
+    let model = ChosenModel::of(&nano).await?;
     let transcript = Transcript::load(&nano).await?;
     let pending = transcript.pending_approvals();
     let participant = (PARTICIPANT, nano.id);
@@ -250,20 +242,36 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         }
     };
 
-    // Only the owner's own work takes in their messages. Anything else keeps to its task...
-    let prompt = if run.trigger == Trigger::Message {
-        let (run_id, changed) = (run.id, progress.announcer());
+    let prompt = model.apply(take_in_messages(prompt, run, &nano, progress));
 
-        prompt.prepare_step(move |step| {
-            let (nano, changed) = (nano.clone(), changed.clone());
+    match follow(prompt, &model, progress).await {
+        // Read from the provider's own error, before that's turned into words for the owner...
+        Err(error) if RunFailure::may_be_an_image(&error) && deliveries::forget_unanswered_images(&nano).await? => {
+            Err(RunFailure::refused_image().into())
+        }
+        result => result.map_err(|error| model.explain(error)),
+    }
+}
 
-            async move { steering::join(step, &nano, run_id, changed).await }
-        })
-    } else {
-        prompt
-    };
+/// Let the owner's messages join the run between its steps. Only their own work takes them in.
+/// Anything else keeps to its task.
+fn take_in_messages(
+    prompt: PendingPrompt<NanoAgent>,
+    run: &Run,
+    nano: &Nano,
+    progress: &Progress,
+) -> PendingPrompt<NanoAgent> {
+    if run.trigger != Trigger::Message {
+        return prompt;
+    }
 
-    follow(prompt, progress).await
+    let (run_id, nano, changed) = (run.id, nano.clone(), progress.announcer());
+
+    prompt.prepare_step(move |step| {
+        let (nano, changed) = (nano.clone(), changed.clone());
+
+        async move { steering::join(step, &nano, run_id, changed).await }
+    })
 }
 
 /// Give the model the message a run is for, with its files.
@@ -316,7 +324,11 @@ fn decide(approved: bool) -> Decision {
     }
 }
 
-async fn follow(prompt: PendingPrompt<NanoAgent>, progress: &Progress) -> laravel::Result<Outcome> {
+async fn follow(
+    prompt: PendingPrompt<NanoAgent>,
+    model: &ChosenModel,
+    progress: &Progress,
+) -> laravel::Result<Outcome> {
     let mut events: Stream<String> = prompt.stream();
     let mut draft = Draft::default();
     let mut last_sent = Instant::now();
@@ -357,6 +369,7 @@ async fn follow(prompt: PendingPrompt<NanoAgent>, progress: &Progress) -> larave
                 draft.returned(&result);
                 unsent = true;
             }
+            Event::StepFinish(step) => model.check_finished(&step)?,
             Event::Finished(response) => {
                 return Ok(if response.is_awaiting_approval() {
                     Outcome::NeedsApproval

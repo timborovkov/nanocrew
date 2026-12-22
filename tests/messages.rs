@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::{hire, open_conversation};
+use app::actions::transcripts::Transcript;
 use app::actions::{chats, runs};
 use app::ai::NanoAgent;
 use app::models::{Nano, Run, RunStatus, Trigger, Upload, User};
@@ -313,7 +314,9 @@ async fn messages_wait_their_turn_after_one_sent_during_an_approval(app: Applica
         .reply("Sure.")
         .prevent_stray_prompts();
 
-    assert!(runs::answer(&nano, &calls, true).await?);
+    let message = Transcript::load(&nano).await?.latest_reply().expect("a message");
+
+    assert!(runs::answer(&nano, message, &calls, true).await?);
     settle(&nano).await?;
 
     assert_eq!(

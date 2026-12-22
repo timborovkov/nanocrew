@@ -2,7 +2,10 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::LimitUploads;
 use laravel::prelude::*;
 
-use crate::http::handlers::{approvals, feed, messages, nanos, registrations, sessions, settings, stops, uploads};
+use crate::http::handlers::{
+    approvals, connection_tests, feed, messages, model_choices, model_connections, nanos, registrations, sessions,
+    settings, stops, uploads,
+};
 
 pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -28,9 +31,16 @@ pub fn routes(route: &mut Router) {
         route.get("/nanos/{nano}/uploads/{upload}", uploads::show);
         route.post("/nanos/{nano}/approvals", approvals::store);
         route.post("/nanos/{nano}/stop", stops::store);
+        route.put("/nanos/{nano}/model", model_choices::nano);
 
         route.get("/settings", settings::index);
         route.get("/settings/appearance", settings::appearance);
+        route.get("/settings/models", model_connections::index);
+        route.post("/settings/models", model_connections::store);
+        route.put("/settings/models/{model_connection}", model_connections::update);
+        route.delete("/settings/models/{model_connection}", model_connections::destroy);
+        route.post("/settings/models/{model_connection}/test", connection_tests::store);
+        route.put("/settings/main-model", model_choices::main);
     });
 
     // Answers guests itself, so logging in never lands someone on a stream...

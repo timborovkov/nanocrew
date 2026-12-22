@@ -3,13 +3,20 @@ import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 
-export default function ApprovalCard({ nanoId, calls }: { nanoId: number; calls: string[] }) {
+interface Props {
+    nanoId: number;
+    /** The message the calls are in, because a provider can use their IDs again later. */
+    messageId: number | null;
+    calls: string[];
+}
+
+export default function ApprovalCard({ nanoId, messageId, calls }: Props) {
     const [sending, setSending] = useState(false);
 
     function answer(approve: boolean) {
         router.post(
             `/nanos/${nanoId}/approvals`,
-            { calls, approve },
+            { message_id: messageId, calls, approve },
             {
                 preserveScroll: true,
                 preserveState: true,

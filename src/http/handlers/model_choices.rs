@@ -1,0 +1,70 @@
+use laravel::model::update;
+use laravel::prelude::*;
+use laravel::validation::invalid;
+
+use crate::http::handlers::{model_connections, nanos};
+use crate::models::{ModelConnection, ModelConnectionPolicy, Nano, NanoPolicy, User};
+use crate::services::feed::Feed;
+use crate::services::providers::is_model_id;
+
+/// A model from one of your connections, or neither field to go back to the default.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ModelChoice {
+    pub connection_id: Option<u64>,
+    pub model: Option<String>,
+}
+
+/// Set the model someone's nanos use when they don't have their own.
+pub async fn main(
+    Authenticated(mut user): Authenticated<User>,
+    Valid(input): Valid<ModelChoice>,
+) -> laravel::Result<Redirect> {
+    let (connection_id, model) = read(&user, input).await?.unzip();
+
+    update!(user {
+        model_connection_id: connection_id,
+        model_name: model,
+    })
+    .await?;
+
+    Ok(redirect!(model_connections::index))
+}
+
+/// Give one nano its own model.
+pub async fn nano(
+    Authenticated(user): Authenticated<User>,
+    mut nano: Nano,
+    feed: Inject<Feed>,
+    Valid(input): Valid<ModelChoice>,
+) -> laravel::Result<Redirect> {
+    user.authorize(NanoPolicy::manage, &nano).await?;
+
+    let (connection_id, model) = read(&user, input).await?.unzip();
+
+    update!(nano {
+        model_connection_id: connection_id,
+        model_name: model,
+    })
+    .await?;
+    feed.changed(nano.user_id, nano.id);
+
+    Ok(redirect!(nanos::show, &nano))
+}
+
+async fn read(user: &User, input: ModelChoice) -> laravel::Result<Option<(u64, String)>> {
+    let Some(connection_id) = input.connection_id else {
+        return Ok(None);
+    };
+
+    let connection = ModelConnection::find_or_fail(connection_id).await?;
+    user.authorize(ModelConnectionPolicy::manage, &connection).await?;
+
+    let model = input.model.unwrap_or_default().trim().to_owned();
+
+    if !is_model_id(&model) {
+        invalid!(model => "That doesn't look like a model ID.");
+    }
+
+    Ok(Some((connection_id, model)))
+}

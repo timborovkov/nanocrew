@@ -1,5 +1,6 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 
+import ModelHint from '@/components/models/ModelHint';
 import { buttonVariants } from '@/components/ui/button-variants';
 import type { SharedProps } from '@/lib/types';
 
@@ -18,6 +19,7 @@ export default function Index() {
             <Link href="/nanos/new" className={buttonVariants({ size: 'lg' })}>
                 New nano
             </Link>
+            <ModelHint />
         </div>
     );
 }
