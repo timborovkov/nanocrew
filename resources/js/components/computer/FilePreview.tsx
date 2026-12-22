@@ -11,7 +11,8 @@ interface Props {
     path: string;
     preview: Computer['preview'];
     disabled: boolean;
-    onRemove: () => void;
+    /** Missing if it can't be deleted now. */
+    onRemove?: () => void;
 }
 
 export default function FilePreview({ nano, path, preview, disabled, onRemove }: Props) {
@@ -37,16 +38,18 @@ export default function FilePreview({ nano, path, preview, disabled, onRemove }:
                 >
                     Download
                 </a>
-                <ConfirmButton
-                    label="Delete"
-                    title={`Delete ${path.split('/').pop()}?`}
-                    action="Delete file"
-                    size="sm"
-                    disabled={disabled}
-                    onConfirm={onRemove}
-                >
-                    This can’t be undone.
-                </ConfirmButton>
+                {onRemove && (
+                    <ConfirmButton
+                        label="Delete"
+                        title={`Delete ${path.split('/').pop()}?`}
+                        action="Delete file"
+                        size="sm"
+                        disabled={disabled}
+                        onConfirm={onRemove}
+                    >
+                        This can’t be undone.
+                    </ConfirmButton>
+                )}
             </div>
         </div>
     );

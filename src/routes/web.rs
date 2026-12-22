@@ -3,8 +3,8 @@ use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    approvals, computers, connection_tests, feed, files, images, messages, model_choices, model_connections, nanos,
-    registrations, screenshots, sessions, settings, stops,
+    approvals, archives, computers, connection_tests, feed, files, images, memories, messages, model_choices,
+    model_connections, nanos, registrations, screenshots, sessions, settings, shared_memories, stops,
 };
 
 pub fn routes(route: &mut Router) {
@@ -22,7 +22,7 @@ pub fn routes(route: &mut Router) {
         route.get("/nanos/new", nanos::create);
         route.post("/nanos", nanos::store);
         route.get("/nanos/{nano}", nanos::show);
-        route.put("/nanos/{nano}", nanos::update);
+        route.patch("/nanos/{nano}", nanos::update);
         route.delete("/nanos/{nano}", nanos::destroy);
 
         route.post("/nanos/{nano}/messages", messages::store);
@@ -47,9 +47,16 @@ pub fn routes(route: &mut Router) {
             .middleware(Timeout::after(2.minutes()));
         route.get("/nanos/{nano}/files/image", images::show);
         route.get("/nanos/{nano}/screenshots/{screenshot}", screenshots::show);
+        route.post("/nanos/{nano}/archive", archives::store);
+        route.delete("/nanos/{nano}/archive", archives::destroy);
+        route.post("/nanos/{nano}/memories", memories::store);
+        route.patch("/memories/{memory}", memories::update);
+        route.delete("/memories/{memory}", memories::destroy);
 
         route.get("/settings", settings::index);
         route.get("/settings/appearance", settings::appearance);
+        route.get("/settings/memory", shared_memories::index);
+        route.post("/settings/memory", shared_memories::store);
         route.get("/settings/models", model_connections::index);
         route.post("/settings/models", model_connections::store);
         route.put("/settings/models/{model_connection}", model_connections::update);

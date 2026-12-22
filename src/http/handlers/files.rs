@@ -2,7 +2,7 @@ use laravel::http::{Download, UploadedFile};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
-use super::computers::computer_error;
+use super::computers::{computer_error, takes_work};
 use crate::models::{Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
@@ -44,6 +44,8 @@ pub async fn store(
     feed: Inject<Feed>,
     Valid(upload): Valid<Upload>,
 ) -> laravel::Result<Redirect> {
+    takes_work(&nano).await?;
+
     // The name is only ever one part of a path, wherever the browser says it came from...
     let name = upload.file.client_name().rsplit(['/', '\\']).next().unwrap_or_default();
     let path = format!("{}/{name}", upload.folder.unwrap_or_default());
@@ -70,6 +72,7 @@ pub async fn destroy(
     Query(Path { path }): Query<Path>,
 ) -> laravel::Result<Redirect> {
     user.authorize(NanoPolicy::manage, &nano).await?;
+    takes_work(&nano).await?;
 
     sandbox
         .delete_file(&nano.sandbox, &path)

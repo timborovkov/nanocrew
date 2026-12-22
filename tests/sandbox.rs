@@ -7,9 +7,12 @@
 
 use std::time::Duration;
 
+use app::actions::nanos;
 use app::config::services::SandboxConfig;
+use app::models::{Nano, User};
 use app::services::sandbox::{Act, Kind, Sandbox, Target};
 use laravel::stream::{StreamExt, TryStreamExt};
+use laravel::testing::prelude::*;
 
 fn config(image: &str, memory: &str, command_timeout: u64) -> SandboxConfig {
     SandboxConfig {
@@ -546,6 +549,31 @@ async fn a_rebuilt_image_replaces_the_container_and_a_missing_one_does_not() -> 
     assert_eq!(note, b"kept\n");
     assert!(missing.is_err());
     assert_eq!(second, after);
+
+    Ok(())
+}
+
+#[laravel::test]
+#[ignore = "needs Docker"]
+async fn archiving_ends_what_runs_in_the_background(_app: Application) -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano { sandbox: name, ..nano };
+
+    sandbox
+        .run(
+            &nano.sandbox,
+            "(sleep 2; echo late > after.txt) > /dev/null 2>&1 & echo kept > before.txt",
+        )
+        .await?;
+    nanos::archive(&nano, &sandbox).await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    let files = sandbox.run(&nano.sandbox, "ls").await?;
+    sandbox.destroy(&nano.sandbox).await?;
+
+    assert_eq!(files.output, "before.txt\n");
 
     Ok(())
 }

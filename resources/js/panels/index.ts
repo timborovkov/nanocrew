@@ -1,8 +1,9 @@
-import { MonitorIcon, SlidersHorizontalIcon } from 'lucide-react';
+import { BrainIcon, MonitorIcon, SlidersHorizontalIcon } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentType } from 'react';
 
 import ComputerPanel from '@/panels/ComputerPanel';
+import MemoryPanel from '@/panels/MemoryPanel';
 import ProfilePanel from '@/panels/ProfilePanel';
 import type { Nano } from '@/lib/types';
 
@@ -16,5 +17,6 @@ export interface Panel {
 /** What can open beside a chat. A slice adds its panel here and gets a button in the chat's bar. */
 export const PANELS: Panel[] = [
     { id: 'computer', label: 'Computer', icon: MonitorIcon, Content: ComputerPanel },
+    { id: 'memory', label: 'Memory', icon: BrainIcon, Content: MemoryPanel },
     { id: 'profile', label: 'Profile', icon: SlidersHorizontalIcon, Content: ProfilePanel },
 ];

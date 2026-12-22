@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { describeTool, lineCount, workspacePath } from '@/lib/tools';
+import { describeTool, lineCount, memoryNote, workspacePath } from '@/lib/tools';
 import type { ToolUse } from '@/lib/types';
 
 const use = (tool: string, input: Record<string, unknown>, value?: unknown): ToolUse => ({
@@ -103,4 +103,17 @@ test('workspacePath accepts every way a nano writes a path', () => {
     for (const path of ['a/b', './a/b', '/workspace/a/b']) {
         expect(workspacePath(path)).toBe('/workspace/a/b');
     }
+});
+
+test('memoryNote says what happened to its memory', () => {
+    const fact = 'Likes\u200B tea';
+
+    expect(memoryNote(use('remember', { fact }))).toBe('Remembered: Likes⟨U+200B⟩ tea');
+    expect(memoryNote({ ...use('correct_memory', { fact: 'x' }), failed: true })).toBe(
+        'Couldn’t correct its memory: x',
+    );
+    expect(memoryNote(use('forget_memory', { id: 1 }, 'Forgot: Likes tea'))).toBe(
+        'Forgot: Likes tea',
+    );
+    expect(memoryNote(use('run_command', { command: 'ls' }))).toBeUndefined();
 });

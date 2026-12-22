@@ -7,7 +7,7 @@ import ConfirmButton from '@/components/ConfirmButton';
 import FilePreview from '@/components/computer/FilePreview';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { crumbs, fileSize, fileUrl, joinPath } from '@/lib/files';
+import { crumbs, fileSize, fileUrl, joinPath, uploadProblem } from '@/lib/files';
 import type { Computer, FileEntry, Nano } from '@/lib/types';
 
 /** What's open: a folder, or a file in it. */
@@ -18,11 +18,20 @@ interface Props {
     computer: Computer;
     place: Place;
     busy: boolean;
+    readOnly: boolean;
     visit: VisitOptions;
     onOpen: (place: Place) => void;
 }
 
-export default function FileBrowser({ nano, computer, place, busy, visit, onOpen }: Props) {
+export default function FileBrowser({
+    nano,
+    computer,
+    place,
+    busy,
+    readOnly,
+    visit,
+    onOpen,
+}: Props) {
     const { folder, file } = place;
 
     /** Delete something, then show the folder it was in. */
@@ -33,18 +42,23 @@ export default function FileBrowser({ nano, computer, place, busy, visit, onOpen
         });
     }
 
+    function upload(chosen: File) {
+        const problem = uploadProblem(chosen);
+
+        if (problem) {
+            visit.onError?.({ file: problem });
+
+            return;
+        }
+
+        router.post(`/nanos/${nano.id}/files`, { folder, file: chosen }, visit);
+    }
+
     return (
         <section aria-label="Files" className="space-y-3">
             <div className="flex items-center gap-2">
                 <Breadcrumbs path={file ?? folder} onOpen={(path) => onOpen({ folder: path })} />
-                {!file && (
-                    <Upload
-                        disabled={busy}
-                        onChoose={(chosen) =>
-                            router.post(`/nanos/${nano.id}/files`, { folder, file: chosen }, visit)
-                        }
-                    />
-                )}
+                {!file && !readOnly && <Upload disabled={busy} onChoose={upload} />}
             </div>
             {computer.error && computer.folder === folder && (
                 <p className="text-body text-muted-foreground">{computer.error}</p>
@@ -56,7 +70,7 @@ export default function FileBrowser({ nano, computer, place, busy, visit, onOpen
                     path={file}
                     preview={computer.preview?.path === file ? computer.preview : null}
                     disabled={busy}
-                    onRemove={() => remove(file)}
+                    onRemove={readOnly ? undefined : () => remove(file)}
                 />
             ) : (
                 <Listing
@@ -69,7 +83,7 @@ export default function FileBrowser({ nano, computer, place, busy, visit, onOpen
                     }}
                 />
             )}
-            {!file && folder !== '' && (
+            {!file && folder !== '' && !readOnly && (
                 <ConfirmButton
                     label="Delete folder"
                     title={`Delete ${folder.split('/').pop()}?`}

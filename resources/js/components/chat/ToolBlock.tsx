@@ -1,5 +1,5 @@
 import Screenshot from '@/components/Screenshot';
-import { describeTool, lineCount } from '@/lib/tools';
+import { describeTool, lineCount, memoryNote } from '@/lib/tools';
 import type { ToolView } from '@/lib/tools';
 import type { ToolUse } from '@/lib/types';
 
@@ -13,14 +13,10 @@ interface Props {
 
 export default function ToolBlock({ nanoId, use, waiting, working }: Props) {
     const view = describeTool(use);
+    const note = waiting ? undefined : memoryNote(use);
 
-    if (use.tool === 'remember') {
-        return (
-            <p className="border-l-2 pl-3 text-body text-muted-foreground">
-                {use.failed ? 'Couldn’t save to memory: ' : 'Remembered: '}
-                {view.title}
-            </p>
-        );
+    if (note) {
+        return <p className="border-l-2 pl-3 text-body text-muted-foreground">{note}</p>;
     }
 
     const lines = lineCount(view.input ?? '');

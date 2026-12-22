@@ -1,9 +1,10 @@
 use laravel::inertia::{self, Page, props};
-use laravel::model::update;
 use laravel::prelude::*;
+use laravel::validation::{Sometimes, invalid};
 
 use crate::actions;
-use crate::models::{Nano, NanoPolicy, User};
+use crate::actions::nanos::{Edit, Profile};
+use crate::models::{Color, Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -13,20 +14,36 @@ use crate::services::sandbox::Sandbox;
 pub struct NewNano {
     #[validate(required, max_length(60))]
     pub name: String,
-    #[validate(required, max_length(4000))]
-    pub job: String,
+    #[validate(max_length(80))]
+    pub role: Option<String>,
+    #[validate(max_length(20000))]
+    pub job: Option<String>,
+    pub color: Option<Color>,
+    pub glyph: Option<u32>,
 }
 
+/// Only what changed is sent, so a save never puts back an old copy of anything else.
 #[laravel::input]
 #[validate(authorize(NanoPolicy::manage, route))]
 pub struct EditNano {
     #[validate(required, max_length(60))]
-    pub name: String,
-    #[validate(required, max_length(4000))]
-    pub job: String,
-    #[validate(max_length(8000))]
-    pub memory: Option<String>,
-    pub auto_approve: bool,
+    pub name: Sometimes<String>,
+    #[validate(max_length(80))]
+    pub role: Sometimes<Option<String>>,
+    #[validate(max_length(20000))]
+    pub job: Sometimes<Option<String>>,
+    pub color: Sometimes<Color>,
+    pub glyph: Sometimes<u32>,
+    pub auto_approve: Sometimes<bool>,
+    /// What the text said when the owner started editing it. Texts are sent one at a time.
+    pub seen: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authorize(NanoPolicy::manage, route))]
+pub struct DeleteNano {
+    /// Whether the rest of the crew gets what it remembered.
+    pub keep_memory: Option<bool>,
 }
 
 /// The crew itself is a shared prop, because the sidebar shows it on every page.
@@ -44,7 +61,17 @@ pub async fn store(
     feed: Inject<Feed>,
     Valid(input): Valid<NewNano>,
 ) -> laravel::Result<Redirect> {
-    let nano = actions::nanos::hire(&user, &input.name, &input.job).await?;
+    let nano = actions::nanos::hire(
+        &user,
+        Profile {
+            name: input.name,
+            role: input.role.unwrap_or_default(),
+            job: input.job.unwrap_or_default(),
+            color: input.color.unwrap_or_default(),
+            glyph: input.glyph.unwrap_or(1),
+        },
+    )
+    .await?;
     feed.changed(user.id, nano.id);
 
     Ok(redirect!(show, &nano))
@@ -68,6 +95,8 @@ pub async fn show(
 
     let chat = actions::chats::load(&nano).await?;
     let looked_at = nano.clone();
+    let memories = actions::memories::own(&nano).await?;
+    let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
 
     Ok(inertia::render(
         "Nanos/Show",
@@ -78,41 +107,54 @@ pub async fn show(
             computer => inertia::optional(async move || {
                 actions::computers::load(&looked_at, &sandbox, place.folder, place.file).await
             }),
+            memories => memories,
+            memoryFitsShared => memory_fits_shared,
             modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
         },
     ))
 }
 
-pub async fn update(mut nano: Nano, feed: Inject<Feed>, Valid(input): Valid<EditNano>) -> laravel::Result<Redirect> {
-    update!(nano {
-        name: input.name,
-        job: input.job,
-        memory: input.memory.unwrap_or_default(),
-        auto_approve: input.auto_approve,
-    })
-    .await?;
+pub async fn update(nano: Nano, feed: Inject<Feed>, Valid(input): Valid<EditNano>) -> laravel::Result<Redirect> {
+    let field = if input.name.is_missing() {
+        if input.role.is_missing() { "job" } else { "role" }
+    } else {
+        "name"
+    };
+
+    let edit = Edit {
+        name: input.name.present().cloned(),
+        role: input.role.present().map(|role| role.clone().unwrap_or_default()),
+        job: input.job.present().map(|job| job.clone().unwrap_or_default()),
+        color: input.color.present().copied(),
+        glyph: input.glyph.present().copied(),
+        auto_approve: input.auto_approve.present().copied(),
+        seen: input.seen.unwrap_or_default(),
+    };
+
+    if !actions::nanos::edit(&nano, &edit).await? {
+        invalid!(field.to_owned() => "This changed while you were editing.");
+    }
+
     feed.changed(nano.user_id, nano.id);
 
-    Ok(redirect!(show, &nano))
+    Ok(Redirect::back())
 }
 
 pub async fn destroy(
-    Authenticated(user): Authenticated<User>,
     nano: Nano,
     runner: Inject<Runner>,
     sandbox: Inject<Sandbox>,
     feed: Inject<Feed>,
+    Valid(input): Valid<DeleteNano>,
 ) -> laravel::Result<Redirect> {
-    user.authorize(NanoPolicy::manage, &nano).await?;
-
     // Held until it's gone, so a late message can't start its container again...
     let Some(_worker) = runner.reserve(nano.id) else {
         return Err(laravel::abort_with(409, "Stop this nano before you delete it."));
     };
-    let nano_id = nano.id;
+    let (user_id, nano_id) = (nano.user_id, nano.id);
 
-    actions::nanos::retire(nano, &sandbox).await?;
-    feed.changed(user.id, nano_id);
+    actions::nanos::retire(nano, &sandbox, input.keep_memory.unwrap_or(false)).await?;
+    feed.changed(user_id, nano_id);
 
     Ok(redirect!(index))
 }

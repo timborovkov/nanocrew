@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { crumbs, fileSize, fileUrl, joinPath, looksLikeImage } from '@/lib/files';
+import { crumbs, fileSize, fileUrl, joinPath, looksLikeImage, uploadProblem } from '@/lib/files';
 
 test('paths join and split again', () => {
     expect(joinPath('', 'a')).toBe('a');
@@ -32,4 +32,9 @@ test('an SVG is never shown as an image', () => {
         false,
         false,
     ]);
+});
+
+test('uploadProblem speaks up over the limit', () => {
+    expect(uploadProblem({ size: 25 * 1024 * 1024 })).toBeNull();
+    expect(uploadProblem({ size: 25 * 1024 * 1024 + 1 })).toContain('25 MB');
 });

@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Spinner } from '@/components/ui/spinner';
 import type { Option, Section } from '@/lib/models';
 import { optionKey, sections } from '@/lib/models';
+import { inBackground, inTurn } from '@/lib/saves';
 import type { ModelGroup } from '@/lib/types';
 
 interface Props {
@@ -23,9 +24,10 @@ interface Props {
  * optional `modelGroups` prop, which is only loaded when the list opens.
  */
 export default function ModelPicker({ label, url, connectionId, model, fallback }: Props) {
-    const { modelGroups, errors } = usePage<{ modelGroups?: ModelGroup[] }>().props;
+    const { modelGroups } = usePage<{ modelGroups?: ModelGroup[] }>().props;
     const [query, setQuery] = useState('');
     const [saving, setSaving] = useState(false);
+    const [error, setError] = useState<string>();
     const value: Option = {
         key: optionKey(connectionId, model),
         label: model ?? fallback,
@@ -47,15 +49,21 @@ export default function ModelPicker({ label, url, connectionId, model, fallback 
             return;
         }
 
-        router.put(
-            url,
-            { connection_id: option.connectionId, model: option.model },
-            {
-                preserveScroll: true,
-                preserveState: true,
-                onStart: () => setSaving(true),
-                onFinish: () => setSaving(false),
-            },
+        setSaving(true);
+        setError(undefined);
+        inTurn((done) =>
+            router.put(
+                url,
+                { connection_id: option.connectionId, model: option.model },
+                {
+                    ...inBackground,
+                    onError: (errors) => setError(errors.model),
+                    onFinish: () => {
+                        setSaving(false);
+                        done();
+                    },
+                },
+            ),
         );
     }
 
@@ -117,9 +125,9 @@ export default function ModelPicker({ label, url, connectionId, model, fallback 
                     </Combobox.Positioner>
                 </Combobox.Portal>
             </Combobox.Root>
-            {errors.model && (
+            {error && (
                 <p role="alert" className="text-body-sm text-destructive">
-                    {errors.model}
+                    {error}
                 </p>
             )}
         </div>

@@ -4,28 +4,49 @@ export interface SharedProps {
     appName: string;
     userName: string | null;
     crew: Member[];
+    archived: Archived[];
     mainModel: MainModel | null;
 }
 
 export type Status = 'ready' | 'working' | 'waiting';
 
+export type Color = 'orange' | 'teal' | 'blue' | 'amber' | 'pink' | 'green';
+
 /** One nano in the sidebar. */
 export interface Member {
     id: number;
     name: string;
+    role: string;
+    color: Color;
+    glyph: number;
     status: Status;
     preview: string;
     at: string | null;
 }
 
+/** One nano set aside. */
+export type Archived = Pick<Member, 'id' | 'name' | 'color' | 'glyph'>;
+
 export interface Nano {
     id: number;
     name: string;
+    role: string;
+    /** Its instructions. */
     job: string;
-    memory: string;
+    color: Color;
+    glyph: number;
     auto_approve: boolean;
+    archived_at: string | null;
     model_connection_id: number | null;
     model_name: string | null;
+}
+
+export interface Memory {
+    id: number;
+    text: string;
+    by_owner: boolean;
+    author_id: number | null;
+    updated_at: string;
 }
 
 /** The model nanos use when they don't have their own. */
@@ -124,4 +145,5 @@ export interface Computer {
 export type FeedEvent =
     | { type: 'connected' }
     | { type: 'changed'; nano_id: number }
+    | { type: 'shared_changed' }
     | { type: 'draft'; nano_id: number; draft: Draft };

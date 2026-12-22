@@ -34,3 +34,11 @@ export function looksLikeImage(path: string): boolean {
 export function fileUrl(nanoId: number, path: string, action = ''): string {
     return `/nanos/${nanoId}/files${action}?path=${encodeURIComponent(path)}`;
 }
+
+/** What the server takes in one upload. */
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+/** Why a file can't be uploaded. Asked first, because the server only answers once it's all sent. */
+export function uploadProblem({ size }: { size: number }): string | null {
+    return size > MAX_UPLOAD_BYTES ? 'That file is too big. The limit is 25 MB.' : null;
+}

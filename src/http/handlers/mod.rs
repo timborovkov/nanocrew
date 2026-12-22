@@ -1,9 +1,11 @@
 pub mod approvals;
+pub mod archives;
 pub mod computers;
 pub mod connection_tests;
 pub mod feed;
 pub mod files;
 pub mod images;
+pub mod memories;
 pub mod messages;
 pub mod model_choices;
 pub mod model_connections;
@@ -12,4 +14,5 @@ pub mod registrations;
 pub mod screenshots;
 pub mod sessions;
 pub mod settings;
+pub mod shared_memories;
 pub mod stops;

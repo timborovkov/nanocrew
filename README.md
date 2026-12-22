@@ -11,7 +11,8 @@ Nanocrew is based on [Rakazo](https://github.com/elie222/rakazo) and built with 
 - See what's on a nano's computer: browse, preview, upload, download and delete its files, or stop and reset it
 - Nanos can browse the web in their own container, once you [turn that on](#give-nanos-a-browser)
 - Nanos ask before they run a command, change a file or use the web, unless you turn that off for one you trust
-- Nanos remember facts between chats, and you can edit what they remember
+- Nanos remember facts between chats, on their own or shared by the whole crew, and you can edit what they remember
+- Archive a nano you don't need now, and restore it later with everything it had
 - A nano keeps working if you close the tab, and picks up again if the server restarts
 - Send more messages while it works, or stop it
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano

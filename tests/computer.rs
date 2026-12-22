@@ -589,3 +589,80 @@ async fn a_computer_that_hangs_does_not_hold_up_the_page(_app: Application) -> l
 
     Ok(())
 }
+
+#[laravel::test]
+async fn an_archived_nano_keeps_its_computer_but_cannot_use_it(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(true).await?;
+    let url = format!("/nanos/{}", nano.id);
+
+    sandbox.write_file(&nano.sandbox, "a.txt", b"Hello").await?;
+    app.post(format!("{url}/archive")).acting_as(&user).await;
+    assert!(!sandbox.is_running(&nano.sandbox).await?);
+
+    app.put(format!("{url}/computer"))
+        .acting_as(&user)
+        .json(json!({ "on": true }))
+        .await
+        .assert_invalid(&["computer"]);
+    assert!(!sandbox.is_running(&nano.sandbox).await?);
+
+    // It may still be on, if Docker didn't answer when it was archived...
+    sandbox.start(&nano.sandbox).await?;
+    app.delete(format!("{url}/computer"))
+        .acting_as(&user)
+        .await
+        .assert_invalid(&["computer"]);
+    app.delete(format!("{url}/files?path=a.txt"))
+        .acting_as(&user)
+        .await
+        .assert_invalid(&["computer"]);
+    app.post(format!("{url}/files"))
+        .acting_as(&user)
+        .attach("file", Attachment::fake("b.txt", 1))
+        .await
+        .assert_invalid(&["computer"]);
+
+    let download = app.get(format!("{url}/files?path=a.txt")).acting_as(&user).await;
+    assert_eq!(download.text(), "Hello");
+    assert!(sandbox.read_file(&nano.sandbox, "b.txt", 2000).await.is_err());
+
+    app.put(format!("{url}/computer"))
+        .acting_as(&user)
+        .json(json!({ "on": false }))
+        .await
+        .assert_redirect();
+    assert!(!sandbox.is_running(&nano.sandbox).await?);
+
+    app.delete(format!("{url}/archive")).acting_as(&user).await;
+    app.put(format!("{url}/computer"))
+        .acting_as(&user)
+        .json(json!({ "on": true }))
+        .await
+        .assert_redirect();
+    assert!(sandbox.is_running(&nano.sandbox).await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_panel_is_told_why_a_change_was_refused(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(true).await?;
+    sandbox.start(&nano.sandbox).await?;
+
+    let refused = app
+        .delete(format!("/nanos/{}/files?path=missing", nano.id))
+        .header("X-Inertia", "true")
+        .acting_as(&user)
+        .await;
+
+    assert_eq!(refused.status(), 422);
+    assert!(
+        refused.text().contains(r#""errors":{"computer":["#),
+        "{}",
+        refused.text()
+    );
+
+    Ok(())
+}

@@ -36,7 +36,11 @@ export function describeTool(use: ToolUse): ToolView {
                 exitCode: result.exit_code as number | null | undefined,
             };
         case 'remember':
-            return { title: text('fact') };
+            return { title: `Remember: ${text('fact')}`, output: plain };
+        case 'correct_memory':
+            return { title: `Correct its memory: ${text('fact')}`, output: plain };
+        case 'forget_memory':
+            return { title: 'Forget an entry in its memory', output: plain };
         case 'list_files':
             return {
                 title: `Look in ${workspacePath(text('folder'))}`,
@@ -82,6 +86,26 @@ export function describeTool(use: ToolUse): ToolView {
                 title: reveal(use.tool),
                 output: plain || (output ? JSON.stringify(output, null, 2) : ''),
             };
+    }
+}
+
+/** One line for a memory tool that needs no answer. Undefined for any other tool. */
+export function memoryNote(use: ToolUse): string | undefined {
+    const text = (name: string) => reveal(asText(use.arguments[name]));
+
+    switch (use.tool) {
+        case 'remember':
+            return `${use.failed ? 'Couldn’t save to memory' : 'Remembered'}: ${text('fact')}`;
+        case 'correct_memory':
+            return `${use.failed ? 'Couldn’t correct its memory' : 'Corrected its memory'}: ${text('fact')}`;
+        case 'forget_memory':
+            return use.failed
+                ? 'Couldn’t forget an entry.'
+                : reveal(asText(use.output?.value)) || 'Forgetting an entry';
+        case 'recall_memory':
+            return `Searched its memory for “${text('query')}”`;
+        default:
+            return undefined;
     }
 }
 

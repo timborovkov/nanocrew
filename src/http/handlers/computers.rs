@@ -1,5 +1,5 @@
 use laravel::prelude::*;
-use laravel::validation::InvalidInput;
+use laravel::validation::{InvalidInput, invalid};
 
 use crate::actions;
 use crate::models::{Nano, NanoPolicy, User};
@@ -22,10 +22,22 @@ pub async fn update(
     Valid(power): Valid<Power>,
 ) -> laravel::Result<Redirect> {
     let done = if power.on {
+        takes_work(&nano).await?;
+
         // Starting one that's on could replace it for a newer image, in the middle of a command...
         match sandbox.is_running(&nano.sandbox).await {
             Ok(true) => Ok(()),
-            _ => sandbox.start(&nano.sandbox).await,
+            _ => {
+                let started = sandbox.start(&nano.sandbox).await;
+
+                // Starting takes a moment, and it may have been archived in it...
+                if let Err(refused) = takes_work(&nano).await {
+                    sandbox.interrupt(&nano.sandbox).await?;
+                    return Err(refused);
+                }
+
+                started
+            }
         }
     } else {
         // The nano would turn it straight back on for its next command...
@@ -58,6 +70,7 @@ pub async fn destroy(
     let Some(worker) = runner.reserve(nano.id) else {
         return Err(busy());
     };
+    takes_work(&nano).await?;
     let reset = actions::computers::reset(&nano, &sandbox).await;
 
     // A message sent meanwhile is waiting for this...
@@ -68,6 +81,15 @@ pub async fn destroy(
     feed.changed(nano.user_id, nano.id);
 
     Ok(Redirect::back())
+}
+
+/// Refuse to change an archived nano's computer. It keeps everything, but takes no new work.
+pub async fn takes_work(nano: &Nano) -> laravel::Result<()> {
+    if Nano::find_or_fail(nano.id).await?.archived_at.is_some() {
+        invalid!(computer => "This nano is archived. Restore it first.");
+    }
+
+    Ok(())
 }
 
 fn busy() -> laravel::Error {

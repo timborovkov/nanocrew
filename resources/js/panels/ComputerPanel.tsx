@@ -51,6 +51,8 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
         onFinish: () => setBusy(false),
     };
     const url = `/nanos/${nano.id}/computer`;
+    // An archived nano takes no new work, and neither does its computer...
+    const archived = nano.archived_at !== null;
 
     return (
         <div className="space-y-6 p-4">
@@ -71,17 +73,9 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                     <p className="text-body font-medium" role="status">
                         {STATES[computer.state]}
                     </p>
-                    <p className="text-label text-muted-foreground">{about(computer)}</p>
+                    <p className="text-label text-muted-foreground">{about(computer, archived)}</p>
                 </div>
-                {computer.state !== 'on' ? (
-                    <Button
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() => router.put(url, { on: true }, visit)}
-                    >
-                        {busy ? 'Starting…' : 'Start'}
-                    </Button>
-                ) : (
+                {computer.state === 'on' && (
                     <Button
                         variant="secondary"
                         disabled={busy}
@@ -90,18 +84,32 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                         Stop
                     </Button>
                 )}
-                <ConfirmButton
-                    label="Reset"
-                    title={`Reset ${nano.name}’s computer?`}
-                    action="Reset computer"
-                    disabled={busy}
-                    onConfirm={() =>
-                        router.delete(url, { ...visit, onSuccess: () => setPlace({ folder: '' }) })
-                    }
-                >
-                    This deletes every file on it, everything installed on it, and its screenshots.
-                    Its chat and memory stay.
-                </ConfirmButton>
+                {computer.state !== 'on' && !archived && (
+                    <Button
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => router.put(url, { on: true }, visit)}
+                    >
+                        {busy ? 'Starting…' : 'Start'}
+                    </Button>
+                )}
+                {!archived && (
+                    <ConfirmButton
+                        label="Reset"
+                        title={`Reset ${nano.name}’s computer?`}
+                        action="Reset computer"
+                        disabled={busy}
+                        onConfirm={() =>
+                            router.delete(url, {
+                                ...visit,
+                                onSuccess: () => setPlace({ folder: '' }),
+                            })
+                        }
+                    >
+                        This deletes every file on it, everything installed on it, and its
+                        screenshots. Its chat and memory stay.
+                    </ConfirmButton>
+                )}
             </div>
             {error && (
                 <p role="alert" className="text-body text-destructive">
@@ -114,6 +122,7 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                     computer={computer}
                     place={place}
                     busy={busy}
+                    readOnly={archived}
                     visit={visit}
                     onOpen={(next) => {
                         setError(null);
@@ -125,9 +134,15 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
     );
 }
 
-function about({ state, browser }: Computer): string {
+function about({ state, browser }: Computer, archived: boolean): string {
     if (state === 'unavailable') {
         return 'Docker isn’t answering. Check that it’s running.';
+    }
+
+    if (archived) {
+        return state === 'on'
+            ? 'Its nano is archived, so you can only look.'
+            : 'It stays asleep while its nano is archived. Its files are kept.';
     }
 
     if (state === 'off') {

@@ -27,13 +27,21 @@ enum Outcome {
 
 /// Queue work for a nano and start on it right away if it's free.
 pub async fn enqueue(nano: &Nano, trigger: Trigger, prompt: &str) -> laravel::Result<Run> {
-    let run = create!(Run {
-        nano: nano,
-        trigger: trigger,
-        status: RunStatus::Queued,
-        prompt: prompt,
-        prompt_saved: false,
-        attempts: 0,
+    let run = db::transaction(async |_tx| {
+        // It may have been archived since the caller loaded it...
+        if Nano::find_or_fail(nano.id).await?.archived_at.is_some() {
+            return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
+        }
+
+        create!(Run {
+            nano: nano,
+            trigger: trigger,
+            status: RunStatus::Queued,
+            prompt: prompt,
+            prompt_saved: false,
+            attempts: 0,
+        })
+        .await
     })
     .await?;
 
@@ -191,7 +199,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     }
 
     let prompt = if let (Some(approved), false) = (approved, pending.is_empty()) {
-        let agent = NanoAgent { nano, browser };
+        let agent = NanoAgent::new(nano, browser);
         let tools = agent.tools();
         let decisions = pending.iter().fold(Decisions::new(), |decisions, approval| {
             let offered = tools.find(&approval.tool).is_some();
@@ -209,7 +217,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             (run.trigger, run.prompt.as_str())
         };
 
-        NanoAgent { nano, browser }
+        NanoAgent::new(nano, browser)
             .for_user(participant)
             .resume(conversation_id)
             .prompt(text)
