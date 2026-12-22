@@ -4,6 +4,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::invalid;
+use subtle::ConstantTimeEq;
 
 use crate::config::services::Registration;
 use crate::http::handlers::nanos;
@@ -47,7 +48,7 @@ pub async fn store(auth: Auth<User>, Valid(form): Valid<SignUp>) -> laravel::Res
         ensure_open().await?;
 
         if let Some(code) = first_code().await?
-            && form.code.as_deref().map(str::trim) != Some(code.trim())
+            && !matches(form.code.as_deref().unwrap_or_default(), &code)
         {
             invalid!(code => "That isn't the code.");
         }
@@ -74,6 +75,22 @@ async fn first_code() -> laravel::Result<Option<String>> {
         Some(code) if User::query().count().await? == 0 => Ok(Some(code)),
         _ => Ok(None),
     }
+}
+
+fn matches(given: &str, code: &str) -> bool {
+    given.trim().as_bytes().ct_eq(code.trim().as_bytes()).into()
+}
+
+/// Say in the log that anyone could take this install, if nothing prevents it.
+pub async fn warn_if_unclaimed() -> laravel::Result<()> {
+    if User::query().count().await? == 0 && first_code().await?.is_none() {
+        tracing::warn!(
+            "nobody has signed up yet, and whoever does first owns this install. If others can reach it, set \
+             SIGN_UP_CODE."
+        );
+    }
+
+    Ok(())
 }
 
 async fn ensure_open() -> laravel::Result<()> {

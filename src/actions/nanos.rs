@@ -4,7 +4,7 @@ use laravel::prelude::Inject;
 use laravel::time::Timestamp;
 
 use crate::actions::transcripts::Transcript;
-use crate::actions::{runs, steering, uploads};
+use crate::actions::{routine_runs, routines, runs, steering, uploads};
 use crate::models::{ApprovalMode, Color, LeftoverComputer, Memory, Nano, Run, RunStatus, User};
 use crate::services::sandbox::Sandbox;
 
@@ -134,6 +134,10 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
         })
         .await?;
 
+        for run in &unfinished {
+            routine_runs::forget_webhook(run).await?;
+        }
+
         update!(Run::query()
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting])) {
@@ -141,6 +145,7 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
         })
         .await?;
 
+        routines::set_aside(nano).await?;
         steering::let_go(nano).await
     })
     .await?;
@@ -154,8 +159,13 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
 }
 
 pub async fn restore(nano: &mut Nano) -> laravel::Result<()> {
-    update!(nano {
-        archived_at: None::<Timestamp>
+    db::transaction(async |_tx| {
+        update!(nano {
+            archived_at: None::<Timestamp>
+        })
+        .await?;
+
+        routines::take_up(nano).await
     })
     .await
 }

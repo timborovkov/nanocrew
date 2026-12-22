@@ -2366,12 +2366,16 @@ name = "nanocrew"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cronexpr",
  "futures-util",
+ "hmac",
  "laravel-rust",
  "mimalloc",
  "regex",
  "serde",
  "serde_json",
+ "sha2",
+ "subtle",
  "thiserror",
  "tokio",
  "tracing",

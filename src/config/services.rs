@@ -1,3 +1,6 @@
+use std::net::IpAddr;
+use std::str::FromStr;
+
 use laravel::config::Section;
 
 #[derive(Debug, Clone, Section)]
@@ -9,13 +12,6 @@ pub struct Registration {
     /// What the first person has to enter to sign up, so a stranger can't take a new public install.
     #[env("SIGN_UP_CODE")]
     pub code: Option<String>,
-}
-
-#[derive(Debug, Clone, Section)]
-pub struct Proxies {
-    /// Addresses of proxies in front of Nanocrew, or `*` if only a proxy can reach it.
-    #[env("TRUSTED_PROXIES", separator = ",", default = Vec::new())]
-    pub trusted: Vec<String>,
 }
 
 #[derive(Debug, Clone, Section)]
@@ -48,4 +44,71 @@ pub struct RailwayConfig {
     /// Set by Railway.
     #[env("RAILWAY_ENVIRONMENT_ID")]
     pub environment: Option<String>,
+}
+
+#[derive(Debug, Clone, Section)]
+pub struct Proxies {
+    /// The reverse proxies in front of Nanocrew. Only they can say which address a request is from.
+    #[env("TRUSTED_PROXIES", default = TrustedProxies::default())]
+    pub trusted: TrustedProxies,
+}
+
+/// Addresses and networks like `10.0.0.0/8`, or `*` for whichever proxy calls.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrustedProxies(pub Vec<String>);
+
+#[derive(Debug, thiserror::Error)]
+#[error("`{0}` isn't an IP address, a network such as 10.0.0.0/8, or *")]
+pub struct BadProxy(String);
+
+impl FromStr for TrustedProxies {
+    type Err = BadProxy;
+
+    fn from_str(list: &str) -> Result<Self, BadProxy> {
+        list.split(',')
+            .map(str::trim)
+            .filter(|proxy| !proxy.is_empty())
+            .map(|proxy| {
+                is_proxy(proxy)
+                    .then(|| proxy.to_owned())
+                    .ok_or_else(|| BadProxy(proxy.to_owned()))
+            })
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+}
+
+fn is_proxy(proxy: &str) -> bool {
+    let Some((address, bits)) = proxy.split_once('/') else {
+        return proxy == "*" || proxy.parse::<IpAddr>().is_ok();
+    };
+    let most = match address.parse() {
+        Ok(IpAddr::V4(_)) => 32,
+        Ok(IpAddr::V6(_)) => 128,
+        Err(_) => return false,
+    };
+
+    bits.parse::<u8>().is_ok_and(|bits| bits <= most)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proxies_are_addresses_and_networks() {
+        let read = |list: &str| list.parse::<TrustedProxies>().ok().map(|proxies| proxies.0);
+        let some = |proxies: &[&str]| Some(proxies.iter().map(ToString::to_string).collect());
+
+        assert_eq!(read(""), some(&[]));
+        assert_eq!(
+            read("127.0.0.1, 10.0.0.0/8,::1"),
+            some(&["127.0.0.1", "10.0.0.0/8", "::1"])
+        );
+        assert_eq!(read("*"), some(&["*"]));
+
+        for wrong in ["localhost", "10.0.0.0/33", "10.0.0/8", "10.0.0.1 10.0.0.2", "/8"] {
+            assert_eq!(read(wrong), None, "{wrong}");
+        }
+    }
 }

@@ -11,15 +11,16 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - See what's on a nano's computer: browse, preview, upload, download and delete its files, or stop and reset it
 - Nanos can browse the web in their own container, once you [turn that on](#give-nanos-a-browser)
 - Nanos ask before they run a command, change a file or use the web. You can let a model check instead, turn asking off, and always allow, always ask about or block a tool or a site
-- Once a nano has read something from outside, such as a web page or a file, what it saves to memory is checked first
+- Once a nano has read something from outside, such as a web page or a file, what it saves to memory and the routines it sets up are checked first
 - Nanos remember facts between chats, on their own or shared by the whole crew, and you can edit what they remember
 - Archive a nano you don't need now, and restore it later with everything it had
 - A nano keeps working if you close the tab, and picks up again if the server restarts
 - Send more messages while it works and it reads them at its next step, or stop it
+- Give a nano routines: work it does on a schedule, or when another app calls a webhook. Set them up yourself or ask in the chat
 - Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
 
-Not built yet: scheduled routines, MCP, and chats with several nanos.
+Not built yet: MCP and chats with several nanos.
 
 ## Run it
 
@@ -52,6 +53,14 @@ docker build --tag nanocrew-computer docker/computer
 ```
 
 Then set `SANDBOX_IMAGE=nanocrew-computer` in `.env` and restart. It has no browser.
+
+### Behind a reverse proxy
+
+If nginx, Caddy or a load balancer sits in front, set `TRUSTED_PROXIES` in `.env` to its address or network, like `127.0.0.1` or `10.0.0.0/8`, with commas between several. Without it, everyone seems to come from the same address, so one person guessing webhook keys counts for all who guess. List only your own proxies, because Nanocrew believes what they say about where a request comes from. `*` trusts whatever connects, so use it only if nothing else can reach the port.
+
+### Update it
+
+Only one server can use a database at a time. A new one waits up to 30 seconds for the old one to stop, and then refuses to start. Commands like `migrate` work beside a running server.
 
 ### Give nanos a browser
 
@@ -99,12 +108,14 @@ Keep it at one replica, and don't turn on app sleeping: nanos work in the backgr
 
 A nano's files only exist in its sandbox. Deleting the sandbox in Railway deletes them. Nanos can't have a browser on Railway yet.
 
+A nano keeps the version of `SANDBOX_IMAGE` its sandbox first downloaded. For a newer one, name it by its digest, like `ghcr.io/timborovkov/nanocrew-computer@sha256:…`. Every nano moves to it the next time its computer turns on, and files in `/workspace` are kept.
+
 ## Security
 
 Nanos run commands a model wrote, so treat this as software for you and people you trust.
 
 - Containers start with no network, no Linux capabilities, and memory, CPU and process limits. `SANDBOX_NETWORK=bridge` gives them internet access. A nano can then also reach the machine it runs on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. Block those with firewall rules on the host, in Docker's `DOCKER-USER` chain and in `INPUT`, before you turn this on somewhere that matters.
-- Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking. On Never ask, what it saves to memory isn't checked either, so a page could plant something there for later chats and, through shared memory, for your other nanos. Such entries are marked on the Memory page until you keep, edit or delete them.
+- Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking. On Never ask, what it saves to memory and the routines it sets up aren't checked either, so a page could plant something there for later chats and, through shared memory, for your other nanos. Such memories are marked on the Memory page, and such routines in their panel, until you keep, edit or delete them.
 - On Auto a model decides, and it can be wrong. It asks you when it isn't sure, fails or takes too long.
 - Blocking a site covers the sites under it too. The nano's browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page and signs it out of the sites it was signed in to. A command can still reach it when the container has internet access.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
