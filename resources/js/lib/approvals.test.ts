@@ -44,6 +44,13 @@ describe('ruleScope', () => {
             expect(ruleScope({ kind, value: 'a.test', effect: 'ask' })).toContain('Never ask');
         }
     });
+
+    test('promises to ask before a site is read, however the nano got there', () => {
+        const scope = (value: string) => ruleScope({ kind: 'site', value, effect: 'ask' });
+
+        expect(scope('a.test')).toContain('before a nano reads, clicks or types on a.test or');
+        expect(scope('*.a.test')).toContain('on sites under a.test.');
+    });
 });
 
 test('ruleSite shows the site that will be saved', () => {

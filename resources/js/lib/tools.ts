@@ -128,7 +128,7 @@ export function memoryNote(use: ToolUse): string | undefined {
                 'Didn’t forget an entry.',
             );
         case 'recall_memory':
-            return `Searched its memory for “${text('query')}”`;
+            return `${outcome('Searched its memory', 'Couldn’t search its memory', 'Didn’t search its memory')} for “${text('query')}”`;
         default:
             return undefined;
     }
@@ -154,6 +154,11 @@ export function whyNotRun(use: ToolUse): string | undefined {
     }
 
     return use.denied || answer.startsWith('Your owner wants to be asked ') ? 'not run' : undefined;
+}
+
+/** Whether a call was cut off. Goes by what the server fills in for one without a result. */
+export function wasStopped(use: ToolUse): boolean {
+    return use.failed && asText(use.output?.value).startsWith('Interrupted before finishing.');
 }
 
 /** A path the way the nano's own shell would write it. */

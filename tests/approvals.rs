@@ -1299,6 +1299,74 @@ async fn always_ask_puts_the_owner_before_the_checking_model(app: Application) -
 }
 
 #[laravel::test]
+async fn always_allow_keeps_asking_about_the_sites_under_it(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(ApprovalMode::Auto).await?;
+    rule(&user, RuleKind::Site, "example.com", Effect::Ask).await?;
+    let _fake = ai::fake()
+        .script::<NanoAgent>([open("https://example.com/a")])
+        .script::<NanoAgent>([open("https://example.com/b"), open("https://pay.example.com/")])
+        .prevent_stray_prompts();
+
+    say(&nano, "Look at example.com").await?;
+    send(&app, &user, &nano, &answer(&chat(&nano).await?, true, true))
+        .await?
+        .assert_redirect();
+
+    let waiting = chat(&nano).await?;
+    assert_eq!(
+        waiting["approvals"][0]["arguments"]["address"],
+        "https://pay.example.com/"
+    );
+
+    // Changing what's left to a block covers the site too, as any block does...
+    let under = approvals::rules(user.id).await?.pop().expect("a rule");
+    assert_eq!((under.value.as_str(), under.effect), ("*.example.com", Effect::Ask));
+    approvals::change_rule(under, Effect::Block).await?;
+    let rules = approvals::rules(user.id).await?;
+    assert_eq!(rules.len(), 1);
+    assert_eq!(
+        (rules[0].value.as_str(), rules[0].effect),
+        ("example.com", Effect::Block)
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_page_that_leads_to_a_site_to_ask_about_is_not_read_first(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(ApprovalMode::Auto).await?;
+    rule(&user, RuleKind::Site, "other.test", Effect::Allow).await?;
+    rule(&user, RuleKind::Site, "example.com", Effect::Ask).await?;
+    let look = || Reply::call("take_screenshot", json!({}));
+    let _fake = ai::fake()
+        // The fake browser always ends up on example.com, like a page that sends it on...
+        .script::<NanoAgent>([open("https://other.test"), look(), open("https://example.com/")])
+        .script::<NanoAgent>([Reply::call("read_page", json!({})), look(), Reply::text("Done.")])
+        .prevent_stray_prompts();
+
+    say(&nano, "Look at other.test").await?;
+    let waiting = chat(&nano).await?;
+    assert!(!waiting.to_string().contains("An example page."), "{waiting}");
+    assert!(
+        waiting["entries"][1].to_string().contains("https://example.com/"),
+        "{waiting}"
+    );
+    assert_eq!(db::table("screenshots").count().await?, 0);
+    assert_eq!(waiting["approvals"][0]["tool"], "open_page");
+
+    send(&app, &user, &nano, &answer(&waiting, true, false))
+        .await?
+        .assert_redirect();
+    let after = chat(&nano).await?.to_string();
+    assert_eq!(after.matches("An example page.").count(), 2, "{after}");
+    assert_eq!(db::table("screenshots").count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn an_approved_correction_changes_only_what_the_nano_saw(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
 

@@ -96,20 +96,29 @@ impl Declared {
         }
     }
 
+    /// The site a call goes to, if it goes to one.
+    pub fn site(self, arguments: &Value) -> Option<Site> {
+        match self.reach {
+            Reach::Visits(argument) => arguments[argument].as_str().and_then(Site::of),
+            _ => None,
+        }
+    }
+
     /// The rule that "Always allow" saves for a call. Some calls can't have one.
     pub fn lasting_yes(self, tool: &str, arguments: &Value) -> Option<(RuleKind, String)> {
         match self.reach {
             Reach::Acts => Some((RuleKind::Tool, tool.to_owned())),
-            Reach::Visits(argument) => {
-                Site::of(arguments[argument].as_str()?).map(|site| (RuleKind::Site, site.to_string()))
-            }
+            Reach::Visits(_) => self.site(arguments).map(|site| (RuleKind::Site, site.to_string())),
             Reach::Looks | Reach::Lasts(_) | Reach::Unknown => None,
         }
     }
 }
 
+/// Goes before a site in a rule that's about the ones under it, next to a rule for the site itself.
+pub const UNDER: &str = "*.";
+
 /// Where a web address leads. Always the host itself, never text that only looks like it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Site {
     host: String,
     /// Only when the address names one that isn't usual.
@@ -278,6 +287,11 @@ impl Standing {
         }
     }
 
+    /// The site at an address, if its owner wants to be asked about it first.
+    pub fn asks_before(&self, address: &str) -> Option<Site> {
+        Site::of(address).filter(|site| self.mode != ApprovalMode::Never && !self.allows(site) && self.asks(site))
+    }
+
     /// The hosts the browser may not reach, along with everything under them.
     pub fn blocked_hosts(&self) -> Vec<String> {
         self.blocked_sites().flat_map(|site| site.spellings()).collect()
@@ -312,7 +326,7 @@ impl Standing {
         self.rules
             .iter()
             .filter(move |rule| rule.kind == RuleKind::Site && rule.effect == effect)
-            .filter_map(move |rule| Site::typed(&rule.value, effect))
+            .filter_map(move |rule| Site::typed(rule.value.trim_start_matches(UNDER), effect))
     }
 }
 
