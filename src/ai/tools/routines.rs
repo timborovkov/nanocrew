@@ -21,13 +21,13 @@ pub async fn create_routine(
     /// When it runs, in your owner's timezone.
     when: When,
 ) -> laravel::Result<Value> {
-    agent.check(&call, "create_routine", json!({})).await?;
+    let approved = agent.check(&call, "create_routine", json!({})).await?;
 
     let (name, instruction) = (written(&name)?, written(&instruction)?);
 
     outcome(
         agent,
-        routines::add(&agent.nano, name, instruction, &when, author(agent)).await?,
+        routines::add(&agent.nano, name, instruction, &when, author(agent, approved)).await?,
     )
     .await
 }
@@ -66,7 +66,7 @@ pub async fn change_routine(
     /// False pauses it, and true starts it again.
     active: Option<bool>,
 ) -> laravel::Result<Value> {
-    agent.check(&call, "change_routine", json!({})).await?;
+    let approved = agent.check(&call, "change_routine", json!({})).await?;
 
     let routine = find(&agent.nano, id, &current_name).await?;
 
@@ -81,7 +81,11 @@ pub async fn change_routine(
         active,
     };
 
-    outcome(agent, routines::change(&routine, &change, author(agent)).await?).await
+    outcome(
+        agent,
+        routines::change(&routine, &change, author(agent, approved)).await?,
+    )
+    .await
 }
 
 /// Delete one of your routines.
@@ -129,16 +133,19 @@ fn written(text: &str) -> laravel::Result<&str> {
     Ok(text)
 }
 
-fn author(agent: &NanoAgent) -> Author {
+/// On Auto the checking model may have passed it, but only the owner's own yes makes it clean. Its runs
+/// may act on what it says without asking them.
+fn author(agent: &NanoAgent, approved: bool) -> Author {
     Author::Nano {
         in_routine: agent.in_routine,
-        unchecked: agent.gate.saves_unchecked(),
+        after_outside: agent.gate.has_outside(),
+        approved,
     }
 }
 
 /// A routine that nobody checked brings in whatever it was made from, however clean the chat was.
 async fn show(agent: &NanoAgent, routines: &[Routine]) -> laravel::Result<()> {
-    if routines.iter().any(|routine| routine.written_after_outside) {
+    if routines.iter().any(Routine::is_marked) {
         agent.gate.saw_outside().await?;
     }
 

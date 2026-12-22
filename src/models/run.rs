@@ -35,11 +35,15 @@ pub struct Run {
     /// run it's all it read, because its calls don't stay in sight.
     #[default]
     pub outside: bool,
+    /// Only because it could see a routine's run that did, and may repeat it.
+    #[default]
+    pub repeats_outside: bool,
     pub attempts: u32,
     /// The routine it belongs to, and what that was called at the time.
     pub routine_id: Option<u64>,
     pub routine_name: Option<String>,
-    /// Whether the nano wrote the instruction, and if so, whether it had read words from outside.
+    /// Whether the nano wrote the instruction, and whether words from outside may have shaped that or
+    /// the name.
     #[default]
     pub written_by_nano: bool,
     #[default]

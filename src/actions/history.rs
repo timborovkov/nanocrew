@@ -293,14 +293,28 @@ pub async fn shows_outside(nano: &Nano) -> laravel::Result<bool> {
     Ok(recent_runs(nano).await?.iter().any(|run| run.outside))
 }
 
-/// Remember that a reply to the owner may repeat what a routine brought in from outside, for when
-/// that routine's run is out of sight.
+/// Remember that a run may repeat what a routine brought in from outside, for when that routine's
+/// run is out of sight.
 ///
-/// Only what this run sees of the routines themselves counts. If other marked replies did too, each
-/// would mark the next, and it would never end.
+/// Among routines, only a run that brought it in itself counts. If those that may repeat it did too,
+/// each would mark the next, and it would never end. The same goes for replies in the chat.
 pub async fn note_outside(nano: &Nano, run: &mut Run) -> laravel::Result<()> {
-    if run.trigger == Trigger::Message && !run.outside && shows_outside(nano).await? {
-        update!(run { outside: true }).await?;
+    if run.outside {
+        return Ok(());
+    }
+
+    let is_routine = run.trigger == Trigger::Routine;
+    let may_repeat = recent_runs(nano)
+        .await?
+        .iter()
+        .any(|seen| seen.outside && !(is_routine && seen.repeats_outside));
+
+    if may_repeat {
+        update!(run {
+            outside: true,
+            repeats_outside: is_routine,
+        })
+        .await?;
     }
 
     Ok(())

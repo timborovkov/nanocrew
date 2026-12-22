@@ -23,8 +23,10 @@ pub enum Author {
     Nano {
         /// During a run of a routine, so nobody asked for it just now.
         in_routine: bool,
-        /// After outside content came in, without anyone checking it.
-        unchecked: bool,
+        /// After outside content came in.
+        after_outside: bool,
+        /// Its owner saw exactly this and said yes.
+        approved: bool,
     },
 }
 
@@ -33,8 +35,21 @@ impl Author {
         matches!(self, Self::Nano { .. })
     }
 
-    fn unchecked(self) -> bool {
-        matches!(self, Self::Nano { unchecked: true, .. })
+    fn is_marked(self) -> bool {
+        matches!(
+            self,
+            Self::Nano {
+                after_outside: true,
+                approved: false,
+                ..
+            }
+        )
+    }
+
+    /// Whether a text is marked once they've rewritten it. Whatever a nano makes of one from outside
+    /// still comes from there, until the owner writes it or says yes to it.
+    fn marks(self, was_marked: bool) -> bool {
+        self.is_marked() || was_marked && matches!(self, Self::Nano { approved: false, .. })
     }
 
     fn in_routine(self) -> bool {
@@ -98,7 +113,8 @@ pub async fn add(nano: &Nano, name: &str, instruction: &str, when: &When, by: Au
             name: name.trim(),
             instruction: instruction.trim(),
             written_by_nano: by.is_nano(),
-            written_after_outside: by.unchecked(),
+            written_after_outside: by.is_marked(),
+            named_after_outside: by.is_marked(),
             next_run_at: next,
             planned_by_run: by.in_routine(),
             schedule: schedule,
@@ -162,14 +178,16 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
             .unwrap_or(&routine.instruction)
             .trim()
             .to_owned();
-        // The same text is still by whoever wrote it first. And whatever a nano makes of a text from
-        // outside, it still comes from there. Only the owner can make it theirs...
+        // The same text is still by whoever wrote it first...
         let (by_nano, after_outside) = if instruction == routine.instruction {
             (routine.written_by_nano, routine.written_after_outside)
         } else {
-            let kept = by.is_nano() && routine.written_after_outside;
-
-            (by.is_nano(), kept || by.unchecked())
+            (by.is_nano(), by.marks(routine.written_after_outside))
+        };
+        let named_after_outside = if name == routine.name {
+            routine.named_after_outside
+        } else {
+            by.marks(routine.named_after_outside)
         };
         let by_run = if planned {
             by.in_routine()
@@ -184,6 +202,7 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
             instruction: instruction,
             written_by_nano: by_nano,
             written_after_outside: after_outside,
+            named_after_outside: named_after_outside,
             schedule: schedule,
             active: active,
             next_run_at: next,

@@ -60,8 +60,8 @@ impl NanoAgent {
     }
 
     /// Every tool calls this before it does anything, with whatever `Declared::of` goes by. The
-    /// framework only asks at the start of a step.
-    pub(super) async fn check(&self, call: &ToolContext, tool: &str, arguments: Value) -> laravel::Result<()> {
+    /// framework only asks at the start of a step. Returns whether its owner said yes to exactly this.
+    pub(super) async fn check(&self, call: &ToolContext, tool: &str, arguments: Value) -> laravel::Result<bool> {
         self.gate.check(&self.nano, call, tool, &arguments).await
     }
 

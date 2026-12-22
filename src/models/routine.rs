@@ -17,6 +17,9 @@ pub struct Routine {
     pub written_by_nano: bool,
     #[default]
     pub written_after_outside: bool,
+    /// The same for the name.
+    #[default]
+    pub named_after_outside: bool,
     pub schedule: Schedule,
     pub active: bool,
     /// Empty when nothing is planned, such as while it's paused or its nano is archived.
@@ -41,6 +44,14 @@ pub struct Routine {
     pub user: BelongsTo<User>,
     #[belongs_to]
     pub nano: BelongsTo<Nano>,
+}
+
+impl Routine {
+    /// Whether a stranger may have shaped its words. The nano reads both of these, and nothing else
+    /// about a routine is text.
+    pub fn is_marked(&self) -> bool {
+        self.written_after_outside || self.named_after_outside
+    }
 }
 
 pub struct RoutinePolicy;
