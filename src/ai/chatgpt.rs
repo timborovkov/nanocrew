@@ -37,13 +37,8 @@ impl TextProvider for ChatGpt {
 
         // It may have been ended in ChatGPT, or only this token...
         if response.status() == 401 {
-            let new = chatgpt::renew(self.connection_id, token.clone())
-                .await?
-                .map_err(no_sign_in)?;
-
-            if new != token {
-                response = send(request, &new).await?;
-            }
+            let new = chatgpt::renew(self.connection_id, token).await?.map_err(no_sign_in)?;
+            response = send(request, &new).await?;
         }
 
         let status = response.status().as_u16();

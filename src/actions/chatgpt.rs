@@ -12,7 +12,7 @@ use super::models;
 use crate::models::{ModelConnection, Provider, User};
 use crate::services::chatgpt::{Account, Attempt, Callback, ENDED, NotRefreshed};
 use crate::services::feed::Feed;
-use crate::services::providers::{Access, Refusal};
+use crate::services::providers::{Access, Connected, Refusal};
 
 /// One for each connection whose tokens were ever changed.
 static CHANGING: Lock<BTreeMap<u64, Arc<Mutex<()>>>> = Lock::new(BTreeMap::new());
@@ -96,6 +96,7 @@ async fn refresh(connection_id: u64, refused: Option<String>) -> laravel::Result
     let old_token = || {
         account
             .usable_token()
+            .filter(|token| refused.as_deref() != Some(token))
             .map(str::to_owned)
             .ok_or_else(|| Refusal::key(NOT_RENEWED))
     };
@@ -130,6 +131,32 @@ async fn refresh(connection_id: u64, refused: Option<String>) -> laravel::Result
         .usable_token()
         .map(str::to_owned)
         .ok_or_else(|| Refusal::key(ENDED)))
+}
+
+/// Remember a sign-in until its owner comes back. It isn't in their session, because another request
+/// that's still going could put back the session from before.
+pub async fn begin(user: &User, attempt: &Attempt) -> laravel::Result<()> {
+    cache::put(&attempt_key(user, attempt.state()), attempt, 1.hour()).await
+}
+
+/// The sign-in of this person that OpenAI's answer belongs to.
+pub async fn waiting(user: &User, callback: &Callback) -> laravel::Result<Option<Attempt>> {
+    match callback.state() {
+        Some(state) => cache::get(&attempt_key(user, state)).await,
+        None => Ok(None),
+    }
+}
+
+/// Take a sign-in to finish it. Its code works once, so reloading the page mustn't send it again.
+/// Returns false if that's already happening.
+pub async fn claim(user: &User, attempt: &Attempt) -> laravel::Result<bool> {
+    let taken = format!("{}-taken", attempt_key(user, attempt.state()));
+
+    cache::add(&taken, true, 1.hour()).await
+}
+
+fn attempt_key(user: &User, state: &str) -> String {
+    format!("chatgpt-sign-in-{}-{state}", user.id)
 }
 
 /// Finish a sign-in, and save the account once its plan has been seen to work.
@@ -173,7 +200,17 @@ async fn connect(
     };
 
     let Some(connection_id) = connection_id else {
-        return models::save(&user, connected).await.map(Ok);
+        let saved = models::save(&user, connected).await;
+
+        match &saved {
+            // Whoever started this may have reloaded the page meanwhile...
+            Ok(_) => laravel::resolve::<Feed>().await?.shared_changed(user.id),
+            Err(_) => {
+                unsaved.revoke().await;
+            }
+        }
+
+        return saved.map(Ok);
     };
 
     let _changing = changing(connection_id).await;
@@ -183,23 +220,58 @@ async fn connect(
         .first()
         .await?;
 
-    match connection {
-        Some(connection) if models::replace(&connection, connected).await? => Ok(Ok(connection)),
-        _ => Ok(Err(Refusal::address("This provider was removed while you signed in."))),
+    if let Some(connection) = connection {
+        if models::replace(&connection, connected).await? {
+            laravel::resolve::<Feed>().await?.shared_changed(user.id);
+
+            return Ok(Ok(connection));
+        }
+    } else {
+        unsaved.revoke().await;
+    }
+
+    Ok(Err(Refusal::address("This provider was removed while you signed in.")))
+}
+
+/// Ask for the plan's models. A refused token is renewed first, which also finds out if the sign-in
+/// has ended.
+pub async fn test(connection_id: u64, access: Access) -> laravel::Result<Result<Connected, Refusal>> {
+    let token = access.key.clone().unwrap_or_default();
+
+    match access.clone().connect().await {
+        Err(refusal) if refusal.message == ENDED => {}
+        answer => return Ok(answer),
+    }
+
+    match renew(connection_id, token).await? {
+        Ok(token) => {
+            let access = Access {
+                key: Some(token),
+                ..access
+            };
+
+            Ok(access.connect().await)
+        }
+        Err(refusal) => Ok(Err(refusal)),
     }
 }
 
-/// End a sign-in at OpenAI before it's forgotten here.
-pub async fn sign_out(connection: &ModelConnection) -> laravel::Result<()> {
-    let _changing = changing(connection.id).await;
+/// End a sign-in at OpenAI, and do the work that forgets it here. Returns whether OpenAI confirmed.
+pub async fn sign_out(connection_id: u64, forget: impl Future<Output = laravel::Result<()>>) -> laravel::Result<bool> {
+    // Held until it's gone, or signing in again could save new tokens just before that...
+    let _changing = changing(connection_id).await;
+    let ended = match load(connection_id).await? {
+        Some(account) => account.revoke().await,
+        None => false,
+    };
 
-    if let Some(account) = load(connection.id).await?
-        && !account.revoke().await
-    {
+    if !ended {
         tracing::warn!("OpenAI didn't confirm that a ChatGPT sign-in was ended");
     }
 
-    Ok(())
+    forget.await?;
+
+    Ok(ended)
 }
 
 async fn load(connection_id: u64) -> laravel::Result<Option<Account>> {
