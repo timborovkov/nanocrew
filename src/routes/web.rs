@@ -2,7 +2,8 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    approvals, archives, feed, memories, messages, nanos, registrations, sessions, settings, shared_memories, stops,
+    approvals, archives, connection_tests, feed, memories, messages, model_choices, model_connections, nanos,
+    registrations, sessions, settings, shared_memories, stops,
 };
 
 pub fn routes(route: &mut Router) {
@@ -26,6 +27,7 @@ pub fn routes(route: &mut Router) {
         route.post("/nanos/{nano}/messages", messages::store);
         route.post("/nanos/{nano}/approvals", approvals::store);
         route.post("/nanos/{nano}/stop", stops::store);
+        route.put("/nanos/{nano}/model", model_choices::nano);
 
         route.post("/nanos/{nano}/archive", archives::store);
         route.delete("/nanos/{nano}/archive", archives::destroy);
@@ -37,6 +39,12 @@ pub fn routes(route: &mut Router) {
         route.get("/settings/appearance", settings::appearance);
         route.get("/settings/memory", shared_memories::index);
         route.post("/settings/memory", shared_memories::store);
+        route.get("/settings/models", model_connections::index);
+        route.post("/settings/models", model_connections::store);
+        route.put("/settings/models/{model_connection}", model_connections::update);
+        route.delete("/settings/models/{model_connection}", model_connections::destroy);
+        route.post("/settings/models/{model_connection}/test", connection_tests::store);
+        route.put("/settings/main-model", model_choices::main);
     });
 
     // Answers guests itself, so logging in never lands someone on a stream...

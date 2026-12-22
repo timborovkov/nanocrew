@@ -5,6 +5,7 @@ export interface SharedProps {
     userName: string | null;
     crew: Member[];
     archived: Archived[];
+    mainModel: MainModel | null;
 }
 
 export type Status = 'ready' | 'working' | 'waiting';
@@ -36,6 +37,8 @@ export interface Nano {
     glyph: number;
     auto_approve: boolean;
     archived_at: string | null;
+    model_connection_id: number | null;
+    model_name: string | null;
 }
 
 export interface Memory {
@@ -44,6 +47,36 @@ export interface Memory {
     by_owner: boolean;
     author_id: number | null;
     updated_at: string;
+}
+
+/** The model nanos use when they don't have their own. */
+export interface MainModel {
+    /** Empty while it's the one from the server's `.env`. */
+    connection_id: number | null;
+    name: string | null;
+    /** The one from the server's `.env`, if it can be used. */
+    server: string | null;
+}
+
+export type Provider = 'anthropic' | 'open_ai' | 'open_router' | 'gemini' | 'xai' | 'compatible';
+
+/** A provider someone connected. Its key stays on the server. */
+export interface Connection {
+    id: number;
+    provider: Provider;
+    label: string;
+    address: string | null;
+    has_key: boolean;
+    /** Whether the key was seen to work. */
+    checked: boolean;
+    key_hint: string | null;
+}
+
+/** The models one connection offers. */
+export interface ModelGroup {
+    connection_id: number;
+    label: string;
+    models: { id: string; name: string }[];
 }
 
 export interface Said {
@@ -81,6 +114,8 @@ export interface Draft {
 export interface Chat {
     entries: Entry[];
     approvals: { id: string }[];
+    /** The message those calls are in. */
+    approvals_in: number | null;
     queued: { id: number; text: string }[];
     draft: Draft;
     working: boolean;

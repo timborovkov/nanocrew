@@ -5,6 +5,7 @@ import type { KeyboardEvent } from 'react';
 
 import Glyph from '@/components/Glyph';
 import LookPicker from '@/components/LookPicker';
+import NanoModel from '@/components/models/NanoModel';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -84,6 +85,7 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
                     }
                 />
             </div>
+            <NanoModel nano={nano} />
             <Instructions nano={nano} />
         </div>
     );

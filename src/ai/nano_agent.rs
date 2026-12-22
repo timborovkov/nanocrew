@@ -1,4 +1,4 @@
-use laravel::ai::{self, Agent, Approval, PendingStep, Tools};
+use laravel::ai::{self, Agent, Approval, ContentPart, Message, PendingStep, Role, Tools};
 use laravel::container::Inject;
 use laravel::prelude::*;
 use serde_json::{Value, json};
@@ -53,11 +53,32 @@ impl Agent for NanoAgent {
         )
     }
 
-    async fn prepare_step(&self, step: PendingStep) -> laravel::Result<PendingStep> {
-        memory::include(&self.nano, step).await
-    }
-
     fn tools(&self) -> Tools<Self> {
         ai::tools![run_command, remember, correct_memory, forget_memory, recall_memory]
     }
+
+    async fn prepare_step(&self, step: PendingStep) -> laravel::Result<PendingStep> {
+        memory::include(&self.nano, without_empty_replies(step)).await
+    }
+}
+
+/// Leave out replies that broke off before they said anything. Providers reject them.
+fn without_empty_replies(step: PendingStep) -> PendingStep {
+    if !step.messages().iter().any(is_empty_reply) {
+        return step;
+    }
+
+    let messages = step.messages().iter().filter(|message| !is_empty_reply(message));
+    let messages = messages.cloned().collect();
+
+    step.with_messages(messages)
+}
+
+fn is_empty_reply(message: &Message) -> bool {
+    message.role == Role::Assistant
+        && !message.content.iter().any(|part| match part {
+            ContentPart::Text { text } => !text.is_empty(),
+            ContentPart::ToolCall(_) => true,
+            _ => false,
+        })
 }

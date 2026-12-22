@@ -7,6 +7,7 @@ import PageHeader from '@/components/PageHeader';
 const PAGES = [
     { href: '/settings/appearance', label: 'Appearance' },
     { href: '/settings/memory', label: 'Memory' },
+    { href: '/settings/models', label: 'Models' },
 ];
 
 export default function SettingsLayout({ children }: { children: ReactNode }) {

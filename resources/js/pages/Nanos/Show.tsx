@@ -5,6 +5,7 @@ import { useState } from 'react';
 import Composer from '@/components/chat/Composer';
 import Conversation from '@/components/chat/Conversation';
 import Glyph from '@/components/Glyph';
+import ModelHint from '@/components/models/ModelHint';
 import PageHeader from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
 import type { Chat, Nano } from '@/lib/types';
@@ -51,7 +52,10 @@ export default function Show({ nano, chat }: { nano: Nano; chat: Chat }) {
                 {nano.archived_at ? (
                     <ArchivedNotice nano={nano} />
                 ) : (
-                    <Composer key={`composer-${nano.id}`} nano={nano} working={chat.working} />
+                    <>
+                        <ModelHint nano={nano} />
+                        <Composer key={`composer-${nano.id}`} nano={nano} working={chat.working} />
+                    </>
                 )}
             </section>
             {panel && (
