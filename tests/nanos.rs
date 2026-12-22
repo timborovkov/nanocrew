@@ -565,6 +565,8 @@ async fn a_deletion_finishes_after_the_page_is_closed(app: Application) -> larav
     let sandbox = app.swap(Sandbox::fake());
     let runner = laravel::resolve::<Runner>().await?;
 
+    let removal = sandbox.hold_removals().await;
+
     let request = async {
         app.delete(format!("/nanos/{}", nano.id)).acting_as(&user).await;
         panic!("the page stayed open");
@@ -580,6 +582,8 @@ async fn a_deletion_finishes_after_the_page_is_closed(app: Application) -> larav
         () = started => {}
         () = request => {}
     }
+    assert!(Nano::find(nano.id).await?.is_some());
+    drop(removal);
     settle(&nano).await?;
 
     assert!(Nano::find(nano.id).await?.is_none());
