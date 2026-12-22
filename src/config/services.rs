@@ -5,6 +5,10 @@ pub struct Registration {
     /// Whether people other than the first user may sign up.
     #[env("ALLOW_REGISTRATION", default = false)]
     pub open: bool,
+
+    /// What the first person has to enter to sign up, so a stranger can't take a new public install.
+    #[env("SIGN_UP_CODE")]
+    pub code: Option<String>,
 }
 
 #[derive(Debug, Clone, Section)]

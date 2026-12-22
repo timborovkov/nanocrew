@@ -88,11 +88,12 @@ Known limit: a page can lay an invisible frame from another site over its own bu
 ```sh
 APP_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
 TRUSTED_PROXIES=*
+SIGN_UP_CODE=   # something long and random that only you know
 SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer   # optional, for nanos with more tools
 ```
 
 4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`. Nanos can chat without it, but have no computer.
-5. Give the service a domain, and sign up right away. The first account owns the install.
+5. Give the service a domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
 
 Keep it at one replica, and don't turn on app sleeping: nanos work in the background.
 

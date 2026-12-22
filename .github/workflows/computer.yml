@@ -21,6 +21,8 @@ env:
 jobs:
     build:
         name: Build for ${{ matrix.arch }}
+        # Run by hand, it could be on any branch.
+        if: github.ref == 'refs/heads/main'
         strategy:
             matrix:
                 include:

@@ -1,0 +1,45 @@
+name: App image
+
+# Slow, so it only runs when something that can break the image changes.
+on:
+    pull_request:
+        paths: &paths
+            - Dockerfile
+            - .dockerignore
+            - docker/start.sh
+            - Cargo.lock
+            - bun.lock
+            - rust-toolchain.toml
+            - .github/workflows/image.yml
+    push:
+        branches: [main]
+        paths: *paths
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    image:
+        name: App image
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Build
+              run: docker build --tag nanocrew .
+
+            - name: Start it on an empty volume
+              run: |
+                  docker run --detach --name nanocrew --publish 8000:8000 --volume storage:/app/storage nanocrew
+                  curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8000/up > /dev/null
+
+            - name: Show its log
+              if: failure()
+              run: docker logs nanocrew

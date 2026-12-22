@@ -17,6 +17,7 @@ pub struct Fake {
     interrupted: AtomicBool,
     finished: Notify,
     removals: tokio::sync::Mutex<()>,
+    refuses_removals: AtomicBool,
 }
 
 impl Fake {
@@ -76,10 +77,21 @@ impl Fake {
         self.removals.lock().await
     }
 
-    pub async fn destroy(&self) {
+    pub fn refuse_removals(&self, refuse: bool) {
+        self.refuses_removals.store(refuse, Ordering::Relaxed);
+    }
+
+    pub async fn destroy(&self) -> laravel::Result<()> {
         let _held = self.removals.lock().await;
+
+        if self.refuses_removals.load(Ordering::Relaxed) {
+            return Err(laravel::abort_with(503, "The computer can't be removed now."));
+        }
+
         self.set_running(false);
         lock(&self.files).clear();
+
+        Ok(())
     }
 
     pub fn commands(&self) -> Vec<String> {

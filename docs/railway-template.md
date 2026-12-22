@@ -22,6 +22,7 @@ Its variables:
 | ----------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `APP_URL`               | `https://${{RAILWAY_PUBLIC_DOMAIN}}`    | The address of your install.                                                                                                                   |
 | `TRUSTED_PROXIES`       | `*`                                     | Only Railway's proxy can reach the app, so it's trusted.                                                                                       |
+| `SIGN_UP_CODE`          | `${{secret(32)}}`                       | Made for you. Enter it when you create the first account.                                                                                      |
 | `SANDBOX_IMAGE`         | `ghcr.io/timborovkov/nanocrew-computer` | What's installed on each nano's computer.                                                                                                      |
 | `RAILWAY_SANDBOX_TOKEN` | empty and optional                      | Gives each nano a computer. Leave it empty for now. After the deploy, create a token in the project's Settings, under Tokens, and add it here. |
 
@@ -44,7 +45,7 @@ Nanocrew is one service with a volume for its database and uploads. Each nano's 
 
 After the deploy:
 
-1. Open the service's domain and sign up right away. The first account owns the install.
+1. Copy `SIGN_UP_CODE` from the service's variables, open its domain and sign up with it. The first account owns the install.
 2. In the project's Settings, under Tokens, create a token for the production environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`, and deploy the change. Until then nanos can chat, but have no computer.
 3. In Nanocrew's Settings, under Models, connect a model provider with your own key.
 
