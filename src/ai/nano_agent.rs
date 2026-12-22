@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
 use super::tools::{browser, files, routines};
+use crate::actions::history::Slot;
+use crate::actions::routines::Origin;
 use crate::actions::steering::{self, Steering};
 use crate::models::Nano;
 use crate::services::sandbox::{Browser, Sandbox};
@@ -16,6 +18,9 @@ pub struct NanoAgent {
     pub(super) shown: Shown,
     /// Set when its owner's messages may join while it works.
     steering: Option<Steering>,
+    /// The conversation so far, when the framework can't tell which part to load.
+    earlier: Slot,
+    pub(super) origin: Origin,
 }
 
 impl NanoAgent {
@@ -25,11 +30,21 @@ impl NanoAgent {
             browser,
             shown: Shown::default(),
             steering: None,
+            earlier: Slot::default(),
+            origin: Origin::default(),
         }
     }
 
     pub fn taking_in(self, steering: Option<Steering>) -> Self {
         Self { steering, ..self }
+    }
+
+    pub fn continuing(self, earlier: Slot, origin: Origin) -> Self {
+        Self {
+            earlier,
+            origin,
+            ..self
+        }
     }
 }
 
@@ -113,7 +128,15 @@ impl Agent for NanoAgent {
     }
 
     async fn prepare_step(&self, step: PendingStep) -> laravel::Result<PendingStep> {
-        // Messages join first. The other two only change what this step sends, so nothing they do
+        let step = match self.earlier.take() {
+            Some(earlier) => {
+                let messages = earlier.before(step.messages());
+                step.replace_history(messages)
+            }
+            None => step,
+        };
+
+        // Messages join next. The other two only change what this step sends, so nothing they do
         // may end up in the history that this keeps...
         let step = take_in_messages(self, step).await?;
 

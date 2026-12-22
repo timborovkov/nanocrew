@@ -43,6 +43,14 @@ Open <http://localhost:8000> and sign up. The first account owns the install, an
 
 Connect a model in Settings, under Models. For a default that everyone on the install can use, put a key in `.env` as `ANTHROPIC_API_KEY`, or change `AI_PROVIDER`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
 
+### Behind a reverse proxy
+
+If nginx, Caddy or a load balancer sits in front, set `TRUSTED_PROXIES` in `.env` to its address or network, like `127.0.0.1` or `10.0.0.0/8`, with commas between several. Without it, everyone seems to come from the same address, so one person guessing webhook keys counts for all who guess. List only your own proxies, because Nanocrew believes what they say about where a request comes from. `*` trusts whatever connects, so use it only if nothing else can reach the port.
+
+### Update it
+
+Only one server can use a database at a time. A new one waits up to 30 seconds for the old one to stop, and then refuses to start. Commands like `migrate` work beside a running server.
+
 ### Give nanos a browser
 
 The standard image has no browser, and no network to browse. Build the one that does:

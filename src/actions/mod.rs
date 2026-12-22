@@ -2,6 +2,7 @@ pub mod chats;
 pub mod computers;
 pub mod crew;
 pub mod deliveries;
+pub mod history;
 pub mod memories;
 pub mod models;
 pub mod nanos;

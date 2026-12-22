@@ -3,7 +3,7 @@ import { Head, router, usePage } from '@inertiajs/react';
 import { CheckIcon, ChevronDownIcon } from 'lucide-react';
 import { useState } from 'react';
 
-import { inBackground, inTurn } from '@/lib/saves';
+import { ifOffline, inBackground, inTurn } from '@/lib/saves';
 import { timezones } from '@/lib/timezone';
 import type { SharedProps } from '@/lib/types';
 
@@ -25,6 +25,7 @@ export default function Timezone() {
                 { timezone },
                 {
                     ...inBackground,
+                    ...ifOffline(setError),
                     onError: (errors) => setError(errors.timezone),
                     onFinish: done,
                 },
@@ -39,7 +40,8 @@ export default function Timezone() {
                 Timezone
             </h2>
             <p className="mb-5 text-body text-muted-foreground">
-                Routines go by this clock. When you change it, they move along.
+                Routines go by this clock and move along when you change it. A reminder for one set
+                time stays at the moment you chose.
             </p>
             <Combobox.Root
                 items={timezones(current)}

@@ -2,7 +2,7 @@ use laravel::prelude::*;
 use laravel::validation::{InvalidInput, Sometimes, invalid};
 
 use crate::actions::routine_runs;
-use crate::actions::routines::{self, Change, MAX_ROUTINES, Saved};
+use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved};
 use crate::models::{Nano, NanoPolicy, Routine, RoutinePolicy, User, When};
 
 #[laravel::input]
@@ -28,7 +28,7 @@ pub struct EditRoutine {
 }
 
 pub async fn store(nano: Nano, Valid(input): Valid<NewRoutine>) -> laravel::Result<Redirect> {
-    reply(routines::add(&nano, &input.name, &input.instruction, &input.when).await?)
+    reply(routines::add(&nano, &input.name, &input.instruction, &input.when, Author::Owner).await?)
 }
 
 pub async fn update(routine: Routine, Valid(input): Valid<EditRoutine>) -> laravel::Result<Redirect> {
@@ -39,7 +39,7 @@ pub async fn update(routine: Routine, Valid(input): Valid<EditRoutine>) -> larav
         active: input.active.present().copied(),
     };
 
-    reply(routines::change(&routine, &change).await?)
+    reply(routines::change(&routine, &change, Author::Owner).await?)
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, routine: Routine) -> laravel::Result<Redirect> {

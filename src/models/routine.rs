@@ -12,10 +12,18 @@ pub struct Routine {
     pub nano_id: u64,
     pub name: String,
     pub instruction: String,
+    /// Whether the nano wrote the instruction, and if so, whether it had read words from outside.
+    #[default]
+    pub written_by_nano: bool,
+    #[default]
+    pub written_after_outside: bool,
     pub schedule: Schedule,
     pub active: bool,
     /// Empty when nothing is planned, such as while it's paused or its nano is archived.
     pub next_run_at: Option<Timestamp>,
+    /// Whether a run of a routine set that time, instead of the owner or a chat with them.
+    #[default]
+    pub planned_by_run: bool,
     /// How many runs in a row have failed.
     #[default]
     pub failures: u32,
@@ -24,6 +32,9 @@ pub struct Routine {
     /// Encrypted instead of hashed, because checking a signature takes the key itself.
     #[serde(skip)]
     pub encrypted_webhook_key: Option<String>,
+    /// Goes up with every new key, so a page can tell that the one it shows is old.
+    #[default]
+    pub webhook_version: u32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]

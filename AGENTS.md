@@ -10,7 +10,7 @@ Self-hosted AI teammates, called nanos. Each nano has a job, a memory, a convers
 4. The framework stores each finished step. `actions::transcripts` turns those rows into what the page shows. Until a step is stored, it's a `Draft`.
 5. `services::feed` tells the owner's open pages that something changed, and they read their props again. Only drafts carry data.
 
-The `runs` table is the source of truth. After a crash or restart, the `recover-runs` tick queues whatever was cut off. The runner and feed live in memory, so run a single server process.
+The `runs` table is the source of truth. After a crash or restart, the `recover-runs` tick queues whatever was cut off. The runner and feed live in memory, so only one server process can use a database. `services::server_lock` makes sure of that when `serve` starts.
 
 ## Rules to keep
 
@@ -19,6 +19,9 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens.
 - When the owner says stop, call `runs::stop`, not `Runner::stop`. It also stops every message they sent before. Runs with other triggers keep their place in the queue.
 - Start a routine with `routine_runs::start`, never `runs::enqueue`. It skips a routine that's still busy. Nobody may be watching a routine's run, so what it asks expires after 30 minutes.
+- What a webhook sent is only there while its run lasts. Whatever ends a run calls `routine_runs::forget_webhook`, as `finish` does.
+- Save a routine with its `Author`. Text a nano wrote reaches the model as its own note, never as its owner's message.
+- Routine runs get a small, separate share of the chat page and of what the model sees, in `actions::transcripts` and `actions::history`.
 - A message whose run ended before the nano read it stays in the chat, whether the run was stopped, archived or failed. The nano reads it when the owner writes again.
 - End a run with `finish` in `actions::runs`, so messages it never replied to are released.
 - An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.

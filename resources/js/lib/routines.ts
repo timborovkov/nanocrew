@@ -29,6 +29,29 @@ export function summarise(routine: Routine): string {
     return routine.webhook_id ? `${when}, or by webhook` : when;
 }
 
+export interface WebhookKey {
+    key: string;
+    version: number;
+}
+
+/** The key that was just made, unless another tab has made a newer one or removed the webhook. */
+export function newKey(routine: Routine, made: WebhookKey | null): string | undefined {
+    const works = routine.webhook_id !== null && made && made.version >= routine.webhook_version;
+
+    return works ? made.key : undefined;
+}
+
+/** Why its webhook turns every call down, if it does. */
+export function whyRefused({ active }: Routine, archived: boolean): string | undefined {
+    if (archived) {
+        return 'This nano is archived, so calls are refused until you restore it.';
+    }
+
+    return active
+        ? undefined
+        : 'This routine is paused, so calls are refused until you turn it on.';
+}
+
 /** Only what was changed, so saving never puts back an old copy of the rest. */
 export function changes(before: RoutineForm, after: RoutineForm): Partial<RoutineForm> {
     const changed: Partial<RoutineForm> = {};

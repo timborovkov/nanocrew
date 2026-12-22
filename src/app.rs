@@ -6,6 +6,7 @@ use laravel::{Application, inertia, model};
 use serde_json::json;
 
 use crate::actions::{routine_runs, uploads};
+use crate::config::services::{Proxies, TrustedProxies};
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
 use crate::routes;
@@ -64,7 +65,13 @@ pub fn configure() -> ApplicationBuilder {
                 .channels(routes::channels::routes)
                 .health("/up");
         })
-        .with_middleware(|middleware, _| {
+        .with_middleware(|middleware, config| {
+            let TrustedProxies(proxies) = &config.section::<Proxies>().trusted;
+
+            if !proxies.is_empty() {
+                middleware.trust_proxies(proxies);
+            }
+
             // "report " and "report" are two files, and deleting one mustn't delete the other...
             middleware.replace(TrimStrings::except(["path", "folder", "file"]));
             middleware.web(|web| {

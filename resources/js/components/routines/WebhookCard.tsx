@@ -1,10 +1,13 @@
 // Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
 import { router, useHttp } from '@inertiajs/react';
+import { useState } from 'react';
 
 import ConfirmButton from '@/components/ConfirmButton';
 import CopyButton from '@/components/chat/CopyButton';
 import { Button } from '@/components/ui/button';
-import { inBackground } from '@/lib/saves';
+import { newKey, whyRefused } from '@/lib/routines';
+import type { WebhookKey } from '@/lib/routines';
+import { ifOffline, inBackground } from '@/lib/saves';
 import type { Routine } from '@/lib/types';
 
 /**
@@ -13,11 +16,17 @@ import type { Routine } from '@/lib/types';
  * The key only ever comes back from the request that makes it. It's never a prop, because those
  * stay in the browser's history.
  */
-export default function WebhookCard({ routine }: { routine: Routine }) {
-    const { post, processing, response, hasErrors } = useHttp<Record<string, never>, Key>({});
+export default function WebhookCard({ routine, archived }: Props) {
+    const { post, processing, response } = useHttp<Record<string, never>, WebhookKey>({});
+    const [error, setError] = useState<string>();
     const url = `/routines/${routine.id}/webhook`;
-    const open = () => void post(url).catch(() => undefined);
-    const key = routine.webhook_id ? response?.key : undefined;
+    const key = newKey(routine, response);
+    const refused = whyRefused(routine, archived);
+
+    function open() {
+        setError(undefined);
+        post(url).catch(() => setError('That didn’t work. Check your connection and try again.'));
+    }
 
     return (
         <section aria-labelledby="webhook" className="space-y-3 rounded-xl border bg-card p-3">
@@ -35,6 +44,7 @@ export default function WebhookCard({ routine }: { routine: Routine }) {
                 </Button>
             ) : (
                 <>
+                    {refused && <p className="text-body-sm text-warning">{refused}</p>}
                     <Secret
                         label="POST to"
                         value={`${window.location.origin}/api/webhooks/${routine.webhook_id}`}
@@ -71,24 +81,31 @@ export default function WebhookCard({ routine }: { routine: Routine }) {
                             action="Remove webhook"
                             size="sm"
                             disabled={processing}
-                            onConfirm={() => router.delete(url, inBackground)}
+                            onConfirm={() =>
+                                router.delete(url, {
+                                    ...inBackground,
+                                    ...ifOffline(setError),
+                                    onStart: () => setError(undefined),
+                                })
+                            }
                         >
                             Its address and key stop working at once.
                         </ConfirmButton>
                     </div>
                 </>
             )}
-            {hasErrors && (
+            {error && (
                 <p role="alert" className="text-body-sm text-destructive">
-                    That didn’t work. Try again.
+                    {error}
                 </p>
             )}
         </section>
     );
 }
 
-interface Key {
-    key: string;
+interface Props {
+    routine: Routine;
+    archived: boolean;
 }
 
 function Secret({ label, value }: { label: string; value: string }) {

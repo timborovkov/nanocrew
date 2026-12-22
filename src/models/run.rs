@@ -29,8 +29,18 @@ pub struct Run {
     /// The routine it belongs to, and what that was called at the time.
     pub routine_id: Option<u64>,
     pub routine_name: Option<String>,
-    /// What a webhook sent along. Strangers can write it.
+    /// Whether the nano wrote the instruction, and if so, whether it had read words from outside.
+    #[default]
+    pub written_by_nano: bool,
+    #[default]
+    pub written_after_outside: bool,
+    /// The start of what a webhook sent along, until the run ends. Strangers can write it.
     pub webhook_body: Option<String>,
+    /// How much it sent. Only a run that a webhook started has this.
+    pub webhook_bytes: Option<u64>,
+    /// Whether that was more than `webhook_body` holds.
+    #[default]
+    pub webhook_cut: bool,
     /// Since when it's been waiting for an answer.
     pub waiting_since: Option<Timestamp>,
     /// Nobody answered in time.
@@ -41,6 +51,13 @@ pub struct Run {
     pub updated_at: Timestamp,
     #[belongs_to]
     pub nano: BelongsTo<Nano>,
+}
+
+impl Run {
+    /// Whether it works with words a stranger may have written.
+    pub fn brings_outside(&self) -> bool {
+        self.webhook_bytes.is_some() || self.written_after_outside
+    }
 }
 
 /// What asked for a run.

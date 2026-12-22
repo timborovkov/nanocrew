@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::actions::deliveries::{self, Delivery};
+use crate::actions::history;
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::routine_runs;
 use crate::actions::steering::{self, Steering};
@@ -307,7 +308,10 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         update!(run { approved: None }).await?;
     }
 
-    let agent = NanoAgent::new(nano.clone(), browser).taking_in(steering(run, progress));
+    let earlier = history::Slot::default();
+    let agent = NanoAgent::new(nano.clone(), browser)
+        .taking_in(steering(run, progress))
+        .continuing(earlier.clone(), history::origin(&nano, run).await?);
     let tools = agent.tools();
     let agent = agent.for_user(participant).resume(nano.conversation_id.clone());
 
@@ -329,6 +333,15 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         }
     };
 
+    // Only now, because answering old calls and adding held messages both change it...
+    let prompt = match history::before(&nano, run).await? {
+        Some(before) => {
+            let own = before.own;
+            earlier.fill(before);
+            prompt.max_conversation_messages(own)
+        }
+        None => prompt,
+    };
     let prompt = model.apply(prompt);
 
     match follow(prompt, &nano, &model, progress).await {

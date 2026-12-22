@@ -1,4 +1,4 @@
-use laravel::http::middleware::{LimitBody, LimitUploads, Throttle};
+use laravel::http::middleware::{LimitBody, LimitUploads};
 use laravel::prelude::*;
 use serde_json::json;
 
@@ -9,7 +9,6 @@ pub fn routes(route: &mut Router) {
 
     route
         .post("/webhooks/{webhook}", webhooks::store)
-        .middleware(Throttle::per_minute(60).bucket("webhooks"))
         .middleware(LimitBody::bytes(webhooks::MAX_BODY_BYTES))
         .middleware(LimitUploads::bytes(webhooks::MAX_BODY_BYTES));
 }

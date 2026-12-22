@@ -15,7 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { changes, currentRun, RUN_STATES } from '@/lib/routines';
 import type { RoutineForm } from '@/lib/routines';
-import { inBackground } from '@/lib/saves';
+import { ifOffline, inBackground } from '@/lib/saves';
 import { NEW_WHEN } from '@/lib/schedules';
 import type { Nano, Routine } from '@/lib/types';
 
@@ -50,6 +50,7 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
                 setSaving(true);
                 setErrors({});
             },
+            ...ifOffline((form) => setErrors({ form })),
             onSuccess: onClose,
             onError: setErrors,
             onFinish: () => setSaving(false),
@@ -119,14 +120,24 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
                     errors={errors}
                     onChange={(when) => update({ when })}
                 />
+                {errors.form && (
+                    <p role="alert" className="text-body-sm text-destructive">
+                        {errors.form}
+                    </p>
+                )}
                 <Button type="submit" disabled={saving || (routine !== undefined && !isChanged)}>
                     {routine ? 'Save' : 'Create routine'}
                 </Button>
             </form>
             {routine && (
                 <>
-                    <WebhookCard routine={routine} />
+                    <WebhookCard routine={routine} archived={nano.archived_at !== null} />
                     <RunHistory runs={routine.runs} />
+                    {errors.remove && (
+                        <p role="alert" className="text-body-sm text-destructive">
+                            {errors.remove}
+                        </p>
+                    )}
                     <ConfirmButton
                         label="Delete routine"
                         title={`Delete “${routine.name}”?`}
@@ -134,6 +145,8 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
                         onConfirm={() =>
                             router.delete(`/routines/${routine.id}`, {
                                 ...inBackground,
+                                ...ifOffline((remove) => setErrors({ remove })),
+                                onStart: () => setErrors({}),
                                 onSuccess: onClose,
                             })
                         }

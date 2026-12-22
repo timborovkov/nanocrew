@@ -7,7 +7,7 @@ import RunButton from '@/components/routines/RunButton';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { currentRun, RUN_STATES, summarise } from '@/lib/routines';
-import { inBackground, inTurn } from '@/lib/saves';
+import { ifOffline, inBackground, inTurn } from '@/lib/saves';
 import { dateAndTime } from '@/lib/time';
 import type { Nano, Routine, SharedProps } from '@/lib/types';
 
@@ -68,6 +68,7 @@ function Row({ routine, archived, onOpen }: RowProps) {
                 { active },
                 {
                     ...inBackground,
+                    ...ifOffline(setError),
                     onError: (errors) => setError(Object.values(errors)[0]),
                     onFinish: done,
                 },

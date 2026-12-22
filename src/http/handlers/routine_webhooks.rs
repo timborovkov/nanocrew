@@ -12,7 +12,7 @@ pub async fn store(Authenticated(user): Authenticated<User>, routine: Routine) -
 
     let opened = routines::open_webhook(&routine).await?;
 
-    Ok(Json(json!({ "key": opened.key })))
+    Ok(Json(json!({ "key": opened.key, "version": opened.version })))
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, routine: Routine) -> laravel::Result<Redirect> {

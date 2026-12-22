@@ -203,6 +203,8 @@ export interface Routine {
     /** Its only time has passed. */
     over: boolean;
     webhook_id: string | null;
+    /** How many keys its webhook has had. */
+    webhook_version: number;
     runs: RoutineRun[];
 }
 

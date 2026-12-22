@@ -3,7 +3,7 @@ use laravel::model::{create, update};
 use laravel::time::Timestamp;
 
 use crate::actions::transcripts::Transcript;
-use crate::actions::{routines, runs, steering, uploads};
+use crate::actions::{routine_runs, routines, runs, steering, uploads};
 use crate::models::{Color, Memory, Nano, Run, RunStatus, User};
 use crate::services::sandbox::Sandbox;
 
@@ -132,6 +132,10 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
             archived_at: laravel::now(),
         })
         .await?;
+
+        for run in &unfinished {
+            routine_runs::forget_webhook(run).await?;
+        }
 
         update!(Run::query()
             .filter(Run::nano_id.eq(nano.id))

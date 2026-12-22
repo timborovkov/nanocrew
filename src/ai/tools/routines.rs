@@ -3,7 +3,7 @@ use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
 
 use super::super::NanoAgent;
-use crate::actions::routines::{self, Change, MAX_ROUTINES, Saved};
+use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved};
 use crate::models::{Nano, Routine, When};
 
 /// Set up a routine: something you do by yourself later, once or again and again. Use it for
@@ -22,7 +22,7 @@ pub async fn create_routine(
 ) -> laravel::Result<Value> {
     let (name, instruction) = (written(&name)?, written(&instruction)?);
 
-    outcome(routines::add(&agent.nano, name, instruction, &when).await?).await
+    outcome(routines::add(&agent.nano, name, instruction, &when, Author::Nano(agent.origin)).await?).await
 }
 
 /// See your routines, and the date and time where your owner is.
@@ -67,7 +67,7 @@ pub async fn change_routine(
         active,
     };
 
-    outcome(routines::change(&routine, &change).await?).await
+    outcome(routines::change(&routine, &change, Author::Nano(agent.origin)).await?).await
 }
 
 /// Delete one of your routines.

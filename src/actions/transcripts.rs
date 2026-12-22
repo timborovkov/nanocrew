@@ -5,12 +5,18 @@ use laravel::ai::{ContentPart, Message, PendingApproval, Role, ToolCall, ToolOut
 use laravel::db::{self, values};
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::actions::uploads::Sent;
 use crate::models::{Nano, Trigger};
 
+/// How many messages a chat shows, besides what the nano's routines did.
 const MAX_ROWS: u64 = 200;
+
+/// How much it shows of what they did. The newest run is always in there, so its calls can be
+/// answered.
+const RUNS_PER_ROUTINE: u64 = 3;
+const MAX_ROUTINE_ROWS: u64 = 100;
 
 /// One thing shown in a chat.
 #[derive(Debug, Clone, Serialize)]
@@ -154,15 +160,34 @@ impl Draft {
 
 impl Transcript {
     pub async fn load(nano: &Nano) -> laravel::Result<Self> {
-        let mut rows = db::table("agent_conversation_messages")
-            .select(["id", "status", "content", "payload", "meta", "created_at"])
-            .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
-            .order_by(db::col("id").desc())
-            .limit(MAX_ROWS)
-            .get::<Row>()
-            .await?;
+        let (nano_id, conversation_id) = (nano.id, nano.conversation_id.as_str());
 
-        rows.reverse();
+        // The join and the `+` let the index find the few runs, instead of reading the whole chat...
+        let rows: Vec<Row> = db::query!(
+            "SELECT id, status, content, payload, meta, created_at FROM agent_conversation_messages
+            WHERE id IN (
+                SELECT id FROM (
+                    SELECT id FROM agent_conversation_messages
+                    WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.routine') IS NULL
+                    ORDER BY id DESC LIMIT {MAX_ROWS}
+                )
+            ) OR id IN (
+                SELECT id FROM (
+                    SELECT messages.id FROM (
+                        SELECT id FROM (
+                            SELECT id, ROW_NUMBER() OVER (PARTITION BY routine_id ORDER BY id DESC) AS place
+                            FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
+                            AND (prompt_saved OR status IN ('running', 'waiting'))
+                        ) WHERE place <= {RUNS_PER_ROUTINE}
+                    ) AS recent CROSS JOIN agent_conversation_messages AS messages
+                    ON messages.conversation_id = {conversation_id}
+                    AND json_extract(messages.meta, '$.run_id') = +recent.id
+                    ORDER BY messages.id DESC LIMIT {MAX_ROUTINE_ROWS}
+                )
+            ) ORDER BY id"
+        )
+        .select_as()
+        .await?;
 
         let mut messages = Vec::with_capacity(rows.len());
         let mut awaiting_approval = false;
@@ -289,10 +314,17 @@ impl Transcript {
 
     async fn settle(&self, nano: &Nano, answer: fn(ToolCall) -> ToolResult) -> laravel::Result<()> {
         let results: Vec<_> = self.unanswered_calls().into_iter().map(answer).collect();
+        let calls = self
+            .messages
+            .iter()
+            .rfind(|saved| saved.message.role == Role::Assistant);
 
-        if results.is_empty() {
+        let Some(calls) = calls.filter(|_| !results.is_empty()) else {
             return Ok(());
-        }
+        };
+
+        // The answers belong to the same run as the calls...
+        let meta = json!({ "trigger": calls.trigger, "run_id": calls.run_id, "routine": calls.routine });
 
         db::table("agent_conversation_messages")
             .insert(values! {
@@ -302,6 +334,7 @@ impl Transcript {
                 status: "completed",
                 content: "",
                 payload: serde_json::to_string(&Message::tool_results(results))?,
+                meta: meta.to_string(),
                 created_at: laravel::now(),
             })
             .await?;

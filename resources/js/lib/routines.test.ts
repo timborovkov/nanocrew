@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { changes, currentRun, summarise } from '@/lib/routines';
+import { changes, currentRun, newKey, summarise, whyRefused } from '@/lib/routines';
 import { NEW_WHEN, switchTo } from '@/lib/schedules';
 import type { Routine, RoutineRun } from '@/lib/types';
 
@@ -23,6 +23,7 @@ const routine: Routine = {
     gave_up: false,
     over: false,
     webhook_id: null,
+    webhook_version: 0,
     runs: [],
 };
 
@@ -44,6 +45,24 @@ test('the summary says what starts it', () => {
         }),
     ).toBe('Every hour, or by webhook');
     expect(summarise({ ...routine, gave_up: true })).toStartWith('Paused');
+});
+
+test('a key is only shown while it works', () => {
+    const made = { key: 'secret', version: 2 };
+    const open = { ...routine, webhook_id: 'a' };
+
+    // The answer may come before the page knows about the new key.
+    expect(newKey({ ...open, webhook_version: 1 }, made)).toBe('secret');
+    expect(newKey({ ...open, webhook_version: 2 }, made)).toBe('secret');
+    expect(newKey({ ...open, webhook_version: 3 }, made)).toBeUndefined();
+    expect(newKey({ ...routine, webhook_version: 2 }, made)).toBeUndefined();
+    expect(newKey(open, null)).toBeUndefined();
+});
+
+test('a webhook says when calls are refused', () => {
+    expect(whyRefused(routine, false)).toBeUndefined();
+    expect(whyRefused({ ...routine, active: false }, false)).toContain('paused');
+    expect(whyRefused(routine, true)).toContain('archived');
 });
 
 test('only what changed is saved', () => {

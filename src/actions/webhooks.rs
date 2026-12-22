@@ -23,6 +23,9 @@ const DELIVERIES: &str = "webhook_deliveries";
 
 const MAX_ID_CHARS: usize = 255;
 
+/// How much of a body the model gets, which is as much as it gets of a command's output.
+pub const MAX_TEXT_BYTES: usize = 16 * 1024;
+
 /// What signing libraries expect a key to start with.
 const PREFIX: &str = "whsec_";
 
@@ -30,6 +33,8 @@ const PREFIX: &str = "whsec_";
 pub struct Opened {
     pub id: String,
     pub key: String,
+    /// How many keys this routine has had by now.
+    pub version: u32,
 }
 
 impl fmt::Debug for Opened {
@@ -40,8 +45,9 @@ impl fmt::Debug for Opened {
 
 impl Opened {
     /// Keeps its address when it only gets a new key.
-    pub fn new(id: Option<String>) -> Self {
+    pub fn new(id: Option<String>, version: u32) -> Self {
         Self {
+            version,
             id: id.unwrap_or_else(|| laravel::str::random(32)),
             key: format!("{PREFIX}{}", BASE64_STANDARD.encode(laravel::str::random(32))),
         }
@@ -49,6 +55,29 @@ impl Opened {
 
     pub fn encrypted_key(&self) -> laravel::Result<String> {
         crypt::encrypt_string(&self.key)
+    }
+}
+
+/// What a webhook sent, ready for the model.
+pub struct Sent {
+    /// Cut to size, and without a `<`, so it can't close its tag and pass for something else.
+    pub text: String,
+    /// How much it was.
+    pub bytes: u64,
+    pub cut: bool,
+}
+
+impl Sent {
+    fn new(body: &[u8]) -> Self {
+        let mut text = String::from_utf8_lossy(body).replace('<', "&lt;");
+        let cut = text.len() > MAX_TEXT_BYTES;
+        text.truncate(text.floor_char_boundary(MAX_TEXT_BYTES));
+
+        Self {
+            text,
+            bytes: body.len() as u64,
+            cut,
+        }
     }
 }
 
@@ -97,7 +126,7 @@ pub async fn receive(webhook_id: &str, proof: Option<Proof<'_>>, body: &[u8]) ->
     rate_limit::attempt(&format!("webhook:{}", routine.id), Limit::per_minute(20)).await??;
 
     let nano = Nano::find_or_fail(routine.nano_id).await?;
-    let body = String::from_utf8_lossy(body).into_owned();
+    let sent = Sent::new(body);
 
     let answer = db::transaction(async |_tx| {
         let routine = Routine::find_or_fail(routine.id).await?;
@@ -112,7 +141,7 @@ pub async fn receive(webhook_id: &str, proof: Option<Proof<'_>>, body: &[u8]) ->
             return Ok(Answer::Paused);
         }
 
-        Ok(match routine_runs::queue(&routine, &nano, Some(body.clone())).await? {
+        Ok(match routine_runs::queue(&routine, &nano, Some(&sent)).await? {
             Start::Started => {
                 // Only now, so the sender may try again when nothing came of it...
                 if let Proof::Signed { id, .. } = proof {
