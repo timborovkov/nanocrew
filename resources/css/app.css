@@ -1,0 +1,28 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/instrument-sans';
+
+@source '../js';
+
+@source not '../../src';
+@source not '../../storage';
+@source not '../../target';
+
+@theme {
+    --font-sans: 'Instrument Sans Variable', ui-sans-serif, system-ui, sans-serif;
+    --color-ink: #17231f;
+    --color-muted: #55645e;
+    --color-paper: #f4f7f5;
+    --color-mint: #dbe8e1;
+    --color-line: #ccd7d1;
+    --color-rust: #b83a17;
+}
+
+@layer base {
+    body {
+        @apply bg-paper text-ink;
+    }
+
+    button:not(:disabled) {
+        cursor: pointer;
+    }
+}

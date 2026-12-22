@@ -1,0 +1,20 @@
+pre-commit:
+  parallel: true
+  jobs:
+    - name: rustfmt
+      glob: '*.rs'
+      run: cargo fmt --check
+    - name: prettier
+      glob: '*.{ts,tsx,css,json,yml,yaml}'
+      run: npx prettier --check {staged_files}
+    - name: oxlint
+      glob: '*.{ts,tsx}'
+      run: npm run lint
+
+pre-push:
+  parallel: true
+  jobs:
+    - name: clippy
+      run: cargo clippy --all-targets -- -D warnings
+    - name: types
+      run: npm run types:check
