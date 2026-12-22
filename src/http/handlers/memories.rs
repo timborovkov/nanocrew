@@ -32,7 +32,7 @@ pub async fn update(memory: Memory, Valid(input): Valid<EditMemory>) -> laravel:
 pub async fn destroy(Authenticated(user): Authenticated<User>, memory: Memory) -> laravel::Result<Redirect> {
     user.authorize(MemoryPolicy::manage, &memory).await?;
 
-    memories::forget(memory).await?;
+    memories::forget(&memory, None).await?;
 
     Ok(Redirect::back())
 }

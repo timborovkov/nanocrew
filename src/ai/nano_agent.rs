@@ -3,12 +3,23 @@ use laravel::container::Inject;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use super::memory::{self, correct_memory, forget_memory, recall_memory, remember};
+use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
 use crate::models::Nano;
 use crate::services::sandbox::Sandbox;
 
 pub struct NanoAgent {
     pub nano: Nano,
+    /// What it has been shown of its memory.
+    pub(super) shown: Shown,
+}
+
+impl NanoAgent {
+    pub fn new(nano: Nano) -> Self {
+        Self {
+            nano,
+            shown: Shown::default(),
+        }
+    }
 }
 
 /// Run a shell command on your computer: a private Linux container whose files persist in
@@ -58,7 +69,7 @@ impl Agent for NanoAgent {
     }
 
     async fn prepare_step(&self, step: PendingStep) -> laravel::Result<PendingStep> {
-        memory::include(&self.nano, without_empty_replies(step)).await
+        memory::include(self, without_empty_replies(step)).await
     }
 }
 

@@ -1,6 +1,6 @@
 import { router, usePage } from '@inertiajs/react';
 import { ArchiveIcon, ArchiveRestoreIcon, EllipsisIcon, Trash2Icon } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 
 import Glyph from '@/components/Glyph';
@@ -29,20 +29,23 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { afterSave, isChanged, isStale, type } from '@/lib/edit';
 import type { Edit } from '@/lib/edit';
+import { inBackground, inTurn } from '@/lib/saves';
 import type { Nano, SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 const stay = { preserveScroll: true, preserveState: true };
 
+const profileUrl = ({ id }: Nano) => `/nanos/${id}`;
+
+function saveChoice(nano: Nano, choice: Partial<Nano>) {
+    inTurn((done) => router.patch(profileUrl(nano), choice, { ...inBackground, onFinish: done }));
+}
+
 /** Everything here saves by itself: a choice at once, a text when they leave it. */
 export default function ProfilePanel({ nano }: { nano: Nano }) {
-    const url = `/nanos/${nano.id}`;
-
     return (
         <div className="relative space-y-6 p-4">
-            <div className="absolute top-3 right-3">
-                <MoreActions nano={nano} />
-            </div>
+            <MoreActions nano={nano} />
             <div className="flex flex-col items-center pt-2">
                 <Popover>
                     <PopoverTrigger
@@ -55,7 +58,7 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
                         <LookPicker
                             color={nano.color}
                             glyph={nano.glyph}
-                            onPick={(look) => router.patch(url, look, stay)}
+                            onPick={(look) => saveChoice(nano, look)}
                         />
                     </PopoverContent>
                 </Popover>
@@ -80,9 +83,7 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
                 <Switch
                     id="auto-approve"
                     checked={nano.auto_approve}
-                    onCheckedChange={(checked) =>
-                        router.patch(url, { auto_approve: checked }, stay)
-                    }
+                    onCheckedChange={(checked) => saveChoice(nano, { auto_approve: checked })}
                 />
             </div>
             <NanoModel nano={nano} />
@@ -94,7 +95,7 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
 type TextField = 'name' | 'role' | 'job';
 
 /**
- * One text of the profile, saved when they leave it.
+ * One text of the profile, saved when they leave it or the page.
  *
  * It's sent with what it said when they started, so the server can refuse to overwrite a newer one.
  */
@@ -102,44 +103,67 @@ function useProfileText(nano: Nano, field: TextField) {
     const saved = nano[field];
     const [edit, setEdit] = useState<Edit | null>(null);
     const [error, setError] = useState<string>();
-    const stale = isStale(edit, saved);
+    // A save waits its turn, and then sends what's typed by that time...
+    const latest = useRef<Edit | null>(null);
+    const url = profileUrl(nano);
 
-    function save() {
-        if (!edit || stale) {
+    const update = useCallback((next: Edit | null) => {
+        latest.current = next;
+        setEdit(next);
+    }, []);
+
+    const save = useCallback(() => {
+        if (!latest.current) {
             return;
         }
 
-        if (!isChanged(edit)) {
-            setEdit(null);
-            setError(undefined);
+        inTurn((done) => {
+            const typed = latest.current;
 
-            return;
-        }
+            if (!typed || !isChanged(typed)) {
+                update(null);
+                setError(undefined);
+                done();
 
-        const sent = edit.text;
+                return;
+            }
 
-        router.patch(
-            `/nanos/${nano.id}`,
-            { [field]: sent, seen: edit.from },
-            {
-                ...stay,
-                onSuccess: () => {
-                    setEdit((current) => afterSave(current, sent));
-                    setError(undefined);
+            const sent = typed.text;
+
+            update({ ...typed, sent });
+            router.patch(
+                url,
+                { [field]: sent, seen: typed.from },
+                {
+                    ...inBackground,
+                    onSuccess: () => {
+                        update(afterSave(latest.current, sent));
+                        setError(undefined);
+                    },
+                    onError: (errors) => setError(latest.current ? errors[field] : undefined),
+                    onFinish: done,
                 },
-                onError: (errors) => setError(errors[field]),
-            },
-        );
-    }
+            );
+        });
+    }, [field, update, url]);
+
+    // The browser's Back button takes the field away without leaving it first...
+    useEffect(() => save, [save]);
+
+    const stale = isStale(edit, saved);
 
     return {
         value: edit?.text ?? saved,
-        change: (text: string) => setEdit(type(edit, saved, text)),
-        save,
+        change: (text: string) => update(type(latest.current, saved, text)),
+        save: () => {
+            if (!stale) {
+                save();
+            }
+        },
         error: stale ? 'This changed while you were editing.' : error,
         /** Drop what they typed and show what's saved. */
         reset: () => {
-            setEdit(null);
+            update(null);
             setError(undefined);
         },
     };
@@ -222,59 +246,105 @@ function Problem({ id, text, onReload }: { id: string; text: string; onReload: (
 
 function MoreActions({ nano }: { nano: Nano }) {
     const [deleting, setDeleting] = useState(false);
-    // Both need it to be idle, and the server refuses them until it is...
-    const working = usePage<SharedProps>().props.crew.some(
-        ({ id, status }) => id === nano.id && status === 'working',
-    );
+    const idle = useWhenIdle(nano);
+    const { working, refused, setRefused, whenIdle } = idle;
     const archive = `/nanos/${nano.id}/archive`;
 
     return (
         <>
-            <DropdownMenu>
-                <DropdownMenuTrigger
-                    render={<Button variant="ghost" size="icon" aria-label="More actions" />}
-                >
-                    <EllipsisIcon />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-40">
-                    {nano.archived_at ? (
-                        <DropdownMenuItem onClick={() => router.delete(archive, stay)}>
-                            <ArchiveRestoreIcon />
-                            Restore
-                        </DropdownMenuItem>
-                    ) : (
+            <div className="absolute top-3 right-3">
+                <DropdownMenu>
+                    <DropdownMenuTrigger
+                        render={<Button variant="ghost" size="icon" aria-label="More actions" />}
+                    >
+                        <EllipsisIcon />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-40">
+                        {nano.archived_at ? (
+                            <DropdownMenuItem onClick={() => router.delete(archive, stay)}>
+                                <ArchiveRestoreIcon />
+                                Restore
+                            </DropdownMenuItem>
+                        ) : (
+                            <DropdownMenuItem
+                                disabled={working}
+                                onClick={() => router.post(archive, {}, { ...stay, ...whenIdle })}
+                            >
+                                <ArchiveIcon />
+                                Archive
+                            </DropdownMenuItem>
+                        )}
                         <DropdownMenuItem
                             disabled={working}
-                            onClick={() => router.post(archive, {}, stay)}
+                            variant="destructive"
+                            onClick={() => {
+                                setRefused(false);
+                                setDeleting(true);
+                            }}
                         >
-                            <ArchiveIcon />
-                            Archive
+                            <Trash2Icon />
+                            Delete
                         </DropdownMenuItem>
-                    )}
-                    <DropdownMenuItem
-                        disabled={working}
-                        variant="destructive"
-                        onClick={() => setDeleting(true)}
-                    >
-                        <Trash2Icon />
-                        Delete
-                    </DropdownMenuItem>
-                </DropdownMenuContent>
-            </DropdownMenu>
-            <DeleteNano nano={nano} open={deleting} onOpenChange={setDeleting} />
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            </div>
+            {refused && !deleting && (
+                <div className="pr-10">
+                    <Busy nano={nano} />
+                </div>
+            )}
+            <DeleteNano nano={nano} idle={idle} open={deleting} onOpenChange={setDeleting} />
         </>
+    );
+}
+
+/** Archiving and deleting need the nano to be idle, and the server refuses them until it is. */
+function useWhenIdle(nano: Nano) {
+    const [refused, setRefused] = useState(false);
+    const working = usePage<SharedProps>().props.crew.some(
+        ({ id, status }) => id === nano.id && status === 'working',
+    );
+
+    return {
+        working,
+        refused,
+        setRefused,
+        /** Options for a visit that says so here, when it just started working. */
+        whenIdle: {
+            onStart: () => setRefused(false),
+            onHttpException: ({ status }: { status: number }) => {
+                setRefused(status === 409);
+
+                return status !== 409;
+            },
+        },
+    };
+}
+
+function Busy({ nano }: { nano: Nano }) {
+    return (
+        <p role="alert" className="text-body-sm text-destructive">
+            {nano.name} is working. Stop it, or try again when it’s done.
+        </p>
     );
 }
 
 interface DeleteNanoProps {
     nano: Nano;
+    idle: ReturnType<typeof useWhenIdle>;
     open: boolean;
     onOpenChange: (open: boolean) => void;
 }
 
-function DeleteNano({ nano, open, onOpenChange }: DeleteNanoProps) {
+function DeleteNano({
+    nano,
+    idle: { working, refused, whenIdle },
+    open,
+    onOpenChange,
+}: DeleteNanoProps) {
     const id = useId();
     const [keepMemory, setKeepMemory] = useState(false);
+    const { memoryFitsShared } = usePage<SharedProps & { memoryFitsShared: boolean }>().props;
 
     return (
         <AlertDialog open={open} onOpenChange={onOpenChange}>
@@ -285,17 +355,28 @@ function DeleteNano({ nano, open, onOpenChange }: DeleteNanoProps) {
                         This deletes its chat and all the files on its computer. You can’t undo it.
                     </AlertDialogDescription>
                 </AlertDialogHeader>
-                <div className="flex items-center justify-between gap-4">
-                    <Label htmlFor={id}>Move its memory to shared memory</Label>
-                    <Switch id={id} checked={keepMemory} onCheckedChange={setKeepMemory} />
+                <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-4">
+                        <Label htmlFor={id}>Move its memory to shared memory</Label>
+                        <Switch id={id} checked={keepMemory} onCheckedChange={setKeepMemory} />
+                    </div>
+                    {keepMemory && !memoryFitsShared && (
+                        <p role="status" className="text-body-sm text-muted-foreground">
+                            This is more than shared memory has room for. Nothing new can be saved
+                            there until you delete some.
+                        </p>
+                    )}
+                    {(working || refused) && <Busy nano={nano} />}
                 </div>
                 <AlertDialogFooter>
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
                         variant="destructive"
+                        disabled={working}
                         onClick={() =>
                             router.delete(`/nanos/${nano.id}`, {
                                 data: { keep_memory: keepMemory },
+                                ...whenIdle,
                             })
                         }
                     >

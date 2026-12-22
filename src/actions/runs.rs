@@ -202,7 +202,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             decisions.with(&approval.id, decide(approved))
         });
 
-        NanoAgent { nano }
+        NanoAgent::new(nano)
             .for_user(participant)
             .resume(conversation_id)
             .approvals(decisions)
@@ -215,7 +215,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             (run.trigger, run.prompt.as_str())
         };
 
-        NanoAgent { nano }
+        NanoAgent::new(nano)
             .for_user(participant)
             .resume(conversation_id)
             .prompt(text)

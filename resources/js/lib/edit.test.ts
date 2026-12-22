@@ -15,6 +15,13 @@ describe('editing text that can change underneath', () => {
         expect(isStale({ text: 'new ', from: 'old' }, 'new')).toBe(false);
     });
 
+    test('their own save arriving early is no conflict', () => {
+        const edit = type({ text: 'one', from: '', sent: 'one ' }, '', 'one two');
+
+        expect(isStale(edit, 'one')).toBe(false);
+        expect(isStale(edit, 'other')).toBe(true);
+    });
+
     test('spaces at the ends are no change', () => {
         expect(isChanged({ text: 'old ', from: 'old' })).toBe(false);
     });

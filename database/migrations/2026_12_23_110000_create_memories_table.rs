@@ -58,39 +58,62 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .await
 }
 
-/// Each bullet, or paragraph where there are none, becomes an entry of its own.
+/// Each bullet becomes an entry of its own, and so does each paragraph.
 fn entries(memory: &str) -> Vec<String> {
-    let mut blocks: Vec<String> = Vec::new();
-    let mut open = false;
+    let lines: Vec<&str> = memory.lines().collect();
 
-    for line in memory.lines() {
-        let bullet = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "));
-
-        if line.trim().is_empty() {
-            open = false;
-        } else if let (None, true, Some(block)) = (bullet, open, blocks.last_mut()) {
-            block.push('\n');
-            block.push_str(line);
-        } else {
-            blocks.push(bullet.unwrap_or(line).to_owned());
-            open = true;
-        }
-    }
-
-    blocks
-        .iter()
-        .flat_map(|block| pieces(block.trim()))
+    lines
+        .split(|line| line.trim().is_empty())
+        .flat_map(|paragraph| {
+            if has_heading(paragraph) {
+                vec![paragraph.join("\n")]
+            } else {
+                bullets(paragraph)
+            }
+        })
+        .flat_map(|entry| pieces(entry.trim()))
         .filter(|piece| !piece.is_empty())
         .collect()
 }
 
-/// Cut a long block at spaces, so every piece is short enough to edit.
+fn unbulleted(line: &str) -> Option<&str> {
+    line.strip_prefix("- ").or_else(|| line.strip_prefix("* "))
+}
+
+/// Whether a list has a line above it, like `Allergies:`, that it makes no sense without.
+fn has_heading(paragraph: &[&str]) -> bool {
+    paragraph.windows(2).any(|pair| {
+        // An indented line belongs to the bullet above it...
+        let text = unbulleted(pair[0]).is_none() && !pair[0].starts_with(char::is_whitespace);
+
+        text && unbulleted(pair[1].trim_start()).is_some()
+    })
+}
+
+fn bullets(paragraph: &[&str]) -> Vec<String> {
+    let mut entries: Vec<String> = Vec::new();
+
+    for line in paragraph {
+        match (unbulleted(line), entries.last_mut()) {
+            (None, Some(entry)) => {
+                entry.push('\n');
+                entry.push_str(line);
+            }
+            (bullet, _) => entries.push(bullet.unwrap_or(line).to_owned()),
+        }
+    }
+
+    entries
+}
+
+/// Cut a long entry between lines or words, so every piece is short enough to edit.
 fn pieces(mut text: &str) -> Vec<String> {
     let mut pieces = Vec::new();
 
     while let Some((limit, _)) = text.char_indices().nth(MAX_CHARS) {
         let cut = text[..limit]
-            .rfind(char::is_whitespace)
+            .rfind('\n')
+            .or_else(|| text[..limit].rfind(char::is_whitespace))
             .filter(|&cut| cut > 0)
             .unwrap_or(limit);
 

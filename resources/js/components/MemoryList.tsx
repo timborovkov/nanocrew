@@ -18,12 +18,12 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { searchMemories } from '@/lib/memory';
+import { listMemories } from '@/lib/memory';
+import { inBackground } from '@/lib/saves';
 import { shortTime } from '@/lib/time';
 import type { Memory, SharedProps } from '@/lib/types';
 
 const MAX_CHARS = 1000;
-const stay = { preserveScroll: true, preserveState: true };
 
 interface Props {
     memories: Memory[];
@@ -34,7 +34,8 @@ interface Props {
 /** Memory entries to search, add, edit and delete. */
 export default function MemoryList({ memories, action }: Props) {
     const [query, setQuery] = useState('');
-    const found = searchMemories(memories, query);
+    const [editing, setEditing] = useState<Memory[]>([]);
+    const found = listMemories(memories, query, editing);
 
     return (
         <div className="space-y-4">
@@ -54,9 +55,23 @@ export default function MemoryList({ memories, action }: Props) {
                 </p>
             )}
             <ul className="space-y-2">
-                {found.map((memory) => (
+                {found.map(({ memory, gone }) => (
                     <li key={memory.id} className="rounded-xl border bg-card p-3">
-                        <Entry memory={memory} />
+                        {editing.some(({ id }) => id === memory.id) ? (
+                            <EditMemory
+                                memory={memory}
+                                gone={gone}
+                                action={action}
+                                onClose={() =>
+                                    setEditing((open) => open.filter(({ id }) => id !== memory.id))
+                                }
+                            />
+                        ) : (
+                            <Entry
+                                memory={memory}
+                                onEdit={() => setEditing((open) => [...open, memory])}
+                            />
+                        )}
                     </li>
                 ))}
             </ul>
@@ -69,7 +84,7 @@ function AddMemory({ action }: { action: string }) {
 
     function add(event: FormEvent) {
         event.preventDefault();
-        post(action, { ...stay, onSuccess: () => reset() });
+        post(action, { ...inBackground, onSuccess: () => reset() });
     }
 
     return (
@@ -97,13 +112,8 @@ function AddMemory({ action }: { action: string }) {
     );
 }
 
-function Entry({ memory }: { memory: Memory }) {
-    const [editing, setEditing] = useState(false);
+function Entry({ memory, onEdit }: { memory: Memory; onEdit: () => void }) {
     const author = useAuthor(memory);
-
-    if (editing) {
-        return <EditMemory memory={memory} onClose={() => setEditing(false)} />;
-    }
 
     return (
         <>
@@ -118,7 +128,7 @@ function Entry({ memory }: { memory: Memory }) {
                     size="icon-sm"
                     aria-label="Edit"
                     className="text-muted-foreground"
-                    onClick={() => setEditing(true)}
+                    onClick={onEdit}
                 >
                     <PencilIcon />
                 </Button>
@@ -139,8 +149,16 @@ function useAuthor({ by_owner, author_id }: Memory): string {
     return [...crew, ...archived].find(({ id }) => id === author_id)?.name ?? 'A deleted nano';
 }
 
-function EditMemory({ memory, onClose }: { memory: Memory; onClose: () => void }) {
-    const { data, setData, patch, processing, errors } = useForm({
+interface EditMemoryProps {
+    memory: Memory;
+    /** Whether it was deleted in the meantime. Saving then adds it again. */
+    gone: boolean;
+    action: string;
+    onClose: () => void;
+}
+
+function EditMemory({ memory, gone, action, onClose }: EditMemoryProps) {
+    const { data, setData, patch, post, processing, errors } = useForm({
         text: memory.text,
         // Stays what it was when they started, so the server can tell if it changed since...
         seen: memory.text,
@@ -148,7 +166,17 @@ function EditMemory({ memory, onClose }: { memory: Memory; onClose: () => void }
 
     function save(event: FormEvent) {
         event.preventDefault();
-        patch(`/memories/${memory.id}`, { ...stay, onSuccess: onClose });
+
+        if (gone) {
+            post(action, { ...inBackground, onSuccess: onClose });
+        } else {
+            patch(`/memories/${memory.id}`, {
+                ...inBackground,
+                onSuccess: onClose,
+                // Just deleted, and the feed is about to say so...
+                onHttpException: ({ status }) => status !== 404,
+            });
+        }
     }
 
     return (
@@ -164,6 +192,11 @@ function EditMemory({ memory, onClose }: { memory: Memory; onClose: () => void }
                     />
                 )}
             </Field>
+            {gone && (
+                <p role="status" className="text-body-sm text-muted-foreground">
+                    This was deleted while you were editing. Saving adds it again.
+                </p>
+            )}
             <div className="flex gap-2">
                 <Button type="submit" size="sm" disabled={processing}>
                     Save
@@ -195,7 +228,7 @@ function DeleteMemory({ memory }: { memory: Memory }) {
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
                         variant="destructive"
-                        onClick={() => router.delete(`/memories/${memory.id}`, stay)}
+                        onClick={() => router.delete(`/memories/${memory.id}`, inBackground)}
                     >
                         Delete
                     </AlertDialogAction>

@@ -238,6 +238,28 @@ async fn commands_wait_for_approval(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
+async fn archiving_declines_a_command_that_waits_for_approval(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(false).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
+
+    send(&app, &user, &nano, "What's there?").await?;
+    app.post(format!("/nanos/{}/archive", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    let chat = chat(&nano).await?;
+    let call = &chat["entries"][1];
+
+    assert_eq!((&call["denied"], &call["failed"]), (&json!(true), &json!(false)));
+    assert_eq!(chat["approvals"], json!([]));
+    assert!(sandbox.commands().is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_message_sent_during_an_approval_is_answered_afterwards(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(false).await?;
     app.swap(Sandbox::fake());

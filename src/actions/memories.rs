@@ -106,12 +106,31 @@ pub async fn correct(memory: &Memory, author: Option<u64>, seen: Option<&str>, t
     Ok(saved)
 }
 
-pub async fn forget(memory: Memory) -> laravel::Result<()> {
-    let (user_id, nano_id) = (memory.user_id, memory.nano_id);
+/// Delete a memory, unless it no longer says what the one asking saw.
+pub async fn forget(memory: &Memory, seen: Option<&str>) -> laravel::Result<Saved> {
+    let saved = db::transaction(async |_tx| {
+        let memory = Memory::find_or_fail(memory.id).await?;
 
-    memory.delete().await?;
+        if seen.is_some_and(|seen| seen.trim() != memory.text.trim()) {
+            return Ok(Saved::Stale);
+        }
 
-    announce(user_id, nano_id).await
+        memory.delete().await?;
+
+        Ok(Saved::Done)
+    })
+    .await?;
+
+    announce(memory.user_id, memory.nano_id).await?;
+
+    Ok(saved)
+}
+
+/// Whether the shared memory has room for everything this nano remembers.
+pub async fn fits_shared(nano: &Nano) -> laravel::Result<bool> {
+    let moved = chars(&own(nano).await?);
+
+    Ok(moved == 0 || moved + chars(&shared(nano.user_id).await?) <= MAX_CHARS)
 }
 
 fn chars(memories: &[Memory]) -> usize {

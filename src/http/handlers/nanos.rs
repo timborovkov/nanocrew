@@ -82,6 +82,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, nano: Nano) -> larav
 
     let chat = actions::chats::load(&nano).await?;
     let memories = actions::memories::own(&nano).await?;
+    let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
 
     Ok(inertia::render(
         "Nanos/Show",
@@ -89,6 +90,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, nano: Nano) -> larav
             nano => &nano,
             chat => chat,
             memories => memories,
+            memoryFitsShared => memory_fits_shared,
             modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
         },
     ))

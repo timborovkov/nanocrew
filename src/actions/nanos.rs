@@ -2,6 +2,8 @@ use laravel::db::{self, values};
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 
+use crate::actions::runs;
+use crate::actions::transcripts::Transcript;
 use crate::models::{Color, Memory, Nano, Run, RunStatus, User};
 use crate::services::sandbox::Sandbox;
 
@@ -116,8 +118,15 @@ pub async fn edit(nano: &Nano, edit: &Edit) -> laravel::Result<bool> {
 /// Set a nano aside. What it had left to do is dropped, and everything it has stays.
 ///
 /// The caller holds `Runner::reserve`, so nothing is running.
-pub async fn archive(nano: &Nano) -> laravel::Result<()> {
+pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
     db::transaction(async |_tx| {
+        let unfinished = runs::unfinished(vec![nano.id]).await?;
+
+        // Nobody will answer it now, and it never ran...
+        if unfinished.iter().any(|run| run.status == RunStatus::Waiting) {
+            Transcript::load(nano).await?.decline_pending_calls(nano).await?;
+        }
+
         update!(Nano::query().filter(Nano::id.eq(nano.id)) {
             archived_at: laravel::now(),
         })
@@ -132,7 +141,14 @@ pub async fn archive(nano: &Nano) -> laravel::Result<()> {
 
         Ok(())
     })
-    .await
+    .await?;
+
+    // Commands can leave programs running in the background. Its files stay...
+    if let Err(error) = sandbox.interrupt(&nano.sandbox).await {
+        tracing::warn!(sandbox = nano.sandbox, %error, "couldn't stop an archived nano's container");
+    }
+
+    Ok(())
 }
 
 pub async fn restore(nano: &mut Nano) -> laravel::Result<()> {
