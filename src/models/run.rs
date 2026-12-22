@@ -31,10 +31,41 @@ pub struct Run {
     #[default]
     pub stopping: bool,
     /// It brought words from outside that the conversation doesn't show: its message was passed on by
-    /// something that had read some, or the nano was shown an unchecked memory.
+    /// something that had read some, or the nano was shown an unchecked memory or routine. For a routine's
+    /// run it's all it read, because its calls don't stay in sight.
     #[default]
     pub outside: bool,
+    /// Only because it could see something that did, and may repeat it.
+    #[default]
+    pub repeats_outside: bool,
     pub attempts: u32,
+    /// The routine it belongs to, and what that was called at the time.
+    pub routine_id: Option<u64>,
+    pub routine_name: Option<String>,
+    /// Whether the nano wrote the instruction, and whether words from outside may have shaped that or
+    /// the name.
+    #[default]
+    pub written_by_nano: bool,
+    #[default]
+    pub written_after_outside: bool,
+    /// The start of what a webhook sent along, until the run ends. Strangers can write it.
+    pub webhook_body: Option<String>,
+    /// How much it sent. Only a run that a webhook started has this.
+    pub webhook_bytes: Option<u64>,
+    /// Whether that was more than `webhook_body` holds.
+    #[default]
+    pub webhook_cut: bool,
+    /// Whether its routine was due, instead of the owner or a webhook starting it. And if so, whether
+    /// a run of a routine had set that time.
+    #[default]
+    pub on_schedule: bool,
+    #[default]
+    pub planned_by_run: bool,
+    /// Since when it's been waiting for an answer.
+    pub waiting_since: Option<Timestamp>,
+    /// Nobody answered in time.
+    #[default]
+    pub expired: bool,
     pub error: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -50,6 +81,8 @@ pub enum Trigger {
     Message,
     /// The server restarted partway through a run.
     Recovery,
+    /// One of the nano's routines. Nobody may be watching.
+    Routine,
 }
 
 impl Trigger {
@@ -58,7 +91,7 @@ impl Trigger {
     pub fn is_owner(self) -> bool {
         match self {
             Self::Message => true,
-            Self::Recovery => false,
+            Self::Recovery | Self::Routine => false,
         }
     }
 
@@ -66,7 +99,7 @@ impl Trigger {
     /// depends on who sent it, say so with `runs::enqueue_carrying` instead.
     pub fn brings_outside(self) -> bool {
         match self {
-            Self::Message | Self::Recovery => false,
+            Self::Message | Self::Recovery | Self::Routine => false,
         }
     }
 }

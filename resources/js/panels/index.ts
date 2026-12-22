@@ -1,10 +1,11 @@
-import { BrainIcon, MonitorIcon, SlidersHorizontalIcon } from 'lucide-react';
+import { BrainIcon, ClockIcon, MonitorIcon, SlidersHorizontalIcon } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentType } from 'react';
 
 import ComputerPanel from '@/panels/ComputerPanel';
 import MemoryPanel from '@/panels/MemoryPanel';
 import ProfilePanel from '@/panels/ProfilePanel';
+import RoutinesPanel from '@/panels/RoutinesPanel';
 import type { Nano } from '@/lib/types';
 
 export interface Panel {
@@ -18,5 +19,6 @@ export interface Panel {
 export const PANELS: Panel[] = [
     { id: 'computer', label: 'Computer', icon: MonitorIcon, Content: ComputerPanel },
     { id: 'memory', label: 'Memory', icon: BrainIcon, Content: MemoryPanel },
+    { id: 'routines', label: 'Routines', icon: ClockIcon, Content: RoutinesPanel },
     { id: 'profile', label: 'Profile', icon: SlidersHorizontalIcon, Content: ProfilePanel },
 ];

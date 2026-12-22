@@ -2385,7 +2385,9 @@ name = "nanocrew"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cronexpr",
  "futures-util",
+ "hmac",
  "jsonwebtoken",
  "laravel-rust",
  "mimalloc",
@@ -2393,6 +2395,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "subtle",
  "thiserror",
  "tokio",
  "tracing",

@@ -1,0 +1,355 @@
+use std::fmt::Write;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message, Role, ToolCall};
+use laravel::db;
+use laravel::model::update;
+
+use crate::actions::approvals;
+use crate::models::{Nano, Run, RunStatus, Trigger};
+
+/// How many messages a nano gets of its conversation, besides what its routines did.
+const MAX_MESSAGES: u64 = 100;
+
+/// How much a nano gets of what its routines did: what a run was for, and what came of it.
+const RUNS_PER_ROUTINE: u64 = 3;
+const MAX_RUNS: u64 = 10;
+
+/// How much it gets of what a run had started when it was cut off.
+const MAX_CALLS: usize = 20;
+const MAX_ARGUMENTS: usize = 500;
+
+/// The conversation up to a run, for a nano that has routines. Their runs only take a small part of
+/// it, so however many there are, they never push out what the owner said.
+pub struct Earlier {
+    messages: Vec<Message>,
+    /// How many of the run's own messages the framework should load.
+    pub own: usize,
+    /// How many messages it loads that are in here already.
+    twice: usize,
+}
+
+/// Hands the conversation to the first step of a run. It's only known once the run has begun.
+#[derive(Clone, Default)]
+pub struct Slot(Arc<Mutex<Option<Earlier>>>);
+
+impl Slot {
+    pub fn fill(&self, earlier: Earlier) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(earlier);
+    }
+
+    pub fn take(&self) -> Option<Earlier> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+impl Earlier {
+    pub fn before(self, loaded: &[Message]) -> Vec<Message> {
+        let own = loaded.iter().skip(self.twice).cloned();
+
+        with_calls(self.messages.into_iter().chain(own))
+    }
+}
+
+/// Leave out every result whose call isn't there. Providers reject them.
+fn with_calls(messages: impl Iterator<Item = Message>) -> Vec<Message> {
+    let mut called = Vec::new();
+    let mut kept = Vec::new();
+
+    for mut message in messages {
+        if message.role == Role::Assistant {
+            called = message
+                .content
+                .iter()
+                .filter_map(|part| match part {
+                    ContentPart::ToolCall(call) => Some(call.id.clone()),
+                    _ => None,
+                })
+                .collect();
+        }
+
+        message.content.retain(|part| match part {
+            ContentPart::ToolResult(result) => called.contains(&result.id),
+            _ => true,
+        });
+
+        if message.role != Role::Tool || !message.content.is_empty() {
+            kept.push(message);
+        }
+    }
+
+    kept
+}
+
+#[derive(db::FromRow)]
+struct Row {
+    id: u64,
+    role: String,
+    content: String,
+    payload: String,
+}
+
+/// What came before a run. Empty if the nano has no routine runs, because then the framework
+/// loads the right messages by itself.
+pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> {
+    let any = Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::trigger.eq(Trigger::Routine))
+        .exists()
+        .await?;
+
+    if !any {
+        return Ok(None);
+    }
+
+    let (conversation_id, run_id) = (nano.conversation_id.as_str(), run.id);
+    let start = db::query!(
+        "SELECT MIN(id) FROM agent_conversation_messages
+        WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.run_id') = {run_id}"
+    )
+    .scalar::<Option<u64>>()
+    .await?
+    .flatten();
+
+    let own = match start {
+        Some(start) => {
+            db::table("agent_conversation_messages")
+                .filter(db::col("conversation_id").eq(conversation_id))
+                .filter(db::col("id").ge(start))
+                .count()
+                .await?
+        }
+        None => 0,
+    };
+    // The framework always loads one, even if none of them are the run's own...
+    let twice = if own == 0 { last_is_loaded(nano).await? } else { 0 };
+    let end = start.unwrap_or(i64::MAX as u64);
+
+    let mut rows = said(nano, end, MAX_MESSAGES.saturating_sub(own)).await?;
+    rows.extend(what_routines_did(nano, end).await?);
+    rows.sort_by_key(|row| row.id);
+
+    let mut messages = Vec::with_capacity(rows.len());
+
+    for row in rows {
+        messages.push(match row.role.as_str() {
+            "summary" => Message::assistant(row.content),
+            _ => with_images(serde_json::from_str(&row.payload)?).await,
+        });
+    }
+
+    Ok(Some(Earlier {
+        messages,
+        own: usize::try_from(own)?,
+        twice,
+    }))
+}
+
+/// The framework leaves out the result of a tool when it hasn't loaded the call.
+async fn last_is_loaded(nano: &Nano) -> laravel::Result<usize> {
+    let role = db::table("agent_conversation_messages")
+        .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
+        .order_by(db::col("id").desc())
+        .value::<String>("role")
+        .await?;
+
+    Ok(usize::from(role.is_some_and(|role| role != "tool")))
+}
+
+/// The last messages that don't belong to a routine, oldest first.
+async fn said(nano: &Nano, end: u64, limit: u64) -> laravel::Result<Vec<Row>> {
+    let conversation_id = nano.conversation_id.as_str();
+
+    db::query!(
+        "SELECT id, role, content, payload FROM agent_conversation_messages
+        WHERE conversation_id = {conversation_id} AND id < {end} AND json_extract(meta, '$.routine') IS NULL
+        ORDER BY id DESC LIMIT {limit}"
+    )
+    .select_as()
+    .await
+}
+
+/// The runs of routines that a nano gets to see, newest first. Once a routine is gone, only its name
+/// is left to tell them apart.
+async fn recent_runs(nano: &Nano) -> laravel::Result<Vec<Run>> {
+    let nano_id = nano.id;
+
+    db::query!(
+        "SELECT * FROM runs WHERE id IN (
+            SELECT id FROM (
+                SELECT id, ROW_NUMBER() OVER (
+                    PARTITION BY COALESCE(routine_id, routine_name) ORDER BY id DESC
+                ) AS place
+                FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
+                AND (status = 'completed' OR status IN ('failed', 'stopped') AND prompt_saved)
+            ) WHERE place <= {RUNS_PER_ROUTINE} ORDER BY id DESC LIMIT {MAX_RUNS}
+        ) ORDER BY id DESC"
+    )
+    .select_as()
+    .await
+}
+
+/// The instruction of each recent run and what came of it: its last words, or if it never got that
+/// far, what it had started.
+async fn what_routines_did(nano: &Nano, end: u64) -> laravel::Result<Vec<Row>> {
+    let conversation_id = nano.conversation_id.as_str();
+    let mut told = Vec::new();
+
+    for run in recent_runs(nano).await? {
+        let run_id = run.id;
+        let mut rows: Vec<Row> = db::query!(
+            "SELECT id, role, content, payload FROM agent_conversation_messages
+            WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.run_id') = {run_id} AND id < {end}
+            ORDER BY id"
+        )
+        .select_as()
+        .await?;
+
+        let (Some(asked), Some(last)) = (
+            rows.iter().position(|row| row.role == "user"),
+            rows.last().map(|row| row.id),
+        ) else {
+            continue;
+        };
+        let reply = rows
+            .iter()
+            .rfind(|row| row.role == "assistant" && !row.content.trim().is_empty())
+            .filter(|_| run.status == RunStatus::Completed);
+        let (id, content) = match reply {
+            Some(reply) => (reply.id, reply.content.clone()),
+            None => (last, cut_short(&run, &rows)?),
+        };
+
+        told.push(rows.swap_remove(asked));
+        told.push(Row {
+            id,
+            role: "summary".to_owned(),
+            content,
+            payload: String::new(),
+        });
+    }
+
+    Ok(told)
+}
+
+/// What a run without an answer leaves behind. The nano has to know, or it says it never did
+/// something, or does it twice.
+fn cut_short(run: &Run, rows: &[Row]) -> laravel::Result<String> {
+    let mut calls: Vec<(ToolCall, &str)> = Vec::new();
+
+    for row in rows {
+        let message: Message = serde_json::from_str(&row.payload)?;
+
+        for part in message.content {
+            match part {
+                ContentPart::ToolCall(call) => calls.push((call, "no result, so it may have partly run")),
+                ContentPart::ToolResult(result) => {
+                    if let Some(call) = calls.iter_mut().rfind(|(call, _)| call.id == result.id) {
+                        call.1 = match (result.denied, result.failed) {
+                            (true, _) => "turned down, so it never ran",
+                            (_, true) => "failed or was cut off, so it may have partly run",
+                            _ => "finished",
+                        };
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let ended = match (run.status, &run.error) {
+        (RunStatus::Stopped, _) => "was stopped before I was done.".to_owned(),
+        (RunStatus::Failed, Some(error)) => format!("failed before I was done. {error}"),
+        (RunStatus::Failed, None) => "failed before I was done.".to_owned(),
+        _ => "ended without a reply.".to_owned(),
+    };
+
+    if calls.is_empty() {
+        return Ok(format!("[This run {ended} I hadn't started anything.]"));
+    }
+
+    let left_out = calls.len().saturating_sub(MAX_CALLS);
+    let mut told = format!("[This run {ended} What I had started, oldest first:");
+
+    if left_out > 0 {
+        write!(told, "\n- {left_out} more before these")?;
+    }
+
+    for (call, went) in &calls[left_out..] {
+        let arguments = call.arguments.to_string();
+        let short: String = arguments.chars().take(MAX_ARGUMENTS).collect();
+        let more = if short.len() < arguments.len() { "…" } else { "" };
+
+        write!(told, "\n- {} {short}{more}: {went}", call.name)?;
+    }
+
+    told.push_str("\nI should check what is done before I do any of it again.]");
+
+    Ok(told)
+}
+
+/// Whether the runs of routines that a nano gets to see brought in words from outside, however long
+/// ago that was.
+pub async fn shows_outside(nano: &Nano) -> laravel::Result<bool> {
+    Ok(recent_runs(nano).await?.iter().any(|run| run.outside))
+}
+
+/// Remember that a run may repeat words from outside that it could see, for when those are out of
+/// sight: what a routine brought in, and for a routine's run also what the chat did.
+///
+/// For a routine's run, only what brought them in itself counts. If whatever may repeat them did too,
+/// each would mark the next, and it would never end.
+pub async fn note_outside(nano: &Nano, run: &mut Run) -> laravel::Result<()> {
+    if run.outside {
+        return Ok(());
+    }
+
+    let is_routine = run.trigger == Trigger::Routine;
+    let may_repeat = recent_runs(nano)
+        .await?
+        .iter()
+        .any(|seen| seen.outside && !(is_routine && seen.repeats_outside))
+        || is_routine && approvals::chat_brings_outside(nano).await?;
+
+    if may_repeat {
+        update!(run {
+            outside: true,
+            repeats_outside: true,
+        })
+        .await?;
+    }
+
+    Ok(())
+}
+
+/// Saved messages only point to their images. One that can't be read is left out.
+async fn with_images(mut message: Message) -> Message {
+    let parts = std::mem::take(&mut message.content);
+
+    for part in parts {
+        match part {
+            ContentPart::Attachment(image) if message.role == Role::User => match inline(&image).await {
+                Ok(image) => message.content.push(ContentPart::Attachment(image)),
+                Err(error) => laravel::report(error),
+            },
+            part => message.content.push(part),
+        }
+    }
+
+    message
+}
+
+async fn inline(image: &Attachment) -> laravel::Result<Attachment> {
+    let AttachmentSource::Storage { disk, path } = &image.source else {
+        return Ok(image.clone());
+    };
+    let bytes = match disk {
+        Some(disk) => laravel::storage::disk(disk)?.get(path).await?,
+        None => laravel::storage::get(path).await?,
+    };
+
+    Ok(Attachment {
+        filename: image.filename.clone(),
+        ..Attachment::from_bytes(&bytes, &image.media_type)
+    })
+}

@@ -1,0 +1,38 @@
+import { router } from '@inertiajs/react';
+
+import { Switch } from '@/components/ui/switch';
+import { ifOffline, inBackground, inTurn } from '@/lib/saves';
+import type { Routine } from '@/lib/types';
+
+interface Props {
+    routine: Routine;
+    onError: (reason: string | undefined) => void;
+}
+
+/** Pauses a routine or turns it back on, right away. */
+export default function ActiveSwitch({ routine, onError }: Props) {
+    function setActive(active: boolean) {
+        onError(undefined);
+        inTurn((done) =>
+            router.patch(
+                `/routines/${routine.id}`,
+                { active },
+                {
+                    ...inBackground,
+                    ...ifOffline(onError),
+                    onError: (errors) => onError(Object.values(errors)[0]),
+                    onFinish: done,
+                },
+            ),
+        );
+    }
+
+    return (
+        <Switch
+            aria-label={`${routine.name} is active`}
+            checked={routine.active}
+            disabled={routine.over}
+            onCheckedChange={setActive}
+        />
+    );
+}

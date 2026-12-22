@@ -1,3 +1,4 @@
+use laravel::http::client::reqwest::Url;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 
@@ -67,7 +68,7 @@ pub async fn show(user: Option<Authenticated<User>>, session: Session, request: 
             chatgpt::finish(user, attempt, callback).await?
         }
         // OpenAI only comes back to 127.0.0.1, and a browser on localhost is logged in there...
-        _ if host(&request).is_some_and(|(name, _)| name == "127.0.0.1") => {
+        _ if request.host() == "127.0.0.1" => {
             return Ok(Redirect::to(address.replacen("127.0.0.1", "localhost", 1)));
         }
         _ => Err(Refusal::address(openai::START_AGAIN)),
@@ -111,19 +112,15 @@ fn waiting(session: &Session, callback: &Callback) -> Option<Attempt> {
         .filter(|attempt| attempt.matches(callback))
 }
 
+/// The port this browser reaches Nanocrew at, if that's on its own machine.
 fn local_port(request: &Request) -> Option<u16> {
-    let (name, port) = host(request)?;
+    let url = Url::parse(&request.origin()).ok()?;
 
-    (!request.is_secure() && matches!(name, "localhost" | "127.0.0.1")).then_some(port)
-}
-
-fn host(request: &Request) -> Option<(&str, u16)> {
-    let host = request.header("host")?;
-
-    match host.split_once(':') {
-        Some((name, port)) => Some((name, port.parse().ok()?)),
-        None => Some((host, 80)),
+    if url.scheme() != "http" || !matches!(url.host_str(), Some("localhost" | "127.0.0.1")) {
+        return None;
     }
+
+    url.port_or_known_default()
 }
 
 fn refused(Refusal { field, message }: Refusal) -> laravel::Error {
