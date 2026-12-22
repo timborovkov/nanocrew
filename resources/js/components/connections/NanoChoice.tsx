@@ -4,9 +4,8 @@ import { useId } from 'react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import type { Server, SharedProps } from '@/lib/types';
-
-type Access = Pick<Server, 'all_nanos' | 'nano_ids'>;
+import type { Access } from '@/lib/connections';
+import type { SharedProps } from '@/lib/types';
 
 interface Props {
     access: Access;

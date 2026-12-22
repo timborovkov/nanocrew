@@ -1,4 +1,4 @@
-import type { ServerSignIn } from '@/lib/types';
+import type { Server, ServerSignIn } from '@/lib/types';
 
 /** What the form starts with. */
 export interface Preset {
@@ -33,6 +33,30 @@ export const SIGN_INS: Record<ServerSignIn, string> = {
     header: 'Header',
     oauth: 'Sign in with your account',
 };
+
+/** Who may use a server. */
+export type Access = Pick<Server, 'all_nanos' | 'nano_ids'>;
+
+/**
+ * The nanos a new connection starts out for: what someone picked before a sign-in failed, or else
+ * the nano whose page they came from, or else all of them.
+ */
+export function firstChoice(crew: { id: number }[], url: string, picked: unknown): Access {
+    const cameFrom = Number(new URLSearchParams(url.split('?')[1]).get('nano'));
+    const known = (ids: unknown[]) => {
+        const wanted = new Set(ids);
+
+        return crew.flatMap(({ id }) => (wanted.has(id) ? [id] : []));
+    };
+
+    if (Array.isArray(picked)) {
+        return { all_nanos: false, nano_ids: known(picked) };
+    }
+
+    const nano_ids = known([cameFrom]);
+
+    return { all_nanos: nano_ids.length === 0, nano_ids };
+}
 
 export function toolCount(count: number): string {
     return count === 1 ? '1 tool' : `${count} tools`;

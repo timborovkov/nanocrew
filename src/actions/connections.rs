@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::actions::{sign_ins, tool_places};
+use crate::actions::{connection_names, sign_ins, tool_places};
 use crate::ai::chosen_model::is_install_owner;
 use crate::config::services::Connections as Settings;
 use crate::models::{McpServer, McpTool, Nano, Review, SignIn, ToolRule, User};
@@ -197,7 +197,7 @@ async fn left_out(server: &McpServer) -> laravel::Result<HashSet<u64>> {
             continue;
         }
 
-        let places = tool_places::share_out(&tools);
+        let places = tool_places::share_out(&tools, |_, _| false);
 
         if let Some(index) = ids.iter().position(|id| *id == server.id) {
             let without = tools[index].iter().zip(&places[index]).filter(|(_, place)| !**place);
@@ -309,6 +309,8 @@ pub async fn connect(
 }
 
 /// Save a server that let us in, with the tools it has. Its owner just chose it, so those count as seen.
+///
+/// It gets a number behind its name if that was taken while its owner was signing in.
 pub async fn add(user: &User, new: NewServer, opened: Result<&Session, Failure>) -> laravel::Result<McpServer> {
     let secret = new.secret.as_deref().map(laravel::crypt::encrypt_string).transpose()?;
 
@@ -316,8 +318,8 @@ pub async fn add(user: &User, new: NewServer, opened: Result<&Session, Failure>)
     let server = db::transaction(async |_tx| {
         let server = create!(McpServer {
             user: user,
-            slug: free_slug(user.id, &new.name).await?,
-            name: new.name,
+            slug: connection_names::free_slug(user.id, &new.name).await?,
+            name: connection_names::free_name(user.id, new.name).await?,
             address: new.address.url,
             sign_in: new.sign_in,
             header_name: new.header_name,
@@ -339,26 +341,12 @@ pub async fn add(user: &User, new: NewServer, opened: Result<&Session, Failure>)
     Ok(server)
 }
 
-async fn free_slug(user_id: u64, name: &str) -> laravel::Result<String> {
-    let wanted = schemas::slug(name);
-    let taken: Vec<String> = servers(user_id).await?.into_iter().map(|server| server.slug).collect();
-    let mut slug = wanted.clone();
-    let mut number = 2;
-
-    while taken.contains(&slug) {
-        slug = format!("{wanted}_{number}");
-        number += 1;
-    }
-
-    Ok(slug)
-}
-
 /// Use a new secret for a server, and start over with whether it works. Returns the server as it
 /// was, unless it's gone.
 pub async fn replace_secret(server: &McpServer, secret: &str) -> laravel::Result<Option<McpServer>> {
     let secret = laravel::crypt::encrypt_string(secret)?;
 
-    db::transaction(async |_tx| {
+    let before = db::transaction(async |_tx| {
         let before = McpServer::find(server.id).await?;
         McpServer::query()
             .filter(McpServer::id.eq(server.id))
@@ -371,7 +359,12 @@ pub async fn replace_secret(server: &McpServer, secret: &str) -> laravel::Result
 
         Ok(before)
     })
-    .await
+    .await?;
+
+    // An open chat may be asking for it...
+    tell(server.user_id).await?;
+
+    Ok(before)
 }
 
 fn new_version() -> String {
@@ -419,15 +412,25 @@ pub async fn check_without(server: &McpServer, rejected: Option<&str>) -> larave
 /// Remember whether a server works, and which tools it has.
 pub async fn record(server: &McpServer, opened: Result<&Session, Failure>) -> laravel::Result<()> {
     let failure = opened.as_ref().err();
+    let needs_sign_in = failure == Some(&Failure::NeedsSignIn);
+    let problem = failure.map(|failure| failure.explain(&server.name));
     // A sign-in that was replaced meanwhile says nothing about the new one...
-    let updated = McpServer::query()
-        .filter(McpServer::id.eq(server.id))
-        .filter(McpServer::version.eq(&server.version))
+    let current = || {
+        McpServer::query()
+            .filter(McpServer::id.eq(server.id))
+            .filter(McpServer::version.eq(&server.version))
+    };
+    let before = current().first().await?;
+    let updated = current()
         .update()
-        .needs_sign_in(failure == Some(&Failure::NeedsSignIn))
-        .problem(failure.map(|failure| failure.explain(&server.name)))
+        .needs_sign_in(needs_sign_in)
+        .problem(problem.clone())
         .checked_at(Some(laravel::now().timestamp()))
         .await?;
+
+    if before.is_some_and(|before| (before.needs_sign_in, before.problem) != (needs_sign_in, problem)) {
+        tell(server.user_id).await?;
+    }
 
     if let Some(Failure::NeedsMore(Some(scope))) = failure {
         ask_for_more(server.id, scope).await?;
@@ -547,14 +550,28 @@ pub async fn tell(user_id: u64) -> laravel::Result<()> {
     Ok(())
 }
 
-pub async fn rename(server: &McpServer, name: &str) -> laravel::Result<()> {
-    McpServer::query()
-        .filter(McpServer::id.eq(server.id))
-        .update()
-        .name(name)
-        .await?;
+/// Returns false, and changes nothing, if another one of theirs has the name.
+pub async fn rename(server: &McpServer, name: &str) -> laravel::Result<bool> {
+    let renamed = db::transaction(async |_tx| {
+        if connection_names::is_taken(server.user_id, name, Some(server.id)).await? {
+            return Ok(false);
+        }
 
-    tell(server.user_id).await
+        McpServer::query()
+            .filter(McpServer::id.eq(server.id))
+            .update()
+            .name(name)
+            .await?;
+
+        Ok(true)
+    })
+    .await?;
+
+    if renamed {
+        tell(server.user_id).await?;
+    }
+
+    Ok(renamed)
 }
 
 /// Choose which nanos may use a server.

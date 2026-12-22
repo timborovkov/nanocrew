@@ -36,48 +36,40 @@ struct Line {
     server: McpServer,
     /// The ones there was room for.
     tools: Vec<McpTool>,
-    left_out: usize,
+    left_out: Vec<McpTool>,
     session: Mutex<Option<SharedSession>>,
 }
 
 impl Connections {
-    /// What a nano may use now, after asking servers it hasn't heard from in a while.
-    pub async fn of(nano: &Nano) -> laravel::Result<Self> {
+    /// What a nano may use now, after asking servers it hasn't heard from in a while. The tools it
+    /// `asked_about` always get a place, so a yes to them still means something.
+    pub async fn of(nano: &Nano, asked_about: &Versions) -> laravel::Result<Self> {
         let servers = servers_of(nano).await?;
         join_all(servers.iter().filter(|server| is_old(server)).map(refresh)).await;
 
-        Self::offered_by(nano, servers).await
+        Self::offered_by(nano, servers, asked_about).await
     }
 
-    /// What a nano may use, as far as is known here.
-    pub async fn known(nano: &Nano) -> laravel::Result<Self> {
-        Self::offered_by(nano, servers_of(nano).await?).await
-    }
-
-    async fn offered_by(nano: &Nano, servers: Vec<McpServer>) -> laravel::Result<Self> {
+    async fn offered_by(nano: &Nano, servers: Vec<McpServer>, asked_about: &Versions) -> laravel::Result<Self> {
         let mut offers = Vec::new();
 
         for server in &servers {
             offers.push(connections::usable_tools(server).await?);
         }
 
-        let places = tool_places::share_out(&offers);
+        let places = tool_places::share_out(&offers, |server, tool| asked_about.has(&servers[server], tool));
         let lines = servers
             .into_iter()
             .zip(offers)
             .zip(places)
             .map(|((server, offer), places)| {
-                let all = offer.len();
-                let tools: Vec<_> = offer
-                    .into_iter()
-                    .zip(places)
-                    .filter_map(|(tool, place)| place.then_some(tool))
-                    .collect();
+                let (tools, left_out): (Vec<_>, Vec<_>) = offer.into_iter().zip(places).partition(|(_, place)| *place);
+                let only_tools = |tools: Vec<(McpTool, bool)>| tools.into_iter().map(|(tool, _)| tool).collect();
 
                 Arc::new(Line {
                     nano: nano.clone(),
-                    left_out: all - tools.len(),
-                    tools,
+                    tools: only_tools(tools),
+                    left_out: only_tools(left_out),
                     server,
                     session: Mutex::default(),
                 })
@@ -94,18 +86,15 @@ impl Connections {
             .collect()
     }
 
-    /// Which version of each tool this is, by the name a model uses.
+    /// Which version of each tool this is, also of the ones that were left out.
     pub fn versions(&self) -> Versions {
-        let tools = self
-            .lines
-            .iter()
-            .flat_map(|line| line.tools.iter().map(|tool| (&line.server.slug, tool)));
+        let mut versions = Versions::default();
 
-        Versions(
-            tools
-                .map(|(slug, tool)| (model_name(slug, &tool.name), tool.fingerprint.clone()))
-                .collect(),
-        )
+        for line in &self.lines {
+            versions.add(&line.server, line.tools.iter().chain(&line.left_out));
+        }
+
+        versions
     }
 
     pub fn guide(&self) -> Option<String> {
@@ -118,8 +107,8 @@ impl Connections {
         let left_out: Vec<_> = self
             .lines
             .iter()
-            .filter(|line| line.left_out > 0)
-            .map(|line| format!("{} ({})", line.server.name, line.left_out))
+            .filter(|line| !line.left_out.is_empty())
+            .map(|line| format!("{} ({})", line.server.name, line.left_out.len()))
             .collect();
 
         let about_missing = if left_out.is_empty() {
@@ -143,7 +132,7 @@ impl Connections {
     }
 }
 
-/// Which version of each connected tool a model was given, by the name it uses.
+/// Which version of which server's tool a model means, by the name it uses.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Versions(HashMap<String, String>);
 
@@ -155,6 +144,30 @@ impl Versions {
         saved
             .and_then(|saved| serde_json::from_value(saved).ok())
             .unwrap_or_default()
+    }
+
+    /// All that a nano may use, as far as is known here.
+    async fn usable_by(nano: &Nano) -> laravel::Result<Self> {
+        let mut versions = Self::default();
+
+        for server in servers_of(nano).await? {
+            versions.add(&server, &connections::usable_tools(&server).await?);
+        }
+
+        Ok(versions)
+    }
+
+    fn add<'a>(&mut self, server: &McpServer, tools: impl IntoIterator<Item = &'a McpTool>) {
+        for tool in tools {
+            self.0
+                .insert(model_name(&server.slug, &tool.name), version(server, tool));
+        }
+    }
+
+    fn has(&self, server: &McpServer, tool: &McpTool) -> bool {
+        self.0
+            .get(&model_name(&server.slug, &tool.name))
+            .is_some_and(|known| *known == version(server, tool))
     }
 
     /// Only the tools in these calls.
@@ -170,6 +183,11 @@ impl Versions {
     }
 }
 
+/// Names the server too, so a yes never counts for another one's tool.
+fn version(server: &McpServer, tool: &McpTool) -> String {
+    format!("{}:{}", server.id, tool.fingerprint)
+}
+
 /// The calls that can't go ahead even if their owner says yes, because the tool isn't what the
 /// nano asked about any more.
 pub async fn outdated(nano: &Nano, run: &Run, calls: &[PendingApproval]) -> laravel::Result<Vec<String>> {
@@ -178,7 +196,7 @@ pub async fn outdated(nano: &Nano, run: &Run, calls: &[PendingApproval]) -> lara
     }
 
     let asked = Versions::asked_about(run);
-    let now = Connections::known(nano).await?.versions();
+    let now = Versions::usable_by(nano).await?;
 
     Ok(calls
         .iter()

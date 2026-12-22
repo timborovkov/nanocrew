@@ -6,6 +6,8 @@ const LINES_ON_SCREEN = 12;
 export interface ToolView {
     /** What it's doing, in a few words. */
     title: string;
+    /** The exact name of a connected tool, because others can have the same title. */
+    call?: string;
     /** Whether the title is a shell command. */
     command?: boolean;
     /** What it wants to write, so its owner can check before saying yes. */
@@ -34,6 +36,7 @@ export function describeTool(use: ToolUse, services: Service[] = []): ToolView {
 
         return {
             title: `${service.name}: ${service.tool}`,
+            call: service.call,
             input: readable(use.arguments),
             output: reveal(returned || plain),
         };
@@ -145,9 +148,23 @@ export function serviceCall(name: string, services: Service[]) {
         // One that was removed since is only known by the name in the call...
         name: reveal(service?.name ?? slug),
         id: service?.id,
+        call: reveal(name),
         tool: toolLabel(name.slice(at + 2)),
         review: service?.to_review[name],
     };
+}
+
+interface NamedCall {
+    tool: string;
+    call: string;
+}
+
+/** Tools by the words in their names, or by their exact names where one of the `others` reads the same. */
+export function toolNames(uses: NamedCall[], others: NamedCall[]): string {
+    const isAlone = ({ tool, call }: NamedCall) =>
+        others.every((other) => other.tool !== tool || other.call === call);
+
+    return [...new Set(uses.map((use) => `“${isAlone(use) ? use.tool : use.call}”`))].join(', ');
 }
 
 /** Inputs as lines of `name: value`, with everything in them on screen. */

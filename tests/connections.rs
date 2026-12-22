@@ -29,9 +29,13 @@ fn at_home() -> Application {
 }
 
 async fn connect(app: &Application, user: &User, server: &FakeServer) -> laravel::Result<McpServer> {
+    connect_as(app, user, server, "Notes").await
+}
+
+async fn connect_as(app: &Application, user: &User, server: &FakeServer, name: &str) -> laravel::Result<McpServer> {
     app.post("/settings/connections")
         .acting_as(user)
-        .json(json!({ "name": "Notes", "address": server.address(), "sign_in": "none" }))
+        .json(json!({ "name": name, "address": server.address(), "sign_in": "none" }))
         .await
         .assert_redirect();
 
@@ -118,17 +122,17 @@ fn searches() -> Reply {
 async fn someone_connects_a_server(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
-    for modern in [true, false] {
+    for (name, modern) in [("Notes", true), ("Notes!", false)] {
         let server = FakeServer::start().await;
         server.change().modern = modern;
-        let connected = connect(&app, &user, &server).await?;
+        let connected = connect_as(&app, &user, &server, name).await?;
 
         app.get(format!("/settings/connections/{}", connected.id))
             .acting_as(&user)
             .await
             .assert_inertia()
             .component("Settings/Connection")
-            .equals("server.name", "Notes")
+            .equals("server.name", name)
             .equals("server.problem", Value::Null)
             .equals("tools.0.name", "search")
             .equals("tools.0.review", "seen")
@@ -136,7 +140,7 @@ async fn someone_connects_a_server(app: Application) -> laravel::Result<()> {
         assert_eq!(server.calls("initialize").len(), usize::from(!modern));
     }
 
-    // The second one with the same name gets tool names of its own...
+    // The second one with almost the same name gets tool names of its own...
     let slugs: Vec<_> = connections::servers(user.id)
         .await?
         .into_iter()
@@ -560,6 +564,208 @@ async fn a_yes_does_not_count_for_a_tool_that_changed_meanwhile(app: Application
     Ok(())
 }
 
+async fn disconnect(app: &Application, user: &User, server: &McpServer) {
+    app.delete(format!("/settings/connections/{}", server.id))
+        .acting_as(user)
+        .await
+        .assert_redirect();
+}
+
+async fn outdated(nano: &Nano) -> laravel::Result<usize> {
+    let chat = serde_json::to_value(chats::load(nano).await?)?;
+
+    Ok(chat["outdated"].as_array().map_or(0, Vec::len))
+}
+
+#[laravel::test(app = at_home)]
+async fn a_yes_only_counts_for_the_server_it_was_about(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, false).await?;
+    let (first, second) = (FakeServer::start().await, FakeServer::start().await);
+    let connected = connect(&app, &user, &first).await?;
+    let fake = NanoAgent::fake().script([searches()]);
+    send(&app, &user, &nano).await?;
+    drop(fake);
+    assert_eq!(outdated(&nano).await?, 0);
+
+    // Even if its tools had the same names...
+    disconnect(&app, &user, &connected).await;
+    connect(&app, &user, &second).await?;
+    McpServer::query().update().slug("notes").await?;
+    assert_eq!(outdated(&nano).await?, 1);
+
+    let _fake = NanoAgent::fake().reply("Oh.");
+    say_yes(&app, &user, &nano).await?;
+    assert!(second.calls("tools/call").is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_call_to_a_removed_server_never_reaches_another(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let (first, second) = (FakeServer::start().await, FakeServer::start().await);
+    let connected = connect(&app, &user, &first).await?;
+    let fake = NanoAgent::fake().script([searches(), Reply::text("Done.")]);
+    send(&app, &user, &nano).await?;
+    drop(fake);
+    assert_eq!(first.calls("tools/call").len(), 1);
+
+    disconnect(&app, &user, &connected).await;
+    let replaced = connect(&app, &user, &second).await?;
+
+    // The nano repeats what it finds in the chat...
+    let _fake = NanoAgent::fake().script([searches(), Reply::text("Done.")]);
+    send(&app, &user, &nano).await?;
+    assert!(second.calls("tools/call").is_empty());
+    assert_eq!(replaced.slug, "notes_2");
+
+    // Also after that one is gone too.
+    disconnect(&app, &user, &replaced).await;
+    assert_eq!(connect(&app, &user, &second).await?.slug, "notes_3");
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn no_two_connections_of_one_person_have_the_same_name(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = FakeServer::start().await;
+    // Someone else's doesn't matter...
+    McpServer::factory()
+        .state(|server, _| server.name("My notes"))
+        .create()
+        .await?;
+    let connected = connect_as(&app, &user, &server, "My notes").await?;
+    let other = connect_as(&app, &user, &server, "Mynotes").await?;
+
+    for name in [
+        "My notes",
+        " my  NOTES ",
+        "My\u{a0}notes",
+        "My\u{3000}notes",
+        "My\u{200b} notes\u{2060}",
+        "My\u{2800}notes",
+    ] {
+        for sign_in in ["none", "oauth"] {
+            app.post("/settings/connections")
+                .acting_as(&user)
+                .json(json!({ "name": name, "address": server.address(), "sign_in": sign_in }))
+                .await
+                .assert_invalid(&["name"]);
+        }
+
+        app.patch(format!("/settings/connections/{}", other.id))
+            .acting_as(&user)
+            .json(json!({ "name": name }))
+            .await
+            .assert_invalid(&["name"]);
+    }
+
+    // Its own name is free to change a little...
+    app.patch(format!("/settings/connections/{}", connected.id))
+        .acting_as(&user)
+        .json(json!({ "name": "MY notes" }))
+        .await
+        .assert_redirect()
+        .assert_session_missing("errors");
+    assert_eq!(McpServer::find_or_fail(connected.id).await?.name, "MY notes");
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_name_taken_while_someone_signs_in_gets_a_number(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let (server, other) = (FakeServer::start().await, FakeServer::start().await);
+    server.change().token = Some("first".to_owned());
+    server.change().grants.push_back(grant("first", 3600));
+
+    let (away, query) = go_to_sign_in(&app, &user, sign_in_to(&server)).await;
+    connect(&app, &user, &other).await?;
+    come_back(&app, &user, pending(&away), &way_back(&server, &query))
+        .await
+        .assert_redirect();
+
+    assert_eq!(saved().await?.name, "Notes 2");
+    assert_eq!(McpServer::query().count().await?, 2);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_failed_sign_in_gives_the_choice_of_nanos_back(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let chosen = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    let mut body = sign_in_to(&server);
+    body["nano_ids"] = json!([chosen.id]);
+
+    let (away, query) = go_to_sign_in(&app, &user, body).await;
+    let refused = format!("error=access_denied&{}", way_back(&server, &query));
+    let mut left = Value::Null;
+    come_back(&app, &user, pending(&away), &refused)
+        .await
+        .assert_redirect_to("/settings/connections")
+        .assert_session_where("inertia.flash_data", |flash: Value| {
+            left = flash;
+            true
+        });
+    assert_eq!(left["nano_ids"], json!([chosen.id]));
+    assert!(left["problem"].is_string());
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn an_open_chat_hears_about_a_sign_in(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = FakeServer::start().await;
+    let connected = connect(&app, &user, &server).await?;
+    let mut feed = laravel::resolve::<Feed>().await?.subscribe();
+
+    server.change().token = Some(TOKEN.to_owned());
+    let _ = connections::check(&connected).await?;
+    assert!(matches!(feed.try_recv().expect("news").event, FeedEvent::SharedChanged));
+    let _ = connections::check(&connected).await?;
+    assert!(feed.try_recv().is_err(), "nothing changed");
+
+    connections::replace_secret(&connected, TOKEN).await?;
+    assert!(matches!(feed.try_recv().expect("news").event, FeedEvent::SharedChanged));
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn another_connection_does_not_cancel_a_question(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, false).await?;
+    let (first, second) = (FakeServer::start().await, FakeServer::start().await);
+    let many = || {
+        (0..tool_places::MAX_TOOLS)
+            .map(|n| tool(&format!("t{n}"), "One of many."))
+            .collect()
+    };
+    first.change().tools = many();
+    second.change().tools = many();
+    connect(&app, &user, &first).await?;
+    let last = format!("notes__t{}", tool_places::MAX_TOOLS - 1);
+    let fake = NanoAgent::fake().script([Reply::call(&last, json!({ "query": "milk" }))]);
+    send(&app, &user, &nano).await?;
+    drop(fake);
+
+    // The new one gets half of the room, and the tool in question had none left...
+    connect_as(&app, &user, &second, "Wiki").await?;
+    assert_eq!(outdated(&nano).await?, 0);
+
+    let _fake = NanoAgent::fake().reply("Done.");
+    say_yes(&app, &user, &nano).await?;
+    assert_eq!(first.calls("tools/call").len(), 1);
+
+    Ok(())
+}
+
 #[laravel::test(app = at_home)]
 async fn a_blocked_tool_stays_blocked_when_it_comes_back(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
@@ -767,7 +973,7 @@ async fn a_server_with_endless_tools_is_kept_in_bounds(app: Application) -> lara
     assert_eq!(connections::tools_of(&connected).await?.len(), MAX_TOOLS);
 
     let nano = crew_of(&user, true).await?;
-    let offered = app::ai::Connections::of(&nano).await?.tools(true);
+    let offered = app::ai::Connections::of(&nano, &Default::default()).await?.tools(true);
     assert_eq!(offered.len(), tool_places::MAX_TOOLS);
 
     Ok(())
@@ -786,7 +992,7 @@ async fn a_connection_cannot_pose_as_a_built_in_tool(app: Application) -> larave
         .assert_redirect();
 
     let ours = NanoAgent::new(nano.clone(), app::services::sandbox::Browser::Ready).tools();
-    let names: Vec<_> = app::ai::Connections::of(&nano)
+    let names: Vec<_> = app::ai::Connections::of(&nano, &Default::default())
         .await?
         .tools(true)
         .iter()
@@ -820,7 +1026,7 @@ async fn a_tool_that_would_break_every_run_is_left_out(app: Application) -> lara
         assert_eq!(tool.problem.is_none(), tool.name == "search", "{}", tool.name);
     }
 
-    let offered = app::ai::Connections::of(&nano).await?.tools(true);
+    let offered = app::ai::Connections::of(&nano, &Default::default()).await?.tools(true);
     assert_eq!(offered.len(), 1);
 
     Ok(())
@@ -840,9 +1046,9 @@ async fn servers_share_the_room_for_tools(app: Application) -> laravel::Result<(
         .collect();
     small.change().tools = (0..20).map(|n| tool(&format!("s{n}"), "Small.")).collect();
     let first = connect(&app, &user, &big).await?;
-    let second = connect(&app, &user, &small).await?;
+    let second = connect_as(&app, &user, &small, "Lists").await?;
 
-    let connections = app::ai::Connections::of(&nano).await?;
+    let connections = app::ai::Connections::of(&nano, &Default::default()).await?;
     let names: Vec<_> = connections
         .tools(true)
         .iter()
@@ -987,13 +1193,9 @@ async fn an_open_chat_hears_that_a_tool_changed(app: Application) -> laravel::Re
     // A tool that was blocked or taken away can't be used either...
     server.change().tools = vec![tool("search", "Search the notes.")];
     let _ = connections::check(&connected).await?;
-    let outdated = async || -> laravel::Result<usize> {
-        let chat = serde_json::to_value(chats::load(&nano).await?)?;
-        Ok(chat["outdated"].as_array().map_or(0, Vec::len))
-    };
-    assert_eq!(outdated().await?, 0);
+    assert_eq!(outdated(&nano).await?, 0);
     McpTool::query().update().rule(ToolRule::Block).await?;
-    assert_eq!(outdated().await?, 1);
+    assert_eq!(outdated(&nano).await?, 1);
 
     Ok(())
 }

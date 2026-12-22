@@ -4,8 +4,10 @@ import {
     describeTool,
     lineCount,
     memoryNote,
+    serviceCall,
     signInsNeeded,
     toolLabel,
+    toolNames,
     workspacePath,
 } from '@/lib/tools';
 import type { Entry, ToolUse } from '@/lib/types';
@@ -31,6 +33,7 @@ describe('describeTool', () => {
 
         expect(describeTool(use('my_notes__create__it', input, output), services)).toEqual({
             title: 'My notes: create__it',
+            call: 'my_notes__create__it',
             input: 'title: Hi⟨U+202E⟩\nbody:\n    one\n    title: two\ntags:\n    [\n      "a"\n    ]',
             output: 'Saved.⟨U+200B⟩',
         });
@@ -153,6 +156,21 @@ describe('toolLabel', () => {
 
         expect(toolLabel('read\u202E')).toBe('read⟨U+202E⟩');
     });
+});
+
+test('toolNames tells tools apart that read the same', () => {
+    const uses = (tools: string[]) => tools.flatMap((tool) => serviceCall(tool, []) ?? []);
+    const names = (...tools: string[]) => toolNames(uses(tools), uses(tools));
+
+    expect(names('notes__create_note', 'notes__create_note')).toBe('“Create note”');
+    expect(names('notes__create_note', 'notes__createNote', 'notes__find')).toBe(
+        '“notes__create_note”, “notes__createNote”, “Find”',
+    );
+    expect(names('notes__find', 'wiki__find')).toBe('“notes__find”, “wiki__find”');
+    // Also when the other one isn't in the list itself...
+    expect(toolNames(uses(['notes__find']), uses(['notes__find', 'wiki__find']))).toBe(
+        '“notes__find”',
+    );
 });
 
 describe('signInsNeeded', () => {

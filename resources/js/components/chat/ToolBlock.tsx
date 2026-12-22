@@ -29,6 +29,9 @@ export default function ToolBlock({ nanoId, use, services, waiting, working }: P
                     {view.command && <span className="text-faint-foreground select-none">$ </span>}
                     {view.title}
                     {lines && <span className="text-muted-foreground"> ({lines})</span>}
+                    {waiting && view.call && (
+                        <span className="block text-muted-foreground">{view.call}</span>
+                    )}
                 </code>
                 <span className="shrink-0 text-muted-foreground">
                     {statusOf(use, view, waiting, working)}

@@ -3,11 +3,14 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::{InvalidInput, Sometimes};
 
+use crate::actions::connection_names;
 use crate::actions::connections::{self, NewServer};
 use crate::actions::sign_ins::{self, Purpose};
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
 use crate::models::{McpServer, McpServerPolicy, SignIn, User};
 use crate::services::mcp::{Credential, Failure, read_header_name};
+
+const NAME_IS_TAKEN: &str = "You already have a connection with this name. Pick another one.";
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -61,6 +64,10 @@ pub async fn store(
         .await?
         .map_err(|reason| refused("address", reason))?;
     let name = input.name.unwrap_or_else(|| address.host.clone());
+
+    if connection_names::is_taken(user.id, &name, None).await? {
+        return Err(refused("name", NAME_IS_TAKEN));
+    }
 
     if input.sign_in == SignIn::Oauth {
         let purpose = Purpose::Add {
@@ -137,8 +144,10 @@ pub async fn show(
 
 /// Rename a server, or choose who may use it. Only what changed is sent.
 pub async fn update(mcp_server: McpServer, Valid(input): Valid<EditConnection>) -> laravel::Result<Redirect> {
-    if let Some(name) = input.name.present() {
-        connections::rename(&mcp_server, name).await?;
+    if let Some(name) = input.name.present()
+        && !connections::rename(&mcp_server, name).await?
+    {
+        return Err(refused("name", NAME_IS_TAKEN));
     }
 
     if let Some(all_nanos) = input.all_nanos.present() {

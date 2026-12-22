@@ -62,7 +62,7 @@ fn check_keyword(keyword: &str, value: &Value, root: &Value) -> Result<(), &'sta
         "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" => value.is_number(),
         "multipleOf" => value.as_f64().is_some_and(|number| number > 0.0),
         "minLength" | "maxLength" | "minItems" | "maxItems" | "minProperties" | "maxProperties" | "minContains"
-        | "maxContains" => value.is_u64(),
+        | "maxContains" => is_count(value),
         "uniqueItems" | "deprecated" | "readOnly" | "writeOnly" => value.is_boolean(),
         _ => true,
     };
@@ -72,6 +72,14 @@ fn check_keyword(keyword: &str, value: &Value, root: &Value) -> Result<(), &'sta
 
 fn check_each<'a>(mut parts: impl Iterator<Item = &'a Value>, root: &Value) -> Result<(), &'static str> {
     parts.try_for_each(|part| check_part(part, root))
+}
+
+/// A whole number that isn't negative. `10.0` is one too.
+fn is_count(value: &Value) -> bool {
+    value.is_u64()
+        || value
+            .as_f64()
+            .is_some_and(|number| number >= 0.0 && number.fract() == 0.0)
 }
 
 fn is_type(value: &Value) -> bool {
@@ -250,6 +258,7 @@ mod tests {
             json!({ "description": ["a"] }),
             json!({ "minLength": -1 }),
             json!({ "maxItems": 1.5 }),
+            json!({ "maxItems": -1.0 }),
             json!({ "exclusiveMinimum": true }),
             json!({ "multipleOf": 0 }),
             json!({ "$ref": 1 }),
@@ -282,6 +291,8 @@ mod tests {
                 "any": true,
                 "nothing": {},
                 "maybe": { "type": ["string", "null"], "default": null, "format": "date-time" },
+                // Whole numbers, however they're written...
+                "few": { "maxItems": 10.0, "minLength": 0.0 },
                 "either": { "anyOf": [{ "type": "integer", "minimum": 0 }, { "const": "all" }] },
                 "tree": { "$ref": "#/$defs/A%20tree" },
                 "itself": { "$ref": "#" },

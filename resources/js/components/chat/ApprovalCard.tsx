@@ -2,8 +2,8 @@ import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { serviceCall } from '@/lib/tools';
-import type { Nano, Review, Service } from '@/lib/types';
+import { serviceCall, toolNames } from '@/lib/tools';
+import type { Nano, Service } from '@/lib/types';
 
 interface Props {
     nano: Nano;
@@ -66,13 +66,13 @@ export default function ApprovalCard(props: Props) {
             )}
             {lost.length > 0 && (
                 <p className="w-full text-body-sm text-muted-foreground">
-                    {names(lost)} changed or went away since {nano.name} asked, so it won’t be used.{' '}
-                    {nothingLeft && `${nano.name} can ask again.`}
+                    {toolNames(lost, uses)} changed or went away since {nano.name} asked, so it
+                    won’t be used. {nothingLeft && `${nano.name} can ask again.`}
                 </p>
             )}
             {unseen.length > 0 && (
                 <p className="w-full text-body-sm text-muted-foreground">
-                    {unseenText(unseen)}
+                    {unseenText(unseen, uses)}
                     {[...new Map(unseen.map(({ id, name }) => [id, name]))].map(([id, name]) => (
                         <Link
                             key={id}
@@ -88,20 +88,18 @@ export default function ApprovalCard(props: Props) {
     );
 }
 
-function unseenText(unseen: { tool: string; review?: Review }[]): string {
+type Use = ReturnType<typeof serviceCall> & object;
+
+function unseenText(unseen: Use[], uses: Use[]): string {
     const [only] = unseen;
 
-    if (new Set(unseen.map(({ tool }) => tool)).size > 1 || !only) {
-        return `${names(unseen)} are new or changed since you last looked.`;
+    if (new Set(unseen.map(({ call }) => call)).size > 1 || !only) {
+        return `${toolNames(unseen, uses)} are new or changed since you last looked.`;
     }
 
     return only.review === 'new'
-        ? `${names(unseen)} is new since you connected this.`
-        : `${names(unseen)} changed since you last looked at it.`;
-}
-
-function names(uses: { tool: string }[]): string {
-    return [...new Set(uses.map(({ tool }) => `“${tool}”`))].join(', ');
+        ? `${toolNames(unseen, uses)} is new since you connected this.`
+        : `${toolNames(unseen, uses)} changed since you last looked at it.`;
 }
 
 function question(count: number, commands: boolean): string {

@@ -17,21 +17,21 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import { SIGN_INS } from '@/lib/connections';
-import type { Preset } from '@/lib/connections';
+import type { Access, Preset } from '@/lib/connections';
 
 interface Props {
     preset: Preset;
     redirectAddress: string;
-    /** The nano they came from, which is the only one that gets it unless they pick more. */
-    nanoId: number | undefined;
+    /** Who gets it, unless they pick others. */
+    access: Access;
     onClose: () => void;
 }
 
 /** Connects a server. */
-export default function ServerForm({ preset, redirectAddress, nanoId, onClose }: Props) {
+export default function ServerForm({ preset, redirectAddress, access, onClose }: Props) {
     const custom = preset.id === 'custom';
     const [onlyRead, setOnlyRead] = useState(true);
-    const form = useServerForm(preset, nanoId);
+    const form = useServerForm(preset, access);
     const oauth = form.data.sign_in === 'oauth';
 
     function submit(event: FormEvent) {
@@ -50,6 +50,10 @@ export default function ServerForm({ preset, redirectAddress, nanoId, onClose }:
             <h3 className="text-body font-medium">
                 {custom ? 'Connect a server' : `Connect ${preset.name}`}
             </h3>
+            {/* The names of well-known ones only matter for a second account... */}
+            {(custom || form.errors.name || form.data.name !== preset.name) && (
+                <NameField form={form} />
+            )}
             {custom && <CustomFields form={form} />}
             {oauth ? (
                 <OwnPage form={form} name={preset.name} redirectAddress={redirectAddress} />
@@ -74,7 +78,7 @@ export default function ServerForm({ preset, redirectAddress, nanoId, onClose }:
                 </legend>
                 <NanoChoice
                     access={form.data}
-                    onChange={(access) => form.setData((fields) => ({ ...fields, ...access }))}
+                    onChange={(chosen) => form.setData((fields) => ({ ...fields, ...chosen }))}
                 />
             </fieldset>
             {!custom && <Problem text={form.errors.address ?? form.errors.sign_in} />}
@@ -90,7 +94,7 @@ export default function ServerForm({ preset, redirectAddress, nanoId, onClose }:
     );
 }
 
-function useServerForm(preset: Preset, nanoId: number | undefined) {
+function useServerForm(preset: Preset, access: Access) {
     return useForm({
         name: preset.name,
         address: preset.address,
@@ -99,8 +103,7 @@ function useServerForm(preset: Preset, nanoId: number | undefined) {
         secret: '',
         client_id: '',
         client_secret: '',
-        all_nanos: nanoId === undefined,
-        nano_ids: nanoId === undefined ? [] : [nanoId],
+        ...access,
     });
 }
 
@@ -114,21 +117,26 @@ function submitLabel(connecting: boolean, oauth: boolean): string {
     return oauth ? 'Continue' : 'Connect';
 }
 
+function NameField({ form: { data, setData, errors } }: { form: ServerFormState }) {
+    return (
+        <Field label="Name" error={errors.name}>
+            {(control) => (
+                <Input
+                    {...control}
+                    value={data.name}
+                    autoComplete="off"
+                    maxLength={60}
+                    required
+                    onChange={(event) => setData('name', event.target.value)}
+                />
+            )}
+        </Field>
+    );
+}
+
 function CustomFields({ form: { data, setData, errors } }: { form: ServerFormState }) {
     return (
         <>
-            <Field label="Name" error={errors.name}>
-                {(control) => (
-                    <Input
-                        {...control}
-                        value={data.name}
-                        autoComplete="off"
-                        maxLength={60}
-                        required
-                        onChange={(event) => setData('name', event.target.value)}
-                    />
-                )}
-            </Field>
             <Field
                 label="Address"
                 hint="The server’s MCP address. It usually ends in /mcp."

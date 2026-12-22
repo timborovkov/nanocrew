@@ -14,7 +14,9 @@ const MAX_MODEL_NAME: usize = 64;
 const MAX_NAME_CHARS: usize = 128;
 const MAX_DESCRIPTION_CHARS: usize = 4_000;
 const MAX_SCHEMA_BYTES: usize = 32 * 1024;
-const MAX_DEPTH: usize = 16;
+/// Everything here walks inputs by calling itself, so this comes before any other check.
+const MAX_DEPTH: usize = 32;
+const TOO_DEEP: &str = "Its inputs are nested too deeply.";
 
 /// Between a server's name and its tool's. No tool of our own has it, so none can be imitated.
 pub const SEPARATOR: &str = "__";
@@ -59,15 +61,20 @@ fn read_tool(tool: Tool) -> Offered {
     let annotations = tool.annotations.unwrap_or_default();
     let title = tool.title.or(annotations.title);
     let description = tool.description.unwrap_or_default();
-    let schema = Value::Object(tool.input_schema.as_ref().clone());
+    let schema = tool.input_schema.as_ref();
+    let schema = if schema.values().all(|value| is_shallow(value, 1)) {
+        Ok(Value::Object(schema.clone()))
+    } else {
+        Err(TOO_DEEP)
+    };
 
-    let fingerprint = fingerprint(&json!([title, description, schema]));
+    let fingerprint = fingerprint(&json!([title, description, schema.as_ref().ok()]));
     let description: String = if description.trim().is_empty() {
         title.unwrap_or_default()
     } else {
         description.into_owned()
     };
-    let (input_schema, problem) = match read_schema(schema) {
+    let (input_schema, problem) = match schema.and_then(read_schema) {
         Ok(schema) => (schema, None),
         Err(problem) => (json!({ "type": "object" }), Some(problem)),
     };
@@ -86,8 +93,6 @@ fn read_schema(schema: Value) -> Result<Value, &'static str> {
     if serde_json::to_vec(&schema).map_or(usize::MAX, |bytes| bytes.len()) > MAX_SCHEMA_BYTES {
         return Err("Its inputs take up too much room.");
     }
-
-    check_depth(&schema, 0)?;
 
     let Value::Object(mut schema) = schema else {
         return Err("Its inputs aren't described properly.");
@@ -148,17 +153,14 @@ fn is_input_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
-/// Refuse nesting that goes on forever.
-fn check_depth(value: &Value, depth: usize) -> Result<(), &'static str> {
-    if depth > MAX_DEPTH {
-        return Err("Its inputs are nested too deeply.");
-    }
-
-    match value {
-        Value::Object(fields) => fields.values().try_for_each(|value| check_depth(value, depth + 1)),
-        Value::Array(items) => items.iter().try_for_each(|value| check_depth(value, depth + 1)),
-        _ => Ok(()),
-    }
+/// Whether nesting ends in time. It stops looking where that's too deep.
+fn is_shallow(value: &Value, depth: usize) -> bool {
+    depth <= MAX_DEPTH
+        && match value {
+            Value::Object(fields) => fields.values().all(|value| is_shallow(value, depth + 1)),
+            Value::Array(items) => items.iter().all(|value| is_shallow(value, depth + 1)),
+            _ => true,
+        }
 }
 
 /// The name a model uses for a server's tool. Names that had to be changed end in a few
@@ -284,7 +286,7 @@ mod tests {
     fn inputs_that_would_break_a_run_are_refused() {
         let mut deep = json!({});
 
-        for _ in 0..30 {
+        for _ in 0..40 {
             deep = json!({ "items": deep });
         }
 
@@ -307,6 +309,25 @@ mod tests {
             problem(&json!({ "$defs": { "a": {} }, "properties": { "a": { "$ref": "#/$defs/a" } } })),
             None
         );
+    }
+
+    fn nested(levels: usize) -> Value {
+        (0..levels).fold(json!({ "type": "string" }), |inside, _| json!({ "items": inside }))
+    }
+
+    #[test]
+    fn deep_inputs_are_fine_up_to_a_point() {
+        // Real servers go down 21 levels...
+        assert_eq!(problem(&json!({ "properties": { "a": nested(18) } })), None);
+        assert_eq!(problem(&json!({ "properties": { "a": nested(MAX_DEPTH - 3) } })), None);
+        assert!(problem(&json!({ "properties": { "a": nested(MAX_DEPTH - 2) } })).is_some());
+
+        // As deep as JSON is ever read, in a quarter of the room that a thread of ours has...
+        let text = json!({ "properties": { "a": nested(120) } }).to_string();
+        let reading = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || problem(&serde_json::from_str(&text).expect("JSON")));
+        assert!(reading.expect("a thread").join().expect("no overflow").is_some());
     }
 
     #[test]

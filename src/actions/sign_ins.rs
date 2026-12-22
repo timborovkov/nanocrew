@@ -6,7 +6,7 @@ use laravel::session::Session;
 use laravel::task;
 use serde::{Deserialize, Serialize};
 
-use crate::actions::connections;
+use crate::actions::{connection_names, connections};
 use crate::models::{McpServer, SignIn};
 use crate::services::addresses::Address;
 use crate::services::mcp::oauth::{self, Callback, Client, Found, Grant, NotRenewed, Problem};
@@ -167,29 +167,39 @@ pub fn join_scopes(first: Option<&str>, second: &str) -> String {
     scopes.join(" ")
 }
 
+/// A sign-in that didn't work out, and what it was for if that's known.
+pub struct Failed {
+    pub problem: Problem,
+    pub purpose: Option<Purpose>,
+}
+
 /// Finish the sign-in this session started. Its state counts once.
 pub async fn finish(
     session: &Session,
     user_id: u64,
     state: &str,
     callback: Callback,
-) -> laravel::Result<Result<(Purpose, Address, Grant), Problem>> {
-    let too_late = || Ok(Err(Problem::Other(TOO_LATE.to_owned())));
+) -> laravel::Result<Result<(Purpose, Address, Grant), Failed>> {
+    let failed = |reason: &str, purpose| {
+        let problem = Problem::Other(reason.to_owned());
+
+        Ok(Err(Failed { problem, purpose }))
+    };
     let waiting = read_pending(session).filter(|pending| pending.state == state && pending.user_id == user_id);
 
     let Some(pending) = waiting else {
-        return too_late();
+        return failed(TOO_LATE, None);
     };
 
     session.forget(SESSION_KEY);
 
     if pending.expires_at < laravel::now().timestamp().as_second() {
-        return too_late();
+        return failed(TOO_LATE, Some(pending.purpose));
     }
 
     let address = match connections::read_address(user_id, &pending.address).await? {
         Ok(address) => address,
-        Err(reason) => return Ok(Err(Problem::Other(reason.to_owned()))),
+        Err(reason) => return failed(reason, Some(pending.purpose)),
     };
     let client = pending.client.clone();
     let grant = pending
@@ -201,7 +211,13 @@ pub async fn finish(
         forget_client(*server_id, &client).await?;
     }
 
-    Ok(grant.map(|grant| (pending.purpose, address, grant)))
+    Ok(match grant {
+        Ok(grant) => Ok((pending.purpose, address, grant)),
+        Err(problem) => Err(Failed {
+            problem,
+            purpose: Some(pending.purpose),
+        }),
+    })
 }
 
 /// What to send a server, renewed if it ran out or was `rejected`.
@@ -368,6 +384,7 @@ pub async fn remove(server: McpServer) -> laravel::Result<()> {
             return Ok(None);
         };
         let grant = read_grant(&server);
+        connection_names::retire(&server).await?;
         server.delete().await?;
 
         Ok(grant)

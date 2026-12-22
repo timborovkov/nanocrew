@@ -302,9 +302,9 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         update!(run { approved: None }).await?;
     }
 
-    let connections = Connections::of(&nano).await?;
-    let versions = connections.versions();
     let asked_about = Versions::asked_about(run);
+    let connections = Connections::of(&nano, &asked_about).await?;
+    let versions = connections.versions();
     let agent = NanoAgent::new(nano.clone(), browser)
         .taking_in(steering(run, progress))
         .connected_to(connections);

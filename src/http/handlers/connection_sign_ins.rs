@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::url;
 
 use crate::actions::connections::{self, NewServer};
-use crate::actions::sign_ins::{self, Purpose, TypedClient};
+use crate::actions::sign_ins::{self, Failed, Purpose, TypedClient};
 use crate::http::handlers::connections::{self as pages, no_way_in, refused};
 use crate::models::{McpServer, McpServerPolicy, SignIn, User};
 use crate::services::addresses::Address;
@@ -78,8 +78,17 @@ pub async fn show(
     };
     let (purpose, address, grant) = match sign_ins::finish(&session, user.id, &returned.state, callback).await? {
         Ok(finished) => finished,
-        Err(problem) => {
+        Err(Failed { problem, purpose }) => {
             inertia::flash("problem", explain(problem))?;
+
+            // So a second try starts with the same choice...
+            if let Some(Purpose::Add {
+                nano_ids: Some(nano_ids),
+                ..
+            }) = purpose
+            {
+                inertia::flash("nano_ids", nano_ids)?;
+            }
 
             return Ok(redirect!(pages::index).into_response());
         }

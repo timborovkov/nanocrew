@@ -18,8 +18,8 @@ pub struct Run {
     pub prompt_saved: bool,
     /// The owner's answer to the tool calls this run is waiting on.
     pub approved: Option<bool>,
-    /// The connected tools in those calls, with the fingerprint each had when the model got it. The
-    /// owner's yes only counts for that version.
+    /// The connected tools in those calls, with the server and fingerprint each had when the model
+    /// got it. The owner's yes only counts for those.
     pub asked_about: Option<Value>,
     /// Whether an earlier run may take this message in while it works.
     #[default]

@@ -10,7 +10,7 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { PRESETS, toolCount } from '@/lib/connections';
+import { PRESETS, firstChoice, toolCount } from '@/lib/connections';
 import type { Preset } from '@/lib/connections';
 import type { Server, SharedProps } from '@/lib/types';
 
@@ -21,10 +21,9 @@ interface Props {
 
 export default function Connections({ servers, redirectAddress }: Props) {
     const { flash, props, url } = usePage<SharedProps>();
-    const cameFrom = Number(new URLSearchParams(url.split('?')[1]).get('nano'));
     const [adding, setAdding] = useState<Preset | null>(null);
-    // Kept, because the page reads its props again soon after it opens, and the message is gone then...
-    const [problem] = useState(() => (typeof flash.problem === 'string' ? flash.problem : null));
+    // Kept, because the page reads its props again soon after it opens, and these are gone then...
+    const [{ problem, nano_ids: picked }] = useState(flash);
 
     return (
         <section aria-labelledby="connections">
@@ -36,7 +35,7 @@ export default function Connections({ servers, redirectAddress }: Props) {
                 Give your nanos tools from other services, through MCP servers. Only connect ones
                 you trust: they see what your nanos send them.
             </p>
-            {problem && (
+            {typeof problem === 'string' && (
                 <p role="alert" className="mb-4 text-body text-destructive">
                     {problem}
                 </p>
@@ -53,7 +52,7 @@ export default function Connections({ servers, redirectAddress }: Props) {
                     key={adding.id}
                     preset={adding}
                     redirectAddress={redirectAddress}
-                    nanoId={props.crew.find(({ id }) => id === cameFrom)?.id}
+                    access={firstChoice(props.crew, url, picked)}
                     onClose={() => setAdding(null)}
                 />
             ) : (
