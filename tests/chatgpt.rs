@@ -474,7 +474,7 @@ async fn the_plans_own_errors_say_what_to_do(app: Application) -> laravel::Resul
 
     let cut_off = format!(
         "data: {}\n\n",
-        json!({ "type": "response.output_text.delta", "item_id": "m", "delta": "Hel" })
+        json!({ "type": "response.output_text.delta", "item_id": "m", "delta": "Hello" })
     );
     let _http = client::fake().with("api.openai.com/v1/responses", cut_off);
     assert!(send(&app, &user, &nano).await?.is_some());
