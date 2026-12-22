@@ -1,6 +1,8 @@
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 
+use crate::models::{Nano, Person, User};
+
 /// Create a fresh application for tests, reading `.env.testing` or `.env` with the overrides below.
 pub fn create() -> Application {
     configure().create()
@@ -15,6 +17,7 @@ pub fn configure() -> ApplicationBuilder {
             ("APP_ENV", "testing"),
             ("APP_DEBUG", "true"),
             ("ALLOW_REGISTRATION", "false"),
+            ("SIGN_UP_CODE", ""),
             ("BCRYPT_ROUNDS", "4"),
             ("BROADCAST_CONNECTION", "discard"),
             ("CACHE_STORE", "memory"),
@@ -31,4 +34,9 @@ pub fn configure() -> ApplicationBuilder {
             ("WORKFLOW_STORE", "memory"),
         ])
         .refresh_database()
+}
+
+/// Who hired a nano, for a test about someone who works alone.
+pub async fn owner(nano: &Nano) -> laravel::Result<Person> {
+    Ok(Person::from(&User::find_or_fail(nano.user_id).await?))
 }

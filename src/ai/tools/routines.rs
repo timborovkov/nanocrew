@@ -27,7 +27,15 @@ pub async fn create_routine(
 
     outcome(
         agent,
-        routines::add(&agent.nano, name, instruction, &when, author(agent, approved)).await?,
+        routines::add(
+            &agent.nano,
+            agent.gate.person(),
+            name,
+            instruction,
+            &when,
+            author(agent, approved),
+        )
+        .await?,
     )
     .await
 }
@@ -37,7 +45,7 @@ pub async fn create_routine(
 pub async fn list_routines(agent: &NanoAgent, call: ToolContext) -> laravel::Result<Value> {
     agent.check(&call, "list_routines", json!({})).await?;
 
-    let zone = routines::zone(agent.nano.user_id).await?;
+    let zone = routines::zone(agent.gate.person()).await?;
     let all = routines::of(agent.nano.id).await?;
     show(agent, &all).await?;
 
@@ -157,7 +165,7 @@ async fn outcome(agent: &NanoAgent, saved: Saved) -> laravel::Result<Value> {
         Saved::Done(routine) => {
             show(agent, std::slice::from_ref(&*routine)).await?;
 
-            Ok(describe(&routine, &routines::zone(routine.user_id).await?))
+            Ok(describe(&routine, &routines::zone(&*routine).await?))
         }
         Saved::Full => Err(laravel::abort_with(
             422,

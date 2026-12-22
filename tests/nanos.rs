@@ -2,14 +2,15 @@ use std::time::Duration;
 
 use app::actions::chats;
 use app::actions::memories;
-use app::actions::nanos::{Profile, hire, open_conversation};
+use app::actions::nanos::{Profile, hire, open_conversation, remove_leftover_computers};
 use app::actions::runs;
 use app::actions::transcripts::Transcript;
 use app::ai::NanoAgent;
-use app::models::{Nano, Run, RunStatus, Trigger, User};
+use app::models::{LeftoverComputer, Nano, Run, RunStatus, Trigger, User};
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::owner;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::model::create;
@@ -383,6 +384,7 @@ async fn a_run_that_keeps_getting_cut_off_is_given_up_on(app: Application) -> la
 
     create!(Run {
         nano: &nano,
+        user_id: nano.user_id,
         trigger: Trigger::Message,
         status: RunStatus::Running,
         prompt: "Hi",
@@ -406,7 +408,7 @@ async fn stopping_ends_the_run(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake_that_never_finishes());
     let _fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "Look around").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Look around").await?;
 
     while chat(&nano).await?["entries"][1].is_null() {
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -432,7 +434,7 @@ async fn a_stop_sent_right_after_a_message_counts(app: Application) -> laravel::
         .script([asks_to_list_files(), Reply::text("Done.")])
         .prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "Look around").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Look around").await?;
     laravel::resolve::<Runner>().await?.stop(nano.id);
     settle(&nano).await?;
 
@@ -456,9 +458,9 @@ async fn an_approval_is_used_up_before_its_command_runs(app: Application) -> lar
 
     let message = Transcript::load(&nano).await?.latest_reply().expect("a message");
 
-    assert!(runs::answer(&nano, message, &calls, true).await?);
+    assert!(runs::answer(&nano, owner(&nano).await?, message, &calls, true).await?);
     assert!(
-        !runs::answer(&nano, message, &calls, true).await?,
+        !runs::answer(&nano, owner(&nano).await?, message, &calls, true).await?,
         "a second answer counted"
     );
 
@@ -492,7 +494,7 @@ async fn a_message_shows_once_while_the_nano_thinks(app: Application) -> laravel
     app.swap(Sandbox::fake_that_never_finishes());
     let _fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "Look around").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Look around").await?;
 
     while !run(&nano).await?.prompt_saved {
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -514,7 +516,7 @@ async fn nothing_starts_while_a_nano_is_held(app: Application) -> laravel::Resul
     let runner = laravel::resolve::<Runner>().await?;
     let held = runner.reserve(nano.id).expect("a free nano");
 
-    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hi").await?;
 
     app.delete(format!("/nanos/{}", nano.id))
         .acting_as(&user)
@@ -588,6 +590,32 @@ async fn a_deletion_finishes_after_the_page_is_closed(app: Application) -> larav
 
     assert!(Nano::find(nano.id).await?.is_none());
     assert!(sandbox.start(&nano.sandbox).await.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_computer_that_could_not_be_removed_is_removed_later(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(true).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    sandbox.start(&nano.sandbox).await?;
+    sandbox.refuse_removals(true);
+
+    app.delete(format!("/nanos/{}", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect_to("/");
+    remove_leftover_computers(laravel::resolve().await?).await?;
+
+    assert!(Nano::find(nano.id).await?.is_none());
+    assert_eq!(LeftoverComputer::query().first_or_fail().await?.sandbox, nano.sandbox);
+    assert!(sandbox.is_running(&nano.sandbox).await?);
+
+    sandbox.refuse_removals(false);
+    remove_leftover_computers(laravel::resolve().await?).await?;
+
+    assert_eq!(LeftoverComputer::query().count().await?, 0);
+    assert!(!sandbox.is_running(&nano.sandbox).await?);
 
     Ok(())
 }

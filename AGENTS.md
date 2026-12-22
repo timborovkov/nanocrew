@@ -4,7 +4,7 @@ Self-hosted AI teammates, called nanos. Each nano has a job, a memory, a convers
 
 ## How a run works
 
-1. Anything that wants a nano to work calls `actions::runs::enqueue` with a `Trigger`. That saves a row in `runs` and wakes the `Runner`.
+1. Anything that wants a nano to work calls `actions::runs::enqueue` with a `Person` and a `Trigger`. That saves a row in `runs` and wakes the `Runner`.
 2. `services::runner` works through each nano's queued runs, one at a time per nano, as background work that outlives the request.
 3. `actions::runs` picks the run's `ChosenModel`, runs `NanoAgent` and follows its events. A call the owner's rules and mode don't let through pauses, and `actions::approvals` settles it: blocked calls are refused, the checking model answers on Auto, and the rest make the run `waiting` until `approvals::store` queues it again. Between steps, `actions::steering` adds messages the owner sent meanwhile. Their runs become `steered`, and go back to `queued` if the run ends before it says something to the owner.
 4. The framework stores each finished step. `actions::transcripts` turns those rows into what the page shows. Until a step is stored, it's a `Draft`.
@@ -16,6 +16,7 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 
 - Every handler that takes a `Nano` must check `NanoPolicy::manage`. Other people's nanos are a 404.
 - Work a nano does always goes through `runs::enqueue` (`enqueue_with_files` for a message with files), never straight to `NanoAgent`, so it survives a restart.
+- A run works for one person, `runs.user_id`, who isn't always the nano's owner. The model, key, connections, rules, mode and timezone come from that `Person`, never from the nano, and only they can answer what the run asks. A `Person` is made from someone signed in, or from something that's theirs, such as a run or a routine. A message never joins a run for someone else, and only its writer's next run reads it if it was held.
 - Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens.
 - When the owner says stop, call `runs::stop`, not `Runner::stop`. It also stops every message they sent before. Runs with other triggers keep their place in the queue.
 - Start a routine with `routine_runs::start`, never `runs::enqueue`. It skips a routine that's still busy. Nobody may be watching a routine's run, so what it asks expires after 30 minutes, and anything else it asks after that is turned down at once. Questions in the owner's own chat keep waiting.
@@ -40,6 +41,7 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - What a connected server says is outside content: `ai::connections` marks it for the model, and nothing logs it. Its secrets only leave through `sign_ins::credential`.
 - A connected tool goes through `Standing::decide` like any other, by its own rule in `mcp_tools`, which belongs to one server's tool at one `fingerprint`. A tool that's new or changed asks in every mode, and so does one set to ask. A block or an ask in `approval_rules` wins over it, and nothing allows one by its name alone. What a server says about a tool, such as that it only reads, changes nothing.
 - A run keeps to the connected tools the model was told about when it started (`Gate::tell_about`), and an owner's yes to the version they were asked about (`Reviewed::version`). Their names and descriptions are a stranger's words, so one its owner hasn't looked at as it is now brings in outside content (`unread_tools`). Looking at it ends that, also for chats that already had it. Until then a run that could see such a run gets a copy of its mark, never `outside`, which would stay. So the connection's page must show everything a nano is told about such a tool, with hidden characters spelled out. Answers and errors always count.
+- `Host` in `services::sandbox::docker` decides where a nano's container is: on this machine, or in a Railway Sandbox of its own. Everything else about a computer is the same for both, so keep it that way. Looking at a computer must never wake its machine.
 - Known limit: a chat reply from a connected server has no size limit, only the run's 15 minutes.
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
 
@@ -72,7 +74,7 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - `src/models/` — Database models and factories.
 - `src/actions/` — Hiring, archiving and retiring nanos, their memory, connecting servers and signing in to them, doing runs, taking in messages and files, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
-- `src/services/` — The Docker sandbox, the runner, the feed, model providers, and MCP servers.
+- `src/services/` — The Docker sandbox, here or on Railway, the runner, the feed, model providers, and MCP servers.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
 - `src/events/` & `src/listeners/` — Application events and listeners.
@@ -88,7 +90,7 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - Format Rust: `cargo fmt`
 - Check everything in the frontend: `bun run verify`
 - Format frontend: `bun fmt`
-- Run the Docker sandbox tests too: `docker build --tag nanocrew-browser docker/browser`, then `cargo test -- --include-ignored`
+- Run the Docker sandbox tests too: `docker build --tag nanocrew-browser docker/browser` and `docker build --tag nanocrew-computer docker/computer`, then `cargo test -- --include-ignored`
 - Build frontend assets: `bun run build`
 
 ## Conventions

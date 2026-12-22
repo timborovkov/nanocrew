@@ -80,7 +80,7 @@ impl Delivery {
         Ok(Self {
             run_id: run.id,
             said: run.prompt.clone(),
-            told: routine_runs::told(nano, run).await?.or(files),
+            told: routine_runs::told(run).await?.or(files),
             images,
         })
     }

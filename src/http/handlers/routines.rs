@@ -27,8 +27,22 @@ pub struct EditRoutine {
     pub active: Sometimes<bool>,
 }
 
-pub async fn store(nano: Nano, Valid(input): Valid<NewRoutine>) -> laravel::Result<Redirect> {
-    reply(routines::add(&nano, &input.name, &input.instruction, &input.when, Author::Owner).await?)
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    nano: Nano,
+    Valid(input): Valid<NewRoutine>,
+) -> laravel::Result<Redirect> {
+    reply(
+        routines::add(
+            &nano,
+            &user,
+            &input.name,
+            &input.instruction,
+            &input.when,
+            Author::Owner,
+        )
+        .await?,
+    )
 }
 
 pub async fn update(routine: Routine, Valid(input): Valid<EditRoutine>) -> laravel::Result<Redirect> {

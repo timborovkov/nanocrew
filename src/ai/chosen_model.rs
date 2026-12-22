@@ -5,7 +5,7 @@ use laravel::ai::{Agent, InsufficientCredits, Overloaded, PendingPrompt, Provide
 use laravel::config::ai::{Ai, ProviderConfig};
 use laravel::http::client::{self, ConnectionError};
 
-use crate::models::{ModelConnection, Nano, Provider, User};
+use crate::models::{ModelConnection, Nano, Person, Provider, User};
 use crate::services::addresses::Address;
 use crate::services::providers::{self, Access, Refusal};
 
@@ -13,7 +13,8 @@ const NO_MODEL: &str = "No model is connected yet. Connect one in Settings, unde
 const TURNED_DOWN: &str = "The model's provider turned the request down. Try again, or choose another model.";
 const UNKNOWN: &str = "Something went wrong. Check your AI provider settings and the server log.";
 
-/// The model and key one run uses: the nano's own, or its owner's main one, or the server's.
+/// The model and key one run uses: what its person picked for the nano, or their main one, or the
+/// server's.
 pub struct ChosenModel {
     connected: Option<Connected>,
 }
@@ -27,13 +28,17 @@ struct Connected {
 }
 
 impl ChosenModel {
-    pub async fn of(nano: &Nano) -> laravel::Result<Self> {
-        let own = nano.model_connection_id.zip(nano.model_name.clone());
+    pub async fn of(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Self> {
+        let person = person.into();
+        let own = nano
+            .model_connection_id
+            .zip(nano.model_name.clone())
+            .filter(|_| person.set_up(nano));
         let choice = match own {
             Some(own) => Some(own),
             None => {
-                let owner = User::find_or_fail(nano.user_id).await?;
-                owner.model_connection_id.zip(owner.model_name)
+                let user = User::find_or_fail(person.id()).await?;
+                user.model_connection_id.zip(user.model_name)
             }
         };
 
@@ -41,28 +46,29 @@ impl ChosenModel {
             return Ok(Self { connected: None });
         };
 
-        Ok(Self::connected(nano.user_id, connection_id, model)
+        Ok(Self::connected(person, connection_id, model)
             .await?
             .unwrap_or(Self { connected: None }))
     }
 
     /// The model someone picked to check actions, or nothing if they haven't or it's gone. It's never
     /// swapped for another one, because they didn't choose that to decide for them.
-    pub async fn for_approvals(user_id: u64) -> laravel::Result<Option<Self>> {
-        let user = User::find_or_fail(user_id).await?;
+    pub async fn for_approvals(person: impl Into<Person>) -> laravel::Result<Option<Self>> {
+        let person = person.into();
+        let user = User::find_or_fail(person.id()).await?;
 
         match (user.approval_connection_id, user.approval_model_name) {
-            (Some(connection_id), Some(model)) => Self::connected(user_id, connection_id, model).await,
+            (Some(connection_id), Some(model)) => Self::connected(person, connection_id, model).await,
             (None, Some(model)) if server_model().as_ref() == Some(&model) => Ok(Some(Self { connected: None })),
             _ => Ok(None),
         }
     }
 
-    async fn connected(user_id: u64, connection_id: u64, model: String) -> laravel::Result<Option<Self>> {
+    async fn connected(person: Person, connection_id: u64, model: String) -> laravel::Result<Option<Self>> {
         // Never someone else's key, whatever the row says...
         let connection = ModelConnection::query()
             .filter(ModelConnection::id.eq(connection_id))
-            .filter(ModelConnection::user_id.eq(user_id))
+            .filter(ModelConnection::user_id.eq(person.id()))
             .first()
             .await?;
 

@@ -20,7 +20,7 @@ use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::{connections, uploads};
 use crate::ai::memory::Shown;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
-use crate::models::{Nano, Reviewed, Run, RunStatus, Trigger};
+use crate::models::{Nano, Person, Reviewed, Run, RunStatus, Trigger};
 use crate::services::approvals::Declared;
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
@@ -57,30 +57,41 @@ impl From<bool> for Answer {
     }
 }
 
-/// Queue work for a nano and start on it right away if it's free.
-pub async fn enqueue(nano: &Nano, trigger: Trigger, prompt: &str) -> laravel::Result<Run> {
-    enqueue_with_files(nano, trigger, prompt, &[]).await
+/// Queue work for a nano and start on it right away if it's free. The run uses this person's accounts
+/// and rules, and only they can answer what it asks.
+pub async fn enqueue(nano: &Nano, person: impl Into<Person>, trigger: Trigger, prompt: &str) -> laravel::Result<Run> {
+    enqueue_with_files(nano, person, trigger, prompt, &[]).await
 }
 
 /// `enqueue`, for a message that something else passes on: another nano, a helper with its answer, or
-/// a routine. `outside` says whether whoever wrote it had taken in outside content, so the mark
-/// follows the words. A nano's tool gets it from `Gate::has_outside`, and anything else from
+/// a routine. The person is whoever that work was for, which a nano's tool gets from `Gate::person`.
+///
+/// `outside` says whether whoever wrote it had taken in outside content, so the mark follows the words.
+/// A nano's tool gets it from `Gate::has_outside`, and anything else from
 /// `approvals::has_outside_content`.
-pub async fn enqueue_carrying(nano: &Nano, trigger: Trigger, prompt: &str, outside: bool) -> laravel::Result<Run> {
-    queue(nano, trigger, prompt, &[], outside).await
+pub async fn enqueue_carrying(
+    nano: &Nano,
+    person: impl Into<Person>,
+    trigger: Trigger,
+    prompt: &str,
+    outside: bool,
+) -> laravel::Result<Run> {
+    queue(nano, person.into(), trigger, prompt, &[], outside).await
 }
 
 pub async fn enqueue_with_files(
     nano: &Nano,
+    person: impl Into<Person>,
     trigger: Trigger,
     prompt: &str,
     files: &[UploadedFile],
 ) -> laravel::Result<Run> {
-    queue(nano, trigger, prompt, files, false).await
+    queue(nano, person.into(), trigger, prompt, files, false).await
 }
 
 async fn queue(
     nano: &Nano,
+    person: Person,
     trigger: Trigger,
     prompt: &str,
     files: &[UploadedFile],
@@ -96,6 +107,7 @@ async fn queue(
 
         let run = create!(Run {
             nano: nano,
+            user_id: person.id(),
             trigger: trigger,
             status: RunStatus::Queued,
             prompt: prompt,
@@ -124,18 +136,20 @@ async fn queue(
 
 /// Answer the approval a nano is waiting on, and let it carry on.
 ///
-/// Returns false if those exact calls aren't waiting any more.
+/// Returns false if those exact calls aren't waiting for this person any more.
 pub async fn answer(
     nano: &Nano,
+    person: impl Into<Person>,
     message_id: u64,
     calls: &[String],
     answer: impl Into<Answer>,
 ) -> laravel::Result<bool> {
-    let answer = answer.into();
+    let (person, answer) = (person.into(), answer.into());
 
     let answered = db::transaction(async |_tx| {
         let waiting = Run::query()
             .filter(Run::nano_id.eq(nano.id))
+            .filter(Run::user_id.eq(person.id()))
             .filter(Run::status.eq(RunStatus::Waiting))
             .first()
             .await?;
@@ -161,7 +175,7 @@ pub async fn answer(
                 return Err(laravel::abort_with(422, "This can only be allowed once."));
             };
 
-            approvals::always_allow(nano.user_id, offer).await?;
+            approvals::always_allow(person, offer).await?;
         }
 
         update!(run {
@@ -180,7 +194,7 @@ pub async fn answer(
     if answered {
         // Other pages show the rules too...
         if answer == Answer::Always {
-            connections::tell(nano.user_id).await?;
+            connections::tell(person).await?;
         }
 
         start(nano).await?;
@@ -199,17 +213,20 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
         .await
 }
 
-/// Stop what a nano is doing, and everything its owner asked for before now. Work that something
-/// else started keeps its place in the queue.
+/// Stop what a nano is doing, and everything this person asked for before now. What others asked for
+/// and work that something else started keep their place in the queue.
 ///
 /// Messages the nano hasn't read stay in the chat. It reads them when the owner writes again.
-pub async fn stop(nano: &Nano) -> laravel::Result<()> {
+pub async fn stop(nano: &Nano, person: impl Into<Person>) -> laravel::Result<()> {
+    let person = person.into();
+
     let running = db::transaction(async |_tx| {
         // These may have joined a run that a restart put back in the queue...
-        steering::let_go(nano).await?;
+        steering::let_go_of(nano, person).await?;
 
         Run::query()
             .filter(Run::nano_id.eq(nano.id))
+            .filter(Run::user_id.eq(person.id()))
             .filter(Run::status.eq(RunStatus::Queued))
             .filter(Run::trigger.eq(Trigger::Message))
             .update()
@@ -247,6 +264,15 @@ pub async fn held(nano: &Nano) -> laravel::Result<Vec<Run>> {
         .order_by(Run::id.asc())
         .get()
         .await
+}
+
+/// The ones this person wrote. Only their own work may take them in.
+pub async fn held_for(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Vec<Run>> {
+    let person = person.into();
+    let mut held = held(nano).await?;
+    held.retain(|run| Person::from(run) == person);
+
+    Ok(held)
 }
 
 /// Queue a run that was cut off, or give up on it if it keeps happening.
@@ -364,7 +390,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 
 async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Result<Outcome> {
     // Chosen once, so changing a model or key never disturbs a run that already started...
-    let model = ChosenModel::of(&nano).await?;
+    let model = ChosenModel::of(&nano, &*run).await?;
     let mut transcript = Transcript::load(&nano).await?;
     let pending = transcript.pending_approvals();
 
@@ -389,10 +415,10 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     let earlier = history::Slot::default();
     let agent = || {
-        NanoAgent::new(nano.clone(), browser)
+        NanoAgent::new(nano.clone(), gate.clone(), browser)
             .connected_to(connections.clone())
             .taking_in(steering(run, progress))
-            .continuing(shown.clone(), gate.clone())
+            .continuing(shown.clone())
             .working_on(run, earlier.clone())
     };
     let tools = agent().tools();
@@ -485,7 +511,7 @@ fn meta(run: &Run, trigger: Trigger) -> Value {
 /// Lets the owner's messages join the run between its steps. Only their own work takes them in.
 /// Anything else keeps to its task.
 fn steering(run: &Run, progress: &Progress) -> Option<Steering> {
-    (run.trigger == Trigger::Message).then(|| Steering::new(run.id, progress.announcer()))
+    (run.trigger == Trigger::Message).then(|| Steering::new(run, progress.announcer()))
 }
 
 /// Give the model the message a run is for, with its files.
@@ -497,7 +523,7 @@ async fn deliver(
 ) -> laravel::Result<PendingPrompt<NanoAgent>> {
     // The owner is back, so the nano can read what it missed...
     if run.trigger == Trigger::Message {
-        for held in held(nano).await? {
+        for held in held_for(nano, run).await? {
             deliveries::catch_up(nano, &held).await?;
         }
     }
