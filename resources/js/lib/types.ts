@@ -18,7 +18,7 @@ export interface RuleTarget {
 
 export interface Rule extends RuleTarget {
     id: number;
-    effect: 'allow' | 'block';
+    effect: 'allow' | 'ask' | 'block';
 }
 
 /** One call its owner has to answer. */

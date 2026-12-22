@@ -1,4 +1,6 @@
-use laravel::ai::{self, Agent, Approval, ContentPart, Message, PendingStep, Role, Tool, ToolDefinition, Tools};
+use laravel::ai::{
+    self, Agent, Approval, ContentPart, Message, PendingStep, Role, Tool, ToolContext, ToolDefinition, Tools,
+};
 use laravel::container::Inject;
 use laravel::prelude::*;
 use serde_json::{Value, json};
@@ -41,6 +43,12 @@ impl NanoAgent {
         Self { shown, gate, ..self }
     }
 
+    /// Every tool calls this before it does anything, with whatever `Declared::of` goes by. The
+    /// framework only asks at the start of a step.
+    pub(super) async fn check(&self, call: &ToolContext, tool: &str, arguments: Value) -> laravel::Result<()> {
+        self.gate.check(&self.nano, call, tool, &arguments).await
+    }
+
     /// Everything it can use. Which of these wait for an answer is declared in
     /// `services/approvals.rs`, and `tools` puts them all behind that.
     fn offered(&self) -> Tools<Self> {
@@ -74,11 +82,14 @@ impl NanoAgent {
 #[ai::tool(sequential)]
 async fn run_command(
     agent: &NanoAgent,
+    call: ToolContext,
     sandbox: Inject<Sandbox>,
     /// The command, run with sh.
     #[validate(min_length = 1, max_length = 10_000)]
     command: String,
 ) -> laravel::Result<Value> {
+    agent.check(&call, "run_command", json!({})).await?;
+
     let result = sandbox.run(&agent.nano.sandbox, &command).await?;
 
     Ok(json!(result))
@@ -136,7 +147,7 @@ impl Agent for NanoAgent {
         // Messages join first. The other two only change what this step sends, so nothing they do
         // may end up in the history that this keeps...
         let step = take_in_messages(self, step).await?;
-        self.gate.refresh(&self.nano).await?;
+        self.gate.next_step(&self.nano).await?;
 
         memory::include(self, without_empty_replies(step)).await
     }

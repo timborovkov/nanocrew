@@ -7,7 +7,7 @@ use serde_json::Value;
 /// page spells out for them. `tests/fixtures/hidden-characters.json` holds both to the same answers.
 ///
 /// Emoji, and scripts that join letters, need some invisible characters. Those are fine where they
-/// belong, and nowhere else.
+/// belong, after something that can be seen, and nowhere else.
 static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     let pattern = r"(?x)
         \p{Extended_Pictographic}[\u{FE0F}\p{Emoji_Modifier}]?
@@ -16,11 +16,12 @@ static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
         | \u{1F3F4}\u{E0067}\u{E0062}
             (?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}
         | (?<joined>
-            [\p{scx=Arab}\p{scx=Syrc}\p{scx=Mong}\p{scx=Deva}\p{scx=Bengali}\p{scx=Guru}\p{scx=Gujr}\p{scx=Orya}
+            [[\p{scx=Arab}\p{scx=Syrc}\p{scx=Mong}\p{scx=Deva}\p{scx=Bengali}\p{scx=Guru}\p{scx=Gujr}\p{scx=Orya}
              \p{scx=Taml}\p{scx=Telu}\p{scx=Knda}\p{scx=Mlym}\p{scx=Sinh}\p{scx=Mymr}\p{scx=Khmr}]
+             --\p{Default_Ignorable_Code_Point}]
             [\u{200C}\u{200D}])
         | (?<varied>
-            \p{Script=Mongolian}[\u{180B}-\u{180D}\u{180F}]
+            [\p{Script=Mongolian}--\p{Default_Ignorable_Code_Point}][\u{180B}-\u{180D}\u{180F}]
             | \p{Script=Han}[\u{E0100}-\u{E01EF}])
         | (?<hidden>
             [\p{Cc}--[\t\n]]

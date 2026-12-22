@@ -1,7 +1,7 @@
 import { router, useForm, usePage } from '@inertiajs/react';
 import { PencilIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, MouseEvent } from 'react';
 
 import Field from '@/components/Field';
 import {
@@ -57,7 +57,12 @@ export default function MemoryList({ memories, action }: Props) {
             )}
             <ul className="space-y-2">
                 {found.map(({ memory, gone }) => (
-                    <li key={memory.id} className="rounded-xl border bg-card p-3">
+                    <li
+                        key={memory.id}
+                        // Takes the focus when the button that had it goes away...
+                        tabIndex={-1}
+                        className="rounded-xl border bg-card p-3 outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    >
                         {editing.some(({ id }) => id === memory.id) ? (
                             <EditMemory
                                 memory={memory}
@@ -144,9 +149,11 @@ function Entry({ memory, onEdit }: { memory: Memory; onEdit: () => void }) {
 function Unchecked({ memory }: { memory: Memory }) {
     const { transform, patch, processing } = useForm({});
 
-    function keep() {
+    function keep(event: MouseEvent<HTMLButtonElement>) {
+        const entry = event.currentTarget.closest('li');
+
         transform(() => ({ text: memory.text, seen: memory.text }));
-        patch(`/memories/${memory.id}`, inBackground);
+        patch(`/memories/${memory.id}`, { ...inBackground, onSuccess: () => entry?.focus() });
     }
 
     return (

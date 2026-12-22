@@ -20,7 +20,7 @@ import type { ApprovalMode, MainModel, Rule } from '@/lib/types';
 
 const RULES_URL = '/settings/approval-rules';
 const SITE = 'site';
-const EFFECTS = { allow: 'Allow', block: 'Block' };
+const EFFECTS = { allow: 'Allow', ask: 'Ask', block: 'Block' };
 
 interface ListedTool {
     name: string;
@@ -82,7 +82,15 @@ export default function Approvals({
                         ))}
                     </ul>
                 )}
-                <AddRule tools={approvalTools} />
+                {/* One that has a rule already is changed in the list above. */}
+                <AddRule
+                    tools={approvalTools.filter(
+                        ({ name }) =>
+                            !approvalRules.some(
+                                ({ kind, value }) => kind === 'tool' && value === name,
+                            ),
+                    )}
+                />
             </section>
         </div>
     );
@@ -194,6 +202,7 @@ function EffectSelect({ id, label, effect, canAllow, onChange }: EffectSelectPro
                 <SelectItem value="allow" disabled={!canAllow}>
                     {EFFECTS.allow}
                 </SelectItem>
+                <SelectItem value="ask">{EFFECTS.ask}</SelectItem>
                 <SelectItem value="block">{EFFECTS.block}</SelectItem>
             </SelectContent>
         </Select>
@@ -201,7 +210,8 @@ function EffectSelect({ id, label, effect, canAllow, onChange }: EffectSelectPro
 }
 
 function AddRule({ tools }: { tools: ListedTool[] }) {
-    const [target, setTarget] = useState(SITE);
+    const [picked, setTarget] = useState(SITE);
+    const target = tools.some(({ name }) => name === picked) ? picked : SITE;
     const { data, setData, transform, post, processing, errors, reset, clearErrors } = useForm<{
         value: string;
         effect: Rule['effect'];
@@ -210,7 +220,7 @@ function AddRule({ tools }: { tools: ListedTool[] }) {
     const kind = isSite ? 'site' : 'tool';
     const value = isSite ? data.value : target;
     const allowed = canAllow(tools, { kind, value });
-    const effect = allowed ? data.effect : 'block';
+    const effect = allowed || data.effect !== 'allow' ? data.effect : 'block';
     const covered = isSite ? ruleSite(value, effect) : value;
     const names: Record<string, string> = {
         [SITE]: 'A site',

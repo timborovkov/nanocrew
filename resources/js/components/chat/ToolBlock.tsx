@@ -1,5 +1,5 @@
 import Screenshot from '@/components/Screenshot';
-import { describeTool, lineCount, memoryNote } from '@/lib/tools';
+import { describeTool, lineCount, memoryNote, whyNotRun } from '@/lib/tools';
 import type { ToolView } from '@/lib/tools';
 import type { Question, ToolUse } from '@/lib/types';
 
@@ -58,8 +58,10 @@ export default function ToolBlock({ nanoId, use, asked, held, working }: Props) 
 }
 
 function statusOf(use: ToolUse, view: ToolView, working: boolean): string {
-    if (use.denied) {
-        return 'not run';
+    const reason = whyNotRun(use);
+
+    if (reason) {
+        return reason;
     }
 
     if (use.failed) {

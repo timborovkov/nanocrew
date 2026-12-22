@@ -53,7 +53,7 @@ pub async fn update(
     let user_id = approval_rule.user_id;
 
     if !fits(approval_rule.kind, &approval_rule.value, input.effect) {
-        invalid!(effect => "This tool can only be blocked.");
+        invalid!(effect => "This tool can't be always allowed.");
     }
 
     approvals::change_rule(approval_rule, input.effect).await?;
@@ -81,6 +81,6 @@ fn fits(kind: RuleKind, value: &str, effect: Effect) -> bool {
     match (kind, Declared::of(value).reach, effect) {
         (RuleKind::Site, _, _) | (_, Reach::Acts | Reach::Visits(_), _) => true,
         (RuleKind::Tool, Reach::Unknown, _) => false,
-        (RuleKind::Tool, _, effect) => effect == Effect::Block,
+        (RuleKind::Tool, _, effect) => effect != Effect::Allow,
     }
 }

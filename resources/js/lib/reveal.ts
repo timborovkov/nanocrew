@@ -4,14 +4,14 @@
 const PICTURE = String.raw`\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]?`;
 
 // Emoji, and scripts that join letters, need some invisible characters. Those are fine where they
-// belong, and nowhere else.
+// belong, after something that can be seen, and nowhere else.
 const NORMAL = [
     String.raw`${PICTURE}(?:\u200D${PICTURE})+`,
     String.raw`\p{Emoji}[\uFE0E\uFE0F]\u20E3?`,
     // The flags of England, Scotland and Wales are spelled out in characters of their own...
     String.raw`\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`,
-    String.raw`(?<=[\p{scx=Arab}\p{scx=Syrc}\p{scx=Mong}\p{scx=Deva}\p{scx=Bengali}\p{scx=Guru}\p{scx=Gujr}\p{scx=Orya}\p{scx=Taml}\p{scx=Telu}\p{scx=Knda}\p{scx=Mlym}\p{scx=Sinh}\p{scx=Mymr}\p{scx=Khmr}])[\u200C\u200D](?!\p{Cf})`,
-    String.raw`(?<=\p{Script=Mongolian})[\u180B-\u180D\u180F](?!\p{Default_Ignorable_Code_Point})`,
+    String.raw`(?<=[[\p{scx=Arab}\p{scx=Syrc}\p{scx=Mong}\p{scx=Deva}\p{scx=Bengali}\p{scx=Guru}\p{scx=Gujr}\p{scx=Orya}\p{scx=Taml}\p{scx=Telu}\p{scx=Knda}\p{scx=Mlym}\p{scx=Sinh}\p{scx=Mymr}\p{scx=Khmr}]--\p{Default_Ignorable_Code_Point}])[\u200C\u200D](?!\p{Cf})`,
+    String.raw`(?<=[\p{Script=Mongolian}--\p{Default_Ignorable_Code_Point}])[\u180B-\u180D\u180F](?!\p{Default_Ignorable_Code_Point})`,
     String.raw`(?<=\p{Script=Han})[\u{E0100}-\u{E01EF}](?!\p{Default_Ignorable_Code_Point})`,
 ].join('|');
 

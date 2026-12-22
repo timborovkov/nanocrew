@@ -1016,6 +1016,288 @@ async fn only_the_calls_that_need_the_owner_are_on_the_card(app: Application) ->
     Ok(())
 }
 
+/// Start a step whose first command takes a while, and wait until it's under way.
+async fn start_slow_step(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
+    runs::enqueue(nano, Trigger::Message, "Go").await?;
+
+    under_way(nano, sandbox).await
+}
+
+async fn under_way(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
+    for _ in 0..500 {
+        if sandbox.is_running(&nano.sandbox).await? {
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("the command never started");
+}
+
+fn slow_step(tool: &str, arguments: Value) -> Reply {
+    Reply::calls(vec![
+        ("run_command".to_owned(), json!({ "command": "sleep 60" })),
+        (tool.to_owned(), arguments),
+    ])
+}
+
+#[laravel::test]
+async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application) -> laravel::Result<()> {
+    let site = "https://example.com/";
+    let tools = serde_json::to_value(tools())?;
+    let names = tools
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|tool| tool["name"].as_str());
+
+    for tool in names.map(|name| name.expect("a name")) {
+        let arguments = match tool {
+            "run_command" => json!({ "command": "ls" }),
+            "write_file" => json!({ "path": "a.txt", "content": "a" }),
+            "edit_file" => json!({ "path": "a.txt", "old": "a", "new": "b" }),
+            "read_file" => json!({ "path": "a.txt" }),
+            "list_files" => json!({ "folder": "" }),
+            "open_page" => json!({ "address": site }),
+            "click" => json!({ "site": site, "target": "e1", "label": "More" }),
+            "type_text" => json!({ "site": site, "target": "e1", "label": "More", "text": "a", "submit": false }),
+            "read_page" | "take_screenshot" => json!({}),
+            "remember" => json!({ "fact": "Likes oats." }),
+            "correct_memory" => json!({ "id": 1, "fact": "Likes oats." }),
+            "forget_memory" => json!({ "id": 1 }),
+            "recall_memory" => json!({ "query": "oats" }),
+            other => panic!("say what to call {other} with, so it's checked here too"),
+        };
+        let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+        let (user, nano) = nano(ApprovalMode::Never).await?;
+        let _fake = ai::fake()
+            .script::<NanoAgent>([slow_step(tool, arguments), Reply::text("OK.")])
+            .prevent_stray_prompts();
+
+        start_slow_step(&nano, &sandbox).await?;
+        rule(&user, RuleKind::Tool, tool, Effect::Block).await?;
+        sandbox.finish_command();
+        settle(&nano).await?;
+
+        let chat = chat(&nano).await?;
+        assert_eq!(chat["entries"][1]["output"]["value"]["output"], "finished", "{chat}");
+        assert!(
+            chat["entries"][2].to_string().contains("blocked this tool"),
+            "{tool}: {chat}"
+        );
+        assert_eq!(latest_run(&nano).await?.status, RunStatus::Completed);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_site_blocked_during_a_step_is_not_opened(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (user, nano) = nano(ApprovalMode::Never).await?;
+    let _fake = ai::fake()
+        .script::<NanoAgent>([
+            slow_step("open_page", json!({ "address": "https://www.example.com" })),
+            Reply::text("OK."),
+        ])
+        .prevent_stray_prompts();
+
+    start_slow_step(&nano, &sandbox).await?;
+    rule(&user, RuleKind::Site, "example.com", Effect::Block).await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    assert!(
+        chat(&nano).await?["entries"][2]
+            .to_string()
+            .contains("blocked www.example.com")
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_approved_step_follows_changes_too(app: Application) -> laravel::Result<()> {
+    for (blocks, written) in [(false, 1), (true, 0)] {
+        let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+        let (user, nano) = nano(ApprovalMode::Ask).await?;
+        let _fake = ai::fake()
+            .script::<NanoAgent>([slow_step("write_file", json!({ "path": "a.txt", "content": "a" }))])
+            .script::<NanoAgent>([Reply::text("OK.")])
+            .prevent_stray_prompts();
+
+        say(&nano, "Go").await?;
+        app.post(format!("/nanos/{}/approvals", nano.id))
+            .acting_as(&user)
+            .json(answer(&chat(&nano).await?, true, false))
+            .await
+            .assert_redirect();
+        under_way(&nano, &sandbox).await?;
+
+        if blocks {
+            rule(&user, RuleKind::Tool, "write_file", Effect::Block).await?;
+        }
+
+        sandbox.finish_command();
+        settle(&nano).await?;
+
+        assert_eq!(latest_run(&nano).await?.status, RunStatus::Completed);
+        assert_eq!(sandbox.list_files(&nano.sandbox, "").await?.entries.len(), written);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn asking_again_during_a_step_holds_the_rest_of_it(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (mut user, nano) = nano(ApprovalMode::Never).await?;
+    let write = json!({ "path": "a.txt", "content": "a" });
+    let _fake = ai::fake()
+        .script::<NanoAgent>([slow_step("write_file", write.clone()), Reply::call("write_file", write)])
+        .prevent_stray_prompts();
+
+    start_slow_step(&nano, &sandbox).await?;
+    update!(user {
+        approval_mode: ApprovalMode::Ask
+    })
+    .await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    // The one in that step didn't run, and trying it again asks...
+    assert!(sandbox.list_files(&nano.sandbox, "").await?.entries.is_empty());
+    let chat = chat(&nano).await?;
+    assert!(chat["entries"][2].to_string().contains("wants to be asked"), "{chat}");
+    assert_eq!(chat["approvals"][0]["tool"], "write_file");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_crash_leaves_no_call_without_a_result_whatever_its_id(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+
+    for ids in [["", ""], ["same", "same"], ["", "b"]] {
+        let (_, nano) = nano(ApprovalMode::Never).await?;
+        let calls: Vec<_> = ids
+            .into_iter()
+            .zip(["a", "b"])
+            .map(|(id, text)| laravel::ai::ToolCall {
+                id: id.to_owned(),
+                name: "remember".to_owned(),
+                arguments: json!({ "fact": text }),
+                result_id: None,
+            })
+            .collect();
+        let done = laravel::ai::ToolResult {
+            id: calls[0].id.clone(),
+            name: calls[0].name.clone(),
+            arguments: calls[0].arguments.clone(),
+            output: laravel::ai::ToolOutput::text("Remembered."),
+            result_id: None,
+            failed: false,
+            denied: false,
+        };
+        let mut reply = laravel::ai::Message::assistant("");
+        reply.content = calls.into_iter().map(laravel::ai::ContentPart::ToolCall).collect();
+
+        for (role, message) in [
+            ("user", laravel::ai::Message::user("Hi")),
+            ("assistant", reply),
+            ("tool", laravel::ai::Message::tool_results(vec![done])),
+        ] {
+            db::table("agent_conversation_messages")
+                .insert(values! {
+                    conversation_id: nano.conversation_id.as_str(),
+                    agent: "NanoAgent",
+                    role: role,
+                    status: "completed",
+                    content: "",
+                    payload: serde_json::to_string(&message)?,
+                    created_at: laravel::now(),
+                })
+                .await?;
+        }
+
+        let _fake = ai::fake()
+            .script::<NanoAgent>([Reply::text("OK.")])
+            .prevent_stray_prompts();
+        say(&nano, "Still there?").await?;
+
+        let chat = chat(&nano).await?;
+        let outputs = [1, 2].map(|entry| {
+            chat["entries"][entry]["output"]["value"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        });
+        assert_eq!(outputs[0], "Remembered.", "{ids:?}: {chat}");
+        assert!(outputs[1].starts_with("Interrupted"), "{ids:?}: {chat}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_no_holds_until_the_owner_says_something_else(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(ApprovalMode::Ask).await?;
+    let _fake = ai::fake()
+        .script::<NanoAgent>([command("rm notes")])
+        // The same again is refused without a card, and something else asks...
+        .script::<NanoAgent>([command("rm notes")])
+        .script::<NanoAgent>([command("ls")])
+        .script::<NanoAgent>([Reply::text("OK.")])
+        .script::<NanoAgent>([command("rm notes")])
+        .prevent_stray_prompts();
+
+    say(&nano, "Tidy up").await?;
+    send(&app, &user, &nano, &answer(&chat(&nano).await?, false, false))
+        .await?
+        .assert_redirect();
+    let waiting = chat(&nano).await?;
+    assert!(waiting.to_string().contains("already said no to this"), "{waiting}");
+    assert_eq!(waiting["approvals"][0]["arguments"]["command"], "ls");
+    send(&app, &user, &nano, &answer(&waiting, false, false))
+        .await?
+        .assert_redirect();
+    assert_eq!(latest_run(&nano).await?.status, RunStatus::Completed);
+
+    say(&nano, "Remove my notes after all").await?;
+    assert_eq!(chat(&nano).await?["approvals"][0]["arguments"]["command"], "rm notes");
+    assert!(sandbox.commands().is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn always_ask_puts_the_owner_before_the_checking_model(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(ApprovalMode::Auto).await?;
+    rule(&user, RuleKind::Tool, "run_command", Effect::Ask).await?;
+    let _fake = ai::fake()
+        .script::<NanoAgent>([command("ls")])
+        .script::<NanoAgent>([command("ls"), Reply::text("Done.")])
+        .prevent_stray_prompts();
+
+    say(&nano, "List my files").await?;
+    let waiting = chat(&nano).await?;
+    assert_eq!(waiting["approvals"].as_array().map(Vec::len), Some(1));
+
+    // Always allow takes the place of always asking...
+    send(&app, &user, &nano, &answer(&waiting, true, true))
+        .await?
+        .assert_redirect();
+    assert_eq!(latest_run(&nano).await?.status, RunStatus::Completed);
+    assert_eq!(sandbox.commands().len(), 2);
+    let rules = approvals::rules(user.id).await?;
+    assert_eq!((rules.len(), rules[0].effect), (1, Effect::Allow));
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn an_approved_correction_changes_only_what_the_nano_saw(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
@@ -1099,6 +1381,8 @@ async fn someone_can_manage_their_own_rules_and_nobody_elses(app: Application) -
         ("site", "https://Example.com/a", "allow", None),
         ("site", "*.example.com", "block", Some("value")),
         ("site", "other.test:8443", "allow", None),
+        ("tool", "remember", "ask", None),
+        ("tool", "nonsense", "ask", Some("value")),
         ("tool", "run_command", "block", None),
         ("tool", "remember", "allow", Some("value")),
         ("tool", "nonsense", "block", Some("value")),
@@ -1119,7 +1403,7 @@ async fn someone_can_manage_their_own_rules_and_nobody_elses(app: Application) -
     let rules = approvals::rules(user.id).await?;
     assert_eq!(
         rules.iter().map(|rule| rule.value.as_str()).collect::<Vec<_>>(),
-        ["example.com", "other.test:8443", "run_command"]
+        ["example.com", "other.test:8443", "remember", "run_command"]
     );
     // Every port is blocked, so the rule says so...
     app.patch(format!("/settings/approval-rules/{}", rules[1].id))
@@ -1128,7 +1412,7 @@ async fn someone_can_manage_their_own_rules_and_nobody_elses(app: Application) -
         .await
         .assert_redirect();
     let changed = approvals::rules(user.id).await?;
-    assert_eq!(changed.len(), 3);
+    assert_eq!(changed.len(), 4);
     assert!(
         changed
             .iter()
@@ -1151,7 +1435,7 @@ async fn someone_can_manage_their_own_rules_and_nobody_elses(app: Application) -
         .assert_redirect();
     assert_eq!(ApprovalRule::find_or_fail(rules[0].id).await?.effect, Effect::Block);
     app.delete(&url).acting_as(&user).await.assert_redirect();
-    assert_eq!(approvals::rules(user.id).await?.len(), 2);
+    assert_eq!(approvals::rules(user.id).await?.len(), 3);
 
     app.put("/settings/approvals")
         .acting_as(&user)
@@ -1187,7 +1471,8 @@ async fn someone_can_manage_their_own_rules_and_nobody_elses(app: Application) -
         .assert_inertia()
         .component("Settings/Approvals")
         .equals("accountApprovalMode", "auto")
-        .equals("approvalRules.0.value", "run_command");
+        .equals("approvalRules.0.value", "remember")
+        .equals("approvalRules.0.effect", "ask");
 
     Ok(())
 }

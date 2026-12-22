@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use laravel::ai::{self, ContentPart, PendingStep, Role};
+use laravel::ai::{self, ContentPart, PendingStep, Role, ToolContext};
 use serde_json::{Value, json};
 
 use super::NanoAgent;
@@ -57,12 +57,15 @@ impl Shown {
 #[ai::tool(sequential)]
 pub async fn remember(
     agent: &NanoAgent,
+    call: ToolContext,
     /// One fact, in a single sentence.
     #[validate(min_length = 1, max_length = 1_000)]
     fact: String,
     /// True to share it with all of your owner's nanos. Leave out to keep it to yourself.
     shared: Option<bool>,
 ) -> laravel::Result<String> {
+    agent.check(&call, "remember", json!({})).await?;
+
     let nano = &agent.nano;
     let keeper = (!shared.unwrap_or(false)).then_some(nano.id);
 
@@ -76,12 +79,15 @@ pub async fn remember(
 #[ai::tool(sequential)]
 pub async fn correct_memory(
     agent: &NanoAgent,
+    call: ToolContext,
     /// The entry's id.
     id: u64,
     /// The whole fact as it now stands.
     #[validate(min_length = 1, max_length = 1_000)]
     fact: String,
 ) -> laravel::Result<String> {
+    agent.check(&call, "correct_memory", json!({})).await?;
+
     let memory = find(&agent.nano, id).await?;
     let seen = agent.shown.get(id)?;
     let saved = memories::correct(&memory, author(agent), Some(&seen), written(&fact)?).await?;
@@ -97,9 +103,12 @@ pub async fn correct_memory(
 #[ai::tool(sequential)]
 pub async fn forget_memory(
     agent: &NanoAgent,
+    call: ToolContext,
     /// The entry's id.
     id: u64,
 ) -> laravel::Result<String> {
+    agent.check(&call, "forget_memory", json!({})).await?;
+
     let memory = find(&agent.nano, id).await?;
     let seen = agent.shown.get(id)?;
     let saved = memories::forget(&memory, Some(&seen)).await?;
@@ -111,10 +120,13 @@ pub async fn forget_memory(
 #[ai::tool]
 pub async fn recall_memory(
     agent: &NanoAgent,
+    call: ToolContext,
     /// Words the entry might use.
     #[validate(min_length = 1, max_length = 500)]
     query: String,
 ) -> laravel::Result<Value> {
+    agent.check(&call, "recall_memory", json!({})).await?;
+
     let mut all = memories::own(&agent.nano).await?;
     all.extend(memories::shared(agent.nano.user_id).await?);
 

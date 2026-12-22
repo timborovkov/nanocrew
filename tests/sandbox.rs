@@ -468,7 +468,7 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
     let home = "http://good.localhost:8000/";
     let standing = Standing {
         mode: ApprovalMode::Never,
-        rules: ["bad.localhost", "127.0.0.2"]
+        rules: ["bad.localhost", "127.0.0.2", "[::1]"]
             .map(|site| Rule {
                 kind: RuleKind::Site,
                 value: site.to_owned(),
@@ -503,6 +503,10 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
     ] {
         ended.push(sandbox.open_page(&name, address).await);
     }
+    let mut refused = Vec::new();
+    for address in ["http://[::ffff:127.0.0.2]:8000/", "http://[::1]:8000/"] {
+        refused.push(sandbox.open_page(&name, address).await);
+    }
     let after = sandbox.run(&name, "cat /tmp/hits").await?;
     sandbox.destroy(&name).await?;
 
@@ -518,6 +522,12 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
     );
     assert!(!after.output.contains("127.0.0.2"), "{}", after.output);
     assert!(!after.output.contains("mapped"), "{}", after.output);
+
+    // Nothing listens there, so what matters is that the browser never tried...
+    for refused in refused {
+        let error = refused.expect_err("a blocked address").to_string();
+        assert!(error.contains("NAME_NOT_RESOLVED"), "{error}");
+    }
 
     // A page that a blocked site was meant to replace isn't one the nano gets to read...
     for page in ended.into_iter().flatten().filter(|page| page.address != home) {

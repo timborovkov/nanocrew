@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use laravel::ai::{Decision, Decisions, PendingApproval};
+use laravel::ai::{Decision, Decisions, PendingApproval, ToolContext};
 use laravel::db;
 use laravel::model::create;
 use laravel::time::Timestamp;
@@ -26,7 +27,15 @@ const EARLIER_FOR: Duration = Duration::from_secs(2 * 60 * 60);
 #[derive(Clone, Default)]
 pub struct Gate {
     standing: Arc<Mutex<Option<Standing>>>,
+    /// Who said yes to a call that waited, by its ID, until it runs.
+    yes: Arc<Mutex<HashMap<String, Yes>>>,
     run_id: Option<u64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Yes {
+    Owner,
+    Model,
 }
 
 impl Gate {
@@ -47,6 +56,45 @@ impl Gate {
         *kept = Some(now.clone());
 
         Ok(now)
+    }
+
+    /// Get ready for a new step. Some providers use an ID again, so no yes may outlast its own step.
+    pub async fn next_step(&self, nano: &Nano) -> laravel::Result<()> {
+        self.yes.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.refresh(nano).await?;
+
+        Ok(())
+    }
+
+    /// The last check, as a tool starts. The calls before it in its step may have taken a while, and
+    /// its owner may have changed something since.
+    pub async fn check(&self, nano: &Nano, call: &ToolContext, tool: &str, arguments: &Value) -> laravel::Result<()> {
+        let verdict = self.refresh(nano).await?.decide(tool, arguments);
+        let yes = self
+            .yes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&call.tool_call_id);
+
+        match (verdict, yes) {
+            (Verdict::Refuse(reason), _) => Err(laravel::abort_with(403, reason)),
+            (Verdict::Allow, _) | (_, Some(Yes::Owner)) | (Verdict::Review, Some(Yes::Model)) => Ok(()),
+            (Verdict::Ask | Verdict::Review, _) => Err(laravel::abort_with(403, ASK_AGAIN)),
+        }
+    }
+
+    fn said_yes(&self, call: &str, finding: &Finding) {
+        let yes = match finding {
+            Finding::Asked(_) => Yes::Owner,
+            Finding::Passed => Yes::Model,
+            // The rules alone let it through...
+            Finding::Allowed | Finding::Refused(_) => return,
+        };
+
+        self.yes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(call.to_owned(), yes);
     }
 
     /// Whether a call has to wait. Before anything is known, it does.
@@ -159,6 +207,13 @@ async fn has_outside_run(nano: &Nano, transcript: &Transcript) -> laravel::Resul
         .await
 }
 
+/// What a nano hears about a call its owner turned down. The chat's `whyNotRun` in
+/// `resources/js/lib/tools.ts` goes by how these start.
+const TURNED_DOWN: &str = "Your owner said no to this.";
+const TURNED_DOWN_BEFORE: &str = "Your owner already said no to this. Don't try it again unless they ask for it.";
+
+const ASK_AGAIN: &str = "Your owner wants to be asked about this. Try it again.";
+
 /// Said about every call in a step when some have no ID, or share one. An answer to one of those could
 /// count for another.
 const UNCLEAR: &str =
@@ -190,6 +245,9 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
         let finding = match standing.decide(&call.tool, &call.arguments) {
             Verdict::Allow => Finding::Allowed,
             Verdict::Refuse(reason) => Finding::Refused(reason),
+            _ if transcript.was_refused(&call.tool, &call.arguments, TURNED_DOWN) => {
+                Finding::Refused(TURNED_DOWN_BEFORE.into())
+            }
             Verdict::Ask => Finding::Asked(None),
             Verdict::Review if !may_review => Finding::Asked(Some(
                 "It has done a lot in one go, so have a look before it carries on.".into(),
@@ -228,6 +286,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
     Ok(Settled::Resume(reviewed.into_iter().fold(
         Decisions::new(),
         |decisions, item| {
+            gate.said_yes(&item.call, &item.finding);
             let decision = match item.finding {
                 Finding::Allowed | Finding::Passed => Decision::approve(),
                 Finding::Refused(reason) => Decision::reject(reason),
@@ -343,11 +402,26 @@ pub async fn resolve(
             Decision::Approve if !approved => Decision::reject(format!(
                 "Your owner said no to {turned_down} in the same step, so this didn't run either."
             )),
+            Decision::Approve => {
+                gate.said_yes(&call.id, &found(reviewed, call).unwrap_or(Finding::Allowed));
+                Decision::approve()
+            }
             decision => decision,
         };
 
         decisions.with(&call.id, decision)
     }))
+}
+
+/// What was found about a waiting call. Nothing if this isn't the call that was looked at.
+fn found(reviewed: Option<&[Reviewed]>, call: &PendingApproval) -> Option<Finding> {
+    // Runs that already waited before calls were checked have nothing here...
+    let Some(reviewed) = reviewed else {
+        return Some(Finding::Asked(None));
+    };
+    let item = reviewed.iter().find(|item| item.call == call.id)?;
+
+    (item.tool == call.tool && item.arguments == call.arguments).then(|| item.finding.clone())
 }
 
 fn answer(
@@ -357,21 +431,18 @@ fn answer(
     call: &PendingApproval,
     offered: bool,
 ) -> Decision {
-    // Runs that already waited before calls were checked have nothing here...
-    let finding = match reviewed.map(|reviewed| reviewed.iter().find(|item| item.call == call.id)) {
-        None => Finding::Asked(None),
-        Some(Some(item)) if item.tool == call.tool && item.arguments == call.arguments => item.finding.clone(),
-        Some(_) => return Decision::reject("This isn't what your owner was asked about. Try it again."),
+    let Some(finding) = found(reviewed, call) else {
+        return Decision::reject("This isn't what your owner was asked about. Try it again.");
     };
     let verdict = standing.decide(&call.tool, &call.arguments);
 
     match (verdict, finding) {
         (Verdict::Refuse(reason), _) | (_, Finding::Refused(reason)) => Decision::reject(reason),
-        (_, Finding::Asked(_)) if !approved => Decision::reject("Your owner said no to this."),
+        (_, Finding::Asked(_)) if !approved => Decision::reject(TURNED_DOWN),
         // A setting may have taken the tool away while the call waited, and then it can't run...
         _ if !offered => Decision::reject("You don't have this tool any more."),
         (Verdict::Ask, Finding::Allowed | Finding::Passed) | (Verdict::Review, Finding::Allowed) => {
-            Decision::reject("Your owner wants to be asked about this. Try it again.")
+            Decision::reject(ASK_AGAIN)
         }
         _ => Decision::approve(),
     }
@@ -433,7 +504,7 @@ pub fn offer(questions: &[Question]) -> Option<Offer> {
     })
 }
 
-/// Everything someone's nanos may always do, or never.
+/// What someone decided for all their nanos.
 pub async fn rules(user_id: u64) -> laravel::Result<Vec<ApprovalRule>> {
     ApprovalRule::query()
         .filter(ApprovalRule::user_id.eq(user_id))
@@ -442,12 +513,21 @@ pub async fn rules(user_id: u64) -> laravel::Result<Vec<ApprovalRule>> {
         .await
 }
 
-/// Always allow something from now on. A rule that's there already stays, because it may be a block.
+/// Always allow something from now on, even if a rule said to ask until now. A block stays.
 pub async fn always_allow(user_id: u64, offer: Offer) -> laravel::Result<()> {
+    let rule = ApprovalRule::user_id.eq(user_id)
+        & ApprovalRule::kind.eq(offer.kind)
+        & ApprovalRule::value.eq(offer.value.as_str());
+
+    ApprovalRule::query()
+        .filter(rule.clone())
+        .filter(ApprovalRule::effect.eq(Effect::Ask))
+        .update()
+        .effect(Effect::Allow)
+        .await?;
+
     ApprovalRule::first_or_create(
-        ApprovalRule::user_id.eq(user_id)
-            & ApprovalRule::kind.eq(offer.kind)
-            & ApprovalRule::value.eq(offer.value.as_str()),
+        rule,
         create!(ApprovalRule {
             effect: Effect::Allow,
             ..
@@ -469,7 +549,7 @@ pub async fn set_rule(user_id: u64, kind: RuleKind, value: &str, effect: Effect)
     Ok(())
 }
 
-/// Turn an allow into a block, or back. A block covers every port, so it goes without one.
+/// Change what a rule does. Only an allowed site can have a port.
 pub async fn change_rule(rule: ApprovalRule, effect: Effect) -> laravel::Result<()> {
     let value = match rule.kind {
         RuleKind::Site => Site::typed(&rule.value, effect).map(|site| site.to_string()),

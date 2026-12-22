@@ -348,7 +348,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Result<Outcome> {
     // Chosen once, so changing a model or key never disturbs a run that already started...
     let model = ChosenModel::of(&nano).await?;
-    let transcript = Transcript::load(&nano).await?;
+    let mut transcript = Transcript::load(&nano).await?;
     let pending = transcript.pending_approvals();
 
     let browser = laravel::resolve::<Sandbox>().await?.browser().await;

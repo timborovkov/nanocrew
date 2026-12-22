@@ -14,6 +14,8 @@ const asked = (tool: string, reason: string | null = null): Question => ({
 describe('question', () => {
     test('names what is asked, and how many', () => {
         expect(question([asked('run_command')])).toBe('Run this command?');
+        expect(question([asked('open_page')])).toBe('Open this page?');
+        expect(question([asked('made_up')])).toBe('Allow this?');
         expect(question([asked('remember')])).toBe('Allow this change to memory?');
         expect(question([asked('remember'), asked('run_command')])).toBe('Allow these 2 actions?');
     });
@@ -35,6 +37,12 @@ describe('ruleScope', () => {
         expect(scope).toContain('Every nano');
         expect(scope).toContain('any command');
         expect(scope).toContain('delete');
+    });
+
+    test('says that Never ask skips a rule to ask', () => {
+        for (const kind of ['site', 'tool'] as const) {
+            expect(ruleScope({ kind, value: 'a.test', effect: 'ask' })).toContain('Never ask');
+        }
     });
 });
 
@@ -58,6 +66,7 @@ test('ruleSite shows the site that will be saved', () => {
     for (const [typed, allowed, blocked] of cases) {
         expect(ruleSite(typed, 'allow')).toBe(allowed);
         expect(ruleSite(typed, 'block')).toBe(blocked);
+        expect(ruleSite(typed, 'ask')).toBe(blocked);
     }
 });
 
@@ -72,12 +81,13 @@ test('isHeld is about calls without a result in the step that waits', () => {
         denied: false,
     };
 
-    expect(isHeld(use, { approvals_in: 12 })).toBe(true);
-    expect(isHeld(use, { approvals_in: 1 })).toBe(false);
-    expect(isHeld(use, { approvals_in: null })).toBe(false);
-    expect(isHeld({ ...use, output: { kind: 'text', value: '' } }, { approvals_in: 12 })).toBe(
-        false,
-    );
+    const open = { approvals_in: 12, approvals: [asked('run_command')] };
+
+    expect(isHeld(use, open)).toBe(true);
+    expect(isHeld(use, { ...open, approvals_in: 1 })).toBe(false);
+    expect(isHeld({ ...use, output: { kind: 'text', value: '' } }, open)).toBe(false);
+    // Without a card it's running, or it was stopped...
+    expect(isHeld(use, { ...open, approvals: [] })).toBe(false);
 });
 
 test('alsoHeld says what Deny covers', () => {

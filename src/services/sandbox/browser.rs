@@ -327,6 +327,8 @@ impl Sandbox {
 fn resolver_rules(hosts: &[String]) -> String {
     let rules: Vec<_> = hosts
         .iter()
+        // It matches an IPv6 address without its brackets, and ignores a rule that has them...
+        .map(|host| host.trim_matches(['[', ']']))
         .map(|host| format!("MAP {host} ~NOTFOUND, MAP *.{host} ~NOTFOUND"))
         .collect();
 

@@ -19,7 +19,7 @@ pub enum ApprovalMode {
     Never,
 }
 
-/// Something all of a person's nanos may always do, or never.
+/// What all of a person's nanos may always do, always ask about, or never do.
 #[model]
 pub struct ApprovalRule {
     pub id: u64,
@@ -43,6 +43,8 @@ pub enum RuleKind {
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
     Allow,
+    /// The owner answers, whatever a model would say. Never ask still doesn't ask.
+    Ask,
     Block,
 }
 

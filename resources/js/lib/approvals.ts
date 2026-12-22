@@ -15,7 +15,7 @@ export const MODES: Record<ApprovalMode, Choice> = {
     },
     auto: {
         label: 'Auto',
-        detail: 'A model checks each action against what you asked for. If it isn’t sure, you decide.',
+        detail: 'A model checks each action against what you asked for. If it isn’t sure, or you haven’t picked one, you decide.',
     },
     never: {
         label: 'Never ask',
@@ -68,10 +68,10 @@ export function ruleSite(text: string, effect: Rule['effect']): string | undefin
         return undefined;
     }
 
-    // A block covers every port, and an allowed site its usual ones...
+    // Only an allowed site keeps its port, and only an unusual one...
     const isUsual = port === '' || (!hasScheme && port === '80');
 
-    return effect === 'block' || isUsual ? host : `${host}:${port}`;
+    return effect !== 'allow' || isUsual ? host : `${host}:${port}`;
 }
 
 /** An IPv4 address in IPv6 clothes leads to the same place as the plain one. */
@@ -92,6 +92,12 @@ export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effe
         return kind === 'site'
             ? `No nano can open ${value} or sites under it in its browser. A command could still reach it.`
             : 'No nano can do this, in any mode.';
+    }
+
+    if (effect === 'ask') {
+        return kind === 'site'
+            ? `You’re always asked before a nano opens, clicks or types on ${value} or sites under it. On Never ask, you’re not.`
+            : 'You’re always asked before a nano does this. On Never ask, you’re not.';
     }
 
     if (kind === 'site') {
@@ -123,14 +129,30 @@ export function question(asked: Question[]): string {
             : `Allow these ${count} changes to memory?`;
     }
 
-    return count === 1 ? 'Allow this?' : `Allow these ${count} actions?`;
+    const [only] = asked;
+
+    return count === 1 && only
+        ? (QUESTIONS[only.tool] ?? 'Allow this?')
+        : `Allow these ${count} actions?`;
 }
+
+const QUESTIONS: Record<string, string> = {
+    write_file: 'Write this file?',
+    edit_file: 'Change this file?',
+    read_file: 'Read this file?',
+    open_page: 'Open this page?',
+    click: 'Click this?',
+    type_text: 'Type this?',
+};
 
 const MEMORY = new Set(['remember', 'correct_memory', 'forget_memory']);
 
-/** Whether a call waits because its step does. Nothing in a step runs until its owner answers. */
-export function isHeld(use: ToolUse, chat: Pick<Chat, 'approvals_in'>): boolean {
-    return chat.approvals_in !== null && !use.output && use.key.startsWith(`${chat.approvals_in}-`);
+/**
+ * Whether a call waits because its step does. Nothing in a step runs until its owner answers. Without
+ * an open card nothing waits, and a call without a result is running or was stopped.
+ */
+export function isHeld(use: ToolUse, chat: Pick<Chat, 'approvals' | 'approvals_in'>): boolean {
+    return chat.approvals.length > 0 && !use.output && use.key.startsWith(`${chat.approvals_in}-`);
 }
 
 /** What else the answer decides. */

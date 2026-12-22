@@ -144,7 +144,8 @@ impl Site {
 
     /// Read what someone typed for a rule, with or without the `https://`.
     ///
-    /// A block covers every port. An allowed site means its usual ones, unless another is given.
+    /// A block covers every port, and so does always asking. An allowed site means its usual ones,
+    /// unless another is given.
     /// `ruleSite` in `resources/js/lib/approvals.ts` shows someone the same before they save it.
     pub fn typed(text: &str, effect: Effect) -> Option<Self> {
         let text = text.trim();
@@ -195,7 +196,7 @@ fn plain_ipv4(host: &str) -> Option<String> {
     address.to_ipv4_mapped().map(|address| address.to_string())
 }
 
-/// Something that's always allowed, or never.
+/// Something that's always allowed, always asked about, or never allowed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
     pub kind: RuleKind,
@@ -247,14 +248,19 @@ impl Standing {
             _ => {}
         }
 
+        let site = site.flatten();
+
         match (declared.reach, self.mode) {
             (Reach::Unknown, _) => Verdict::Ask,
-            (Reach::Looks, _) | (_, ApprovalMode::Never) => Verdict::Allow,
+            (_, ApprovalMode::Never) => Verdict::Allow,
+            // A rule for the site says more than one for the tool...
+            (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.allows(site)) => Verdict::Allow,
+            (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.asks(site)) => Verdict::Ask,
+            _ if self.has(RuleKind::Tool, tool, Effect::Ask) => Verdict::Ask,
+            (Reach::Looks, _) => Verdict::Allow,
             // These are what planted text aims for, so no rule skips the check...
             (Reach::Lasts(kind), mode) => lasting(kind, self.outside, mode),
-            (Reach::Acts, _) if self.has(RuleKind::Tool, tool, Effect::Allow) => Verdict::Allow,
-            (Reach::Visits(_), _) if self.has(RuleKind::Tool, tool, Effect::Allow) => Verdict::Allow,
-            (Reach::Visits(_), _) if site.flatten().is_some_and(|site| self.allows(&site)) => Verdict::Allow,
+            (Reach::Acts | Reach::Visits(_), _) if self.has(RuleKind::Tool, tool, Effect::Allow) => Verdict::Allow,
             (Reach::Acts | Reach::Visits(_), ApprovalMode::Auto) => Verdict::Review,
             (Reach::Acts | Reach::Visits(_), ApprovalMode::Ask) => Verdict::Ask,
         }
@@ -293,11 +299,20 @@ impl Standing {
         self.blocked_sites().any(|blocked| site.is_within(&blocked))
     }
 
+    /// This site, or one it's under.
+    fn asks(&self, site: &Site) -> bool {
+        self.sites(Effect::Ask).any(|asked| site.is_within(&asked))
+    }
+
     fn blocked_sites(&self) -> impl Iterator<Item = Site> {
+        self.sites(Effect::Block)
+    }
+
+    fn sites(&self, effect: Effect) -> impl Iterator<Item = Site> {
         self.rules
             .iter()
-            .filter(|rule| rule.kind == RuleKind::Site && rule.effect == Effect::Block)
-            .filter_map(|rule| Site::typed(&rule.value, Effect::Block))
+            .filter(move |rule| rule.kind == RuleKind::Site && rule.effect == effect)
+            .filter_map(move |rule| Site::typed(&rule.value, effect))
     }
 }
 
@@ -312,6 +327,7 @@ fn lasting(kind: Lasting, outside: bool, mode: ApprovalMode) -> Verdict {
 }
 
 fn blocked(site: &Site) -> String {
+    // The chat's `whyNotRun` in `resources/js/lib/tools.ts` goes by how these start...
     format!("Your owner blocked {site}. Don't try to reach it another way.")
 }
 
@@ -560,6 +576,49 @@ mod tests {
         // Without a block there's nothing to get past...
         let open_to_all = standing(ApprovalMode::Never, false, Vec::new());
         assert!(open_to_all.refuses_page("blob:https://example.com/1").is_none());
+    }
+
+    #[test]
+    fn always_asking_goes_past_the_model_but_not_past_a_rule_for_the_site() {
+        let page = open("https://shop.example.com/");
+        let ask = |kind, value| rule(kind, value, Effect::Ask);
+        let allow = |kind, value| rule(kind, value, Effect::Allow);
+        let auto = |rules| standing(ApprovalMode::Auto, false, rules);
+
+        for tool in ["run_command", "read_file", "remember"] {
+            let rules = vec![ask(RuleKind::Tool, tool)];
+
+            assert_eq!(auto(rules.clone()).decide(tool, &json!({})), Verdict::Ask, "{tool}");
+            assert_eq!(
+                standing(ApprovalMode::Never, true, rules).decide(tool, &json!({})),
+                Verdict::Allow
+            );
+        }
+
+        for (rules, verdict) in [
+            (vec![ask(RuleKind::Site, "example.com")], Verdict::Ask),
+            (
+                vec![ask(RuleKind::Site, "example.com"), allow(RuleKind::Tool, "open_page")],
+                Verdict::Ask,
+            ),
+            (
+                vec![
+                    ask(RuleKind::Site, "example.com"),
+                    allow(RuleKind::Site, "shop.example.com"),
+                ],
+                Verdict::Allow,
+            ),
+            (
+                vec![
+                    ask(RuleKind::Tool, "open_page"),
+                    allow(RuleKind::Site, "shop.example.com"),
+                ],
+                Verdict::Allow,
+            ),
+            (vec![ask(RuleKind::Site, "ample.com")], Verdict::Review),
+        ] {
+            assert_eq!(auto(rules).decide("open_page", &page), verdict);
+        }
     }
 
     #[test]

@@ -46,9 +46,9 @@ export default function ApprovalCard({ nanoId, messageId, asked, held, offer }: 
     return (
         <section
             aria-label="Needs your OK"
-            className="flex max-w-[39rem] flex-wrap items-center gap-3 rounded-2xl bg-muted px-4 py-3"
+            className="max-w-[39rem] rounded-2xl bg-muted px-4 py-3"
         >
-            <div className="min-w-48 flex-1">
+            <div>
                 <p className="text-body font-medium">{question(asked)}</p>
                 {reasons(asked).map((reason) => (
                     <p key={reason} className="text-body-sm break-words text-muted-foreground">
@@ -57,9 +57,9 @@ export default function ApprovalCard({ nanoId, messageId, asked, held, offer }: 
                 ))}
                 {held > 0 && <p className="text-body-sm text-muted-foreground">{alsoHeld(held)}</p>}
             </div>
-            <div className="flex flex-wrap gap-2">
-                <Button variant="secondary" disabled={sending} onClick={() => answer(false)}>
-                    Deny
+            <div className="mt-3 flex flex-wrap gap-2">
+                <Button disabled={sending} onClick={() => answer(true)}>
+                    Allow once
                 </Button>
                 {offer && (
                     <AlwaysAllow
@@ -68,8 +68,8 @@ export default function ApprovalCard({ nanoId, messageId, asked, held, offer }: 
                         onConfirm={() => answer(true, true)}
                     />
                 )}
-                <Button disabled={sending} onClick={() => answer(true)}>
-                    Allow once
+                <Button variant="secondary" disabled={sending} onClick={() => answer(false)}>
+                    Deny
                 </Button>
             </div>
         </section>

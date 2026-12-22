@@ -1,4 +1,4 @@
-use laravel::ai;
+use laravel::ai::{self, ToolContext};
 use laravel::container::Inject;
 use serde_json::{Value, json};
 
@@ -10,11 +10,14 @@ use crate::services::sandbox::{Act, Page, Sandbox, Target, UNTRUSTED};
 #[ai::tool(sequential)]
 pub async fn open_page(
     agent: &NanoAgent,
+    call: ToolContext,
     sandbox: Inject<Sandbox>,
     /// The full address, starting with http:// or https://.
     #[validate(min_length = 1, max_length = 2000)]
     address: String,
 ) -> laravel::Result<Value> {
+    agent.check(&call, "open_page", json!({ "address": address })).await?;
+
     untrusted(
         agent,
         browser(agent, &sandbox)
@@ -26,7 +29,9 @@ pub async fn open_page(
 /// Read the page that's open in your browser again. Lists what you can click or type in, each with
 /// a ref such as e5.
 #[ai::tool(sequential)]
-pub async fn read_page(agent: &NanoAgent, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
+pub async fn read_page(agent: &NanoAgent, call: ToolContext, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
+    agent.check(&call, "read_page", json!({})).await?;
+
     untrusted(agent, browser(agent, &sandbox).read_page(&agent.nano.sandbox).await?)
 }
 
@@ -34,6 +39,7 @@ pub async fn read_page(agent: &NanoAgent, sandbox: Inject<Sandbox>) -> laravel::
 #[ai::tool(sequential)]
 pub async fn click(
     agent: &NanoAgent,
+    call: ToolContext,
     sandbox: Inject<Sandbox>,
     /// The site it's on: the start of the page's address, such as https://example.com. Nothing happens
     /// if the browser is on another site by then.
@@ -46,6 +52,8 @@ pub async fn click(
     #[validate(max_length = 1000)]
     label: String,
 ) -> laravel::Result<Value> {
+    agent.check(&call, "click", json!({ "site": site })).await?;
+
     let target = Target {
         site: &site,
         reference: &target,
@@ -60,8 +68,13 @@ pub async fn click(
 
 /// Type in a field on the open page, replacing what's there, then read the page again.
 #[ai::tool(sequential)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is something the model fills in or the framework hands over"
+)]
 pub async fn type_text(
     agent: &NanoAgent,
+    call: ToolContext,
     sandbox: Inject<Sandbox>,
     /// The site it's on: the start of the page's address, such as https://example.com. Nothing happens
     /// if the browser is on another site by then.
@@ -79,6 +92,8 @@ pub async fn type_text(
     /// Whether to press Enter afterwards.
     submit: bool,
 ) -> laravel::Result<Value> {
+    agent.check(&call, "type_text", json!({ "site": site })).await?;
+
     let target = Target {
         site: &site,
         reference: &target,
@@ -95,7 +110,9 @@ pub async fn type_text(
 /// Take a screenshot of the open page for your owner. They see it in the chat. You don't, so use
 /// `read_page` when you need to know what's on the page.
 #[ai::tool(sequential)]
-pub async fn take_screenshot(agent: &NanoAgent, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
+pub async fn take_screenshot(agent: &NanoAgent, call: ToolContext, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
+    agent.check(&call, "take_screenshot", json!({})).await?;
+
     let screenshot = keep_screenshot(&agent.nano, browser(agent, &sandbox), |address| {
         agent.gate.refuses_page(address)
     })

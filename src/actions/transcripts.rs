@@ -266,6 +266,24 @@ impl Transcript {
         Ok(true)
     }
 
+    /// Whether exactly this call was turned down with `reason` since the owner last said something.
+    pub fn was_refused(&self, tool: &str, arguments: &Value, reason: &str) -> bool {
+        self.messages
+            .iter()
+            .rev()
+            .take_while(|saved| saved.message.role != Role::User)
+            .flat_map(|saved| &saved.message.content)
+            .any(|part| match part {
+                ContentPart::ToolResult(result) => {
+                    result.denied
+                        && result.name == tool
+                        && result.arguments == *arguments
+                        && result.output == ToolOutput::text(reason)
+                }
+                _ => false,
+            })
+    }
+
     /// The runs whose message is in this part of the conversation.
     pub fn run_ids(&self) -> Vec<u64> {
         self.messages.iter().filter_map(Saved::asked_by).collect()
@@ -357,16 +375,19 @@ impl Transcript {
 
     /// Answer tool calls cut off by a crash or restart, because providers reject a history that
     /// has a call without a result.
-    pub async fn settle_interrupted_calls(&self, nano: &Nano) -> laravel::Result<()> {
+    pub async fn settle_interrupted_calls(&mut self, nano: &Nano) -> laravel::Result<()> {
         self.settle(nano, interrupted).await
     }
 
     /// Answer the calls waiting for the owner, who won't answer them any more.
-    pub async fn decline_pending_calls(&self, nano: &Nano) -> laravel::Result<()> {
+    pub async fn decline_pending_calls(&mut self, nano: &Nano) -> laravel::Result<()> {
         self.settle(nano, declined).await
     }
 
-    async fn settle(&self, nano: &Nano, answer: fn(ToolCall) -> ToolResult) -> laravel::Result<()> {
+    async fn settle(&mut self, nano: &Nano, answer: fn(ToolCall) -> ToolResult) -> laravel::Result<()> {
+        // One result would count for every call with the same ID...
+        self.repair_call_ids().await?;
+
         let results: Vec<_> = self.unanswered_calls().into_iter().map(answer).collect();
 
         if results.is_empty() {

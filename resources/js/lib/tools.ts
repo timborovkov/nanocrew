@@ -134,6 +134,28 @@ export function memoryNote(use: ToolUse): string | undefined {
     }
 }
 
+/**
+ * Why a call never ran, in a word or two, or nothing if it did. Goes by how the server starts its
+ * answer to the nano.
+ */
+export function whyNotRun(use: ToolUse): string | undefined {
+    if (!use.denied && !use.failed) {
+        return undefined;
+    }
+
+    const answer = asText(use.output?.value);
+
+    if (/^Your owner (already )?said no to /.test(answer)) {
+        return 'denied';
+    }
+
+    if (answer.startsWith('Your owner blocked ')) {
+        return 'blocked';
+    }
+
+    return use.denied || answer.startsWith('Your owner wants to be asked ') ? 'not run' : undefined;
+}
+
 /** A path the way the nano's own shell would write it. */
 export function workspacePath(path: string): string {
     const inside = path.replace(/^\/workspace(?=\/|$)/, '').replace(/^(\.?\/)+/, '');
