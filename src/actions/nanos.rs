@@ -1,22 +1,47 @@
 use laravel::db::{self, values};
-use laravel::model::create;
+use laravel::model::{create, update};
+use laravel::time::Timestamp;
 
-use crate::models::{Nano, User};
+use crate::models::{Color, Memory, Nano, Run, RunStatus, User};
 use crate::services::sandbox::Sandbox;
 
 /// The participant type stored conversations are filed under.
 pub const PARTICIPANT: &str = "nanos";
 
-pub async fn hire(user: &User, name: &str, job: &str) -> laravel::Result<Nano> {
+/// How a nano introduces itself, and what it's for.
+#[derive(Default)]
+pub struct Profile {
+    pub name: String,
+    pub role: String,
+    pub job: String,
+    pub color: Color,
+    pub glyph: u32,
+}
+
+/// The parts of a profile to change. `None` leaves a part alone.
+pub struct Edit {
+    pub name: Option<String>,
+    pub role: Option<String>,
+    pub job: Option<String>,
+    pub color: Option<Color>,
+    pub glyph: Option<u32>,
+    pub auto_approve: Option<bool>,
+    /// What the text being changed said when the owner started on it.
+    pub seen: String,
+}
+
+pub async fn hire(user: &User, profile: Profile) -> laravel::Result<Nano> {
     let conversation_id = laravel::str::uuid7().to_string();
     let sandbox = format!("nanocrew-{}", laravel::str::uuid7());
 
     db::transaction(async |_tx| {
         let nano = create!(Nano {
             user: user,
-            name: name,
-            job: job,
-            memory: "",
+            name: &profile.name,
+            role: &profile.role,
+            job: &profile.job,
+            color: profile.color,
+            glyph: profile.glyph,
             auto_approve: false,
             conversation_id: &conversation_id,
             sandbox: &sandbox,
@@ -47,12 +72,90 @@ pub async fn open_conversation(nano: &Nano) -> laravel::Result<()> {
     Ok(())
 }
 
-pub async fn retire(nano: Nano, sandbox: &Sandbox) -> laravel::Result<()> {
+/// Change parts of a profile.
+///
+/// Returns false, and changes nothing, if a text has moved on from what the owner saw.
+pub async fn edit(nano: &Nano, edit: &Edit) -> laravel::Result<bool> {
+    db::transaction(async |_tx| {
+        let nano = Nano::find_or_fail(nano.id).await?;
+
+        let stale = [
+            (&edit.name, &nano.name),
+            (&edit.role, &nano.role),
+            (&edit.job, &nano.job),
+        ]
+        .into_iter()
+        .any(|(new, now)| {
+            new.as_ref()
+                .is_some_and(|new| new != now && edit.seen.trim() != now.trim())
+        });
+
+        if stale {
+            return Ok(false);
+        }
+
+        let mut nano = nano;
+        let (name, role, job) = (nano.name.clone(), nano.role.clone(), nano.job.clone());
+        let (color, glyph, auto_approve) = (nano.color, nano.glyph, nano.auto_approve);
+
+        update!(nano {
+            name: edit.name.clone().unwrap_or(name),
+            role: edit.role.clone().unwrap_or(role),
+            job: edit.job.clone().unwrap_or(job),
+            color: edit.color.unwrap_or(color),
+            glyph: edit.glyph.unwrap_or(glyph),
+            auto_approve: edit.auto_approve.unwrap_or(auto_approve),
+        })
+        .await?;
+
+        Ok(true)
+    })
+    .await
+}
+
+/// Set a nano aside. What it had left to do is dropped, and everything it has stays.
+///
+/// The caller holds `Runner::reserve`, so nothing is running.
+pub async fn archive(nano: &Nano) -> laravel::Result<()> {
+    db::transaction(async |_tx| {
+        update!(Nano::query().filter(Nano::id.eq(nano.id)) {
+            archived_at: laravel::now(),
+        })
+        .await?;
+
+        update!(Run::query()
+            .filter(Run::nano_id.eq(nano.id))
+            .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting])) {
+            status: RunStatus::Stopped,
+        })
+        .await?;
+
+        Ok(())
+    })
+    .await
+}
+
+pub async fn restore(nano: &mut Nano) -> laravel::Result<()> {
+    update!(nano {
+        archived_at: None::<Timestamp>
+    })
+    .await
+}
+
+/// Delete a nano. `keep_memory` leaves what it remembered to the rest of the crew.
+pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel::Result<()> {
     if let Err(error) = sandbox.destroy(&nano.sandbox).await {
         tracing::warn!(sandbox = nano.sandbox, %error, "couldn't remove a retired nano's container");
     }
 
     db::transaction(async |_tx| {
+        if keep_memory {
+            update!(Memory::query().filter(Memory::nano_id.eq(nano.id)) {
+                nano_id: None::<u64>,
+            })
+            .await?;
+        }
+
         db::table("agent_conversation_messages")
             .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
             .delete()

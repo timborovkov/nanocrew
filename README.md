@@ -9,7 +9,8 @@ Nanocrew is based on [Rakazo](https://github.com/elie222/rakazo) and built with 
 - Create nanos and chat with them, with replies streaming in live
 - Each nano runs commands in its own Docker container, and its files persist
 - Nanos ask before running a command, unless you turn that off for one you trust
-- Nanos remember facts between chats, and you can edit what they remember
+- Nanos remember facts between chats, on their own or shared by the whole crew, and you can edit what they remember
+- Archive a nano you don't need now, and restore it later with everything it had
 - A nano keeps working if you close the tab, and picks up again if the server restarts
 - Send more messages while it works, or stop it
 

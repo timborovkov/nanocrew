@@ -1,7 +1,9 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{approvals, feed, messages, nanos, registrations, sessions, settings, stops};
+use crate::http::handlers::{
+    approvals, archives, feed, memories, messages, nanos, registrations, sessions, settings, shared_memories, stops,
+};
 
 pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -18,15 +20,23 @@ pub fn routes(route: &mut Router) {
         route.get("/nanos/new", nanos::create);
         route.post("/nanos", nanos::store);
         route.get("/nanos/{nano}", nanos::show);
-        route.put("/nanos/{nano}", nanos::update);
+        route.patch("/nanos/{nano}", nanos::update);
         route.delete("/nanos/{nano}", nanos::destroy);
 
         route.post("/nanos/{nano}/messages", messages::store);
         route.post("/nanos/{nano}/approvals", approvals::store);
         route.post("/nanos/{nano}/stop", stops::store);
 
+        route.post("/nanos/{nano}/archive", archives::store);
+        route.delete("/nanos/{nano}/archive", archives::destroy);
+        route.post("/nanos/{nano}/memories", memories::store);
+        route.patch("/memories/{memory}", memories::update);
+        route.delete("/memories/{memory}", memories::destroy);
+
         route.get("/settings", settings::index);
         route.get("/settings/appearance", settings::appearance);
+        route.get("/settings/memory", shared_memories::index);
+        route.post("/settings/memory", shared_memories::store);
     });
 
     // Answers guests itself, so logging in never lands someone on a stream...

@@ -4,7 +4,10 @@ import type { ReactNode } from 'react';
 import PageHeader from '@/components/PageHeader';
 
 /** Add a settings page here, and its route in `src/routes/web.rs`. */
-const PAGES = [{ href: '/settings/appearance', label: 'Appearance' }];
+const PAGES = [
+    { href: '/settings/appearance', label: 'Appearance' },
+    { href: '/settings/memory', label: 'Memory' },
+];
 
 export default function SettingsLayout({ children }: { children: ReactNode }) {
     const { url } = usePage();

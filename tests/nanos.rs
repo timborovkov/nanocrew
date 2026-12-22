@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use app::actions::chats;
-use app::actions::nanos::{hire, open_conversation};
+use app::actions::memories;
+use app::actions::nanos::{Profile, hire, open_conversation};
 use app::actions::runs;
 use app::actions::transcripts::Transcript;
 use app::ai::NanoAgent;
@@ -120,9 +121,9 @@ async fn other_people_cannot_reach_a_nano(app: Application) -> laravel::Result<(
 
     app.get(&url).acting_as(&stranger).await.assert_not_found();
     app.delete(&url).acting_as(&stranger).await.assert_not_found();
-    app.put(&url)
+    app.patch(&url)
         .acting_as(&stranger)
-        .json(json!({ "name": "Mine", "job": "Now", "memory": "", "auto_approve": true }))
+        .json(json!({ "name": "Mine", "seen": nano.name, "auto_approve": true }))
         .await
         .assert_not_found();
     app.post(format!("{url}/messages"))
@@ -139,6 +140,19 @@ async fn other_people_cannot_reach_a_nano(app: Application) -> laravel::Result<(
         .acting_as(&stranger)
         .await
         .assert_not_found();
+    app.post(format!("{url}/archive"))
+        .acting_as(&stranger)
+        .await
+        .assert_not_found();
+    app.delete(format!("{url}/archive"))
+        .acting_as(&stranger)
+        .await
+        .assert_not_found();
+
+    let kept = Nano::find_or_fail(nano.id).await?;
+
+    assert_eq!(kept.name, nano.name);
+    assert!(kept.archived_at.is_none());
 
     fake.assert_not_prompted();
 
@@ -275,10 +289,7 @@ async fn a_trusted_nano_runs_commands_and_remembers(app: Application) -> laravel
     send(&app, &user, &nano, "Look around").await?;
 
     assert_eq!(sandbox.commands(), ["ls"]);
-    assert_eq!(
-        Nano::find_or_fail(nano.id).await?.memory,
-        "- The workspace has one file."
-    );
+    assert_eq!(memories::own(&nano).await?[0].text, "The workspace has one file.");
 
     Ok(())
 }
@@ -492,7 +503,14 @@ async fn guests_get_no_feed(app: Application) {
 #[laravel::test]
 async fn deleting_a_nano_removes_its_conversation(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let nano = hire(&user, "Pip", "Sort my notes.").await?;
+    let nano = hire(
+        &user,
+        Profile {
+            name: "Pip".to_owned(),
+            ..Profile::default()
+        },
+    )
+    .await?;
     app.swap(Sandbox::fake());
 
     app.delete(format!("/nanos/{}", nano.id))

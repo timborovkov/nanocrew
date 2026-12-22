@@ -1,8 +1,11 @@
 pub mod approvals;
+pub mod archives;
 pub mod feed;
+pub mod memories;
 pub mod messages;
 pub mod nanos;
 pub mod registrations;
 pub mod sessions;
 pub mod settings;
+pub mod shared_memories;
 pub mod stops;

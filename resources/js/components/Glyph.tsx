@@ -1,13 +1,43 @@
+import type { Color } from '@/lib/types';
+
 interface Props {
     seed: number;
+    /** Left out, the seed picks one. */
+    color?: Color;
     className?: string;
     busy?: boolean;
 }
 
-const COLORS = ['#e0643c', '#3aa58c', '#6d86e0', '#c98a1b', '#c0609f', '#74a83f'];
+const FILLS: Record<Color, string> = {
+    orange: '#e0643c',
+    teal: '#3aa58c',
+    blue: '#6d86e0',
+    amber: '#c98a1b',
+    pink: '#c0609f',
+    green: '#74a83f',
+};
 
-/** Each nano's face: a mirrored pixel pattern that is always the same for the same nano. */
-export default function Glyph({ seed, className = 'size-10', busy = false }: Props) {
+const COLORS = Object.values(FILLS);
+
+/** A nano's face: a mirrored pixel pattern that is always the same for the same seed. */
+export default function Glyph({ seed, color, className = 'size-10', busy = false }: Props) {
+    const fill = color ? FILLS[color] : COLORS[seed % COLORS.length];
+
+    return (
+        <svg
+            viewBox="0 0 5 5"
+            shapeRendering="crispEdges"
+            aria-hidden="true"
+            className={`shrink-0 ${className} ${busy ? 'motion-safe:animate-pulse' : ''}`}
+        >
+            {cellsOf(seed).map(([x, y]) => (
+                <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill={fill} />
+            ))}
+        </svg>
+    );
+}
+
+function cellsOf(seed: number): [number, number][] {
     let state = Math.imul(seed + 7, 2654435761) >>> 0;
     const cells: [number, number][] = [];
 
@@ -28,23 +58,5 @@ export default function Glyph({ seed, className = 'size-10', busy = false }: Pro
         }
     }
 
-    return (
-        <svg
-            viewBox="0 0 5 5"
-            shapeRendering="crispEdges"
-            aria-hidden="true"
-            className={`shrink-0 ${className} ${busy ? 'motion-safe:animate-pulse' : ''}`}
-        >
-            {cells.map(([x, y]) => (
-                <rect
-                    key={`${x}-${y}`}
-                    x={x}
-                    y={y}
-                    width="1"
-                    height="1"
-                    fill={COLORS[seed % COLORS.length]}
-                />
-            ))}
-        </svg>
-    );
+    return cells;
 }

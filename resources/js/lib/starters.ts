@@ -1,0 +1,55 @@
+import type { Color } from '@/lib/types';
+
+export interface Profile {
+    name: string;
+    role: string;
+    job: string;
+    color: Color;
+    glyph: number;
+}
+
+/** Starting points for a new nano. All of it can be edited before and after. */
+export const STARTERS: [Profile, ...Profile[]] = [
+    { name: '', role: '', job: '', color: 'orange', glyph: 1 },
+    {
+        name: 'Pip',
+        role: 'Note keeper',
+        job: 'Turn my rough notes into tidy Markdown files in /workspace/notes, one file per topic.\n\nAdd to a file that already covers the topic instead of starting a new one. Keep my wording where it matters, and tell me which files you changed.',
+        color: 'teal',
+        glyph: 2,
+    },
+    {
+        name: 'Quill',
+        role: 'Editor',
+        job: 'Edit what I paste so it reads clearly.\n\nKeep my meaning and my tone. Cut what isn’t needed, prefer short sentences, and never add facts. Give me the edited text first, then the changes worth knowing about.',
+        color: 'pink',
+        glyph: 5,
+    },
+    {
+        name: 'Bolt',
+        role: 'Coder',
+        job: 'Write and fix small scripts and programs in /workspace.\n\nRead what’s there before you change it. Keep changes small, run the code to check that it works, and tell me what you ran and what you couldn’t check.',
+        color: 'blue',
+        glyph: 9,
+    },
+    {
+        name: 'Juno',
+        role: 'Planner',
+        job: 'Help me plan my week.\n\nKeep my open tasks in /workspace/tasks.md. When I mention something I need to do, add it. When I ask what’s next, give me the three things that matter most and why.',
+        color: 'amber',
+        glyph: 11,
+    },
+];
+
+/** Move to another starting point, but keep every part they already wrote themselves. */
+export function switchStarter(current: Profile, from: Profile, to: Profile): Profile {
+    const lookKept = current.color !== from.color || current.glyph !== from.glyph;
+
+    return {
+        name: current.name === from.name ? to.name : current.name,
+        role: current.role === from.role ? to.role : current.role,
+        job: current.job === from.job ? to.job : current.job,
+        color: lookKept ? current.color : to.color,
+        glyph: lookKept ? current.glyph : to.glyph,
+    };
+}

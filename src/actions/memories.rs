@@ -1,0 +1,130 @@
+use laravel::db;
+use laravel::model::{create, update};
+
+use crate::models::{Memory, Nano};
+use crate::services::feed::Feed;
+
+/// How much one nano can keep, and how much all of a person's nanos can keep together.
+const MAX_CHARS: usize = 16_000;
+
+/// How saving a memory went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saved {
+    Done,
+    /// It was there already, so nothing was added.
+    Known,
+    /// There's no room for it.
+    Full,
+    /// Someone changed it first.
+    Stale,
+}
+
+/// What a nano remembers by itself, oldest first.
+pub async fn own(nano: &Nano) -> laravel::Result<Vec<Memory>> {
+    kept(nano.user_id, Some(nano.id)).await
+}
+
+/// What all of a person's nanos remember together, oldest first.
+pub async fn shared(user_id: u64) -> laravel::Result<Vec<Memory>> {
+    kept(user_id, None).await
+}
+
+async fn kept(user_id: u64, nano_id: Option<u64>) -> laravel::Result<Vec<Memory>> {
+    Memory::query()
+        .filter(Memory::user_id.eq(user_id))
+        .filter(Memory::nano_id.eq(nano_id))
+        .order_by(Memory::id.asc())
+        .get()
+        .await
+}
+
+/// Remember something, for one nano or for all of a person's nanos. No author means the owner.
+pub async fn save(user_id: u64, nano_id: Option<u64>, author: Option<u64>, text: &str) -> laravel::Result<Saved> {
+    let text = text.trim();
+
+    let saved = db::transaction(async |_tx| {
+        let kept = kept(user_id, nano_id).await?;
+
+        if kept.iter().any(|memory| memory.text == text) {
+            return Ok(Saved::Known);
+        }
+
+        if chars(&kept) + text.chars().count() > MAX_CHARS {
+            return Ok(Saved::Full);
+        }
+
+        create!(Memory {
+            user_id: user_id,
+            nano_id: nano_id,
+            author_id: author,
+            by_owner: author.is_none(),
+            text: text,
+        })
+        .await?;
+
+        Ok(Saved::Done)
+    })
+    .await?;
+
+    announce(user_id, nano_id).await?;
+
+    Ok(saved)
+}
+
+/// Rewrite a memory, unless it no longer says what the writer saw. No author means the owner.
+pub async fn correct(memory: &Memory, author: Option<u64>, seen: Option<&str>, text: &str) -> laravel::Result<Saved> {
+    let text = text.trim();
+
+    let saved = db::transaction(async |_tx| {
+        let mut memory = Memory::find_or_fail(memory.id).await?;
+
+        if seen.is_some_and(|seen| seen.trim() != memory.text.trim()) {
+            return Ok(Saved::Stale);
+        }
+
+        let (before, after) = (memory.text.chars().count(), text.chars().count());
+        let kept = chars(&kept(memory.user_id, memory.nano_id).await?);
+
+        // Making a memory shorter always helps, even when there's too much...
+        if after > before && kept - before + after > MAX_CHARS {
+            return Ok(Saved::Full);
+        }
+
+        update!(memory {
+            text: text,
+            author_id: author,
+            by_owner: author.is_none(),
+        })
+        .await?;
+
+        Ok(Saved::Done)
+    })
+    .await?;
+
+    announce(memory.user_id, memory.nano_id).await?;
+
+    Ok(saved)
+}
+
+pub async fn forget(memory: Memory) -> laravel::Result<()> {
+    let (user_id, nano_id) = (memory.user_id, memory.nano_id);
+
+    memory.delete().await?;
+
+    announce(user_id, nano_id).await
+}
+
+fn chars(memories: &[Memory]) -> usize {
+    memories.iter().map(|memory| memory.text.chars().count()).sum()
+}
+
+async fn announce(user_id: u64, nano_id: Option<u64>) -> laravel::Result<()> {
+    let feed = laravel::resolve::<Feed>().await?;
+
+    match nano_id {
+        Some(nano_id) => feed.changed(user_id, nano_id),
+        None => feed.shared_changed(user_id),
+    }
+
+    Ok(())
+}

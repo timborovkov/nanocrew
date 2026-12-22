@@ -47,7 +47,7 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/actions/` — Hiring and retiring nanos, doing runs, reading chats and transcripts.
+- `src/actions/` — Hiring, archiving and retiring nanos, their memory, doing runs, reading chats and transcripts.
 - `src/ai/` — The nano agent and its tools.
 - `src/services/` — The Docker sandbox, the runner and the feed.
 - `src/config/` — Application configuration structs.
