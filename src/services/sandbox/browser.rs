@@ -5,9 +5,8 @@ use laravel::http::client::reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::docker::{docker, finish_script, spawn_script, unavailable};
+use super::docker::unavailable;
 use super::{Mode, Sandbox};
-use crate::config::services::SandboxConfig;
 
 /// Goes with everything a page may have written, because whoever made the page wrote it.
 pub const UNTRUSTED: &str =
@@ -106,7 +105,9 @@ impl Answer {
 impl Sandbox {
     pub async fn browser(&self) -> Browser {
         match &self.mode {
-            Mode::Docker(config) => installed(config).await,
+            Mode::Docker(docker) if docker.config.network == "none" => Browser::Offline,
+            Mode::Docker(docker) if docker.has_browser().await => Browser::Ready,
+            Mode::Docker(_) => Browser::Missing,
             Mode::Fake(fake) if fake.browser => Browser::Ready,
             Mode::Fake(_) => Browser::Offline,
         }
@@ -282,14 +283,17 @@ impl Sandbox {
 
     /// A picture of the page that's open, as a JPEG, with the page's address.
     pub async fn screenshot(&self, name: &str) -> laravel::Result<(String, Vec<u8>)> {
-        if let Mode::Fake(fake) = &self.mode {
-            return Ok((fake.page().address, JPEG.to_vec()));
-        }
+        let docker = match &self.mode {
+            Mode::Docker(docker) => docker,
+            Mode::Fake(fake) => return Ok((fake.page().address, JPEG.to_vec())),
+        };
 
         let address = self.take_screenshot(name).await?;
 
-        let child = spawn_script(name, &AS_BROWSER, TIME_LIMIT, "exec cat page.jpg", &[])?;
-        let (code, image) = finish_script(child, &[], TIME_LIMIT, MAX_SCREENSHOT_BYTES).await?;
+        let script = ("exec cat page.jpg", [].as_slice());
+        let (code, image) = docker
+            .run_script(name, &AS_BROWSER, TIME_LIMIT, script, &[], MAX_SCREENSHOT_BYTES)
+            .await?;
 
         if code != Some(0) || !image.starts_with(JPEG) {
             return Err(laravel::abort_with(422, "The browser couldn't take a screenshot."));
@@ -336,11 +340,22 @@ impl Sandbox {
     async fn browse(&self, name: &str, commands: &[Value], options: &[&str]) -> laravel::Result<Vec<Answer>> {
         self.start(name).await?;
 
+        let Mode::Docker(docker) = &self.mode else {
+            return Err(unavailable("a fake has no browser to ask"));
+        };
         let commands = serde_json::to_vec(commands)?;
         let blocked = format!("BLOCKED={}", resolver_rules(&self.blocked_hosts(name)));
         let settings = [AS_BROWSER.as_slice(), &["--env", &blocked]].concat();
-        let child = spawn_script(name, &settings, TIME_LIMIT, SCRIPT, options)?;
-        let (_, answer) = finish_script(child, &commands, TIME_LIMIT, MAX_ANSWER_BYTES).await?;
+        let (_, answer) = docker
+            .run_script(
+                name,
+                &settings,
+                TIME_LIMIT,
+                (SCRIPT, options),
+                &commands,
+                MAX_ANSWER_BYTES,
+            )
+            .await?;
 
         serde_json::from_slice(&answer).map_err(|error| {
             tracing::debug!(%error, "the browser's answer made no sense");
@@ -369,19 +384,6 @@ fn resolver_rules(hosts: &[String]) -> String {
         .collect();
 
     rules.join(", ")
-}
-
-async fn installed(config: &SandboxConfig) -> Browser {
-    if config.network == "none" {
-        return Browser::Offline;
-    }
-
-    let format = r#"{{index .Config.Labels "nanocrew.browser"}}"#;
-
-    match docker(&["image", "inspect", "--format", format, &config.image]).await {
-        Ok(label) if label.trim() == "1" => Browser::Ready,
-        _ => Browser::Missing,
-    }
 }
 
 fn first(answers: &[Answer]) -> laravel::Result<&Answer> {

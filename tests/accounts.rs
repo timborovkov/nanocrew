@@ -55,6 +55,28 @@ async fn sign_up_can_be_left_open(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
+fn app_with_code() -> Application {
+    app::testing::configure()
+        .with_env("SIGN_UP_CODE", "only-the-owner-knows")
+        .create()
+}
+
+#[laravel::test(app = app_with_code)]
+async fn a_new_install_can_ask_for_a_code(app: Application) -> laravel::Result<()> {
+    let mut form = sign_up("ferris@example.com");
+
+    app.post("/register").json(form.clone()).await.assert_invalid(&["code"]);
+    form["code"] = json!("a guess");
+    app.post("/register").json(form.clone()).await.assert_invalid(&["code"]);
+    assert_eq!(User::query().count().await?, 0);
+
+    form["code"] = json!("only-the-owner-knows");
+    app.post("/register").json(form).await.assert_redirect_to("/");
+    assert_eq!(User::query().count().await?, 1);
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn guests_are_sent_to_login(app: Application) {
     app.get("/").await.assert_redirect_to("/login");

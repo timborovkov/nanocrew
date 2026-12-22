@@ -1,7 +1,8 @@
-//! Runs real containers, so these need Docker, and the browser's image for some:
+//! Runs real containers, so these need Docker, and the images in `docker` for some:
 //!
 //! ```sh
 //! docker build --tag nanocrew-browser docker/browser
+//! docker build --tag nanocrew-computer docker/computer
 //! cargo test --test sandbox -- --ignored
 //! ```
 
@@ -47,6 +48,53 @@ async fn files_persist_and_exit_codes_come_back() -> laravel::Result<()> {
 
     assert_eq!((wrote.exit_code, wrote.output.as_str()), (Some(0), "/workspace\n"));
     assert_eq!((read.exit_code, read.output.as_str()), (Some(3), "it's here\noops\n"));
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn the_computer_image_has_tools_that_work_offline() -> laravel::Result<()> {
+    const REPORT: &str = "\
+        cat > report.py <<'END'
+import pandas, docx, pypdf
+from matplotlib import pyplot
+from reportlab.pdfgen.canvas import Canvas
+
+sales = pandas.DataFrame({'day': [1, 2], 'sold': [3, 4]})
+sales.to_excel('sales.xlsx', index=False)
+sales.plot(x='day', y='sold')
+pyplot.savefig('sales.png')
+docx.Document().save('sales.docx')
+canvas = Canvas('sales.pdf')
+canvas.drawString(100, 700, 'Sold 7')
+canvas.save()
+print(pandas.read_excel('sales.xlsx').sold.sum(), pypdf.PdfReader('sales.pdf').pages[0].extract_text().strip())
+END
+        python3 report.py && file --brief --mime-type sales.png && pdftotext sales.pdf - | head -1";
+
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 60));
+    let name = new_name();
+
+    let report = sandbox.run(&name, REPORT).await?;
+    let code = sandbox
+        .run(
+            &name,
+            "git init --quiet app && cd app && npm init --yes >/dev/null && git add . \
+             && node -p 'require(\"./package.json\").name' && git status --short \
+             && command -v curl jq rg sqlite3 unzip >/dev/null",
+        )
+        .await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!(
+        (report.exit_code, report.output.as_str()),
+        (Some(0), "7 Sold 7\nimage/png\nSold 7\n")
+    );
+    assert_eq!(
+        (code.exit_code, code.output.as_str()),
+        (Some(0), "app\nA  package.json\n")
+    );
 
     Ok(())
 }
