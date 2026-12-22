@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
@@ -9,6 +10,7 @@ use laravel::http::client::reqwest::Url;
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::Value;
+use tokio::sync::Notify;
 
 /// Made for these tests. It signs nothing else.
 const KEY: &str = include_str!("fixtures/id-token-key.pem");
@@ -665,11 +667,23 @@ async fn testing_the_plan_renews_a_refused_token(app: Application) -> laravel::R
 async fn new_tokens_are_saved_when_whoever_asked_is_gone(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let connection = signed_in(&app, &user, 60).await?;
-    let http = openai(tokens("not-checked-again", "2", 3600));
+    let asked = Arc::new(Notify::new());
+    let http = client::fake()
+        .with("auth.openai.com/api/accounts/oauth/token", {
+            let asked = asked.clone();
+            move |_: &client::Request| {
+                asked.notify_one();
+                tokens("not-checked-again", "2", 3600)
+            }
+        })
+        .prevent_stray_requests();
 
-    // Stopping a nano drops its work like this...
-    let asked = tokio::time::timeout(Duration::ZERO, chatgpt::token(connection.id)).await;
-    assert!(asked.is_err(), "it was already done");
+    // Stopping a nano drops its work like this, here just when OpenAI has given out new tokens...
+    tokio::select! {
+        biased;
+        () = asked.notified() => {}
+        _ = chatgpt::token(connection.id) => panic!("it was never asked for new tokens"),
+    }
 
     let renewed = async || {
         let connection = ModelConnection::find_or_fail(connection.id).await?;
