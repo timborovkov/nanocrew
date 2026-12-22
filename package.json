@@ -20,25 +20,25 @@
         "@fontsource-variable/instrument-sans": "^5.3.1",
         "@inertiajs/react": "^3.11.0",
         "@inertiajs/vite": "^3.11.0",
-        "@tailwindcss/vite": "^4.3.3",
-        "@types/react": "^19.3.0",
+        "@tailwindcss/vite": "^4.3.5",
+        "@types/react": "^19.3.4",
         "@types/react-dom": "^19.3.0",
-        "@vitejs/plugin-react": "^6.1.1",
-        "react": "^19.3.0",
-        "react-dom": "^19.3.0",
+        "@vitejs/plugin-react": "^6.3.1",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
         "tailwindcss": "^4.3.3",
         "typescript": "^5.9.3",
         "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
     },
     "devDependencies": {
         "@types/node": "^22.13.5",
-        "concurrently": "^10.0.6",
-        "laravel-vite-plugin": "^3.2.0",
+        "concurrently": "^10.1.0",
+        "laravel-vite-plugin": "^3.2.1",
         "lefthook": "^2.3.3",
-        "nodemon": "3.1.11",
+        "nodemon": "3.1.14",
         "prettier": "^3.10.3",
         "prettier-plugin-tailwindcss": "^0.8.1",
-        "vite-plus": "1.8.0"
+        "vite-plus": "1.11.0"
     },
     "overrides": {
         "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
