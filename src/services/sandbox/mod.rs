@@ -7,20 +7,24 @@ mod browser;
 mod docker;
 mod fake;
 mod files;
+mod railway;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::config::Section;
 use laravel::container::singleton;
+use laravel::http::client::Client;
+use laravel::prelude::Inject;
 use serde::Serialize;
 
 pub use browser::{Act, Browser, Page, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 
-use crate::config::services::SandboxConfig;
-use docker::docker;
+use crate::config::services::{RailwayConfig, SandboxConfig};
+use docker::{Docker, Host};
 use fake::Fake;
+use railway::Railway;
 
 /// Runs each nano's computer.
 pub struct Sandbox {
@@ -29,7 +33,7 @@ pub struct Sandbox {
 }
 
 enum Mode {
-    Docker(SandboxConfig),
+    Docker(Docker),
     Fake(Fake),
 }
 
@@ -50,7 +54,14 @@ pub struct CommandOutput {
 
 impl Sandbox {
     pub fn docker(config: SandboxConfig) -> Self {
-        Self::new(Mode::Docker(config))
+        Self::new(Mode::Docker(Docker::new(config, Host::Local)))
+    }
+
+    /// A sandbox that gives each nano's container a Railway Sandbox of its own, if there's a token.
+    pub fn railway(config: SandboxConfig, railway: &RailwayConfig, client: Client) -> laravel::Result<Option<Self>> {
+        let railway = Railway::new(railway, client)?.map(Arc::new);
+
+        Ok(railway.map(|railway| Self::new(Mode::Docker(Docker::new(config, Host::Railway(railway))))))
     }
 
     /// A sandbox that records commands instead of running them, and keeps files in memory.
@@ -79,7 +90,7 @@ impl Sandbox {
         self.start(name).await?;
 
         match &self.mode {
-            Mode::Docker(config) => docker::execute(config, name, command).await,
+            Mode::Docker(docker) => docker.execute(name, command).await,
             Mode::Fake(fake) => fake.run(command).await,
         }
     }
@@ -94,7 +105,7 @@ impl Sandbox {
         }
 
         match &self.mode {
-            Mode::Docker(config) => docker::ensure_running(config, name).await,
+            Mode::Docker(docker) => docker.ensure_running(name).await,
             Mode::Fake(fake) => {
                 fake.set_running(true);
                 Ok(())
@@ -104,7 +115,7 @@ impl Sandbox {
 
     pub async fn is_running(&self, name: &str) -> laravel::Result<bool> {
         match &self.mode {
-            Mode::Docker(_) => docker::is_running(name).await,
+            Mode::Docker(docker) => docker.is_running(name).await,
             Mode::Fake(fake) => Ok(fake.is_running()),
         }
     }
@@ -114,11 +125,7 @@ impl Sandbox {
     /// Dropping `run` only disconnects from the command, which carries on inside the container.
     pub async fn interrupt(&self, name: &str) -> laravel::Result<()> {
         match &self.mode {
-            Mode::Docker(_) => {
-                if docker::is_running(name).await? {
-                    docker(&["kill", name]).await?;
-                }
-            }
+            Mode::Docker(docker) => docker.kill(name).await?,
             Mode::Fake(fake) => fake.interrupt(),
         }
 
@@ -146,10 +153,7 @@ impl Sandbox {
         lifecycle.retired |= retire;
 
         match &self.mode {
-            Mode::Docker(_) => {
-                docker(&["rm", "--force", "--volumes", name]).await?;
-                docker(&["volume", "rm", "--force", name]).await?;
-            }
+            Mode::Docker(docker) => docker.remove(name).await?,
             Mode::Fake(fake) => fake.destroy().await,
         }
 
@@ -192,6 +196,15 @@ impl Sandbox {
 }
 
 #[singleton]
-async fn sandbox(config: Section<SandboxConfig>) -> laravel::Result<Sandbox> {
-    Ok(Sandbox::docker(SandboxConfig::clone(&config)))
+async fn sandbox(
+    config: Section<SandboxConfig>,
+    railway: Section<RailwayConfig>,
+    client: Inject<Client>,
+) -> laravel::Result<Sandbox> {
+    let config = SandboxConfig::clone(&config);
+
+    match Sandbox::railway(config.clone(), &railway, Client::clone(&client))? {
+        Some(sandbox) => Ok(sandbox),
+        None => Ok(Sandbox::docker(config)),
+    }
 }

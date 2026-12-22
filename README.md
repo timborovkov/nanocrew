@@ -64,6 +64,28 @@ A computer is replaced when its image or settings change, and once after upgradi
 
 Known limit: a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
 
+### Run it on Railway
+
+[Railway](https://railway.com) services can't run Docker, so there each nano gets a [Railway Sandbox](https://docs.railway.com/sandboxes): a virtual machine of its own, with its usual container inside. The sandbox sleeps after 5 idle minutes, which costs nothing, and wakes when the nano needs it. This needs the Hobby or Pro plan, because on others Railway deletes idle sandboxes.
+
+1. Create a service from this repository. It builds the `Dockerfile`.
+2. Attach a volume at `/app/storage`. The database and uploads are there, so without it every deploy starts from nothing.
+3. In the project's settings, under Tokens, create a token for the service's environment.
+4. Set these variables on the service:
+
+```sh
+APP_KEY=                 # "base64:" and the output of: openssl rand -base64 32
+APP_URL=                 # https:// and the service's domain
+RAILWAY_SANDBOX_TOKEN=   # the token from step 3
+TRUSTED_PROXIES=*
+```
+
+5. Give the service a domain, and sign up right away. The first account owns the install.
+
+Keep it at one replica, and don't turn on app sleeping: nanos work in the background.
+
+A nano's files only exist in its sandbox. Deleting the sandbox in Railway deletes them. Nanos can't have a browser on Railway yet.
+
 ## Security
 
 Nanos run commands a model wrote, so treat this as software for you and people you trust.
@@ -71,6 +93,7 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Containers start with no network, no Linux capabilities, and memory, CPU and process limits. `SANDBOX_NETWORK=bridge` gives them internet access. A nano can then also reach the machine it runs on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. Block those with firewall rules on the host, in Docker's `DOCKER-USER` chain and in `INPUT`, before you turn this on somewhere that matters.
 - Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
+- On Railway, `RAILWAY_SANDBOX_TOKEN` can change everything in its environment, so give Nanocrew a project of its own. Nanos never get the token, and their sandboxes are kept off the project's private network.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
 - Saved API keys are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again.
 - Only the first account can connect a model server on Nanocrew's own network, such as Ollama on localhost. Others need a public `https://` address.
