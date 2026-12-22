@@ -456,8 +456,12 @@ async fn old_memory_text_becomes_entries_without_losing_any(_app: Application) -
     })
     .await?;
 
-    let entries = memories::own(&nano).await?;
-    let texts: Vec<&str> = entries.iter().map(|memory| memory.text.as_str()).collect();
+    // Columns came later, so this can't use the model...
+    let texts: Vec<String> = db::table("memories")
+        .filter(db::col("nano_id").eq(nano.id))
+        .order_by("id")
+        .pluck("text")
+        .await?;
 
     assert_eq!(
         texts[..4],

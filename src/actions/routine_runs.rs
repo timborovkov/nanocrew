@@ -164,6 +164,7 @@ pub async fn queue(routine: &Routine, nano: &Nano, cause: Cause<'_>) -> laravel:
         routine_name: Some(routine.name.clone()),
         written_by_nano: routine.written_by_nano,
         written_after_outside: routine.written_after_outside,
+        outside: sent.is_some() || routine.written_after_outside,
         webhook_body: sent.map(|sent| sent.text.clone()),
         webhook_bytes: sent.map(|sent| sent.bytes),
         webhook_cut: sent.is_some_and(|sent| sent.cut),
@@ -229,6 +230,7 @@ pub async fn revise(routine: &Routine) -> laravel::Result<()> {
             routine_name: Some(routine.name.clone()),
             written_by_nano: routine.written_by_nano,
             written_after_outside: routine.written_after_outside,
+            outside: run.webhook_bytes.is_some() || routine.written_after_outside,
         })
         .await?;
     }

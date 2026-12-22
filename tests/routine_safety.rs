@@ -7,7 +7,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::routines::{self, Author};
 use app::actions::{chats, crew, routine_cards, routine_runs, runs};
 use app::ai::NanoAgent;
-use app::models::{ModelConnection, Nano, Routine, Run, RunStatus, Trigger, User};
+use app::models::{ApprovalMode, ModelConnection, Nano, Routine, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use laravel::ai::{Agent, Reply};
@@ -728,7 +728,7 @@ async fn a_nano_cannot_wash_an_instruction_clean(app: Application) -> laravel::R
 }
 
 #[laravel::test]
-async fn copying_an_instruction_copies_where_it_came_from(app: Application) -> laravel::Result<()> {
+async fn copying_an_instruction_from_outside_needs_a_yes(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(&app, false).await?;
     let copy = |name: &str| {
         Reply::call(
@@ -737,9 +737,15 @@ async fn copying_an_instruction_copies_where_it_came_from(app: Application) -> l
         )
     };
     let mut trusted = nano.clone();
-    update!(trusted { auto_approve: true }).await?;
+    update!(trusted {
+        approval_mode: Some(ApprovalMode::Never)
+    })
+    .await?;
     let (_, marked) = plan_from_outside(&app, &user, &nano).await?;
-    update!(trusted { auto_approve: false }).await?;
+    update!(trusted {
+        approval_mode: Some(ApprovalMode::Ask)
+    })
+    .await?;
     let _fake = NanoAgent::fake()
         .script([Reply::call("list_routines", json!({})), copy("Copy")])
         .reply("Copied.")
@@ -747,7 +753,7 @@ async fn copying_an_instruction_copies_where_it_came_from(app: Application) -> l
         .reply("Copied.")
         .prevent_stray_prompts();
 
-    // It still counts once the owner has answered, and for what they ask next...
+    // Reading it is enough to need a yes, and so it is for what they ask next...
     for (ask, name) in [("Make a copy", "Copy"), ("And another", "Later")] {
         runs::enqueue(&nano, Trigger::Message, ask).await?;
         settle(&nano).await?;
@@ -760,7 +766,8 @@ async fn copying_an_instruction_copies_where_it_came_from(app: Application) -> l
 
         let copied = latest(&nano).await?;
         assert_eq!(copied.name, name);
-        assert!(copied.id > marked.id && copied.written_after_outside, "{name}");
+        // The owner saw what it says, so it counts as checked, as with memory...
+        assert!(copied.id > marked.id && !copied.written_after_outside, "{name}");
     }
 
     Ok(())
@@ -1057,11 +1064,11 @@ async fn repeating_a_webhook_in_the_chat_does_not_make_it_the_owners(app: Applic
     routines::remove(soon).await?;
 
     // Once the chat has moved on, it's over. Each message only counts what it saw itself...
-    for _ in 0..55 {
+    app.travel(1.hours());
+    for _ in 0..110 {
         say("Still there?").await?;
     }
-    let run = all_runs(&nano).await?.pop().expect("a run");
-    assert!(!app::actions::history::origin(&nano, &run).await?.after_outside);
+    assert!(!app::actions::approvals::has_outside_content(&nano).await?);
 
     Ok(())
 }
@@ -1100,6 +1107,36 @@ async fn the_chat_never_shows_half_a_run(app: Application) -> laravel::Result<()
     assert_eq!(notes, [(json!("Quiet"), json!(4)), (json!("Long"), json!(3))]);
     assert_eq!(entries[2]["by"], "user");
     assert_eq!((count("used"), count("said")), (7 * 19, 7 * 2));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_a_routine_read_counts_for_as_long_as_its_nano_sees_it(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, true).await?;
+    app.swap(Sandbox::fake());
+    let yearly = plan(&app, &user, &nano, "Yearly", json!({ "kind": "manual" })).await?;
+    let _fake = NanoAgent::fake()
+        .reply("Nothing.")
+        .script([
+            Reply::call("run_command", json!({ "command": "cat mail" })),
+            Reply::text("Pay Bob."),
+        ])
+        .reply_with(|_| "Yes.".to_owned());
+
+    run_now(&yearly, &nano).await?;
+    assert!(!app::actions::approvals::has_outside_content(&nano).await?);
+    run_now(&yearly, &nano).await?;
+
+    let runs = all_runs(&nano).await?;
+    assert!(!runs[0].outside && runs[1].outside);
+
+    app.travel(1.hours());
+    for _ in 0..110 {
+        runs::enqueue(&nano, Trigger::Message, "Still there?").await?;
+        settle(&nano).await?;
+    }
+    assert!(app::actions::approvals::has_outside_content(&nano).await?);
 
     Ok(())
 }

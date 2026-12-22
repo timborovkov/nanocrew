@@ -4,6 +4,8 @@ use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 
+use super::ApprovalMode;
+
 #[model]
 #[derive(Authenticatable)]
 pub struct User {
@@ -20,6 +22,13 @@ pub struct User {
     pub model_name: Option<String>,
     /// Where their day starts. It's the browser's until they choose one.
     pub timezone: Option<String>,
+    /// When their nanos ask first, unless a nano says otherwise.
+    #[default]
+    pub approval_mode: ApprovalMode,
+    /// The model that checks actions on Auto. Without a connection it's the server's, by its name.
+    /// Without either there's none, and the owner is asked.
+    pub approval_connection_id: Option<u64>,
+    pub approval_model_name: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

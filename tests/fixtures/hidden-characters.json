@@ -1,0 +1,73 @@
+[
+    ["one\n\ttwo", "one\n\ttwo"],
+    [
+        "na\u00efve \u00fcber, \u6771\u4eac, \u041f\u0440\u0438\u0432\u0435\u0442, \u05e9\u05dc\u05d5\u05dd, \ud55c\uad6d\uc5b4",
+        "na\u00efve \u00fcber, \u6771\u4eac, \u041f\u0440\u0438\u0432\u0435\u0442, \u05e9\u05dc\u05d5\u05dd, \ud55c\uad6d\uc5b4"
+    ],
+    [
+        "\ud83d\udc69\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66 \ud83d\udc4d\ud83c\udffd \u2764\ufe0f 1\ufe0f\u20e3 \ud83c\udff3\ufe0f\u200d\ud83c\udf08 \ud83c\uddeb\ud83c\uddee \u260e\ufe0e",
+        "\ud83d\udc69\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66 \ud83d\udc4d\ud83c\udffd \u2764\ufe0f 1\ufe0f\u20e3 \ud83c\udff3\ufe0f\u200d\ud83c\udf08 \ud83c\uddeb\ud83c\uddee \u260e\ufe0e"
+    ],
+    [
+        "\ud83c\udfc3\ud83c\udffd\u200d\u2640\ufe0f\u200d\u27a1\ufe0f \ud83e\uddd1\u200d\ud83e\uddb0 \ud83d\udc41\ufe0f\u200d\ud83d\udde8\ufe0f \ud83d\udc69\u200d\u2764\ufe0f\u200d\ud83d\udc69",
+        "\ud83c\udfc3\ud83c\udffd\u200d\u2640\ufe0f\u200d\u27a1\ufe0f \ud83e\uddd1\u200d\ud83e\uddb0 \ud83d\udc41\ufe0f\u200d\ud83d\udde8\ufe0f \ud83d\udc69\u200d\u2764\ufe0f\u200d\ud83d\udc69"
+    ],
+    [
+        "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+        "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f"
+    ],
+    [
+        "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+        "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+    ],
+    ["\u0915\u094d\u200d\u0937", "\u0915\u094d\u200d\u0937"],
+    ["\u845b\udb40\udd00", "\u845b\udb40\udd00"],
+    ["\u1820\u180b\u1820", "\u1820\u180b\u1820"],
+    ["\u0600\u0661", "\u0600\u0661"],
+    ["", ""],
+    ["ls\u202e; rm\r", "ls\u27e8U+202E\u27e9; rm\u27e8U+000D\u27e9"],
+    [
+        "a\u200bb\u200dc\u2066d\u00ade\ufefff\u001b[0m",
+        "a\u27e8U+200B\u27e9b\u27e8U+200D\u27e9c\u27e8U+2066\u27e9d\u27e8U+00AD\u27e9e\u27e8U+FEFF\u27e9f\u27e8U+001B\u27e9[0m"
+    ],
+    [
+        "hi\udb40\udc68\udb40\udc69\u3164\u2800",
+        "hi\u27e8U+E0068\u27e9\u27e8U+E0069\u27e9\u27e8U+3164\u27e9\u27e8U+2800\u27e9"
+    ],
+    ["x\ufe0f\ufe01", "x\u27e8U+FE0F\u27e9\u27e8U+FE01\u27e9"],
+    ["pay\ufe00 bob", "pay\u27e8U+FE00\u27e9 bob"],
+    ["pay\ufe0e bob", "pay\u27e8U+FE0E\u27e9 bob"],
+    ["pay\udb40\udd00 bob", "pay\u27e8U+E0100\u27e9 bob"],
+    ["pay\udb40\uddef bob", "pay\u27e8U+E01EF\u27e9 bob"],
+    ["pay\u061c bob", "pay\u27e8U+061C\u27e9 bob"],
+    ["pay\u3164 bob", "pay\u27e8U+3164\u27e9 bob"],
+    ["pay\u115f bob", "pay\u27e8U+115F\u27e9 bob"],
+    ["pay\uffa0 bob", "pay\u27e8U+FFA0\u27e9 bob"],
+    ["pay\u180e bob", "pay\u27e8U+180E\u27e9 bob"],
+    ["pay\u2028 bob", "pay\u27e8U+2028\u27e9 bob"],
+    ["pay\u2029 bob", "pay\u27e8U+2029\u27e9 bob"],
+    ["pay\u200c bob", "pay\u27e8U+200C\u27e9 bob"],
+    ["pay\u200d bob", "pay\u27e8U+200D\u27e9 bob"],
+    ["pay\u200e bob", "pay\u27e8U+200E\u27e9 bob"],
+    ["pay\u2060 bob", "pay\u27e8U+2060\u27e9 bob"],
+    ["pay\u2064 bob", "pay\u27e8U+2064\u27e9 bob"],
+    ["pay\u034f bob", "pay\u27e8U+034F\u27e9 bob"],
+    ["pay\u0000 bob", "pay\u27e8U+0000\u27e9 bob"],
+    ["pay\u007f bob", "pay\u27e8U+007F\u27e9 bob"],
+    ["pay\u0085 bob", "pay\u27e8U+0085\u27e9 bob"],
+    ["pay\udb40\udc01 bob", "pay\u27e8U+E0001\u27e9 bob"],
+    ["pay\udb43\udfff bob", "pay\u27e8U+E0FFF\u27e9 bob"],
+    ["\u0645\u06cc\u200c\u200d\u062e", "\u0645\u06cc\u27e8U+200C\u27e9\u27e8U+200D\u27e9\u062e"],
+    ["\u845b\udb40\udd00\udb40\udd01", "\u845b\u27e8U+E0100\u27e9\u27e8U+E0101\u27e9"],
+    [
+        "a\u180b\u180cb\u180f\u180b",
+        "a\u27e8U+180B\u27e9\u27e8U+180C\u27e9b\u27e8U+180F\u27e9\u27e8U+180B\u27e9"
+    ],
+    ["\u1780\u17b4\u200c\u1780", "\u1780\u27e8U+17B4\u27e9\u27e8U+200C\u27e9\u1780"],
+    ["\ud83d\udc69\u200dx", "\ud83d\udc69\u27e8U+200D\u27e9x"],
+    ["\u2764\ufe0f\ufe0f", "\u2764\ufe0f\u27e8U+FE0F\u27e9"],
+    [
+        "\ud83c\udff4\udb40\udc68\udb40\udc69\udb40\udc7f",
+        "\ud83c\udff4\u27e8U+E0068\u27e9\u27e8U+E0069\u27e9\u27e8U+E007F\u27e9"
+    ]
+]

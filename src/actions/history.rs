@@ -5,7 +5,6 @@ use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message, Role, Tool
 use laravel::db;
 use laravel::model::update;
 
-use crate::actions::routines::Origin;
 use crate::models::{Nano, Run, RunStatus, Trigger};
 
 /// How many messages a nano gets of its conversation, besides what its routines did.
@@ -288,18 +287,10 @@ fn cut_short(run: &Run, rows: &[Row]) -> laravel::Result<String> {
     Ok(told)
 }
 
-/// What a nano is working from. The runs are the ones it gets to see, and this one.
-///
-/// When something else can bring words from outside into a conversation, count that here too.
-pub async fn origin(nano: &Nano, run: &Run) -> laravel::Result<Origin> {
-    let after_outside = run.brings_outside()
-        || recent_runs(nano).await?.iter().any(Run::brings_outside)
-        || has_read_outside(nano).await?;
-
-    Ok(Origin {
-        in_routine: run.trigger == Trigger::Routine,
-        after_outside,
-    })
+/// Whether the runs of routines that a nano gets to see brought in words from outside, however long
+/// ago that was.
+pub async fn shows_outside(nano: &Nano) -> laravel::Result<bool> {
+    Ok(recent_runs(nano).await?.iter().any(|run| run.outside))
 }
 
 /// Remember that a reply to the owner may repeat what a routine brought in from outside, for when
@@ -308,30 +299,11 @@ pub async fn origin(nano: &Nano, run: &Run) -> laravel::Result<Origin> {
 /// Only what this run sees of the routines themselves counts. If other marked replies did too, each
 /// would mark the next, and it would never end.
 pub async fn note_outside(nano: &Nano, run: &mut Run) -> laravel::Result<()> {
-    if run.trigger == Trigger::Message && !run.read_outside && recent_runs(nano).await?.iter().any(Run::brings_outside)
-    {
-        update!(run { read_outside: true }).await?;
+    if run.trigger == Trigger::Message && !run.outside && shows_outside(nano).await? {
+        update!(run { outside: true }).await?;
     }
 
     Ok(())
-}
-
-/// Whether the messages it still sees show it such an instruction.
-async fn has_read_outside(nano: &Nano) -> laravel::Result<bool> {
-    let conversation_id = nano.conversation_id.as_str();
-
-    Ok(db::query!(
-        "SELECT EXISTS (
-            SELECT 1 FROM (
-                SELECT json_extract(meta, '$.run_id') AS run_id FROM agent_conversation_messages
-                WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.routine') IS NULL
-                ORDER BY id DESC LIMIT {MAX_MESSAGES}
-            ) AS seen JOIN runs ON runs.id = seen.run_id WHERE runs.read_outside
-        )"
-    )
-    .scalar::<bool>()
-    .await?
-    .unwrap_or_default())
 }
 
 /// Saved messages only point to their images. One that can't be read is left out.

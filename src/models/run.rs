@@ -1,7 +1,9 @@
+use laravel::db::Json;
 use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::Nano;
 
@@ -17,6 +19,9 @@ pub struct Run {
     pub prompt_saved: bool,
     /// The owner's answer to the tool calls this run is waiting on.
     pub approved: Option<bool>,
+    /// What the owner is asked about those calls, and what was decided without them.
+    #[serde(skip)]
+    pub review: Option<Json<Vec<Reviewed>>>,
     /// Whether an earlier run may take this message in while it works.
     #[default]
     pub steers: bool,
@@ -25,6 +30,11 @@ pub struct Run {
     /// The owner said stop, but the run hasn't ended yet. A restart shouldn't pick it up again.
     #[default]
     pub stopping: bool,
+    /// It brought words from outside that the conversation doesn't show: its message was passed on by
+    /// something that had read some, or the nano was shown an unchecked memory or routine. For a routine's
+    /// run it's all it read, because its calls don't stay in sight.
+    #[default]
+    pub outside: bool,
     pub attempts: u32,
     /// The routine it belongs to, and what that was called at the time.
     pub routine_id: Option<u64>,
@@ -47,10 +57,6 @@ pub struct Run {
     pub on_schedule: bool,
     #[default]
     pub planned_by_run: bool,
-    /// Whether it saw words from outside that a routine brought in, or an instruction written after
-    /// reading some.
-    #[default]
-    pub read_outside: bool,
     /// Since when it's been waiting for an answer.
     pub waiting_since: Option<Timestamp>,
     /// Nobody answered in time.
@@ -63,13 +69,6 @@ pub struct Run {
     pub nano: BelongsTo<Nano>,
 }
 
-impl Run {
-    /// Whether it works with words a stranger may have written.
-    pub fn brings_outside(&self) -> bool {
-        self.webhook_bytes.is_some() || self.written_after_outside || self.read_outside
-    }
-}
-
 /// What asked for a run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -80,6 +79,55 @@ pub enum Trigger {
     Recovery,
     /// One of the nano's routines. Nobody may be watching.
     Routine,
+}
+
+impl Trigger {
+    /// Whether the owner wrote the message themselves. Only their own words count when a model
+    /// judges what a nano does.
+    pub fn is_owner(self) -> bool {
+        match self {
+            Self::Message => true,
+            Self::Recovery | Self::Routine => false,
+        }
+    }
+
+    /// Whether the message always holds words from outside, such as whatever a webhook sent. When it
+    /// depends on who sent it, say so with `runs::enqueue_carrying` instead.
+    pub fn brings_outside(self) -> bool {
+        match self {
+            Self::Message | Self::Recovery | Self::Routine => false,
+        }
+    }
+}
+
+/// A tool call that was checked before it ran.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Reviewed {
+    pub call: String,
+    pub tool: String,
+    pub arguments: Value,
+    pub finding: Finding,
+    /// The memory entry it changes, as the nano saw it.
+    pub entry: Option<Entry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", content = "reason", rename_all = "snake_case")]
+pub enum Finding {
+    /// The rules let it through without a check, for as long as they do.
+    Allowed,
+    /// The checking model said yes.
+    Passed,
+    Refused(String),
+    /// The owner decides, with a reason if there's more to say than that.
+    Asked(Option<String>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub id: u64,
+    pub text: String,
+    pub shared: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]

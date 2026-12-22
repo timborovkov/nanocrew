@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use laravel::ai::{ContentPart, Message, PendingApproval, Role, ToolCall, ToolOutput, ToolResult};
@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::actions::uploads::Sent;
 use crate::models::{Nano, Trigger};
+use crate::services::approvals::Declared;
 
 /// How many messages a chat shows, besides what the nano's routines did.
 const MAX_ROWS: u64 = 200;
@@ -257,9 +258,113 @@ impl Transcript {
         })
     }
 
+    /// When the oldest message here was written, if there may be older ones the model can't see.
+    pub fn reaches_back_to(&self) -> Option<Timestamp> {
+        let mut said = self.messages.iter().filter(|saved| saved.routine.is_none());
+        let oldest = said.next()?;
+
+        (said.count() as u64 + 1 >= MAX_ROWS).then_some(oldest.at)
+    }
+
+    /// Give the calls in the latest step IDs of their own, if some have none or share one. Returns
+    /// whether they needed it.
+    ///
+    /// Answers and results find their call by its ID, so without this one call's yes could count for
+    /// another. Some servers send calls like that.
+    pub async fn repair_call_ids(&mut self) -> laravel::Result<bool> {
+        let Some(last) = self
+            .messages
+            .iter()
+            .rposition(|saved| saved.message.role == Role::Assistant)
+        else {
+            return Ok(false);
+        };
+        let step = self.messages[last].id;
+        let (reply, results) = self.messages[last..].split_at_mut(1);
+        let mut seen = HashSet::new();
+
+        if reply[0]
+            .message
+            .tool_calls()
+            .all(|call| !call.id.is_empty() && seen.insert(call.id.as_str()))
+        {
+            return Ok(false);
+        }
+
+        let mut results: Vec<_> = results
+            .iter_mut()
+            .flat_map(|saved| &mut saved.message.content)
+            .filter_map(|part| match part {
+                ContentPart::ToolResult(result) => Some(result),
+                _ => None,
+            })
+            .collect();
+
+        for (index, part) in reply[0].message.content.iter_mut().enumerate() {
+            let ContentPart::ToolCall(call) = part else {
+                continue;
+            };
+            let id = format!("call_{step}_{index}");
+            let answer = results.iter().position(|result| {
+                result.id == call.id && result.name == call.name && result.arguments == call.arguments
+            });
+
+            if let Some(answer) = answer {
+                results.swap_remove(answer).id.clone_from(&id);
+            }
+
+            call.id = id;
+        }
+
+        db::transaction(async |_tx| {
+            for saved in &self.messages[last..] {
+                db::table("agent_conversation_messages")
+                    .filter(db::col("id").eq(saved.id))
+                    .update(values! { payload: serde_json::to_string(&saved.message)? })
+                    .await?;
+            }
+
+            Ok(())
+        })
+        .await?;
+
+        Ok(true)
+    }
+
+    /// Whether exactly this call was turned down with `reason` since the owner last said something.
+    pub fn was_refused(&self, tool: &str, arguments: &Value, reason: &str) -> bool {
+        self.messages
+            .iter()
+            .rev()
+            .take_while(|saved| saved.message.role != Role::User)
+            .flat_map(|saved| &saved.message.content)
+            .any(|part| match part {
+                ContentPart::ToolResult(result) => {
+                    result.denied
+                        && result.name == tool
+                        && result.arguments == *arguments
+                        && result.output == ToolOutput::text(reason)
+                }
+                _ => false,
+            })
+    }
+
     /// The runs whose message is in this part of the conversation.
     pub fn run_ids(&self) -> Vec<u64> {
         self.messages.iter().filter_map(Saved::asked_by).collect()
+    }
+
+    /// Whether anything here was written by someone other than the owner and the nano. A call that was
+    /// turned down never ran, so it brought nothing in.
+    pub fn brings_outside(&self) -> bool {
+        self.messages.iter().any(|saved| {
+            saved.trigger.brings_outside()
+                || saved.message.content.iter().any(|part| match part {
+                    ContentPart::ToolResult(result) => !result.denied && Declared::of(&result.name).brings_outside,
+                    ContentPart::Attachment(_) => true,
+                    _ => false,
+                })
+        })
     }
 
     /// What to show, with the files that came with each run's message.
@@ -344,16 +449,19 @@ impl Transcript {
 
     /// Answer tool calls cut off by a crash or restart, because providers reject a history that
     /// has a call without a result.
-    pub async fn settle_interrupted_calls(&self, nano: &Nano) -> laravel::Result<()> {
+    pub async fn settle_interrupted_calls(&mut self, nano: &Nano) -> laravel::Result<()> {
         self.settle(nano, interrupted).await
     }
 
     /// Answer the calls waiting for the owner, who won't answer them any more.
-    pub async fn decline_pending_calls(&self, nano: &Nano) -> laravel::Result<()> {
+    pub async fn decline_pending_calls(&mut self, nano: &Nano) -> laravel::Result<()> {
         self.settle(nano, declined).await
     }
 
-    async fn settle(&self, nano: &Nano, answer: fn(ToolCall) -> ToolResult) -> laravel::Result<()> {
+    async fn settle(&mut self, nano: &Nano, answer: fn(ToolCall) -> ToolResult) -> laravel::Result<()> {
+        // One result would count for every call with the same ID...
+        self.repair_call_ids().await?;
+
         let results: Vec<_> = self.unanswered_calls().into_iter().map(answer).collect();
         let calls = self
             .messages
@@ -476,7 +584,7 @@ fn record_result(entries: &mut [Entry], result: &ToolResult) {
 
 fn declined(call: ToolCall) -> ToolResult {
     ToolResult {
-        output: ToolOutput::text("Your owner stopped you instead of answering, so this never ran."),
+        output: ToolOutput::text("This was never answered, so it never ran."),
         failed: false,
         denied: true,
         ..interrupted(call)

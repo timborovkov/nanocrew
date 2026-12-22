@@ -15,6 +15,10 @@ pub struct Memory {
     pub author_id: Option<u64>,
     /// Whether the owner wrote it last.
     pub by_owner: bool,
+    /// A nano saved this after it had read something from outside, and neither the owner nor the
+    /// checking model said yes. It may hold a stranger's words, so it counts as outside content.
+    #[default]
+    pub unchecked: bool,
     pub text: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

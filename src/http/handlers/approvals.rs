@@ -12,10 +12,17 @@ pub struct Answer {
     #[validate(required)]
     pub calls: Vec<String>,
     pub approve: bool,
+    /// Whether a yes also counts for everything like this from now on.
+    pub always: Option<bool>,
 }
 
 pub async fn store(nano: Nano, Valid(answer): Valid<Answer>) -> laravel::Result<Redirect> {
-    if !runs::answer(&nano, answer.message_id, &answer.calls, answer.approve).await? {
+    let reply = match (answer.approve, answer.always.unwrap_or(false)) {
+        (true, true) => runs::Answer::Always,
+        (approve, _) => approve.into(),
+    };
+
+    if !runs::answer(&nano, answer.message_id, &answer.calls, reply).await? {
         return Err(laravel::abort_with(409, "That request isn't waiting any more."));
     }
 

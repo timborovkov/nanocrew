@@ -20,29 +20,25 @@ pub const GAP: SignedDuration = SignedDuration::from_mins(MIN_MINUTES as i64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Author {
     Owner,
-    Nano(Origin),
-}
-
-/// What a nano is working from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Origin {
-    /// This is a run of a routine, so nobody asked for it just now.
-    pub in_routine: bool,
-    /// It has read something a stranger may have written.
-    pub after_outside: bool,
+    Nano {
+        /// During a run of a routine, so nobody asked for it just now.
+        in_routine: bool,
+        /// After outside content came in, without anyone checking it.
+        unchecked: bool,
+    },
 }
 
 impl Author {
     fn is_nano(self) -> bool {
-        matches!(self, Self::Nano(_))
+        matches!(self, Self::Nano { .. })
     }
 
-    fn after_outside(self) -> bool {
-        matches!(self, Self::Nano(origin) if origin.after_outside)
+    fn unchecked(self) -> bool {
+        matches!(self, Self::Nano { unchecked: true, .. })
     }
 
     fn in_routine(self) -> bool {
-        matches!(self, Self::Nano(origin) if origin.in_routine)
+        matches!(self, Self::Nano { in_routine: true, .. })
     }
 }
 
@@ -102,7 +98,7 @@ pub async fn add(nano: &Nano, name: &str, instruction: &str, when: &When, by: Au
             name: name.trim(),
             instruction: instruction.trim(),
             written_by_nano: by.is_nano(),
-            written_after_outside: by.after_outside(),
+            written_after_outside: by.unchecked(),
             next_run_at: next,
             planned_by_run: by.in_routine(),
             schedule: schedule,
@@ -173,7 +169,7 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
         } else {
             let kept = by.is_nano() && routine.written_after_outside;
 
-            (by.is_nano(), kept || by.after_outside())
+            (by.is_nano(), kept || by.unchecked())
         };
         let by_run = if planned {
             by.in_routine()

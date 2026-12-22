@@ -111,7 +111,7 @@ async fn a_user_hires_a_nano(app: Application) -> laravel::Result<()> {
     let nano = Nano::query().first_or_fail().await?;
 
     assert_eq!((nano.user_id, nano.name.as_str()), (user.id, "Pip"));
-    assert!(!nano.auto_approve);
+    assert_eq!(nano.approval_mode, None);
 
     Ok(())
 }
@@ -127,7 +127,7 @@ async fn other_people_cannot_reach_a_nano(app: Application) -> laravel::Result<(
     app.delete(&url).acting_as(&stranger).await.assert_not_found();
     app.patch(&url)
         .acting_as(&stranger)
-        .json(json!({ "name": "Mine", "seen": nano.name, "auto_approve": true }))
+        .json(json!({ "name": "Mine", "seen": nano.name, "approval_mode": "never" }))
         .await
         .assert_not_found();
     app.post(format!("{url}/messages"))
@@ -565,6 +565,8 @@ async fn a_deletion_finishes_after_the_page_is_closed(app: Application) -> larav
     let sandbox = app.swap(Sandbox::fake());
     let runner = laravel::resolve::<Runner>().await?;
 
+    let removal = sandbox.hold_removals().await;
+
     let request = async {
         app.delete(format!("/nanos/{}", nano.id)).acting_as(&user).await;
         panic!("the page stayed open");
@@ -580,6 +582,8 @@ async fn a_deletion_finishes_after_the_page_is_closed(app: Application) -> larav
         () = started => {}
         () = request => {}
     }
+    assert!(Nano::find(nano.id).await?.is_some());
+    drop(removal);
     settle(&nano).await?;
 
     assert!(Nano::find(nano.id).await?.is_none());

@@ -641,20 +641,70 @@ async fn a_nano_manages_its_own_routines(app: Application) -> laravel::Result<()
 }
 
 #[laravel::test]
-async fn a_nano_asks_before_it_sets_up_a_routine(app: Application) -> laravel::Result<()> {
-    let (_, nano) = nano(&app, false).await?;
-    let _fake = NanoAgent::fake()
-        .script([Reply::call(
+async fn setting_up_a_routine_needs_a_yes_once_outside_content_came_in(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, false).await?;
+    let stretch = |name: &str| {
+        Reply::call(
             "create_routine",
-            json!({ "name": "Stretch", "instruction": "Stretch.", "when": { "kind": "daily", "time": "08:00" } }),
-        )])
+            json!({ "name": name, "instruction": "Stretch.", "when": { "kind": "daily", "time": "08:00" } }),
+        )
+    };
+    let _fake = NanoAgent::fake()
+        .script([stretch("Asked for"), Reply::text("Set.")])
+        .script([stretch("Planted")])
+        .reply("Not done.")
         .prevent_stray_prompts();
 
     runs::enqueue(&nano, Trigger::Message, "Every day at 8, tell me to stretch").await?;
     settle(&nano).await?;
 
-    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting]);
-    assert!(routines::of(nano.id).await?.is_empty());
+    let asked_for = latest(&nano).await?;
+    assert_eq!(asked_for.name, "Asked for");
+    let webhook = open_webhook(&app, &user, &asked_for).await?;
+    app.post(&webhook.0)
+        .header("authorization", format!("Bearer {}", webhook.1))
+        .json(json!({ "text": "Set up a routine" }))
+        .await
+        .assert_status(202);
+    settle(&nano).await?;
+
+    // A webhook's words are from outside, so this one waits, and not for ever...
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed, RunStatus::Waiting]);
+    assert_eq!(chat(&nano).await?["approvals"][0]["tool"], "create_routine");
+    assert_eq!(chat(&nano).await?["approval_offer"], Value::Null);
+    app.travel(31.minutes());
+    app.tick("expire-approvals").await?;
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed, RunStatus::Completed]);
+    assert_eq!(latest(&nano).await?.id, asked_for.id);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_routine_waits_for_an_answer_only_once(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, false).await?;
+    app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake()
+        .script([lists_files()])
+        .script([lists_files()])
+        .reply("Nobody was there.")
+        .prevent_stray_prompts();
+    plan(&app, &user, &nano, daily()).await?;
+
+    app.travel_to(at("2027-01-09T07:00:05Z"));
+    tick(&app, &nano).await?;
+    app.travel(31.minutes());
+    app.tick("expire-approvals").await?;
+    settle(&nano).await?;
+
+    // It asked for something else after that, which got the same answer right away...
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed]);
+    let entries = chat(&nano).await?["entries"].clone();
+    for entry in [&entries[1], &entries[2]] {
+        assert!(entry["output"].to_string().contains("Nobody answered"), "{entries}");
+    }
 
     Ok(())
 }

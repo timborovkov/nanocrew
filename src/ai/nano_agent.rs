@@ -1,13 +1,16 @@
-use laravel::ai::{self, Agent, ContentPart, Message, PendingStep, Role, Tool, Tools};
+use laravel::ai::{
+    self, Agent, Approval, ContentPart, Message, PendingStep, Role, Tool, ToolContext, ToolDefinition, Tools,
+};
 use laravel::container::Inject;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
 use super::tools::{browser, files, routines};
+use crate::actions::approvals::Gate;
 use crate::actions::history::Slot;
 use crate::actions::steering::{self, Steering};
-use crate::models::Nano;
+use crate::models::{Nano, Run, Trigger};
 use crate::services::sandbox::{Browser, Sandbox};
 
 pub struct NanoAgent {
@@ -15,12 +18,14 @@ pub struct NanoAgent {
     pub browser: Browser,
     /// What it has been shown of its memory.
     pub(super) shown: Shown,
+    /// Decides which of its calls wait.
+    pub(super) gate: Gate,
     /// Set when its owner's messages may join while it works.
     steering: Option<Steering>,
     /// The conversation so far, when the framework can't tell which part to load.
     earlier: Slot,
-    /// The run it's doing.
-    pub(super) run_id: Option<u64>,
+    /// Whether this is a run of a routine, so nobody asked for it just now.
+    pub(super) in_routine: bool,
 }
 
 impl NanoAgent {
@@ -29,9 +34,10 @@ impl NanoAgent {
             nano,
             browser,
             shown: Shown::default(),
+            gate: Gate::default(),
             steering: None,
             earlier: Slot::default(),
-            run_id: None,
+            in_routine: false,
         }
     }
 
@@ -39,12 +45,54 @@ impl NanoAgent {
         Self { steering, ..self }
     }
 
-    pub fn continuing(self, earlier: Slot, run_id: u64) -> Self {
+    /// Carry on with what an earlier part of the same run was shown and decided.
+    pub fn continuing(self, shown: Shown, gate: Gate) -> Self {
+        Self { shown, gate, ..self }
+    }
+
+    /// What the run is, and the slot its conversation will be in.
+    pub fn working_on(self, run: &Run, earlier: Slot) -> Self {
         Self {
             earlier,
-            run_id: Some(run_id),
+            in_routine: run.trigger == Trigger::Routine,
             ..self
         }
+    }
+
+    /// Every tool calls this before it does anything, with whatever `Declared::of` goes by. The
+    /// framework only asks at the start of a step.
+    pub(super) async fn check(&self, call: &ToolContext, tool: &str, arguments: Value) -> laravel::Result<()> {
+        self.gate.check(&self.nano, call, tool, &arguments).await
+    }
+
+    /// Everything it can use. Which of these wait for an answer is declared in
+    /// `services/approvals.rs`, and `tools` puts them all behind that.
+    fn offered(&self) -> Tools<Self> {
+        let mut tools = ai::tools![
+            run_command,
+            remember,
+            correct_memory,
+            forget_memory,
+            recall_memory,
+            files::list_files,
+            files::read_file,
+            files::write_file,
+            files::edit_file,
+            routines::create_routine,
+            routines::list_routines,
+            routines::change_routine,
+            routines::delete_routine,
+        ];
+
+        if self.browser == Browser::Ready {
+            tools.push(browser::open_page::tool());
+            tools.push(browser::read_page::tool());
+            tools.push(browser::click::tool());
+            tools.push(browser::type_text::tool());
+            tools.push(browser::take_screenshot::tool());
+        }
+
+        tools
     }
 }
 
@@ -54,11 +102,14 @@ impl NanoAgent {
 #[ai::tool(sequential)]
 async fn run_command(
     agent: &NanoAgent,
+    call: ToolContext,
     sandbox: Inject<Sandbox>,
     /// The command, run with sh.
     #[validate(min_length = 1, max_length = 10_000)]
     command: String,
 ) -> laravel::Result<Value> {
+    agent.check(&call, "run_command", json!({})).await?;
+
     let result = sandbox.run(&agent.nano.sandbox, &command).await?;
 
     Ok(json!(result))
@@ -100,28 +151,13 @@ impl Agent for NanoAgent {
     }
 
     fn tools(&self) -> Tools<Self> {
-        let mut tools = ai::tools![
-            self.asks_first(run_command::tool()),
-            remember,
-            correct_memory,
-            forget_memory,
-            recall_memory,
-            files::list_files,
-            files::read_file,
-            self.asks_first(files::write_file::tool()),
-            self.asks_first(files::edit_file::tool()),
-            self.asks_first(routines::create_routine::tool()),
-            routines::list_routines,
-            self.asks_first(routines::change_routine::tool()),
-            self.asks_first(routines::delete_routine::tool()),
-        ];
+        let mut tools = Tools::default();
 
-        if self.browser == Browser::Ready {
-            tools.push(self.asks_first(browser::open_page::tool()));
-            tools.push(browser::read_page::tool());
-            tools.push(self.asks_first(browser::click::tool()));
-            tools.push(self.asks_first(browser::type_text::tool()));
-            tools.push(browser::take_screenshot::tool());
+        for tool in self.offered().as_slice() {
+            // A provider runs its own tools before anyone can say no, so those are left out...
+            if !matches!(tool.definition(), ToolDefinition::Provider(_)) {
+                tools.push(gated(tool.clone()));
+            }
         }
 
         tools
@@ -139,22 +175,23 @@ impl Agent for NanoAgent {
         // Messages join next. The other two only change what this step sends, so nothing they do
         // may end up in the history that this keeps...
         let step = take_in_messages(self, step).await?;
+        self.gate.next_step(&self.nano).await?;
 
         memory::include(self, without_empty_replies(step)).await
     }
 }
 
-impl NanoAgent {
-    /// For tools that change something or reach outside the computer. Looking around is free.
-    ///
-    /// Writing a file asks too, because a command the owner approves later might run it.
-    fn asks_first(&self, tool: Tool<Self>) -> Tool<Self> {
-        if self.nano.auto_approve {
-            tool
-        } else {
-            tool.require_approval("This nano asks before it changes anything.".to_owned())
-        }
-    }
+/// Hold a call back unless the gate lets it through. What happens to it then is up to
+/// `actions::approvals`.
+fn gated(tool: Tool<NanoAgent>) -> Tool<NanoAgent> {
+    let name = tool.name().to_owned();
+
+    tool.require_approval_when(move |agent: &NanoAgent, arguments| {
+        agent
+            .gate
+            .holds(&name, arguments)
+            .then(|| Approval::from("This nano checks before it does this."))
+    })
 }
 
 async fn take_in_messages(agent: &NanoAgent, step: PendingStep) -> laravel::Result<PendingStep> {

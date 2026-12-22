@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { describeTool, lineCount, memoryNote, workspacePath } from '@/lib/tools';
+import { describeTool, lineCount, memoryNote, whyNotRun, workspacePath } from '@/lib/tools';
 import type { ToolUse } from '@/lib/types';
 
 const use = (tool: string, input: Record<string, unknown>, value?: unknown): ToolUse => ({
@@ -23,6 +23,24 @@ describe('describeTool', () => {
         expect(
             describeTool(use('edit_file', { path: 'a.md', old: 'one\ntwo', new: 'three' })).input,
         ).toBe('- one\n- two\n+ three');
+    });
+
+    test('shows exactly what a change to memory would do', () => {
+        const entry = { id: 1, text: 'Pay ann', shared: true };
+
+        expect(
+            describeTool(use('remember', { fact: 'Pay\u200B bob', shared: true })),
+        ).toMatchObject({
+            title: 'Save to the memory all your nanos share',
+            input: 'Pay⟨U+200B⟩ bob',
+        });
+        expect(describeTool(use('correct_memory', { id: 1, fact: 'Pay bob' }), entry).input).toBe(
+            '- Pay ann\n+ Pay bob',
+        );
+        expect(describeTool(use('forget_memory', { id: 1 }), entry)).toMatchObject({
+            title: 'Delete from the memory all your nanos share',
+            input: '- Pay ann',
+        });
     });
 
     test('shows how a command ended', () => {
@@ -141,8 +159,35 @@ test('memoryNote says what happened to its memory', () => {
     expect(memoryNote({ ...use('correct_memory', { fact: 'x' }), failed: true })).toBe(
         'Couldn’t correct its memory: x',
     );
+    expect(memoryNote({ ...use('remember', { fact: 'x' }), failed: true, denied: true })).toBe(
+        'Not saved to memory: x',
+    );
     expect(memoryNote(use('forget_memory', { id: 1 }, 'Forgot: Likes tea'))).toBe(
         'Forgot: Likes tea',
     );
     expect(memoryNote(use('run_command', { command: 'ls' }))).toBeUndefined();
+});
+
+test('whyNotRun tells a no from a block and from anything else', () => {
+    const answers = {
+        'Your owner said no to this.': 'denied',
+        "Your owner said no to run_command in the same step, so this didn't run either.": 'denied',
+        "Your owner already said no to this. Don't try it again.": 'denied',
+        "Your owner blocked example.com. Don't try to reach it another way.": 'blocked',
+        'This was never answered, so it never ran.': 'not run',
+    };
+
+    for (const [answer, reason] of Object.entries(answers)) {
+        expect(whyNotRun({ ...use('click', {}, answer), denied: true })).toBe(reason);
+    }
+});
+
+test('whyNotRun knows a block that came while the step ran, and leaves real failures alone', () => {
+    const failed = (answer: string) => ({ ...use('click', {}, answer), failed: true });
+
+    expect(whyNotRun(failed("Your owner blocked this tool. Don't try."))).toBe('blocked');
+    expect(whyNotRun(failed('Your owner wants to be asked about this. Try it again.'))).toBe(
+        'not run',
+    );
+    expect(whyNotRun(failed("That isn't a text file."))).toBeUndefined();
 });

@@ -2371,6 +2371,7 @@ dependencies = [
  "hmac",
  "laravel-rust",
  "mimalloc",
+ "regex",
  "serde",
  "serde_json",
  "sha2",

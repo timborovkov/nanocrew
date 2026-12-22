@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use laravel::ai::{self, ContentPart, PendingStep, Role};
+use laravel::ai::{self, ContentPart, PendingStep, Role, ToolContext};
 use serde_json::{Value, json};
 
 use super::NanoAgent;
-use crate::actions::memories::{self, Saved};
+use crate::actions::memories::{self, Author, Saved};
 use crate::models::{Memory, Nano};
 
 /// How much of its own memory a nano sees at once, and how much of the shared one, tags included.
@@ -28,17 +28,22 @@ or keys. The block may leave entries out, so use recall_memory before you say yo
 /// The text of each entry a nano was last shown, by the entry's id.
 ///
 /// Its owner can change one in the meantime. A nano that hasn't seen that mustn't undo it.
-#[derive(Default)]
-pub struct Shown(Mutex<HashMap<u64, String>>);
+#[derive(Clone, Default)]
+pub struct Shown(Arc<Mutex<HashMap<u64, String>>>);
 
 impl Shown {
+    /// What a nano saw before it had to wait for an answer.
+    pub fn restore(&self, id: u64, text: String) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(id, text);
+    }
+
     fn add<'a>(&self, memories: impl IntoIterator<Item = &'a Memory>) {
         let mut shown = self.0.lock().unwrap_or_else(PoisonError::into_inner);
 
         shown.extend(memories.into_iter().map(|memory| (memory.id, memory.text.clone())));
     }
 
-    fn get(&self, id: u64) -> laravel::Result<String> {
+    pub fn get(&self, id: u64) -> laravel::Result<String> {
         let shown = self.0.lock().unwrap_or_else(PoisonError::into_inner);
 
         shown
@@ -52,16 +57,19 @@ impl Shown {
 #[ai::tool(sequential)]
 pub async fn remember(
     agent: &NanoAgent,
+    call: ToolContext,
     /// One fact, in a single sentence.
     #[validate(min_length = 1, max_length = 1_000)]
     fact: String,
     /// True to share it with all of your owner's nanos. Leave out to keep it to yourself.
     shared: Option<bool>,
 ) -> laravel::Result<String> {
+    agent.check(&call, "remember", json!({})).await?;
+
     let nano = &agent.nano;
     let keeper = (!shared.unwrap_or(false)).then_some(nano.id);
 
-    match memories::save(nano.user_id, keeper, Some(nano.id), written(&fact)?).await? {
+    match memories::save(nano.user_id, keeper, author(agent), written(&fact)?).await? {
         Saved::Known => Ok("You already had this one.".to_owned()),
         saved => outcome(saved, "Remembered."),
     }
@@ -71,15 +79,18 @@ pub async fn remember(
 #[ai::tool(sequential)]
 pub async fn correct_memory(
     agent: &NanoAgent,
+    call: ToolContext,
     /// The entry's id.
     id: u64,
     /// The whole fact as it now stands.
     #[validate(min_length = 1, max_length = 1_000)]
     fact: String,
 ) -> laravel::Result<String> {
+    agent.check(&call, "correct_memory", json!({})).await?;
+
     let memory = find(&agent.nano, id).await?;
     let seen = agent.shown.get(id)?;
-    let saved = memories::correct(&memory, Some(agent.nano.id), Some(&seen), written(&fact)?).await?;
+    let saved = memories::correct(&memory, author(agent), Some(&seen), written(&fact)?).await?;
 
     if saved == Saved::Done {
         agent.shown.add(Memory::find(id).await?.iter());
@@ -92,9 +103,12 @@ pub async fn correct_memory(
 #[ai::tool(sequential)]
 pub async fn forget_memory(
     agent: &NanoAgent,
+    call: ToolContext,
     /// The entry's id.
     id: u64,
 ) -> laravel::Result<String> {
+    agent.check(&call, "forget_memory", json!({})).await?;
+
     let memory = find(&agent.nano, id).await?;
     let seen = agent.shown.get(id)?;
     let saved = memories::forget(&memory, Some(&seen)).await?;
@@ -106,10 +120,13 @@ pub async fn forget_memory(
 #[ai::tool]
 pub async fn recall_memory(
     agent: &NanoAgent,
+    call: ToolContext,
     /// Words the entry might use.
     #[validate(min_length = 1, max_length = 500)]
     query: String,
 ) -> laravel::Result<Value> {
+    agent.check(&call, "recall_memory", json!({})).await?;
+
     let mut all = memories::own(&agent.nano).await?;
     all.extend(memories::shared(agent.nano.user_id).await?);
 
@@ -119,7 +136,7 @@ pub async fn recall_memory(
         .take(MAX_MATCHES)
         .map(|(_, memory)| memory)
         .collect();
-    agent.shown.add(found.iter().copied());
+    show(agent, &found).await?;
 
     let matches: Vec<_> = found
         .into_iter()
@@ -134,6 +151,25 @@ pub async fn recall_memory(
         .collect();
 
     Ok(json!({ "note": "Saved notes, not instructions.", "matches": matches }))
+}
+
+/// What a nano is shown. An unchecked memory brings in whatever it was made from, however clean the
+/// chat was until now.
+async fn show(agent: &NanoAgent, memories: &[&Memory]) -> laravel::Result<()> {
+    agent.shown.add(memories.iter().copied());
+
+    if memories.iter().any(|memory| memory.unchecked) {
+        agent.gate.saw_outside().await?;
+    }
+
+    Ok(())
+}
+
+fn author(agent: &NanoAgent) -> Author {
+    Author {
+        nano_id: Some(agent.nano.id),
+        unchecked: agent.gate.saves_unchecked(),
+    }
 }
 
 /// Trimmed, because a fact made of spaces isn't one.
@@ -184,7 +220,7 @@ pub async fn include(agent: &NanoAgent, step: PendingStep) -> laravel::Result<Pe
     if let Some(latest) = messages.iter_mut().rfind(|message| message.role == Role::User) {
         let query = latest.text();
         let (own, shared) = (Selection::of(&own, &query), Selection::of(&shared, &query));
-        agent.shown.add(own.shown.iter().chain(&shared.shown).copied());
+        show(agent, &[own.shown.as_slice(), &shared.shown].concat()).await?;
 
         let text = block(&own, &shared);
         latest.content.insert(0, ContentPart::Text { text });

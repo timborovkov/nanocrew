@@ -1,6 +1,6 @@
 import { reveal } from '@/lib/reveal';
 import { describeWhen } from '@/lib/schedules';
-import type { ToolUse } from '@/lib/types';
+import type { MemoryEntry, ToolUse } from '@/lib/types';
 
 const LINES_ON_SCREEN = 12;
 
@@ -20,7 +20,7 @@ export interface ToolView {
 }
 
 /** Describe a tool call for the chat. A model writes the arguments, so they can be anything. */
-export function describeTool(use: ToolUse): ToolView {
+export function describeTool(use: ToolUse, entry?: MemoryEntry | null): ToolView {
     // Its owner decides from this, so nothing in it may stay hidden...
     const text = (name: string) => reveal(asText(use.arguments[name]));
     const output = use.output && !use.denied ? use.output.value : undefined;
@@ -37,11 +37,28 @@ export function describeTool(use: ToolUse): ToolView {
                 exitCode: result.exit_code as number | null | undefined,
             };
         case 'remember':
-            return { title: `Remember: ${text('fact')}`, output: plain };
+            return {
+                title: `Save to ${memoryName(use.arguments.shared === true)}`,
+                input: text('fact'),
+                output: plain,
+            };
         case 'correct_memory':
-            return { title: `Correct its memory: ${text('fact')}`, output: plain };
+            return {
+                title: entry ? `Correct ${memoryName(entry.shared)}` : 'Correct an entry in memory',
+                input: [
+                    ...marked('- ', reveal(entry?.text ?? '')),
+                    ...marked('+ ', text('fact')),
+                ].join('\n'),
+                output: plain,
+            };
         case 'forget_memory':
-            return { title: 'Forget an entry in its memory', output: plain };
+            return {
+                title: entry
+                    ? `Delete from ${memoryName(entry.shared)}`
+                    : 'Delete an entry in memory',
+                input: marked('- ', reveal(entry?.text ?? '')).join('\n'),
+                output: plain,
+            };
         case 'list_files':
             return {
                 title: `Look in ${workspacePath(text('folder'))}`,
@@ -112,24 +129,54 @@ export function describeTool(use: ToolUse): ToolView {
     }
 }
 
+function memoryName(shared: boolean): string {
+    return shared ? 'the memory all your nanos share' : 'its own memory';
+}
+
 /** One line for a memory tool that needs no answer. Undefined for any other tool. */
 export function memoryNote(use: ToolUse): string | undefined {
     const text = (name: string) => reveal(asText(use.arguments[name]));
+    const outcome = (done: string, failed: string, denied: string) =>
+        use.denied ? denied : use.failed ? failed : done;
 
     switch (use.tool) {
         case 'remember':
-            return `${use.failed ? 'Couldn’t save to memory' : 'Remembered'}: ${text('fact')}`;
+            return `${outcome('Remembered', 'Couldn’t save to memory', 'Not saved to memory')}: ${text('fact')}`;
         case 'correct_memory':
-            return `${use.failed ? 'Couldn’t correct its memory' : 'Corrected its memory'}: ${text('fact')}`;
+            return `${outcome('Corrected its memory', 'Couldn’t correct its memory', 'Didn’t correct its memory')}: ${text('fact')}`;
         case 'forget_memory':
-            return use.failed
-                ? 'Couldn’t forget an entry.'
-                : reveal(asText(use.output?.value)) || 'Forgetting an entry';
+            return outcome(
+                reveal(asText(use.output?.value)) || 'Forgetting an entry',
+                'Couldn’t forget an entry.',
+                'Didn’t forget an entry.',
+            );
         case 'recall_memory':
             return `Searched its memory for “${text('query')}”`;
         default:
             return undefined;
     }
+}
+
+/**
+ * Why a call never ran, in a word or two, or nothing if it did. Goes by how the server starts its
+ * answer to the nano.
+ */
+export function whyNotRun(use: ToolUse): string | undefined {
+    if (!use.denied && !use.failed) {
+        return undefined;
+    }
+
+    const answer = asText(use.output?.value);
+
+    if (/^Your owner (already )?said no to /.test(answer)) {
+        return 'denied';
+    }
+
+    if (answer.startsWith('Your owner blocked ')) {
+        return 'blocked';
+    }
+
+    return use.denied || answer.startsWith('Your owner wants to be asked ') ? 'not run' : undefined;
 }
 
 /** A path the way the nano's own shell would write it. */

@@ -16,12 +16,14 @@ pub struct Fake {
     running: AtomicBool,
     interrupted: AtomicBool,
     finished: Notify,
+    removals: tokio::sync::Mutex<()>,
 }
 
 impl Fake {
     pub fn endless() -> Self {
         Self {
             endless: true,
+            browser: true,
             ..Self::default()
         }
     }
@@ -70,7 +72,12 @@ impl Fake {
         self.interrupted.load(Ordering::Relaxed)
     }
 
-    pub fn destroy(&self) {
+    pub async fn hold_removals(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.removals.lock().await
+    }
+
+    pub async fn destroy(&self) {
+        let _held = self.removals.lock().await;
         self.set_running(false);
         lock(&self.files).clear();
     }

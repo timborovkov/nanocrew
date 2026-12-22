@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-use laravel::ai::PendingApproval;
 use serde::Serialize;
 
+use crate::actions::approvals::{self, Offer, Question};
 use crate::actions::runs;
 use crate::actions::transcripts::{Draft, Entry, Transcript};
 use crate::actions::uploads::{self, Sent};
@@ -13,7 +13,9 @@ use crate::services::runner::Runner;
 #[derive(Serialize)]
 pub struct Chat {
     entries: Vec<Entry>,
-    approvals: Vec<PendingApproval>,
+    approvals: Vec<Question>,
+    /// What "Always allow" would save for them.
+    approval_offer: Option<Offer>,
     /// The message those calls are in, to send back with an answer.
     approvals_in: Option<u64>,
     /// Messages the nano hasn't read yet.
@@ -40,9 +42,12 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
     let held = runs::held(nano).await?;
     let transcript = Transcript::load(nano).await?;
     let read = transcript.run_ids();
-    let waiting = unfinished.iter().any(|run| run.status == RunStatus::Waiting);
+    let questions = unfinished
+        .iter()
+        .find(|run| run.status == RunStatus::Waiting)
+        .map(|run| approvals::questions(run, transcript.pending_approvals()));
 
-    let working = !waiting && !unfinished.is_empty();
+    let working = questions.is_none() && !unfinished.is_empty();
 
     // Held messages are older than any that still wait for their turn...
     let unread: Vec<Run> = held
@@ -64,11 +69,8 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
     Ok(Chat {
         approvals_in: transcript.latest_reply(),
         entries: transcript.entries(&files),
-        approvals: if waiting {
-            transcript.pending_approvals()
-        } else {
-            Vec::new()
-        },
+        approval_offer: questions.as_deref().and_then(approvals::offer),
+        approvals: questions.unwrap_or_default(),
         working,
         queued: unread
             .into_iter()
