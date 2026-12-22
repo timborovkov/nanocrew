@@ -201,6 +201,13 @@ async fn answers_get_the_price_of_the_day(_app: Application) -> laravel::Result<
     let routed = used(&nano, Provider::OpenRouter, "maker/model:nitro", 1_000_000).await?;
     // Cheaper than the plain one, but nobody says how much...
     let batch = used(&nano, Provider::OpenRouter, "maker/model:batch", 1_000_000).await?;
+    // The answer can leave out which variant it was...
+    let unnamed = used(&nano, Provider::OpenRouter, "maker/model", 1_000_000).await?;
+    UsageRecord::query()
+        .filter(UsageRecord::id.eq(unnamed.id))
+        .update()
+        .asked_model("maker/model:batch")
+        .await?;
 
     usage::price_new().await?;
 
@@ -210,6 +217,7 @@ async fn answers_get_the_price_of_the_day(_app: Application) -> laravel::Result<
     assert_eq!(cost_of(&long).await?, Some(4.0));
     assert_eq!(cost_of(&routed).await?, Some(1.0));
     assert_eq!(UsageRecord::find_or_fail(batch.id).await?.cost, None);
+    assert_eq!(UsageRecord::find_or_fail(unnamed.id).await?.cost, None);
 
     used(&nano, Provider::OpenAi, "gpt-x", 1).await?;
     usage::price_new().await?;
@@ -264,7 +272,7 @@ async fn a_model_too_new_for_the_list_gets_its_price_later(app: Application) -> 
 }
 
 #[laravel::test]
-async fn an_answer_that_broke_off_is_not_counted(_app: Application) -> laravel::Result<()> {
+async fn an_answer_without_a_count_is_not_written_down(_app: Application) -> laravel::Result<()> {
     let (_, nano) = nano().await?;
     let _fake = NanoAgent::fake().script([
         Reply::call("recall_memory", json!({ "query": "tea" })).with_usage(Usage::default()),

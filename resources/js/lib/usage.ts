@@ -55,6 +55,22 @@ export interface Bar {
     height: number;
 }
 
+/** Which bar a key goes to from this one. */
+export function barAfter(key: string, index: number, count: number): number {
+    switch (key) {
+        case 'ArrowLeft':
+            return Math.max(0, index - 1);
+        case 'ArrowRight':
+            return Math.min(count - 1, index + 1);
+        case 'Home':
+            return 0;
+        case 'End':
+            return count - 1;
+        default:
+            return index;
+    }
+}
+
 /** One bar for each day, or for each month of a long history, with the empty ones in between. */
 export function bars({ from, to, days }: Pick<UsageReport, 'from' | 'to' | 'days'>): Bar[] {
     const first = from ?? days[0]?.date;

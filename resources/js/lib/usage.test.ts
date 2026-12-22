@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import type { Figures } from '@/lib/types';
-import { answers, bars, choicesOf, money, spend } from '@/lib/usage';
+import { answers, barAfter, bars, choicesOf, money, spend } from '@/lib/usage';
 
 function used(input_tokens: number, more: Partial<Figures> = {}): Figures {
     return {
@@ -70,4 +70,12 @@ test('a long history goes by month', () => {
 
 test('nothing used shows no chart', () => {
     expect(bars({ from: '2026-01-01', to: '2026-01-30', days: [] })).toEqual([]);
+});
+
+test('the arrow keys stay within the chart', () => {
+    const go = (key: string, index: number) => barAfter(key, index, 3);
+
+    expect([go('ArrowLeft', 0), go('ArrowLeft', 2)]).toEqual([0, 1]);
+    expect([go('ArrowRight', 0), go('ArrowRight', 2)]).toEqual([1, 2]);
+    expect([go('Home', 1), go('End', 1), go('a', 1)]).toEqual([0, 2, 1]);
 });

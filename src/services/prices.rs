@@ -136,7 +136,7 @@ impl Prices {
         let price = models.get(&record.asked_model).or_else(|| {
             // It costs something else then, and nobody says what...
             if has_own_price(&record.asked_model) || has_own_price(&record.model) {
-                return models.get(&record.model);
+                return models.get(&record.model).filter(|_| has_own_price(&record.model));
             }
 
             [

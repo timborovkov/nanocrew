@@ -1,6 +1,7 @@
 //! What nanos used, and what that costs.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, PoisonError};
 
 use laravel::ai::{BoxedMiddleware, StepResponse, middleware_fn};
 use laravel::db::{self, FromRow, col};
@@ -11,12 +12,15 @@ use laravel::time::civil::Date;
 use laravel::time::tz::Offset;
 use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
+use tokio::task::JoinHandle;
 
 use crate::ai::chosen_model;
 use crate::models::{ModelConnection, Nano, Provider, Purpose, UsageRecord};
 use crate::services::feed::Feed;
 use crate::services::prices;
 use crate::services::providers::Allowance;
+
+static SAVING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
 /// How many answers to price at once.
 const BATCH: u64 = 500;
@@ -44,10 +48,7 @@ impl Meter {
 
             async move {
                 Ok(next.run(step).await?.on_complete(move |response| {
-                    // A server that's shutting down still waits for this...
-                    if let Err(error) = task::background(meter.record(asked, response)) {
-                        laravel::report(error);
-                    }
+                    write_down(meter.record(asked, response));
                 }))
             }
         })
@@ -65,7 +66,7 @@ impl Meter {
         };
 
         async move {
-            // It broke off, or the provider doesn't count...
+            // Some providers don't count, or not when an answer breaks off...
             if usage.total_tokens() == 0 {
                 return Ok(());
             }
@@ -92,6 +93,28 @@ impl Meter {
 
             Ok(())
         }
+    }
+}
+
+/// Save a record without holding up the answer.
+fn write_down(record: impl Future<Output = laravel::Result<()>> + Send + 'static) {
+    let saving = task::spawn(async move {
+        if let Err(error) = record.await {
+            laravel::report(error);
+        }
+    });
+
+    SAVING.lock().unwrap_or_else(PoisonError::into_inner).push(saving);
+}
+
+/// Wait until every answer so far is written down. The runner does after each run, because a server
+/// that's shutting down only waits for the runner.
+pub async fn settle() {
+    let saving = std::mem::take(&mut *SAVING.lock().unwrap_or_else(PoisonError::into_inner));
+
+    for record in saving {
+        // One that panicked has already been reported...
+        let _ = record.await;
     }
 }
 

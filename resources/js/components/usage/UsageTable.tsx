@@ -24,7 +24,7 @@ const COLUMNS = ['Calls', 'Input', 'Cached', 'Output', 'Cost'];
 export default function UsageTable({ heading, rows }: { heading: string; rows: UsageRow[] }) {
     return (
         <div className="rounded-xl border px-2">
-            <Table>
+            <Table aria-label={`Usage by ${heading.toLowerCase()}`}>
                 <TableHeader>
                     <TableRow className="hover:bg-transparent">
                         <TableHead className="text-muted-foreground">{heading}</TableHead>
@@ -38,12 +38,15 @@ export default function UsageTable({ heading, rows }: { heading: string; rows: U
                 <TableBody>
                     {rows.map(({ key, name, detail, onPlan, figures }) => (
                         <TableRow key={key} className="hover:bg-transparent">
-                            <TableCell className="max-w-56 min-w-32 whitespace-normal">
+                            <TableHead
+                                scope="row"
+                                className="max-w-56 min-w-32 py-2 font-normal whitespace-normal"
+                            >
                                 <div className="wrap-anywhere">{name}</div>
                                 {detail && (
                                     <div className="text-label text-muted-foreground">{detail}</div>
                                 )}
-                            </TableCell>
+                            </TableHead>
                             {[
                                 count(figures.calls),
                                 count(figures.input_tokens),
