@@ -1,3 +1,4 @@
+pub mod chatgpt;
 pub mod chosen_model;
 pub(crate) mod memory;
 pub mod nano_agent;

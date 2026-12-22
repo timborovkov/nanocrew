@@ -2,6 +2,7 @@ use laravel::db;
 use laravel::model::{create, update};
 use serde::Serialize;
 
+use super::chatgpt;
 use crate::ai::chosen_model::{self, access};
 use crate::models::{ListedModel, ModelConnection, Nano, Provider, User};
 use crate::services::addresses::Address;
@@ -139,12 +140,18 @@ pub async fn read_access(
     address: Option<&str>,
     key: Option<String>,
 ) -> laravel::Result<Result<Access, Refusal>> {
+    // Its key is an account, which only signing in can give...
+    if provider == Provider::ChatGpt {
+        return Ok(Err(Refusal::key("Sign in with ChatGPT instead.")));
+    }
+
     if provider != Provider::Compatible {
         return Ok(match key {
             Some(key) => Ok(Access {
                 provider,
                 address: None,
                 key: Some(key),
+                account: None,
             }),
             None => Err(Refusal::key("Enter your key.")),
         });
@@ -157,6 +164,7 @@ pub async fn read_access(
             provider,
             address: Some(address),
             key,
+            account: None,
         })
         .map_err(Refusal::address))
 }
@@ -167,7 +175,7 @@ pub async fn save(user: &User, connected: Connected) -> laravel::Result<ModelCon
     let checked = models.is_some();
     let models = models.unwrap_or_default();
     let first_model = first_model(&access, &models);
-    let secret = Secret::of(access.key.as_deref())?;
+    let secret = Secret::of(&access)?;
 
     db::transaction(async |_tx| {
         let connection = create!(ModelConnection {
@@ -201,7 +209,7 @@ pub async fn save(user: &User, connected: Connected) -> laravel::Result<ModelCon
 /// because the key that was kept might belong to an address that's gone.
 pub async fn replace(connection: &ModelConnection, connected: Connected) -> laravel::Result<bool> {
     let Connected { access, models } = connected;
-    let secret = Secret::of(access.key.as_deref())?;
+    let secret = Secret::of(&access)?;
     let address = access.address.map(|address| address.url);
     let checked = models.is_some();
     let kept = if address == connection.address {
@@ -262,8 +270,19 @@ pub async fn refresh(connection: &ModelConnection, models: Option<Vec<ListedMode
     Ok(())
 }
 
-/// Forget a key, and let whatever used it fall back to the next choice.
-pub async fn remove(connection: ModelConnection) -> laravel::Result<()> {
+/// Forget a key, and let whatever used it fall back to the next choice. Returns false if OpenAI didn't
+/// confirm the end of a ChatGPT sign-in.
+pub async fn remove(connection: ModelConnection) -> laravel::Result<bool> {
+    if connection.provider == Provider::ChatGpt {
+        return chatgpt::sign_out(connection.id, forget(connection)).await;
+    }
+
+    forget(connection).await?;
+
+    Ok(true)
+}
+
+async fn forget(connection: ModelConnection) -> laravel::Result<()> {
     db::transaction(async |_tx| {
         User::query()
             .filter(User::model_connection_id.eq(connection.id))
@@ -298,6 +317,11 @@ fn first_model(access: &Access, models: &[ListedModel]) -> Option<String> {
         return Some(only.id.clone());
     }
 
+    // OpenAI lists the plan's models in the order to offer them...
+    if access.provider == Provider::ChatGpt {
+        return models.first().map(|model| model.id.clone());
+    }
+
     let usual = access.usual_model()?;
     // Some providers only list the dated name of a model, such as `model-20260101`...
     let dated = format!("{usual}-20");
@@ -315,7 +339,15 @@ struct Secret {
 }
 
 impl Secret {
-    fn of(key: Option<&str>) -> laravel::Result<Self> {
+    fn of(access: &Access) -> laravel::Result<Self> {
+        if let Some(account) = &access.account {
+            return Ok(Self {
+                encrypted: Some(chatgpt::seal(account)?),
+                hint: account.email.clone(),
+            });
+        }
+
+        let key = access.key.as_deref();
         let hint = key
             .filter(|key| key.len() >= MIN_HINTED_KEY)
             .and_then(|key| key.get(key.len() - 4..))

@@ -14,6 +14,8 @@ export const PROVIDERS: Record<Provider, Details> = {
         placeholder: 'sk-ant-…',
     },
     open_ai: { name: 'OpenAI', keyPage: 'platform.openai.com/api-keys', placeholder: 'sk-…' },
+    // Connected by signing in, so it has no key...
+    chat_gpt: { name: 'ChatGPT plan', keyPage: null, placeholder: '' },
     open_router: {
         name: 'OpenRouter',
         keyPage: 'openrouter.ai/settings/keys',
@@ -27,5 +29,8 @@ export const PROVIDERS: Record<Provider, Details> = {
         placeholder: '',
     },
 };
+
+/** Where people see what they've used, and limit what each app may. */
+export const CHATGPT_USAGE = 'https://chatgpt.com/settings/usage';
 
 export const PROVIDER_IDS = Object.keys(PROVIDERS) as Provider[];
