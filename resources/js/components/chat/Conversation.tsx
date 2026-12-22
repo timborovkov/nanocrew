@@ -61,12 +61,18 @@ export default function Conversation({ nano, chat }: { nano: Nano; chat: Chat })
                         <ToolBlock
                             key={entry.key}
                             use={entry}
-                            waiting={waiting.has(entry.id)}
+                            waiting={!entry.output && waiting.has(entry.id)}
                             working={chat.working}
                         />
                     ),
                 )}
-                {waiting.size > 0 && <ApprovalCard nanoId={nano.id} calls={[...waiting]} />}
+                {waiting.size > 0 && (
+                    <ApprovalCard
+                        nanoId={nano.id}
+                        messageId={chat.approvals_in}
+                        calls={[...waiting]}
+                    />
+                )}
                 {chat.error && (
                     <p role="alert" className="text-body text-destructive">
                         {chat.error}

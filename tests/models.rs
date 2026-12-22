@@ -1,14 +1,17 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use app::actions::chats;
 use app::actions::nanos::open_conversation;
+use app::actions::{chats, models};
 use app::models::{ModelConnection, Nano, Provider, User};
+use app::services::addresses;
 use app::services::runner::Runner;
+use app::services::sandbox::Sandbox;
 use laravel::db;
 use laravel::http::client;
 use laravel::model::update;
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -52,18 +55,28 @@ async fn crew_of(user: &User) -> laravel::Result<Nano> {
 
 /// Send a message, and return why the run failed, if it did.
 async fn send(app: &Application, user: &User, nano: &Nano) -> laravel::Result<Option<String>> {
+    say(app, user, nano, "Hi").await
+}
+
+async fn say(app: &Application, user: &User, nano: &Nano, message: &str) -> laravel::Result<Option<String>> {
     app.post(format!("/nanos/{}/messages", nano.id))
         .acting_as(user)
-        .json(json!({ "message": "Hi" }))
+        .json(json!({ "message": message }))
         .await
         .assert_redirect();
 
+    settle(nano).await?;
+    let chat = serde_json::to_value(chats::load(nano).await?)?;
+
+    Ok(chat["error"].as_str().map(str::to_owned))
+}
+
+async fn settle(nano: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
     for _ in 0..500 {
         if !runner.is_active(nano.id) {
-            let chat = serde_json::to_value(chats::load(nano).await?)?;
-            return Ok(chat["error"].as_str().map(str::to_owned));
+            return Ok(());
         }
 
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -260,6 +273,11 @@ async fn a_nano_uses_its_own_model_then_the_main_one_then_the_server(app: Applic
         .await
         .assert_redirect();
     assert_eq!(send(&app, &user, &nano).await?, None);
+
+    // The connection's name is stored with each reply, so it can't be made from the key...
+    let replies: Vec<String> = db::table("agent_conversation_messages").pluck("payload").await?;
+    assert!(replies.iter().any(|reply| reply.contains(&connection.version)));
+    assert!(!replies.iter().any(|reply| reply.contains("-1234\"")));
 
     let mine = "sk-ant-original-key-1234".to_owned();
     assert_eq!(
@@ -478,6 +496,273 @@ async fn a_redirect_is_not_followed(app: Application) -> laravel::Result<()> {
         .assert_invalid(&["address"]);
 
     assert_eq!(seen.lock().expect("the lock").len(), 1);
+
+    Ok(())
+}
+
+/// A nano that uses a model server on this machine, and its owner.
+async fn nano_on(address: String) -> laravel::Result<(User, Nano)> {
+    let user = User::factory().create().await?;
+    let mut nano = crew_of(&user).await?;
+    let mut connection = ModelConnection::factory()
+        .for_(ModelConnection::user, &user)
+        .create()
+        .await?;
+    update!(connection {
+        provider: Provider::Compatible,
+        address: Some(address),
+    })
+    .await?;
+    update!(nano {
+        model_connection_id: Some(connection.id),
+        model_name: Some("m".to_owned())
+    })
+    .await?;
+
+    Ok((user, nano))
+}
+
+fn stream(chunks: &[serde_json::Value]) -> String {
+    let chunks: String = chunks.iter().map(|chunk| format!("data: {chunk}\n\n")).collect();
+
+    format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{chunks}data: [DONE]\n\n")
+}
+
+fn says(text: &str, finish_reason: Option<&str>) -> serde_json::Value {
+    json!({ "choices": [{ "index": 0, "delta": { "content": text }, "finish_reason": finish_reason }] })
+}
+
+#[laravel::test]
+async fn overlapping_edits_never_pair_a_key_with_another_address(app: Application) -> laravel::Result<()> {
+    let mut connection = ModelConnection::factory().create().await?;
+    update!(connection {
+        provider: Provider::Compatible,
+        address: Some("https://old.example.com/v1".to_owned()),
+    })
+    .await?;
+    let _http = client::fake().with("*", list(&["m"]));
+    let edit = async |address: Option<&str>| {
+        let access = models::read_edit(&connection, address, None)
+            .await?
+            .expect("the address is fine");
+
+        access
+            .connect()
+            .await
+            .map_err(|refusal| laravel::Error::msg(refusal.message))
+    };
+
+    // Both start from the same row. One keeps the address and its key, the other moves away...
+    let keeps = edit(Some("https://old.example.com/v1")).await?;
+    let moves = edit(Some("https://new.example.com/v1")).await?;
+
+    assert!(models::replace(&connection, moves).await?);
+    assert!(!models::replace(&connection, keeps).await?, "a stale edit was saved");
+
+    let saved = only_connection().await?;
+    assert_eq!(saved.address.as_deref(), Some("https://new.example.com/v1"));
+    assert_eq!((saved.encrypted_key, saved.key_hint), (None, None));
+    drop(app);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_answer_only_counts_for_the_message_it_was_given_to(app: Application) -> laravel::Result<()> {
+    // This server never says what a call's ID is, so each one is called `call_0`...
+    let (address, _) = serve(|request, _| {
+        let command = if request.contains("first-output") {
+            "second"
+        } else {
+            "first"
+        };
+        let arguments = json!({ "command": command }).to_string();
+        stream(&[
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "delta": {
+            "tool_calls": [{ "index": 0, "function": { "name": "run_command", "arguments": arguments } }]
+        } }] }),
+        ])
+    })
+    .await;
+    let (user, nano) = nano_on(address).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    send(&app, &user, &nano).await?;
+
+    let chat = serde_json::to_value(chats::load(&nano).await?)?;
+    let answer = json!({
+        "message_id": chat["approvals_in"],
+        "calls": [chat["approvals"][0]["id"]],
+        "approve": true,
+    });
+    let approve = async || {
+        app.post(format!("/nanos/{}/approvals", nano.id))
+            .acting_as(&user)
+            .json(&answer)
+            .await
+    };
+
+    approve().await.assert_redirect();
+    settle(&nano).await?;
+
+    let next = serde_json::to_value(chats::load(&nano).await?)?;
+    assert_eq!(next["approvals"][0]["id"], chat["approvals"][0]["id"], "the IDs repeat");
+    assert_ne!(next["entries"][1]["key"], next["entries"][2]["key"]);
+    assert!(next["entries"][1]["output"].is_object());
+    assert!(next["entries"][2]["output"].is_null());
+
+    approve().await.assert_status(409);
+    settle(&nano).await?;
+    assert_eq!(sandbox.commands().len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_reply_that_breaks_off_is_a_failure(app: Application) -> laravel::Result<()> {
+    let (address, seen) = serve(|request, _| {
+        if request.contains("empty") {
+            stream(&[json!({ "error": { "message": "leaky words" } })])
+        } else if request.contains("partial") {
+            stream(&[says("Well", None)])
+        } else if request.contains("router") {
+            stream(&[says("Well", Some("error"))])
+        } else {
+            stream(&[says("Fine.", Some("stop"))])
+        }
+    })
+    .await;
+    let (user, nano) = nano_on(address).await?;
+
+    for message in ["partial", "router", "empty"] {
+        // Only the latest message counts, so each one gets its own nano...
+        let mut own = crew_of(&user).await?;
+        update!(own {
+            model_connection_id: nano.model_connection_id,
+            model_name: nano.model_name.clone(),
+        })
+        .await?;
+        let error = say(&app, &user, &own, message).await?.expect("an error");
+        assert!(error.contains("broke off"), "{message}: {error}");
+    }
+
+    let empty = json!({ "role": "assistant", "content": [{ "type": "text", "text": "" }] });
+    db::table("agent_conversation_messages")
+        .insert(db::values! {
+            conversation_id: nano.conversation_id.as_str(),
+            agent: "NanoAgent",
+            role: "assistant",
+            status: "completed",
+            content: "",
+            payload: empty.to_string(),
+            created_at: laravel::now(),
+        })
+        .await?;
+    assert_eq!(send(&app, &user, &nano).await?, None);
+
+    let last = seen.lock().expect("the lock").last().cloned().unwrap_or_default();
+    assert!(!last.contains(r#""role":"assistant""#), "{last}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_slow_server_gets_longer_than_other_requests(app: Application) -> laravel::Result<()> {
+    let (address, _) = serve(|_, _| {
+        std::thread::sleep(Duration::from_millis(600));
+        stream(&[says("Fine.", Some("stop"))])
+    })
+    .await;
+    let (user, nano) = nano_on(address).await?;
+    app.swap(addresses::guarded(client::Client::new().timeout(100.milliseconds())));
+
+    assert_eq!(send(&app, &user, &nano).await?, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_unreadable_key_can_be_entered_again(app: Application) -> laravel::Result<()> {
+    let mut connection = ModelConnection::factory().create().await?;
+    update!(connection {
+        encrypted_key: Some("made with another APP_KEY".to_owned())
+    })
+    .await?;
+    let user = User::find_or_fail(connection.user_id).await?;
+    let url = format!("/settings/models/{}", connection.id);
+    let _http = client::fake().with("*", list(&["m"]));
+
+    app.post(format!("{url}/test"))
+        .acting_as(&user)
+        .await
+        .assert_invalid(&["key"]);
+    app.put(&url)
+        .acting_as(&user)
+        .json(json!({ "address": null }))
+        .await
+        .assert_invalid(&["key"]);
+    app.put(&url)
+        .acting_as(&user)
+        .json(json!({ "key": KEY }))
+        .await
+        .assert_redirect_to("/settings/models");
+
+    Ok(())
+}
+
+fn with_stored_sessions() -> Application {
+    app::testing::configure()
+        .with_env("SESSION_DRIVER", "database")
+        .create()
+}
+
+#[laravel::test(app = with_stored_sessions)]
+async fn a_secret_in_an_address_stays_out_of_the_session(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for address in [
+        "https://me:hunter2@example.com/v1",
+        "https://example.com/v1?key=hunter2",
+    ] {
+        app.post("/settings/models")
+            .acting_as(&user)
+            .header("referer", "/settings/models")
+            .form(json!({ "provider": "compatible", "address": address, "key": "hunter2" }))
+            .await
+            .assert_redirect();
+    }
+
+    let sessions: Vec<String> = db::table("sessions").pluck("payload").await?;
+    assert!(!sessions.is_empty());
+
+    for session in sessions {
+        assert!(session.contains("compatible"), "nothing was flashed: {session}");
+        assert!(!session.contains("hunter2"), "{session}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_server_without_a_list_is_not_called_checked(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let connect = client::fake().with("*", list(&["m"]));
+    app.post("/settings/models")
+        .acting_as(&user)
+        .json(json!({ "provider": "compatible", "address": "https://example.com/v1", "key": KEY }))
+        .await
+        .assert_redirect();
+    assert!(only_connection().await?.checked);
+    drop(connect);
+
+    let _http = client::fake().with("*", 404);
+    app.post(format!("/settings/models/{}/test", only_connection().await?.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    let connection = only_connection().await?;
+    assert!(!connection.checked);
+    assert_eq!(connection.models.0.len(), 1, "the saved list was lost");
 
     Ok(())
 }

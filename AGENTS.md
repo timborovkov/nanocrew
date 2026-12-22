@@ -21,6 +21,7 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - After saving something a page shows, call `Feed::changed`. Add the prop's name to `LIVE_PROPS` in `resources/js/lib/feed.ts`.
 - A provider key never leaves the server. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
 - Requests to an address someone typed in must carry `Address::guard`, so they stay where that person may go.
+- Known limit: a chat reply from a connected server has no size limit, only the run's 15 minutes.
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
 
 ## Building from Rakazo

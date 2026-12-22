@@ -1,8 +1,9 @@
+use std::time::Duration;
+
 use futures_util::StreamExt;
 use laravel::ai::ProviderTarget;
 use laravel::config::ai::{Anthropic, Gemini, OpenAi, OpenAiCompatible, Xai};
 use laravel::http::client::{self, ConnectionError, PendingRequest};
-use laravel::prelude::*;
 use serde_json::Value;
 
 use crate::models::{ListedModel, Provider};
@@ -12,6 +13,8 @@ const OPENROUTER: &str = "https://openrouter.ai/api/v1";
 
 /// OpenRouter lists hundreds of models in about a megabyte.
 const MAX_LIST_BYTES: usize = 8 * 1024 * 1024;
+/// For the whole answer, however slowly it trickles in.
+const LIST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_MODELS: usize = 2_000;
 pub const MAX_MODEL_ID_CHARS: usize = 200;
 
@@ -52,7 +55,8 @@ pub struct Refusal {
 /// A provider that answered.
 pub struct Connected {
     pub access: Access,
-    pub models: Vec<ListedModel>,
+    /// Empty if the server doesn't list its models, which also means the key wasn't checked.
+    pub models: Option<Vec<ListedModel>>,
 }
 
 impl Refusal {
@@ -126,7 +130,10 @@ impl Access {
         let models = answer.check(&self)?.models(self.provider);
 
         match models {
-            Some(models) => Ok(Connected { access: self, models }),
+            Some(models) => Ok(Connected {
+                access: self,
+                models: Some(models),
+            }),
             None if self.provider == Provider::Compatible => Err(Refusal::address(
                 "That address doesn't answer like an OpenAI-compatible server. It usually ends in /v1.",
             )),
@@ -142,7 +149,7 @@ impl Access {
         let Some(address) = self.address.as_ref().and_then(Address::with_version) else {
             return Ok(Connected {
                 access: self,
-                models: Vec::new(),
+                models: None,
             });
         };
 
@@ -155,7 +162,7 @@ impl Access {
         match answer.check(&versioned)?.models(Provider::Compatible) {
             Some(models) => Ok(Connected {
                 access: versioned,
-                models,
+                models: Some(models),
             }),
             None => Err(Refusal::address("Nothing at that address answers like a model server.")),
         }
@@ -197,7 +204,7 @@ impl Access {
 
     async fn fetch(&self, url: &str) -> Result<Answer, Refusal> {
         let sent = async {
-            let response = self.sign(client::get(url)).total_timeout(15.seconds()).stream().await?;
+            let response = self.sign(client::get(url)).stream().await?;
             let status = response.status().as_u16();
             let mut chunks = response.chunks();
             let mut body = Vec::new();
@@ -214,12 +221,13 @@ impl Access {
             Ok::<_, client::Error>(Answer { status, body })
         };
 
-        sent.await.map_err(|error| self.unreachable(&error))
+        match tokio::time::timeout(LIST_TIMEOUT, sent).await {
+            Ok(answer) => answer.map_err(|error| self.unreachable(&error.to_string())),
+            Err(_) => Err(self.unreachable("")),
+        }
     }
 
-    fn unreachable(&self, error: &client::Error) -> Refusal {
-        let reason = error.to_string();
-
+    fn unreachable(&self, reason: &str) -> Refusal {
         if self.provider != Provider::Compatible {
             return Refusal::key(format!("Nanocrew couldn't reach {}.", self.provider.label()));
         }

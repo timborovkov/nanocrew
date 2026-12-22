@@ -63,8 +63,7 @@ export default function ConnectionRow({ connection }: { connection: Connection }
                 role="status"
                 className={`w-full text-body-sm empty:hidden ${problem ? 'text-destructive' : 'text-muted-foreground'}`}
             >
-                {problem ??
-                    (test.wasSuccessful ? 'It works. The list of models is up to date.' : '')}
+                {problem ?? (test.wasSuccessful ? testResult(connection) : '')}
             </p>
         </li>
     );
@@ -101,10 +100,22 @@ function RemoveConnection({ connection }: { connection: Connection }) {
     );
 }
 
-function keyText({ has_key, key_hint }: Connection): string {
-    if (key_hint) {
-        return `Key ending in ${key_hint}`;
+function testResult({ checked, has_key }: Connection): string {
+    if (checked) {
+        return 'It works. The list of models is up to date.';
     }
 
-    return has_key ? 'Key saved' : 'No key';
+    return has_key
+        ? 'It connected, but this server doesn’t list its models, so the key couldn’t be checked.'
+        : 'It connected, but this server doesn’t list its models. Type a model ID to use one.';
+}
+
+function keyText({ has_key, key_hint, checked }: Connection): string {
+    if (!has_key) {
+        return 'No key';
+    }
+
+    const text = key_hint ? `Key ending in ${key_hint}` : 'Key saved';
+
+    return checked ? text : `${text}, not checked`;
 }

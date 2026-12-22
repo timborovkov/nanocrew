@@ -20,9 +20,9 @@ pub fn configure() -> ApplicationBuilder {
         .with_services(|app| {
             app.instance(addresses::client());
         })
-        // A provider's key has no business in the session, even after a typo...
+        // A provider's key has no business in the session. People paste them into the address too...
         .with_errors(|errors, _| {
-            errors.dont_flash(["key"]);
+            errors.dont_flash(["key", "address"]);
         })
         .with_ticks(|ticks, _| {
             ticks

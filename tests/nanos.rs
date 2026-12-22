@@ -42,7 +42,11 @@ async fn send(app: &Application, user: &User, nano: &Nano, message: &str) -> lar
 async fn answer(app: &Application, user: &User, nano: &Nano, approve: bool) -> laravel::Result<()> {
     app.post(format!("/nanos/{}/approvals", nano.id))
         .acting_as(user)
-        .json(json!({ "calls": waiting_calls(nano).await?, "approve": approve }))
+        .json(json!({
+            "message_id": Transcript::load(nano).await?.latest_reply(),
+            "calls": waiting_calls(nano).await?,
+            "approve": approve,
+        }))
         .await
         .assert_redirect();
 
@@ -132,7 +136,7 @@ async fn other_people_cannot_reach_a_nano(app: Application) -> laravel::Result<(
         .assert_not_found();
     app.post(format!("{url}/approvals"))
         .acting_as(&stranger)
-        .json(json!({ "calls": ["x"], "approve": true }))
+        .json(json!({ "message_id": 1, "calls": ["x"], "approve": true }))
         .await
         .assert_not_found();
     app.post(format!("{url}/stop"))
@@ -197,7 +201,11 @@ async fn commands_wait_for_approval(app: Application) -> laravel::Result<()> {
 
     app.post(format!("/nanos/{}/approvals", nano.id))
         .acting_as(&user)
-        .json(json!({ "calls": ["some-other-call"], "approve": true }))
+        .json(json!({
+            "message_id": Transcript::load(&nano).await?.latest_reply(),
+            "calls": ["some-other-call"],
+            "approve": true,
+        }))
         .await
         .assert_status(409);
 
@@ -413,8 +421,13 @@ async fn an_approval_is_used_up_before_its_command_runs(app: Application) -> lar
     let fake = NanoAgent::fake().prevent_stray_prompts();
     let calls = waiting_calls(&nano).await?;
 
-    assert!(runs::answer(&nano, &calls, true).await?);
-    assert!(!runs::answer(&nano, &calls, true).await?, "a second answer counted");
+    let message = Transcript::load(&nano).await?.latest_reply().expect("a message");
+
+    assert!(runs::answer(&nano, message, &calls, true).await?);
+    assert!(
+        !runs::answer(&nano, message, &calls, true).await?,
+        "a second answer counted"
+    );
 
     while run(&nano).await?.approved.is_some() {
         tokio::time::sleep(Duration::from_millis(10)).await;

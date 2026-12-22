@@ -3,6 +3,7 @@ use std::net::{IpAddr, SocketAddr};
 use laravel::http::client::reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use laravel::http::client::reqwest::redirect::Policy;
 use laravel::http::client::{Client, PendingRequest, reqwest};
+use laravel::time::ToSpan;
 
 /// Marks a request to an address someone typed in, with what that person may reach.
 const REACH_HEADER: &str = "x-nanocrew-reach";
@@ -89,7 +90,11 @@ impl Address {
 
 /// The app's HTTP client, which keeps requests to typed-in addresses where they're allowed to go.
 pub fn client() -> Client {
-    Client::new().before_sending(|request| match request.header_value(REACH_HEADER) {
+    guarded(Client::new())
+}
+
+pub fn guarded(client: Client) -> Client {
+    client.before_sending(|request| match request.header_value(REACH_HEADER) {
         Some(reach) => {
             let trusted = reach == OWN_NETWORK;
             confine(request, trusted)
@@ -102,7 +107,8 @@ fn confine(request: PendingRequest, trusted: bool) -> PendingRequest {
     let encrypted = request.url().is_ok_and(|url| url.scheme() == "https");
     let reach = Reach { trusted, encrypted };
 
-    request.configure_transport(move |transport| {
+    // A model on someone's own machine can take minutes to load before it says anything...
+    request.timeout(5.minutes()).configure_transport(move |transport| {
         transport
             .redirect(Policy::none())
             // A proxy would look the name up itself, past the check below...
@@ -155,12 +161,12 @@ fn is_off_limits(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => ip.is_link_local() || ip.is_unspecified() || ip.is_multicast() || ip.octets()[0] >= 240,
         IpAddr::V6(ip) => {
-            // The last two carry an IPv4 address inside, which would get past these checks...
-            ip.is_unicast_link_local()
-                || ip.is_unspecified()
-                || ip.is_multicast()
-                || ip.segments()[..2] == [0x64, 0xff9b]
-                || ip.segments()[0] == 0x2002
+            let [first, second, ..] = ip.segments();
+            let is_global = first & 0xe000 == 0x2000;
+            // Teredo and 6to4 carry an IPv4 address inside, which would get past these checks...
+            let is_tunnel = (first, second) == (0x2001, 0) || first == 0x2002;
+
+            is_tunnel || !(is_global || ip.is_loopback() || ip.is_unique_local())
         }
     }
 }
@@ -220,6 +226,7 @@ mod tests {
         }
 
         assert!(Address::parse("https://1.1.1.1/v1", false).is_ok());
+        assert!(Address::parse("https://[2606:4700:4700::1111]/v1", false).is_ok());
         assert_eq!(Address::parse("http://localhost/v1", false), Err(NEEDS_HTTPS));
     }
 
@@ -230,6 +237,11 @@ mod tests {
             "http://0.0.0.0/v1",
             "http://[fe80::1]/v1",
             "http://[64:ff9b::7f00:1]/v1",
+            "https://[::7f00:1]/v1",
+            "https://[::ffff:0:7f00:1]/v1",
+            "https://[fec0::1]/v1",
+            "https://[2001:0:7f00:1::1]/v1",
+            "https://[2002:7f00:1::1]/v1",
             "http://1.1.1.1/v1",
             "http://user:secret@127.0.0.1/v1",
             "http://127.0.0.1/v1?key=secret",

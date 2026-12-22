@@ -10,6 +10,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.text("encrypted_key").nullable();
             table.string("key_hint").nullable();
             table.json("models");
+            table.boolean("checked");
+            table.string("version");
             table.timestamps();
         })
         .await

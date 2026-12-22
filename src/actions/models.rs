@@ -1,4 +1,4 @@
-use laravel::db::{self, Json};
+use laravel::db;
 use laravel::model::{create, update};
 use serde::Serialize;
 
@@ -18,6 +18,7 @@ pub struct ConnectionCard {
     label: String,
     address: Option<String>,
     has_key: bool,
+    checked: bool,
     key_hint: Option<String>,
 }
 
@@ -73,6 +74,7 @@ pub async fn cards(user_id: u64) -> laravel::Result<Vec<ConnectionCard>> {
             label: label(&connection),
             address: connection.address,
             has_key: connection.encrypted_key.is_some(),
+            checked: connection.checked,
             key_hint: connection.key_hint,
         })
         .collect())
@@ -147,6 +149,8 @@ pub async fn read_access(
 /// Save a provider that answered. Someone's first one becomes their main model.
 pub async fn save(user: &User, connected: Connected) -> laravel::Result<ModelConnection> {
     let Connected { access, models } = connected;
+    let checked = models.is_some();
+    let models = models.unwrap_or_default();
     let first_model = first_model(&access, &models);
     let secret = Secret::of(access.key.as_deref())?;
 
@@ -158,6 +162,8 @@ pub async fn save(user: &User, connected: Connected) -> laravel::Result<ModelCon
             encrypted_key: secret.encrypted,
             key_hint: secret.hint,
             models: models,
+            checked: checked,
+            version: new_version(),
         })
         .await?;
 
@@ -176,18 +182,37 @@ pub async fn save(user: &User, connected: Connected) -> laravel::Result<ModelCon
     .await
 }
 
-/// Use a new key or address. A saved key is only ever kept for the address it was saved with.
-pub async fn replace(connection: &mut ModelConnection, connected: Connected) -> laravel::Result<()> {
+/// Use a new key or address. Returns false if someone else changed the connection in the meantime,
+/// because the key that was kept might belong to an address that's gone.
+pub async fn replace(connection: &ModelConnection, connected: Connected) -> laravel::Result<bool> {
     let Connected { access, models } = connected;
     let secret = Secret::of(access.key.as_deref())?;
+    let address = access.address.map(|address| address.url);
+    let checked = models.is_some();
+    let kept = if address == connection.address {
+        connection.models.0.clone()
+    } else {
+        Vec::new()
+    };
 
-    update!(connection {
-        address: access.address.map(|address| address.url),
-        encrypted_key: secret.encrypted,
-        key_hint: secret.hint,
-        models: models,
-    })
-    .await
+    // Every column each time, so a key can't end up beside another edit's address...
+    let updated = ModelConnection::query()
+        .filter(ModelConnection::id.eq(connection.id))
+        .filter(ModelConnection::version.eq(&connection.version))
+        .update()
+        .address(address)
+        .encrypted_key(secret.encrypted)
+        .key_hint(secret.hint)
+        .models(models.unwrap_or(kept))
+        .checked(checked)
+        .version(new_version())
+        .await?;
+
+    Ok(updated == 1)
+}
+
+fn new_version() -> String {
+    laravel::str::uuid7().to_string()
 }
 
 /// The access to try for an edit: the saved key stays unless there's a new one or a new address.
@@ -200,15 +225,26 @@ pub async fn read_edit(
     let typed = address.map(|address| address.trim().trim_end_matches('/'));
 
     if key.is_none() && (connection.provider != Provider::Compatible || typed == saved) {
-        return Ok(Ok(access(connection).await?));
+        return access(connection).await;
     }
 
     read_access(connection.user_id, connection.provider, typed, key).await
 }
 
-/// Keep a fresh list of what the provider offers.
-pub async fn refresh(connection: &mut ModelConnection, models: Vec<ListedModel>) -> laravel::Result<()> {
-    update!(connection { models: Json(models) }).await
+/// Keep what a test found out. A server that no longer lists its models keeps the old list.
+pub async fn refresh(connection: &ModelConnection, models: Option<Vec<ListedModel>>) -> laravel::Result<()> {
+    let checked = models.is_some();
+    let models = models.unwrap_or_else(|| connection.models.0.clone());
+
+    ModelConnection::query()
+        .filter(ModelConnection::id.eq(connection.id))
+        .filter(ModelConnection::version.eq(&connection.version))
+        .update()
+        .models(models)
+        .checked(checked)
+        .await?;
+
+    Ok(())
 }
 
 /// Forget a key, and let whatever used it fall back to the next choice.

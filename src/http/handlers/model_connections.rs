@@ -51,13 +51,17 @@ pub async fn store(
 }
 
 pub async fn update(
-    mut model_connection: ModelConnection,
+    model_connection: ModelConnection,
     Valid(input): Valid<EditConnection>,
 ) -> laravel::Result<Redirect> {
     let key = read_key(input.key)?;
     let access = models::read_edit(&model_connection, input.address.as_deref(), key).await?;
 
-    models::replace(&mut model_connection, connect(access).await?).await?;
+    if !models::replace(&model_connection, connect(access).await?).await? {
+        return Err(refused(Refusal::key(
+            "This connection changed while you were saving. Check it and try again.",
+        )));
+    }
 
     Ok(redirect!(index))
 }

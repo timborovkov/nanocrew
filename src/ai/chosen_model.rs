@@ -1,13 +1,14 @@
+use std::borrow::Cow;
 use std::fmt;
 
-use laravel::ai::{InsufficientCredits, Overloaded, PendingPrompt, ProviderError, RateLimited};
+use laravel::ai::{InsufficientCredits, Overloaded, PendingPrompt, ProviderError, RateLimited, Step};
 use laravel::config::ai::{Ai, ProviderConfig};
 use laravel::http::client::{self, ConnectionError};
 
 use crate::ai::NanoAgent;
 use crate::models::{ModelConnection, Nano, Provider, User};
 use crate::services::addresses::Address;
-use crate::services::providers::{self, Access};
+use crate::services::providers::{self, Access, Refusal};
 
 const NO_MODEL: &str = "No model is connected yet. Connect one in Settings, under Models.";
 const UNKNOWN: &str = "Something went wrong. Check your AI provider settings and the server log.";
@@ -51,12 +52,14 @@ impl ChosenModel {
             return Ok(Self { connected: None });
         };
 
-        let hint = connection.key_hint.as_deref().unwrap_or("no-key");
+        let access = access(&connection)
+            .await?
+            .map_err(|refusal| RunFailure::new(refusal.message, "the saved connection can't be used"))?;
 
         Ok(Self {
             connected: Some(Connected {
-                name: format!("connection-{}-{hint}", connection.id),
-                access: access(&connection).await?,
+                name: format!("connection-{}", connection.version),
+                access,
                 model,
             }),
         })
@@ -69,6 +72,26 @@ impl ChosenModel {
             }
             None => prompt,
         }
+    }
+
+    /// Catch a reply that broke off. The framework treats one as finished, but only a provider
+    /// that got to the end says why it stopped.
+    ///
+    /// The server's own model isn't checked, because the framework's fakes don't say either.
+    pub fn check_finished(&self, step: &Step) -> Result<(), RunFailure> {
+        let broke_off = matches!(
+            step.raw_finish_reason.as_deref(),
+            None | Some("error" | "failed" | "cancelled")
+        );
+
+        if self.connected.is_some() && broke_off {
+            return Err(RunFailure::new(
+                "The reply broke off before it was finished. Try again in a minute.",
+                "the reply ended without a normal finish reason",
+            ));
+        }
+
+        Ok(())
     }
 
     /// Say what a provider's error means, and drop its own words. They can hold part of a key.
@@ -88,15 +111,15 @@ impl ChosenModel {
 }
 
 /// How to reach a connection's provider, checked against what its owner may use today.
-pub async fn access(connection: &ModelConnection) -> laravel::Result<Access> {
+pub async fn access(connection: &ModelConnection) -> laravel::Result<Result<Access, Refusal>> {
     let address = match &connection.address {
         Some(address) => {
             let trusted = is_install_owner(connection.user_id).await?;
 
-            Some(
-                Address::parse(address, trusted)
-                    .map_err(|reason| RunFailure::new(reason, "the address isn't allowed"))?,
-            )
+            match Address::parse(address, trusted) {
+                Ok(address) => Some(address),
+                Err(reason) => return Ok(Err(Refusal::address(reason))),
+            }
         }
         None => None,
     };
@@ -105,19 +128,20 @@ pub async fn access(connection: &ModelConnection) -> laravel::Result<Access> {
         .encrypted_key
         .as_deref()
         .map(laravel::crypt::decrypt_string)
-        .transpose()
-        .map_err(|_| {
-            RunFailure::new(
-                "Your saved key can't be read any more. Enter it again in Settings, under Models.",
-                "a saved key can't be decrypted, which happens after APP_KEY changes",
-            )
-        })?;
+        .transpose();
 
-    Ok(Access {
+    // Which happens after `APP_KEY` changes...
+    let Ok(key) = key else {
+        return Ok(Err(Refusal::key(
+            "Your saved key can't be read any more. Enter it again in Settings, under Models.",
+        )));
+    };
+
+    Ok(Ok(Access {
         provider: connection.provider,
         address,
         key,
-    })
+    }))
 }
 
 /// Whether this person set up the install. They signed up first.
@@ -165,7 +189,7 @@ fn usable<'a>(ai: &'a Ai, name: &str) -> Option<&'a ProviderConfig> {
 /// Why a run failed: what to tell the owner, and what to log.
 #[derive(Debug)]
 pub struct RunFailure {
-    reason: &'static str,
+    reason: Cow<'static, str>,
     detail: String,
 }
 
@@ -178,16 +202,16 @@ impl fmt::Display for RunFailure {
 impl std::error::Error for RunFailure {}
 
 impl RunFailure {
-    fn new(reason: &'static str, detail: impl Into<String>) -> Self {
+    fn new(reason: impl Into<Cow<'static, str>>, detail: impl Into<String>) -> Self {
         Self {
-            reason,
+            reason: reason.into(),
             detail: detail.into(),
         }
     }
 
     /// What to tell the owner about an error that ended a run.
-    pub fn reason(error: &laravel::Error) -> &'static str {
-        error.downcast_ref::<Self>().map_or(UNKNOWN, |failure| failure.reason)
+    pub fn reason(error: &laravel::Error) -> &str {
+        error.downcast_ref::<Self>().map_or(UNKNOWN, |failure| &failure.reason)
     }
 
     /// Recognise a provider's error. `provider` is empty for the server's own.
@@ -250,7 +274,8 @@ impl RunFailure {
                 "The provider doesn't accept this model. Choose another one."
             }
             403 => "Your key isn't allowed to use this model. Choose another one, or use another key.",
-            500.. => return Self::busy(detail),
+            // A reply that fails partway has no status...
+            0 | 500.. => return Self::busy(detail),
             _ => "The model's provider turned the request down. Try again, or choose another model.",
         };
 
@@ -288,12 +313,13 @@ fn is_plain_code(code: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn failed(status: u16, message: &str) -> &'static str {
+    fn failed(status: impl Into<Option<u16>>, message: &str) -> String {
         RunFailure::read_provider_error(
-            &ProviderError::new("connection-1", Some(status), message, false),
+            &ProviderError::new("connection-1", status.into(), message, false),
             Some(Provider::OpenAi),
         )
         .reason
+        .into_owned()
     }
 
     #[test]
@@ -322,6 +348,7 @@ mod tests {
 
         assert!(failed(400, "registry.ollama.ai/library/gemma does not support tools").contains("tools"));
         assert!(failed(400, "messages: too long").contains("turned the request down"));
+        assert!(failed(None, "The server had an error").contains("having trouble"));
     }
 
     #[test]

@@ -46,6 +46,8 @@ export interface Connection {
     label: string;
     address: string | null;
     has_key: boolean;
+    /** Whether the key was seen to work. */
+    checked: boolean;
     key_hint: string | null;
 }
 
@@ -91,6 +93,8 @@ export interface Draft {
 export interface Chat {
     entries: Entry[];
     approvals: { id: string }[];
+    /** The message those calls are in. */
+    approvals_in: number | null;
     queued: { id: number; text: string }[];
     draft: Draft;
     working: boolean;

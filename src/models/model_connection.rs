@@ -23,6 +23,11 @@ pub struct ModelConnection {
     /// What the provider offered when the key was last tested.
     #[serde(skip)]
     pub models: Json<Vec<ListedModel>>,
+    /// Whether the provider has shown that the key works. Some servers have no way to ask.
+    pub checked: bool,
+    /// New each time the key or address changes.
+    #[serde(skip)]
+    pub version: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]
@@ -85,6 +90,8 @@ impl ModelConnectionFactory {
             encrypted_key: laravel::crypt::encrypt_string("sk-ant-original-key-1234").ok(),
             key_hint: Some("1234".to_owned()),
             models: Vec::<ListedModel>::new(),
+            checked: true,
+            version: laravel::str::uuid7().to_string(),
         })
     }
 }
