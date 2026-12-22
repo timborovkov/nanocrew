@@ -114,8 +114,6 @@ impl Saved {
 
 pub struct Transcript {
     messages: Vec<Saved>,
-    /// The runs of routines that aren't here, oldest first.
-    hidden: Vec<Hidden>,
     awaiting_approval: bool,
 }
 
@@ -185,7 +183,17 @@ impl Transcript {
 
         // The join and the `+` let the index find the few runs, instead of reading the whole chat...
         let rows: Vec<Row> = db::query!(
-            "SELECT id, status, content, payload, meta, created_at FROM agent_conversation_messages
+            "WITH RECURSIVE each(routine) AS (
+                SELECT MIN(COALESCE(routine_id, routine_name)) FROM runs
+                WHERE nano_id = {nano_id} AND trigger = 'routine'
+                UNION ALL
+                SELECT (
+                    SELECT MIN(COALESCE(routine_id, routine_name)) FROM runs
+                    WHERE nano_id = {nano_id} AND trigger = 'routine'
+                    AND COALESCE(routine_id, routine_name) > each.routine
+                ) FROM each WHERE each.routine IS NOT NULL
+            )
+            SELECT id, status, content, payload, meta, created_at FROM agent_conversation_messages
             WHERE id IN (
                 SELECT id FROM (
                     SELECT id FROM agent_conversation_messages
@@ -197,13 +205,12 @@ impl Transcript {
                     SELECT id FROM (
                         SELECT recent.id, ROW_NUMBER() OVER latest AS place, SUM(COUNT(*)) OVER latest AS total
                         FROM (
-                            SELECT id FROM (
-                                SELECT id, ROW_NUMBER() OVER (
-                                    PARTITION BY COALESCE(routine_id, routine_name) ORDER BY id DESC
-                                ) AS place
-                                FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
+                            SELECT latest.id FROM each CROSS JOIN runs AS latest ON latest.id IN (
+                                SELECT id FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
+                                AND COALESCE(routine_id, routine_name) = each.routine
                                 AND (prompt_saved OR status IN ('running', 'waiting'))
-                            ) WHERE place <= {RUNS_PER_ROUTINE}
+                                ORDER BY id DESC LIMIT {RUNS_PER_ROUTINE}
+                            )
                         ) AS recent CROSS JOIN agent_conversation_messages AS messages
                         ON messages.conversation_id = {conversation_id}
                         AND json_extract(messages.meta, '$.run_id') = +recent.id
@@ -245,14 +252,7 @@ impl Transcript {
             });
         }
 
-        let shown = messages
-            .iter()
-            .filter(|saved| saved.routine.is_some())
-            .filter_map(Saved::asked_by)
-            .collect();
-
         Ok(Self {
-            hidden: not_shown(nano, shown).await?,
             messages,
             awaiting_approval,
         })
@@ -375,9 +375,12 @@ impl Transcript {
     }
 
     /// What to show, with the files that came with each run's message.
-    pub fn entries(&self, files: &HashMap<u64, Vec<Sent>>) -> Vec<Entry> {
+    pub async fn entries(&self, nano: &Nano, files: &HashMap<u64, Vec<Sent>>) -> laravel::Result<Vec<Entry>> {
+        let routines = self.messages.iter().filter(|saved| saved.routine.is_some());
+        // This counts every run there ever was, so only the page asks for it...
+        let hidden = not_shown(nano, routines.filter_map(Saved::asked_by).collect()).await?;
+        let mut hidden = hidden.iter().peekable();
         let mut entries = Vec::new();
-        let mut hidden = self.hidden.iter().peekable();
 
         for saved in &self.messages {
             while let Some(runs) = hidden.next_if(|runs| saved.asked_by().is_some_and(|run_id| run_id > runs.newest)) {
@@ -424,7 +427,7 @@ impl Transcript {
 
         entries.extend(hidden.map(Hidden::entry));
 
-        entries
+        Ok(entries)
     }
 
     /// The ID of the nano's latest message, which is the one its waiting calls are in.

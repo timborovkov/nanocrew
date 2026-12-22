@@ -68,7 +68,7 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
 
     Ok(Chat {
         approvals_in: transcript.latest_reply(),
-        entries: transcript.entries(&files),
+        entries: transcript.entries(nano, &files).await?,
         approval_offer: questions.as_deref().and_then(approvals::offer),
         approvals: questions.unwrap_or_default(),
         working,
