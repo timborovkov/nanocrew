@@ -40,7 +40,11 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
 
     Ok(Chat {
         entries: transcript.entries(),
-        approvals: transcript.pending_approvals(),
+        approvals: if waiting {
+            transcript.pending_approvals()
+        } else {
+            Vec::new()
+        },
         working: !waiting && !unfinished.is_empty(),
         queued: unfinished
             .into_iter()

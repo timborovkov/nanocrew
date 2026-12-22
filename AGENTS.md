@@ -16,6 +16,8 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 
 - Every handler that takes a `Nano` must check `NanoPolicy::manage`. Other people's nanos are a 404.
 - Work a nano does always goes through `runs::enqueue`, never straight to `NanoAgent`, so it survives a restart.
+- Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens.
+- An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.
 - After saving something a page shows, call `Feed::changed`. Add the prop's name to `LIVE_PROPS` in `resources/js/lib/feed.ts`.
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
 

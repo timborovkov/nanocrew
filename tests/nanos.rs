@@ -49,6 +49,15 @@ async fn answer(app: &Application, user: &User, nano: &Nano, approve: bool) -> l
     settle(nano).await
 }
 
+/// The nano's latest run.
+async fn run(nano: &Nano) -> laravel::Result<Run> {
+    Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .order_by(Run::id.desc())
+        .first_or_fail()
+        .await
+}
+
 /// The chat as the page gets it.
 async fn chat(nano: &Nano) -> laravel::Result<serde_json::Value> {
     Ok(serde_json::to_value(chats::load(nano).await?)?)
@@ -372,6 +381,112 @@ async fn stopping_ends_the_run(app: Application) -> laravel::Result<()> {
     assert!(sandbox.was_interrupted());
 
     Ok(())
+}
+
+#[laravel::test]
+async fn a_stop_sent_right_after_a_message_counts(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano(true).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake()
+        .script([asks_to_list_files(), Reply::text("Done.")])
+        .prevent_stray_prompts();
+
+    runs::enqueue(&nano, Trigger::Message, "Look around").await?;
+    laravel::resolve::<Runner>().await?.stop(nano.id);
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped]);
+    assert!(sandbox.commands().is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_approval_is_used_up_before_its_command_runs(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(false).await?;
+    let fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
+
+    send(&app, &user, &nano, "What's there?").await?;
+    drop(fake);
+
+    app.swap(Sandbox::fake_that_never_finishes());
+    let fake = NanoAgent::fake().prevent_stray_prompts();
+    let calls = waiting_calls(&nano).await?;
+
+    assert!(runs::answer(&nano, &calls, true).await?);
+    assert!(!runs::answer(&nano, &calls, true).await?, "a second answer counted");
+
+    while run(&nano).await?.approved.is_some() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    assert!(chat(&nano).await?["approvals"].as_array().is_some_and(Vec::is_empty));
+
+    laravel::resolve::<Runner>().await?.stop(nano.id);
+    settle(&nano).await?;
+    drop(fake);
+
+    // The server died during the command. Nobody has approved running it again...
+    let sandbox = app.swap(Sandbox::fake());
+    db::table("runs").update(db::values! { status: "running" }).await?;
+    let _fake = NanoAgent::fake().reply("Back again.").prevent_stray_prompts();
+
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+
+    assert!(sandbox.commands().is_empty());
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_shows_once_while_the_nano_thinks(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano(true).await?;
+    app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
+
+    runs::enqueue(&nano, Trigger::Message, "Look around").await?;
+
+    while !run(&nano).await?.prompt_saved {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    let chat = chat(&nano).await?;
+
+    assert_eq!(chat["entries"][0]["text"], "Look around");
+    assert_eq!(chat["queued"].as_array().map(Vec::len), Some(0));
+
+    laravel::resolve::<Runner>().await?.stop(nano.id);
+    settle(&nano).await
+}
+
+#[laravel::test]
+async fn nothing_starts_while_a_nano_is_held(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(false).await?;
+    let fake = NanoAgent::fake().prevent_stray_prompts();
+    let runner = laravel::resolve::<Runner>().await?;
+    let held = runner.reserve(nano.id).expect("a free nano");
+
+    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+
+    app.delete(format!("/nanos/{}", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_status(409);
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Queued]);
+    fake.assert_not_prompted();
+
+    drop(held);
+    assert!(!runner.is_active(nano.id));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn guests_get_no_feed(app: Application) {
+    app.get("/feed").await.assert_status(401);
 }
 
 #[laravel::test]

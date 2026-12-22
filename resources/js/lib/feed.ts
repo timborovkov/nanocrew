@@ -4,6 +4,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { Draft, FeedEvent } from '@/lib/types';
 
 const RELOAD_DELAY = 80;
+const RETRY_DELAY = 3000;
 
 const drafts = new Map<number, Draft>();
 const listeners = new Set<() => void>();
@@ -15,35 +16,90 @@ const listeners = new Set<() => void>();
  * a missed event is fixed by the next one. New slices add their live props to `LIVE_PROPS`.
  */
 export function useFeed(): void {
-    useEffect(() => {
-        const source = new EventSource('/feed');
-        let timer: ReturnType<typeof setTimeout> | undefined;
+    useEffect(openFeed, []);
+}
 
-        const reload = () => {
-            timer ??= setTimeout(() => {
-                timer = undefined;
-                router.reload({ only: LIVE_PROPS });
-            }, RELOAD_DELAY);
-        };
+/** Connect, and stay connected until the returned function is called. */
+function openFeed(): () => void {
+    const reload = createReloader();
+    let source: EventSource;
+    let retry: ReturnType<typeof setTimeout> | undefined;
 
-        const receive = (message: MessageEvent<string>) => {
-            const event = JSON.parse(message.data) as FeedEvent;
+    const receive = (message: MessageEvent<string>) => {
+        const event = JSON.parse(message.data) as FeedEvent;
 
-            if (event.type === 'draft') {
-                drafts.set(event.nano_id, event.draft);
-                listeners.forEach((listener) => listener());
-            } else {
-                reload();
-            }
-        };
+        if (event.type === 'draft') {
+            drafts.set(event.nano_id, event.draft);
+            notify();
 
+            return;
+        }
+
+        // Draft versions start over with the server, so old ones mean nothing now...
+        if (event.type === 'connected') {
+            drafts.clear();
+            notify();
+        }
+
+        reload.request();
+    };
+
+    const connect = () => {
+        source = new EventSource('/feed');
         source.addEventListener('feed', receive);
+        source.addEventListener('error', () => {
+            // Browsers reconnect after a drop, but give up after an error response...
+            if (source.readyState === EventSource.CLOSED) {
+                retry = setTimeout(connect, RETRY_DELAY);
+                reload.request();
+            }
+        });
+    };
 
-        return () => {
-            clearTimeout(timer);
-            source.close();
-        };
-    }, []);
+    connect();
+
+    return () => {
+        clearTimeout(retry);
+        reload.stop();
+        source.close();
+    };
+}
+
+/** Reloads the live props one at a time, so an older answer never lands after a newer one. */
+function createReloader() {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let loading = false;
+    let again = false;
+
+    const request = () => {
+        if (loading) {
+            again = true;
+
+            return;
+        }
+
+        timer ??= setTimeout(() => {
+            timer = undefined;
+            loading = true;
+            router.reload({
+                only: LIVE_PROPS,
+                onFinish: () => {
+                    loading = false;
+
+                    if (again) {
+                        again = false;
+                        request();
+                    }
+                },
+            });
+        }, RELOAD_DELAY);
+    };
+
+    return { request, stop: () => clearTimeout(timer) };
+}
+
+function notify(): void {
+    listeners.forEach((listener) => listener());
 }
 
 const LIVE_PROPS = ['crew', 'chat', 'nano'];

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::container::{Inject, singleton};
@@ -22,12 +22,22 @@ pub struct Runner {
     active: Arc<Mutex<HashMap<u64, Active>>>,
 }
 
-#[derive(Default)]
 struct Active {
     stop: Arc<Notify>,
     draft: Draft,
     /// Another run was queued while the worker may have been finishing.
     look_again: bool,
+}
+
+impl Default for Active {
+    fn default() -> Self {
+        Self {
+            stop: Arc::default(),
+            // Newer than anything the last run sent, so a page drops that...
+            draft: Draft::default().advance(),
+            look_again: false,
+        }
+    }
 }
 
 /// What one run needs to report progress and hear about a stop.
@@ -38,8 +48,8 @@ pub struct Progress {
     nano_id: u64,
 }
 
-/// Frees the nano even if its work panics.
-struct Worker {
+/// The only one allowed to act on a nano. Dropping it frees the nano, even after a panic.
+pub struct Worker {
     runner: Runner,
     nano_id: u64,
     finished: bool,
@@ -48,27 +58,29 @@ struct Worker {
 impl Runner {
     /// Start on a nano's queued runs. Does nothing if it's already working through them.
     pub fn wake(&self, nano_id: u64) -> laravel::Result<()> {
-        let started = self.with_active(|active| {
-            if let Some(worker) = active.get_mut(&nano_id) {
-                worker.look_again = true;
-                false
-            } else {
-                active.insert(nano_id, Active::default());
-                true
-            }
-        });
-
-        if started {
-            let worker = Worker {
-                runner: self.clone(),
-                nano_id,
-                finished: false,
-            };
-
+        if let Some(worker) = self.reserve(nano_id) {
             task::background(worker.work())?;
         }
 
         Ok(())
+    }
+
+    /// Keep everything else off a nano for as long as the worker is held, unless it's taken.
+    pub fn reserve(&self, nano_id: u64) -> Option<Worker> {
+        self.with_active(|active| {
+            if let Some(worker) = active.get_mut(&nano_id) {
+                worker.look_again = true;
+                return None;
+            }
+
+            active.insert(nano_id, Active::default());
+
+            Some(Worker {
+                runner: self.clone(),
+                nano_id,
+                finished: false,
+            })
+        })
     }
 
     /// Stop the run in progress. Queued runs still start afterwards.
@@ -97,20 +109,30 @@ impl Runner {
 
     /// Pick up runs that a crash or restart left behind.
     pub async fn recover(&self) -> laravel::Result<()> {
-        let cut_off = Run::query().filter(Run::status.eq(RunStatus::Running)).get().await?;
+        let left = Run::query()
+            .filter(Run::status.is_in([RunStatus::Running, RunStatus::Queued]))
+            .get()
+            .await?;
+        let nano_ids: BTreeSet<u64> = left.into_iter().map(|run| run.nano_id).collect();
 
-        for run in cut_off {
-            // A worker saves how its run ended before it stops being active, so a run that is
-            // still `running` without a worker really was cut off...
-            if !self.is_active(run.nano_id) {
-                runs::recover(&run, run.attempts < MAX_ATTEMPTS).await?;
+        for nano_id in nano_ids {
+            let Some(worker) = self.reserve(nano_id) else {
+                continue;
+            };
+
+            // Nothing else is working for this nano, so what's still `running` was cut off...
+            let cut_off = Run::query()
+                .filter(Run::nano_id.eq(nano_id))
+                .filter(Run::status.eq(RunStatus::Running))
+                .get()
+                .await?;
+
+            for run in cut_off {
+                let retry = run.attempts < MAX_ATTEMPTS;
+                runs::recover(run, retry).await?;
             }
-        }
 
-        let queued = Run::query().filter(Run::status.eq(RunStatus::Queued)).get().await?;
-
-        for run in queued {
-            self.wake(run.nano_id)?;
+            task::background(worker.work())?;
         }
 
         Ok(())
@@ -129,13 +151,6 @@ impl Worker {
                     return Ok(());
                 };
 
-                // A stop meant for the previous run shouldn't end this one...
-                self.runner.with_active(|active| {
-                    if let Some(worker) = active.get_mut(&self.nano_id) {
-                        worker.stop = Arc::default();
-                    }
-                });
-
                 let progress = Progress {
                     runner: self.runner.clone(),
                     feed: laravel::resolve::<Feed>().await?,
@@ -144,6 +159,13 @@ impl Worker {
                 };
 
                 runs::execute(run, nano, &progress).await?;
+
+                // A stop meant for this run shouldn't end the next one...
+                self.runner.with_active(|active| {
+                    if let Some(worker) = active.get_mut(&self.nano_id) {
+                        worker.stop = Arc::default();
+                    }
+                });
             }
 
             // A run queued since the last look would otherwise wait for the next recovery...
@@ -178,6 +200,13 @@ impl Drop for Worker {
 impl Progress {
     pub fn changed(&self) {
         self.feed.changed(self.user_id, self.nano_id);
+    }
+
+    /// `changed`, for a callback that outlives this borrow.
+    pub fn announcer(&self) -> impl Fn() + Clone + Send + Sync + 'static {
+        let (feed, user_id, nano_id) = (self.feed.clone(), self.user_id, self.nano_id);
+
+        move || feed.changed(user_id, nano_id)
     }
 
     pub fn publish_draft(&self, draft: Draft) {

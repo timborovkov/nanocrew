@@ -25,11 +25,12 @@ pub fn routes(route: &mut Router) {
         route.post("/nanos/{nano}/approvals", approvals::store);
         route.post("/nanos/{nano}/stop", stops::store);
 
-        route.get("/feed", feed::show);
-
         route.get("/settings", settings::index);
         route.get("/settings/appearance", settings::appearance);
     });
+
+    // Answers guests itself, so logging in never lands someone on a stream...
+    route.get("/feed", feed::show);
 
     route.fallback(async || laravel::abort(404));
 }

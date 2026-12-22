@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use laravel::ai::{Agent, Decision, Decisions, Event, PendingPrompt, Stream};
+use laravel::db;
 use laravel::model::{create, update};
 use laravel::task;
 use serde_json::json;
@@ -42,15 +43,39 @@ pub async fn enqueue(nano: &Nano, trigger: Trigger, prompt: &str) -> laravel::Re
 }
 
 /// Answer the approval a nano is waiting on, and let it carry on.
-pub async fn answer(nano: &Nano, mut run: Run, approve: bool) -> laravel::Result<()> {
-    update!(run {
-        status: RunStatus::Queued,
-        approved: Some(approve),
-        attempts: 0,
+///
+/// Returns false if those exact calls aren't waiting any more.
+pub async fn answer(nano: &Nano, calls: &[String], approve: bool) -> laravel::Result<bool> {
+    let answered = db::transaction(async |_tx| {
+        let waiting = Run::query()
+            .filter(Run::nano_id.eq(nano.id))
+            .filter(Run::status.eq(RunStatus::Waiting))
+            .first()
+            .await?;
+        let pending = Transcript::load(nano).await?.pending_approvals();
+
+        let same_calls = pending.len() == calls.len() && pending.iter().all(|approval| calls.contains(&approval.id));
+
+        let Some(mut run) = waiting.filter(|_| same_calls) else {
+            return Ok(false);
+        };
+
+        update!(run {
+            status: RunStatus::Queued,
+            approved: Some(approve),
+            attempts: 0,
+        })
+        .await?;
+
+        Ok(true)
     })
     .await?;
 
-    start(nano).await
+    if answered {
+        start(nano).await?;
+    }
+
+    Ok(answered)
 }
 
 /// A nano's runs that haven't ended yet, oldest first.
@@ -64,27 +89,24 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
 }
 
 /// Queue a run that was cut off, or give up on it if it keeps happening.
-pub async fn recover(run: &Run, retry: bool) -> laravel::Result<()> {
+pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
     // The command it was on may have outlived the server...
     if let Some(nano) = Nano::find(run.nano_id).await? {
         interrupt_command(&nano.sandbox).await;
     }
 
-    let still_running = Run::query()
-        .filter(Run::id.eq(run.id))
-        .filter(Run::status.eq(RunStatus::Running));
-
     if retry {
-        still_running.update().status(RunStatus::Queued).await?;
+        update!(run {
+            status: RunStatus::Queued
+        })
+        .await
     } else {
-        still_running
-            .update()
-            .status(RunStatus::Failed)
-            .error(Some("This kept getting interrupted, so it was stopped.".to_owned()))
-            .await?;
+        update!(run {
+            status: RunStatus::Failed,
+            error: Some("This kept getting interrupted, so it was stopped.".to_owned()),
+        })
+        .await
     }
-
-    Ok(())
 }
 
 /// End the command a run was on. A Docker problem is only reported, so the run still ends.
@@ -119,8 +141,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
         }
         Some(Ok(Outcome::NeedsApproval)) => {
             update!(run {
-                status: RunStatus::Waiting,
-                approved: None,
+                status: RunStatus::Waiting
             })
             .await?;
         }
@@ -154,7 +175,14 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let conversation_id = nano.conversation_id.clone();
     let participant = (PARTICIPANT, nano.id);
 
-    let prompt = if let (Some(approved), false) = (run.approved, pending.is_empty()) {
+    let approved = run.approved;
+
+    // An answer counts once. If this stops partway, asking again beats running something twice...
+    if approved.is_some() {
+        update!(run { approved: None }).await?;
+    }
+
+    let prompt = if let (Some(approved), false) = (approved, pending.is_empty()) {
         let decisions = pending.iter().fold(Decisions::new(), |decisions, approval| {
             decisions.with(&approval.id, decide(approved))
         });
@@ -179,7 +207,28 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .meta(json!({ "trigger": trigger, "run_id": run.id }))
     };
 
-    follow(run, prompt, progress).await
+    let run_id = run.id;
+    let changed = progress.announcer();
+
+    // By now the framework has saved the prompt, and it hasn't called the provider yet...
+    let prompt = prompt.on_start(move |_, _, _| {
+        let changed = changed.clone();
+
+        async move {
+            let saved = Run::query()
+                .filter(Run::id.eq(run_id))
+                .update()
+                .prompt_saved(true)
+                .await;
+
+            match saved {
+                Ok(_) => changed(),
+                Err(error) => laravel::report(error),
+            }
+        }
+    });
+
+    follow(prompt, progress).await
 }
 
 fn decide(approved: bool) -> Decision {
@@ -190,7 +239,7 @@ fn decide(approved: bool) -> Decision {
     }
 }
 
-async fn follow(run: &mut Run, prompt: PendingPrompt<NanoAgent>, progress: &Progress) -> laravel::Result<Outcome> {
+async fn follow(prompt: PendingPrompt<NanoAgent>, progress: &Progress) -> laravel::Result<Outcome> {
     let mut events: Stream<String> = prompt.stream();
     let mut draft = Draft::default();
     let mut last_sent = Instant::now();
@@ -208,16 +257,12 @@ async fn follow(run: &mut Run, prompt: PendingPrompt<NanoAgent>, progress: &Prog
         };
 
         let Some(event) = next else {
-            return Ok(Outcome::Finished);
+            return Err(laravel::abort_with(502, "the reply ended before it was finished"));
         };
 
         match event? {
             // The framework saves everything before it starts the next step...
             Event::StepStart { .. } => {
-                if !run.prompt_saved {
-                    update!(run { prompt_saved: true }).await?;
-                }
-
                 draft.clear();
                 unsent = false;
                 progress.save_draft(draft.advance());
