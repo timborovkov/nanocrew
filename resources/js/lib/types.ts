@@ -90,7 +90,8 @@ export interface MainModel {
     server: string | null;
 }
 
-export type Provider = 'anthropic' | 'open_ai' | 'open_router' | 'gemini' | 'xai' | 'compatible';
+export type Provider =
+    'anthropic' | 'open_ai' | 'chat_gpt' | 'open_router' | 'gemini' | 'xai' | 'compatible';
 
 /** A provider someone connected. Its key stays on the server. */
 export interface Connection {
@@ -101,6 +102,7 @@ export interface Connection {
     has_key: boolean;
     /** Whether the key was seen to work. */
     checked: boolean;
+    /** The end of the key, or the email of a ChatGPT account. */
     key_hint: string | null;
 }
 

@@ -2,6 +2,7 @@ pub mod approval_rules;
 pub mod approval_settings;
 pub mod approvals;
 pub mod archives;
+pub mod chatgpt_sign_ins;
 pub mod computers;
 pub mod connection_tests;
 pub mod feed;
