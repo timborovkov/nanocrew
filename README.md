@@ -83,17 +83,16 @@ Known limit: a page can lay an invisible frame from another site over its own bu
 
 1. Create a service from this repository. It builds the `Dockerfile`.
 2. Attach a volume at `/app/storage`. The database, uploads and the key that protects saved provider keys are there, so without it every deploy starts from nothing. Set `APP_KEY` yourself if you'd rather keep that key elsewhere.
-3. In the project's settings, under Tokens, create a token for the service's environment.
-4. Set these variables on the service:
+3. Set these variables on the service:
 
 ```sh
-APP_URL=                 # https:// and the service's domain
-RAILWAY_SANDBOX_TOKEN=   # the token from step 3
+APP_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
 TRUSTED_PROXIES=*
+SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer   # optional, for nanos with more tools
 ```
 
-5. For nanos with [more tools](#give-nanos-more-tools), also set `SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer`. Each sandbox downloads it once.
-6. Give the service a domain, and sign up right away. The first account owns the install.
+4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`. Nanos can chat without it, but have no computer.
+5. Give the service a domain, and sign up right away. The first account owns the install.
 
 Keep it at one replica, and don't turn on app sleeping: nanos work in the background.
 

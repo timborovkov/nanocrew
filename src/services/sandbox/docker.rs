@@ -315,7 +315,7 @@ fn start_here(arguments: &[&str], input: &[u8]) -> laravel::Result<Process> {
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(unavailable)?;
+        .map_err(did_not_start)?;
 
     if let Some(mut stdin) = child.stdin.take() {
         let input = input.to_vec();
@@ -381,6 +381,14 @@ async fn read_capped(
 }
 
 /// Log why Docker failed, and give the model a message it can pass on.
+fn did_not_start(error: std::io::Error) -> laravel::Error {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        return unavailable("Docker isn't installed here. On Railway, set RAILWAY_SANDBOX_TOKEN instead.");
+    }
+
+    unavailable(error)
+}
+
 pub fn unavailable(reason: impl std::fmt::Display) -> laravel::Error {
     tracing::debug!(%reason, "sandbox command failed");
 
@@ -390,6 +398,13 @@ pub fn unavailable(reason: impl std::fmt::Display) -> laravel::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_docker_it_says_what_is_missing() {
+        let error = did_not_start(std::io::ErrorKind::NotFound.into()).to_string();
+
+        assert!(error.contains("RAILWAY_SANDBOX_TOKEN"), "{error}");
+    }
 
     #[tokio::test]
     async fn long_output_is_cut_off() {
