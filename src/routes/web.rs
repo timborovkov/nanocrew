@@ -3,10 +3,11 @@ use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    approval_rules, approval_settings, approvals, archives, computers, connection_tests, feed, files, images, memories,
-    messages, model_choices, model_connections, nanos, registrations, routine_runs, routine_webhooks, routines,
-    screenshots, sessions, settings, shared_memories, stops, timezones, uploads, vouches,
+    approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computers, connection_tests, feed, files,
+    images, memories, messages, model_choices, model_connections, nanos, registrations, routine_runs, routine_webhooks,
+    routines, screenshots, sessions, settings, shared_memories, stops, timezones, uploads, vouches,
 };
+use crate::services::chatgpt::CALLBACK_PATH;
 
 pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -75,6 +76,8 @@ pub fn routes(route: &mut Router) {
         route.post("/settings/memory", shared_memories::store);
         route.get("/settings/models", model_connections::index);
         route.post("/settings/models", model_connections::store);
+        route.get("/settings/chatgpt/sign-in", chatgpt_sign_ins::create);
+        route.post("/settings/chatgpt/sign-in", chatgpt_sign_ins::store);
         route.put("/settings/models/{model_connection}", model_connections::update);
         route.delete("/settings/models/{model_connection}", model_connections::destroy);
         route.post("/settings/models/{model_connection}/test", connection_tests::store);
@@ -88,6 +91,9 @@ pub fn routes(route: &mut Router) {
         route.patch("/settings/approval-rules/{approval_rule}", approval_rules::update);
         route.delete("/settings/approval-rules/{approval_rule}", approval_rules::destroy);
     });
+
+    // OpenAI comes back to 127.0.0.1, where someone who uses localhost isn't logged in...
+    route.get(CALLBACK_PATH, chatgpt_sign_ins::show);
 
     // Answers guests itself, so logging in never lands someone on a stream...
     route.get("/feed", feed::show);
