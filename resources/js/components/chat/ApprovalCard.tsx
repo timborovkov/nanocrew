@@ -135,7 +135,7 @@ function unseenText(unseen: Use[], uses: Use[]): string {
     }
 
     return only.review === 'new'
-        ? `${toolNames(unseen, uses)} is new since you connected this.`
+        ? `You haven’t looked at ${toolNames(unseen, uses)} yet.`
         : `${toolNames(unseen, uses)} changed since you last looked at it.`;
 }
 

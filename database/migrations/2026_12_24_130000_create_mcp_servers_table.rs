@@ -16,7 +16,6 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.boolean("needs_sign_in");
             table.text("problem").nullable();
             table.string("version");
-            table.timestamp("listed_at").nullable();
             table.timestamp("checked_at").nullable();
             table.timestamps();
             table.unique(["user_id", "slug"]);

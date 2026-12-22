@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet};
 
 use laravel::db;
 use laravel::model::{create, update};
-use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -55,6 +54,8 @@ pub struct ToolCard {
     left_out: bool,
     /// Whether nanos get text about it that isn't here.
     says_more: bool,
+    /// Everything nanos are told about its inputs, if that's more, while its owner hasn't looked at it.
+    unread_inputs: Option<Value>,
     /// Sent back with a choice, so it only counts for what its owner saw.
     fingerprint: String,
 }
@@ -139,18 +140,23 @@ pub async fn tool_cards(server: &McpServer) -> laravel::Result<Vec<ToolCard>> {
 
     Ok(tools
         .into_iter()
-        .map(|tool| ToolCard {
-            review: tool.review(),
-            inputs: inputs(&tool.input_schema),
-            left_out: left_out.contains(&tool.id),
-            says_more: tool.problem.is_none() && json_schema::says_more(&tool.input_schema),
-            id: tool.id,
-            name: tool.name,
-            description: tool.description,
-            read_only: tool.read_only,
-            rule: tool.rule,
-            problem: tool.problem,
-            fingerprint: tool.fingerprint,
+        .map(|tool| {
+            let says_more = tool.problem.is_none() && json_schema::says_more(&tool.input_schema);
+
+            ToolCard {
+                review: tool.review(),
+                inputs: inputs(&tool.input_schema),
+                left_out: left_out.contains(&tool.id),
+                says_more,
+                unread_inputs: (says_more && tool.review() != Review::Seen).then_some(tool.input_schema),
+                id: tool.id,
+                name: tool.name,
+                description: tool.description,
+                read_only: tool.read_only,
+                rule: tool.rule,
+                problem: tool.problem,
+                fingerprint: tool.fingerprint,
+            }
         })
         .collect())
 }
@@ -345,7 +351,7 @@ pub async fn connect(
     }
 }
 
-/// Save a server that let us in, with the tools it has. Its owner just chose it, so those count as seen.
+/// Save a server that let us in, with the tools it has.
 ///
 /// It gets a number behind its name if that was taken while its owner was signing in.
 pub async fn add(user: &User, new: NewServer, opened: Result<&Session, Failure>) -> laravel::Result<McpServer> {
@@ -501,15 +507,13 @@ async fn ask_for_more(server_id: u64, scope: &str) -> laravel::Result<()> {
 /// has looked at them.
 pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<()> {
     let changed_for = db::transaction(async |_tx| {
-        let Some(mut server) = McpServer::find(server_id).await? else {
+        let Some(server) = McpServer::find(server_id).await? else {
             return Ok(None);
         };
-        let is_first = server.listed_at.is_none();
         let known = McpTool::query()
             .filter(McpTool::mcp_server_id.eq(server_id))
             .get()
             .await?;
-        let now: Timestamp = laravel::now().timestamp();
         let is_the_same = |known: &McpTool| {
             let tool = offered.iter().find(|tool| tool.name == known.name);
             known.offered == tool.is_some()
@@ -545,7 +549,6 @@ pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<
                         read_only: tool.read_only,
                         problem: problem,
                         fingerprint: tool.fingerprint.clone(),
-                        approved_fingerprint: is_first.then(|| tool.fingerprint.clone()),
                         rule: ToolRule::Default,
                         offered: true,
                     })
@@ -567,8 +570,6 @@ pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<
                 query.update().offered(false).await?;
             }
         }
-
-        update!(server { listed_at: Some(now) }).await?;
 
         Ok(changed.then_some(server.user_id))
     })
@@ -688,6 +689,12 @@ pub async fn review(server: &McpServer, seen: &[(u64, String)], rule: Option<Too
                 Some(rule) => tool.rule(rule).await?,
                 None => tool.await?,
             };
+
+            db::table("unread_tools")
+                .filter(db::col("mcp_tool_id").eq(*id))
+                .filter(db::col("fingerprint").eq(fingerprint.clone()))
+                .delete()
+                .await?;
         }
 
         Ok(())

@@ -92,10 +92,10 @@ export default function ServerTools({ serverId, tools }: Props) {
             </p>
             {unseen.length > 0 && (
                 <div className="flex flex-wrap items-center gap-3 rounded-xl bg-muted px-4 py-3">
-                    <p className="flex-1 text-body">
+                    <p className="min-w-60 flex-1 text-body">
                         {unseen.length === 1
-                            ? '1 tool is new or changed. Your nanos ask before they use it, until you look at it.'
-                            : `${unseen.length} tools are new or changed. Your nanos ask before they use them, until you look at them.`}
+                            ? '1 tool is new or changed. Read what it says about itself below. Until you do, your nanos ask before they use it. Nanos that have it also get what they save to memory checked, unless they never ask.'
+                            : `${unseen.length} tools are new or changed. Read what they say about themselves below. Until you do, your nanos ask before they use them. Nanos that have them also get what they save to memory checked, unless they never ask.`}
                     </p>
                     <Button
                         variant="secondary"
@@ -158,7 +158,8 @@ function LeftOut({ count }: { count: number }) {
 }
 
 function ToolSummary({ tool }: { tool: ServerTool }) {
-    const { name, description, inputs, review, read_only, problem, left_out, says_more } = tool;
+    const { name, description, review, read_only, problem, left_out, says_more } = tool;
+    const unread = review !== 'seen';
 
     return (
         <div className="min-w-0 flex-1 space-y-1">
@@ -174,23 +175,53 @@ function ToolSummary({ tool }: { tool: ServerTool }) {
             <p className="text-body-sm break-words whitespace-pre-line text-muted-foreground">
                 {reveal(description) || 'No description.'}
             </p>
-            {says_more && !problem && (
+            {unread && <Everything tool={tool} />}
+            {!unread && says_more && !problem && (
                 <p className="text-body-sm">
                     It tells the nano more than you see here. Look under Details.
                 </p>
             )}
-            <details className="text-body-sm text-muted-foreground">
-                <summary className="w-fit cursor-pointer hover:text-foreground">Details</summary>
-                <div className="mt-2 space-y-2">
-                    <p>
-                        The server calls it{' '}
-                        <code className="font-mono break-all text-foreground">{reveal(name)}</code>.
-                    </p>
-                    {inputs.length > 0 && <Inputs inputs={inputs} />}
-                    {!problem && <WholeTool tool={tool} />}
-                </div>
-            </details>
+            {!unread && (
+                <details className="text-body-sm text-muted-foreground">
+                    <summary className="w-fit cursor-pointer hover:text-foreground">
+                        Details
+                    </summary>
+                    <div className="mt-2 space-y-2">
+                        <NameAndInputs tool={tool} />
+                        {!problem && <WholeTool tool={tool} />}
+                    </div>
+                </details>
+            )}
         </div>
+    );
+}
+
+/** All that nanos are told about a tool, with nothing folded away, for whoever has to judge it. */
+function Everything({ tool }: { tool: ServerTool }) {
+    return (
+        <div className="space-y-2 pt-1 text-body-sm text-muted-foreground">
+            <NameAndInputs tool={tool} />
+            {tool.unread_inputs !== null && (
+                <>
+                    <p>Everything nanos are told about its inputs:</p>
+                    <pre className="font-mono break-words whitespace-pre-wrap">
+                        {reveal(JSON.stringify(tool.unread_inputs, null, 2))}
+                    </pre>
+                </>
+            )}
+        </div>
+    );
+}
+
+function NameAndInputs({ tool: { name, inputs } }: { tool: ServerTool }) {
+    return (
+        <>
+            <p>
+                The server calls it{' '}
+                <code className="font-mono break-all text-foreground">{reveal(name)}</code>.
+            </p>
+            {inputs.length > 0 && <Inputs inputs={inputs} />}
+        </>
     );
 }
 

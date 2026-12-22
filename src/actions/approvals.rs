@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -15,8 +15,8 @@ use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
 use crate::models::{
-    ApprovalMode, ApprovalRule, Effect, Entry, Finding, Memory, Nano, Review, Reviewed, RuleKind, Run, RunStatus,
-    ToolRule, User,
+    ApprovalMode, ApprovalRule, Effect, Entry, Finding, McpTool, Memory, Nano, Review, Reviewed, RuleKind, Run,
+    RunStatus, ToolRule, User,
 };
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, Verdict, Versions, is_connected,
@@ -95,13 +95,26 @@ impl Gate {
         }
     }
 
-    /// Hold the run to the connected tools as the model was told about them. Their names and
-    /// descriptions are a stranger's words, so they bring in outside content.
-    pub async fn tell_about(&self, tools: Versions) -> laravel::Result<()> {
-        let any = !tools.is_empty();
+    /// Hold the run to the connected tools as the model was told about them. The `unread` ones, which
+    /// their owner hasn't looked at, bring in outside content until they do.
+    pub async fn tell_about(&self, nano: &Nano, tools: Versions, unread: Vec<&McpTool>) -> laravel::Result<()> {
         let _ = self.told.set(tools);
 
-        if any { self.saw_outside().await } else { Ok(()) }
+        if let (Some(run_id), false) = (self.run_id, unread.is_empty()) {
+            let rows = unread.into_iter().map(|tool| {
+                db::values! {
+                    nano_id: nano.id,
+                    run_id: run_id,
+                    mcp_tool_id: tool.id,
+                    fingerprint: tool.fingerprint.clone(),
+                }
+            });
+            db::table("unread_tools")
+                .insert_or_ignore(rows.collect::<Vec<_>>())
+                .await?;
+        }
+
+        Ok(())
     }
 
     fn said_yes(&self, call: &str, finding: &Finding) {
@@ -212,14 +225,19 @@ pub async fn has_outside_content(nano: &Nano) -> laravel::Result<bool> {
         || has_outside_run(nano, &transcript).await?)
 }
 
-/// Whether a run that wrote part of this conversation brought in something the messages don't show.
+/// Whether a run that wrote part of this conversation brought in something the messages don't show,
+/// or was told about a connected tool that its owner still hasn't looked at.
 async fn has_outside_run(nano: &Nano, transcript: &Transcript) -> laravel::Result<bool> {
     let active = Run::status.is_in([RunStatus::Running, RunStatus::Waiting]);
     let read = Run::prompt_saved.eq(true);
+    let told: Vec<u64> = db::table("unread_tools")
+        .filter(db::col("nano_id").eq(nano.id))
+        .pluck("run_id")
+        .await?;
 
     Run::query()
         .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::outside.eq(true))
+        .filter(Run::outside.eq(true) | Run::id.is_in(told.into_iter().collect::<BTreeSet<_>>()))
         // Its row changed when it ended, so one from before the oldest message left nothing here...
         .filter(match transcript.reaches_back_to() {
             Some(oldest) => active | (read & Run::updated_at.ge(oldest)),

@@ -32,8 +32,6 @@ pub struct McpServer {
     /// New each time its owner signs in again.
     #[serde(skip)]
     pub version: String,
-    /// When its tools were last read. Empty until the first time.
-    pub listed_at: Option<Timestamp>,
     pub checked_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

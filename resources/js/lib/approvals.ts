@@ -21,7 +21,7 @@ export const MODE_IDS: ApprovalMode[] = ['ask', 'auto', 'never'];
 export const MODES: Record<ApprovalMode, Choice> = {
     ask: {
         label: 'Ask',
-        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Once it has read something from outside, or has a connected tool, you also say yes to what it saves to memory.',
+        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to what it saves to memory.',
     },
     auto: {
         label: 'Auto',

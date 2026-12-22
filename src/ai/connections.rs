@@ -9,7 +9,7 @@ use tokio::sync::Mutex;
 use crate::actions::approvals::Gate;
 use crate::actions::{connections, tool_places};
 use crate::ai::NanoAgent;
-use crate::models::{McpServer, McpTool, Nano, SignIn};
+use crate::models::{McpServer, McpTool, Nano, Review, SignIn};
 use crate::services::approvals::{CHANGED, GONE, Versions};
 use crate::services::mcp::schemas::model_name;
 use crate::services::mcp::{Failure, Returned, Session, SharedSession};
@@ -50,7 +50,8 @@ impl Connections {
         join_all(servers.iter().filter(|server| is_old(server)).map(refresh)).await;
 
         let connections = Self::offered_by(nano, gate, servers, asked_about).await?;
-        gate.tell_about(connections.versions()).await?;
+        gate.tell_about(nano, connections.versions(), connections.unread())
+            .await?;
 
         Ok(connections)
     }
@@ -108,6 +109,12 @@ impl Connections {
             .flat_map(|line| line.tools.iter().map(|tool| version(&line.server, tool)));
 
         tools.collect()
+    }
+
+    fn unread(&self) -> Vec<&McpTool> {
+        let tools = self.lines.iter().flat_map(|line| &line.tools);
+
+        tools.filter(|tool| tool.review() != Review::Seen).collect()
     }
 
     pub fn guide(&self) -> Option<String> {

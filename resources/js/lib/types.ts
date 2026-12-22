@@ -211,6 +211,8 @@ export interface ServerTool {
     left_out: boolean;
     /** Whether nanos get text about it that isn't here. */
     says_more: boolean;
+    /** Everything nanos are told about its inputs, if that's more, until someone looked at it. */
+    unread_inputs: unknown;
     /** Sent back with a choice, so it only counts for what was on screen. */
     fingerprint: string;
 }
