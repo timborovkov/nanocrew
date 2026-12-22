@@ -43,6 +43,16 @@ Open <http://localhost:8000> and sign up. The first account owns the install, an
 
 Connect a model in Settings, under Models. For a default that everyone on the install can use, put a key in `.env` as `ANTHROPIC_API_KEY`, or change `AI_PROVIDER`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
 
+### Give nanos more tools
+
+The standard image is plain Debian, and a nano without internet access can't install anything. Build the one that comes with Python, Node.js, Git, and libraries for spreadsheets, charts, Word files and PDFs:
+
+```sh
+docker build --tag nanocrew-computer docker/computer
+```
+
+Then set `SANDBOX_IMAGE=nanocrew-computer` in `.env` and restart. It has no browser.
+
 ### Give nanos a browser
 
 The standard image has no browser, and no network to browse. Build the one that does:
@@ -82,7 +92,8 @@ RAILWAY_SANDBOX_TOKEN=   # the token from step 3
 TRUSTED_PROXIES=*
 ```
 
-5. Give the service a domain, and sign up right away. The first account owns the install.
+5. For nanos with [more tools](#give-nanos-more-tools), also set `SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer`. Each sandbox downloads it once.
+6. Give the service a domain, and sign up right away. The first account owns the install.
 
 Keep it at one replica, and don't turn on app sleeping: nanos work in the background.
 
