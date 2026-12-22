@@ -1,4 +1,5 @@
 use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
 
 use laravel::http::client::reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use laravel::http::client::reqwest::redirect::Policy;
@@ -10,6 +11,8 @@ const REACH_HEADER: &str = "x-nanocrew-reach";
 
 const OWN_NETWORK: &str = "own-network";
 const INTERNET: &str = "internet";
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub const NOT_YOURS: &str = "Only the person who set up Nanocrew can use an address on its own network.";
 pub const NEEDS_HTTPS: &str = "Use https:// for an address outside your own network.";
@@ -35,7 +38,26 @@ struct Reach {
 impl Address {
     /// Read an address, or say what's wrong with it.
     pub fn parse(text: &str, trusted: bool) -> Result<Self, &'static str> {
-        let text = text.trim().trim_end_matches('/');
+        let address = Self::parse_exact(text, trusted)?;
+
+        Ok(Self {
+            url: address.url.trim_end_matches('/').to_owned(),
+            ..address
+        })
+    }
+
+    /// Read an address where a `/` at the end can matter.
+    pub fn parse_exact(text: &str, trusted: bool) -> Result<Self, &'static str> {
+        if text.contains(['?', '#']) {
+            return Err("Leave out everything from the ? or # on.");
+        }
+
+        Self::parse_endpoint(text, trusted)
+    }
+
+    /// Read an address another server gave, which may have a query.
+    pub fn parse_endpoint(text: &str, trusted: bool) -> Result<Self, &'static str> {
+        let text = text.trim();
 
         if !text.starts_with("http://") && !text.starts_with("https://") {
             return Err("Start the address with http:// or https://.");
@@ -47,8 +69,8 @@ impl Address {
             return Err("Put the key in its own field, not in the address.");
         }
 
-        if url.query().is_some() || url.fragment().is_some() {
-            return Err("Leave out everything from the ? or # on.");
+        if url.fragment().is_some() {
+            return Err("Leave out everything from the # on.");
         }
 
         let host = url.host_str().ok_or("That isn't a valid address.")?;
@@ -67,9 +89,52 @@ impl Address {
             host: url
                 .port()
                 .map_or_else(|| host.to_owned(), |port| format!("{host}:{port}")),
-            url: url.as_str().trim_end_matches('/').to_owned(),
+            url: url.into(),
             trusted,
         })
+    }
+
+    /// Read an address this server pointed at. A server on the internet can't point into the
+    /// owner's own network, even if its owner may go there.
+    pub fn follow(&self, text: &str) -> Result<Self, &'static str> {
+        let host = reqwest::Url::parse(text).ok().map(|url| url.authority().to_owned());
+        let same_host = host.as_ref() == Some(&self.host);
+
+        Self::parse_endpoint(text, self.trusted && (same_host || self.is_home()))
+    }
+
+    /// Whether it's plainly on the server's own network.
+    fn is_home(&self) -> bool {
+        reqwest::Url::parse(&self.url).is_ok_and(|url| {
+            url.scheme() == "http"
+                || url
+                    .host_str()
+                    .and_then(|host| host.trim_matches(['[', ']']).parse().ok())
+                    .is_some_and(|ip: IpAddr| is_private(ip.to_canonical()))
+        })
+    }
+
+    /// The scheme, host and port.
+    pub fn origin(&self) -> String {
+        reqwest::Url::parse(&self.url)
+            .map(|url| url.origin().ascii_serialization())
+            .unwrap_or_default()
+    }
+
+    /// An HTTP client for libraries that bring their own requests. It goes where this address may
+    /// go, but only the names in what it's asked for are checked, so give it nothing but this address.
+    pub fn transport(&self) -> Result<reqwest::Client, reqwest::Error> {
+        let encrypted = self.url.starts_with("https://");
+
+        confined(
+            reqwest::Client::builder(),
+            Reach {
+                trusted: self.trusted,
+                encrypted,
+            },
+        )
+        .connect_timeout(CONNECT_TIMEOUT)
+        .build()
     }
 
     /// The same server with `/v1` at the end, if the address is only a host.
@@ -108,13 +173,17 @@ fn confine(request: PendingRequest, trusted: bool) -> PendingRequest {
     let reach = Reach { trusted, encrypted };
 
     // A model on someone's own machine can take minutes to load before it says anything...
-    request.timeout(5.minutes()).configure_transport(move |transport| {
-        transport
-            .redirect(Policy::none())
-            // A proxy would look the name up itself, past the check below...
-            .no_proxy()
-            .dns_resolver(reach)
-    })
+    request
+        .timeout(5.minutes())
+        .configure_transport(move |transport| confined(transport, reach))
+}
+
+fn confined(transport: reqwest::ClientBuilder, reach: Reach) -> reqwest::ClientBuilder {
+    transport
+        .redirect(Policy::none())
+        // A proxy would look the name up itself, past the check below...
+        .no_proxy()
+        .dns_resolver(reach)
 }
 
 impl Reach {
@@ -250,6 +319,21 @@ mod tests {
         ] {
             assert!(Address::parse(address, true).is_err(), "{address}");
         }
+    }
+
+    #[test]
+    fn a_server_on_the_internet_cannot_point_inside() -> Result<(), &'static str> {
+        let public = Address::parse_exact("https://mcp.example.com/mcp/", true)?;
+        let home = Address::parse_exact("http://192.168.1.9:8000/mcp", true)?;
+
+        assert_eq!(public.url, "https://mcp.example.com/mcp/");
+        assert_eq!(public.follow("https://10.0.0.1/token"), Err(NOT_YOURS));
+        assert_eq!(public.follow("http://nas.local/token"), Err(NEEDS_HTTPS));
+        assert!(public.follow("https://login.example.com/token?tenant=1").is_ok());
+        assert!(home.follow("http://192.168.1.9:9000/token").is_ok());
+        assert!(home.follow("http://169.254.169.254/token").is_err());
+
+        Ok(())
     }
 
     #[test]

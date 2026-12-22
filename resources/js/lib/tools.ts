@@ -1,5 +1,5 @@
 import { reveal } from '@/lib/reveal';
-import type { ToolUse } from '@/lib/types';
+import type { Service, ToolUse } from '@/lib/types';
 
 const LINES_ON_SCREEN = 12;
 
@@ -19,13 +19,25 @@ export interface ToolView {
 }
 
 /** Describe a tool call for the chat. A model writes the arguments, so they can be anything. */
-export function describeTool(use: ToolUse): ToolView {
+export function describeTool(use: ToolUse, services: Service[] = []): ToolView {
     // Its owner decides from this, so nothing in it may stay hidden...
     const text = (name: string) => reveal(asText(use.arguments[name]));
     const output = use.output && !use.denied ? use.output.value : undefined;
     const result = asRecord(output);
     // Failures, and tools that only return a sentence, come back as text...
     const plain = asText(output).trimEnd();
+
+    const service = serviceCall(use.tool, services);
+
+    if (service) {
+        const returned = asText(result.result).trimEnd();
+
+        return {
+            title: `${service.name}: ${service.tool}`,
+            input: readable(use.arguments),
+            output: reveal(returned || plain),
+        };
+    }
 
     switch (use.tool) {
         case 'run_command':
@@ -87,6 +99,41 @@ export function describeTool(use: ToolUse): ToolView {
                 output: plain || (output ? JSON.stringify(output, null, 2) : ''),
             };
     }
+}
+
+/** Which connected server a call goes to. Our own tools never have two underscores in a row. */
+export function serviceCall(name: string, services: Service[]) {
+    const at = name.indexOf('__');
+
+    if (at < 1) {
+        return undefined;
+    }
+
+    const slug = name.slice(0, at);
+    const service = services.find((known) => known.slug === slug);
+
+    return {
+        // One that was removed since is only known by the name in the call...
+        name: reveal(service?.name ?? slug),
+        tool: reveal(name.slice(at + 2)),
+        review: service?.to_review[name],
+    };
+}
+
+/** Inputs as lines of `name: value`, with everything in them on screen. */
+export function readable(input: Record<string, unknown>): string {
+    return Object.entries(input)
+        .map(([name, value]) => {
+            const text = reveal(
+                typeof value === 'string' ? value : (JSON.stringify(value, null, 2) ?? ''),
+            );
+
+            // Indented, so a value can't pass for another input...
+            return text.includes('\n')
+                ? `${reveal(name)}:\n${text.replace(/^/gm, '    ')}`
+                : `${reveal(name)}: ${text}`;
+        })
+        .join('\n');
 }
 
 /** One line for a memory tool that needs no answer. Undefined for any other tool. */

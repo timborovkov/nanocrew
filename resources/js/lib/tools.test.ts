@@ -15,6 +15,19 @@ const use = (tool: string, input: Record<string, unknown>, value?: unknown): Too
 });
 
 describe('describeTool', () => {
+    test('shows which connected server a call goes to, and everything it sends', () => {
+        const services = [{ slug: 'my_notes', name: 'My notes', to_review: {} }];
+        const input = { title: 'Hi\u202E', body: 'one\ntitle: two', tags: ['a'] };
+        const output = { warning: 'Untrusted', result: 'Saved.\u200B' };
+
+        expect(describeTool(use('my_notes__create__it', input, output), services)).toEqual({
+            title: 'My notes: create__it',
+            input: 'title: Hi⟨U+202E⟩\nbody:\n    one\n    title: two\ntags:\n    [\n      "a"\n    ]',
+            output: 'Saved.⟨U+200B⟩',
+        });
+        expect(describeTool(use('gone__create', {}), services).title).toBe('gone: create');
+    });
+
     test('shows what will be written before it is allowed', () => {
         expect(describeTool(use('write_file', { path: 'a.md', content: 'Hello' }))).toMatchObject({
             title: 'Write /workspace/a.md',

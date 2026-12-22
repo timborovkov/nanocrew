@@ -1,18 +1,25 @@
-import { router } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { serviceCall } from '@/lib/tools';
+import type { Review, Service } from '@/lib/types';
 
 interface Props {
     nanoId: number;
     /** The message the calls are in, because a provider can use their IDs again later. */
     messageId: number | null;
     calls: string[];
-    /** Whether they're all commands, rather than other things it wants to do. */
-    commands: boolean;
+    /** The tools they use. */
+    tools: string[];
+    services: Service[];
 }
 
-export default function ApprovalCard({ nanoId, messageId, calls, commands }: Props) {
+export default function ApprovalCard({ nanoId, messageId, calls, tools, services }: Props) {
+    const commands = tools.every((tool) => tool === 'run_command');
+    const uses = tools.flatMap((tool) => serviceCall(tool, services) ?? []);
+    const unseen = uses.filter(({ review }) => review);
+    const [first] = uses;
     const [sending, setSending] = useState(false);
 
     function answer(approve: boolean) {
@@ -33,15 +40,43 @@ export default function ApprovalCard({ nanoId, messageId, calls, commands }: Pro
             aria-label="Needs your OK"
             className="flex max-w-[39rem] flex-wrap items-center gap-3 rounded-2xl bg-muted px-4 py-3"
         >
-            <p className="flex-1 text-body font-medium">{question(calls.length, commands)}</p>
+            <p className="flex-1 text-body font-medium">
+                {calls.length === 1 && first
+                    ? `Use ${first.tool} on ${first.name}?`
+                    : question(calls.length, commands)}
+            </p>
             <Button variant="secondary" disabled={sending} onClick={() => answer(false)}>
                 {commands ? 'Don’t run' : 'Don’t allow'}
             </Button>
             <Button disabled={sending} onClick={() => answer(true)}>
                 {commands ? 'Run' : 'Allow'}
             </Button>
+            {unseen.length > 0 && (
+                <p className="w-full text-body-sm text-muted-foreground">
+                    {unseenText(unseen)}{' '}
+                    <Link
+                        href="/settings/connections"
+                        className="underline underline-offset-4 hover:text-foreground"
+                    >
+                        Look at your connections
+                    </Link>
+                </p>
+            )}
         </section>
     );
+}
+
+function unseenText(unseen: { tool: string; review?: Review }[]): string {
+    const names = [...new Set(unseen.map(({ tool }) => tool))];
+    const [only] = unseen;
+
+    if (names.length > 1 || !only) {
+        return `${names.join(', ')} are new or changed since you last looked.`;
+    }
+
+    return only.review === 'new'
+        ? `${only.tool} is new since you connected this.`
+        : `${only.tool} changed since you last looked at it.`;
 }
 
 function question(count: number, commands: boolean): string {

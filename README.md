@@ -17,8 +17,9 @@ Nanocrew is based on [Rakazo](https://github.com/elie222/rakazo) and built with 
 - Send more messages while it works and it reads them at its next step, or stop it
 - Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
+- Connect other services through MCP servers, such as GitHub, Linear and Notion. Choose which nanos may use them, and when they ask you first
 
-Not built yet: scheduled routines, MCP, and chats with several nanos.
+Not built yet: scheduled routines, and chats with several nanos.
 
 ## Run it
 
@@ -71,8 +72,11 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Containers start with no network, no Linux capabilities, and memory, CPU and process limits. `SANDBOX_NETWORK=bridge` gives them internet access. A nano can then also reach the machine it runs on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. Block those with firewall rules on the host, in Docker's `DOCKER-USER` chain and in `INPUT`, before you turn this on somewhere that matters.
 - Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
+- Connected services can read what a nano sends them, and what they send back is written by others. It's marked as untrusted, like web pages. A tool that's new or that changed asks you again, whatever you allowed before.
+- Connections only go to addresses on the internet. To let the first account use a server on your own network, set `CONNECTIONS_ON_OWN_NETWORK=true` in `.env`.
+- Signing in to a service sends you back to `APP_URL`, so set that to the address you open Nanocrew at.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
-- Saved API keys are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again.
+- Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again.
 - Only the first account can connect a model server on Nanocrew's own network, such as Ollama on localhost. Others need a public `https://` address.
 - Nanocrew controls Docker, which is effectively root on the machine it runs on. Don't expose it to the internet without HTTPS in front.
 

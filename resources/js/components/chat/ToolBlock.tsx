@@ -1,18 +1,19 @@
 import Screenshot from '@/components/Screenshot';
 import { describeTool, lineCount, memoryNote } from '@/lib/tools';
 import type { ToolView } from '@/lib/tools';
-import type { ToolUse } from '@/lib/types';
+import type { Service, ToolUse } from '@/lib/types';
 
 interface Props {
     nanoId: number;
     use: ToolUse;
+    services: Service[];
     waiting: boolean;
     /** Whether the nano is still at it. A call left without a result is over once it stops. */
     working: boolean;
 }
 
-export default function ToolBlock({ nanoId, use, waiting, working }: Props) {
-    const view = describeTool(use);
+export default function ToolBlock({ nanoId, use, services, waiting, working }: Props) {
+    const view = describeTool(use, services);
     const note = waiting ? undefined : memoryNote(use);
 
     if (note) {

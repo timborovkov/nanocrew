@@ -15,7 +15,7 @@ use crate::actions::nanos::PARTICIPANT;
 use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::uploads;
-use crate::ai::{ChosenModel, NanoAgent, RunFailure};
+use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
 use crate::models::{Nano, Run, RunStatus, Trigger};
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
@@ -301,16 +301,26 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         update!(run { approved: None }).await?;
     }
 
-    let agent = NanoAgent::new(nano.clone(), browser).taking_in(steering(run, progress));
+    let connections = Connections::of(&nano).await?;
+    let changed: Vec<bool> = pending
+        .iter()
+        .map(|approval| connections.changed_since(&approval.tool, transcript.asked_at()))
+        .collect();
+    let agent = NanoAgent::new(nano.clone(), browser)
+        .taking_in(steering(run, progress))
+        .connected_to(connections);
     let tools = agent.tools();
     let agent = agent.for_user(participant).resume(nano.conversation_id.clone());
 
     let prompt = if let (Some(approved), false) = (approved, pending.is_empty()) {
-        let decisions = pending.iter().fold(Decisions::new(), |decisions, approval| {
-            let offered = tools.find(&approval.tool).is_some();
+        let decisions = pending
+            .iter()
+            .zip(changed)
+            .fold(Decisions::new(), |decisions, (approval, changed)| {
+                let offered = tools.find(&approval.tool).is_some() && !changed;
 
-            decisions.with(&approval.id, decide(approved, offered))
-        });
+                decisions.with(&approval.id, decide(approved, offered))
+            });
 
         agent.approvals(decisions)
     } else {
@@ -379,11 +389,12 @@ async fn deliver(
     }))
 }
 
-/// A setting may have taken the tool away while the call waited, and then it can't run.
+/// A setting may have taken the tool away while the call waited, or its server may have changed what
+/// it does, and then it can't run.
 fn decide(approved: bool, offered: bool) -> Decision {
     match (approved, offered) {
         (true, true) => Decision::approve(),
-        (true, false) => Decision::reject("Your owner said yes, but you don't have this tool any more."),
+        (true, false) => Decision::reject("Your owner said yes, but this tool changed or went away since you asked."),
         (false, _) => Decision::reject("Your owner said no to this."),
     }
 }

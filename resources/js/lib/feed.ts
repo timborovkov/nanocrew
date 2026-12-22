@@ -145,7 +145,7 @@ function notify(): void {
     listeners.forEach((listener) => listener());
 }
 
-const LIVE_PROPS = ['crew', 'archived', 'chat', 'nano', 'memories', 'memoryFitsShared'];
+const LIVE_PROPS = ['crew', 'archived', 'chat', 'services', 'nano', 'memories', 'memoryFitsShared'];
 
 function subscribe(listener: () => void): () => void {
     listeners.add(listener);

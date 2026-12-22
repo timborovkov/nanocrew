@@ -2,9 +2,11 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
 
+use crate::actions::sign_ins;
 use crate::http::handlers::{
-    approvals, archives, computers, connection_tests, feed, files, images, memories, messages, model_choices,
-    model_connections, nanos, registrations, screenshots, sessions, settings, shared_memories, stops, uploads,
+    approvals, archives, computers, connection_checks, connection_sign_ins, connection_tests, connection_tools,
+    connections, feed, files, images, memories, messages, model_choices, model_connections, nanos, registrations,
+    screenshots, sessions, settings, shared_memories, stops, uploads,
 };
 
 pub fn routes(route: &mut Router) {
@@ -69,7 +71,23 @@ pub fn routes(route: &mut Router) {
         route.delete("/settings/models/{model_connection}", model_connections::destroy);
         route.post("/settings/models/{model_connection}/test", connection_tests::store);
         route.put("/settings/main-model", model_choices::main);
+
+        // Someone else's server may take its time...
+        route.middleware(Timeout::after(2.minutes())).group(|route| {
+            route.post("/settings/connections", connections::store);
+            route.get(sign_ins::CALLBACK_PATH, connection_sign_ins::show);
+            route.post("/settings/connections/{mcp_server}/sign-in", connection_sign_ins::store);
+            route.post("/settings/connections/{mcp_server}/check", connection_checks::store);
+        });
+        route.get("/settings/connections", connections::index);
+        route.get("/settings/connections/{mcp_server}", connections::show);
+        route.patch("/settings/connections/{mcp_server}", connections::update);
+        route.delete("/settings/connections/{mcp_server}", connections::destroy);
+        route.put("/settings/connections/{mcp_server}/tools", connection_tools::update);
     });
+
+    // Read by the servers people sign in to, which have no account here...
+    route.get(sign_ins::DOCUMENT_PATH, connection_sign_ins::document);
 
     // Answers guests itself, so logging in never lands someone on a stream...
     route.get("/feed", feed::show);

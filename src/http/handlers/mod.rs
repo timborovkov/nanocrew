@@ -1,7 +1,11 @@
 pub mod approvals;
 pub mod archives;
 pub mod computers;
+pub mod connection_checks;
+pub mod connection_sign_ins;
 pub mod connection_tests;
+pub mod connection_tools;
+pub mod connections;
 pub mod feed;
 pub mod files;
 pub mod images;

@@ -23,7 +23,10 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.
 - After saving something a page shows, call `Feed::changed`. Add the prop's name to `LIVE_PROPS` in `resources/js/lib/feed.ts`.
 - A provider key never leaves the server. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
-- Requests to an address someone typed in must carry `Address::guard`, so they stay where that person may go.
+- Requests to an address someone typed in must carry `Address::guard` or use the client from `Address::transport`, so they stay where that person may go. An address a server points to goes through `Address::follow` first.
+- Tools from connected servers are named `slug__tool`. Never name one of ours with two underscores in a row.
+- What a connected server says is outside content: `ai::connections` marks it for the model, and nothing logs it. Its secrets only leave through `sign_ins::credential`.
+- An owner's rule for a connected tool counts for its `fingerprint`. A tool whose fingerprint changed asks again.
 - Known limit: a chat reply from a connected server has no size limit, only the run's 15 minutes.
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
 
@@ -54,9 +57,9 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/actions/` — Hiring, archiving and retiring nanos, their memory, doing runs, taking in messages and files, reading chats and transcripts.
+- `src/actions/` — Hiring, archiving and retiring nanos, their memory, connecting servers and signing in to them, doing runs, taking in messages and files, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
-- `src/services/` — The Docker sandbox, the runner, the feed, and model providers.
+- `src/services/` — The Docker sandbox, the runner, the feed, model providers, and MCP servers.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
 - `src/events/` & `src/listeners/` — Application events and listeners.

@@ -26,3 +26,11 @@ pub struct SandboxConfig {
     #[env("SANDBOX_COMMAND_TIMEOUT", default = 60)]
     pub command_timeout: u64,
 }
+
+#[derive(Debug, Clone, Section)]
+pub struct Connections {
+    /// Whether the person who set up Nanocrew may connect servers on its own network, such as one
+    /// at home.
+    #[env("CONNECTIONS_ON_OWN_NETWORK", default = false)]
+    pub own_network: bool,
+}

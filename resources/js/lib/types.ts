@@ -133,6 +133,53 @@ export interface Chat {
     error: string | null;
 }
 
+export type ServerSignIn = 'none' | 'token' | 'header' | 'oauth';
+
+/** An MCP server someone connected. Its secrets stay on the server. */
+export interface Server {
+    id: number;
+    name: string;
+    address: string;
+    host: string;
+    sign_in: ServerSignIn;
+    header_name: string | null;
+    needs_sign_in: boolean;
+    problem: string | null;
+    all_nanos: boolean;
+    nano_ids: number[];
+    /** How many tools nanos may use. */
+    tools: number;
+    to_review: number;
+}
+
+export type ToolRule = 'default' | 'allow' | 'ask' | 'block';
+
+export type Review = 'seen' | 'new' | 'changed';
+
+/** A tool of a connected server. */
+export interface ServerTool {
+    id: number;
+    name: string;
+    description: string;
+    inputs: { name: string; description: string; required: boolean }[];
+    /** What the server says. Nobody checked it. */
+    read_only: boolean;
+    rule: ToolRule;
+    review: Review;
+    /** Why it can't be used. */
+    problem: string | null;
+    /** Sent back with a choice, so it only counts for what was on screen. */
+    fingerprint: string;
+}
+
+/** What a chat needs to describe calls to connected servers. */
+export interface Service {
+    slug: string;
+    name: string;
+    /** The tools nobody looked at since they appeared or changed, by the name in the call. */
+    to_review: Record<string, Review>;
+}
+
 export type FileKind = 'folder' | 'file' | 'other';
 
 export interface FileEntry {

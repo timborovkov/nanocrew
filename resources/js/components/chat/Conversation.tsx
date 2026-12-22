@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { currentEntries } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
 import { useDraft } from '@/lib/feed';
-import type { Chat, Nano } from '@/lib/types';
+import type { Chat, Nano, Service } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 /** How close to the end still counts as reading the latest messages. */
@@ -19,13 +19,17 @@ const NEAR_END = 120;
 interface Props {
     nano: Nano;
     chat: Chat;
+    services: Service[];
     scroller: RefObject<HTMLDivElement | null>;
 }
 
-export default function Conversation({ nano, chat, scroller }: Props) {
+export default function Conversation({ nano, chat, services, scroller }: Props) {
     const entries = currentEntries(chat, useDraft(nano.id));
     const headings = dayHeadings(entries);
     const waiting = new Set(chat.approvals.map(({ id }) => id));
+    const asked = entries.flatMap((entry) =>
+        entry.kind === 'used' && !entry.output && waiting.has(entry.id) ? [entry.tool] : [],
+    );
     const content = useRef<HTMLDivElement>(null);
     const [atEnd, setAtEnd] = useState(true);
 
@@ -90,6 +94,7 @@ export default function Conversation({ nano, chat, scroller }: Props) {
                                 <ToolBlock
                                     nanoId={nano.id}
                                     use={entry}
+                                    services={services}
                                     waiting={!entry.output && waiting.has(entry.id)}
                                     working={chat.working}
                                 />
@@ -101,13 +106,8 @@ export default function Conversation({ nano, chat, scroller }: Props) {
                             nanoId={nano.id}
                             messageId={chat.approvals_in}
                             calls={[...waiting]}
-                            commands={entries.every(
-                                (entry) =>
-                                    entry.kind !== 'used' ||
-                                    entry.output !== null ||
-                                    !waiting.has(entry.id) ||
-                                    entry.tool === 'run_command',
-                            )}
+                            tools={asked}
+                            services={services}
                         />
                     )}
                     {chat.queued.map(({ id, text, files }) => (
