@@ -11,6 +11,7 @@ use crate::ai::chosen_model::is_install_owner;
 use crate::config::services::Connections as Settings;
 use crate::models::{McpServer, McpTool, Nano, Review, SignIn, ToolRule, User};
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
+use crate::services::approvals::Connected;
 use crate::services::feed::Feed;
 use crate::services::mcp::schemas::{self, Offered};
 use crate::services::mcp::{Credential, Failure, Session, json_schema};
@@ -272,6 +273,42 @@ pub async fn tools_of(server: &McpServer) -> laravel::Result<Vec<McpTool>> {
 
 pub async fn usable_tools(server: &McpServer) -> laravel::Result<Vec<McpTool>> {
     Ok(tools_of(server).await?.into_iter().filter(McpTool::is_usable).collect())
+}
+
+/// What a nano's connections have for it now, by the name models use, blocked tools included.
+/// `Standing::decide` says which of them it may use.
+pub async fn connected_tools(nano: &Nano) -> laravel::Result<HashMap<String, Connected>> {
+    let mut connected = HashMap::new();
+
+    for server in servers(nano.user_id).await? {
+        if !may_use(nano, &server).await? {
+            continue;
+        }
+
+        for tool in tools_of(&server).await? {
+            if tool.problem.is_none() {
+                connected.insert(
+                    schemas::model_name(&server.slug, &tool.name),
+                    connected_tool(&server, &tool),
+                );
+            }
+        }
+    }
+
+    Ok(connected)
+}
+
+pub fn connected_tool(server: &McpServer, tool: &McpTool) -> Connected {
+    Connected {
+        server_id: server.id,
+        server: server.name.clone(),
+        tool_id: tool.id,
+        tool: tool.name.clone(),
+        fingerprint: tool.fingerprint.clone(),
+        rule: tool.rule,
+        review: tool.review(),
+        is_news: false,
+    }
 }
 
 /// Read an address someone typed, held to where they may go today.
@@ -608,6 +645,21 @@ pub async fn may_use(nano: &Nano, server: &McpServer) -> laravel::Result<bool> {
     }
 
     Ok(server.all_nanos || server.nanos().query().filter(Nano::id.eq(nano.id)).exists().await?)
+}
+
+/// Always allow a tool that its owner has seen as it is now. A block stays.
+pub async fn always_allow(server_id: u64, tool_id: u64, fingerprint: &str) -> laravel::Result<()> {
+    McpTool::query()
+        .filter(McpTool::id.eq(tool_id))
+        .filter(McpTool::mcp_server_id.eq(server_id))
+        .filter(McpTool::fingerprint.eq(fingerprint))
+        .filter(McpTool::approved_fingerprint.eq(fingerprint))
+        .filter(McpTool::rule.ne(ToolRule::Block))
+        .update()
+        .rule(ToolRule::Allow)
+        .await?;
+
+    Ok(())
 }
 
 /// Set the rule for tools as their owner saw them, or only note that they were seen.

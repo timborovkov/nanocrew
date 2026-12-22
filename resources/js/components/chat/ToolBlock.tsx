@@ -1,20 +1,23 @@
 import Screenshot from '@/components/Screenshot';
-import { describeTool, lineCount, memoryNote } from '@/lib/tools';
+import { describeTool, lineCount, memoryNote, whyNotRun } from '@/lib/tools';
 import type { ToolView } from '@/lib/tools';
-import type { Service, ToolUse } from '@/lib/types';
+import type { Question, Service, ToolUse } from '@/lib/types';
 
 interface Props {
     nanoId: number;
     use: ToolUse;
     services: Service[];
-    waiting: boolean;
+    /** Set while its owner has to answer it. */
+    asked?: Question;
+    /** Whether it waits because something else in its step does. */
+    held: boolean;
     /** Whether the nano is still at it. A call left without a result is over once it stops. */
     working: boolean;
 }
 
-export default function ToolBlock({ nanoId, use, services, waiting, working }: Props) {
-    const view = describeTool(use, services);
-    const note = waiting ? undefined : memoryNote(use);
+export default function ToolBlock({ nanoId, use, services, asked, held, working }: Props) {
+    const view = describeTool(use, services, asked?.entry);
+    const note = asked || held ? undefined : memoryNote(use);
 
     if (note) {
         return <p className="my-1 border-l-2 pl-3 text-body text-muted-foreground">{note}</p>;
@@ -29,12 +32,12 @@ export default function ToolBlock({ nanoId, use, services, waiting, working }: P
                     {view.command && <span className="text-faint-foreground select-none">$ </span>}
                     {view.title}
                     {lines && <span className="text-muted-foreground"> ({lines})</span>}
-                    {waiting && view.call && (
+                    {(asked || held) && view.call && (
                         <span className="block text-muted-foreground">{view.call}</span>
                     )}
                 </code>
                 <span className="shrink-0 text-muted-foreground">
-                    {statusOf(use, view, waiting, working)}
+                    {asked ? 'waiting for you' : held ? 'waiting' : statusOf(use, view, working)}
                 </span>
             </figcaption>
             {view.input && (
@@ -58,13 +61,11 @@ export default function ToolBlock({ nanoId, use, services, waiting, working }: P
     );
 }
 
-function statusOf(use: ToolUse, view: ToolView, waiting: boolean, working: boolean): string {
-    if (waiting) {
-        return 'waiting for you';
-    }
+function statusOf(use: ToolUse, view: ToolView, working: boolean): string {
+    const reason = whyNotRun(use);
 
-    if (use.denied) {
-        return 'not run';
+    if (reason) {
+        return reason;
     }
 
     if (use.failed) {

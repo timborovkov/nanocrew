@@ -1,36 +1,48 @@
 import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+    AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { alsoHeld, offered, question, reasons } from '@/lib/approvals';
 import { serviceCall, toolNames } from '@/lib/tools';
-import type { Nano, Service } from '@/lib/types';
+import type { Nano, Offer, Question, Service } from '@/lib/types';
 
 interface Props {
     nano: Nano;
     /** The message the calls are in, because a provider can use their IDs again later. */
     messageId: number | null;
-    calls: string[];
-    /** The tools they use. */
-    tools: string[];
-    /** The ones among them that can't run any more, even with a yes. */
-    outdated: string[];
+    asked: Question[];
+    /** How many other calls in the same step wait for the answer. */
+    held: number;
+    /** What would cover all of them from now on, if there's one such thing. */
+    offer: Offer | null;
     services: Service[];
 }
 
-export default function ApprovalCard(props: Props) {
-    const { nano, messageId, calls, tools, outdated, services } = props;
-    const commands = tools.every((tool) => tool === 'run_command');
-    const uses = tools.flatMap((tool) => serviceCall(tool, services) ?? []);
-    const lost = outdated.flatMap((tool) => serviceCall(tool, services) ?? []);
-    const nothingLeft = outdated.length === calls.length;
+export default function ApprovalCard({ nano, messageId, asked, held, offer, services }: Props) {
+    const uses = usesIn(asked, services);
+    const lost = usesIn(
+        asked.filter(({ outdated }) => outdated),
+        services,
+    );
+    const nothingLeft = asked.every(({ outdated }) => outdated);
     const unseen = nothingLeft ? [] : uses.filter(({ review }) => review);
-    const [first] = uses;
     const [sending, setSending] = useState(false);
 
-    function answer(approve: boolean) {
+    function answer(approve: boolean, always = false) {
         router.post(
             `/nanos/${nano.id}/approvals`,
-            { message_id: messageId, calls, approve },
+            { message_id: messageId, calls: asked.map(({ id }) => id), approve, always },
             {
                 preserveScroll: true,
                 preserveState: true,
@@ -43,52 +55,77 @@ export default function ApprovalCard(props: Props) {
     return (
         <section
             aria-label="Needs your OK"
-            className="flex max-w-[39rem] flex-wrap items-center gap-3 rounded-2xl bg-muted px-4 py-3"
+            className="max-w-[39rem] rounded-2xl bg-muted px-4 py-3"
         >
-            <p className="flex-1 text-body font-medium">
-                {calls.length === 1 && first
-                    ? `Use “${first.tool}” on ${first.name}?`
-                    : question(calls.length, commands)}
-            </p>
-            {nothingLeft ? (
-                <Button disabled={sending} onClick={() => answer(false)}>
-                    Continue without {calls.length === 1 ? 'it' : 'them'}
-                </Button>
-            ) : (
-                <>
-                    <Button variant="secondary" disabled={sending} onClick={() => answer(false)}>
-                        {commands ? 'Don’t run' : 'Don’t allow'}
+            <div>
+                <p className="text-body font-medium break-words">{question(asked, services)}</p>
+                {reasons(asked).map((reason) => (
+                    <p key={reason} className="text-body-sm break-words text-muted-foreground">
+                        {reason}
+                    </p>
+                ))}
+                {lost.length > 0 && (
+                    <p className="text-body-sm break-words text-muted-foreground">
+                        {toolNames(lost, uses)} changed or went away since {nano.name} asked, so it
+                        won’t be used. {nothingLeft && `${nano.name} can ask again.`}
+                    </p>
+                )}
+                {unseen.length > 0 && <Unseen unseen={unseen} uses={uses} />}
+                {held > 0 && <p className="text-body-sm text-muted-foreground">{alsoHeld(held)}</p>}
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+                {nothingLeft ? (
+                    <Button disabled={sending} onClick={() => answer(false)}>
+                        Continue without {asked.length === 1 ? 'it' : 'them'}
                     </Button>
-                    <Button disabled={sending} onClick={() => answer(true)}>
-                        {commands ? 'Run' : 'Allow'}
-                    </Button>
-                </>
-            )}
-            {lost.length > 0 && (
-                <p className="w-full text-body-sm text-muted-foreground">
-                    {toolNames(lost, uses)} changed or went away since {nano.name} asked, so it
-                    won’t be used. {nothingLeft && `${nano.name} can ask again.`}
-                </p>
-            )}
-            {unseen.length > 0 && (
-                <p className="w-full text-body-sm text-muted-foreground">
-                    {unseenText(unseen, uses)}
-                    {[...new Map(unseen.map(({ id, name }) => [id, name]))].map(([id, name]) => (
-                        <Link
-                            key={id}
-                            href={`/settings/connections/${id}`}
-                            className="ml-1 underline underline-offset-4 hover:text-foreground"
+                ) : (
+                    <>
+                        <Button disabled={sending} onClick={() => answer(true)}>
+                            Allow once
+                        </Button>
+                        {offer && (
+                            <AlwaysAllow
+                                {...offered(offer, services)}
+                                disabled={sending}
+                                onConfirm={() => answer(true, true)}
+                            />
+                        )}
+                        <Button
+                            variant="secondary"
+                            disabled={sending}
+                            onClick={() => answer(false)}
                         >
-                            Look at {name}
-                        </Link>
-                    ))}
-                </p>
-            )}
+                            Deny
+                        </Button>
+                    </>
+                )}
+            </div>
         </section>
     );
 }
 
 type Use = ReturnType<typeof serviceCall> & object;
+
+function usesIn(asked: Question[], services: Service[]): Use[] {
+    return asked.flatMap(({ tool }) => serviceCall(tool, services) ?? []);
+}
+
+function Unseen({ unseen, uses }: { unseen: Use[]; uses: Use[] }) {
+    return (
+        <p className="text-body-sm break-words text-muted-foreground">
+            {unseenText(unseen, uses)}
+            {[...new Map(unseen.map(({ id, name }) => [id, name]))].map(([id, name]) => (
+                <Link
+                    key={id}
+                    href={`/settings/connections/${id}`}
+                    className="ml-1 underline underline-offset-4 hover:text-foreground"
+                >
+                    Look at {name}
+                </Link>
+            ))}
+        </p>
+    );
+}
 
 function unseenText(unseen: Use[], uses: Use[]): string {
     const [only] = unseen;
@@ -102,10 +139,32 @@ function unseenText(unseen: Use[], uses: Use[]): string {
         : `${toolNames(unseen, uses)} changed since you last looked at it.`;
 }
 
-function question(count: number, commands: boolean): string {
-    if (commands) {
-        return count === 1 ? 'Run this command?' : `Run these ${count} commands?`;
-    }
+interface AlwaysAllowProps {
+    name: string;
+    scope: string;
+    disabled: boolean;
+    onConfirm: () => void;
+}
 
-    return count === 1 ? 'Allow this?' : `Allow these ${count} actions?`;
+/** Asks again, because this covers far more than what's on the card. */
+function AlwaysAllow({ name, scope, disabled, onConfirm }: AlwaysAllowProps) {
+    return (
+        <AlertDialog>
+            <AlertDialogTrigger render={<Button variant="secondary" disabled={disabled} />}>
+                Always allow
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+                <AlertDialogHeader>
+                    <AlertDialogTitle className="break-words">
+                        Always allow: {name}
+                    </AlertDialogTitle>
+                    <AlertDialogDescription className="break-words">{scope}</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction onClick={onConfirm}>Always allow</AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
+    );
 }

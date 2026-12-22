@@ -34,7 +34,7 @@ pub struct McpTool {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolRule {
-    /// Asks, unless the nano works without asking.
+    /// The nano's own way of asking.
     #[default]
     Default,
     Allow,
@@ -58,16 +58,6 @@ impl McpTool {
             Some(_) => Review::Changed,
             None => Review::New,
         }
-    }
-
-    /// Whether a nano has to ask before it uses this.
-    pub fn asks(&self, trusted: bool) -> bool {
-        self.review() != Review::Seen
-            || match self.rule {
-                ToolRule::Default => !trusted,
-                ToolRule::Allow => false,
-                ToolRule::Ask | ToolRule::Block => true,
-            }
     }
 
     pub fn is_usable(&self) -> bool {

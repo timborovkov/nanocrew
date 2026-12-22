@@ -3,6 +3,7 @@ import { ArchiveIcon, ArchiveRestoreIcon, EllipsisIcon, Trash2Icon } from 'lucid
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 
+import Field from '@/components/Field';
 import Glyph from '@/components/Glyph';
 import LookPicker from '@/components/LookPicker';
 import NanoModel from '@/components/models/NanoModel';
@@ -25,12 +26,20 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { MODE_IDS, MODES } from '@/lib/approvals';
 import { afterSave, isChanged, isStale, type } from '@/lib/edit';
 import type { Edit } from '@/lib/edit';
 import { inBackground, inTurn } from '@/lib/saves';
-import type { Nano, SharedProps } from '@/lib/types';
+import type { ApprovalMode, Nano, SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 const stay = { preserveScroll: true, preserveState: true };
@@ -78,19 +87,49 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
                     className="text-body text-muted-foreground"
                 />
             </div>
-            <div className="flex items-center justify-between gap-4 rounded-xl bg-card px-4 py-3">
-                <Label htmlFor="auto-approve">
-                    Use its computer and connections without asking me
-                </Label>
-                <Switch
-                    id="auto-approve"
-                    checked={nano.auto_approve}
-                    onCheckedChange={(checked) => saveChoice(nano, { auto_approve: checked })}
-                />
-            </div>
+            <Approvals nano={nano} />
             <NanoModel nano={nano} />
             <Instructions nano={nano} />
         </div>
+    );
+}
+
+/** Stands for having no choice of its own. */
+const ACCOUNT = 'account';
+
+function Approvals({ nano }: { nano: Nano }) {
+    const { accountApprovalMode } = usePage<{ accountApprovalMode: ApprovalMode }>().props;
+    const mode = nano.approval_mode ?? accountApprovalMode;
+    const choices = {
+        [ACCOUNT]: `Same as my account (${MODES[accountApprovalMode].label})`,
+        ...Object.fromEntries(MODE_IDS.map((id) => [id, MODES[id].label])),
+    };
+
+    return (
+        <Field label="Approvals" hint={MODES[mode].detail}>
+            {(control) => (
+                <Select
+                    items={choices}
+                    value={nano.approval_mode ?? ACCOUNT}
+                    onValueChange={(next) =>
+                        saveChoice(nano, {
+                            approval_mode: next === ACCOUNT ? null : (next as ApprovalMode),
+                        })
+                    }
+                >
+                    <SelectTrigger {...control} className="w-full">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {Object.entries(choices).map(([id, label]) => (
+                            <SelectItem key={id} value={id}>
+                                {label}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+            )}
+        </Field>
     );
 }
 

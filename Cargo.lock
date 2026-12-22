@@ -2397,6 +2397,7 @@ dependencies = [
  "futures-util",
  "laravel-rust",
  "mimalloc",
+ "regex",
  "rmcp",
  "serde",
  "serde_json",

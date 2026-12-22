@@ -2,22 +2,23 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use laravel::ai::{Agent, Decision, Decisions, Event, ForUser, PendingPrompt, Stream};
-use laravel::db;
+use laravel::ai::{Agent, Event, ForUser, PendingPrompt, Stream};
+use laravel::db::{self, Json};
 use laravel::http::UploadedFile;
 use laravel::model::{create, update};
 use laravel::task;
 use serde_json::json;
 use tokio::time::Instant;
 
+use crate::actions::approvals::{self, Gate, Settled};
 use crate::actions::deliveries::{self, Delivery};
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
-use crate::actions::uploads;
-use crate::ai::connections::Versions;
+use crate::actions::{connections, uploads};
+use crate::ai::memory::Shown;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
-use crate::models::{Nano, Run, RunStatus, Trigger};
+use crate::models::{Nano, Reviewed, Run, RunStatus, Trigger};
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
 use crate::services::sandbox::Sandbox;
@@ -26,9 +27,27 @@ const DRAFT_INTERVAL: Duration = Duration::from_millis(60);
 
 const INTERRUPTED: &str = "The server restarted while you were working. Check what you had finished, then carry on.";
 
+/// How many times one run may carry on after a check that the owner wasn't needed for.
+const MAX_CHECKS: usize = 20;
+
 enum Outcome {
     Finished,
     NeedsApproval,
+}
+
+/// The owner's answer to a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Once,
+    /// Save a rule too, so nothing like it is asked again.
+    Always,
+    No,
+}
+
+impl From<bool> for Answer {
+    fn from(approve: bool) -> Self {
+        if approve { Self::Once } else { Self::No }
+    }
 }
 
 /// Queue work for a nano and start on it right away if it's free.
@@ -36,11 +55,29 @@ pub async fn enqueue(nano: &Nano, trigger: Trigger, prompt: &str) -> laravel::Re
     enqueue_with_files(nano, trigger, prompt, &[]).await
 }
 
+/// `enqueue`, for a message that something else passes on: another nano, a helper with its answer, or
+/// a routine. `outside` says whether whoever wrote it had taken in outside content, so the mark
+/// follows the words. A nano's tool gets it from `Gate::has_outside`, and anything else from
+/// `approvals::has_outside_content`.
+pub async fn enqueue_carrying(nano: &Nano, trigger: Trigger, prompt: &str, outside: bool) -> laravel::Result<Run> {
+    queue(nano, trigger, prompt, &[], outside).await
+}
+
 pub async fn enqueue_with_files(
     nano: &Nano,
     trigger: Trigger,
     prompt: &str,
     files: &[UploadedFile],
+) -> laravel::Result<Run> {
+    queue(nano, trigger, prompt, files, false).await
+}
+
+async fn queue(
+    nano: &Nano,
+    trigger: Trigger,
+    prompt: &str,
+    files: &[UploadedFile],
+    outside: bool,
 ) -> laravel::Result<Run> {
     let kept = uploads::keep(nano, files).await?;
 
@@ -57,6 +94,7 @@ pub async fn enqueue_with_files(
             prompt: prompt,
             prompt_saved: false,
             steers: trigger == Trigger::Message && steering::allowed(nano).await?,
+            outside: outside,
             attempts: 0,
         })
         .await?;
@@ -80,7 +118,14 @@ pub async fn enqueue_with_files(
 /// Answer the approval a nano is waiting on, and let it carry on.
 ///
 /// Returns false if those exact calls aren't waiting any more.
-pub async fn answer(nano: &Nano, message_id: u64, calls: &[String], approve: bool) -> laravel::Result<bool> {
+pub async fn answer(
+    nano: &Nano,
+    message_id: u64,
+    calls: &[String],
+    answer: impl Into<Answer>,
+) -> laravel::Result<bool> {
+    let answer = answer.into();
+
     let answered = db::transaction(async |_tx| {
         let waiting = Run::query()
             .filter(Run::nano_id.eq(nano.id))
@@ -88,20 +133,33 @@ pub async fn answer(nano: &Nano, message_id: u64, calls: &[String], approve: boo
             .first()
             .await?;
         let transcript = Transcript::load(nano).await?;
-        let pending = transcript.pending_approvals();
 
-        // Some providers reuse the IDs of calls, so the message they're in has to match too...
-        let same_calls = transcript.latest_reply() == Some(message_id)
-            && pending.len() == calls.len()
-            && pending.iter().all(|approval| calls.contains(&approval.id));
-
-        let Some(mut run) = waiting.filter(|_| same_calls) else {
+        let Some(mut run) = waiting else {
             return Ok(false);
         };
 
+        let asked = approvals::questions(nano, &run, transcript.pending_approvals()).await?;
+
+        // Some providers reuse the IDs of calls, so the message they're in has to match too...
+        let same_calls = transcript.latest_reply() == Some(message_id)
+            && asked.len() == calls.len()
+            && asked.iter().all(|question| calls.contains(&question.id));
+
+        if !same_calls {
+            return Ok(false);
+        }
+
+        if answer == Answer::Always {
+            let Some(offer) = approvals::offer(&asked) else {
+                return Err(laravel::abort_with(422, "This can only be allowed once."));
+            };
+
+            approvals::always_allow(nano.user_id, offer).await?;
+        }
+
         update!(run {
             status: RunStatus::Queued,
-            approved: Some(approve),
+            approved: Some(answer != Answer::No),
             stopping: false,
             attempts: 0,
         })
@@ -112,6 +170,11 @@ pub async fn answer(nano: &Nano, message_id: u64, calls: &[String], approve: boo
     .await?;
 
     if answered {
+        // Other pages show the rules too...
+        if answer == Answer::Always {
+            connections::tell(nano.user_id).await?;
+        }
+
         start(nano).await?;
     }
 
@@ -290,66 +353,97 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Result<Outcome> {
     // Chosen once, so changing a model or key never disturbs a run that already started...
     let model = ChosenModel::of(&nano).await?;
-    let transcript = Transcript::load(&nano).await?;
+    let mut transcript = Transcript::load(&nano).await?;
     let pending = transcript.pending_approvals();
-    let participant = (PARTICIPANT, nano.id);
 
     let browser = laravel::resolve::<Sandbox>().await?.browser().await;
-    let approved = run.approved;
+    let (approved, reviewed) = (run.approved, run.review.take());
+    let (shown, gate) = (Shown::default(), Gate::of(run));
 
     // An answer counts once. If this stops partway, asking again beats running something twice...
     if approved.is_some() {
-        update!(run { approved: None }).await?;
+        update!(run {
+            approved: None,
+            review: None::<Json<Vec<Reviewed>>>
+        })
+        .await?;
     }
 
-    let asked_about = Versions::asked_about(run);
-    let connections = Connections::of(&nano, &asked_about).await?;
-    let versions = connections.versions();
-    let agent = NanoAgent::new(nano.clone(), browser)
-        .taking_in(steering(run, progress))
-        .connected_to(connections);
-    let tools = agent.tools();
-    let agent = agent.for_user(participant).resume(nano.conversation_id.clone());
+    let asked_about = reviewed.iter().flat_map(|items| items.iter());
+    let asked_about = asked_about.filter_map(|item| Some((item.tool.clone(), item.version.clone()?)));
+    let connections = Connections::of(&nano, &gate, &asked_about.collect()).await?;
 
-    let prompt = if let (Some(approved), false) = (approved, pending.is_empty()) {
-        let decisions = pending.iter().fold(Decisions::new(), |decisions, approval| {
-            let offered = tools.find(&approval.tool).is_some() && asked_about.still_has(&versions, &approval.tool);
+    let agent = || {
+        NanoAgent::new(nano.clone(), browser)
+            .connected_to(connections.clone())
+            .taking_in(steering(run, progress))
+            .continuing(shown.clone(), gate.clone())
+    };
+    let tools = agent().tools();
+    let begin = || {
+        agent()
+            .for_user((PARTICIPANT, nano.id))
+            .resume(nano.conversation_id.clone())
+    };
 
-            decisions.with(&approval.id, decide(approved, offered))
-        });
+    let mut prompt = if let (Some(approved), false) = (approved, pending.is_empty()) {
+        for entry in reviewed
+            .iter()
+            .flat_map(|items| items.iter())
+            .filter_map(|item| item.entry.as_ref())
+        {
+            shown.restore(entry.id, entry.text.clone());
+        }
 
-        agent.approvals(decisions)
+        let offers = |tool: &str| tools.find(tool).is_some();
+        let reviewed = reviewed.as_ref().map(|items| items.0.as_slice());
+
+        begin().approvals(approvals::resolve(&nano, approved, reviewed, &pending, &gate, offers).await?)
     } else {
         transcript.settle_interrupted_calls(&nano).await?;
 
         if run.prompt_saved || deliveries::recognise(&nano, run).await? {
-            agent
+            begin()
                 .prompt(INTERRUPTED)
                 .meta(json!({ "trigger": Trigger::Recovery, "run_id": run.id }))
         } else {
-            deliver(agent, run, &nano, progress).await?
+            deliver(begin(), run, &nano, progress).await?
         }
     };
 
-    let prompt = model.apply(prompt);
-
-    match follow(prompt, &nano, &model, progress).await {
-        // Read from the provider's own error, before that's turned into words for the owner...
-        Err(error) if RunFailure::may_be_an_image(&error) && deliveries::forget_unanswered_images(&nano).await? => {
-            Err(RunFailure::refused_image().into())
+    for checks in 0.. {
+        match follow(model.apply(prompt), &nano, &model, progress).await {
+            // Read from the provider's own error, before that's turned into words for the owner...
+            Err(error)
+                if RunFailure::may_be_an_image(&error) && deliveries::forget_unanswered_images(&nano).await? =>
+            {
+                return Err(RunFailure::refused_image().into());
+            }
+            Err(error) => return Err(model.explain(error)),
+            Ok(Outcome::Finished) => return Ok(Outcome::Finished),
+            Ok(Outcome::NeedsApproval) => {}
         }
-        Ok(Outcome::NeedsApproval) => {
-            let calls = Transcript::load(&nano).await?.pending_approvals();
-            let asked_about = serde_json::to_value(versions.of_calls(&calls))?;
-            update!(run {
-                asked_about: Some(asked_about)
-            })
-            .await?;
 
-            Ok(Outcome::NeedsApproval)
+        match approvals::settle(run, &nano, &gate, &shown, checks < MAX_CHECKS).await? {
+            Settled::Resume(_) if checks >= MAX_CHECKS => {
+                Transcript::load(&nano).await?.decline_pending_calls(&nano).await?;
+
+                return Err(RunFailure::kept_going().into());
+            }
+            Settled::Resume(decisions) => prompt = begin().approvals(decisions),
+            Settled::Waiting(reviewed) => {
+                Run::query()
+                    .filter(Run::id.eq(run.id))
+                    .update()
+                    .review(Some(Json(reviewed)))
+                    .await?;
+
+                return Ok(Outcome::NeedsApproval);
+            }
         }
-        result => result.map_err(|error| model.explain(error)),
     }
+
+    unreachable!("every way out of the loop returns")
 }
 
 /// Lets the owner's messages join the run between its steps. Only their own work takes them in.
@@ -393,19 +487,6 @@ async fn deliver(
             }
         }
     }))
-}
-
-/// A setting may have taken the tool away while the call waited, or its server may have changed what
-/// it does, and then it can't run.
-fn decide(approved: bool, offered: bool) -> Decision {
-    match (approved, offered) {
-        (true, true) => Decision::approve(),
-        (true, false) => Decision::reject("Your owner said yes, but this tool changed or went away since you asked."),
-        (false, true) => Decision::reject("Your owner said no to this."),
-        (false, false) => {
-            Decision::reject("Your owner didn't allow this. The tool changed or went away since you asked.")
-        }
-    }
 }
 
 async fn follow(

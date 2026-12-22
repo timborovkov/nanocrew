@@ -8,6 +8,40 @@ export interface SharedProps {
     mainModel: MainModel | null;
 }
 
+export type ApprovalMode = 'ask' | 'auto' | 'never';
+
+/** What a rule is about: a tool by its name, or a site. */
+export interface RuleTarget {
+    kind: 'tool' | 'site';
+    value: string;
+}
+
+export interface Rule extends RuleTarget {
+    id: number;
+    effect: 'allow' | 'ask' | 'block';
+}
+
+/** What “Always allow” would save: a rule, or the own rule of a connected tool, named as in the call. */
+export type Offer = RuleTarget | { kind: 'connected'; value: string };
+
+/** One call its owner has to answer. */
+export interface Question {
+    id: string;
+    tool: string;
+    arguments: Record<string, unknown>;
+    reason: string | null;
+    /** The memory entry it changes, as the nano saw it. */
+    entry: MemoryEntry | null;
+    /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
+    outdated: boolean;
+}
+
+export interface MemoryEntry {
+    id: number;
+    text: string;
+    shared: boolean;
+}
+
 export type Status = 'ready' | 'working' | 'waiting';
 
 export type Color = 'orange' | 'teal' | 'blue' | 'amber' | 'pink' | 'green';
@@ -35,7 +69,8 @@ export interface Nano {
     job: string;
     color: Color;
     glyph: number;
-    auto_approve: boolean;
+    /** When it asks first, or null to follow the account. */
+    approval_mode: ApprovalMode | null;
     archived_at: string | null;
     model_connection_id: number | null;
     model_name: string | null;
@@ -45,6 +80,8 @@ export interface Memory {
     id: number;
     text: string;
     by_owner: boolean;
+    /** Whether a nano saved it after reading something from outside, and nobody checked it. */
+    unchecked: boolean;
     author_id: number | null;
     updated_at: string;
 }
@@ -124,11 +161,11 @@ export interface Draft {
 
 export interface Chat {
     entries: Entry[];
-    approvals: { id: string }[];
+    approvals: Question[];
+    /** What “Always allow” would save. Null when these can only be allowed once. */
+    approval_offer: Offer | null;
     /** The message those calls are in. */
     approvals_in: number | null;
-    /** The ones that can't go ahead, whatever the answer is, because the tool changed or is gone. */
-    outdated: string[];
     queued: { id: number; text: string; files: SentFile[] }[];
     draft: Draft;
     working: boolean;

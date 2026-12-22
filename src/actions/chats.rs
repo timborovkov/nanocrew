@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 
-use laravel::ai::PendingApproval;
 use serde::Serialize;
 
+use crate::actions::approvals::{self, Offer, Question};
 use crate::actions::runs;
 use crate::actions::transcripts::{Draft, Entry, Transcript};
 use crate::actions::uploads::{self, Sent};
-use crate::ai::connections::outdated;
 use crate::models::{Nano, Run, RunStatus};
 use crate::services::runner::Runner;
 
@@ -14,11 +13,11 @@ use crate::services::runner::Runner;
 #[derive(Serialize)]
 pub struct Chat {
     entries: Vec<Entry>,
-    approvals: Vec<PendingApproval>,
+    approvals: Vec<Question>,
+    /// What "Always allow" would save for them.
+    approval_offer: Option<Offer>,
     /// The message those calls are in, to send back with an answer.
     approvals_in: Option<u64>,
-    /// The calls among them that can't go ahead any more, whatever the answer is.
-    outdated: Vec<String>,
     /// Messages the nano hasn't read yet.
     queued: Vec<Queued>,
     draft: Draft,
@@ -43,17 +42,12 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
     let held = runs::held(nano).await?;
     let transcript = Transcript::load(nano).await?;
     let read = transcript.run_ids();
-    let (approvals, outdated) = match unfinished.iter().find(|run| run.status == RunStatus::Waiting) {
-        Some(run) => {
-            let approvals = transcript.pending_approvals();
-            let outdated = outdated(nano, run, &approvals).await?;
-            (approvals, outdated)
-        }
-        None => Default::default(),
+    let questions = match unfinished.iter().find(|run| run.status == RunStatus::Waiting) {
+        Some(run) => Some(approvals::questions(nano, run, transcript.pending_approvals()).await?),
+        None => None,
     };
-    let waiting = unfinished.iter().any(|run| run.status == RunStatus::Waiting);
 
-    let working = !waiting && !unfinished.is_empty();
+    let working = questions.is_none() && !unfinished.is_empty();
 
     // Held messages are older than any that still wait for their turn...
     let unread: Vec<Run> = held
@@ -73,8 +67,8 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
     Ok(Chat {
         approvals_in: transcript.latest_reply(),
         entries: transcript.entries(&files),
-        approvals,
-        outdated,
+        approval_offer: questions.as_deref().and_then(approvals::offer),
+        approvals: questions.unwrap_or_default(),
         working,
         queued: unread
             .into_iter()

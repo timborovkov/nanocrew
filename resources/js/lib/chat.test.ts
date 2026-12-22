@@ -22,8 +22,8 @@ const draft = (version: number, text = '', tools: ToolUse[] = []): Draft => ({
 const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
     entries,
     approvals: [],
+    approval_offer: null,
     approvals_in: null,
-    outdated: [],
     queued: [],
     draft: saved,
     working: true,

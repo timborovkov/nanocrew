@@ -5,7 +5,7 @@ use laravel::validation::{Sometimes, invalid};
 
 use crate::actions;
 use crate::actions::nanos::{Edit, Profile};
-use crate::models::{Color, Nano, NanoPolicy, User};
+use crate::models::{ApprovalMode, Color, Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -35,7 +35,8 @@ pub struct EditNano {
     pub job: Sometimes<Option<String>>,
     pub color: Sometimes<Color>,
     pub glyph: Sometimes<u32>,
-    pub auto_approve: Sometimes<bool>,
+    /// Null follows the account.
+    pub approval_mode: Sometimes<Option<ApprovalMode>>,
     /// What the text said when the owner started editing it. Texts are sent one at a time.
     pub seen: Option<String>,
 }
@@ -112,6 +113,7 @@ pub async fn show(
             }),
             memories => memories,
             memoryFitsShared => memory_fits_shared,
+            accountApprovalMode => user.approval_mode,
             modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
         },
     ))
@@ -130,7 +132,7 @@ pub async fn update(nano: Nano, feed: Inject<Feed>, Valid(input): Valid<EditNano
         job: input.job.present().map(|job| job.clone().unwrap_or_default()),
         color: input.color.present().copied(),
         glyph: input.glyph.present().copied(),
-        auto_approve: input.auto_approve.present().copied(),
+        approval_mode: input.approval_mode.present().copied(),
         seen: input.seen.unwrap_or_default(),
     };
 

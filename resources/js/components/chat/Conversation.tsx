@@ -8,6 +8,7 @@ import { Bubble, UserBubble } from '@/components/chat/Bubble';
 import SignInCard from '@/components/chat/SignInCard';
 import ToolBlock from '@/components/chat/ToolBlock';
 import { Button } from '@/components/ui/button';
+import { isHeld } from '@/lib/approvals';
 import { currentEntries } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
 import { useDraft } from '@/lib/feed';
@@ -28,13 +29,12 @@ interface Props {
 export default function Conversation({ nano, chat, services, scroller }: Props) {
     const entries = currentEntries(chat, useDraft(nano.id));
     const headings = dayHeadings(entries);
-    const waiting = new Set(chat.approvals.map(({ id }) => id));
-    const asked = entries.flatMap((entry) =>
-        entry.kind === 'used' && !entry.output && waiting.has(entry.id)
-            ? [{ id: entry.id, tool: entry.tool }]
-            : [],
+    const waiting = new Map(chat.approvals.map((asked) => [asked.id, asked]));
+    const held = new Set(
+        entries.filter(
+            (entry) => entry.kind !== 'said' && isHeld(entry, chat) && !waiting.has(entry.id),
+        ),
     );
-    const outdated = new Set(chat.outdated);
     const content = useRef<HTMLDivElement>(null);
     const [atEnd, setAtEnd] = useState(true);
 
@@ -100,7 +100,8 @@ export default function Conversation({ nano, chat, services, scroller }: Props) 
                                     nanoId={nano.id}
                                     use={entry}
                                     services={services}
-                                    waiting={!entry.output && waiting.has(entry.id)}
+                                    asked={entry.output ? undefined : waiting.get(entry.id)}
+                                    held={held.has(entry)}
                                     working={chat.working}
                                 />
                             )}
@@ -110,11 +111,9 @@ export default function Conversation({ nano, chat, services, scroller }: Props) 
                         <ApprovalCard
                             nano={nano}
                             messageId={chat.approvals_in}
-                            calls={[...waiting]}
-                            tools={asked.map(({ tool }) => tool)}
-                            outdated={asked
-                                .filter(({ id }) => outdated.has(id))
-                                .map(({ tool }) => tool)}
+                            asked={chat.approvals}
+                            held={held.size}
+                            offer={chat.approval_offer}
                             services={services}
                         />
                     )}
