@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { PRESETS, toolCount } from '@/lib/connections';
 import type { Preset } from '@/lib/connections';
-import type { Server } from '@/lib/types';
+import type { Server, SharedProps } from '@/lib/types';
 
 interface Props {
     servers: Server[];
@@ -20,7 +20,8 @@ interface Props {
 }
 
 export default function Connections({ servers, redirectAddress }: Props) {
-    const { flash } = usePage();
+    const { flash, props, url } = usePage<SharedProps>();
+    const cameFrom = Number(new URLSearchParams(url.split('?')[1]).get('nano'));
     const [adding, setAdding] = useState<Preset | null>(null);
     // Kept, because the page reads its props again soon after it opens, and the message is gone then...
     const [problem] = useState(() => (typeof flash.problem === 'string' ? flash.problem : null));
@@ -52,6 +53,7 @@ export default function Connections({ servers, redirectAddress }: Props) {
                     key={adding.id}
                     preset={adding}
                     redirectAddress={redirectAddress}
+                    nanoId={props.crew.find(({ id }) => id === cameFrom)?.id}
                     onClose={() => setAdding(null)}
                 />
             ) : (

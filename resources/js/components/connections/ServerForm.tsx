@@ -2,6 +2,7 @@ import { useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
+import NanoChoice from '@/components/connections/NanoChoice';
 import { ClientFields, SecretField } from '@/components/connections/SecretFields';
 import Field from '@/components/Field';
 import { Button } from '@/components/ui/button';
@@ -21,21 +22,24 @@ import type { Preset } from '@/lib/connections';
 interface Props {
     preset: Preset;
     redirectAddress: string;
+    /** The nano they came from, which is the only one that gets it unless they pick more. */
+    nanoId: number | undefined;
     onClose: () => void;
 }
 
 /** Connects a server. */
-export default function ServerForm({ preset, redirectAddress, onClose }: Props) {
+export default function ServerForm({ preset, redirectAddress, nanoId, onClose }: Props) {
     const custom = preset.id === 'custom';
     const [onlyRead, setOnlyRead] = useState(true);
-    const form = useServerForm(preset);
+    const form = useServerForm(preset, nanoId);
     const oauth = form.data.sign_in === 'oauth';
 
     function submit(event: FormEvent) {
         event.preventDefault();
 
-        form.transform((fields) => ({
+        form.transform(({ all_nanos, nano_ids, ...fields }) => ({
             ...fields,
+            nano_ids: all_nanos ? null : nano_ids,
             address: onlyRead && preset.readOnly ? preset.readOnly : fields.address,
         }));
         form.post('/settings/connections', { preserveScroll: true });
@@ -64,6 +68,15 @@ export default function ServerForm({ preset, redirectAddress, onClose }: Props) 
                     </span>
                 </Label>
             )}
+            <fieldset className="space-y-2">
+                <legend className="text-body font-medium text-muted-foreground">
+                    Who may use it
+                </legend>
+                <NanoChoice
+                    access={form.data}
+                    onChange={(access) => form.setData((fields) => ({ ...fields, ...access }))}
+                />
+            </fieldset>
             {!custom && <Problem text={form.errors.address ?? form.errors.sign_in} />}
             <div className="flex gap-2">
                 <Button type="submit" disabled={form.processing}>
@@ -77,7 +90,7 @@ export default function ServerForm({ preset, redirectAddress, onClose }: Props) 
     );
 }
 
-function useServerForm(preset: Preset) {
+function useServerForm(preset: Preset, nanoId: number | undefined) {
     return useForm({
         name: preset.name,
         address: preset.address,
@@ -86,6 +99,8 @@ function useServerForm(preset: Preset) {
         secret: '',
         client_id: '',
         client_secret: '',
+        all_nanos: nanoId === undefined,
+        nano_ids: nanoId === undefined ? [] : [nanoId],
     });
 }
 

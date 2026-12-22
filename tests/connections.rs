@@ -442,6 +442,40 @@ async fn only_chosen_nanos_may_use_a_connection(app: Application) -> laravel::Re
 }
 
 #[laravel::test(app = at_home)]
+async fn a_new_connection_is_only_for_the_nanos_it_was_added_for(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let chosen = crew_of(&user, true).await?;
+    let other = crew_of(&user, true).await?;
+    let theirs = crew_of(&User::factory().create().await?, true).await?;
+    let server = FakeServer::start().await;
+    let add = |nano_ids: Value| json!({ "address": server.address(), "sign_in": "none", "nano_ids": nano_ids });
+
+    app.post("/settings/connections")
+        .acting_as(&user)
+        .json(add(json!([chosen.id, theirs.id])))
+        .await
+        .assert_redirect();
+    let connected = saved().await?;
+    assert!(!connected.all_nanos);
+    assert!(connections::may_use(&chosen, &connected).await?);
+    assert!(!connections::may_use(&other, &connected).await?);
+    assert!(!connections::may_use(&theirs, &connected).await?);
+    assert_eq!(connected.nanos().get().await?.len(), 1);
+
+    for (nano_ids, everyone) in [(json!([]), false), (Value::Null, true)] {
+        McpServer::query().delete().await?;
+        app.post("/settings/connections")
+            .acting_as(&user)
+            .json(add(nano_ids))
+            .await
+            .assert_redirect();
+        assert_eq!(connections::may_use(&chosen, &saved().await?).await?, everyone);
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
 async fn a_changed_tool_goes_back_to_asking(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let nano = crew_of(&user, true).await?;
@@ -1117,6 +1151,36 @@ async fn someone_signs_in_to_a_server(app: Application) -> laravel::Result<()> {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(server.requests("/revoke")[0].body.contains("refresh-for-first"));
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn who_may_use_it_is_kept_while_someone_signs_in(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let chosen = crew_of(&user, true).await?;
+    let other = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    server.change().token = Some("first".to_owned());
+    server.change().grants.push_back(grant("first", 3600));
+    let mut body = sign_in_to(&server);
+    body["nano_ids"] = json!([chosen.id]);
+
+    let (away, query) = go_to_sign_in(&app, &user, body).await;
+    let back = format!(
+        "code=abc&state={}&iss={}&nano_ids[]={}",
+        value_of(&query, "state"),
+        server.origin,
+        other.id
+    );
+    come_back(&app, &user, pending(&away), &back).await.assert_redirect();
+
+    // The one that wasn't picked doesn't even hear of it...
+    let _fake = NanoAgent::fake().script([searches(), Reply::text("Done.")]);
+    send(&app, &user, &other).await?;
+    assert!(server.calls("tools/call").is_empty());
+    assert!(!connections::may_use(&other, &saved().await?).await?);
+    assert!(connections::may_use(&chosen, &saved().await?).await?);
 
     Ok(())
 }

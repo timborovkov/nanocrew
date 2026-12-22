@@ -93,6 +93,8 @@ pub struct NewServer {
     pub header_name: Option<String>,
     /// As it's saved: a token, a header's value or a sign-in.
     pub secret: Option<String>,
+    /// The nanos that may use it. All of them, also later ones, if there's no list.
+    pub nano_ids: Option<Vec<u64>>,
 }
 
 pub async fn cards(user_id: u64) -> laravel::Result<Vec<ServerCard>> {
@@ -310,8 +312,9 @@ pub async fn connect(
 pub async fn add(user: &User, new: NewServer, opened: Result<&Session, Failure>) -> laravel::Result<McpServer> {
     let secret = new.secret.as_deref().map(laravel::crypt::encrypt_string).transpose()?;
 
+    // Both at once, so a nano that wasn't picked never gets to use it in between...
     let server = db::transaction(async |_tx| {
-        create!(McpServer {
+        let server = create!(McpServer {
             user: user,
             slug: free_slug(user.id, &new.name).await?,
             name: new.name,
@@ -319,11 +322,15 @@ pub async fn add(user: &User, new: NewServer, opened: Result<&Session, Failure>)
             sign_in: new.sign_in,
             header_name: new.header_name,
             encrypted_secret: secret,
-            all_nanos: true,
+            all_nanos: new.nano_ids.is_none(),
             needs_sign_in: false,
             version: new_version(),
         })
-        .await
+        .await?;
+        let nano_ids = own_nanos(user.id, &new.nano_ids.unwrap_or_default()).await?;
+        server.nanos().sync(&nano_ids).await?;
+
+        Ok(server)
     })
     .await?;
 
@@ -552,13 +559,7 @@ pub async fn rename(server: &McpServer, name: &str) -> laravel::Result<()> {
 
 /// Choose which nanos may use a server.
 pub async fn share(server: &McpServer, all_nanos: bool, nano_ids: &[u64]) -> laravel::Result<()> {
-    // Only their own...
-    let nanos = Nano::query()
-        .filter(Nano::user_id.eq(server.user_id))
-        .filter(Nano::id.is_in(nano_ids.to_vec()))
-        .get()
-        .await?;
-    let nano_ids: Vec<u64> = nanos.into_iter().map(|nano| nano.id).collect();
+    let nano_ids = own_nanos(server.user_id, nano_ids).await?;
 
     db::transaction(async |_tx| {
         McpServer::query()
@@ -571,6 +572,17 @@ pub async fn share(server: &McpServer, all_nanos: bool, nano_ids: &[u64]) -> lar
     .await?;
 
     tell(server.user_id).await
+}
+
+/// Leave out the nanos that aren't theirs, or are gone.
+async fn own_nanos(user_id: u64, nano_ids: &[u64]) -> laravel::Result<Vec<u64>> {
+    let nanos = Nano::query()
+        .filter(Nano::user_id.eq(user_id))
+        .filter(Nano::id.is_in(nano_ids.to_vec()))
+        .get()
+        .await?;
+
+    Ok(nanos.into_iter().map(|nano| nano.id).collect())
 }
 
 pub async fn may_use(nano: &Nano, server: &McpServer) -> laravel::Result<bool> {

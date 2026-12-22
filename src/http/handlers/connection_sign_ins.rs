@@ -86,7 +86,7 @@ pub async fn show(
     };
 
     match purpose {
-        Purpose::Add { name } => {
+        Purpose::Add { name, nano_ids } => {
             // Kept even if this fails, so nobody has to sign in twice...
             let secret = sign_ins::write_grant(&grant)?;
             let opened = connections::connect(user.id, &address, &Credential::Bearer(grant.access_token)).await?;
@@ -96,6 +96,7 @@ pub async fn show(
                 sign_in: SignIn::Oauth,
                 header_name: None,
                 secret: Some(secret),
+                nano_ids,
             };
             let server = connections::add(&user, new, opened.as_ref().map_err(Clone::clone)).await?;
 

@@ -26,6 +26,9 @@ pub struct NewConnection {
     pub client_id: Option<String>,
     #[validate(max_length(2000))]
     pub client_secret: Option<String>,
+    /// The nanos that may use it. Leave out for all of them.
+    #[validate(max_items(1000))]
+    pub nano_ids: Option<Vec<u64>>,
 }
 
 #[laravel::input]
@@ -60,7 +63,10 @@ pub async fn store(
     let name = input.name.unwrap_or_else(|| address.host.clone());
 
     if input.sign_in == SignIn::Oauth {
-        let purpose = Purpose::Add { name };
+        let purpose = Purpose::Add {
+            name,
+            nano_ids: input.nano_ids,
+        };
         let client = read_client(input.client_id, input.client_secret)?;
 
         return connection_sign_ins::send_away(&session, user.id, &address, purpose, client, None).await;
@@ -92,6 +98,7 @@ pub async fn store(
         sign_in: input.sign_in,
         header_name,
         secret,
+        nano_ids: input.nano_ids,
     };
     let server = connections::add(&user, new, Ok(&line)).await?;
 

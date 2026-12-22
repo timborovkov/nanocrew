@@ -24,8 +24,14 @@ const TOO_LATE: &str = "That sign-in took too long or was replaced by another on
 /// What a sign-in is for.
 #[derive(Clone, Serialize, Deserialize)]
 pub enum Purpose {
-    Add { name: String },
-    Again { server_id: u64 },
+    Add {
+        name: String,
+        /// Who may use it, chosen before leaving. See [`connections::NewServer`].
+        nano_ids: Option<Vec<u64>>,
+    },
+    Again {
+        server_id: u64,
+    },
 }
 
 /// A sign-in that's waiting for its owner to come back. It's encrypted in their session, so
