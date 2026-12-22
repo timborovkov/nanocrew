@@ -24,6 +24,7 @@ jobs:
         # Run by hand, it could be on any branch.
         if: github.ref == 'refs/heads/main'
         strategy:
+            fail-fast: false
             matrix:
                 include:
                     - { arch: amd64, runner: ubuntu-latest }
@@ -49,7 +50,13 @@ jobs:
                   ARCH: ${{ matrix.arch }}
               run: |
                   docker build --pull --no-cache --label "org.opencontainers.image.source=$SOURCE" --tag "$IMAGE:$ARCH" docker/computer
-                  docker push "$IMAGE:$ARCH"
+
+                  # The registry sometimes loses part of an upload...
+                  for wait in 5 20 0; do
+                      docker push "$IMAGE:$ARCH" && exit
+                      sleep "$wait"
+                  done
+                  exit 1
 
     publish:
         name: Publish

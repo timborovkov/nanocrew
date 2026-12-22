@@ -43,6 +43,8 @@ const PART_BYTES: usize = 3 * 1024 * 1024;
 const PART_CHARS: usize = PART_BYTES / 3 * 4;
 /// Railway takes 256 KiB, and the rest of the request needs some of it.
 const MAX_COMMAND_BYTES: usize = 250 * 1024;
+/// Linux takes this much in one argument, and the script is one.
+const MAX_ARGUMENT_BYTES: usize = 128 * 1024;
 /// How long a command that stopped taking its input has to say why.
 const LAST_WORDS: Duration = Duration::from_secs(5);
 const INPUT_PART_BYTES: usize = 4 * 1024 * 1024;
@@ -430,9 +432,9 @@ impl Railway {
                 "kind": "sandbox",
                 "scope": "shell",
             }))
-            .ensure_successful()
             .await
-            .map_err(unavailable)?
+            .map_err(unavailable)
+            .and_then(successful)?
             .json()
             .map_err(|_| unreadable())?;
         let until = Instant::now() + Duration::from_secs(gateway.expires_in_sec.saturating_sub(60));
@@ -468,11 +470,20 @@ impl Railway {
 fn bash(script: &str) -> laravel::Result<String> {
     let command = format!("bash -c {}", quote(script));
 
-    if command.len() > MAX_COMMAND_BYTES {
+    if command.len() > MAX_COMMAND_BYTES || script.len() >= MAX_ARGUMENT_BYTES {
         return Err(unavailable("the command is too long, so put it in a file first"));
     }
 
     Ok(command)
+}
+
+/// Its status is all that's said about a refusal.
+fn successful(response: Response) -> laravel::Result<Response> {
+    if response.failed() {
+        return Err(unavailable(format!("Railway answered {}", response.status())));
+    }
+
+    Ok(response)
 }
 
 /// Never says what was in the answer, because it can hold a token.
@@ -728,6 +739,8 @@ mod tests {
     fn a_command_too_long_for_railway_is_refused() {
         assert_eq!(bash("it's").ok().as_deref(), Some(r"bash -c 'it'\''s'"));
         assert!(bash(&"'".repeat(100_000)).is_err());
+        assert!(bash(&"a".repeat(128 * 1024 - 1)).is_ok());
+        assert!(bash(&"a".repeat(128 * 1024)).is_err());
     }
 
     #[test]
