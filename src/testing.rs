@@ -11,6 +11,7 @@ pub fn configure() -> ApplicationBuilder {
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_envs([
             ("AI_PROVIDER", "anthropic"),
+            ("ANTHROPIC_API_KEY", "not-a-key"),
             ("APP_ENV", "testing"),
             ("APP_DEBUG", "true"),
             ("ALLOW_REGISTRATION", "false"),

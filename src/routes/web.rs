@@ -1,9 +1,10 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
+use laravel::http::middleware::LimitUploads;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
     approvals, archives, connection_tests, feed, memories, messages, model_choices, model_connections, nanos,
-    registrations, sessions, settings, shared_memories, stops,
+    registrations, sessions, settings, shared_memories, stops, uploads,
 };
 
 pub fn routes(route: &mut Router) {
@@ -24,7 +25,10 @@ pub fn routes(route: &mut Router) {
         route.patch("/nanos/{nano}", nanos::update);
         route.delete("/nanos/{nano}", nanos::destroy);
 
-        route.post("/nanos/{nano}/messages", messages::store);
+        route
+            .post("/nanos/{nano}/messages", messages::store)
+            .middleware(LimitUploads::megabytes(messages::MAX_REQUEST_MEGABYTES));
+        route.get("/nanos/{nano}/uploads/{upload}", uploads::show);
         route.post("/nanos/{nano}/approvals", approvals::store);
         route.post("/nanos/{nano}/stop", stops::store);
         route.put("/nanos/{nano}/model", model_choices::nano);

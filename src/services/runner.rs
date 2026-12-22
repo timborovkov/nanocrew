@@ -83,7 +83,7 @@ impl Runner {
         })
     }
 
-    /// Stop the run in progress. Queued runs still start afterwards.
+    /// End the run in progress. Queued runs still start afterwards, so use `runs::stop` for the owner.
     pub fn stop(&self, nano_id: u64) -> bool {
         self.with_active(|active| {
             active

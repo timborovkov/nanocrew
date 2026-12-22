@@ -17,13 +17,13 @@ export default function ToolBlock({ use, waiting, working }: Props) {
     const note = memoryNote(use);
 
     if (note) {
-        return <p className="border-l-2 pl-3 text-body text-muted-foreground">{note}</p>;
+        return <p className="my-1 border-l-2 pl-3 text-body text-muted-foreground">{note}</p>;
     }
 
     const output = outputText(use);
 
     return (
-        <figure className="overflow-hidden rounded-xl border bg-card font-mono text-body-sm">
+        <figure className="w-full max-w-[39rem] shrink-0 overflow-hidden rounded-2xl border bg-card font-mono text-body-sm">
             <figcaption className="flex justify-between gap-4 px-4 py-3">
                 <code className="min-w-0 break-words whitespace-pre-wrap">
                     <span className="text-faint-foreground select-none">$ </span>

@@ -1,0 +1,99 @@
+import { describe, expect, test } from 'bun:test';
+
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+
+import { imageHost, isTooMuch, refuseHuge, safeUrl, settleStreaming } from '@/lib/markdown';
+
+describe('safeUrl', () => {
+    test('keeps ordinary links', () => {
+        for (const url of ['https://a.test/x?y=1#z', 'http://a.test', 'mailto:a@a.test', 'tel:1']) {
+            expect(safeUrl(url)).toBe(url);
+        }
+    });
+
+    test('drops everything else, however it is written', () => {
+        for (const url of [
+            'javascript:alert(1)',
+            ' java\nscript:alert(1)',
+            '\u0001javascript:alert(1)',
+            'JAVASCRIPT:alert(1)',
+            'data:text/html,<script>alert(1)</script>',
+            'vbscript:x',
+            'file:///etc/passwd',
+            '//evil.test',
+            '/logout',
+        ]) {
+            expect(safeUrl(url)).toBe('');
+        }
+    });
+});
+
+test('imageHost names the site, for web addresses only', () => {
+    expect(imageHost('https://a.test:8080/x.png?q=secret')).toBe('a.test:8080');
+    expect(imageHost('data:image/svg+xml,<svg/>')).toBeUndefined();
+    expect(imageHost('/nanos/1/uploads/2')).toBeUndefined();
+    expect(imageHost('https://')).toBeUndefined();
+});
+
+describe('settleStreaming', () => {
+    test.each([
+        ['closes a code block', 'Look:\n```js\nlet a', 'Look:\n```js\nlet a\n```'],
+        ['closes a tilde block with backticks in it', '~~~\n```', '~~~\n```\n~~~'],
+        ['leaves markers in code alone', '```\na\n-', '```\na\n-\n```'],
+        ['holds back a heading underline', 'Title\n-', 'Title\n'],
+        ['holds back a list marker', '- one\n- ', '- one\n'],
+        ['holds back a number', 'Steps:\n\n1.', 'Steps:\n\n'],
+        ['closes bold', 'This is **bo', 'This is **bo**'],
+        ['closes bold that is half closed', 'This is **bold*', 'This is **bold**'],
+        ['holds back an empty bold', 'This is **', 'This is '],
+        ['closes inline code', 'Run `ls', 'Run `ls`'],
+        ['leaves stars in code alone', 'Run `a ** b` now', 'Run `a ** b` now'],
+        ['shows the text of a half link', 'See [the docs](https://a.te', 'See the docs'],
+        ['hides a half image', 'See ![a cat](https://a.te', 'See '],
+        ['holds back a table heading', 'Here:\n\n| a | b |', 'Here:\n\n'],
+        ['holds back a half divider', '| a | b |\n| --', ''],
+    ])('%s', (_, written, shown) => {
+        expect(settleStreaming(written)).toBe(shown);
+    });
+
+    test('leaves finished text alone', () => {
+        for (const text of [
+            'Plain text.',
+            '**Bold** and `code` and [a link](https://a.test).',
+            '| a | b |\n| --- | --- |\n| 1 | 2 |',
+            '```\ncode\n```\n\nAfter',
+            '- one\n- two',
+        ]) {
+            expect(settleStreaming(text)).toBe(text);
+        }
+    });
+});
+
+describe('text that is short to write but huge to draw', () => {
+    const read = (markdown: string) => () =>
+        renderToStaticMarkup(
+            createElement(ReactMarkdown, { remarkPlugins: [remarkGfm, refuseHuge] }, markdown),
+        );
+    const table = (columns: number, rows: number) =>
+        `${'|a'.repeat(columns)}|\n${'|-'.repeat(columns)}|\n${'|x|\n'.repeat(rows)}`;
+
+    test('is refused', () => {
+        expect(read(table(200, 200))).toThrow('too many parts');
+        expect(read(`${table(90, 90)}\n${table(90, 90)}`)).toThrow('too many parts');
+        expect(read(`[a]: https://a.test/${'z'.repeat(10_000)}\n\n${'[a] '.repeat(50)}`)).toThrow(
+            'addresses',
+        );
+        expect(isTooMuch('*a_ '.repeat(5_000))).toBe(true);
+        expect(isTooMuch('a]'.repeat(10_000))).toBe(true);
+    });
+
+    test('leaves ordinary text alone', () => {
+        const ordinary = `${table(10, 100)}\n${'- **a** [b](https://a.test)\n'.repeat(200)}`;
+
+        expect(read(ordinary)).not.toThrow();
+        expect(isTooMuch(ordinary)).toBe(false);
+    });
+});

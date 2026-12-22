@@ -1,0 +1,1279 @@
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use app::actions::memories;
+use app::actions::nanos::{Profile, hire, open_conversation};
+use app::actions::transcripts::Transcript;
+use app::actions::{chats, runs};
+use app::ai::NanoAgent;
+use app::models::{ModelConnection, Nano, Run, RunStatus, Trigger, Upload, User};
+use app::services::runner::Runner;
+use app::services::sandbox::Sandbox;
+use futures_util::StreamExt;
+use laravel::ai::{Agent, Reply};
+use laravel::db;
+use laravel::http::client::{self, Attachment, Request};
+use laravel::model::update;
+use laravel::storage;
+use laravel::testing::prelude::*;
+use serde_json::Value;
+
+async fn settle(nano: &Nano) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+
+    for _ in 0..500 {
+        if !runner.is_active(nano.id) {
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("the nano never finished");
+}
+
+async fn nano() -> laravel::Result<(User, Nano)> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().for_(Nano::user, &user).trusted().create().await?;
+
+    open_conversation(&nano).await?;
+
+    Ok((user, nano))
+}
+
+fn called(name: &str) -> Profile {
+    Profile {
+        name: name.to_owned(),
+        ..Profile::default()
+    }
+}
+
+async fn chat(nano: &Nano) -> laravel::Result<Value> {
+    Ok(serde_json::to_value(chats::load(nano).await?)?)
+}
+
+/// Who said what, oldest first, leaving out commands.
+async fn said(nano: &Nano) -> laravel::Result<Vec<String>> {
+    let chat = chat(nano).await?;
+    let entries = chat["entries"].as_array().cloned().unwrap_or_default();
+
+    Ok(entries
+        .iter()
+        .filter_map(|entry| entry["text"].as_str().map(ToOwned::to_owned))
+        .collect())
+}
+
+async fn queued(nano: &Nano) -> laravel::Result<usize> {
+    Ok(chat(nano).await?["queued"].as_array().map_or(0, Vec::len))
+}
+
+async fn statuses(nano: &Nano) -> laravel::Result<Vec<RunStatus>> {
+    let runs = Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .order_by(Run::id.asc())
+        .get()
+        .await?;
+
+    Ok(runs.into_iter().map(|run| run.status).collect())
+}
+
+fn asks_to_list_files() -> Reply {
+    Reply::call("run_command", json!({ "command": "ls" }))
+}
+
+/// Wait until the chat has this many entries.
+async fn reach(nano: &Nano, entries: usize) -> laravel::Result<()> {
+    for _ in 0..500 {
+        if chat(nano).await?["entries"].as_array().map_or(0, Vec::len) >= entries {
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("the chat never got there: {}", chat(nano).await?);
+}
+
+/// Start a run and wait until its command is going.
+async fn start_command(nano: &Nano) -> laravel::Result<()> {
+    runs::enqueue(nano, Trigger::Message, "Look around").await?;
+
+    reach(nano, 2).await
+}
+
+async fn archive(app: &Application, user: &User, nano: &Nano) -> laravel::Result<()> {
+    app.post(format!("/nanos/{}/archive", nano.id))
+        .acting_as(user)
+        .await
+        .assert_redirect();
+
+    Ok(())
+}
+
+async fn restore(app: &Application, user: &User, nano: &Nano) -> laravel::Result<()> {
+    app.delete(format!("/nanos/{}/archive", nano.id))
+        .acting_as(user)
+        .await
+        .assert_redirect();
+
+    settle(nano).await
+}
+
+/// Pretend the server died. Whatever was running is left as it was.
+async fn crash(nano: &Nano, run: usize) -> laravel::Result<()> {
+    laravel::resolve::<Runner>().await?.stop(nano.id);
+    settle(nano).await?;
+
+    let runs = Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .order_by(Run::id.asc())
+        .get()
+        .await?;
+
+    db::table("runs")
+        .filter(db::col("id").eq(runs[run].id))
+        .update(db::values! { status: "running" })
+        .await?;
+    // A stop lets go of the messages the run took in, but a crash doesn't...
+    db::table("runs")
+        .filter(db::col("message_id").is_not_null())
+        .update(db::values! { status: "steered" })
+        .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_sent_during_a_command_joins_the_next_step(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake()
+        .script([asks_to_list_files(), Reply::text("Both done.")])
+        .prevent_stray_prompts();
+
+    start_command(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "And say hi").await?;
+    runs::enqueue(&nano, Trigger::Message, "In French").await?;
+
+    assert_eq!(queued(&nano).await?, 2);
+
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    assert_eq!(
+        statuses(&nano).await?,
+        [RunStatus::Completed, RunStatus::Steered, RunStatus::Steered]
+    );
+    assert_eq!(
+        said(&nano).await?,
+        ["Look around", "And say hi", "In French", "Both done."]
+    );
+    assert_eq!(queued(&nano).await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_the_run_never_got_to_starts_its_own(_app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let _fake = NanoAgent::fake().reply("One.").reply("Two.").prevent_stray_prompts();
+
+    runs::enqueue(&nano, Trigger::Message, "First").await?;
+    settle(&nano).await?;
+
+    // As if it arrived just after the last step began...
+    let late = runs::enqueue(&nano, Trigger::Message, "Second").await?;
+    settle(&nano).await?;
+
+    assert!(!late.steers);
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed, RunStatus::Completed]);
+    assert_eq!(said(&nano).await?, ["First", "One.", "Second", "Two."]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn scheduled_work_does_not_take_in_messages(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let fake = NanoAgent::fake()
+        .script([asks_to_list_files(), Reply::text("Report.")])
+        .prevent_stray_prompts();
+
+    runs::enqueue(&nano, Trigger::Recovery, "Write the report").await?;
+
+    reach(&nano, 2).await?;
+
+    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+    drop(fake);
+
+    // Its own run had no reply lined up, so it failed. It wasn't part of the report...
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed, RunStatus::Failed]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_joined_message_survives_a_crash_and_is_answered_once(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let fake = NanoAgent::fake()
+        .script([asks_to_list_files(), asks_to_list_files()])
+        .prevent_stray_prompts();
+
+    start_command(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "And say hi").await?;
+    sandbox.finish_command();
+
+    reach(&nano, 4).await?;
+
+    crash(&nano, 0).await?;
+    drop(fake);
+    let _fake = NanoAgent::fake().reply("Hi, all done.").prevent_stray_prompts();
+
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed, RunStatus::Steered]);
+
+    let said = said(&nano).await?;
+    assert_eq!(said.iter().filter(|text| *text == "And say hi").count(), 1);
+    assert_eq!(said.last().map(String::as_str), Some("Hi, all done."));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_joined_but_never_answered_gets_its_own_run(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let answers = Arc::new(Mutex::new(0));
+    let count = Arc::clone(&answers);
+    let _http = client::fake().with("*", move |_: &Request| {
+        let mut count = count.lock().expect("lock");
+        *count += 1;
+
+        match *count {
+            1 => events(&calls_ls()),
+            // The provider goes down just as the message has joined...
+            2 => client::response().status(400).json(json!({
+                "error": { "type": "invalid_request_error", "message": "no" }
+            })),
+            _ => events(&says("Hi!")),
+        }
+    });
+
+    start_command(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "And say hi").await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Failed, RunStatus::Completed]);
+    assert_eq!(said(&nano).await?, ["Look around", "And say hi", "Hi!"]);
+    assert_eq!(*answers.lock().expect("lock"), 3);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn giving_up_on_a_run_releases_its_unanswered_messages(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let _fake = NanoAgent::fake().reply("Hi!").prevent_stray_prompts();
+    let runner = laravel::resolve::<Runner>().await?;
+    let held = runner.reserve(nano.id).expect("a free nano");
+
+    runs::enqueue(&nano, Trigger::Message, "Look around").await?;
+    runs::enqueue(&nano, Trigger::Message, "And say hi").await?;
+
+    // The run died, for the last time, right after taking the message in...
+    let message_id = db::table("agent_conversation_messages")
+        .insert_get_id(
+            db::values! {
+                conversation_id: nano.conversation_id.as_str(),
+                agent: "NanoAgent",
+                role: "user",
+                status: "completed",
+                content: "And say hi",
+                payload: serde_json::to_string(&laravel::ai::Message::user("And say hi"))?,
+                created_at: laravel::now(),
+            },
+            "id",
+        )
+        .await?;
+    db::table("runs")
+        .filter(db::col("prompt").eq("Look around"))
+        .update(db::values! { status: "running", attempts: 3 })
+        .await?;
+    db::table("runs")
+        .filter(db::col("prompt").eq("And say hi"))
+        .update(db::values! { status: "steered", prompt_saved: true, message_id: message_id })
+        .await?;
+
+    drop(held);
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Failed, RunStatus::Completed]);
+    assert_eq!(said(&nano).await?, ["Look around", "And say hi", "Hi!"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn messages_wait_their_turn_after_one_sent_during_an_approval(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    open_conversation(&nano).await?;
+    app.swap(Sandbox::fake());
+    let fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
+
+    runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
+    settle(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "One more thing").await?;
+
+    let calls = vec![
+        chat(&nano).await?["approvals"][0]["id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    ];
+
+    drop(fake);
+    let _fake = NanoAgent::fake()
+        .reply("One file.")
+        .reply("Sure.")
+        .prevent_stray_prompts();
+
+    let message = Transcript::load(&nano).await?.latest_reply().expect("a message");
+
+    assert!(runs::answer(&nano, message, &calls, true).await?);
+    settle(&nano).await?;
+
+    assert_eq!(
+        said(&nano).await?,
+        ["What's there?", "One file.", "One more thing", "Sure."]
+    );
+
+    Ok(())
+}
+
+/// A provider's streamed answer.
+fn events(events: &[Value]) -> client::FakeResponse {
+    let body: String = events
+        .iter()
+        .map(|event| {
+            format!(
+                "event: {}\ndata: {event}\n\n",
+                event["type"].as_str().unwrap_or_default()
+            )
+        })
+        .collect();
+
+    client::response()
+        .header("content-type", "text/event-stream")
+        .body(body)
+}
+
+fn step(block: Value, delta: Value, stop: &str) -> Vec<Value> {
+    vec![
+        json!({ "type": "message_start", "message": {
+            "id": "m", "type": "message", "role": "assistant", "content": [],
+            "usage": { "input_tokens": 1, "output_tokens": 1 }
+        } }),
+        json!({ "type": "content_block_start", "index": 0, "content_block": block }),
+        json!({ "type": "content_block_delta", "index": 0, "delta": delta }),
+        json!({ "type": "content_block_stop", "index": 0 }),
+        json!({ "type": "message_delta", "delta": { "stop_reason": stop }, "usage": { "output_tokens": 1 } }),
+        json!({ "type": "message_stop" }),
+    ]
+}
+
+fn says(text: &str) -> Vec<Value> {
+    step(
+        json!({ "type": "text", "text": "" }),
+        json!({ "type": "text_delta", "text": text }),
+        "end_turn",
+    )
+}
+
+/// A reply the provider never finishes.
+fn breaks_off(text: &str) -> Vec<Value> {
+    let mut events = says(text);
+    events.truncate(events.len() - 2);
+    events.push(json!({ "type": "message_stop" }));
+
+    events
+}
+
+fn refuses(message: &str) -> client::FakeResponse {
+    client::response().status(400).json(json!({
+        "error": { "type": "invalid_request_error", "message": message }
+    }))
+}
+
+/// Answer requests to the provider in this order, and keep them.
+fn answer_with(answers: Vec<client::FakeResponse>) -> (client::HttpFake, Arc<Mutex<Vec<Value>>>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&requests);
+    let answers = Mutex::new(answers.into_iter());
+
+    let fake = client::fake().with("*", move |request: &Request| {
+        seen.lock().expect("lock").push(request.json::<Value>().expect("json"));
+
+        answers
+            .lock()
+            .expect("lock")
+            .next()
+            .unwrap_or_else(|| refuses("no more answers"))
+    });
+
+    (fake, requests)
+}
+
+async fn connect(user: &User, nano: &mut Nano) -> laravel::Result<()> {
+    let connection = ModelConnection::factory()
+        .for_(ModelConnection::user, user)
+        .create()
+        .await?;
+
+    update!(nano {
+        model_connection_id: Some(connection.id),
+        model_name: Some("claude-a".to_owned()),
+    })
+    .await
+}
+
+async fn stop(app: &Application, user: &User, nano: &Nano) -> laravel::Result<()> {
+    app.post(format!("/nanos/{}/stop", nano.id))
+        .acting_as(user)
+        .await
+        .assert_redirect();
+
+    settle(nano).await
+}
+
+fn calls_ls() -> Vec<Value> {
+    step(
+        json!({ "type": "tool_use", "id": "call_1", "name": "run_command", "input": {} }),
+        json!({ "type": "input_json_delta", "partial_json": "{\"command\":\"ls\"}" }),
+        "tool_use",
+    )
+}
+
+/// The kinds of content in the last message of a request.
+fn last_kinds(request: &Value) -> Vec<String> {
+    request["messages"]
+        .as_array()
+        .and_then(|messages| messages.last())
+        .and_then(|message| message["content"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block["type"].as_str().map(ToOwned::to_owned))
+        .collect()
+}
+
+#[laravel::test]
+async fn files_reach_the_workspace_and_images_reach_the_model(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&requests);
+    let _http = client::fake().with("*", move |request: &Request| {
+        seen.lock().expect("lock").push(request.json::<Value>().expect("json"));
+        events(&says("Nice."))
+    });
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .form([("message", "What's this?")])
+        .attach("files[]", Attachment::fake_image("../cat.png", 4, 4))
+        .attach("files[]", Attachment::from_data("a,b", "data.csv"))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    let uploads = Upload::query().order_by(Upload::id.asc()).get().await?;
+    let written = sandbox.written();
+
+    assert_eq!(written[0].0, format!("uploads/{}/cat.png", uploads[0].id));
+    assert_eq!(
+        written[1],
+        (format!("uploads/{}/data.csv", uploads[1].id), b"a,b".to_vec())
+    );
+
+    let chat = chat(&nano).await?;
+
+    assert_eq!(chat["entries"][0]["text"], "What's this?");
+    assert_eq!(chat["entries"][0]["files"][0]["name"], "cat.png");
+    assert_eq!(chat["entries"][0]["files"][0]["image"], true);
+    assert_eq!(chat["entries"][0]["files"][1]["image"], false);
+    assert_eq!(chat["entries"][1]["text"], "Nice.");
+
+    // The image is read from disk again for the next message, never from the database...
+    let payload: String = db::table("agent_conversation_messages")
+        .filter(db::col("role").eq("user"))
+        .value("payload")
+        .await?
+        .unwrap_or_default();
+    assert!(!payload.contains("base64"));
+
+    runs::enqueue(&nano, Trigger::Message, "And now?").await?;
+    settle(&nano).await?;
+
+    let requests = requests.lock().expect("lock");
+    assert!(last_kinds(&requests[0]).contains(&"image".to_owned()));
+    assert!(requests[0].to_string().contains("/workspace/uploads/"));
+    assert_eq!(requests[1]["messages"][0]["content"][1]["source"]["type"], "base64");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn files_sent_during_a_command_join_the_next_step(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&requests);
+    let _http = client::fake().with("*", move |request: &Request| {
+        let mut seen = seen.lock().expect("lock");
+        seen.push(request.json::<Value>().expect("json"));
+
+        events(&if seen.len() == 1 { calls_ls() } else { says("A cat.") })
+    });
+
+    start_command(&nano).await?;
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .attach("files[]", Attachment::fake_image("cat.png", 4, 4))
+        .await
+        .assert_redirect();
+
+    assert_eq!(chat(&nano).await?["queued"][0]["files"][0]["name"], "cat.png");
+
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed, RunStatus::Steered]);
+    assert_eq!(sandbox.written().len(), 1);
+
+    assert_eq!(chat(&nano).await?["entries"][2]["files"][0]["name"], "cat.png");
+
+    let requests = requests.lock().expect("lock");
+    assert_eq!(requests.len(), 2);
+    assert!(last_kinds(&requests[1]).contains(&"image".to_owned()));
+
+    Ok(())
+}
+
+async fn refuse_an_image(app: &Application, user: &User, nano: &Nano) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    app.swap(Sandbox::fake());
+    let _http = client::fake().with("*", |request: &Request| {
+        let body = request.json::<Value>().expect("json").to_string();
+
+        if body.contains("\"type\":\"image\"") {
+            refuses("Could not process image")
+        } else {
+            events(&says("Hello."))
+        }
+    });
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(user)
+        .attach("files[]", Attachment::fake_image("cat.png", 4, 4))
+        .await
+        .assert_redirect();
+    settle(nano).await?;
+
+    let error = chat(nano).await?["error"].as_str().unwrap_or_default().to_owned();
+    assert!(error.contains("without the image"), "{error}");
+
+    runs::enqueue(nano, Trigger::Message, "Never mind").await?;
+    settle(nano).await?;
+
+    assert_eq!(statuses(nano).await?, [RunStatus::Failed, RunStatus::Completed]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_image_the_provider_refuses_is_not_sent_again(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+
+    refuse_an_image(&app, &user, &nano).await
+}
+
+#[laravel::test]
+async fn an_image_a_connected_model_refuses_is_not_sent_again(app: Application) -> laravel::Result<()> {
+    let (user, mut nano) = nano().await?;
+    connect(&user, &mut nano).await?;
+
+    refuse_an_image(&app, &user, &nano).await
+}
+
+#[laravel::test]
+async fn a_wrong_key_is_not_blamed_on_an_image(app: Application) -> laravel::Result<()> {
+    let (user, mut nano) = nano().await?;
+    connect(&user, &mut nano).await?;
+    let _disk = storage::fake("local")?;
+    app.swap(Sandbox::fake());
+    let (_http, _) = answer_with(vec![refuses("API key not valid.")]);
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .attach("files[]", Attachment::fake_image("cat.png", 4, 4))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    let error = chat(&nano).await?["error"].as_str().unwrap_or_default().to_owned();
+    assert!(error.contains("key didn't work"), "{error}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_command_alone_does_not_answer_a_joined_message(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (_http, requests) = answer_with(vec![
+        events(&calls_ls()),
+        events(&calls_ls()),
+        refuses("no"),
+        events(&says("Hi!")),
+    ]);
+
+    start_command(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "And say hi").await?;
+    sandbox.finish_command();
+    reach(&nano, 4).await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Failed, RunStatus::Completed]);
+    assert_eq!(said(&nano).await?, ["Look around", "And say hi", "Hi!"]);
+    assert_eq!(requests.lock().expect("lock").len(), 4);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_reply_that_breaks_off_does_not_answer_a_joined_message(app: Application) -> laravel::Result<()> {
+    let (user, mut nano) = nano().await?;
+    connect(&user, &mut nano).await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (_http, _) = answer_with(vec![
+        events(&calls_ls()),
+        events(&breaks_off("Well")),
+        events(&says("Hi!")),
+    ]);
+
+    start_command(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "And say hi").await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Failed, RunStatus::Completed]);
+    assert_eq!(said(&nano).await?, ["Look around", "Well", "And say hi", "Hi!"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn memory_goes_with_a_message_that_just_joined(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (_http, requests) = answer_with(vec![events(&calls_ls()), events(&calls_ls()), events(&says("Hi!"))]);
+
+    // More than fits at once, so only a match with the latest message brings this one in...
+    for number in 0..60 {
+        let subject = if number == 30 { "Zebras are named Zoe" } else { "Note" };
+        let text = format!("{subject} {number}: {}", "something else ".repeat(12));
+
+        memories::save(nano.user_id, Some(nano.id), None, &text).await?;
+    }
+
+    start_command(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "What are zebras named?").await?;
+    sandbox.finish_command();
+    reach(&nano, 4).await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    let requests = requests.lock().expect("lock").clone();
+    let sent: Vec<String> = requests.iter().map(|request| request["messages"].to_string()).collect();
+
+    assert!(!sent[0].contains("Zoe") && sent[1].contains("Zoe"));
+
+    // It never becomes a part of the conversation, not even in the next step...
+    for request in &sent {
+        assert_eq!(request.matches("<memory>").count(), 1, "{request}");
+    }
+
+    let latest = requests[2]["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .rfind(|message| message["role"] == "user" && message.to_string().contains("zebras named"));
+    assert!(
+        latest
+            .expect("the message that joined")
+            .to_string()
+            .contains("<memory>")
+    );
+
+    let saved = db::table("agent_conversation_messages")
+        .filter(db::col("payload").like("%<memory>%"))
+        .count()
+        .await?;
+    assert_eq!(saved, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn archiving_holds_messages_until_the_owner_writes_again(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake()
+        .script([asks_to_list_files()])
+        .script([asks_to_list_files()])
+        .reply("Back.")
+        .prevent_stray_prompts();
+
+    db::table("nanos").update(db::values! { auto_approve: false }).await?;
+    start_command(&nano).await?;
+    settle(&nano).await?;
+
+    // The first command is fine, and the next one waits for an answer too...
+    let transcript = Transcript::load(&nano).await?;
+    let calls: Vec<_> = transcript.pending_approvals().into_iter().map(|call| call.id).collect();
+    let message = transcript.latest_reply().expect("a message");
+    assert!(runs::answer(&nano, message, &calls, true).await?);
+    runs::enqueue(&nano, Trigger::Message, "This one joins").await?;
+    sandbox.finish_command();
+    reach(&nano, 4).await?;
+    settle(&nano).await?;
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .form([("message", "This one waits")])
+        .attach("files[]", Attachment::from_data("a,b", "data.csv"))
+        .await
+        .assert_redirect();
+    archive(&app, &user, &nano).await?;
+
+    // Nothing new gets in, and a refused file isn't kept...
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .attach("files[]", Attachment::from_data("a,b", "late.csv"))
+        .await
+        .assert_status(409);
+    assert_eq!(storage::disk("local")?.all_files("uploads").count().await, 1);
+
+    restore(&app, &user, &nano).await?;
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+
+    let restored = chat(&nano).await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped; 3]);
+    assert_eq!(restored["working"], false);
+    assert_eq!(restored["queued"][0]["text"], "This one waits");
+    assert_eq!(restored["queued"][0]["files"][0]["name"], "data.csv");
+
+    runs::enqueue(&nano, Trigger::Message, "Carry on").await?;
+    settle(&nano).await?;
+
+    assert_eq!(
+        said(&nano).await?,
+        ["Look around", "This one joins", "This one waits", "Carry on", "Back."]
+    );
+    assert_eq!(queued(&nano).await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn stopping_holds_messages_until_the_owner_writes_again(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (_http, requests) = answer_with(vec![
+        events(&calls_ls()),
+        events(&calls_ls()),
+        events(&says("Back.")),
+        events(&says("Sure.")),
+    ]);
+
+    start_command(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "This one joins").await?;
+    sandbox.finish_command();
+    reach(&nano, 4).await?;
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .form([("message", "This one waits")])
+        .attach("files[]", Attachment::fake_image("cat.png", 4, 4))
+        .await
+        .assert_redirect();
+
+    stop(&app, &user, &nano).await?;
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+
+    let stopped = chat(&nano).await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped; 3]);
+    assert_eq!(requests.lock().expect("lock").len(), 2);
+    assert_eq!(stopped["working"], false);
+    assert_eq!(stopped["queued"][0]["text"], "This one waits");
+    assert_eq!(stopped["queued"][0]["files"][0]["name"], "cat.png");
+
+    runs::enqueue(&nano, Trigger::Message, "Carry on").await?;
+    settle(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "Thanks").await?;
+    settle(&nano).await?;
+
+    assert_eq!(
+        said(&nano).await?,
+        [
+            "Look around",
+            "This one joins",
+            "This one waits",
+            "Carry on",
+            "Back.",
+            "Thanks",
+            "Sure."
+        ]
+    );
+    assert_eq!(queued(&nano).await?, 0);
+    assert_eq!(chat(&nano).await?["entries"][4]["files"][0]["name"], "cat.png");
+    assert!(
+        requests.lock().expect("lock")[2]
+            .to_string()
+            .contains("\"type\":\"image\"")
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failure_after_a_stop_does_not_start_the_stopped_messages(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (_http, requests) = answer_with(vec![events(&calls_ls()), events(&calls_ls()), refuses("no")]);
+
+    start_command(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "This one joins").await?;
+    sandbox.finish_command();
+    reach(&nano, 4).await?;
+    stop(&app, &user, &nano).await?;
+
+    runs::enqueue(&nano, Trigger::Message, "Carry on").await?;
+    settle(&nano).await?;
+
+    assert_eq!(
+        statuses(&nano).await?,
+        [RunStatus::Stopped, RunStatus::Stopped, RunStatus::Failed]
+    );
+    assert_eq!(requests.lock().expect("lock").len(), 3);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_without_a_model_waits_for_one(app: Application) -> laravel::Result<()> {
+    let (user, mut nano) = nano().await?;
+    let _disk = storage::fake("local")?;
+    app.swap(Sandbox::fake());
+    let (_http, requests) = answer_with(vec![events(&says("Hello!")), events(&says("Sure."))]);
+
+    // Its key can't be read, as after a lost APP_KEY, so the run ends before it starts...
+    connect(&user, &mut nano).await?;
+    let key = db::table("model_connections").value::<String>("encrypted_key").await?;
+    db::table("model_connections")
+        .update(db::values! { encrypted_key: "unreadable" })
+        .await?;
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .form([("message", "Hi")])
+        .attach("files[]", Attachment::from_data("a,b", "data.csv"))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "Anyone there?").await?;
+    settle(&nano).await?;
+
+    let failed = chat(&nano).await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Failed; 2]);
+    assert!(failed["error"].is_string());
+    assert_eq!(failed["working"], false);
+    assert_eq!(failed["entries"], json!([]));
+    assert_eq!(failed["queued"][0]["text"], "Hi");
+    assert_eq!(failed["queued"][0]["files"][0]["name"], "data.csv");
+    assert_eq!(failed["queued"][1]["text"], "Anyone there?");
+    assert_eq!(requests.lock().expect("lock").len(), 0);
+
+    db::table("model_connections")
+        .update(db::values! { encrypted_key: key })
+        .await?;
+    runs::enqueue(&nano, Trigger::Message, "Now?").await?;
+    settle(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "Thanks").await?;
+    settle(&nano).await?;
+
+    assert_eq!(
+        said(&nano).await?,
+        ["Hi", "Anyone there?", "Now?", "Hello!", "Thanks", "Sure."]
+    );
+    assert_eq!(queued(&nano).await?, 0);
+
+    let first = requests.lock().expect("lock")[0]["messages"].to_string();
+    for text in ["Hi", "Anyone there?", "Now?", "data.csv"] {
+        assert_eq!(first.matches(text).count(), 1, "{first}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_crash_after_a_stop_does_not_start_the_run_again(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
+
+    start_command(&nano).await?;
+    stop(&app, &user, &nano).await?;
+    db::table("runs").update(db::values! { status: "running" }).await?;
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped]);
+
+    Ok(())
+}
+
+/// Record a stop the way `runs::stop` does, for a run that ends before it hears of it.
+async fn mark_stopping() -> laravel::Result<()> {
+    db::table("runs")
+        .filter(db::col("status").is_in(["queued", "running"]))
+        .update(db::values! { stopping: true })
+        .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_run_that_fails_during_a_stop_counts_as_stopped(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (_http, requests) = answer_with(vec![events(&calls_ls()), events(&calls_ls()), refuses("no")]);
+
+    start_command(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "This one joins").await?;
+    sandbox.finish_command();
+    reach(&nano, 4).await?;
+    mark_stopping().await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped; 2]);
+    assert!(chat(&nano).await?["error"].is_null());
+    assert_eq!(requests.lock().expect("lock").len(), 3);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stopped_run_does_not_ask_for_approval(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    open_conversation(&nano).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
+    let runner = laravel::resolve::<Runner>().await?;
+
+    let held = runner.reserve(nano.id).expect("a free nano");
+    runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
+    mark_stopping().await?;
+    drop(held);
+    runner.wake(nano.id)?;
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped]);
+    assert_eq!(chat(&nano).await?["approvals"], json!([]));
+    assert!(Transcript::load(&nano).await?.pending_approvals().is_empty());
+    assert!(sandbox.commands().is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn held_messages_are_read_before_newer_ones(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    open_conversation(&nano).await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
+
+    runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
+    settle(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "First").await?;
+    runs::stop(&nano).await?;
+    drop(fake);
+
+    let _fake = NanoAgent::fake()
+        .reply("One file.")
+        .reply("Both.")
+        .prevent_stray_prompts();
+    let waiting = chat(&nano).await?;
+    let calls = vec![waiting["approvals"][0]["id"].as_str().unwrap_or_default().to_owned()];
+    let message = waiting["approvals_in"].as_u64().expect("a message");
+
+    assert!(runs::answer(&nano, message, &calls, true).await?);
+    runs::enqueue(&nano, Trigger::Message, "Second").await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    assert_eq!(
+        said(&nano).await?,
+        ["What's there?", "One file.", "First", "Second", "Both."]
+    );
+    assert_eq!(queued(&nano).await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn stopping_a_requeued_run_lets_go_of_what_joined_it(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (_http, _) = answer_with(vec![events(&calls_ls()), events(&calls_ls())]);
+
+    start_command(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "This one joins").await?;
+    sandbox.finish_command();
+    reach(&nano, 4).await?;
+    crash(&nano, 0).await?;
+    db::table("runs")
+        .filter(db::col("status").eq("running"))
+        .update(db::values! { status: "queued" })
+        .await?;
+
+    runs::stop(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped; 2]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn stopping_leaves_other_work_in_the_queue(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake_that_never_finishes());
+    let (_http, _) = answer_with(vec![events(&calls_ls()), events(&says("Report."))]);
+
+    start_command(&nano).await?;
+    runs::enqueue(&nano, Trigger::Recovery, "Write the report").await?;
+    stop(&app, &user, &nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped, RunStatus::Completed]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_saved_just_before_a_crash_is_not_repeated(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
+    app.swap(Sandbox::fake_that_never_finishes());
+
+    start_command(&nano).await?;
+    crash(&nano, 0).await?;
+    drop(fake);
+
+    // The framework saved it, and then the server died before the run said so...
+    db::table("runs").update(db::values! { prompt_saved: false }).await?;
+    let _fake = NanoAgent::fake().reply("Done.").prevent_stray_prompts();
+
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+
+    let said = said(&nano).await?;
+    assert_eq!(said.iter().filter(|text| *text == "Look around").count(), 1);
+    assert_eq!(said.last().map(String::as_str), Some("Done."));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn files_without_a_message_are_swept_up(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let _disk = storage::fake("local")?;
+    app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake().reply("Got it.").prevent_stray_prompts();
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .attach("files[]", Attachment::from_data("a,b", "data.csv"))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    let disk = storage::disk("local")?;
+    let kept = Upload::query().first_or_fail().await?.path;
+
+    for (path, hours) in [(kept.as_str(), 2), ("uploads/1/old", 2), ("uploads/1/new", 0)] {
+        if path != kept {
+            disk.put(path, "left behind").await?;
+        }
+
+        let file = std::fs::File::options()
+            .write(true)
+            .open(disk.path(path)?.expect("a local path"))?;
+        file.set_modified(std::time::SystemTime::now() - Duration::from_hours(hours))?;
+    }
+
+    app.tick("sweep-uploads").await?;
+
+    assert!(disk.exists(&kept).await?);
+    assert!(disk.exists("uploads/1/new").await?);
+    assert!(!disk.exists("uploads/1/old").await?);
+
+    // And there's a limit to what one nano keeps...
+    db::table("uploads").update(db::values! { size: 1_073_741_824 }).await?;
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .attach("files[]", Attachment::from_data("a,b", "data.csv"))
+        .await
+        .assert_invalid(&["files"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_crew_list_shows_replies_without_markdown(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let _fake = NanoAgent::fake()
+        .reply("## Plan\n\nSee **[this](https://a.test)**.")
+        .prevent_stray_prompts();
+
+    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    settle(&nano).await?;
+
+    app.get(format!("/nanos/{}", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("crew.0.preview", "Plan See this.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn files_have_limits(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let _disk = storage::fake("local")?;
+    let fake = NanoAgent::fake().prevent_stray_prompts();
+    let url = format!("/nanos/{}/messages", nano.id);
+
+    app.post(&url).acting_as(&user).await.assert_invalid(&["message"]);
+    app.post(&url)
+        .acting_as(&user)
+        .attach("files[]", Attachment::fake("big.bin", 10_241))
+        .await
+        .assert_invalid(&["files"]);
+
+    let mut many = app.post(&url).acting_as(&user);
+    for index in 0..5 {
+        many = many.attach("files[]", Attachment::fake(format!("{index}.bin"), 1));
+    }
+    many.await.assert_invalid(&["files"]);
+
+    assert_eq!(Run::query().count().await?, 0);
+    assert!(storage::disk("local")?.all_files("").next().await.is_none());
+    fake.assert_not_prompted();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_the_owner_gets_files_and_never_as_a_page(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = hire(&user, called("Pip")).await?;
+    let other = hire(&user, called("Dot")).await?;
+    let stranger = User::factory().create().await?;
+    let _disk = storage::fake("local")?;
+    app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake().reply("Got them.").prevent_stray_prompts();
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .attach("files[]", Attachment::fake_image("cat.png", 4, 4))
+        .attach(
+            "files[]",
+            Attachment::from_data("<!DOCTYPE html><script>alert(1)</script>", "page.html"),
+        )
+        .attach(
+            "files[]",
+            Attachment::from_data("<svg xmlns=\"http://www.w3.org/2000/svg\"/>", "x.svg"),
+        )
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    let uploads = Upload::query().order_by(Upload::id.asc()).get().await?;
+    let url = |nano: &Nano, upload: &Upload| format!("/nanos/{}/uploads/{}", nano.id, upload.id);
+
+    app.get(url(&nano, &uploads[0]))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_header("content-type", "image/png")
+        .assert_header("x-content-type-options", "nosniff");
+
+    for upload in &uploads[1..] {
+        app.get(url(&nano, upload))
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_header("content-type", "application/octet-stream")
+            .assert_header(
+                "content-disposition",
+                &format!("attachment; filename=\"{}\"", upload.name),
+            );
+    }
+
+    app.get(url(&nano, &uploads[0]))
+        .acting_as(&stranger)
+        .await
+        .assert_not_found();
+    app.get(url(&other, &uploads[0]))
+        .acting_as(&user)
+        .await
+        .assert_not_found();
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&stranger)
+        .attach("files[]", Attachment::fake_image("cat.png", 4, 4))
+        .await
+        .assert_not_found();
+
+    assert_eq!(Upload::query().count().await?, 3);
+
+    // Keeping what it remembered keeps no files...
+    app.delete(format!("/nanos/{}", nano.id))
+        .acting_as(&user)
+        .json(json!({ "keep_memory": true }))
+        .await
+        .assert_redirect();
+
+    assert_eq!(Upload::query().count().await?, 0);
+    assert!(storage::disk("local")?.all_files("").next().await.is_none());
+
+    Ok(())
+}

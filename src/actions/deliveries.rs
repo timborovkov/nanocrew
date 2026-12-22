@@ -1,0 +1,398 @@
+use std::collections::HashMap;
+
+use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message};
+use laravel::db::{self, values};
+use serde_json::json;
+
+use crate::actions::uploads;
+use crate::models::{Nano, Run, Trigger, Upload};
+use crate::services::sandbox::Sandbox;
+
+/// The status of a reply the provider never finished.
+const CUT_SHORT: &str = "cut_short";
+
+const MESSAGES: &str = "agent_conversation_messages";
+
+/// Providers take images of up to 5 MB, counted after an encoding that adds a third.
+const MAX_IMAGE_BYTES: u64 = 3_500_000;
+
+/// How much of the conversation's older images goes along with each request. Providers limit both
+/// the number of images and the size of the whole request.
+const MAX_OLDER_IMAGES: usize = 16;
+const MAX_OLDER_IMAGE_BYTES: u64 = 9_000_000;
+
+/// A message on its way to the model, with its files already on the nano's computer.
+pub struct Delivery {
+    run_id: u64,
+    said: String,
+    /// Tells the model where the files are. The owner never sees it.
+    note: Option<String>,
+    images: Vec<Image>,
+}
+
+struct Image {
+    reference: Attachment,
+    inline: Attachment,
+}
+
+impl Delivery {
+    pub async fn prepare(nano: &Nano, run: &Run) -> laravel::Result<Self> {
+        let files = uploads::of_runs(vec![run.id]).await?;
+        let mut lines = Vec::new();
+        let mut images = Vec::new();
+
+        for file in &files {
+            // A file that's gone is no reason to fail, because this message comes back until it's read...
+            let bytes = match uploads::read(file).await {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    laravel::report(error);
+                    lines.push(format!("- {} (couldn't be read)", file.name));
+                    continue;
+                }
+            };
+            let sandbox = laravel::resolve::<Sandbox>().await?;
+            let path = file.workspace_path();
+
+            // A message is still worth answering when its file can't be put in the workspace...
+            lines.push(match sandbox.write_file(&nano.sandbox, &path, &bytes).await {
+                Ok(()) => format!("- /workspace/{path} ({}, {} bytes)", file.media_type, file.size),
+                Err(error) => {
+                    laravel::report(error);
+                    format!("- {} (couldn't be put on your computer)", file.name)
+                }
+            });
+
+            if file.is_image() && file.size <= MAX_IMAGE_BYTES {
+                images.push(Image {
+                    reference: uploads::reference(file),
+                    inline: Attachment::from_bytes(&bytes, &file.media_type).name(&file.name),
+                });
+            }
+        }
+
+        Ok(Self {
+            run_id: run.id,
+            said: run.prompt.clone(),
+            note: (!lines.is_empty()).then(|| format!("Files sent with this message:\n{}", lines.join("\n"))),
+            images,
+        })
+    }
+
+    /// What the model reads.
+    pub fn text(&self) -> String {
+        match &self.note {
+            Some(note) => format!("{}\n\n{note}", self.said).trim_start().to_owned(),
+            None => self.said.clone(),
+        }
+    }
+
+    pub fn attachments(&self) -> impl Iterator<Item = Attachment> {
+        self.images.iter().map(|image| image.inline.clone())
+    }
+
+    /// The message to send now, images and all.
+    pub fn message(&self) -> Message {
+        Message::user_with_attachments(self.text(), self.attachments().collect())
+    }
+
+    /// The message to save. It points to its images, and the framework reads them when it loads
+    /// the conversation.
+    fn saved(&self) -> laravel::Result<String> {
+        let images = self.images.iter().map(|image| image.reference.clone()).collect();
+
+        Ok(serde_json::to_string(&Message::user_with_attachments(
+            self.text(),
+            images,
+        ))?)
+    }
+
+    /// Add the message to the conversation. Do it in the transaction that changes its run.
+    pub async fn save(&self, nano: &Nano) -> laravel::Result<u64> {
+        let id = db::table(MESSAGES)
+            .insert_get_id(
+                values! {
+                    conversation_id: nano.conversation_id.as_str(),
+                    agent: "NanoAgent",
+                    role: "user",
+                    status: "completed",
+                    content: self.said.as_str(),
+                    payload: self.saved()?,
+                    meta: json!({ "trigger": Trigger::Message, "run_id": self.run_id }).to_string(),
+                    created_at: laravel::now(),
+                },
+                "id",
+            )
+            .await?;
+
+        Ok(u64::try_from(id)?)
+    }
+
+    /// Write down that the framework saved the message. It saves the note as if the owner had
+    /// written it, and a copy of every image, so tidy that too.
+    pub async fn settle(&self, conversation_id: &str) -> laravel::Result<()> {
+        let (said, payload, run_id) = (self.said.as_str(), self.saved()?, self.run_id);
+
+        db::transaction(async |_tx| {
+            if self.note.is_some() {
+                db::query!(
+                    "UPDATE agent_conversation_messages SET content = {said}, payload = {payload}
+                    WHERE conversation_id = {conversation_id} AND role = 'user'
+                    AND json_extract(meta, '$.run_id') = {run_id}"
+                )
+                .update()
+                .await?;
+            }
+
+            mark_saved(run_id).await
+        })
+        .await
+    }
+}
+
+/// Whether a run's message is in the conversation already, because the server died before that
+/// was written down. If so, write it down now.
+pub async fn recognise(nano: &Nano, run: &Run) -> laravel::Result<bool> {
+    let (conversation_id, run_id) = (nano.conversation_id.as_str(), run.id);
+
+    let saved = db::query!(
+        "SELECT id FROM agent_conversation_messages WHERE conversation_id = {conversation_id}
+        AND role = 'user' AND json_extract(meta, '$.run_id') = {run_id}"
+    )
+    .scalar::<u64>()
+    .await?;
+
+    if saved.is_some() {
+        Delivery::prepare(nano, run).await?.settle(conversation_id).await?;
+    }
+
+    Ok(saved.is_some())
+}
+
+/// Put a message that was held back in the conversation, without starting work on it.
+pub async fn catch_up(nano: &Nano, run: &Run) -> laravel::Result<()> {
+    if recognise(nano, run).await? {
+        return Ok(());
+    }
+
+    let delivery = Delivery::prepare(nano, run).await?;
+
+    db::transaction(async |_tx| {
+        delivery.save(nano).await?;
+        mark_saved(run.id).await
+    })
+    .await
+}
+
+async fn mark_saved(run_id: u64) -> laravel::Result<()> {
+    Run::query()
+        .filter(Run::id.eq(run_id))
+        .update()
+        .prompt_saved(true)
+        .await?;
+
+    Ok(())
+}
+
+#[derive(db::FromRow)]
+struct WithImages {
+    id: u64,
+    payload: String,
+}
+
+/// Room for the images of earlier messages. Spend it on the newest first.
+struct Room {
+    sizes: HashMap<String, u64>,
+    count: usize,
+    bytes: u64,
+}
+
+impl Room {
+    async fn of(nano: &Nano) -> laravel::Result<Self> {
+        let uploads = Upload::query().filter(Upload::nano_id.eq(nano.id)).get().await?;
+
+        Ok(Self {
+            sizes: uploads.into_iter().map(|upload| (upload.path, upload.size)).collect(),
+            count: 0,
+            bytes: 0,
+        })
+    }
+
+    /// Drop a message's images that don't fit any more. Returns whether there were any.
+    fn trim(&mut self, message: &mut Message) -> bool {
+        let before = message.content.len();
+
+        message.content.retain(|part| match part {
+            ContentPart::Attachment(image) => self.fits(image),
+            _ => true,
+        });
+
+        message.content.len() < before
+    }
+
+    fn fits(&mut self, image: &Attachment) -> bool {
+        self.count += 1;
+        self.bytes += match &image.source {
+            AttachmentSource::Storage { path, .. } => self.sizes.get(path).copied(),
+            AttachmentSource::Base64 { data } => u64::try_from(data.len() / 4 * 3).ok(),
+            _ => None,
+        }
+        .unwrap_or(MAX_IMAGE_BYTES);
+
+        self.count <= MAX_OLDER_IMAGES && self.bytes <= MAX_OLDER_IMAGE_BYTES
+    }
+}
+
+/// Stop sending the oldest images to the model, once there are too many to send every time.
+pub async fn forget_older_images(nano: &Nano) -> laravel::Result<()> {
+    let rows = with_images(nano, 0).await?;
+
+    if rows.is_empty() {
+        return Ok(());
+    }
+
+    let mut room = Room::of(nano).await?;
+
+    for row in rows {
+        let mut message: Message = serde_json::from_str(&row.payload)?;
+
+        if room.trim(&mut message) {
+            replace(row.id, &message).await?;
+        }
+    }
+
+    Ok(())
+}
+
+/// The same for messages that are about to be sent. The last one is new, and keeps its images.
+pub async fn trim_older_images(nano: &Nano, messages: &mut [Message]) -> laravel::Result<()> {
+    let mut room = Room::of(nano).await?;
+
+    for message in messages.iter_mut().rev().skip(1) {
+        room.trim(message);
+    }
+
+    Ok(())
+}
+
+/// Stop sending images the model has never replied to, because one the provider turns down would
+/// make every later request fail too. Returns whether there were any.
+pub async fn forget_unanswered_images(nano: &Nano) -> laravel::Result<bool> {
+    let rows = with_images(nano, last_reply(nano).await?).await?;
+    let any = !rows.is_empty();
+
+    for row in rows {
+        let mut message: Message = serde_json::from_str(&row.payload)?;
+
+        message
+            .content
+            .retain(|part| !matches!(part, ContentPart::Attachment(_)));
+        replace(row.id, &message).await?;
+    }
+
+    Ok(any)
+}
+
+/// The id of the model's latest message in the conversation, or 0.
+async fn last_reply(nano: &Nano) -> laravel::Result<u64> {
+    let latest = db::table(MESSAGES)
+        .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
+        .filter(db::col("role").eq("assistant"))
+        .order_by(db::col("id").desc())
+        .value::<u64>("id")
+        .await?;
+
+    Ok(latest.unwrap_or(0))
+}
+
+/// The id of the last message in which the nano said something to its owner, or 0. A command on
+/// its own answers nobody, and neither does a reply that broke off.
+pub async fn last_answer(nano: &Nano) -> laravel::Result<u64> {
+    let conversation_id = nano.conversation_id.as_str();
+
+    let latest = db::query!(
+        "SELECT id FROM agent_conversation_messages WHERE conversation_id = {conversation_id}
+        AND role = 'assistant' AND status != {CUT_SHORT} AND TRIM(content, ' \t\r\n') != ''
+        ORDER BY id DESC LIMIT 1"
+    )
+    .scalar::<u64>()
+    .await?;
+
+    Ok(latest.unwrap_or(0))
+}
+
+/// Note that the reply the framework just saved is only a part of one.
+pub async fn mark_cut_short(nano: &Nano) -> laravel::Result<()> {
+    db::table(MESSAGES)
+        .filter(db::col("id").eq(last_reply(nano).await?))
+        .update(values! { status: CUT_SHORT })
+        .await?;
+
+    Ok(())
+}
+
+/// Messages with images the model still gets, newest first.
+async fn with_images(nano: &Nano, after: u64) -> laravel::Result<Vec<WithImages>> {
+    let conversation_id = nano.conversation_id.as_str();
+
+    // Quotes in what people write are escaped, so only a real attachment matches...
+    db::query!(
+        r#"SELECT id, payload FROM agent_conversation_messages
+        WHERE conversation_id = {conversation_id} AND id > {after} AND role = 'user'
+        AND payload LIKE '%"type":"attachment"%' ORDER BY id DESC"#
+    )
+    .select_as()
+    .await
+}
+
+async fn replace(id: u64, message: &Message) -> laravel::Result<()> {
+    db::table(MESSAGES)
+        .filter(db::col("id").eq(id))
+        .update(values! { payload: serde_json::to_string(message)? })
+        .await?;
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_images(count: usize) -> Message {
+        let images = vec![Attachment::from_bytes(b"cat", "image/png"); count];
+
+        Message::user_with_attachments("Look", images)
+    }
+
+    #[test]
+    fn the_newest_of_the_older_images_are_kept() {
+        let mut messages: Vec<_> = (0..6).map(|_| with_images(4)).collect();
+        let mut room = Room {
+            sizes: HashMap::new(),
+            count: 0,
+            bytes: 0,
+        };
+
+        for message in messages.iter_mut().rev() {
+            room.trim(message);
+        }
+
+        let kept: Vec<_> = messages.iter().map(|message| message.attachments().count()).collect();
+
+        assert_eq!(kept, [0, 0, 4, 4, 4, 4]);
+    }
+
+    #[test]
+    fn large_images_run_out_of_room_sooner() {
+        let mut message =
+            Message::user_with_attachments("Look", vec![Attachment::from_storage_disk("local", "big"); 4]);
+        let mut room = Room {
+            sizes: HashMap::from([("big".to_owned(), 4_000_000)]),
+            count: 0,
+            bytes: 0,
+        };
+
+        assert!(room.trim(&mut message));
+        assert_eq!(message.attachments().count(), 2);
+    }
+}

@@ -88,6 +88,32 @@ async fn an_interrupted_command_really_ends() -> laravel::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn written_files_can_be_used_by_commands() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+    let bytes: Vec<u8> = (0..=255).cycle().take(3_000_000).collect();
+
+    sandbox.write_file(&name, "uploads/1/-it's $HOME.bin", &bytes).await?;
+    sandbox.write_file(&name, "uploads/2/empty", b"").await?;
+
+    let sizes = sandbox
+        .run(
+            &name,
+            "wc -c < \"uploads/1/-it's \\$HOME.bin\"; wc -c < uploads/2/empty; ls uploads/1",
+        )
+        .await?;
+    let start = sandbox
+        .run(&name, "head -c 300 uploads/1/* | tail -c 44 | od -An -tu1 -N3")
+        .await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!(sizes.output, "3000000\n0\n-it's $HOME.bin\n");
+    assert_eq!(start.output.split_whitespace().collect::<Vec<_>>(), ["0", "1", "2"]);
+
+    Ok(())
+}
+
 #[laravel::test]
 #[ignore = "needs Docker"]
 async fn archiving_ends_what_runs_in_the_background(_app: Application) -> laravel::Result<()> {

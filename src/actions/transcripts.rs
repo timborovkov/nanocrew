@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use laravel::ai::{ContentPart, Message, PendingApproval, Role, ToolCall, ToolOutput, ToolResult};
@@ -6,6 +7,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::actions::uploads::Sent;
 use crate::models::{Nano, Trigger};
 
 const MAX_ROWS: u64 = 200;
@@ -21,6 +23,7 @@ pub enum Entry {
         text: String,
         /// What started this, for messages nobody typed.
         trigger: Trigger,
+        files: Vec<Sent>,
         at: Timestamp,
     },
     Used(ToolUse),
@@ -50,6 +53,7 @@ pub struct Draft {
 struct Row {
     id: u64,
     status: String,
+    content: String,
     payload: String,
     meta: Option<String>,
     created_at: Timestamp,
@@ -58,13 +62,25 @@ struct Row {
 #[derive(Default, Deserialize)]
 struct Meta {
     trigger: Option<Trigger>,
+    run_id: Option<u64>,
 }
 
 struct Saved {
     id: u64,
     message: Message,
+    /// What the owner wrote. The model may have been told more, such as where files are.
+    said: String,
     trigger: Trigger,
+    run_id: Option<u64>,
     at: Timestamp,
+}
+
+impl Saved {
+    /// The run this message started, unless it only says the server came back.
+    fn asked_by(&self) -> Option<u64> {
+        self.run_id
+            .filter(|_| self.message.role == Role::User && self.trigger != Trigger::Recovery)
+    }
 }
 
 pub struct Transcript {
@@ -135,7 +151,7 @@ impl Draft {
 impl Transcript {
     pub async fn load(nano: &Nano) -> laravel::Result<Self> {
         let mut rows = db::table("agent_conversation_messages")
-            .select(["id", "status", "payload", "meta", "created_at"])
+            .select(["id", "status", "content", "payload", "meta", "created_at"])
             .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
             .order_by(db::col("id").desc())
             .limit(MAX_ROWS)
@@ -164,6 +180,8 @@ impl Transcript {
             messages.push(Saved {
                 id: row.id,
                 message,
+                said: row.content,
+                run_id: meta.run_id,
                 trigger: meta.trigger.unwrap_or(Trigger::Message),
                 at: row.created_at,
             });
@@ -175,10 +193,32 @@ impl Transcript {
         })
     }
 
-    pub fn entries(&self) -> Vec<Entry> {
+    /// The runs whose message is in this part of the conversation.
+    pub fn run_ids(&self) -> Vec<u64> {
+        self.messages.iter().filter_map(Saved::asked_by).collect()
+    }
+
+    /// What to show, with the files that came with each run's message.
+    pub fn entries(&self, files: &HashMap<u64, Vec<Sent>>) -> Vec<Entry> {
         let mut entries = Vec::new();
 
         for saved in &self.messages {
+            if saved.message.role == Role::User {
+                entries.push(Entry::Said {
+                    key: format!("{}-0", saved.id),
+                    by: Role::User,
+                    text: saved.said.clone(),
+                    trigger: saved.trigger,
+                    files: saved
+                        .asked_by()
+                        .and_then(|run_id| files.get(&run_id).cloned())
+                        .unwrap_or_default(),
+                    at: saved.at,
+                });
+
+                continue;
+            }
+
             for (index, part) in saved.message.content.iter().enumerate() {
                 match part {
                     ContentPart::Text { text } if !text.is_empty() => entries.push(Entry::Said {
@@ -186,6 +226,7 @@ impl Transcript {
                         by: saved.message.role,
                         text: text.clone(),
                         trigger: saved.trigger,
+                        files: Vec::new(),
                         at: saved.at,
                     }),
                     ContentPart::ToolCall(call) => {

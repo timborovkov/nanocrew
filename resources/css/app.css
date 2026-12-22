@@ -3,6 +3,7 @@
 @import 'tw-animate-css';
 @import './tokens.css';
 @import './variants.css';
+@import './chat.css';
 
 @source '../js';
 

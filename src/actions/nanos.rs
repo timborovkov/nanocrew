@@ -2,8 +2,8 @@ use laravel::db::{self, values};
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 
-use crate::actions::runs;
 use crate::actions::transcripts::Transcript;
+use crate::actions::{runs, steering, uploads};
 use crate::models::{Color, Memory, Nano, Run, RunStatus, User};
 use crate::services::sandbox::Sandbox;
 
@@ -115,7 +115,8 @@ pub async fn edit(nano: &Nano, edit: &Edit) -> laravel::Result<bool> {
     .await
 }
 
-/// Set a nano aside. What it had left to do is dropped, and everything it has stays.
+/// Set a nano aside. What it had left to do is dropped, and everything it has stays. Messages it
+/// hasn't read stay in the chat, as they do after a stop.
 ///
 /// The caller holds `Runner::reserve`, so nothing is running.
 pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
@@ -139,7 +140,7 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
         })
         .await?;
 
-        Ok(())
+        steering::let_go(nano).await
     })
     .await?;
 
@@ -164,6 +165,8 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
         tracing::warn!(sandbox = nano.sandbox, %error, "couldn't remove a retired nano's container");
     }
 
+    let nano_id = nano.id;
+
     db::transaction(async |_tx| {
         if keep_memory {
             update!(Memory::query().filter(Memory::nano_id.eq(nano.id)) {
@@ -186,5 +189,6 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
     })
     .await?;
 
-    Ok(())
+    // Afterwards, so a file sent meanwhile has no nano to belong to and cleans up after itself...
+    uploads::remove_all(nano_id).await
 }

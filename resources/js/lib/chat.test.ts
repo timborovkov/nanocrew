@@ -35,6 +35,7 @@ const said = (text: string): Entry => ({
     by: 'assistant',
     text,
     trigger: 'message',
+    files: [],
 });
 
 describe('currentEntries', () => {

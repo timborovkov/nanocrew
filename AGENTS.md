@@ -6,7 +6,7 @@ Self-hosted AI teammates, called nanos. Each nano has a job, a memory, a convers
 
 1. Anything that wants a nano to work calls `actions::runs::enqueue` with a `Trigger`. That saves a row in `runs` and wakes the `Runner`.
 2. `services::runner` works through each nano's queued runs, one at a time per nano, as background work that outlives the request.
-3. `actions::runs` picks the run's `ChosenModel`, runs `NanoAgent` and follows its events. `run_command` pauses for approval unless the nano's `auto_approve` is on. The run is then `waiting` until `approvals::store` queues it again.
+3. `actions::runs` picks the run's `ChosenModel`, runs `NanoAgent` and follows its events. `run_command` pauses for approval unless the nano's `auto_approve` is on. The run is then `waiting` until `approvals::store` queues it again. Between steps, `actions::steering` adds messages the owner sent meanwhile. Their runs become `steered`, and go back to `queued` if the run ends before it says something to the owner.
 4. The framework stores each finished step. `actions::transcripts` turns those rows into what the page shows. Until a step is stored, it's a `Draft`.
 5. `services::feed` tells the owner's open pages that something changed, and they read their props again. Only drafts carry data.
 
@@ -15,8 +15,11 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 ## Rules to keep
 
 - Every handler that takes a `Nano` must check `NanoPolicy::manage`. Other people's nanos are a 404.
-- Work a nano does always goes through `runs::enqueue`, never straight to `NanoAgent`, so it survives a restart.
+- Work a nano does always goes through `runs::enqueue` (`enqueue_with_files` for a message with files), never straight to `NanoAgent`, so it survives a restart.
 - Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens.
+- When the owner says stop, call `runs::stop`, not `Runner::stop`. It also stops every message they sent before. Runs with other triggers keep their place in the queue.
+- A message whose run ended before the nano read it stays in the chat, whether the run was stopped, archived or failed. The nano reads it when the owner writes again.
+- End a run with `finish` in `actions::runs`, so messages it never replied to are released.
 - An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.
 - After saving something a page shows, call `Feed::changed`. Add the prop's name to `LIVE_PROPS` in `resources/js/lib/feed.ts`.
 - A provider key never leaves the server. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
@@ -51,7 +54,7 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/actions/` — Hiring, archiving and retiring nanos, their memory, doing runs, reading chats and transcripts.
+- `src/actions/` — Hiring, archiving and retiring nanos, their memory, doing runs, taking in messages and files, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
 - `src/services/` — The Docker sandbox, the runner, the feed, and model providers.
 - `src/config/` — Application configuration structs.

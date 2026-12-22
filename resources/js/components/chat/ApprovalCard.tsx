@@ -27,7 +27,10 @@ export default function ApprovalCard({ nanoId, messageId, calls }: Props) {
     }
 
     return (
-        <section aria-label="Needs your OK" className="flex flex-wrap items-center gap-3">
+        <section
+            aria-label="Needs your OK"
+            className="flex max-w-[39rem] flex-wrap items-center gap-3 rounded-2xl bg-muted px-4 py-3"
+        >
             <p className="flex-1 text-body font-medium">
                 {calls.length === 1 ? 'Run this command?' : `Run these ${calls.length} commands?`}
             </p>
