@@ -1,4 +1,5 @@
 pub mod approval_rule;
+pub mod leftover_computer;
 pub mod memory;
 pub mod model_connection;
 pub mod nano;
@@ -11,6 +12,7 @@ pub mod usage_record;
 pub mod user;
 
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
+pub use leftover_computer::LeftoverComputer;
 pub use memory::{Memory, MemoryPolicy};
 pub use model_connection::{ListedModel, ModelConnection, ModelConnectionPolicy, Provider};
 pub use nano::{Color, Nano, NanoPolicy};

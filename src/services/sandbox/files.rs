@@ -6,9 +6,8 @@ use laravel::stream::{Stream, try_stream};
 use laravel::time::Timestamp;
 use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
-use tokio::process::Child;
 
-use super::docker::{finish_script, spawn_script, unavailable};
+use super::docker::{Docker, End, unavailable};
 use super::{Mode, Sandbox};
 
 /// The largest file a nano or its owner can save in one go.
@@ -55,8 +54,8 @@ pub enum Kind {
 /// A file being read out of a container.
 pub struct FileStream {
     output: Pin<Box<dyn AsyncRead + Send>>,
-    /// Ends with this, so a download nobody wants any more stops.
-    _child: Option<Child>,
+    /// Goes with this, so a download nobody wants any more stops.
+    _end: Option<End>,
     left: u64,
 }
 
@@ -84,14 +83,22 @@ impl FileStream {
         }
     }
 
-    async fn open(name: &str, path: &WorkspacePath, limit: u64) -> laravel::Result<Self> {
+    async fn open(docker: &Docker, name: &str, path: &WorkspacePath, limit: u64) -> laravel::Result<Self> {
         let limit = limit.to_string();
         let arguments = ["read", &path.folder, &path.name, &limit, ""];
-        let mut child = spawn_script(name, &[], DOWNLOAD_TIME_LIMIT, SCRIPT, &arguments)?;
-        let output = child.stdout.take().ok_or_else(|| unavailable("no output pipe"))?;
+        let process = docker
+            .start_script(
+                name,
+                &[],
+                DOWNLOAD_TIME_LIMIT,
+                (SCRIPT, arguments.as_slice()),
+                &[],
+                None,
+            )
+            .await?;
 
         // The size comes first, or nothing at all if the script gave up...
-        let mut output = BufReader::new(output);
+        let mut output = BufReader::new(process.output);
         let mut size = String::new();
         (&mut output).take(32).read_line(&mut size).await.map_err(unavailable)?;
 
@@ -99,14 +106,13 @@ impl FileStream {
             Ok(size) if size <= MAX_DOWNLOAD_BYTES => size,
             _ => {
                 drop(output);
-                let status = child.wait().await.map_err(unavailable)?;
-                return Err(path.explain(status.code()));
+                return Err(path.explain(process.end.await?.code));
             }
         };
 
         Ok(Self {
             output: Box::pin(output),
-            _child: Some(child),
+            _end: Some(process.end),
             left,
         })
     }
@@ -137,12 +143,13 @@ impl Sandbox {
     pub async fn view_folder(&self, name: &str, folder: &str) -> laravel::Result<Folder> {
         let path = WorkspacePath::folder(folder)?;
 
-        if let Mode::Fake(fake) = &self.mode {
-            return fake.list(&path.folder).ok_or_else(|| path.explain(None));
-        }
+        let docker = match &self.mode {
+            Mode::Docker(docker) => docker,
+            Mode::Fake(fake) => return fake.list(&path.folder).ok_or_else(|| path.explain(None)),
+        };
 
         let limit = (MAX_ENTRIES + 1).to_string();
-        let listing = script(name, "list", &path, &limit, &[], MAX_LISTING_BYTES).await?;
+        let listing = script(docker, name, "list", &path, &limit, &[], MAX_LISTING_BYTES).await?;
 
         Ok(Folder::parse(&listing))
     }
@@ -150,15 +157,18 @@ impl Sandbox {
     pub async fn view_file(&self, name: &str, path: &str, limit: usize) -> laravel::Result<Vec<u8>> {
         let path = WorkspacePath::file(path)?;
 
-        if let Mode::Fake(fake) = &self.mode {
-            return fake
-                .read(&path.full())
-                .filter(|bytes| bytes.len() <= limit)
-                .ok_or_else(|| path.explain(Some(40)));
-        }
+        let docker = match &self.mode {
+            Mode::Docker(docker) => docker,
+            Mode::Fake(fake) => {
+                return fake
+                    .read(&path.full())
+                    .filter(|bytes| bytes.len() <= limit)
+                    .ok_or_else(|| path.explain(Some(40)));
+            }
+        };
 
         // The size and its line break come before the contents...
-        let output = script(name, "read", &path, &limit.to_string(), &[], limit + 32).await?;
+        let output = script(docker, name, "read", &path, &limit.to_string(), &[], limit + 32).await?;
         let start = output.iter().position(|byte| *byte == b'\n').map_or(0, |end| end + 1);
 
         Ok(output[start..].to_vec())
@@ -169,14 +179,14 @@ impl Sandbox {
         let path = WorkspacePath::file(path)?;
 
         match &self.mode {
-            Mode::Docker(_) => FileStream::open(name, &path, MAX_DOWNLOAD_BYTES).await,
+            Mode::Docker(docker) => FileStream::open(docker, name, &path, MAX_DOWNLOAD_BYTES).await,
             Mode::Fake(fake) => {
                 let bytes = fake.read(&path.full()).ok_or_else(|| path.explain(Some(40)))?;
 
                 Ok(FileStream {
                     left: bytes.len() as u64,
                     output: Box::pin(Cursor::new(bytes)),
-                    _child: None,
+                    _end: None,
                 })
             }
         }
@@ -191,11 +201,12 @@ impl Sandbox {
     pub async fn delete_file(&self, name: &str, path: &str) -> laravel::Result<()> {
         let path = WorkspacePath::file(path)?;
 
-        if let Mode::Fake(fake) = &self.mode {
-            return fake.delete(&path.full()).ok_or_else(|| path.explain(Some(40)));
-        }
+        let docker = match &self.mode {
+            Mode::Docker(docker) => docker,
+            Mode::Fake(fake) => return fake.delete(&path.full()).ok_or_else(|| path.explain(Some(40))),
+        };
 
-        script(name, "delete", &path, "0", &[], 0).await?;
+        script(docker, name, "delete", &path, "0", &[], 0).await?;
 
         Ok(())
     }
@@ -207,21 +218,20 @@ impl Sandbox {
             return Err(path.explain(Some(43)));
         }
 
-        if let Mode::Fake(fake) = &self.mode {
-            return if fake.write(path.full(), bytes, action == "write") {
-                Ok(())
-            } else {
-                Err(path.explain(Some(42)))
-            };
-        }
+        let docker = match &self.mode {
+            Mode::Docker(docker) => docker,
+            Mode::Fake(fake) if fake.write(path.full(), bytes, action == "write") => return Ok(()),
+            Mode::Fake(_) => return Err(path.explain(Some(42))),
+        };
 
-        script(name, action, &path, &bytes.len().to_string(), bytes, 0).await?;
+        script(docker, name, action, &path, &bytes.len().to_string(), bytes, 0).await?;
 
         Ok(())
     }
 }
 
 async fn script(
+    docker: &Docker,
     name: &str,
     action: &str,
     path: &WorkspacePath,
@@ -231,9 +241,12 @@ async fn script(
 ) -> laravel::Result<Vec<u8>> {
     let token = laravel::str::uuid7().to_string();
     let arguments = [action, &path.folder, &path.name, limit, &token];
-    let child = spawn_script(name, &[], TIME_LIMIT, SCRIPT, &arguments)?;
+    let script = (SCRIPT, arguments.as_slice());
 
-    match finish_script(child, input, TIME_LIMIT, max_output).await? {
+    match docker
+        .run_script(name, &[], TIME_LIMIT, script, input, max_output)
+        .await?
+    {
         (Some(0), output) => Ok(output),
         (code, _) => Err(path.explain(code)),
     }

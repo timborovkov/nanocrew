@@ -1,10 +1,11 @@
 use laravel::db::{self, values};
 use laravel::model::{create, update};
+use laravel::prelude::Inject;
 use laravel::time::Timestamp;
 
 use crate::actions::transcripts::Transcript;
 use crate::actions::{routine_runs, routines, runs, steering, uploads};
-use crate::models::{ApprovalMode, Color, Memory, Nano, Run, RunStatus, UsageRecord, User};
+use crate::models::{ApprovalMode, Color, LeftoverComputer, Memory, Nano, Run, RunStatus, UsageRecord, User};
 use crate::services::sandbox::Sandbox;
 
 /// The participant type stored conversations are filed under.
@@ -171,8 +172,10 @@ pub async fn restore(nano: &mut Nano) -> laravel::Result<()> {
 
 /// Delete a nano. `keep_memory` leaves what it remembered to the rest of the crew.
 pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel::Result<()> {
-    if let Err(error) = sandbox.retire(&nano.sandbox).await {
-        tracing::warn!(sandbox = nano.sandbox, %error, "couldn't remove a retired nano's container");
+    let removed = sandbox.retire(&nano.sandbox).await;
+
+    if let Err(error) = &removed {
+        tracing::warn!(sandbox = nano.sandbox, %error, "couldn't remove a retired nano's computer, will try again");
     }
 
     let nano_id = nano.id;
@@ -203,6 +206,10 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
             .delete()
             .await?;
 
+        if removed.is_err() {
+            create!(LeftoverComputer { sandbox: &nano.sandbox }).await?;
+        }
+
         nano.delete().await
     })
     .await;
@@ -216,4 +223,18 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
 
     // Afterwards, so a file sent meanwhile has no nano to belong to and cleans up after itself...
     uploads::remove_all(nano_id).await
+}
+
+/// Remove what `retire` couldn't. Otherwise the files stay for good, and on Railway a machine does too.
+pub async fn remove_leftover_computers(sandbox: Inject<Sandbox>) -> laravel::Result<()> {
+    for leftover in LeftoverComputer::query().get().await? {
+        match sandbox.retire(&leftover.sandbox).await {
+            Ok(()) => leftover.delete().await?,
+            Err(error) => {
+                tracing::warn!(sandbox = leftover.sandbox, %error, "still couldn't remove a deleted nano's computer");
+            }
+        }
+    }
+
+    Ok(())
 }

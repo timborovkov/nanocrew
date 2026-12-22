@@ -5,7 +5,7 @@ use laravel::validation::InvalidInput;
 use laravel::{Application, inertia, model};
 use serde_json::json;
 
-use crate::actions::{routine_runs, uploads, usage};
+use crate::actions::{nanos, routine_runs, uploads, usage};
 use crate::config::services::{Proxies, TrustedProxies};
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
@@ -60,6 +60,10 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.hour(), uploads::sweep)
                 .name("sweep-uploads")
+                .when(|host| host.is_server());
+            ticks
+                .every(10.minutes(), nanos::remove_leftover_computers)
+                .name("remove-leftover-computers")
                 .when(|host| host.is_server());
         })
         .with_routing(|routing, _| {
