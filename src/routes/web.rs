@@ -3,8 +3,9 @@ use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    approvals, archives, computers, connection_tests, feed, files, images, memories, messages, model_choices,
-    model_connections, nanos, registrations, screenshots, sessions, settings, shared_memories, stops, uploads,
+    approval_rules, approval_settings, approvals, archives, computers, connection_tests, feed, files, images, memories,
+    messages, model_choices, model_connections, nanos, registrations, screenshots, sessions, settings, shared_memories,
+    stops, uploads,
 };
 
 pub fn routes(route: &mut Router) {
@@ -69,6 +70,12 @@ pub fn routes(route: &mut Router) {
         route.delete("/settings/models/{model_connection}", model_connections::destroy);
         route.post("/settings/models/{model_connection}/test", connection_tests::store);
         route.put("/settings/main-model", model_choices::main);
+        route.get("/settings/approvals", approval_settings::index);
+        route.put("/settings/approvals", approval_settings::update);
+        route.put("/settings/approval-model", model_choices::approvals);
+        route.post("/settings/approval-rules", approval_rules::store);
+        route.patch("/settings/approval-rules/{approval_rule}", approval_rules::update);
+        route.delete("/settings/approval-rules/{approval_rule}", approval_rules::destroy);
     });
 
     // Answers guests itself, so logging in never lands someone on a stream...

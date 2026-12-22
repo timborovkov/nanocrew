@@ -30,7 +30,7 @@ pub struct ModelGroup {
     models: Vec<ListedModel>,
 }
 
-/// The model nanos use when they don't have their own.
+/// A model someone picked for all of their nanos.
 #[derive(Serialize)]
 pub struct MainModel {
     connection_id: Option<u64>,
@@ -60,6 +60,21 @@ pub fn main_model(user: &User) -> MainModel {
             name: server.clone(),
             server,
         },
+    }
+}
+
+/// The model that checks actions on Auto. Empty until someone picks one, and again when it's gone.
+pub fn approval_model(user: &User) -> MainModel {
+    let server = chosen_model::server_model();
+    let name = user
+        .approval_model_name
+        .clone()
+        .filter(|name| user.approval_connection_id.is_some() || server.as_ref() == Some(name));
+
+    MainModel {
+        connection_id: user.approval_connection_id,
+        name,
+        server,
     }
 }
 
@@ -255,6 +270,13 @@ pub async fn remove(connection: ModelConnection) -> laravel::Result<()> {
             .update()
             .model_connection_id(None::<u64>)
             .model_name(None::<String>)
+            .await?;
+
+        User::query()
+            .filter(User::approval_connection_id.eq(connection.id))
+            .update()
+            .approval_connection_id(None::<u64>)
+            .approval_model_name(None::<String>)
             .await?;
 
         Nano::query()

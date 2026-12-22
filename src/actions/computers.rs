@@ -113,9 +113,18 @@ pub async fn load(nano: &Nano, sandbox: &Sandbox, folder: String, file: Option<S
     Ok(computer)
 }
 
-/// Take a screenshot and keep it, dropping the oldest ones.
-pub async fn take_screenshot(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<Screenshot> {
+/// Take a screenshot and keep it, dropping the oldest ones. `refuses` says why the page at an address
+/// may not be shown.
+pub async fn take_screenshot(
+    nano: &Nano,
+    sandbox: &Sandbox,
+    refuses: impl Fn(&str) -> Option<String>,
+) -> laravel::Result<Screenshot> {
     let (address, image) = sandbox.screenshot(&nano.sandbox).await?;
+
+    if let Some(reason) = refuses(&address) {
+        return Err(laravel::abort_with(403, reason));
+    }
 
     let screenshot = create!(Screenshot {
         nano: nano,

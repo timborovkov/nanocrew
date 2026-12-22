@@ -747,7 +747,7 @@ async fn archiving_holds_messages_until_the_owner_writes_again(app: Application)
         .reply("Back.")
         .prevent_stray_prompts();
 
-    db::table("nanos").update(db::values! { auto_approve: false }).await?;
+    db::table("nanos").update(db::values! { approval_mode: "ask" }).await?;
     start_command(&nano).await?;
     settle(&nano).await?;
 
@@ -767,6 +767,7 @@ async fn archiving_holds_messages_until_the_owner_writes_again(app: Application)
         .attach("files[]", Attachment::from_data("a,b", "data.csv"))
         .await
         .assert_redirect();
+    settle(&nano).await?;
     archive(&app, &user, &nano).await?;
 
     // Nothing new gets in, and a refused file isn't kept...

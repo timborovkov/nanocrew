@@ -2,7 +2,8 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
-use crate::http::handlers::{model_connections, nanos};
+use crate::ai::chosen_model::server_model;
+use crate::http::handlers::{approval_settings, model_connections, nanos};
 use crate::models::{ModelConnection, ModelConnectionPolicy, Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::providers::is_model_id;
@@ -29,6 +30,29 @@ pub async fn main(
     .await?;
 
     Ok(redirect!(model_connections::index))
+}
+
+/// Set the model that checks actions on Auto. The server's own goes by its name, without a
+/// connection, so it's always something the person picked.
+pub async fn approvals(
+    Authenticated(mut user): Authenticated<User>,
+    feed: Inject<Feed>,
+    Valid(input): Valid<ModelChoice>,
+) -> laravel::Result<Redirect> {
+    let (connection_id, model) = match (input.connection_id, &input.model) {
+        (None, Some(model)) if server_model().as_ref() == Some(model) => (None, Some(model.clone())),
+        (None, Some(_)) => invalid!(model => "The server doesn't have this model any more."),
+        _ => read(&user, input).await?.unzip(),
+    };
+
+    update!(user {
+        approval_connection_id: connection_id,
+        approval_model_name: model,
+    })
+    .await?;
+    feed.shared_changed(user.id);
+
+    Ok(redirect!(approval_settings::index))
 }
 
 /// Give one nano its own model.
