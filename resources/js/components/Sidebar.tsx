@@ -3,6 +3,7 @@ import {
     ArchiveRestoreIcon,
     ChevronRightIcon,
     LogOutIcon,
+    PlugIcon,
     PlusIcon,
     SettingsIcon,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ const iconLink = cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'text-mu
 export default function Sidebar({ className }: { className?: string }) {
     const { props, url } = usePage<SharedProps>();
     const path = url.split('?')[0];
+    const nanoId = path?.match(/^\/nanos\/(\d+)$/)?.[1];
 
     return (
         <nav
@@ -50,6 +52,13 @@ export default function Sidebar({ className }: { className?: string }) {
                 )}
             </ul>
             {props.archived.length > 0 && <Shelf nanos={props.archived} path={path} />}
+            <Link
+                // From a nano's own page, what they connect starts out as only for that one...
+                href={`/settings/connections${nanoId ? `?nano=${nanoId}` : ''}`}
+                className="mx-3 mt-2 flex shrink-0 items-center gap-2 rounded-lg px-2 py-2 text-body outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
+            >
+                <PlugIcon className="size-4 text-muted-foreground" /> Connect apps
+            </Link>
             <footer className="flex items-center gap-1 px-3 py-2">
                 <span className="min-w-0 flex-1 truncate px-2 text-body-sm text-muted-foreground">
                     {props.userName}

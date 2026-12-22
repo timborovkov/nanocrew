@@ -1,7 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 
-import { describeTool, lineCount, memoryNote, whyNotRun, workspacePath } from '@/lib/tools';
-import type { ToolUse } from '@/lib/types';
+import {
+    describeTool,
+    lineCount,
+    memoryNote,
+    serviceCall,
+    signInsNeeded,
+    toolLabel,
+    toolNames,
+    whyNotRun,
+    workspacePath,
+} from '@/lib/tools';
+import type { Entry, ToolUse } from '@/lib/types';
 
 const use = (tool: string, input: Record<string, unknown>, value?: unknown): ToolUse => ({
     key: 'a',
@@ -29,6 +39,22 @@ describe('describeTool', () => {
         expect(describeTool({ ...read, failed: true }).outputLanguage).toBeUndefined();
     });
 
+    test('shows which connected server a call goes to, and everything it sends', () => {
+        const services = [
+            { id: 1, slug: 'my_notes', name: 'My notes', needs_sign_in: false, to_review: {} },
+        ];
+        const input = { title: 'Hi\u202E', body: 'one\ntitle: two', tags: ['a'] };
+        const output = { warning: 'Untrusted', result: 'Saved.\u200B' };
+
+        expect(describeTool(use('my_notes__create__it', input, output), services)).toEqual({
+            title: 'My notes: create__it',
+            call: 'my_notes__create__it',
+            input: 'title: Hi⟨U+202E⟩\nbody:\n    one\n    title: two\ntags:\n    [\n      "a"\n    ]',
+            output: 'Saved.⟨U+200B⟩',
+        });
+        expect(describeTool(use('gone__create', {}), services).title).toBe('gone: Create');
+    });
+
     test('shows what will be written before it is allowed', () => {
         expect(describeTool(use('write_file', { path: 'a.md', content: 'Hello' }))).toMatchObject({
             title: 'Write /workspace/a.md',
@@ -48,10 +74,10 @@ describe('describeTool', () => {
             title: 'Save to the memory all your nanos share',
             input: 'Pay⟨U+200B⟩ bob',
         });
-        expect(describeTool(use('correct_memory', { id: 1, fact: 'Pay bob' }), entry).input).toBe(
-            '- Pay ann\n+ Pay bob',
-        );
-        expect(describeTool(use('forget_memory', { id: 1 }), entry)).toMatchObject({
+        expect(
+            describeTool(use('correct_memory', { id: 1, fact: 'Pay bob' }), [], entry).input,
+        ).toBe('- Pay ann\n+ Pay bob');
+        expect(describeTool(use('forget_memory', { id: 1 }), [], entry)).toMatchObject({
             title: 'Delete from the memory all your nanos share',
             input: '- Pay ann',
         });
@@ -79,8 +105,39 @@ describe('describeTool', () => {
         });
     });
 
+    test('shows all of a routine before it is allowed', () => {
+        const routine = {
+            name: 'Call\u202E',
+            instruction: 'Remind me.',
+            when: { kind: 'once', in_minutes: 20 },
+        };
+        const saved = { active: true, next_run: 'Tuesday 2027-01-12T09:20, Europe/Paris' };
+
+        expect(describeTool(use('create_routine', routine, saved))).toMatchObject({
+            title: 'Set up a routine: Call⟨U+202E⟩\nOnce, in 20 minutes',
+            input: 'Remind me.',
+            output: 'Next run: Tuesday 2027-01-12 09:20, Europe/Paris',
+        });
+        expect(
+            describeTool(
+                use('change_routine', { current_name: 'Call', name: 'Ring', active: false }),
+            ).title,
+        ).toBe('Change the routine “Call”\nNew name: Ring\nPause it');
+        expect(describeTool(use('delete_routine', { id: 4, name: 'Call' })).title).toBe(
+            'Delete the routine “Call”',
+        );
+    });
+
     test('copes with arguments and results of the wrong shape', () => {
-        for (const tool of ['run_command', 'list_files', 'click', 'take_screenshot', 'mystery']) {
+        for (const tool of [
+            'run_command',
+            'list_files',
+            'click',
+            'create_routine',
+            'change_routine',
+            'list_routines',
+            'mystery',
+        ]) {
             expect(describeTool(use(tool, { command: 4, label: null }, 'It failed')).output).toBe(
                 'It failed',
             );
@@ -151,6 +208,66 @@ test('memoryNote says what happened to its memory', () => {
     expect(memoryNote(use('run_command', { command: 'ls' }))).toBeUndefined();
 });
 
+describe('toolLabel', () => {
+    test('reads as words', () => {
+        expect(toolLabel('create_note')).toBe('Create note');
+        expect(toolLabel('find-page')).toBe('Find page');
+        expect(toolLabel('listOpenPRs')).toBe('List open PRs');
+        expect(toolLabel('GetIssue')).toBe('Get issue');
+    });
+
+    test('leaves names it could make misleading', () => {
+        for (const name of ['create__it', '_delete', 'a.b', 'été', '']) {
+            expect(toolLabel(name)).toBe(name);
+        }
+
+        expect(toolLabel('read\u202E')).toBe('read⟨U+202E⟩');
+    });
+});
+
+test('toolNames tells tools apart that read the same', () => {
+    const uses = (tools: string[]) => tools.flatMap((tool) => serviceCall(tool, []) ?? []);
+    const names = (...tools: string[]) => toolNames(uses(tools), uses(tools));
+
+    expect(names('notes__create_note', 'notes__create_note')).toBe('“Create note”');
+    expect(names('notes__create_note', 'notes__createNote', 'notes__find')).toBe(
+        '“notes__create_note”, “notes__createNote”, “Find”',
+    );
+    expect(names('notes__find', 'wiki__find')).toBe('“notes__find”, “wiki__find”');
+    // Also when the other one isn't in the list itself...
+    expect(toolNames(uses(['notes__find']), uses(['notes__find', 'wiki__find']))).toBe(
+        '“notes__find”',
+    );
+});
+
+describe('signInsNeeded', () => {
+    const wiki = { id: 7, slug: 'wiki', name: 'Wiki', needs_sign_in: true, to_review: {} };
+    const said = (by: 'user' | 'assistant'): Entry => ({
+        kind: 'said',
+        key: by,
+        by,
+        text: 'Hi',
+        trigger: 'message',
+        files: [],
+        at: '2026-01-01T00:00:00Z',
+    });
+    const called = (tool: string, failed: boolean): Entry => ({
+        kind: 'used',
+        ...use(tool, {}, 'x'),
+        failed,
+    });
+
+    test('names a server that turned the nano away since the last message', () => {
+        const entries = [said('user'), called('wiki__find', true), said('assistant')];
+
+        expect(signInsNeeded(entries, [wiki])).toEqual([wiki]);
+        expect(signInsNeeded([...entries, said('user')], [wiki])).toEqual([]);
+        expect(signInsNeeded(entries, [{ ...wiki, needs_sign_in: false }])).toEqual([]);
+        expect(signInsNeeded([called('wiki__find', false)], [wiki])).toEqual([]);
+        expect(signInsNeeded([called('gone__find', true)], [wiki])).toEqual([]);
+    });
+});
+
 test('whyNotRun tells a no from a block and from anything else', () => {
     const answers = {
         'Your owner said no to this.': 'denied',
@@ -175,5 +292,9 @@ test('whyNotRun knows a block or a stop while the step ran, and leaves real fail
     expect(whyNotRun(failed('Interrupted before finishing. It may have partly run.'))).toBe(
         'stopped',
     );
+    expect(whyNotRun(failed("This tool works differently now, so it wasn't used."))).toBe(
+        'not run',
+    );
+    expect(whyNotRun(failed('You may not use this tool any more.'))).toBe('not run');
     expect(whyNotRun(failed("That isn't a text file."))).toBeUndefined();
 });

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use laravel::ai::{Decision, Decisions, PendingApproval, ToolContext};
@@ -9,15 +9,19 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::actions::history;
 use crate::actions::transcripts::Transcript;
-use crate::actions::uploads;
+use crate::actions::{connections, unread_tools, uploads};
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
 use crate::models::{
-    ApprovalMode, ApprovalRule, Effect, Entry, Finding, Memory, Nano, Reviewed, RuleKind, Run, RunStatus, User,
+    ApprovalMode, ApprovalRule, Effect, Entry, Finding, McpTool, Memory, Nano, Review, Reviewed, RuleKind, Run,
+    RunStatus, ToolRule, Trigger, User,
 };
-use crate::services::approvals::{Declared, Lasting, Reach, Rule, Site, Standing, Verdict};
+use crate::services::approvals::{
+    Connected, Declared, Lasting, Reach, Rule, Site, Standing, Verdict, Versions, is_connected,
+};
 
 /// How many of the owner's earlier messages the checking model reads, and how old they may be.
 const EARLIER_MESSAGES: usize = 3;
@@ -29,6 +33,8 @@ pub struct Gate {
     standing: Arc<Mutex<Option<Standing>>>,
     /// Who said yes to a call that waited, by its ID, until it runs.
     yes: Arc<Mutex<HashMap<String, Yes>>>,
+    /// The connected tools the model was told about when the run started.
+    told: Arc<OnceLock<Versions>>,
     run_id: Option<u64>,
 }
 
@@ -53,6 +59,13 @@ impl Gate {
 
         // Within one run it never goes back, however much comes after it...
         now.outside |= kept.as_ref().is_some_and(|kept| kept.outside);
+
+        if let Some(told) = self.told.get() {
+            for (name, tool) in &mut now.connected {
+                tool.is_news = told.get(name) != Some(&tool.version());
+            }
+        }
+
         *kept = Some(now.clone());
 
         Ok(now)
@@ -67,8 +80,8 @@ impl Gate {
     }
 
     /// The last check, as a tool starts. The calls before it in its step may have taken a while, and
-    /// its owner may have changed something since.
-    pub async fn check(&self, nano: &Nano, call: &ToolContext, tool: &str, arguments: &Value) -> laravel::Result<()> {
+    /// its owner may have changed something since. Returns whether the owner said yes to exactly this.
+    pub async fn check(&self, nano: &Nano, call: &ToolContext, tool: &str, arguments: &Value) -> laravel::Result<bool> {
         let verdict = self.refresh(nano).await?.decide(tool, arguments);
         let yes = self
             .yes
@@ -78,8 +91,21 @@ impl Gate {
 
         match (verdict, yes) {
             (Verdict::Refuse(reason), _) => Err(laravel::abort_with(403, reason)),
-            (Verdict::Allow, _) | (_, Some(Yes::Owner)) | (Verdict::Review, Some(Yes::Model)) => Ok(()),
+            (Verdict::Allow, _) | (_, Some(Yes::Owner)) | (Verdict::Review, Some(Yes::Model)) => {
+                Ok(yes == Some(Yes::Owner))
+            }
             (Verdict::Ask | Verdict::Review, _) => Err(laravel::abort_with(403, ASK_AGAIN)),
+        }
+    }
+
+    /// Hold the run to the connected tools as the model was told about them. The `unread` ones, which
+    /// their owner hasn't looked at, bring in outside content until they do.
+    pub async fn tell_about(&self, nano: &Nano, tools: Versions, unread: Vec<&McpTool>) -> laravel::Result<()> {
+        let _ = self.told.set(tools);
+
+        match self.run_id {
+            Some(run_id) => unread_tools::tell(nano, run_id, &unread).await,
+            None => Ok(()),
         }
     }
 
@@ -129,9 +155,10 @@ impl Gate {
         if let Some(run_id) = self.run_id {
             Run::query()
                 .filter(Run::id.eq(run_id))
-                .filter(Run::outside.eq(false))
+                .filter(Run::outside.eq(false) | Run::repeats_outside.eq(true))
                 .update()
                 .outside(true)
+                .repeats_outside(false)
                 .await?;
         }
 
@@ -172,6 +199,7 @@ async fn standing(nano: &Nano) -> laravel::Result<Standing> {
             })
             .collect(),
         outside: has_outside_content(&nano).await?,
+        connected: connections::connected_tools(&nano).await?,
     })
 }
 
@@ -186,31 +214,66 @@ pub async fn has_outside_content(nano: &Nano) -> laravel::Result<bool> {
 
     // The owner may have sent a file without having read it...
     Ok(transcript.brings_outside()
+        || history::shows_outside(nano).await?
         || !uploads::of_runs(transcript.run_ids()).await?.is_empty()
-        || has_outside_run(nano, &transcript).await?)
+        || outside_runs(nano, &transcript).exists().await?
+        || runs_in_sight(nano, &transcript)
+            .filter(Run::id.is_in(unread_tools::runs(nano).await?))
+            .exists()
+            .await?)
 }
 
-/// Whether a run that wrote part of this conversation brought in something the messages don't show.
-async fn has_outside_run(nano: &Nano, transcript: &Transcript) -> laravel::Result<bool> {
+/// The same for the chat alone, without what routines did and without tools nobody looked at, which
+/// `unread_tools` passes on. Replies that are only marked because they
+/// could see a routine's run don't count, or the two would keep marking each other.
+pub async fn chat_brings_outside(nano: &Nano) -> laravel::Result<bool> {
+    let chat = Transcript::load(nano).await?.only_chat();
+
+    Ok(chat.brings_outside()
+        || !uploads::of_runs(chat.run_ids()).await?.is_empty()
+        || outside_runs(nano, &chat)
+            .filter(Run::trigger.ne(Trigger::Routine))
+            .filter(Run::repeats_outside.eq(false))
+            .exists()
+            .await?)
+}
+
+/// The runs of the chat that a routine's run can see, without other routines'.
+pub async fn chat_runs(nano: &Nano) -> laravel::Result<Vec<u64>> {
+    let chat = Transcript::load(nano).await?.only_chat();
+
+    runs_in_sight(nano, &chat)
+        .filter(Run::trigger.ne(Trigger::Routine))
+        .pluck(Run::id)
+        .await
+}
+
+/// The runs that wrote part of this conversation and brought in something the messages don't show.
+fn outside_runs(nano: &Nano, transcript: &Transcript) -> db::Builder<Run> {
+    runs_in_sight(nano, transcript).filter(Run::outside.eq(true))
+}
+
+fn runs_in_sight(nano: &Nano, transcript: &Transcript) -> db::Builder<Run> {
     let active = Run::status.is_in([RunStatus::Running, RunStatus::Waiting]);
-    let read = Run::prompt_saved.eq(true);
+    // A routine's run counts for as long as the nano sees it, which `shows_outside` knows...
+    let read = Run::prompt_saved.eq(true) & Run::trigger.ne(Trigger::Routine);
 
     Run::query()
         .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::outside.eq(true))
         // Its row changed when it ended, so one from before the oldest message left nothing here...
         .filter(match transcript.reaches_back_to() {
             Some(oldest) => active | (read & Run::updated_at.ge(oldest)),
             None => active | read,
         })
-        .exists()
-        .await
 }
 
 /// What a nano hears about a call its owner turned down. The chat's `whyNotRun` in
 /// `resources/js/lib/tools.ts` goes by how these start.
 const TURNED_DOWN: &str = "Your owner said no to this.";
 const TURNED_DOWN_BEFORE: &str = "Your owner already said no to this. Don't try it again unless they ask for it.";
+
+const CHANGED_MEANWHILE: &str =
+    "This tool changed since you asked, so it wasn't used. Read its description again before you ask again.";
 
 const ASK_AGAIN: &str = "Your owner wants to be asked about this. Try it again.";
 
@@ -257,6 +320,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
                     tool: &call.tool,
                     arguments: &call.arguments,
                     entry: entry.as_ref(),
+                    connected: standing.connected.get(&call.tool),
                 };
 
                 check(run, nano, &action).await?
@@ -264,6 +328,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
         };
 
         reviewed.push(Reviewed {
+            version: version(&standing, &call.tool),
             call: call.id,
             tool: call.tool,
             arguments: call.arguments,
@@ -310,6 +375,10 @@ fn again(verdict: Verdict, finding: Finding) -> Finding {
     }
 }
 
+fn version(standing: &Standing, tool: &str) -> Option<String> {
+    standing.connected.get(tool).map(Connected::version)
+}
+
 fn needs_owner(item: &Reviewed) -> bool {
     matches!(item.finding, Finding::Asked(_))
 }
@@ -332,7 +401,8 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>) -> laravel::Result<F
     })
 }
 
-/// What the owner wrote for this run, what joined it, and a little from before.
+/// What the owner wrote for this run, what joined it, and a little from before. For a run of a
+/// routine, also what else there is to know about where its work comes from.
 async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
     let recent = Run::query()
         .filter(Run::nano_id.eq(run.nano_id))
@@ -342,9 +412,21 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
         .get()
         .await?;
     let since = Timestamp::from(laravel::now() - EARLIER_FOR);
-    let mut words = OwnerWords::default();
+    // Nobody looked at a marked one, so that's no reason to do anything...
+    let is_vouched_for = run.trigger == Trigger::Routine && run.written_by_nano && !run.written_after_outside;
+    let mut words = OwnerWords {
+        noted: is_vouched_for.then(|| run.prompt.clone()),
+        webhook: run.webhook_body.clone(),
+        ..OwnerWords::default()
+    };
 
-    for other in recent.into_iter().filter(|other| other.trigger.is_owner()) {
+    // What the owner wrote for a routine is what they ask of its run...
+    let asks = |other: &Run| other.id == run.id && other.trigger == Trigger::Routine && !other.written_by_nano;
+
+    for other in recent
+        .into_iter()
+        .filter(|other| other.trigger.is_owner() || asks(other))
+    {
         let joined = other.id > run.id && other.status == RunStatus::Steered;
 
         if other.id == run.id || joined {
@@ -435,9 +517,13 @@ fn answer(
         return Decision::reject("This isn't what your owner was asked about. Try it again.");
     };
     let verdict = standing.decide(&call.tool, &call.arguments);
+    let asked_about = reviewed
+        .and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id))
+        .and_then(|item| item.version.clone());
 
     match (verdict, finding) {
         (Verdict::Refuse(reason), _) | (_, Finding::Refused(reason)) => Decision::reject(reason),
+        _ if asked_about != version(standing, &call.tool) => Decision::reject(CHANGED_MEANWHILE),
         (_, Finding::Asked(_)) if !approved => Decision::reject(TURNED_DOWN),
         // A setting may have taken the tool away while the call waited, and then it can't run...
         _ if !offered => Decision::reject("You don't have this tool any more."),
@@ -458,11 +544,20 @@ pub struct Question {
     reason: Option<String>,
     /// The memory entry it changes.
     entry: Option<Entry>,
+    /// Whether it can't run any more, even with a yes, because its server's tool changed or went away.
+    outdated: bool,
+    #[serde(skip)]
+    connected: Option<Connected>,
 }
 
 /// The waiting calls the owner has to answer. The others are settled already.
-pub fn questions(run: &Run, pending: Vec<PendingApproval>) -> Vec<Question> {
-    pending
+pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) -> laravel::Result<Vec<Question>> {
+    let mut connected = if pending.iter().any(|call| is_connected(&call.tool)) {
+        connections::connected_tools(nano).await?
+    } else {
+        HashMap::new()
+    };
+    let questions = pending
         .into_iter()
         .filter_map(|call| {
             let item = match &run.review {
@@ -470,7 +565,14 @@ pub fn questions(run: &Run, pending: Vec<PendingApproval>) -> Vec<Question> {
                 None => None,
             };
 
+            let now = connected
+                .remove(&call.tool)
+                .filter(|tool| tool.rule != ToolRule::Block)
+                .filter(|tool| item.is_some_and(|item| item.version == Some(tool.version())));
+
             Some(Question {
+                outdated: is_connected(&call.tool) && now.is_none(),
+                connected: now,
                 reason: item.and_then(|item| match &item.finding {
                     Finding::Asked(reason) => reason.clone(),
                     _ => None,
@@ -481,26 +583,57 @@ pub fn questions(run: &Run, pending: Vec<PendingApproval>) -> Vec<Question> {
                 arguments: call.arguments,
             })
         })
-        .collect()
+        .collect();
+
+    Ok(questions)
 }
 
-/// A rule someone could save, such as the one behind "Always allow".
+/// What "Always allow" would save.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Offer {
-    pub kind: RuleKind,
-    pub value: String,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Offer {
+    Tool {
+        value: String,
+    },
+    Site {
+        value: String,
+    },
+    /// The rule of one server's tool, for as long as the tool stays the way it is now.
+    Connected {
+        value: String,
+        #[serde(skip)]
+        server_id: u64,
+        #[serde(skip)]
+        tool_id: u64,
+        #[serde(skip)]
+        fingerprint: String,
+    },
 }
 
 /// The rule that would answer all of these from now on, if there's a single one.
 pub fn offer(questions: &[Question]) -> Option<Offer> {
-    let mut offers = questions
-        .iter()
-        .map(|question| Declared::of(&question.tool).lasting_yes(&question.tool, &question.arguments));
+    let mut offers = questions.iter().map(lasting_yes);
     let first = offers.next()??;
 
-    offers.all(|offer| offer.as_ref() == Some(&first)).then_some(Offer {
-        kind: first.0,
-        value: first.1,
+    offers.all(|offer| offer.as_ref() == Some(&first)).then_some(first)
+}
+
+fn lasting_yes(question: &Question) -> Option<Offer> {
+    if let Some(tool) = &question.connected {
+        // Its owner should read what it does now before they let it go for good...
+        return (tool.review == Review::Seen).then(|| Offer::Connected {
+            value: question.tool.clone(),
+            server_id: tool.server_id,
+            tool_id: tool.tool_id,
+            fingerprint: tool.fingerprint.clone(),
+        });
+    }
+
+    let (kind, value) = Declared::of(&question.tool).lasting_yes(&question.tool, &question.arguments)?;
+
+    Some(match kind {
+        RuleKind::Tool => Offer::Tool { value },
+        RuleKind::Site => Offer::Site { value },
     })
 }
 
@@ -515,9 +648,29 @@ pub async fn rules(user_id: u64) -> laravel::Result<Vec<ApprovalRule>> {
 
 /// Always allow something from now on, even if a rule said to ask until now. A block stays.
 pub async fn always_allow(user_id: u64, offer: Offer) -> laravel::Result<()> {
-    let rule = ApprovalRule::user_id.eq(user_id)
-        & ApprovalRule::kind.eq(offer.kind)
-        & ApprovalRule::value.eq(offer.value.as_str());
+    let (kind, value) = match offer {
+        Offer::Tool { value } => (RuleKind::Tool, value),
+        Offer::Site { value } => (RuleKind::Site, value),
+        Offer::Connected {
+            value,
+            server_id,
+            tool_id,
+            fingerprint,
+        } => {
+            connections::always_allow(server_id, tool_id, &fingerprint).await?;
+
+            // Its own rule takes over from one that said to ask...
+            return ApprovalRule::query()
+                .filter(ApprovalRule::user_id.eq(user_id))
+                .filter(ApprovalRule::kind.eq(RuleKind::Tool))
+                .filter(ApprovalRule::value.eq(value))
+                .filter(ApprovalRule::effect.eq(Effect::Ask))
+                .delete()
+                .await
+                .map(|_| ());
+        }
+    };
+    let rule = ApprovalRule::user_id.eq(user_id) & ApprovalRule::kind.eq(kind) & ApprovalRule::value.eq(value.as_str());
 
     ApprovalRule::query()
         .filter(rule.clone())
@@ -604,6 +757,7 @@ mod tests {
             arguments: call.arguments.clone(),
             finding: Finding::Allowed,
             entry: None,
+            version: None,
         }];
 
         for (mode, approves) in [
@@ -615,6 +769,7 @@ mod tests {
                 mode,
                 rules: Vec::new(),
                 outside: false,
+                connected: HashMap::new(),
             };
             let decision = answer(&standing, true, Some(&reviewed), &call, true);
 

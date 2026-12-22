@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils';
 interface Props {
     icon: LucideIcon;
     title: string;
+    /** Something more to go by, under a pinned title. */
+    detail?: string;
     /** How it went, unless that's plain. */
     status?: ReactNode;
     /** Whether the title is code. */
@@ -31,6 +33,7 @@ const LONG = 48;
 export default function ToolLine({
     icon: Icon,
     title,
+    detail,
     status,
     code = false,
     pinned = false,
@@ -48,6 +51,7 @@ export default function ToolLine({
                     <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
                     <span className={cn(text, 'flex-1 break-words whitespace-pre-wrap')}>
                         {title}
+                        {detail && <span className="block text-muted-foreground">{detail}</span>}
                     </span>
                     <span className="text-muted-foreground">{aside}</span>
                 </p>

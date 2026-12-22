@@ -3,8 +3,9 @@ import { Fragment } from 'react';
 import type { RefObject } from 'react';
 
 import ApprovalCard from '@/components/chat/ApprovalCard';
-import { Bubble, UserBubble } from '@/components/chat/Bubble';
+import { Bubble, HiddenRuns, UserBubble } from '@/components/chat/Bubble';
 import DayHeading from '@/components/chat/DayHeading';
+import SignInCard from '@/components/chat/SignInCard';
 import Timeline from '@/components/chat/Timeline';
 import ToolBlock from '@/components/chat/ToolBlock';
 import Glyph from '@/components/Glyph';
@@ -12,15 +13,17 @@ import { isHeld } from '@/lib/approvals';
 import { currentEntries } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
 import { useDraft } from '@/lib/feed';
-import type { Chat, Nano } from '@/lib/types';
+import { signInsNeeded } from '@/lib/tools';
+import type { Chat, Nano, Service } from '@/lib/types';
 
 interface Props {
     nano: Nano;
     chat: Chat;
+    services: Service[];
     scroller: RefObject<HTMLDivElement | null>;
 }
 
-export default function Conversation({ nano, chat, scroller }: Props) {
+export default function Conversation({ nano, chat, services, scroller }: Props) {
     const { approvals, queued, working, error } = chat;
     const entries = currentEntries(chat, useDraft(nano.id));
     const headings = dayHeadings(entries);
@@ -41,12 +44,13 @@ export default function Conversation({ nano, chat, scroller }: Props) {
             {entries.map((entry) => (
                 <Fragment key={entry.key}>
                     <DayHeading text={headings.get(entry.key)} />
-                    {entry.kind === 'said' ? (
-                        <Bubble nanoId={nano.id} entry={entry} />
-                    ) : (
+                    {entry.kind === 'said' && <Bubble nanoId={nano.id} entry={entry} />}
+                    {entry.kind === 'hidden' && <HiddenRuns {...entry} />}
+                    {entry.kind === 'used' && (
                         <ToolBlock
                             nanoId={nano.id}
                             use={entry}
+                            services={services}
                             asked={entry.output ? undefined : questions.get(entry.id)}
                             held={held.has(entry)}
                             working={working}
@@ -56,13 +60,17 @@ export default function Conversation({ nano, chat, scroller }: Props) {
             ))}
             {approvals.length > 0 && (
                 <ApprovalCard
-                    nanoId={nano.id}
+                    nano={nano}
                     messageId={chat.approvals_in}
                     asked={approvals}
                     held={held.size}
                     offer={chat.approval_offer}
+                    services={services}
                 />
             )}
+            {signInsNeeded(entries, services).map((service) => (
+                <SignInCard key={service.id} service={service} />
+            ))}
             {queued.map(({ id, text, files }) => (
                 <UserBubble key={id} nanoId={nano.id} text={text} files={files} queued />
             ))}

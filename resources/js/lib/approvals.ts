@@ -1,5 +1,15 @@
 import { reveal } from '@/lib/reveal';
-import type { ApprovalMode, Chat, Question, Rule, RuleTarget, ToolUse } from '@/lib/types';
+import { serviceCall } from '@/lib/tools';
+import type {
+    ApprovalMode,
+    Chat,
+    Offer,
+    Question,
+    Rule,
+    RuleTarget,
+    Service,
+    ToolUse,
+} from '@/lib/types';
 
 interface Choice {
     label: string;
@@ -11,7 +21,7 @@ export const MODE_IDS: ApprovalMode[] = ['ask', 'auto', 'never'];
 export const MODES: Record<ApprovalMode, Choice> = {
     ask: {
         label: 'Ask',
-        detail: 'You say yes before a nano runs a command, changes a file or uses the web. Once it has read something from outside, you also say yes to what it saves to memory.',
+        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to what it saves to memory and to changes in its routines.',
     },
     auto: {
         label: 'Auto',
@@ -19,7 +29,7 @@ export const MODES: Record<ApprovalMode, Choice> = {
     },
     never: {
         label: 'Never ask',
-        detail: 'Nanos act without asking. What they save to memory isn’t checked either, even after reading a web page, and shared memory carries it to all your nanos. Blocks still count.',
+        detail: 'Nanos act without asking. What they save to memory and the routines they set up aren’t checked either, even after reading a web page, and shared memory carries it to all your nanos. Blocks still count. A connected tool still asks if you set it to, or if it’s new or changed.',
     },
 };
 
@@ -38,6 +48,10 @@ const TOOLS: Record<string, string> = {
     correct_memory: 'Correct its memory',
     forget_memory: 'Delete from memory',
     recall_memory: 'Search its memory',
+    create_routine: 'Set up routines',
+    change_routine: 'Change its routines',
+    delete_routine: 'Delete its routines',
+    list_routines: 'Look at its routines',
 };
 
 export function toolName(tool: string): string {
@@ -115,8 +129,26 @@ export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effe
     }
 }
 
+/** What “Always allow” means for what's on the card, and where to undo it. */
+export function offered(offer: Offer, services: Service[]): { name: string; scope: string } {
+    if (offer.kind !== 'connected') {
+        return {
+            name: ruleName(offer),
+            scope: `${ruleScope({ ...offer, effect: 'allow' })} You can undo this in Settings, under Approvals.`,
+        };
+    }
+
+    const use = serviceCall(offer.value, services);
+    const [name, tool, call] = use ? [use.name, use.tool, use.call] : ['', offer.value, ''];
+
+    return {
+        name: `${tool} on ${name}`,
+        scope: `Every nano that can use ${name} can use this tool (${call}) without asking, with any inputs. It asks again if the tool changes. You can undo this in Settings, under Connections.`,
+    };
+}
+
 /** What the card asks. */
-export function question(asked: Question[]): string {
+export function question(asked: Question[], services: Service[] = []): string {
     const count = asked.length;
 
     if (asked.every(({ tool }) => tool === 'run_command')) {
@@ -131,9 +163,13 @@ export function question(asked: Question[]): string {
 
     const [only] = asked;
 
-    return count === 1 && only
-        ? (QUESTIONS[only.tool] ?? 'Allow this?')
-        : `Allow these ${count} actions?`;
+    if (count > 1 || !only) {
+        return `Allow these ${count} actions?`;
+    }
+
+    const use = serviceCall(only.tool, services);
+
+    return use ? `Use “${use.tool}” on ${use.name}?` : (QUESTIONS[only.tool] ?? 'Allow this?');
 }
 
 const QUESTIONS: Record<string, string> = {
@@ -143,9 +179,13 @@ const QUESTIONS: Record<string, string> = {
     open_page: 'Open this page?',
     click: 'Click this?',
     type_text: 'Type this?',
+    create_routine: 'Set up this routine?',
+    change_routine: 'Change this routine?',
+    delete_routine: 'Delete this routine?',
 };
 
 const MEMORY = new Set(['remember', 'correct_memory', 'forget_memory']);
+const ROUTINES = new Set(['create_routine', 'change_routine', 'delete_routine']);
 
 /**
  * Whether a call waits because its step does. Nothing in a step runs until its owner answers. Without
@@ -165,11 +205,17 @@ export function alsoHeld(count: number): string {
 /** Why the owner is asked, once each. A model may have written it, so nothing in it stays hidden. */
 export function reasons(asked: Question[]): string[] {
     const given = asked.map(({ tool, reason }) =>
-        reason ? reveal(reason) : MEMORY.has(tool) ? OUTSIDE : '',
+        reason ? reveal(reason) : (outside(tool) ?? ''),
     );
 
     return [...new Set(given.filter(Boolean))];
 }
 
-const OUTSIDE =
-    'This chat has content from outside, such as a file or a web page. Check that this is something you want remembered.';
+function outside(tool: string): string | undefined {
+    const wanted = MEMORY.has(tool) ? 'remembered' : ROUTINES.has(tool) ? 'done' : undefined;
+
+    return (
+        wanted &&
+        `This chat has content from outside, such as a file, a web page or a connected tool. Check that this is something you want ${wanted}.`
+    );
+}

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { inTurn } from '@/lib/saves';
+import { NOT_SAVED, inTurn, orSay } from '@/lib/saves';
 
 test('a save waits for the one before it, even if that broke', async () => {
     const log: string[] = [];
@@ -28,4 +28,14 @@ test('a save waits for the one before it, even if that broke', async () => {
         });
     });
     expect(log).toEqual(['first', 'second', 'third']);
+});
+
+test('a save that got no answer says so, instead of only jumping back', () => {
+    const said: string[] = [];
+    const options = orSay((problem) => said.push(problem));
+
+    // False keeps Inertia from throwing, or showing the server's error page...
+    expect(options.onNetworkError()).toBe(false);
+    expect(options.onHttpException()).toBe(false);
+    expect(said).toEqual([NOT_SAVED, NOT_SAVED]);
 });

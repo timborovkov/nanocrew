@@ -1,4 +1,4 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import { Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
@@ -50,10 +50,11 @@ export default function Approvals({
                     Checking model
                 </h2>
                 <p className="mb-4 text-body text-muted-foreground">
-                    Checks actions on Auto. It gets your messages, the action, any memory entry it
+                    Checks actions on Auto. It gets what you wrote, the action, any memory entry it
                     changes, and the nano’s name, role and instructions, even if it’s from another
-                    provider. The nano may have put things it read in the action. Without a checking
-                    model, you’re asked.
+                    provider. For a routine, it also gets its instruction and what a webhook sent.
+                    The nano may have put things it read in the action. Without a checking model,
+                    you’re asked.
                 </p>
                 <ModelPicker
                     label="Model"
@@ -69,7 +70,15 @@ export default function Approvals({
                     Rules
                 </h2>
                 <p className="mb-4 text-body text-muted-foreground">
-                    These count for all your nanos. A block wins in every mode.
+                    These count for all your nanos. A block wins in every mode. Tools of connected
+                    services have their rules in{' '}
+                    <Link
+                        href="/settings/connections"
+                        className="underline underline-offset-4 hover:text-foreground"
+                    >
+                        Connections
+                    </Link>
+                    .
                 </p>
                 {approvalRules.length > 0 && (
                     <ul className="mb-4 space-y-3">

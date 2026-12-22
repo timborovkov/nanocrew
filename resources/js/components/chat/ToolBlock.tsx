@@ -1,9 +1,11 @@
 import {
     BookmarkIcon,
     CameraIcon,
+    ClockIcon,
     FileTextIcon,
     FolderIcon,
     GlobeIcon,
+    PlugIcon,
     SquareTerminalIcon,
     WrenchIcon,
 } from 'lucide-react';
@@ -14,7 +16,7 @@ import Screenshot from '@/components/Screenshot';
 import { Spinner } from '@/components/ui/spinner';
 import { describeTool, lineCount, memoryNote, whyNotRun } from '@/lib/tools';
 import type { ToolView } from '@/lib/tools';
-import type { Question, ToolUse } from '@/lib/types';
+import type { Question, Service, ToolUse } from '@/lib/types';
 
 const ICONS: Record<string, LucideIcon> = {
     run_command: SquareTerminalIcon,
@@ -31,11 +33,16 @@ const ICONS: Record<string, LucideIcon> = {
     correct_memory: BookmarkIcon,
     forget_memory: BookmarkIcon,
     recall_memory: BookmarkIcon,
+    create_routine: ClockIcon,
+    change_routine: ClockIcon,
+    delete_routine: ClockIcon,
+    list_routines: ClockIcon,
 };
 
 interface Props {
     nanoId: number;
     use: ToolUse;
+    services: Service[];
     /** Set while its owner has to answer it. */
     asked?: Question;
     /** Whether it waits because something else in its step does. */
@@ -44,8 +51,9 @@ interface Props {
     working: boolean;
 }
 
-export default function ToolBlock({ nanoId, use, asked, held, working }: Props) {
-    const icon = ICONS[use.tool] ?? WrenchIcon;
+export default function ToolBlock({ nanoId, use, services, asked, held, working }: Props) {
+    const view = describeTool(use, services, asked?.entry);
+    const icon = view.call ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
     const isWaiting = Boolean(asked) || held;
     const note = isWaiting ? undefined : memoryNote(use);
 
@@ -53,7 +61,6 @@ export default function ToolBlock({ nanoId, use, asked, held, working }: Props) 
         return <ToolLine icon={icon} title={note} />;
     }
 
-    const view = describeTool(use, asked?.entry);
     const { title, command, input, output, screenshot } = view;
     const lines = lineCount(input ?? '');
 
@@ -62,6 +69,7 @@ export default function ToolBlock({ nanoId, use, asked, held, working }: Props) 
             icon={icon}
             title={lines ? `${title} (${lines})` : title}
             code={command}
+            detail={isWaiting ? view.call : undefined}
             pinned={isWaiting}
             open={Boolean(screenshot)}
             status={

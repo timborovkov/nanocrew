@@ -2,10 +2,12 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
 
+use crate::actions::sign_ins;
 use crate::http::handlers::{
-    approval_rules, approval_settings, approvals, archives, computers, connection_tests, feed, files, images, memories,
-    messages, model_choices, model_connections, nanos, registrations, screenshots, sessions, settings, shared_memories,
-    stops, uploads,
+    approval_rules, approval_settings, approvals, archives, computers, connection_checks, connection_sign_ins,
+    connection_tests, connection_tools, connections, feed, files, images, memories, messages, model_choices,
+    model_connections, nanos, registrations, routine_runs, routine_webhooks, routines, screenshots, sessions, settings,
+    shared_memories, stops, timezones, uploads, vouches,
 };
 
 pub fn routes(route: &mut Router) {
@@ -60,6 +62,15 @@ pub fn routes(route: &mut Router) {
         route.patch("/memories/{memory}", memories::update);
         route.delete("/memories/{memory}", memories::destroy);
 
+        route.post("/nanos/{nano}/routines", routines::store);
+        route.patch("/routines/{routine}", routines::update);
+        route.delete("/routines/{routine}", routines::destroy);
+        route.post("/routines/{routine}/run", routine_runs::store);
+        route.delete("/routines/{routine}/run", routine_runs::destroy);
+        route.post("/routines/{routine}/vouch", vouches::store);
+        route.post("/routines/{routine}/webhook", routine_webhooks::store);
+        route.delete("/routines/{routine}/webhook", routine_webhooks::destroy);
+
         route.get("/settings", settings::index);
         route.get("/settings/appearance", settings::appearance);
         route.get("/settings/memory", shared_memories::index);
@@ -70,13 +81,31 @@ pub fn routes(route: &mut Router) {
         route.delete("/settings/models/{model_connection}", model_connections::destroy);
         route.post("/settings/models/{model_connection}/test", connection_tests::store);
         route.put("/settings/main-model", model_choices::main);
+        route.get("/settings/timezone", timezones::show);
+        route.put("/settings/timezone", timezones::update);
         route.get("/settings/approvals", approval_settings::index);
         route.put("/settings/approvals", approval_settings::update);
         route.put("/settings/approval-model", model_choices::approvals);
         route.post("/settings/approval-rules", approval_rules::store);
         route.patch("/settings/approval-rules/{approval_rule}", approval_rules::update);
         route.delete("/settings/approval-rules/{approval_rule}", approval_rules::destroy);
+
+        // Someone else's server may take its time...
+        route.middleware(Timeout::after(2.minutes())).group(|route| {
+            route.post("/settings/connections", connections::store);
+            route.get(sign_ins::CALLBACK_PATH, connection_sign_ins::show);
+            route.post("/settings/connections/{mcp_server}/sign-in", connection_sign_ins::store);
+            route.post("/settings/connections/{mcp_server}/check", connection_checks::store);
+        });
+        route.get("/settings/connections", connections::index);
+        route.get("/settings/connections/{mcp_server}", connections::show);
+        route.patch("/settings/connections/{mcp_server}", connections::update);
+        route.delete("/settings/connections/{mcp_server}", connections::destroy);
+        route.put("/settings/connections/{mcp_server}/tools", connection_tools::update);
     });
+
+    // Read by the servers people sign in to, which have no account here...
+    route.get(sign_ins::DOCUMENT_PATH, connection_sign_ins::document);
 
     // Answers guests itself, so logging in never lands someone on a stream...
     route.get("/feed", feed::show);

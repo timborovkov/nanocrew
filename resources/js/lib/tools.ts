@@ -1,12 +1,15 @@
 import { languageOf } from '@/lib/highlight';
 import { reveal } from '@/lib/reveal';
-import type { MemoryEntry, ToolUse } from '@/lib/types';
+import { describeWhen } from '@/lib/schedules';
+import type { Entry, MemoryEntry, Service, ToolUse } from '@/lib/types';
 
 const LINES_ON_SCREEN = 12;
 
 export interface ToolView {
     /** What it's doing, in a few words. */
     title: string;
+    /** The exact name of a connected tool, because others can have the same title. */
+    call?: string;
     /** Whether the title is a shell command. */
     command?: boolean;
     /** What it wants to write, so its owner can check before saying yes. */
@@ -24,13 +27,30 @@ export interface ToolView {
 }
 
 /** Describe a tool call for the chat. A model writes the arguments, so they can be anything. */
-export function describeTool(use: ToolUse, entry?: MemoryEntry | null): ToolView {
+export function describeTool(
+    use: ToolUse,
+    services: Service[] = [],
+    entry?: MemoryEntry | null,
+): ToolView {
     // Its owner decides from this, so nothing in it may stay hidden...
     const text = (name: string) => reveal(asText(use.arguments[name]));
     const output = use.output && !use.denied ? use.output.value : undefined;
     const result = asRecord(output);
     // Failures, and tools that only return a sentence, come back as text...
     const plain = asText(output).trimEnd();
+
+    const service = serviceCall(use.tool, services);
+
+    if (service) {
+        const returned = asText(result.result).trimEnd();
+
+        return {
+            title: `${service.name}: ${service.tool}`,
+            call: service.call,
+            input: readable(use.arguments),
+            output: reveal(returned || plain),
+        };
+    }
 
     switch (use.tool) {
         case 'run_command':
@@ -109,12 +129,113 @@ export function describeTool(use: ToolUse, entry?: MemoryEntry | null): ToolView
                 output: plain,
                 screenshot: typeof result.screenshot === 'number' ? result.screenshot : undefined,
             };
+        case 'create_routine':
+            return {
+                title: `Set up a routine: ${text('name')}\n${reveal(describeWhen(use.arguments.when))}`,
+                input: text('instruction'),
+                output: nextRun(result) || plain,
+            };
+        case 'change_routine':
+            return {
+                title: [
+                    `Change the routine “${text('current_name')}”`,
+                    ...routineChanges(use.arguments),
+                ].join('\n'),
+                input: text('instruction'),
+                output: nextRun(result) || plain,
+            };
+        case 'delete_routine':
+            return { title: `Delete the routine “${text('name')}”`, output: plain };
+        case 'list_routines':
+            return {
+                title: 'Look at its routines',
+                output: routineNames(result.routines) || plain,
+            };
         default:
             return {
                 title: reveal(use.tool),
                 output: plain || (output ? JSON.stringify(output, null, 2) : ''),
             };
     }
+}
+
+/** A server's name for a tool, as words. Unusual names stay as they are, so they can't mislead. */
+export function toolLabel(name: string): string {
+    if (!/^[a-z0-9]+([_-][a-z0-9]+)*$/i.test(name)) {
+        return reveal(name);
+    }
+
+    const words = name.replace(/[_-]/g, ' ').replace(/([a-z0-9])(?=[A-Z])/g, '$1 ');
+    // Initials such as PR stay in capitals...
+    const plain = words.replace(/\b[A-Z][a-z]+\b/g, (word) => word.toLowerCase());
+
+    return plain.charAt(0).toUpperCase() + plain.slice(1);
+}
+
+/** The servers that turned a nano away since its owner last wrote, and still want a new sign-in. */
+export function signInsNeeded(entries: Entry[], services: Service[]): Service[] {
+    const last = entries.findLastIndex((entry) => entry.kind === 'said' && entry.by === 'user');
+    const failed = new Set(
+        entries
+            .slice(last + 1)
+            .map((entry) =>
+                entry.kind === 'used' && entry.failed
+                    ? serviceCall(entry.tool, services)?.id
+                    : undefined,
+            ),
+    );
+
+    return services.filter(({ id, needs_sign_in }) => needs_sign_in && failed.has(id));
+}
+
+/** Which connected server a call goes to. Our own tools never have two underscores in a row. */
+export function serviceCall(name: string, services: Service[]) {
+    const at = name.indexOf('__');
+
+    if (at < 1) {
+        return undefined;
+    }
+
+    const slug = name.slice(0, at);
+    const service = services.find((known) => known.slug === slug);
+
+    return {
+        // One that was removed since is only known by the name in the call...
+        name: reveal(service?.name ?? slug),
+        id: service?.id,
+        call: reveal(name),
+        tool: toolLabel(name.slice(at + 2)),
+        review: service?.to_review[name],
+    };
+}
+
+interface NamedCall {
+    tool: string;
+    call: string;
+}
+
+/** Tools by the words in their names, or by their exact names where one of the `others` reads the same. */
+export function toolNames(uses: NamedCall[], others: NamedCall[]): string {
+    const isAlone = ({ tool, call }: NamedCall) =>
+        others.every((other) => other.tool !== tool || other.call === call);
+
+    return [...new Set(uses.map((use) => `“${isAlone(use) ? use.tool : use.call}”`))].join(', ');
+}
+
+/** Inputs as lines of `name: value`, with everything in them on screen. */
+export function readable(input: Record<string, unknown>): string {
+    return Object.entries(input)
+        .map(([name, value]) => {
+            const text = reveal(
+                typeof value === 'string' ? value : (JSON.stringify(value, null, 2) ?? ''),
+            );
+
+            // Indented, so a value can't pass for another input...
+            return text.includes('\n')
+                ? `${reveal(name)}:\n${text.replace(/^/gm, '    ')}`
+                : `${reveal(name)}: ${text}`;
+        })
+        .join('\n');
 }
 
 function memoryName(shared: boolean): string {
@@ -169,8 +290,16 @@ export function whyNotRun(use: ToolUse): string | undefined {
         return 'blocked';
     }
 
-    return use.denied || answer.startsWith('Your owner wants to be asked ') ? 'not run' : undefined;
+    const heldBack = HELD_BACK.some((start) => answer.startsWith(start));
+
+    return use.denied || heldBack ? 'not run' : undefined;
 }
+
+const HELD_BACK = [
+    'Your owner wants to be asked ',
+    'You may not use this tool any more.',
+    'This tool works differently now,',
+];
 
 /** A path the way the nano's own shell would write it. */
 export function workspacePath(path: string): string {
@@ -216,6 +345,45 @@ function listing(entries: unknown): string {
         : entries
               .map(asRecord)
               .map(({ name, kind }) => `${asText(name)}${kind === 'folder' ? '/' : ''}`)
+              .join('\n');
+}
+
+function routineChanges({ name, when, active }: Record<string, unknown>): string[] {
+    const changes = [];
+
+    if (typeof name === 'string') {
+        changes.push(`New name: ${reveal(name)}`);
+    }
+
+    if (when !== undefined && when !== null) {
+        changes.push(reveal(describeWhen(when)));
+    }
+
+    if (typeof active === 'boolean') {
+        changes.push(active ? 'Start it again' : 'Pause it');
+    }
+
+    return changes;
+}
+
+function nextRun({ active, next_run: next }: Record<string, unknown>): string {
+    if (typeof next === 'string') {
+        return `Next run: ${next.replace(/(\d)T(\d)/, '$1 $2')}`;
+    }
+
+    return active === false ? 'Paused' : '';
+}
+
+function routineNames(routines: unknown): string {
+    if (!Array.isArray(routines)) {
+        return '';
+    }
+
+    return routines.length === 0
+        ? 'None yet.'
+        : routines
+              .map(asRecord)
+              .map(({ name, when }) => `${asText(name)}: ${describeWhen(when)}`)
               .join('\n');
 }
 

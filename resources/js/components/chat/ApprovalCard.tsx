@@ -1,4 +1,4 @@
-import { router } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import ChatCard from '@/components/chat/ChatCard';
@@ -14,26 +14,35 @@ import {
     AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { alsoHeld, question, reasons, ruleName, ruleScope } from '@/lib/approvals';
-import type { Question, RuleTarget } from '@/lib/types';
+import { alsoHeld, offered, question, reasons } from '@/lib/approvals';
+import { serviceCall, toolNames } from '@/lib/tools';
+import type { Nano, Offer, Question, Service } from '@/lib/types';
 
 interface Props {
-    nanoId: number;
+    nano: Nano;
     /** The message the calls are in, because a provider can use their IDs again later. */
     messageId: number | null;
     asked: Question[];
     /** How many other calls in the same step wait for the answer. */
     held: number;
-    /** The rule that would cover all of them, if there is one. */
-    offer: RuleTarget | null;
+    /** What would cover all of them from now on, if there's one such thing. */
+    offer: Offer | null;
+    services: Service[];
 }
 
-export default function ApprovalCard({ nanoId, messageId, asked, held, offer }: Props) {
+export default function ApprovalCard({ nano, messageId, asked, held, offer, services }: Props) {
+    const uses = usesIn(asked, services);
+    const lost = usesIn(
+        asked.filter(({ outdated }) => outdated),
+        services,
+    );
+    const nothingLeft = asked.every(({ outdated }) => outdated);
+    const unseen = nothingLeft ? [] : uses.filter(({ review }) => review);
     const [sending, setSending] = useState(false);
 
     function answer(approve: boolean, always = false) {
         router.post(
-            `/nanos/${nanoId}/approvals`,
+            `/nanos/${nano.id}/approvals`,
             { message_id: messageId, calls: asked.map(({ id }) => id), approve, always },
             {
                 preserveScroll: true,
@@ -47,41 +56,94 @@ export default function ApprovalCard({ nanoId, messageId, asked, held, offer }: 
     return (
         <ChatCard
             label="Needs your OK"
-            title={question(asked)}
+            title={question(asked, services)}
             actions={
-                <>
-                    <Button disabled={sending} onClick={() => answer(true)}>
-                        Allow once
+                nothingLeft ? (
+                    <Button disabled={sending} onClick={() => answer(false)}>
+                        Continue without {asked.length === 1 ? 'it' : 'them'}
                     </Button>
-                    {offer && (
-                        <AlwaysAllow
-                            offer={offer}
+                ) : (
+                    <>
+                        <Button disabled={sending} onClick={() => answer(true)}>
+                            Allow once
+                        </Button>
+                        {offer && (
+                            <AlwaysAllow
+                                {...offered(offer, services)}
+                                disabled={sending}
+                                onConfirm={() => answer(true, true)}
+                            />
+                        )}
+                        <Button
+                            variant="secondary"
                             disabled={sending}
-                            onConfirm={() => answer(true, true)}
-                        />
-                    )}
-                    <Button variant="secondary" disabled={sending} onClick={() => answer(false)}>
-                        Deny
-                    </Button>
-                </>
+                            onClick={() => answer(false)}
+                        >
+                            Deny
+                        </Button>
+                    </>
+                )
             }
         >
             {reasons(asked).map((reason) => (
                 <p key={reason}>{reason}</p>
             ))}
+            {lost.length > 0 && (
+                <p>
+                    {toolNames(lost, uses)} changed or went away since {nano.name} asked, so it
+                    won’t be used. {nothingLeft && `${nano.name} can ask again.`}
+                </p>
+            )}
+            {unseen.length > 0 && <Unseen unseen={unseen} uses={uses} />}
             {held > 0 && <p>{alsoHeld(held)}</p>}
         </ChatCard>
     );
 }
 
+type Use = ReturnType<typeof serviceCall> & object;
+
+function usesIn(asked: Question[], services: Service[]): Use[] {
+    return asked.flatMap(({ tool }) => serviceCall(tool, services) ?? []);
+}
+
+function Unseen({ unseen, uses }: { unseen: Use[]; uses: Use[] }) {
+    return (
+        <p>
+            {unseenText(unseen, uses)}
+            {[...new Map(unseen.map(({ id, name }) => [id, name]))].map(([id, name]) => (
+                <Link
+                    key={id}
+                    href={`/settings/connections/${id}`}
+                    className="ml-1 underline underline-offset-4 hover:text-foreground"
+                >
+                    Look at {name}
+                </Link>
+            ))}
+        </p>
+    );
+}
+
+function unseenText(unseen: Use[], uses: Use[]): string {
+    const [only] = unseen;
+
+    if (new Set(unseen.map(({ call }) => call)).size > 1 || !only) {
+        return `${toolNames(unseen, uses)} are new or changed since you last looked.`;
+    }
+
+    return only.review === 'new'
+        ? `You haven’t looked at ${toolNames(unseen, uses)} yet.`
+        : `${toolNames(unseen, uses)} changed since you last looked at it.`;
+}
+
 interface AlwaysAllowProps {
-    offer: RuleTarget;
+    name: string;
+    scope: string;
     disabled: boolean;
     onConfirm: () => void;
 }
 
 /** Asks again, because this covers far more than what's on the card. */
-function AlwaysAllow({ offer, disabled, onConfirm }: AlwaysAllowProps) {
+function AlwaysAllow({ name, scope, disabled, onConfirm }: AlwaysAllowProps) {
     return (
         <AlertDialog>
             <AlertDialogTrigger render={<Button variant="secondary" disabled={disabled} />}>
@@ -90,12 +152,9 @@ function AlwaysAllow({ offer, disabled, onConfirm }: AlwaysAllowProps) {
             <AlertDialogContent>
                 <AlertDialogHeader>
                     <AlertDialogTitle className="break-words">
-                        Always allow: {ruleName(offer)}
+                        Always allow: {name}
                     </AlertDialogTitle>
-                    <AlertDialogDescription>
-                        {ruleScope({ ...offer, effect: 'allow' })} You can undo this in Settings,
-                        under Approvals.
-                    </AlertDialogDescription>
+                    <AlertDialogDescription className="break-words">{scope}</AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
