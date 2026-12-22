@@ -74,7 +74,7 @@ async fn start_if_due(routine_id: u64) -> laravel::Result<()> {
         let nano = Nano::find_or_fail(routine.nano_id).await?;
 
         // What runs planned has to take turns, however many routines they spread it over...
-        if routine.planned_by_run && had_a_turn(nano.id, now).await? {
+        if routine.planned_by_run && is_taken(nano.id, now).await? {
             return Ok(None);
         }
 
@@ -107,12 +107,13 @@ async fn start_if_due(routine_id: u64) -> laravel::Result<()> {
     }
 }
 
-/// Whether something that a run planned has only just started.
-async fn had_a_turn(nano_id: u64, now: Timestamp) -> laravel::Result<bool> {
+/// Whether something that a run planned has only just started, or isn't done yet. While the nano is
+/// busy, more of it would only pile up in front of what its owner asks next.
+async fn is_taken(nano_id: u64, now: Timestamp) -> laravel::Result<bool> {
     Run::query()
         .filter(Run::nano_id.eq(nano_id))
         .filter(Run::planned_by_run.eq(true))
-        .filter(Run::created_at.gt(now - GAP + SLACK))
+        .filter(Run::created_at.gt(now - GAP + SLACK) | Run::status.is_in(UNFINISHED))
         .exists()
         .await
 }

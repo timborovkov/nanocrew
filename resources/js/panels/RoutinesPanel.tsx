@@ -5,6 +5,7 @@ import RoutineEditor from '@/components/routines/RoutineEditor';
 import RoutineList from '@/components/routines/RoutineList';
 import { Spinner } from '@/components/ui/spinner';
 import { useLiveProp } from '@/lib/feed';
+import { readRoutineDraft } from '@/lib/routine-drafts';
 import type { Nano, Routine } from '@/lib/types';
 
 const NO_QUERY = {};
@@ -12,7 +13,9 @@ const NO_QUERY = {};
 export default function RoutinesPanel({ nano }: { nano: Nano }) {
     const { props } = usePage<{ routines?: Routine[] }>();
     const [routines, setRoutines] = useState(props.routines);
-    const [open, setOpen] = useState<number | 'new' | null>(null);
+    const [open, setOpen] = useState<number | 'new' | null>(
+        () => readRoutineDraft(nano.id)?.open ?? null,
+    );
 
     useLiveProp('routines', NO_QUERY);
 

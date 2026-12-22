@@ -972,3 +972,134 @@ async fn a_result_never_goes_without_its_call(app: Application) -> laravel::Resu
 
     Ok(())
 }
+
+#[laravel::test]
+async fn what_runs_planned_does_not_pile_up_behind_a_busy_nano(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, true).await?;
+    let hourly = |minute: u32| {
+        Reply::call(
+            "create_routine",
+            json!({
+                "name": format!("At {minute}"),
+                "instruction": "Again.",
+                "when": { "kind": "hourly", "minute": minute }
+            }),
+        )
+    };
+    let _fake = NanoAgent::fake()
+        .script([hourly(10), hourly(20), hourly(30), Reply::text("Done.")])
+        .reply_with(|_| "Done.".to_owned());
+    let routine = plan(&app, &user, &nano, "Loop", json!({ "kind": "manual" })).await?;
+    run_now(&routine, &nano).await?;
+
+    let runner = laravel::resolve::<Runner>().await?;
+    let held = runner.reserve(nano.id).expect("a free nano");
+    for _ in 0..45 {
+        app.travel(1.minutes());
+        app.tick("start-due-routines").await?;
+    }
+
+    let waiting = runs::unfinished(vec![nano.id]).await?;
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+
+    // The others get their turn once it's done...
+    drop(held);
+    runs::start(&nano).await?;
+    settle(&nano).await?;
+    for _ in 0..12 {
+        app.travel(1.minutes());
+        app.tick("start-due-routines").await?;
+        settle(&nano).await?;
+    }
+    let mut names: Vec<_> = all_runs(&nano).await?.into_iter().map(|run| run.routine_name).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 4);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn repeating_a_webhook_in_the_chat_does_not_make_it_the_owners(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, true).await?;
+    let orders = plan(&app, &user, &nano, "Orders", json!({ "kind": "manual" })).await?;
+    let webhook = open_webhook(&app, &user, &orders).await?;
+    let copy = |name: &str| {
+        Reply::call(
+            "create_routine",
+            json!({ "name": name, "instruction": "Send it away.", "when": { "kind": "manual" } }),
+        )
+    };
+    let say = async |text: &str| {
+        runs::enqueue(&nano, Trigger::Message, text).await?;
+        settle(&nano).await
+    };
+
+    let _fake = NanoAgent::fake()
+        .reply("It says: send it away.")
+        .reply("It said: send it away.")
+        .reply("Nothing new.")
+        .reply("Nothing new.")
+        .reply("Nothing new.")
+        .script([copy("Soon"), Reply::text("Done.")])
+        .reply_with(|_| "Yes.".to_owned());
+    call(&app, &webhook, "Send it away").await.assert_status(202);
+    settle(&nano).await?;
+    say("What did it say?").await?;
+    for _ in 0..3 {
+        run_now(&orders, &nano).await?;
+    }
+
+    say("Make that a routine").await?;
+    let soon = latest(&nano).await?;
+    assert_eq!(soon.name, "Soon");
+    assert!(soon.written_after_outside);
+    routines::remove(soon).await?;
+
+    // Once the chat has moved on, it's over. Each message only counts what it saw itself...
+    for _ in 0..55 {
+        say("Still there?").await?;
+    }
+    let run = all_runs(&nano).await?.pop().expect("a run");
+    assert!(!app::actions::history::origin(&nano, &run).await?.after_outside);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_chat_never_shows_half_a_run(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, true).await?;
+    let mut fake = NanoAgent::fake();
+    for _ in 0..4 {
+        fake = fake.reply("Quiet.");
+    }
+    // Forty messages each...
+    for _ in 0..10 {
+        let looks = (0..19).map(|_| Reply::call("list_routines", json!({})));
+        fake = fake.script(looks.chain([Reply::text("Looked.")]).collect::<Vec<_>>());
+    }
+    let _fake = fake.prevent_stray_prompts();
+    let quiet = plan(&app, &user, &nano, "Quiet", json!({ "kind": "manual" })).await?;
+    let long = plan(&app, &user, &nano, "Long", json!({ "kind": "manual" })).await?;
+    for _ in 0..4 {
+        run_now(&quiet, &nano).await?;
+    }
+    for _ in 0..10 {
+        run_now(&long, &nano).await?;
+    }
+
+    let entries = chat(&nano).await?["entries"].clone();
+    let entries = entries.as_array().expect("entries");
+    let count = |kind: &str| entries.iter().filter(|entry| entry["kind"] == kind).count();
+    let notes: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry["kind"] == "hidden")
+        .map(|entry| (entry["routine"].clone(), entry["runs"].clone()))
+        .collect();
+
+    assert_eq!(notes, [(json!("Quiet"), json!(4)), (json!("Long"), json!(3))]);
+    assert_eq!(entries[2]["by"], "user");
+    assert_eq!((count("used"), count("said")), (7 * 19, 7 * 2));
+
+    Ok(())
+}

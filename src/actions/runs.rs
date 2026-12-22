@@ -308,6 +308,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         update!(run { approved: None }).await?;
     }
 
+    history::note_outside(&nano, run).await?;
+
     let earlier = history::Slot::default();
     let agent = NanoAgent::new(nano.clone(), browser)
         .taking_in(steering(run, progress))

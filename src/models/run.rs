@@ -47,7 +47,8 @@ pub struct Run {
     pub on_schedule: bool,
     #[default]
     pub planned_by_run: bool,
-    /// Whether it read an instruction that was written after reading words from outside.
+    /// Whether it saw words from outside that a routine brought in, or an instruction written after
+    /// reading some.
     #[default]
     pub read_outside: bool,
     /// Since when it's been waiting for an answer.

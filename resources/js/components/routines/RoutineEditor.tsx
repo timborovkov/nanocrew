@@ -15,11 +15,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { changes, currentRun, RUN_STATES, summarise } from '@/lib/routines';
-import type { RoutineForm } from '@/lib/routines';
+import { dropRoutineDraft } from '@/lib/routine-drafts';
+import { currentRun, RUN_STATES, summarise } from '@/lib/routines';
 import { ifOffline, inBackground } from '@/lib/saves';
-import { NEW_WHEN } from '@/lib/schedules';
 import type { Nano, Routine } from '@/lib/types';
+import { useRoutineForm } from '@/lib/use-routine-form';
 
 interface Props {
     nano: Nano;
@@ -29,19 +29,16 @@ interface Props {
 }
 
 export default function RoutineEditor({ nano, routine, onClose }: Props) {
-    // What it said when they started. Only what they change from there is sent...
-    const [before] = useState<RoutineForm>(() => ({
-        name: routine?.name ?? '',
-        instruction: routine?.instruction ?? '',
-        when: routine?.when ?? NEW_WHEN,
-    }));
-    const [form, setForm] = useState(before);
+    const { form, changed, update } = useRoutineForm(nano.id, routine);
     const [errors, setErrors] = useState<Record<string, string | undefined>>({});
     const [saving, setSaving] = useState(false);
-    const changed = changes(before, form);
     const isChanged = Object.keys(changed).length > 0;
     const going = routine && currentRun(routine);
-    const update = (part: Partial<RoutineForm>) => setForm((now) => ({ ...now, ...part }));
+
+    function leave() {
+        dropRoutineDraft(nano.id);
+        onClose();
+    }
 
     function save(event: FormEvent) {
         event.preventDefault();
@@ -53,7 +50,7 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
                 setErrors({});
             },
             ...ifOffline((form) => setErrors({ form })),
-            onSuccess: onClose,
+            onSuccess: leave,
             onError: setErrors,
             onFinish: () => setSaving(false),
         };
@@ -67,7 +64,7 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
 
     return (
         <div className="space-y-6 p-4">
-            <LeaveButton unsaved={isChanged} onLeave={onClose} />
+            <LeaveButton unsaved={isChanged} onLeave={leave} />
             {routine && (
                 <div className="space-y-2">
                     <div className="flex min-h-8 items-center gap-2">
@@ -155,7 +152,7 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
                                 ...inBackground,
                                 ...ifOffline((remove) => setErrors({ remove })),
                                 onStart: () => setErrors({}),
-                                onSuccess: onClose,
+                                onSuccess: leave,
                             })
                         }
                     >

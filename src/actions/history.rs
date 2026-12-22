@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message, Role, ToolCall};
 use laravel::db;
+use laravel::model::update;
 
 use crate::actions::routines::Origin;
 use crate::models::{Nano, Run, RunStatus, Trigger};
@@ -299,6 +300,20 @@ pub async fn origin(nano: &Nano, run: &Run) -> laravel::Result<Origin> {
         in_routine: run.trigger == Trigger::Routine,
         after_outside,
     })
+}
+
+/// Remember that a reply to the owner may repeat what a routine brought in from outside, for when
+/// that routine's run is out of sight.
+///
+/// Only what this run sees of the routines themselves counts. If other marked replies did too, each
+/// would mark the next, and it would never end.
+pub async fn note_outside(nano: &Nano, run: &mut Run) -> laravel::Result<()> {
+    if run.trigger == Trigger::Message && !run.read_outside && recent_runs(nano).await?.iter().any(Run::brings_outside)
+    {
+        update!(run { read_outside: true }).await?;
+    }
+
+    Ok(())
 }
 
 /// Whether the messages it still sees show it such an instruction.

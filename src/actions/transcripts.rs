@@ -13,10 +13,13 @@ use crate::models::{Nano, Trigger};
 /// How many messages a chat shows, besides what the nano's routines did.
 const MAX_ROWS: u64 = 200;
 
-/// How much it shows of what they did, which is more than the nano itself gets. The newest run is
-/// always in there, so its calls can be answered.
+/// How much it shows of what they did, which is more than the nano itself gets. Only whole runs, and
+/// always the newest, so its calls can be answered.
 const RUNS_PER_ROUTINE: u64 = 10;
 const MAX_ROUTINE_ROWS: u64 = 300;
+
+/// How many routines that aren't shown at all are named one by one.
+const MAX_NAMED: usize = 3;
 
 /// One thing shown in a chat.
 #[derive(Debug, Clone, Serialize)]
@@ -35,7 +38,7 @@ pub enum Entry {
         at: Timestamp,
     },
     Used(ToolUse),
-    /// Older runs of a routine that aren't shown.
+    /// Runs of a routine that aren't shown.
     Hidden {
         key: String,
         routine: String,
@@ -74,9 +77,12 @@ struct Row {
 }
 
 #[derive(db::FromRow)]
-struct Oldest {
-    id: u64,
-    older: u64,
+struct Hidden {
+    routine: String,
+    runs: u64,
+    newest: u64,
+    /// Whether other runs of the same routine are shown.
+    partly: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -107,8 +113,8 @@ impl Saved {
 
 pub struct Transcript {
     messages: Vec<Saved>,
-    /// How many runs of the same routine came before the oldest one here, by that one.
-    hidden: HashMap<u64, u64>,
+    /// The runs of routines that aren't here, oldest first.
+    hidden: Vec<Hidden>,
     awaiting_approval: bool,
 }
 
@@ -186,20 +192,25 @@ impl Transcript {
                     ORDER BY id DESC LIMIT {MAX_ROWS}
                 )
             ) OR id IN (
-                SELECT id FROM (
-                    SELECT messages.id FROM (
-                        SELECT id FROM (
-                            SELECT id, ROW_NUMBER() OVER (
-                                PARTITION BY COALESCE(routine_id, routine_name) ORDER BY id DESC
-                            ) AS place
-                            FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
-                            AND (prompt_saved OR status IN ('running', 'waiting'))
-                        ) WHERE place <= {RUNS_PER_ROUTINE}
-                    ) AS recent CROSS JOIN agent_conversation_messages AS messages
-                    ON messages.conversation_id = {conversation_id}
-                    AND json_extract(messages.meta, '$.run_id') = +recent.id
-                    ORDER BY messages.id DESC LIMIT {MAX_ROUTINE_ROWS}
-                )
+                SELECT messages.id FROM (
+                    SELECT id FROM (
+                        SELECT recent.id, ROW_NUMBER() OVER latest AS place, SUM(COUNT(*)) OVER latest AS total
+                        FROM (
+                            SELECT id FROM (
+                                SELECT id, ROW_NUMBER() OVER (
+                                    PARTITION BY COALESCE(routine_id, routine_name) ORDER BY id DESC
+                                ) AS place
+                                FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
+                                AND (prompt_saved OR status IN ('running', 'waiting'))
+                            ) WHERE place <= {RUNS_PER_ROUTINE}
+                        ) AS recent CROSS JOIN agent_conversation_messages AS messages
+                        ON messages.conversation_id = {conversation_id}
+                        AND json_extract(messages.meta, '$.run_id') = +recent.id
+                        GROUP BY recent.id WINDOW latest AS (ORDER BY MAX(messages.id) DESC)
+                    ) WHERE place = 1 OR total <= {MAX_ROUTINE_ROWS}
+                ) AS whole CROSS JOIN agent_conversation_messages AS messages
+                ON messages.conversation_id = {conversation_id}
+                AND json_extract(messages.meta, '$.run_id') = +whole.id
             ) ORDER BY id"
         )
         .select_as()
@@ -240,7 +251,7 @@ impl Transcript {
             .collect();
 
         Ok(Self {
-            hidden: hidden_before(nano, shown).await?,
+            hidden: not_shown(nano, shown).await?,
             messages,
             awaiting_approval,
         })
@@ -254,19 +265,14 @@ impl Transcript {
     /// What to show, with the files that came with each run's message.
     pub fn entries(&self, files: &HashMap<u64, Vec<Sent>>) -> Vec<Entry> {
         let mut entries = Vec::new();
+        let mut hidden = self.hidden.iter().peekable();
 
         for saved in &self.messages {
+            while let Some(runs) = hidden.next_if(|runs| saved.asked_by().is_some_and(|run_id| run_id > runs.newest)) {
+                entries.push(runs.entry());
+            }
+
             if saved.message.role == Role::User {
-                let hidden = saved.asked_by().and_then(|run_id| self.hidden.get(&run_id));
-
-                if let (Some(runs), Some(routine)) = (hidden, &saved.routine) {
-                    entries.push(Entry::Hidden {
-                        key: format!("{}-hidden", saved.id),
-                        routine: routine.clone(),
-                        runs: *runs,
-                    });
-                }
-
                 entries.push(Entry::Said {
                     key: format!("{}-0", saved.id),
                     by: Role::User,
@@ -303,6 +309,8 @@ impl Transcript {
                 }
             }
         }
+
+        entries.extend(hidden.map(Hidden::entry));
 
         entries
     }
@@ -405,28 +413,54 @@ impl Transcript {
     }
 }
 
-/// The oldest of these runs for each routine that has older ones, and how many.
-async fn hidden_before(nano: &Nano, shown: Vec<u64>) -> laravel::Result<HashMap<u64, u64>> {
+impl Hidden {
+    fn entry(&self) -> Entry {
+        Entry::Hidden {
+            key: format!("hidden-{}", self.newest),
+            routine: self.routine.clone(),
+            runs: self.runs,
+        }
+    }
+}
+
+/// What the chat leaves out of the routines, if these are the runs it shows.
+async fn not_shown(nano: &Nano, shown: Vec<u64>) -> laravel::Result<Vec<Hidden>> {
     if shown.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(Vec::new());
     }
 
     let (nano_id, shown) = (nano.id, serde_json::to_string(&shown)?);
 
-    let oldest: Vec<Oldest> = db::query!(
-        "SELECT id, older FROM (
-            SELECT id, older, ROW_NUMBER() OVER (PARTITION BY routine ORDER BY id) AS place FROM (
-                SELECT id, routine, ROW_NUMBER() OVER (PARTITION BY routine ORDER BY id) - 1 AS older FROM (
-                    SELECT id, COALESCE(routine_id, routine_name) AS routine
-                    FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine' AND prompt_saved
-                )
-            ) WHERE id IN (SELECT value FROM json_each({shown}))
-        ) WHERE place = 1 AND older > 0"
+    let hidden: Vec<Hidden> = db::query!(
+        "WITH every AS (
+            SELECT id, routine_name, COALESCE(routine_id, routine_name) AS routine,
+                id IN (SELECT value FROM json_each({shown})) AS shown
+            FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine' AND prompt_saved
+        )
+        SELECT routine_name AS routine, COUNT(*) AS runs, MAX(id) AS newest,
+            every.routine IN (SELECT routine FROM every WHERE shown) AS partly
+        FROM every WHERE NOT shown GROUP BY every.routine ORDER BY newest"
     )
     .select_as()
     .await?;
 
-    Ok(oldest.into_iter().map(|run| (run.id, run.older)).collect())
+    let (mut notes, gone): (Vec<_>, Vec<_>) = hidden.into_iter().partition(|routine| routine.partly);
+
+    // Reminders add up over the years, so many of them share a note...
+    if gone.len() > MAX_NAMED {
+        notes.push(Hidden {
+            routine: format!("{} other routines", gone.len()),
+            runs: gone.iter().map(|routine| routine.runs).sum(),
+            newest: gone.last().map_or(0, |routine| routine.newest),
+            partly: false,
+        });
+    } else {
+        notes.extend(gone);
+    }
+
+    notes.sort_by_key(|routine| routine.newest);
+
+    Ok(notes)
 }
 
 fn record_result(entries: &mut [Entry], result: &ToolResult) {
