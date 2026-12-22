@@ -1,5 +1,5 @@
 import { useForm, usePage } from '@inertiajs/react';
-import type { FormEvent } from 'react';
+import { type FormEvent, useState } from 'react';
 
 import Field from '@/components/Field';
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,7 @@ interface Props {
 /** Connects someone's ChatGPT plan. */
 export default function ChatGptSignIn({ connection, onClose }: Props) {
     const { chatGptReturnsHere } = usePage<{ chatGptReturnsHere: boolean }>().props;
+    const [pasting, setPasting] = useState(!chatGptReturnsHere);
     const url = connection
         ? `/settings/chatgpt/sign-in?connection=${connection.id}`
         : '/settings/chatgpt/sign-in';
@@ -40,23 +41,26 @@ export default function ChatGptSignIn({ connection, onClose }: Props) {
                 </a>
                 .
             </p>
-            {chatGptReturnsHere ? (
-                <div className="flex gap-2">
+            {pasting ? (
+                <PasteAddress url={url} onClose={onClose} />
+            ) : (
+                <div className="flex flex-wrap gap-2">
                     <a href={url} className={buttonVariants()}>
                         Continue with ChatGPT
                     </a>
+                    <Button type="button" variant="ghost" onClick={() => setPasting(true)}>
+                        It didn’t bring me back
+                    </Button>
                     <Button type="button" variant="ghost" onClick={onClose}>
                         Cancel
                     </Button>
                 </div>
-            ) : (
-                <PasteAddress url={url} onClose={onClose} />
             )}
         </div>
     );
 }
 
-/** For a Nanocrew on another machine, where ChatGPT can't send people back to. */
+/** For when ChatGPT can't send people back, such as to a Nanocrew on another machine. */
 function PasteAddress({ url, onClose }: { url: string; onClose: () => void }) {
     const { data, setData, post, processing, errors } = useForm({ address: '' });
 

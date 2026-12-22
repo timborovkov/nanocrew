@@ -58,9 +58,15 @@ pub fn configure() -> ApplicationBuilder {
                 .channels(routes::channels::routes)
                 .health("/up");
         })
-        .with_middleware(|middleware, _| {
+        .with_middleware(|middleware, config| {
             // "report " and "report" are two files, and deleting one mustn't delete the other...
             middleware.replace(TrimStrings::except(["path", "folder", "file"]));
+
+            // Signing in with ChatGPT comes back to this one, whatever people opened...
+            if host_of(&config.app.url) == "localhost" {
+                middleware.trust_hosts(["localhost", "*.localhost", "127.0.0.1"]);
+            }
+
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
@@ -73,4 +79,10 @@ async fn recover_runs(runner: Inject<Runner>) -> laravel::Result<()> {
 
 pub fn create() -> Application {
     configure().create()
+}
+
+fn host_of(url: &str) -> &str {
+    let host = url.split_once("://").map_or(url, |(_, rest)| rest);
+
+    host.split([':', '/']).next().unwrap_or_default()
 }

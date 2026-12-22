@@ -340,11 +340,7 @@ impl RunFailure {
 
     fn read_provider_error(error: &ProviderError, provider: Option<Provider>) -> Self {
         let status = error.status.unwrap_or_default();
-        let code = error
-            .code
-            .as_deref()
-            .filter(|code| is_plain_code(code))
-            .unwrap_or("none");
+        let code = plain_code(error.code.as_deref().unwrap_or_default());
         let detail = format!("the provider answered with status {status} and code {code}");
         let words = error.message.to_ascii_lowercase();
 
@@ -391,9 +387,12 @@ fn connection_error(error: &laravel::Error) -> Option<&ConnectionError> {
         })
 }
 
-/// Whether a provider's error code is a short name, such as `invalid_request_error`.
-fn is_plain_code(code: &str) -> bool {
-    code.len() <= 40 && code.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+/// A provider's error code, if it's a short name such as `invalid_request_error`. Anything else
+/// could hold more than a code.
+pub(super) fn plain_code(code: &str) -> &str {
+    let is_plain = (1..=64).contains(&code.len()) && code.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+
+    if is_plain { code } else { "none" }
 }
 
 #[cfg(test)]

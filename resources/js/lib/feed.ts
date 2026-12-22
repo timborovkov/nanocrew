@@ -155,6 +155,7 @@ const LIVE_PROPS = [
     'accountApprovalMode',
     'approvalModel',
     'approvalRules',
+    'connections',
     'nanoUsage',
     'plans',
 ];
