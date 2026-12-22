@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::actions::uploads::Sent;
 use crate::models::{Nano, Trigger};
+use crate::services::approvals::Declared;
 
 const MAX_ROWS: u64 = 200;
 
@@ -198,6 +199,19 @@ impl Transcript {
         self.messages.iter().filter_map(Saved::asked_by).collect()
     }
 
+    /// Whether anything here was written by someone other than the owner and the nano. A call that was
+    /// turned down never ran, so it brought nothing in.
+    pub fn brings_outside(&self) -> bool {
+        self.messages.iter().any(|saved| {
+            saved.trigger.brings_outside()
+                || saved.message.content.iter().any(|part| match part {
+                    ContentPart::ToolResult(result) => !result.denied && Declared::of(&result.name).brings_outside,
+                    ContentPart::Attachment(_) => true,
+                    _ => false,
+                })
+        })
+    }
+
     /// What to show, with the files that came with each run's message.
     pub fn entries(&self, files: &HashMap<u64, Vec<Sent>>) -> Vec<Entry> {
         let mut entries = Vec::new();
@@ -345,7 +359,7 @@ fn record_result(entries: &mut [Entry], result: &ToolResult) {
 
 fn declined(call: ToolCall) -> ToolResult {
     ToolResult {
-        output: ToolOutput::text("Your owner archived you instead of answering, so this never ran."),
+        output: ToolOutput::text("This was never answered, so it never ran."),
         failed: false,
         denied: true,
         ..interrupted(call)

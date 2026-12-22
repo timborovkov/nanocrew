@@ -1,7 +1,9 @@
+use laravel::db::Json;
 use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::Nano;
 
@@ -17,6 +19,9 @@ pub struct Run {
     pub prompt_saved: bool,
     /// The owner's answer to the tool calls this run is waiting on.
     pub approved: Option<bool>,
+    /// What the owner is asked about those calls, and what was decided without them.
+    #[serde(skip)]
+    pub review: Option<Json<Vec<Reviewed>>>,
     /// Whether an earlier run may take this message in while it works.
     #[default]
     pub steers: bool,
@@ -41,6 +46,51 @@ pub enum Trigger {
     Message,
     /// The server restarted partway through a run.
     Recovery,
+}
+
+impl Trigger {
+    /// Whether the owner wrote the message themselves. Only their own words count when a model
+    /// judges what a nano does.
+    pub fn is_owner(self) -> bool {
+        match self {
+            Self::Message => true,
+            Self::Recovery => false,
+        }
+    }
+
+    /// Whether the message holds words from outside: another nano's, or whatever a webhook sent.
+    pub fn brings_outside(self) -> bool {
+        match self {
+            Self::Message | Self::Recovery => false,
+        }
+    }
+}
+
+/// A tool call that was checked before it ran.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Reviewed {
+    pub call: String,
+    pub tool: String,
+    pub arguments: Value,
+    pub finding: Finding,
+    /// The memory entry it changes, as the nano saw it.
+    pub entry: Option<Entry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", content = "reason", rename_all = "snake_case")]
+pub enum Finding {
+    Passed,
+    Refused(String),
+    /// The owner decides, with a reason if there's more to say than that.
+    Asked(Option<String>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub id: u64,
+    pub text: String,
+    pub shared: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]

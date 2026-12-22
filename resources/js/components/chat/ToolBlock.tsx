@@ -1,19 +1,20 @@
 import Screenshot from '@/components/Screenshot';
 import { describeTool, lineCount, memoryNote } from '@/lib/tools';
 import type { ToolView } from '@/lib/tools';
-import type { ToolUse } from '@/lib/types';
+import type { Question, ToolUse } from '@/lib/types';
 
 interface Props {
     nanoId: number;
     use: ToolUse;
-    waiting: boolean;
+    /** Set while its owner has to answer it. */
+    asked?: Question;
     /** Whether the nano is still at it. A call left without a result is over once it stops. */
     working: boolean;
 }
 
-export default function ToolBlock({ nanoId, use, waiting, working }: Props) {
-    const view = describeTool(use);
-    const note = waiting ? undefined : memoryNote(use);
+export default function ToolBlock({ nanoId, use, asked, working }: Props) {
+    const view = describeTool(use, asked?.entry);
+    const note = asked ? undefined : memoryNote(use);
 
     if (note) {
         return <p className="my-1 border-l-2 pl-3 text-body text-muted-foreground">{note}</p>;
@@ -30,7 +31,7 @@ export default function ToolBlock({ nanoId, use, waiting, working }: Props) {
                     {lines && <span className="text-muted-foreground"> ({lines})</span>}
                 </code>
                 <span className="shrink-0 text-muted-foreground">
-                    {statusOf(use, view, waiting, working)}
+                    {statusOf(use, view, Boolean(asked), working)}
                 </span>
             </figcaption>
             {view.input && (

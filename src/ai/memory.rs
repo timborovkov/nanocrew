@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::ai::{self, ContentPart, PendingStep, Role};
 use serde_json::{Value, json};
@@ -28,17 +28,22 @@ or keys. The block may leave entries out, so use recall_memory before you say yo
 /// The text of each entry a nano was last shown, by the entry's id.
 ///
 /// Its owner can change one in the meantime. A nano that hasn't seen that mustn't undo it.
-#[derive(Default)]
-pub struct Shown(Mutex<HashMap<u64, String>>);
+#[derive(Clone, Default)]
+pub struct Shown(Arc<Mutex<HashMap<u64, String>>>);
 
 impl Shown {
+    /// What a nano saw before it had to wait for an answer.
+    pub fn restore(&self, id: u64, text: String) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(id, text);
+    }
+
     fn add<'a>(&self, memories: impl IntoIterator<Item = &'a Memory>) {
         let mut shown = self.0.lock().unwrap_or_else(PoisonError::into_inner);
 
         shown.extend(memories.into_iter().map(|memory| (memory.id, memory.text.clone())));
     }
 
-    fn get(&self, id: u64) -> laravel::Result<String> {
+    pub fn get(&self, id: u64) -> laravel::Result<String> {
         let shown = self.0.lock().unwrap_or_else(PoisonError::into_inner);
 
         shown

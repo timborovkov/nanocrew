@@ -15,14 +15,14 @@ pub async fn open_page(
     #[validate(min_length = 1, max_length = 2000)]
     address: String,
 ) -> laravel::Result<Value> {
-    Ok(untrusted(sandbox.open_page(&agent.nano.sandbox, &address).await?))
+    untrusted(agent, sandbox.open_page(&agent.nano.sandbox, &address).await?)
 }
 
 /// Read the page that's open in your browser again. Lists what you can click or type in, each with
 /// a ref such as e5.
 #[ai::tool(sequential)]
 pub async fn read_page(agent: &NanoAgent, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
-    Ok(untrusted(sandbox.read_page(&agent.nano.sandbox).await?))
+    untrusted(agent, sandbox.read_page(&agent.nano.sandbox).await?)
 }
 
 /// Click something on the open page, then read the page again.
@@ -48,7 +48,7 @@ pub async fn click(
     };
     let page = sandbox.use_control(&agent.nano.sandbox, &target, Act::Click).await?;
 
-    Ok(untrusted(page))
+    untrusted(agent, page)
 }
 
 /// Type in a field on the open page, replacing what's there, then read the page again.
@@ -80,7 +80,7 @@ pub async fn type_text(
     let act = Act::Type { text: &text, submit };
     let page = sandbox.use_control(&agent.nano.sandbox, &target, act).await?;
 
-    Ok(untrusted(page))
+    untrusted(agent, page)
 }
 
 /// Take a screenshot of the open page for your owner. They see it in the chat. You don't, so use
@@ -95,6 +95,11 @@ pub async fn take_screenshot(agent: &NanoAgent, sandbox: Inject<Sandbox>) -> lar
     }))
 }
 
-fn untrusted(page: Page) -> Value {
-    json!({ "warning": UNTRUSTED, "page": page })
+/// A page can lead anywhere by itself, so where it ended up is checked too.
+fn untrusted(agent: &NanoAgent, page: Page) -> laravel::Result<Value> {
+    if let Some(reason) = agent.gate.refuses_page(&page.address) {
+        return Err(laravel::abort_with(403, reason));
+    }
+
+    Ok(json!({ "warning": UNTRUSTED, "page": page }))
 }

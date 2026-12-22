@@ -25,6 +25,24 @@ describe('describeTool', () => {
         ).toBe('- one\n- two\n+ three');
     });
 
+    test('shows exactly what a change to memory would do', () => {
+        const entry = { id: 1, text: 'Pay ann', shared: true };
+
+        expect(
+            describeTool(use('remember', { fact: 'Pay\u200B bob', shared: true })),
+        ).toMatchObject({
+            title: 'Save to the memory all your nanos share',
+            input: 'Pay⟨U+200B⟩ bob',
+        });
+        expect(describeTool(use('correct_memory', { id: 1, fact: 'Pay bob' }), entry).input).toBe(
+            '- Pay ann\n+ Pay bob',
+        );
+        expect(describeTool(use('forget_memory', { id: 1 }), entry)).toMatchObject({
+            title: 'Delete from the memory all your nanos share',
+            input: '- Pay ann',
+        });
+    });
+
     test('shows how a command ended', () => {
         const ended = { exit_code: 2, output: 'oops\n', truncated: false };
 
@@ -109,6 +127,9 @@ test('memoryNote says what happened to its memory', () => {
     expect(memoryNote(use('remember', { fact }))).toBe('Remembered: Likes⟨U+200B⟩ tea');
     expect(memoryNote({ ...use('correct_memory', { fact: 'x' }), failed: true })).toBe(
         'Couldn’t correct its memory: x',
+    );
+    expect(memoryNote({ ...use('remember', { fact: 'x' }), failed: true, denied: true })).toBe(
+        'Not saved to memory: x',
     );
     expect(memoryNote(use('forget_memory', { id: 1 }, 'Forgot: Likes tea'))).toBe(
         'Forgot: Likes tea',
