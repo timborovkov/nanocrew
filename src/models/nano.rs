@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::User;
+use super::{ApprovalMode, User};
 
 #[model]
 pub struct Nano {
@@ -21,8 +21,8 @@ pub struct Nano {
     /// Which pattern its face is drawn from.
     #[default]
     pub glyph: u32,
-    /// Whether it uses its computer without asking the owner first.
-    pub auto_approve: bool,
+    /// When it asks before it acts, or its owner's choice for the account if this is empty.
+    pub approval_mode: Option<ApprovalMode>,
     /// The model it thinks with, or its owner's main model if this is empty.
     pub model_connection_id: Option<u64>,
     pub model_name: Option<String>,
@@ -72,13 +72,12 @@ impl NanoFactory {
             user: User::factory(),
             name: fake.name(),
             job: "Keep the workspace tidy.",
-            auto_approve: false,
             conversation_id: laravel::str::uuid7().to_string(),
             sandbox: format!("nanocrew-{}", laravel::str::uuid7()),
         })
     }
 
     pub fn trusted(self) -> Self {
-        self.state(|nano, _| nano.auto_approve(true))
+        self.state(|nano, _| nano.approval_mode(ApprovalMode::Never))
     }
 }

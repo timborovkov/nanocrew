@@ -1,0 +1,86 @@
+use laravel::prelude::*;
+use laravel::validation::invalid;
+
+use super::approval_settings::index;
+use crate::actions::approvals;
+use crate::models::{ApprovalRule, ApprovalRulePolicy, Effect, RuleKind, User};
+use crate::services::approvals::{Declared, Reach, Site};
+use crate::services::feed::Feed;
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct NewRule {
+    pub kind: RuleKind,
+    #[validate(required, max_length(2000))]
+    pub value: String,
+    pub effect: Effect,
+}
+
+#[laravel::input]
+#[validate(authorize(ApprovalRulePolicy::manage, route))]
+pub struct EditRule {
+    pub effect: Effect,
+}
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    feed: Inject<Feed>,
+    Valid(input): Valid<NewRule>,
+) -> laravel::Result<Redirect> {
+    let value = match input.kind {
+        RuleKind::Tool => input.value,
+        RuleKind::Site => match Site::typed(&input.value, input.effect) {
+            Some(site) => site.to_string(),
+            None => invalid!(value => "Enter a site, such as example.com."),
+        },
+    };
+
+    if !fits(input.kind, &value, input.effect) {
+        invalid!(value => "There's no such rule for this tool.");
+    }
+
+    approvals::set_rule(user.id, input.kind, &value, input.effect).await?;
+    feed.shared_changed(user.id);
+
+    Ok(redirect!(index))
+}
+
+pub async fn update(
+    approval_rule: ApprovalRule,
+    feed: Inject<Feed>,
+    Valid(input): Valid<EditRule>,
+) -> laravel::Result<Redirect> {
+    let user_id = approval_rule.user_id;
+
+    if !fits(approval_rule.kind, &approval_rule.value, input.effect) {
+        invalid!(effect => "This tool can't be always allowed.");
+    }
+
+    approvals::change_rule(approval_rule, input.effect).await?;
+    feed.shared_changed(user_id);
+
+    Ok(redirect!(index))
+}
+
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    approval_rule: ApprovalRule,
+    feed: Inject<Feed>,
+) -> laravel::Result<Redirect> {
+    user.authorize(ApprovalRulePolicy::manage, &approval_rule).await?;
+
+    approval_rule.delete().await?;
+    feed.shared_changed(user.id);
+
+    Ok(redirect!(index))
+}
+
+/// Whether a rule would do anything. A tool that only looks never asks, and one that saves for later
+/// keeps its check, so allowing those means nothing.
+fn fits(kind: RuleKind, value: &str, effect: Effect) -> bool {
+    match (kind, Declared::of(value).reach, effect) {
+        (RuleKind::Site, _, _) | (_, Reach::Acts | Reach::Visits(_), _) => true,
+        (RuleKind::Tool, Reach::Unknown, _) => false,
+        (RuleKind::Tool, _, effect) => effect != Effect::Allow,
+    }
+}

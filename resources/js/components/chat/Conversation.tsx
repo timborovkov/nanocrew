@@ -7,6 +7,7 @@ import ApprovalCard from '@/components/chat/ApprovalCard';
 import { Bubble, UserBubble } from '@/components/chat/Bubble';
 import ToolBlock from '@/components/chat/ToolBlock';
 import { Button } from '@/components/ui/button';
+import { isHeld } from '@/lib/approvals';
 import { currentEntries } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
 import { useDraft } from '@/lib/feed';
@@ -25,7 +26,12 @@ interface Props {
 export default function Conversation({ nano, chat, scroller }: Props) {
     const entries = currentEntries(chat, useDraft(nano.id));
     const headings = dayHeadings(entries);
-    const waiting = new Set(chat.approvals.map(({ id }) => id));
+    const waiting = new Map(chat.approvals.map((asked) => [asked.id, asked]));
+    const held = new Set(
+        entries.filter(
+            (entry) => entry.kind !== 'said' && isHeld(entry, chat) && !waiting.has(entry.id),
+        ),
+    );
     const content = useRef<HTMLDivElement>(null);
     const [atEnd, setAtEnd] = useState(true);
 
@@ -90,7 +96,8 @@ export default function Conversation({ nano, chat, scroller }: Props) {
                                 <ToolBlock
                                     nanoId={nano.id}
                                     use={entry}
-                                    waiting={!entry.output && waiting.has(entry.id)}
+                                    asked={entry.output ? undefined : waiting.get(entry.id)}
+                                    held={held.has(entry)}
                                     working={chat.working}
                                 />
                             )}
@@ -100,14 +107,9 @@ export default function Conversation({ nano, chat, scroller }: Props) {
                         <ApprovalCard
                             nanoId={nano.id}
                             messageId={chat.approvals_in}
-                            calls={[...waiting]}
-                            commands={entries.every(
-                                (entry) =>
-                                    entry.kind !== 'used' ||
-                                    entry.output !== null ||
-                                    !waiting.has(entry.id) ||
-                                    entry.tool === 'run_command',
-                            )}
+                            asked={chat.approvals}
+                            held={held.size}
+                            offer={chat.approval_offer}
                         />
                     )}
                     {chat.queued.map(({ id, text, files }) => (
