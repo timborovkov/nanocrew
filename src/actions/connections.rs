@@ -141,7 +141,7 @@ pub async fn tool_cards(server: &McpServer) -> laravel::Result<Vec<ToolCard>> {
     Ok(tools
         .into_iter()
         .map(|tool| {
-            let says_more = tool.problem.is_none() && json_schema::says_more(&tool.input_schema);
+            let says_more = tool.problem.is_none() && json_schema::says_more(&tool.name, &tool.input_schema);
 
             ToolCard {
                 review: tool.review(),
@@ -667,18 +667,24 @@ pub async fn always_allow(server_id: u64, tool_id: u64, fingerprint: &str) -> la
 ///
 /// Returns false, and changes nothing, if one of them has changed since.
 pub async fn review(server: &McpServer, seen: &[(u64, String)], rule: Option<ToolRule>) -> laravel::Result<bool> {
-    let tools = tools_of(server).await?;
-    let still_the_same = seen.iter().all(|(id, fingerprint)| {
-        tools
-            .iter()
-            .any(|tool| tool.id == *id && tool.fingerprint == *fingerprint)
-    });
+    let saved = db::transaction(async |_tx| {
+        // Compared in here, because a check may store a new version at any time...
+        let tools = McpTool::query()
+            .filter(McpTool::mcp_server_id.eq(server.id))
+            .filter(McpTool::offered.eq(true))
+            .lock_for_update()
+            .get()
+            .await?;
+        let still_the_same = seen.iter().all(|(id, fingerprint)| {
+            tools
+                .iter()
+                .any(|tool| tool.id == *id && tool.fingerprint == *fingerprint)
+        });
 
-    if !still_the_same {
-        return Ok(false);
-    }
+        if !still_the_same {
+            return Ok(false);
+        }
 
-    db::transaction(async |_tx| {
         for (id, fingerprint) in seen {
             let tool = McpTool::query()
                 .filter(McpTool::id.eq(*id))
@@ -697,11 +703,13 @@ pub async fn review(server: &McpServer, seen: &[(u64, String)], rule: Option<Too
                 .await?;
         }
 
-        Ok(())
+        Ok(true)
     })
     .await?;
 
-    tell(server.user_id).await?;
+    if saved {
+        tell(server.user_id).await?;
+    }
 
-    Ok(true)
+    Ok(saved)
 }
