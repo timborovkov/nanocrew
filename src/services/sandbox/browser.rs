@@ -29,6 +29,8 @@ const MAX_SCREENSHOT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CONTROLS_CHARS: usize = 6_000;
 const MAX_TEXT_CHARS: usize = 12_000;
 const MAX_LINE_CHARS: usize = 300;
+/// As much as `open_page` takes, so a nano can go back to where it was.
+const MAX_ADDRESS_CHARS: usize = 2_000;
 
 /// How long a page gets to react to a click before it's read again.
 const SETTLE_MS: &str = "500";
@@ -61,8 +63,8 @@ pub struct Page {
 
 /// Something on a page, as its owner saw it when they said yes.
 pub struct Target<'a> {
-    /// Any address on the site it's on.
-    pub address: &'a str,
+    /// The start of the page's address, or all of it.
+    pub site: &'a str,
     pub reference: &'a str,
     pub label: &'a str,
 }
@@ -140,7 +142,7 @@ impl Sandbox {
         }
 
         Ok(Page {
-            address: shorten(&address, MAX_LINE_CHARS),
+            address: shorten(&address, MAX_ADDRESS_CHARS),
             title: shorten(&title.text("title"), MAX_LINE_CHARS),
             controls: shorten(&controls.text("snapshot"), MAX_CONTROLS_CHARS),
             text: shorten(&text.text("text"), MAX_TEXT_CHARS),
@@ -154,7 +156,7 @@ impl Sandbox {
     /// `label` has to be what the page calls it now, and the site is checked again right before each
     /// step.
     pub async fn use_control(&self, name: &str, target: &Target<'_>, act: Act<'_>) -> laravel::Result<Page> {
-        let origin = parse_address(target.address)?.origin().ascii_serialization();
+        let origin = parse_address(target.site)?.origin().ascii_serialization();
         let reference = target.reference.trim_start_matches('@');
 
         if let Mode::Fake(fake) = &self.mode {
@@ -179,6 +181,13 @@ impl Sandbox {
                     "Nothing on the page is {reference} with the label \"{}\" any more. Read the page again.",
                     target.label
                 ),
+            ));
+        }
+
+        if in_frame(&snapshot.text("snapshot"), reference) {
+            return Err(laravel::abort_with(
+                422,
+                "That's in a frame, which can belong to another site, so it can't be used.",
             ));
         }
 
@@ -368,6 +377,26 @@ fn same_text(left: &str, right: &str) -> bool {
     left.split_whitespace().eq(right.split_whitespace())
 }
 
+/// Whether a control is a frame or inside one.
+///
+/// A snapshot indents everything in a frame under the frame's own line, even what a field in it says.
+/// A name can look like a ref, so any line with this one counts.
+fn in_frame(snapshot: &str, reference: &str) -> bool {
+    let marks = [format!("ref={reference}]"), format!("ref={reference},")];
+    let mut frame = None;
+
+    snapshot.lines().filter(|line| !line.trim().is_empty()).any(|line| {
+        let control = line.trim_start_matches(' ');
+        let depth = line.len() - control.len();
+
+        if frame.is_none_or(|frame| depth <= frame) {
+            frame = control.starts_with("- Iframe").then_some(depth);
+        }
+
+        frame.is_some() && marks.iter().any(|mark| line.contains(mark))
+    })
+}
+
 /// Whether a field says what was typed, allowing for the spaces and dashes some add.
 fn same_letters(shown: &str, typed: &str) -> bool {
     let letters = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
@@ -405,6 +434,28 @@ mod tests {
             "https://\u{0430}pple.com",
         ] {
             assert!(parse_address(address).is_err(), "{address} was opened");
+        }
+    }
+
+    #[test]
+    fn a_frame_holds_everything_indented_under_it() {
+        let snapshot = "- textbox \"Before [ref=e6]\" [ref=e1]\n\
+                        - Iframe \"Pay\" [ref=e2]\n  \
+                          - textbox \"Note\" [ref=e3]: one\n\
+                        \n  \
+                          two\n  \
+                          - Iframe [ref=e4]\n    \
+                            - button \"Deep\" [disabled, ref=e5]\n  \
+                          - textbox \"Card\" [ref=e6]\n\
+                        - button \"- Iframe\" [ref=e7]\n  \
+                          - textbox \"After\" [ref=e8, level=2]";
+
+        for reference in ["e2", "e3", "e4", "e5", "e6"] {
+            assert!(in_frame(snapshot, reference), "{reference} was allowed");
+        }
+
+        for reference in ["e1", "e7", "e8"] {
+            assert!(!in_frame(snapshot, reference), "{reference} was refused");
         }
     }
 

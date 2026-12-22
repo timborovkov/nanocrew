@@ -475,7 +475,7 @@ async fn an_approval_for_a_browser_that_is_gone_still_gets_a_reply(app: Applicat
 async fn clicking_and_typing_name_the_site(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake_with_browser());
     let (user, nano) = nano(true).await?;
-    let click = |address: &str| Reply::call("click", json!({ "address": address, "target": "e1", "label": "More" }));
+    let click = |site: &str| Reply::call("click", json!({ "site": site, "target": "e1", "label": "More" }));
     let _fake = NanoAgent::fake()
         .script([
             click("https://example.com/somewhere"),

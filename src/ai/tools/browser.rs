@@ -30,10 +30,10 @@ pub async fn read_page(agent: &NanoAgent, sandbox: Inject<Sandbox>) -> laravel::
 pub async fn click(
     agent: &NanoAgent,
     sandbox: Inject<Sandbox>,
-    /// The address of the page it's on, exactly as you last read it. Nothing happens if the browser is
-    /// on another site by then.
+    /// The site it's on: the start of the page's address, such as https://example.com. Nothing happens
+    /// if the browser is on another site by then.
     #[validate(min_length = 1, max_length = 2000)]
-    address: String,
+    site: String,
     /// Its ref from the page, such as e5.
     #[validate(min_length = 1, max_length = 20)]
     target: String,
@@ -42,7 +42,7 @@ pub async fn click(
     label: String,
 ) -> laravel::Result<Value> {
     let target = Target {
-        address: &address,
+        site: &site,
         reference: &target,
         label: &label,
     };
@@ -56,10 +56,10 @@ pub async fn click(
 pub async fn type_text(
     agent: &NanoAgent,
     sandbox: Inject<Sandbox>,
-    /// The address of the page it's on, exactly as you last read it. Nothing happens if the browser is
-    /// on another site by then.
+    /// The site it's on: the start of the page's address, such as https://example.com. Nothing happens
+    /// if the browser is on another site by then.
     #[validate(min_length = 1, max_length = 2000)]
-    address: String,
+    site: String,
     /// The field's ref from the page, such as e5.
     #[validate(min_length = 1, max_length = 20)]
     target: String,
@@ -73,7 +73,7 @@ pub async fn type_text(
     submit: bool,
 ) -> laravel::Result<Value> {
     let target = Target {
-        address: &address,
+        site: &site,
         reference: &target,
         label: &label,
     };

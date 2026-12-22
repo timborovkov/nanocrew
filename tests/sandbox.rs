@@ -300,7 +300,7 @@ async fn the_browser_opens_reads_clicks_and_types() -> laravel::Result<()> {
 
     let home = "http://127.0.0.1:8000/";
     let on = |reference, label| Target {
-        address: home,
+        site: home,
         reference,
         label,
     };
@@ -381,7 +381,7 @@ async fn an_approved_action_stays_on_the_site_it_was_for() -> laravel::Result<()
 
     // The same page, but the owner said yes to it on another site...
     let elsewhere = |reference, label| Target {
-        address: "http://127.0.0.1:8000/",
+        site: "http://127.0.0.1:8000/",
         reference,
         label,
     };
@@ -415,7 +415,7 @@ async fn enter_is_not_pressed_when_typing_fails() -> laravel::Result<()> {
     sandbox.run(&name, SITE).await?;
     let page = sandbox.open_page(&name, "http://127.0.0.1:8000/").await?;
     let fixed = Target {
-        address: &page.address,
+        site: &page.address,
         reference: &target(&page.controls, "Fixed"),
         label: "Fixed",
     };
@@ -574,6 +574,79 @@ async fn archiving_ends_what_runs_in_the_background(_app: Application) -> larave
     sandbox.destroy(&nano.sandbox).await?;
 
     assert_eq!(files.output, "before.txt\n");
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the browser's image"]
+async fn what_is_in_a_frame_cannot_be_used() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let name = new_name();
+    let framed = "$path eq '/pay' ? '<input aria-label=Card>' :
+        '<input aria-label=Before><iframe src=http://localhost:8000/pay></iframe><input aria-label=After>',";
+    let button = r#""<button onclick"#;
+    let site = SITE.replace(button, &format!("{framed}\n{button}"));
+    assert_ne!(site, SITE);
+
+    sandbox.run(&name, &site).await?;
+    let home = "http://127.0.0.1:8000/";
+    let page = sandbox.open_page(&name, home).await?;
+    let card = target(&page.controls, "Card");
+    let mut worked = Vec::new();
+
+    for label in ["Card", "Before", "After"] {
+        let page = sandbox.read_page(&name).await?;
+        let reference = target(&page.controls, label);
+        let on = Target {
+            site: home,
+            reference: &reference,
+            label,
+        };
+        let typing = Act::Type {
+            text: "secret",
+            submit: false,
+        };
+        worked.push(
+            sandbox
+                .use_control(&name, &on, typing)
+                .await
+                .map_err(|error| error.to_string()),
+        );
+    }
+
+    sandbox.destroy(&name).await?;
+
+    assert!(!card.is_empty());
+    assert!(
+        worked[0].as_ref().is_err_and(|error| error.contains("in a frame")),
+        "{:?}",
+        worked[0]
+    );
+    assert!(worked[1].is_ok() && worked[2].is_ok(), "{worked:?}");
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the browser's image"]
+async fn a_page_with_a_long_address_can_be_used() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let name = new_name();
+    let address = format!("http://127.0.0.1:8000/?q={}", "a".repeat(1_500));
+
+    sandbox.run(&name, SITE).await?;
+    let page = sandbox.open_page(&name, &address).await?;
+    let on = Target {
+        site: &page.address,
+        reference: &target(&page.controls, "Next"),
+        label: "Next",
+    };
+    let clicked = sandbox.use_control(&name, &on, Act::Click).await;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!(page.address, address);
+    clicked?;
 
     Ok(())
 }

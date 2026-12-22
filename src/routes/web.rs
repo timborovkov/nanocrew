@@ -23,7 +23,10 @@ pub fn routes(route: &mut Router) {
         route.post("/nanos", nanos::store);
         route.get("/nanos/{nano}", nanos::show);
         route.patch("/nanos/{nano}", nanos::update);
-        route.delete("/nanos/{nano}", nanos::destroy);
+        // Removing a container and its files can be slow...
+        route
+            .delete("/nanos/{nano}", nanos::destroy)
+            .middleware(Timeout::after(2.minutes()));
 
         route.post("/nanos/{nano}/messages", messages::store);
         route.post("/nanos/{nano}/approvals", approvals::store);

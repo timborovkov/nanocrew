@@ -40,11 +40,9 @@ describe('describeTool', () => {
         const page = { address: 'https://example.com/', title: 'Example', text: 'Hi' };
 
         expect(
-            describeTool(
-                use('click', { label: 'More', address: 'https://example.com/a' }, { page }),
-            ),
+            describeTool(use('click', { label: 'More', site: 'https://example.com/a' }, { page })),
         ).toMatchObject({
-            title: 'Click “More” on example.com',
+            title: 'On https://example.com: click “More”',
             output: 'https://example.com/\nExample\nHi',
         });
     });
@@ -59,13 +57,13 @@ describe('describeTool', () => {
     });
 
     test('says where it will click and type', () => {
-        const address = 'https://user.example.com:8443/pay?x=1';
+        const site = 'https://user.example.com:8443/pay?x=1';
 
-        expect(describeTool(use('type_text', { label: 'Card', address, submit: true })).title).toBe(
-            'Type in “Card” on user.example.com:8443 and press Enter',
+        expect(describeTool(use('type_text', { label: 'Card', site, submit: true })).title).toBe(
+            'On https://user.example.com:8443: type in “Card” and press Enter',
         );
         expect(describeTool(use('click', { label: 'Pay' })).title).toBe(
-            'Click “Pay” on an unknown site',
+            'On an unknown site: click “Pay”',
         );
     });
 
@@ -77,8 +75,8 @@ describe('describeTool', () => {
             title: 'Write /workspace/a⟨U+202E⟩b',
             input: 'a⟨U+202E⟩b',
         });
-        expect(describeTool(use('click', { label: sneaky, address: sneaky })).title).toBe(
-            'Click “a⟨U+202E⟩b” on a⟨U+202E⟩b',
+        expect(describeTool(use('click', { label: sneaky, site: sneaky })).title).toBe(
+            'On a⟨U+202E⟩b: click “a⟨U+202E⟩b”',
         );
         expect(describeTool(use(sneaky, {})).title).toBe('a⟨U+202E⟩b');
     });

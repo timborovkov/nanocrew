@@ -66,12 +66,12 @@ export function describeTool(use: ToolUse): ToolView {
             return { title: 'Read the open page', output: page(result.page) || plain };
         case 'click':
             return {
-                title: `Click “${text('label')}” on ${site(text('address'))}`,
+                title: `On ${site(text('site'))}: click “${text('label')}”`,
                 output: page(result.page) || plain,
             };
         case 'type_text':
             return {
-                title: `Type in “${text('label')}” on ${site(text('address'))}${use.arguments.submit === true ? ' and press Enter' : ''}`,
+                title: `On ${site(text('site'))}: type in “${text('label')}”${use.arguments.submit === true ? ' and press Enter' : ''}`,
                 input: text('text'),
                 output: page(result.page) || plain,
             };
@@ -116,9 +116,11 @@ export function workspacePath(path: string): string {
     return inside === '' || inside === '.' ? '/workspace' : `/workspace/${inside}`;
 }
 
-/** The part of an address that the server holds the browser to. */
+/** The part of an address that the server holds the browser to. It goes first, before a page's words. */
 function site(address: string): string {
-    return (URL.canParse(address) && new URL(address).host) || address || 'an unknown site';
+    const known = /^https?:/i.test(address) && URL.canParse(address);
+
+    return known ? new URL(address).origin : address || 'an unknown site';
 }
 
 /** How long something is, when there's more of it than fits on screen. */
