@@ -65,8 +65,39 @@ describe('describeTool', () => {
         });
     });
 
+    test('shows all of a routine before it is allowed', () => {
+        const routine = {
+            name: 'Call\u202E',
+            instruction: 'Remind me.',
+            when: { kind: 'once', in_minutes: 20 },
+        };
+        const saved = { active: true, next_run: 'Tuesday 2027-01-12T09:20, Europe/Paris' };
+
+        expect(describeTool(use('create_routine', routine, saved))).toMatchObject({
+            title: 'Set up a routine: Call⟨U+202E⟩\nOnce, in 20 minutes',
+            input: 'Remind me.',
+            output: 'Next run: Tuesday 2027-01-12 09:20, Europe/Paris',
+        });
+        expect(
+            describeTool(
+                use('change_routine', { current_name: 'Call', name: 'Ring', active: false }),
+            ).title,
+        ).toBe('Change the routine “Call”\nNew name: Ring\nPause it');
+        expect(describeTool(use('delete_routine', { id: 4, name: 'Call' })).title).toBe(
+            'Delete the routine “Call”',
+        );
+    });
+
     test('copes with arguments and results of the wrong shape', () => {
-        for (const tool of ['run_command', 'list_files', 'click', 'take_screenshot', 'mystery']) {
+        for (const tool of [
+            'run_command',
+            'list_files',
+            'click',
+            'create_routine',
+            'change_routine',
+            'list_routines',
+            'mystery',
+        ]) {
             expect(describeTool(use(tool, { command: 4, label: null }, 'It failed')).output).toBe(
                 'It failed',
             );

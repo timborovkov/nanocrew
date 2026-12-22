@@ -2,23 +2,26 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use laravel::ai::{Agent, Event, ForUser, PendingPrompt, Stream};
+use laravel::ai::{Agent, Decisions, Event, ForUser, PendingPrompt, Stream};
 use laravel::db::{self, Json};
 use laravel::http::UploadedFile;
 use laravel::model::{create, update};
 use laravel::task;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::actions::approvals::{self, Gate, Settled};
 use crate::actions::deliveries::{self, Delivery};
+use crate::actions::history;
 use crate::actions::nanos::PARTICIPANT;
+use crate::actions::routine_runs;
 use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::uploads;
 use crate::ai::memory::Shown;
 use crate::ai::{ChosenModel, NanoAgent, RunFailure};
 use crate::models::{Nano, Purpose, Reviewed, Run, RunStatus, Trigger};
+use crate::services::approvals::Declared;
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
 use crate::services::sandbox::Sandbox;
@@ -26,6 +29,10 @@ use crate::services::sandbox::Sandbox;
 const DRAFT_INTERVAL: Duration = Duration::from_millis(60);
 
 const INTERRUPTED: &str = "The server restarted while you were working. Check what you had finished, then carry on.";
+
+/// What a nano hears when a routine's question has waited too long.
+const NOBODY_ANSWERED: &str = "Nobody answered within 30 minutes, so this wasn't done. Don't ask again now. Say in \
+    your reply that it wasn't done because nobody approved it in time.";
 
 /// How many times one run may carry on after a check that the owner wasn't needed for.
 const MAX_CHECKS: usize = 20;
@@ -161,6 +168,7 @@ pub async fn answer(
             status: RunStatus::Queued,
             approved: Some(answer != Answer::No),
             stopping: false,
+            expired: false,
             attempts: 0,
         })
         .await?;
@@ -282,6 +290,8 @@ async fn finish(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str>) 
             .error(error.map(ToOwned::to_owned))
             .await?;
 
+        routine_runs::ended(run, status).await?;
+
         if stopping || status == RunStatus::Stopped {
             steering::let_go(nano).await
         } else {
@@ -300,7 +310,8 @@ async fn interrupt_command(sandbox: &str) {
     }
 }
 
-async fn start(nano: &Nano) -> laravel::Result<()> {
+/// Get a nano going on what's in its queue. Not in a transaction, because it can't see that yet.
+pub async fn start(nano: &Nano) -> laravel::Result<()> {
     laravel::resolve::<Feed>().await?.changed(nano.user_id, nano.id);
     laravel::resolve::<Runner>().await?.wake(nano.id)
 }
@@ -320,6 +331,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
                 .filter(Run::stopping.eq(false))
                 .update()
                 .status(RunStatus::Waiting)
+                .waiting_since(Some(laravel::now()))
                 .await?;
 
             // Stopped a moment ago, so there's nothing left to ask...
@@ -364,10 +376,14 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         .await?;
     }
 
+    history::note_outside(&nano, run).await?;
+
+    let earlier = history::Slot::default();
     let agent = || {
         NanoAgent::new(nano.clone(), browser)
             .taking_in(steering(run, progress))
             .continuing(shown.clone(), gate.clone())
+            .working_on(run, earlier.clone())
     };
     let tools = agent().tools();
     let begin = || {
@@ -385,24 +401,43 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             shown.restore(entry.id, entry.text.clone());
         }
 
-        let offers = |tool: &str| tools.find(tool).is_some();
-        let reviewed = reviewed.as_ref().map(|items| items.0.as_slice());
+        let decisions = if run.expired {
+            Decisions::reject_all(NOBODY_ANSWERED)
+        } else {
+            let offers = |tool: &str| tools.find(tool).is_some();
+            let reviewed = reviewed.as_ref().map(|items| items.0.as_slice());
 
-        begin().approvals(approvals::resolve(&nano, approved, reviewed, &pending, &gate, offers).await?)
+            approvals::resolve(&nano, approved, reviewed, &pending, &gate, offers).await?
+        };
+
+        begin().approvals(decisions).meta(meta(run, run.trigger))
     } else {
         transcript.settle_interrupted_calls(&nano).await?;
 
         if run.prompt_saved || deliveries::recognise(&nano, run).await? {
-            begin()
-                .prompt(INTERRUPTED)
-                .meta(json!({ "trigger": Trigger::Recovery, "run_id": run.id }))
+            begin().prompt(INTERRUPTED).meta(meta(run, Trigger::Recovery))
         } else {
             deliver(begin(), run, &nano, progress).await?
         }
     };
 
     for checks in 0.. {
-        match follow(model.apply(prompt, &nano, Purpose::Work), &nano, &model, progress).await {
+        // Only now, because answering old calls and adding held messages both change it...
+        if let Some(before) = history::before(&nano, run).await? {
+            prompt = prompt.max_conversation_messages(before.own);
+            earlier.fill(before);
+        }
+
+        match follow(
+            model.apply(prompt, &nano, Purpose::Work),
+            run,
+            &nano,
+            &model,
+            &gate,
+            progress,
+        )
+        .await
+        {
             // Read from the provider's own error, before that's turned into words for the owner...
             Err(error)
                 if RunFailure::may_be_an_image(&error) && deliveries::forget_unanswered_images(&nano).await? =>
@@ -414,13 +449,10 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             Ok(Outcome::NeedsApproval) => {}
         }
 
-        match approvals::settle(run, &nano, &gate, &shown, checks < MAX_CHECKS).await? {
-            Settled::Resume(_) if checks >= MAX_CHECKS => {
-                Transcript::load(&nano).await?.decline_pending_calls(&nano).await?;
-
-                return Err(RunFailure::kept_going().into());
-            }
-            Settled::Resume(decisions) => prompt = begin().approvals(decisions),
+        let decisions = match approvals::settle(run, &nano, &gate, &shown, checks < MAX_CHECKS).await? {
+            Settled::Resume(decisions) => decisions,
+            // Nobody was there half an hour ago, so it doesn't hold up the queue again...
+            Settled::Waiting(_) if run.expired => Decisions::reject_all(NOBODY_ANSWERED),
             Settled::Waiting(reviewed) => {
                 Run::query()
                     .filter(Run::id.eq(run.id))
@@ -430,10 +462,23 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
                 return Ok(Outcome::NeedsApproval);
             }
+        };
+
+        if checks >= MAX_CHECKS {
+            Transcript::load(&nano).await?.decline_pending_calls(&nano).await?;
+
+            return Err(RunFailure::kept_going().into());
         }
+
+        prompt = begin().approvals(decisions).meta(meta(run, run.trigger));
     }
 
     unreachable!("every way out of the loop returns")
+}
+
+/// What to save with each message of a run, so the chat can tell where it came from.
+fn meta(run: &Run, trigger: Trigger) -> Value {
+    json!({ "trigger": trigger, "run_id": run.id, "routine": run.routine_name })
 }
 
 /// Lets the owner's messages join the run between its steps. Only their own work takes them in.
@@ -462,7 +507,7 @@ async fn deliver(
     let prompt = delivery
         .attachments()
         .fold(agent.prompt(delivery.text()), PendingPrompt::attach)
-        .meta(json!({ "trigger": run.trigger, "run_id": run.id }));
+        .meta(meta(run, run.trigger));
 
     let (conversation_id, changed) = (nano.conversation_id.clone(), progress.announcer());
 
@@ -481,8 +526,10 @@ async fn deliver(
 
 async fn follow(
     prompt: PendingPrompt<NanoAgent>,
+    run: &Run,
     nano: &Nano,
     model: &ChosenModel,
+    gate: &Gate,
     progress: &Progress,
 ) -> laravel::Result<Outcome> {
     let mut events: Stream<String> = prompt.stream();
@@ -522,6 +569,11 @@ async fn follow(
                 unsent = true;
             }
             Event::ToolResult { result, .. } => {
+                // The nano keeps seeing what a routine's run came to, long after its calls are gone...
+                if run.trigger == Trigger::Routine && !result.denied && Declared::of(&result.name).brings_outside {
+                    gate.saw_outside().await?;
+                }
+
                 draft.returned(&result);
                 unsent = true;
             }
