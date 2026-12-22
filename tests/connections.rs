@@ -2829,3 +2829,61 @@ async fn a_rules_check_takes_no_longer_as_a_nano_ages(_app: Application) -> lara
 
     Ok(())
 }
+
+const RAILWAY_TOKEN: &str = "railway-token-that-stays-secret";
+
+/// An install on Railway, as its template sets it up, except that the owner may use servers on this machine.
+fn on_railway() -> Application {
+    app::testing::configure()
+        .with_env("APP_URL", "https://nanocrew.up.railway.app")
+        .with_env("TRUSTED_PROXIES", "*")
+        .with_env("RAILWAY_SANDBOX_TOKEN", RAILWAY_TOKEN)
+        .with_env("RAILWAY_ENVIRONMENT_ID", "production")
+        .with_env("CONNECTIONS_ON_OWN_NETWORK", "true")
+        .create()
+}
+
+#[laravel::test(app = on_railway)]
+async fn servers_are_reached_the_same_way_on_railway(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let server = FakeServer::start().await;
+    let target = FakeServer::start().await;
+
+    // Only the owner gets to the project's own network...
+    app.post("/settings/connections")
+        .acting_as(&other)
+        .json(json!({ "address": server.address(), "sign_in": "none" }))
+        .await
+        .assert_invalid(&["address"]);
+    assert!(server.seen().is_empty());
+
+    let connected = connect(&app, &owner, &server).await?;
+    assert!(!server.seen().is_empty());
+    assert!(
+        server
+            .seen()
+            .iter()
+            .all(|request| !request.head.contains(RAILWAY_TOKEN))
+    );
+
+    server.change().instead = vec![("/mcp".to_owned(), redirect(&target.address()))];
+    app.post("/settings/connections")
+        .acting_as(&owner)
+        .json(json!({ "address": server.address(), "sign_in": "none" }))
+        .await
+        .assert_invalid(&["address"]);
+    assert!(target.seen().is_empty());
+
+    // Signing in comes back to the public address.
+    disconnect(&app, &owner, &connected).await;
+    let server = FakeServer::start().await;
+    server.change().token = Some("first".to_owned());
+    let (_, query) = go_to_sign_in(&app, &owner, sign_in_to(&server)).await;
+    assert_eq!(
+        value_of(&query, "redirect_uri"),
+        "https://nanocrew.up.railway.app/settings/connections/callback"
+    );
+
+    Ok(())
+}
