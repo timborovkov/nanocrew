@@ -1,0 +1,48 @@
+use laravel::model::{BelongsTo, model};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use super::Nano;
+
+/// One piece of work for a nano, from the message that asked for it to the final reply.
+#[model]
+pub struct Run {
+    pub id: u64,
+    pub nano_id: u64,
+    pub trigger: Trigger,
+    pub status: RunStatus,
+    pub prompt: String,
+    /// Whether the prompt reached the conversation, so a restarted run doesn't repeat it.
+    pub prompt_saved: bool,
+    /// The owner's answer to the tool calls this run is waiting on.
+    pub approved: Option<bool>,
+    pub attempts: u32,
+    pub error: Option<String>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    #[belongs_to]
+    pub nano: BelongsTo<Nano>,
+}
+
+/// What asked for a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Trigger {
+    /// The owner wrote a message.
+    Message,
+    /// The server restarted partway through a run.
+    Recovery,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    Queued,
+    Running,
+    /// Paused until the owner answers an approval request.
+    Waiting,
+    Completed,
+    Failed,
+    Stopped,
+}

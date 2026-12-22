@@ -31,7 +31,7 @@ pub async fn hire(user: &User, name: &str, job: &str) -> laravel::Result<Nano> {
 }
 
 pub async fn open_conversation(nano: &Nano) -> laravel::Result<()> {
-    let now = laravel::now().timestamp();
+    let now = laravel::now();
 
     db::table("agent_conversations")
         .insert(values! {
@@ -39,8 +39,8 @@ pub async fn open_conversation(nano: &Nano) -> laravel::Result<()> {
             participant_type: PARTICIPANT,
             participant_id: nano.id.to_string(),
             title: nano.name.as_str(),
-            created_at: now,
-            updated_at: now,
+            created_at: &now,
+            updated_at: &now,
         })
         .await?;
 

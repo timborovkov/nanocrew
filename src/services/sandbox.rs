@@ -1,4 +1,5 @@
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -21,6 +22,7 @@ pub struct Sandbox {
 enum Mode {
     Docker(SandboxConfig),
     Fake(Mutex<Vec<String>>),
+    Endless { interrupted: AtomicBool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -45,12 +47,22 @@ impl Sandbox {
         }
     }
 
+    /// A sandbox whose commands run until they're stopped.
+    pub fn fake_that_never_finishes() -> Self {
+        Self {
+            mode: Mode::Endless {
+                interrupted: AtomicBool::new(false),
+            },
+        }
+    }
+
     pub async fn run(&self, name: &str, command: &str) -> laravel::Result<CommandOutput> {
         match &self.mode {
             Mode::Docker(config) => {
                 ensure_running(config, name).await?;
                 execute(config, name, command).await
             }
+            Mode::Endless { .. } => std::future::pending().await,
             Mode::Fake(commands) => {
                 commands
                     .lock()
@@ -66,6 +78,25 @@ impl Sandbox {
         }
     }
 
+    /// End everything still running in the container. Files stay, and the next command starts it.
+    ///
+    /// Dropping `run` only disconnects from the command, which carries on inside the container.
+    pub async fn interrupt(&self, name: &str) -> laravel::Result<()> {
+        match &self.mode {
+            Mode::Docker(_) => {
+                let running = docker(&["ps", "--quiet", "--filter", &format!("name=^{name}$")]).await?;
+
+                if !running.trim().is_empty() {
+                    docker(&["kill", name]).await?;
+                }
+            }
+            Mode::Endless { interrupted } => interrupted.store(true, Ordering::Relaxed),
+            Mode::Fake(_) => {}
+        }
+
+        Ok(())
+    }
+
     /// Remove the container and everything in its workspace.
     pub async fn destroy(&self, name: &str) -> laravel::Result<()> {
         if let Mode::Docker(_) = self.mode {
@@ -76,9 +107,14 @@ impl Sandbox {
         Ok(())
     }
 
+    /// Whether a sandbox made with `fake_that_never_finishes` was interrupted.
+    pub fn was_interrupted(&self) -> bool {
+        matches!(&self.mode, Mode::Endless { interrupted } if interrupted.load(Ordering::Relaxed))
+    }
+
     pub fn commands(&self) -> Vec<String> {
         match &self.mode {
-            Mode::Docker(_) => Vec::new(),
+            Mode::Docker(_) | Mode::Endless { .. } => Vec::new(),
             Mode::Fake(commands) => commands.lock().unwrap_or_else(PoisonError::into_inner).clone(),
         }
     }

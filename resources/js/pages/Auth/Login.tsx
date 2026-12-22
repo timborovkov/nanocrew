@@ -1,52 +1,54 @@
 import { Form, Link } from '@inertiajs/react';
 
-import AuthLayout from '@/components/AuthLayout';
-import Field, { buttonClass, inputClass } from '@/components/Field';
+import AuthPage from '@/components/AuthPage';
+import Field from '@/components/Field';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 
 export default function Login({ can_register }: { can_register: boolean }) {
     return (
-        <AuthLayout title="Log in to Nanocrew">
+        <AuthPage title="Log in to Nanocrew">
             <Form action="/login" method="post" className="space-y-5">
                 {({ errors, processing }) => (
                     <>
                         <Field label="Email" error={errors.email}>
-                            {(id) => (
-                                <input
-                                    id={id}
+                            {(control) => (
+                                <Input
+                                    {...control}
                                     name="email"
                                     type="email"
+                                    size="lg"
                                     autoComplete="email"
                                     required
-                                    className={inputClass}
                                 />
                             )}
                         </Field>
                         <Field label="Password" error={errors.password}>
-                            {(id) => (
-                                <input
-                                    id={id}
+                            {(control) => (
+                                <Input
+                                    {...control}
                                     name="password"
                                     type="password"
+                                    size="lg"
                                     autoComplete="current-password"
                                     required
-                                    className={inputClass}
                                 />
                             )}
                         </Field>
-                        <button type="submit" disabled={processing} className={`${buttonClass} w-full`}>
+                        <Button type="submit" size="lg" disabled={processing} className="w-full">
                             Log in
-                        </button>
+                        </Button>
                     </>
                 )}
             </Form>
             {can_register && (
-                <p className="text-muted">
+                <p className="text-body text-muted-foreground">
                     First time here?{' '}
-                    <Link href="/register" className="font-medium text-ink underline underline-offset-4">
+                    <Link href="/register" className="text-foreground underline underline-offset-4">
                         Create your account
                     </Link>
                 </p>
             )}
-        </AuthLayout>
+        </AuthPage>
     );
 }

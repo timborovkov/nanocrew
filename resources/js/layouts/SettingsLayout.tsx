@@ -1,0 +1,39 @@
+import { Link, usePage } from '@inertiajs/react';
+import type { ReactNode } from 'react';
+
+import PageHeader from '@/components/PageHeader';
+
+/** Add a settings page here, and its route in `src/routes/web.rs`. */
+const PAGES = [{ href: '/settings/appearance', label: 'Appearance' }];
+
+export default function SettingsLayout({ children }: { children: ReactNode }) {
+    const { url } = usePage();
+
+    return (
+        <div className="flex h-full flex-col">
+            <PageHeader>
+                <h1 className="text-heading3 font-medium">Settings</h1>
+            </PageHeader>
+            <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+                <nav
+                    aria-label="Settings"
+                    className="flex gap-1 overflow-x-auto p-3 md:w-52 md:flex-col"
+                >
+                    {PAGES.map(({ href, label }) => (
+                        <Link
+                            key={href}
+                            href={href}
+                            aria-current={url.startsWith(href) ? 'page' : undefined}
+                            className="rounded-lg px-3 py-1.5 text-body text-muted-foreground hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-foreground"
+                        >
+                            {label}
+                        </Link>
+                    ))}
+                </nav>
+                <div className="min-w-0 flex-1 overflow-y-auto p-5 md:p-8">
+                    <div className="max-w-xl">{children}</div>
+                </div>
+            </div>
+        </div>
+    );
+}

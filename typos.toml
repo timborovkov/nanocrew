@@ -1,2 +1,2 @@
 [files]
-extend-exclude = [".agents/", "package-lock.json", "public/"]
+extend-exclude = [".agents/", "bun.lock", "public/"]

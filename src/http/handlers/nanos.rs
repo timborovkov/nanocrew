@@ -3,10 +3,9 @@ use laravel::model::update;
 use laravel::prelude::*;
 
 use crate::actions;
-use crate::actions::transcripts::Transcript;
 use crate::models::{Nano, NanoPolicy, User};
+use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
-use crate::services::turns::Turns;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -29,15 +28,14 @@ pub struct EditNano {
     pub auto_approve: bool,
 }
 
+/// The crew itself is a shared prop, because the sidebar shows it on every page.
 #[laravel::auth::page(home)]
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
-    let nanos = Nano::query()
-        .filter(Nano::user_id.eq(user.id))
-        .order_by(Nano::id.asc())
-        .get()
-        .await?;
+pub async fn index() -> laravel::Result<Page> {
+    Ok(inertia::render("Nanos/Index", props! {}))
+}
 
-    Ok(inertia::render("Nanos/Index", props! { nanos }))
+pub async fn create() -> laravel::Result<Page> {
+    Ok(inertia::render("Nanos/Create", props! {}))
 }
 
 pub async fn store(
@@ -49,18 +47,16 @@ pub async fn store(
     Ok(redirect!(show, &nano))
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, nano: Nano, turns: Inject<Turns>) -> laravel::Result<Page> {
+pub async fn show(Authenticated(user): Authenticated<User>, nano: Nano) -> laravel::Result<Page> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
-    let transcript = Transcript::load(&nano).await?;
+    let chat = actions::chats::load(&nano).await?;
 
     Ok(inertia::render(
         "Nanos/Show",
         props! {
             nano => &nano,
-            entries => transcript.entries(),
-            approvals => transcript.pending_approvals(),
-            busy => turns.is_busy(nano.id),
+            chat => chat,
         },
     ))
 }
@@ -80,12 +76,14 @@ pub async fn update(mut nano: Nano, Valid(input): Valid<EditNano>) -> laravel::R
 pub async fn destroy(
     Authenticated(user): Authenticated<User>,
     nano: Nano,
-    turns: Inject<Turns>,
+    runner: Inject<Runner>,
     sandbox: Inject<Sandbox>,
 ) -> laravel::Result<Redirect> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
-    let _turn = turns.begin(nano.id)?;
+    if runner.is_active(nano.id) {
+        return Err(laravel::abort_with(409, "Stop this nano before you delete it."));
+    }
 
     actions::nanos::retire(nano, &sandbox).await?;
 

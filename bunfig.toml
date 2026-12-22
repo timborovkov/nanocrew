@@ -1,0 +1,24 @@
+[install]
+# Give a bad release time to be noticed before it gets here.
+minimumReleaseAge = 259200
+
+[lint]
+typeAware = true
+maxWarnings = 0
+ignorePatterns = ["public/**", "storage/**", "target/**"]
+
+[lint.rules]
+"typescript/no-explicit-any" = "error"
+"typescript/no-floating-promises" = "error"
+"typescript/consistent-type-imports" = "error"
+"react/exhaustive-deps" = "error"
+"react/rules-of-hooks" = "error"
+
+[fmt]
+printWidth = 100
+tabWidth = 4
+singleQuote = true
+ignorePatterns = ["public/**", "storage/**", "target/**", ".agents/**", "bun.lock"]
+
+[test]
+root = "resources/js"

@@ -1,11 +1,8 @@
-use laravel::ai::{Decision, Decisions};
-use laravel::http::sse::EventStream;
 use laravel::prelude::*;
 
-use crate::actions;
+use crate::actions::runs;
 use crate::actions::transcripts::Transcript;
-use crate::models::{Nano, NanoPolicy};
-use crate::services::turns::Turns;
+use crate::models::{Nano, NanoPolicy, Run, RunStatus};
 
 #[laravel::input]
 #[validate(authorize(NanoPolicy::manage, route))]
@@ -16,29 +13,21 @@ pub struct Answer {
     pub approve: bool,
 }
 
-pub async fn store(nano: Nano, turns: Inject<Turns>, Valid(answer): Valid<Answer>) -> laravel::Result<EventStream> {
-    let turn = turns.begin(nano.id)?;
+pub async fn store(nano: Nano, Valid(answer): Valid<Answer>) -> laravel::Result<Redirect> {
+    let waiting = Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::status.eq(RunStatus::Waiting))
+        .first()
+        .await?;
     let pending = Transcript::load(&nano).await?.pending_approvals();
 
-    let still_waiting =
+    let same_calls =
         pending.len() == answer.calls.len() && pending.iter().all(|approval| answer.calls.contains(&approval.id));
 
-    if pending.is_empty() || !still_waiting {
-        return Err(laravel::abort_with(
-            409,
-            "That request isn't waiting any more. Reload the page.",
-        ));
+    match waiting {
+        Some(run) if same_calls => runs::answer(&nano, run, answer.approve).await?,
+        _ => return Err(laravel::abort_with(409, "That request isn't waiting any more.")),
     }
 
-    let decisions = pending.iter().fold(Decisions::new(), |decisions, approval| {
-        let decision = if answer.approve {
-            Decision::approve()
-        } else {
-            Decision::reject("Your owner said no to this command.")
-        };
-
-        decisions.with(&approval.id, decision)
-    });
-
-    Ok(actions::turns::decide(nano, turn, decisions))
+    Ok(Redirect::back())
 }

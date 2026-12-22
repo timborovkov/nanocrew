@@ -1,0 +1,248 @@
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use laravel::ai::{Agent, Decision, Decisions, Event, PendingPrompt, Stream};
+use laravel::model::{create, update};
+use laravel::task;
+use serde_json::json;
+use tokio::time::Instant;
+
+use crate::actions::nanos::PARTICIPANT;
+use crate::actions::transcripts::{Draft, Transcript};
+use crate::ai::NanoAgent;
+use crate::models::{Nano, Run, RunStatus, Trigger};
+use crate::services::feed::Feed;
+use crate::services::runner::{Progress, Runner};
+use crate::services::sandbox::Sandbox;
+
+const DRAFT_INTERVAL: Duration = Duration::from_millis(60);
+
+const INTERRUPTED: &str = "The server restarted while you were working. Check what you had finished, then carry on.";
+
+enum Outcome {
+    Finished,
+    NeedsApproval,
+}
+
+/// Queue work for a nano and start on it right away if it's free.
+pub async fn enqueue(nano: &Nano, trigger: Trigger, prompt: &str) -> laravel::Result<Run> {
+    let run = create!(Run {
+        nano: nano,
+        trigger: trigger,
+        status: RunStatus::Queued,
+        prompt: prompt,
+        prompt_saved: false,
+        attempts: 0,
+    })
+    .await?;
+
+    start(nano).await?;
+
+    Ok(run)
+}
+
+/// Answer the approval a nano is waiting on, and let it carry on.
+pub async fn answer(nano: &Nano, mut run: Run, approve: bool) -> laravel::Result<()> {
+    update!(run {
+        status: RunStatus::Queued,
+        approved: Some(approve),
+        attempts: 0,
+    })
+    .await?;
+
+    start(nano).await
+}
+
+/// A nano's runs that haven't ended yet, oldest first.
+pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
+    Run::query()
+        .filter(Run::nano_id.is_in(nano_ids))
+        .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
+        .order_by(Run::id.asc())
+        .get()
+        .await
+}
+
+/// Queue a run that was cut off, or give up on it if it keeps happening.
+pub async fn recover(run: &Run, retry: bool) -> laravel::Result<()> {
+    // The command it was on may have outlived the server...
+    if let Some(nano) = Nano::find(run.nano_id).await? {
+        interrupt_command(&nano.sandbox).await;
+    }
+
+    let still_running = Run::query()
+        .filter(Run::id.eq(run.id))
+        .filter(Run::status.eq(RunStatus::Running));
+
+    if retry {
+        still_running.update().status(RunStatus::Queued).await?;
+    } else {
+        still_running
+            .update()
+            .status(RunStatus::Failed)
+            .error(Some("This kept getting interrupted, so it was stopped.".to_owned()))
+            .await?;
+    }
+
+    Ok(())
+}
+
+/// End the command a run was on. A Docker problem is only reported, so the run still ends.
+async fn interrupt_command(sandbox: &str) {
+    let interrupted = async { laravel::resolve::<Sandbox>().await?.interrupt(sandbox).await };
+
+    if let Err(error) = interrupted.await {
+        laravel::report(error);
+    }
+}
+
+async fn start(nano: &Nano) -> laravel::Result<()> {
+    laravel::resolve::<Feed>().await?.changed(nano.user_id, nano.id);
+    laravel::resolve::<Runner>().await?.wake(nano.id)
+}
+
+/// Do one claimed run. A failure is saved on the run rather than returned, so the next one starts.
+pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::Result<()> {
+    let sandbox = nano.sandbox.clone();
+
+    let outcome = task::select! {
+        outcome = converse(&mut run, nano, progress) => Some(outcome),
+        () = progress.stopped() => None,
+    };
+
+    match outcome {
+        Some(Ok(Outcome::Finished)) => {
+            update!(run {
+                status: RunStatus::Completed
+            })
+            .await?
+        }
+        Some(Ok(Outcome::NeedsApproval)) => {
+            update!(run {
+                status: RunStatus::Waiting,
+                approved: None,
+            })
+            .await?;
+        }
+        Some(Err(error)) => {
+            laravel::report(error);
+
+            update!(run {
+                status: RunStatus::Failed,
+                error: Some("Something went wrong. Check your AI provider settings and the server log.".to_owned()),
+            })
+            .await?;
+        }
+        None => {
+            interrupt_command(&sandbox).await;
+            update!(run {
+                status: RunStatus::Stopped
+            })
+            .await?;
+        }
+    }
+
+    progress.save_draft(Draft::default().advance());
+    progress.changed();
+
+    Ok(())
+}
+
+async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Result<Outcome> {
+    let transcript = Transcript::load(&nano).await?;
+    let pending = transcript.pending_approvals();
+    let conversation_id = nano.conversation_id.clone();
+    let participant = (PARTICIPANT, nano.id);
+
+    let prompt = if let (Some(approved), false) = (run.approved, pending.is_empty()) {
+        let decisions = pending.iter().fold(Decisions::new(), |decisions, approval| {
+            decisions.with(&approval.id, decide(approved))
+        });
+
+        NanoAgent { nano }
+            .for_user(participant)
+            .resume(conversation_id)
+            .approvals(decisions)
+    } else {
+        transcript.settle_interrupted_calls(&nano).await?;
+
+        let (trigger, text) = if run.prompt_saved {
+            (Trigger::Recovery, INTERRUPTED)
+        } else {
+            (run.trigger, run.prompt.as_str())
+        };
+
+        NanoAgent { nano }
+            .for_user(participant)
+            .resume(conversation_id)
+            .prompt(text)
+            .meta(json!({ "trigger": trigger, "run_id": run.id }))
+    };
+
+    follow(run, prompt, progress).await
+}
+
+fn decide(approved: bool) -> Decision {
+    if approved {
+        Decision::approve()
+    } else {
+        Decision::reject("Your owner said no to this command.")
+    }
+}
+
+async fn follow(run: &mut Run, prompt: PendingPrompt<NanoAgent>, progress: &Progress) -> laravel::Result<Outcome> {
+    let mut events: Stream<String> = prompt.stream();
+    let mut draft = Draft::default();
+    let mut last_sent = Instant::now();
+    let mut unsent = false;
+
+    loop {
+        let next = tokio::select! {
+            next = events.next() => next,
+            () = tokio::time::sleep_until(last_sent + DRAFT_INTERVAL), if unsent => {
+                progress.publish_draft(draft.advance());
+                last_sent = Instant::now();
+                unsent = false;
+                continue;
+            }
+        };
+
+        let Some(event) = next else {
+            return Ok(Outcome::Finished);
+        };
+
+        match event? {
+            // The framework saves everything before it starts the next step...
+            Event::StepStart { .. } => {
+                if !run.prompt_saved {
+                    update!(run { prompt_saved: true }).await?;
+                }
+
+                draft.clear();
+                unsent = false;
+                progress.save_draft(draft.advance());
+                progress.changed();
+            }
+            Event::TextDelta { delta, .. } => {
+                draft.text.push_str(&delta);
+                unsent = true;
+            }
+            Event::ToolCall(call) => {
+                draft.called(call);
+                unsent = true;
+            }
+            Event::ToolResult { result, .. } => {
+                draft.returned(&result);
+                unsent = true;
+            }
+            Event::Finished(response) => {
+                return Ok(if response.is_awaiting_approval() {
+                    Outcome::NeedsApproval
+                } else {
+                    Outcome::Finished
+                });
+            }
+            _ => {}
+        }
+    }
+}

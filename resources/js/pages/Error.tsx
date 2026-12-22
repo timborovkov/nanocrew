@@ -1,21 +1,16 @@
-interface Props {
-    error: {
-        status: number;
-        message: string;
-    };
-}
+import { Head, Link } from '@inertiajs/react';
 
-export default function Error({ error }: Props) {
+import { buttonVariants } from '@/components/ui/button-variants';
+
+export default function ErrorPage({ error }: { error: { status: number; message: string } }) {
     return (
-        <>
-            <div className="flex min-h-screen items-center justify-center bg-white px-6 text-[#1b1b18]">
-                <main className="flex items-center gap-4 text-[#706f6c]">
-                    <span className="border-r border-[#1b1b18]/10 pr-4 text-lg font-medium text-[#1b1b18]">
-                        {error.status}
-                    </span>
-                    <p className="text-sm">{error.message}</p>
-                </main>
-            </div>
-        </>
+        <main className="flex min-h-dvh flex-col items-center justify-center gap-5 px-6 text-center">
+            <Head title={error.message} />
+            <h1 className="text-heading2 font-semibold">{error.message}</h1>
+            <p className="text-body text-muted-foreground">Error {error.status}</p>
+            <Link href="/" className={buttonVariants({ variant: 'secondary' })}>
+                Back to your crew
+            </Link>
+        </main>
     );
 }

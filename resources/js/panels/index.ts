@@ -1,0 +1,18 @@
+import { SlidersHorizontalIcon } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import type { ComponentType } from 'react';
+
+import ProfilePanel from '@/panels/ProfilePanel';
+import type { Nano } from '@/lib/types';
+
+export interface Panel {
+    id: string;
+    label: string;
+    icon: LucideIcon;
+    Content: ComponentType<{ nano: Nano }>;
+}
+
+/** What can open beside a chat. A slice adds its panel here and gets a button in the chat's bar. */
+export const PANELS: Panel[] = [
+    { id: 'profile', label: 'Profile', icon: SlidersHorizontalIcon, Content: ProfilePanel },
+];
