@@ -1,0 +1,151 @@
+use laravel::ai::PendingStep;
+use laravel::db;
+
+use crate::actions::deliveries::{self, Delivery};
+use crate::actions::runs;
+use crate::models::{Nano, Run, RunStatus, Trigger};
+
+/// Whether a new message may join the work in progress. One sent while an approval is waiting is
+/// about something else, so it keeps its own turn.
+pub async fn allowed(nano: &Nano) -> laravel::Result<bool> {
+    let ahead = Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
+        .get()
+        .await?;
+
+    Ok(!ahead.is_empty() && ahead.iter().all(|run| run.status != RunStatus::Waiting))
+}
+
+/// What a run needs to take in messages while it works.
+pub struct Steering {
+    run_id: u64,
+    changed: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Steering {
+    /// `changed` is called when the chat has something new to show.
+    pub fn new(run_id: u64, changed: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            run_id,
+            changed: Box::new(changed),
+        }
+    }
+}
+
+/// Add the messages sent since the last step to the conversation, before the model is called again.
+///
+/// The framework's own steering isn't used: it lives in memory, takes only text, and says a
+/// message was delivered before it's saved, so a crash could lose one. Here the message and the
+/// run it came with change in one transaction.
+pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> laravel::Result<PendingStep> {
+    // The last step may end in a command instead of a reply, so let the next run answer...
+    if step.is_final() {
+        return Ok(step);
+    }
+
+    // Only a new run reads the messages held since a stop, and those come first...
+    if !runs::held(nano).await?.is_empty() {
+        return Ok(step);
+    }
+
+    let waiting = Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::status.eq(RunStatus::Queued))
+        .filter(Run::trigger.eq(Trigger::Message))
+        .order_by(Run::id.asc())
+        .get()
+        .await?;
+    let mut deliveries = Vec::new();
+
+    // Stop at the first that waits its turn, so messages are never read out of order...
+    for run in waiting.iter().take_while(|run| run.steers) {
+        deliveries.push((run.id, Delivery::prepare(nano, run).await?));
+    }
+
+    if deliveries.is_empty() {
+        return Ok(step);
+    }
+
+    let joined = db::transaction(async |_tx| {
+        // This may be the last moment of a run that was just stopped...
+        let still_running = Run::query()
+            .filter(Run::id.eq(steering.run_id))
+            .filter(Run::status.eq(RunStatus::Running))
+            .exists()
+            .await?;
+
+        if still_running {
+            for (id, delivery) in &deliveries {
+                let message_id = delivery.save(nano).await?;
+
+                Run::query()
+                    .filter(Run::id.eq(*id))
+                    .update()
+                    .status(RunStatus::Steered)
+                    .prompt_saved(true)
+                    .message_id(Some(message_id))
+                    .await?;
+            }
+        }
+
+        Ok(still_running)
+    })
+    .await?;
+
+    if !joined {
+        return Ok(step);
+    }
+
+    (steering.changed)();
+
+    let mut messages = step.messages().to_vec();
+    messages.extend(deliveries.iter().map(|(_, delivery)| delivery.message()));
+    deliveries::trim_older_images(nano, &mut messages).await?;
+
+    Ok(step.replace_history(messages))
+}
+
+/// Give messages a run took in but never replied to a turn of their own. Call it in the
+/// transaction that ends the run, so a message is always either answered or queued.
+pub async fn release(nano: &Nano) -> laravel::Result<()> {
+    for run in unanswered(nano).await? {
+        db::table("agent_conversation_messages")
+            .filter(db::col("id").eq(run.message_id))
+            .delete()
+            .await?;
+
+        Run::query()
+            .filter(Run::id.eq(run.id))
+            .update()
+            .status(RunStatus::Queued)
+            .prompt_saved(false)
+            .message_id(None::<u64>)
+            .await?;
+    }
+
+    Ok(())
+}
+
+/// Leave those messages as they are, because the owner stopped the run. The nano sees them in the
+/// conversation, and no later run starts on them. Call it in the transaction that ends the run.
+pub async fn let_go(nano: &Nano) -> laravel::Result<()> {
+    for run in unanswered(nano).await? {
+        Run::query()
+            .filter(Run::id.eq(run.id))
+            .update()
+            .status(RunStatus::Stopped)
+            .await?;
+    }
+
+    Ok(())
+}
+
+async fn unanswered(nano: &Nano) -> laravel::Result<Vec<Run>> {
+    Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::status.eq(RunStatus::Steered))
+        .filter(Run::message_id.gt(deliveries::last_answer(nano).await?))
+        .get()
+        .await
+}

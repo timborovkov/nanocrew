@@ -14,7 +14,8 @@ Nanocrew is based on [Rakazo](https://github.com/elie222/rakazo) and built with 
 - Nanos remember facts between chats, on their own or shared by the whole crew, and you can edit what they remember
 - Archive a nano you don't need now, and restore it later with everything it had
 - A nano keeps working if you close the tab, and picks up again if the server restarts
-- Send more messages while it works, or stop it
+- Send more messages while it works and it reads them at its next step, or stop it
+- Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
 
 Not built yet: scheduled routines, MCP, and chats with several nanos.
@@ -60,6 +61,8 @@ SANDBOX_MEMORY=1g
 Rebuild it now and then with `--pull --no-cache` added, to get security updates for the browser. Nanos move to the new image the next time they use their computer.
 
 A computer is replaced when its image or settings change, and once after upgrading to this version. Files in `/workspace` are kept, but anything a nano installed elsewhere is lost.
+
+Known limit: a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
 
 ## Security
 

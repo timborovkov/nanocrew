@@ -3,7 +3,7 @@ import { useState } from 'react';
 import ConfirmButton from '@/components/ConfirmButton';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { Spinner } from '@/components/ui/spinner';
-import { fileUrl, looksLikeImage } from '@/lib/files';
+import { fileUrl, looksLikeImage } from '@/lib/workspace';
 import type { Computer, Nano } from '@/lib/types';
 
 interface Props {

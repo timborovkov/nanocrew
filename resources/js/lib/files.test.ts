@@ -1,40 +1,40 @@
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 
-import { crumbs, fileSize, fileUrl, joinPath, looksLikeImage, uploadProblem } from '@/lib/files';
+import { choose, fileSize, isAnimatedPng } from '@/lib/files';
 
-test('paths join and split again', () => {
-    expect(joinPath('', 'a')).toBe('a');
-    expect(joinPath('a/b', 'c')).toBe('a/b/c');
-    expect(crumbs('a/b')).toEqual([
-        { name: 'workspace', path: '' },
-        { name: 'a', path: 'a' },
-        { name: 'b', path: 'a/b' },
-    ]);
+const file = (name: string, bytes = 1) => new File([new Uint8Array(bytes)], name);
+
+describe('choose', () => {
+    test('takes files up to the limit', () => {
+        const { files, problem } = choose([file('a'), file('b')], 2);
+
+        expect(files).toHaveLength(2);
+        expect(problem).toBeUndefined();
+    });
+
+    test('says why some were left out', () => {
+        const many = choose([file('a'), file('b')], 3);
+        const big = choose([file('big', 10 * 1024 * 1024 + 1), file('b')], 0);
+
+        expect(many.files.map(({ name }) => name)).toEqual(['a']);
+        expect(many.problem).toContain('4 files');
+        expect(big.files.map(({ name }) => name)).toEqual(['b']);
+        expect(big.problem).toContain('10 MB');
+    });
 });
 
-test('sizes are short', () => {
-    expect([0, 1023, 1536, 25 * 1024 * 1024].map(fileSize)).toEqual([
-        '0 B',
-        '1023 B',
+test('fileSize is short', () => {
+    expect([12, 1536, 2048, 1_600_000, 25 * 1024 * 1024, 3 * 1024 ** 3].map(fileSize)).toEqual([
+        '12 B',
         '1.5 KB',
+        '2 KB',
+        '1.5 MB',
         '25 MB',
+        '3 GB',
     ]);
 });
 
-test('odd names stay inside the address', () => {
-    expect(fileUrl(1, 'a&b=c#d.png', '/image')).toBe('/nanos/1/files/image?path=a%26b%3Dc%23d.png');
-});
-
-test('an SVG is never shown as an image', () => {
-    expect(['a.PNG', 'a.webp', 'a.svg', 'png'].map(looksLikeImage)).toEqual([
-        true,
-        true,
-        false,
-        false,
-    ]);
-});
-
-test('uploadProblem speaks up over the limit', () => {
-    expect(uploadProblem({ size: 25 * 1024 * 1024 })).toBeNull();
-    expect(uploadProblem({ size: 25 * 1024 * 1024 + 1 })).toContain('25 MB');
+test('isAnimatedPng looks before the picture', async () => {
+    expect(await isAnimatedPng(new File(['PNG IHDR acTL IDAT'], 'a.png'))).toBe(true);
+    expect(await isAnimatedPng(new File(['PNG IHDR IDAT acTL'], 'a.png'))).toBe(false);
 });

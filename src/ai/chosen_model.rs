@@ -11,6 +11,7 @@ use crate::services::addresses::Address;
 use crate::services::providers::{self, Access, Refusal};
 
 const NO_MODEL: &str = "No model is connected yet. Connect one in Settings, under Models.";
+const TURNED_DOWN: &str = "The model's provider turned the request down. Try again, or choose another model.";
 const UNKNOWN: &str = "Something went wrong. Check your AI provider settings and the server log.";
 
 /// The model and key one run uses: the nano's own, or its owner's main one, or the server's.
@@ -214,6 +215,29 @@ impl RunFailure {
         error.downcast_ref::<Self>().map_or(UNKNOWN, |failure| &failure.reason)
     }
 
+    /// Whether a provider may have turned a request down because of an image in it, rather than
+    /// for its key or model. Not every provider says so.
+    pub fn may_be_an_image(error: &laravel::Error) -> bool {
+        let Some(error) = error.downcast_ref::<ProviderError>() else {
+            return false;
+        };
+        let names_it = error.message.to_ascii_lowercase().contains("image");
+
+        match error.status {
+            Some(400 | 413) => names_it || Self::read_provider_error(error, None).reason == TURNED_DOWN,
+            Some(404 | 422) => names_it,
+            _ => false,
+        }
+    }
+
+    pub fn refused_image() -> Self {
+        Self::new(
+            "The model's provider turned down the message with its image. Try again without the image, or choose \
+             another model.",
+            "the provider turned down an image",
+        )
+    }
+
     /// Recognise a provider's error. `provider` is empty for the server's own.
     fn read(error: &laravel::Error, provider: Option<Provider>) -> Option<Self> {
         if let Some(error) = error.downcast_ref::<RateLimited>() {
@@ -276,7 +300,7 @@ impl RunFailure {
             403 => "Your key isn't allowed to use this model. Choose another one, or use another key.",
             // A reply that fails partway has no status...
             0 | 500.. => return Self::busy(detail),
-            _ => "The model's provider turned the request down. Try again, or choose another model.",
+            _ => TURNED_DOWN,
         };
 
         Self::new(reason, detail)

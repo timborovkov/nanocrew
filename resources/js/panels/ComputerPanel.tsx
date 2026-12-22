@@ -1,6 +1,7 @@
 import { router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
+import DropZone from '@/components/chat/DropZone';
 import ConfirmButton from '@/components/ConfirmButton';
 import FileBrowser from '@/components/computer/FileBrowser';
 import type { Place } from '@/components/computer/FileBrowser';
@@ -9,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useLiveProp } from '@/lib/feed';
 import type { Computer, Nano } from '@/lib/types';
+import { uploadProblem } from '@/lib/workspace';
 
 const STATES = { on: 'On', off: 'Asleep', unavailable: 'Not available' };
 
@@ -48,89 +50,162 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
         },
         onError: (errors: Record<string, string>) =>
             setError(Object.values(errors)[0] ?? 'That didn’t work.'),
+        onNetworkError: () => {
+            setError('That didn’t go through. Check your connection and try again.');
+
+            return false;
+        },
         onFinish: () => setBusy(false),
     };
     const url = `/nanos/${nano.id}/computer`;
     // An archived nano takes no new work, and neither does its computer...
     const archived = nano.archived_at !== null;
 
+    /** Upload files one after another, until one fails. */
+    function upload(files: File[]) {
+        const [file, ...rest] = files;
+
+        if (!file) {
+            return;
+        }
+
+        const problem = whyNoUpload(files);
+
+        if (problem) {
+            setError(problem);
+
+            return;
+        }
+
+        let saved = false;
+
+        router.post(
+            `/nanos/${nano.id}/files`,
+            { folder: place.folder, file },
+            {
+                ...visit,
+                onSuccess: () => {
+                    saved = true;
+                },
+                onError: (errors) => {
+                    visit.onError(errors);
+
+                    if (rest.length > 0) {
+                        setError((reason) => `${reason} The files after it weren’t uploaded.`);
+                    }
+                },
+                onFinish: () => {
+                    visit.onFinish();
+
+                    if (saved) {
+                        upload(rest);
+                    }
+                },
+            },
+        );
+    }
+
+    function whyNoUpload(files: File[]): string | undefined {
+        if (busy) {
+            return 'Wait until it’s done with the last change, then try again.';
+        }
+
+        return computer?.state === 'on'
+            ? uploadProblem(files)
+            : 'Start the computer first, then add your files.';
+    }
+
     return (
-        <div className="space-y-6 p-4">
-            {computer.screenshot && (
-                <figure className="overflow-hidden rounded-xl border bg-muted">
-                    <Screenshot
-                        key={computer.screenshot.id}
-                        nanoId={nano.id}
-                        id={computer.screenshot.id}
-                    />
-                    <figcaption className="truncate border-t bg-card px-3 py-2 text-label text-muted-foreground">
-                        {computer.screenshot.address}
-                    </figcaption>
-                </figure>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-0 flex-1">
-                    <p className="text-body font-medium" role="status">
-                        {STATES[computer.state]}
-                    </p>
-                    <p className="text-label text-muted-foreground">{about(computer, archived)}</p>
+        <DropZone
+            label={`${nano.name}’s computer`}
+            hint={`Drop files to put them on ${nano.name}’s computer`}
+            closed={archived}
+            onFiles={(files) => {
+                // Back to the folder they land in...
+                setPlace({ folder: place.folder });
+                upload(files);
+            }}
+        >
+            <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
+                {computer.screenshot && (
+                    <figure className="overflow-hidden rounded-xl border bg-muted">
+                        <Screenshot
+                            key={computer.screenshot.id}
+                            nanoId={nano.id}
+                            id={computer.screenshot.id}
+                        />
+                        <figcaption className="truncate border-t bg-card px-3 py-2 text-label text-muted-foreground">
+                            {computer.screenshot.address}
+                        </figcaption>
+                    </figure>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                        <p className="text-body font-medium" role="status">
+                            {STATES[computer.state]}
+                        </p>
+                        <p className="text-label text-muted-foreground">
+                            {about(computer, archived)}
+                        </p>
+                    </div>
+                    {computer.state === 'on' && (
+                        <Button
+                            variant="secondary"
+                            disabled={busy}
+                            onClick={() => router.put(url, { on: false }, visit)}
+                        >
+                            Stop
+                        </Button>
+                    )}
+                    {computer.state !== 'on' && !archived && (
+                        <Button
+                            variant="secondary"
+                            disabled={busy}
+                            onClick={() => router.put(url, { on: true }, visit)}
+                        >
+                            {busy ? 'Starting…' : 'Start'}
+                        </Button>
+                    )}
+                    {!archived && (
+                        <ConfirmButton
+                            label="Reset"
+                            title={`Reset ${nano.name}’s computer?`}
+                            action="Reset computer"
+                            disabled={busy}
+                            onConfirm={() =>
+                                router.delete(url, {
+                                    ...visit,
+                                    onSuccess: () => setPlace({ folder: '' }),
+                                })
+                            }
+                        >
+                            This deletes every file on it, everything installed on it, and its
+                            screenshots. Its chat and memory stay.
+                        </ConfirmButton>
+                    )}
                 </div>
+                {error && (
+                    <p role="alert" className="text-body text-destructive">
+                        {error}
+                    </p>
+                )}
                 {computer.state === 'on' && (
-                    <Button
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() => router.put(url, { on: false }, visit)}
-                    >
-                        Stop
-                    </Button>
-                )}
-                {computer.state !== 'on' && !archived && (
-                    <Button
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() => router.put(url, { on: true }, visit)}
-                    >
-                        {busy ? 'Starting…' : 'Start'}
-                    </Button>
-                )}
-                {!archived && (
-                    <ConfirmButton
-                        label="Reset"
-                        title={`Reset ${nano.name}’s computer?`}
-                        action="Reset computer"
-                        disabled={busy}
-                        onConfirm={() =>
-                            router.delete(url, {
-                                ...visit,
-                                onSuccess: () => setPlace({ folder: '' }),
-                            })
-                        }
-                    >
-                        This deletes every file on it, everything installed on it, and its
-                        screenshots. Its chat and memory stay.
-                    </ConfirmButton>
+                    <FileBrowser
+                        nano={nano}
+                        computer={computer}
+                        place={place}
+                        busy={busy}
+                        readOnly={archived}
+                        visit={visit}
+                        onOpen={(next) => {
+                            setError(null);
+                            setPlace(next);
+                        }}
+                        onUpload={upload}
+                    />
                 )}
             </div>
-            {error && (
-                <p role="alert" className="text-body text-destructive">
-                    {error}
-                </p>
-            )}
-            {computer.state === 'on' && (
-                <FileBrowser
-                    nano={nano}
-                    computer={computer}
-                    place={place}
-                    busy={busy}
-                    readOnly={archived}
-                    visit={visit}
-                    onOpen={(next) => {
-                        setError(null);
-                        setPlace(next);
-                    }}
-                />
-            )}
-        </div>
+        </DropZone>
     );
 }
 

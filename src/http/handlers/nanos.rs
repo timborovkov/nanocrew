@@ -1,5 +1,6 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::task;
 use laravel::validation::{Sometimes, invalid};
 
 use crate::actions;
@@ -147,14 +148,22 @@ pub async fn destroy(
     feed: Inject<Feed>,
     Valid(input): Valid<DeleteNano>,
 ) -> laravel::Result<Redirect> {
-    // Held until it's gone, so a late message can't start its container again...
-    let Some(_worker) = runner.reserve(nano.id) else {
+    let Some(worker) = runner.reserve(nano.id) else {
         return Err(laravel::abort_with(409, "Stop this nano before you delete it."));
     };
     let (user_id, nano_id) = (nano.user_id, nano.id);
 
-    actions::nanos::retire(nano, &sandbox, input.keep_memory.unwrap_or(false)).await?;
-    feed.changed(user_id, nano_id);
+    // Its own task, because closing the page would otherwise leave the nano half deleted...
+    task::spawn(async move {
+        // Held until it's gone, so a late message can't start its container again...
+        let _worker = worker;
+
+        actions::nanos::retire(nano, &sandbox, input.keep_memory.unwrap_or(false)).await?;
+        feed.changed(user_id, nano_id);
+
+        Ok::<_, laravel::Error>(())
+    })
+    .await??;
 
     Ok(redirect!(index))
 }

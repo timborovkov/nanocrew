@@ -4,7 +4,7 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     approvals, archives, computers, connection_tests, feed, files, images, memories, messages, model_choices,
-    model_connections, nanos, registrations, screenshots, sessions, settings, shared_memories, stops,
+    model_connections, nanos, registrations, screenshots, sessions, settings, shared_memories, stops, uploads,
 };
 
 pub fn routes(route: &mut Router) {
@@ -28,7 +28,10 @@ pub fn routes(route: &mut Router) {
             .delete("/nanos/{nano}", nanos::destroy)
             .middleware(Timeout::after(2.minutes()));
 
-        route.post("/nanos/{nano}/messages", messages::store);
+        route
+            .post("/nanos/{nano}/messages", messages::store)
+            .middleware(LimitUploads::megabytes(messages::MAX_REQUEST_MEGABYTES));
+        route.get("/nanos/{nano}/uploads/{upload}", uploads::show);
         route.post("/nanos/{nano}/approvals", approvals::store);
         route.post("/nanos/{nano}/stop", stops::store);
         route.put("/nanos/{nano}/model", model_choices::nano);

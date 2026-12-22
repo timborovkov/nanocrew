@@ -1,0 +1,177 @@
+/* Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew. */
+/* The chat's header floats over the messages. The fade behind it, the space above the first
+   message and the scroll padding all use this one height. */
+:root {
+    --chat-top-clearance: 5rem;
+}
+
+.header-fade {
+    background: linear-gradient(
+        to bottom,
+        var(--background) 0%,
+        color-mix(in srgb, var(--background) 60%, transparent) 35%,
+        transparent 100%
+    );
+}
+
+.header-fade::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    backdrop-filter: blur(20px);
+    mask-image: linear-gradient(to bottom, #000, transparent 50%);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+    .header-fade::before {
+        backdrop-filter: none;
+    }
+}
+
+.markdown {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.markdown strong {
+    font-weight: 600;
+}
+
+.markdown > :first-child {
+    margin-top: 0;
+}
+
+.markdown > :last-child {
+    margin-bottom: 0;
+}
+
+.markdown :is(p, blockquote, table, ul, ol) {
+    margin: 0.65em 0;
+}
+
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+    margin: 0.9em 0 0.35em;
+    font-size: 1.05em;
+    font-weight: 650;
+    line-height: 1.25;
+}
+
+.markdown h1 {
+    font-size: 1.35em;
+}
+
+.markdown h2 {
+    font-size: 1.2em;
+}
+
+.markdown ul {
+    list-style: disc;
+}
+
+.markdown ol {
+    list-style: decimal;
+}
+
+.markdown li::marker {
+    color: var(--faint-foreground);
+}
+
+.markdown li + li {
+    margin-top: 0.25em;
+}
+
+.markdown :is(ul, ol):not(.contains-task-list) > li {
+    margin-inline-start: 1.45em;
+}
+
+.markdown li > p {
+    margin: 0.2em 0;
+}
+
+.markdown :is(.contains-task-list, .task-list-item) {
+    list-style: none;
+}
+
+.markdown input[type='checkbox'] {
+    margin-inline-end: 0.4em;
+    accent-color: var(--primary);
+}
+
+.markdown a {
+    color: var(--link);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent);
+    text-underline-offset: 0.15em;
+}
+
+.markdown a:focus-visible {
+    border-radius: 2px;
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+.markdown code {
+    border: 1px solid var(--border);
+    border-radius: 0.35em;
+    background: var(--secondary);
+    padding: 0.08em 0.32em;
+    font-family: var(--font-mono);
+    font-size: var(--text-body-sm);
+}
+
+.markdown pre {
+    max-width: 100%;
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 0.75em;
+    background: var(--secondary);
+    padding: 0.8em 0.9em;
+}
+
+.markdown pre code {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    line-height: var(--text-body-sm--line-height);
+    white-space: pre;
+}
+
+.markdown blockquote {
+    border-inline-start: 3px solid var(--faint-foreground);
+    padding-inline-start: 0.85em;
+    color: var(--muted-foreground);
+}
+
+.markdown table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse;
+    font-size: 0.92em;
+}
+
+.markdown :is(th, td) {
+    border: 1px solid var(--input);
+    padding: 0.4em 0.6em;
+    text-align: start;
+    /* `anywhere` would let columns shrink to one letter instead of scrolling. */
+    overflow-wrap: break-word;
+}
+
+.markdown th {
+    font-weight: 600;
+}
+
+.markdown td {
+    color: var(--muted-foreground);
+}
+
+.markdown hr {
+    margin: 0.9em 0;
+    border-top: 1px solid var(--border);
+}
+
+.markdown img {
+    max-width: 100%;
+    border-radius: 0.65em;
+}

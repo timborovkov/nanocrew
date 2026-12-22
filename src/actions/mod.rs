@@ -1,8 +1,12 @@
 pub mod chats;
 pub mod computers;
 pub mod crew;
+pub mod deliveries;
 pub mod memories;
 pub mod models;
 pub mod nanos;
+pub mod previews;
 pub mod runs;
+pub mod steering;
 pub mod transcripts;
+pub mod uploads;

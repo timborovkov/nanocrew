@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use tokio::sync::Notify;
+
 use super::{CommandOutput, Entry, Folder, Kind, Page};
 
 /// Stands in for Docker in tests.
@@ -13,6 +15,7 @@ pub struct Fake {
     files: Mutex<BTreeMap<String, Vec<u8>>>,
     running: AtomicBool,
     interrupted: AtomicBool,
+    finished: Notify,
 }
 
 impl Fake {
@@ -31,19 +34,23 @@ impl Fake {
     }
 
     pub async fn run(&self, command: &str) -> laravel::Result<CommandOutput> {
-        self.set_running(true);
-
-        if self.endless {
-            return std::future::pending().await;
-        }
-
-        lock(&self.commands).push(command.to_owned());
+        let output = if self.endless {
+            self.finished.notified().await;
+            "finished".to_owned()
+        } else {
+            lock(&self.commands).push(command.to_owned());
+            format!("ran: {command}")
+        };
 
         Ok(CommandOutput {
             exit_code: Some(0),
-            output: format!("ran: {command}"),
+            output,
             truncated: false,
         })
+    }
+
+    pub fn finish_command(&self) {
+        self.finished.notify_one();
     }
 
     pub fn set_running(&self, running: bool) {

@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
 use super::tools::{browser, files};
+use crate::actions::steering::{self, Steering};
 use crate::models::Nano;
 use crate::services::sandbox::{Browser, Sandbox};
 
@@ -13,6 +14,8 @@ pub struct NanoAgent {
     pub browser: Browser,
     /// What it has been shown of its memory.
     pub(super) shown: Shown,
+    /// Set when its owner's messages may join while it works.
+    steering: Option<Steering>,
 }
 
 impl NanoAgent {
@@ -21,7 +24,12 @@ impl NanoAgent {
             nano,
             browser,
             shown: Shown::default(),
+            steering: None,
         }
+    }
+
+    pub fn taking_in(self, steering: Option<Steering>) -> Self {
+        Self { steering, ..self }
     }
 }
 
@@ -101,6 +109,10 @@ impl Agent for NanoAgent {
     }
 
     async fn prepare_step(&self, step: PendingStep) -> laravel::Result<PendingStep> {
+        // Messages join first. The other two only change what this step sends, so nothing they do
+        // may end up in the history that this keeps...
+        let step = take_in_messages(self, step).await?;
+
         memory::include(self, without_empty_replies(step)).await
     }
 }
@@ -115,6 +127,13 @@ impl NanoAgent {
         } else {
             tool.require_approval("This nano asks before it changes anything.".to_owned())
         }
+    }
+}
+
+async fn take_in_messages(agent: &NanoAgent, step: PendingStep) -> laravel::Result<PendingStep> {
+    match &agent.steering {
+        Some(steering) => steering::join(step, &agent.nano, steering).await,
+        None => Ok(step),
     }
 }
 

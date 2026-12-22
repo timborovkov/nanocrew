@@ -96,7 +96,7 @@ impl Answer {
 impl Sandbox {
     pub async fn browser(&self) -> Browser {
         match &self.mode {
-            Mode::Docker(docker) => installed(&docker.config).await,
+            Mode::Docker(config) => installed(config).await,
             Mode::Fake(fake) if fake.browser => Browser::Ready,
             Mode::Fake(_) => Browser::Offline,
         }

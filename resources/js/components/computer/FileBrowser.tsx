@@ -7,8 +7,9 @@ import ConfirmButton from '@/components/ConfirmButton';
 import FilePreview from '@/components/computer/FilePreview';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { crumbs, fileSize, fileUrl, joinPath, uploadProblem } from '@/lib/files';
+import { fileSize } from '@/lib/files';
 import type { Computer, FileEntry, Nano } from '@/lib/types';
+import { crumbs, fileUrl, joinPath } from '@/lib/workspace';
 
 /** What's open: a folder, or a file in it. */
 export type Place = { folder: string; file?: string };
@@ -21,6 +22,7 @@ interface Props {
     readOnly: boolean;
     visit: VisitOptions;
     onOpen: (place: Place) => void;
+    onUpload: (files: File[]) => void;
 }
 
 export default function FileBrowser({
@@ -31,6 +33,7 @@ export default function FileBrowser({
     readOnly,
     visit,
     onOpen,
+    onUpload,
 }: Props) {
     const { folder, file } = place;
 
@@ -42,23 +45,11 @@ export default function FileBrowser({
         });
     }
 
-    function upload(chosen: File) {
-        const problem = uploadProblem(chosen);
-
-        if (problem) {
-            visit.onError?.({ file: problem });
-
-            return;
-        }
-
-        router.post(`/nanos/${nano.id}/files`, { folder, file: chosen }, visit);
-    }
-
     return (
         <section aria-label="Files" className="space-y-3">
             <div className="flex items-center gap-2">
                 <Breadcrumbs path={file ?? folder} onOpen={(path) => onOpen({ folder: path })} />
-                {!file && !readOnly && <Upload disabled={busy} onChoose={upload} />}
+                {!file && !readOnly && <Upload disabled={busy} onChoose={onUpload} />}
             </div>
             {computer.error && computer.folder === folder && (
                 <p className="text-body text-muted-foreground">{computer.error}</p>
@@ -132,7 +123,7 @@ function Breadcrumbs({ path, onOpen }: { path: string; onOpen: (path: string) =>
     );
 }
 
-function Upload({ disabled, onChoose }: { disabled: boolean; onChoose: (file: File) => void }) {
+function Upload({ disabled, onChoose }: { disabled: boolean; onChoose: (files: File[]) => void }) {
     const input = useRef<HTMLInputElement>(null);
 
     return (
@@ -140,15 +131,11 @@ function Upload({ disabled, onChoose }: { disabled: boolean; onChoose: (file: Fi
             <input
                 ref={input}
                 type="file"
-                aria-label="Upload a file"
+                multiple
+                aria-label="Upload files"
                 className="hidden"
                 onChange={(event) => {
-                    const file = event.target.files?.[0];
-
-                    if (file) {
-                        onChoose(file);
-                    }
-
+                    onChoose([...(event.target.files ?? [])]);
                     // Choosing the same file again should count as a change...
                     event.target.value = '';
                 }}

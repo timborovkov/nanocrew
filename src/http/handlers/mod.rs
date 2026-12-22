@@ -16,3 +16,4 @@ pub mod sessions;
 pub mod settings;
 pub mod shared_memories;
 pub mod stops;
+pub mod uploads;

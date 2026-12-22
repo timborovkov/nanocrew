@@ -25,16 +25,12 @@ use fake::Fake;
 /// Runs each nano's computer.
 pub struct Sandbox {
     mode: Mode,
+    lifecycles: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Lifecycle>>>>,
 }
 
 enum Mode {
-    Docker(Docker),
+    Docker(SandboxConfig),
     Fake(Fake),
-}
-
-struct Docker {
-    config: SandboxConfig,
-    lifecycles: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Lifecycle>>>>,
 }
 
 /// Locked while a container starts or goes away, so two requests never do both at once.
@@ -54,49 +50,51 @@ pub struct CommandOutput {
 
 impl Sandbox {
     pub fn docker(config: SandboxConfig) -> Self {
-        Self {
-            mode: Mode::Docker(Docker {
-                config,
-                lifecycles: Mutex::default(),
-            }),
-        }
+        Self::new(Mode::Docker(config))
     }
 
     /// A sandbox that records commands instead of running them, and keeps files in memory.
     pub fn fake() -> Self {
-        Self {
-            mode: Mode::Fake(Fake::default()),
-        }
+        Self::new(Mode::Fake(Fake::default()))
     }
 
     /// A sandbox whose commands run until they're stopped.
     pub fn fake_that_never_finishes() -> Self {
-        Self {
-            mode: Mode::Fake(Fake::endless()),
-        }
+        Self::new(Mode::Fake(Fake::endless()))
     }
 
     /// A fake sandbox with a web browser that shows the same page whatever it's asked.
     pub fn fake_with_browser() -> Self {
+        Self::new(Mode::Fake(Fake::with_browser()))
+    }
+
+    fn new(mode: Mode) -> Self {
         Self {
-            mode: Mode::Fake(Fake::with_browser()),
+            mode,
+            lifecycles: Mutex::default(),
         }
     }
 
     pub async fn run(&self, name: &str, command: &str) -> laravel::Result<CommandOutput> {
+        self.start(name).await?;
+
         match &self.mode {
-            Mode::Docker(computers) => {
-                computers.ensure_running(name).await?;
-                docker::execute(&computers.config, name, command).await
-            }
+            Mode::Docker(config) => docker::execute(config, name, command).await,
             Mode::Fake(fake) => fake.run(command).await,
         }
     }
 
     /// Turn the computer on. What a nano does turns it on by itself, but looking at it never does.
     pub async fn start(&self, name: &str) -> laravel::Result<()> {
+        let lifecycle = self.lifecycle(name);
+        let lifecycle = lifecycle.lock().await;
+
+        if lifecycle.retired {
+            return Err(laravel::abort_with(410, "This nano was deleted."));
+        }
+
         match &self.mode {
-            Mode::Docker(computers) => computers.ensure_running(name).await,
+            Mode::Docker(config) => docker::ensure_running(config, name).await,
             Mode::Fake(fake) => {
                 fake.set_running(true);
                 Ok(())
@@ -129,22 +127,46 @@ impl Sandbox {
 
     /// Remove the container and everything in its workspace. The next use starts an empty one.
     pub async fn destroy(&self, name: &str) -> laravel::Result<()> {
+        self.remove(name, false).await
+    }
+
+    /// `destroy`, for a nano that's going away too. Nothing can start its computer after this.
+    pub async fn retire(&self, name: &str) -> laravel::Result<()> {
+        self.remove(name, true).await
+    }
+
+    /// Undo `retire`, for a nano that couldn't be deleted after all. Its files are gone.
+    pub async fn unretire(&self, name: &str) {
+        self.lifecycle(name).lock().await.retired = false;
+    }
+
+    async fn remove(&self, name: &str, retire: bool) -> laravel::Result<()> {
+        let lifecycle = self.lifecycle(name);
+        let mut lifecycle = lifecycle.lock().await;
+        lifecycle.retired |= retire;
+
         match &self.mode {
-            Mode::Docker(computers) => computers.destroy(name, false).await?,
+            Mode::Docker(_) => {
+                docker(&["rm", "--force", "--volumes", name]).await?;
+                docker(&["volume", "rm", "--force", name]).await?;
+            }
             Mode::Fake(fake) => fake.destroy(),
         }
 
         Ok(())
     }
 
-    /// `destroy`, for a nano that's going away too. Nothing can start its computer after this.
-    pub async fn retire(&self, name: &str) -> laravel::Result<()> {
-        match &self.mode {
-            Mode::Docker(computers) => computers.destroy(name, true).await?,
-            Mode::Fake(fake) => fake.destroy(),
-        }
+    fn lifecycle(&self, name: &str) -> Arc<tokio::sync::Mutex<Lifecycle>> {
+        let mut lifecycles = self.lifecycles.lock().unwrap_or_else(PoisonError::into_inner);
 
-        Ok(())
+        Arc::clone(lifecycles.entry(name.to_owned()).or_default())
+    }
+
+    /// Let one command of a sandbox made with `fake_that_never_finishes` finish after all.
+    pub fn finish_command(&self) {
+        if let Mode::Fake(fake) = &self.mode {
+            fake.finish_command();
+        }
     }
 
     /// Whether a fake sandbox was interrupted.
@@ -158,36 +180,6 @@ impl Sandbox {
             Mode::Docker(_) => Vec::new(),
             Mode::Fake(fake) => fake.commands(),
         }
-    }
-}
-
-impl Docker {
-    async fn ensure_running(&self, name: &str) -> laravel::Result<()> {
-        let lifecycle = self.lifecycle(name);
-        let lifecycle = lifecycle.lock().await;
-
-        if lifecycle.retired {
-            return Err(laravel::abort_with(410, "This nano was deleted."));
-        }
-
-        docker::ensure_running(&self.config, name).await
-    }
-
-    async fn destroy(&self, name: &str, retire: bool) -> laravel::Result<()> {
-        let lifecycle = self.lifecycle(name);
-        let mut lifecycle = lifecycle.lock().await;
-        lifecycle.retired |= retire;
-
-        docker(&["rm", "--force", "--volumes", name]).await?;
-        docker(&["volume", "rm", "--force", name]).await?;
-
-        Ok(())
-    }
-
-    fn lifecycle(&self, name: &str) -> Arc<tokio::sync::Mutex<Lifecycle>> {
-        let mut lifecycles = self.lifecycles.lock().unwrap_or_else(PoisonError::into_inner);
-
-        Arc::clone(lifecycles.entry(name.to_owned()).or_default())
     }
 }
 

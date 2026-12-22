@@ -1,17 +1,13 @@
 use laravel::prelude::*;
 
+use crate::actions::runs;
 use crate::models::{Nano, NanoPolicy, User};
-use crate::services::runner::Runner;
 
 /// Stop what a nano is doing right now.
-pub async fn store(
-    Authenticated(user): Authenticated<User>,
-    nano: Nano,
-    runner: Inject<Runner>,
-) -> laravel::Result<Redirect> {
+pub async fn store(Authenticated(user): Authenticated<User>, nano: Nano) -> laravel::Result<Redirect> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
-    runner.stop(nano.id);
+    runs::stop(&nano).await?;
 
     Ok(Redirect::back())
 }
