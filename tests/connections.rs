@@ -687,6 +687,13 @@ async fn a_nano_hears_why_a_server_is_no_use(app: Application) -> laravel::Resul
     assert!(said.contains("sign in again"), "{said}");
     assert_eq!(status(&nano).await?, RunStatus::Completed);
     assert!(saved().await?.needs_sign_in);
+    // The chat leads there with a card...
+    app.get(format!("/nanos/{}", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("services.0.id", saved().await?.id)
+        .equals("services.0.needs_sign_in", true);
 
     Ok(())
 }

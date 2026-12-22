@@ -1,3 +1,4 @@
+import CopyButton from '@/components/chat/CopyButton';
 import Field from '@/components/Field';
 import { Input } from '@/components/ui/input';
 
@@ -43,12 +44,15 @@ interface ClientProps {
 export function ClientFields(props: ClientProps) {
     return (
         <div className="space-y-4 rounded-lg bg-muted p-4">
-            <p className="text-body-sm text-muted-foreground">
+            <div className="text-body-sm text-muted-foreground">
                 Create an app at the server, and give it this redirect address:
-                <code className="mt-1 block font-mono break-all text-foreground select-all">
-                    {props.redirectAddress}
-                </code>
-            </p>
+                <div className="mt-1 flex items-center gap-2">
+                    <code className="min-w-0 font-mono break-all text-foreground select-all">
+                        {props.redirectAddress}
+                    </code>
+                    <CopyButton label="Copy redirect address" read={() => props.redirectAddress} />
+                </div>
+            </div>
             <Field label="Client ID" error={props.error}>
                 {(control) => (
                     <Input

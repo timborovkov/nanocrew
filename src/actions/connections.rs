@@ -77,8 +77,10 @@ pub struct ToolText {
 /// What a chat needs to describe calls to connected servers.
 #[derive(Serialize)]
 pub struct Label {
+    id: u64,
     slug: String,
     name: String,
+    needs_sign_in: bool,
     /// The tools its owner hasn't looked at since they appeared or changed, as models call them.
     to_review: HashMap<String, Review>,
 }
@@ -239,8 +241,10 @@ pub async fn labels(user_id: u64) -> laravel::Result<Vec<Label>> {
                 .filter(|tool| tool.review() != Review::Seen)
                 .map(|tool| (schemas::model_name(&server.slug, &tool.name), tool.review()))
                 .collect(),
+            id: server.id,
             slug: server.slug,
             name: server.name,
+            needs_sign_in: server.needs_sign_in,
         });
     }
 

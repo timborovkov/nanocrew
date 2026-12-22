@@ -1,5 +1,5 @@
 import { reveal } from '@/lib/reveal';
-import type { Service, ToolUse } from '@/lib/types';
+import type { Entry, Service, ToolUse } from '@/lib/types';
 
 const LINES_ON_SCREEN = 12;
 
@@ -101,6 +101,35 @@ export function describeTool(use: ToolUse, services: Service[] = []): ToolView {
     }
 }
 
+/** A server's name for a tool, as words. Unusual names stay as they are, so they can't mislead. */
+export function toolLabel(name: string): string {
+    if (!/^[a-z0-9]+([_-][a-z0-9]+)*$/i.test(name)) {
+        return reveal(name);
+    }
+
+    const words = name.replace(/[_-]/g, ' ').replace(/([a-z0-9])(?=[A-Z])/g, '$1 ');
+    // Initials such as PR stay in capitals...
+    const plain = words.replace(/\b[A-Z][a-z]+\b/g, (word) => word.toLowerCase());
+
+    return plain.charAt(0).toUpperCase() + plain.slice(1);
+}
+
+/** The servers that turned a nano away since its owner last wrote, and still want a new sign-in. */
+export function signInsNeeded(entries: Entry[], services: Service[]): Service[] {
+    const last = entries.findLastIndex((entry) => entry.kind === 'said' && entry.by === 'user');
+    const failed = new Set(
+        entries
+            .slice(last + 1)
+            .map((entry) =>
+                entry.kind === 'used' && entry.failed
+                    ? serviceCall(entry.tool, services)?.id
+                    : undefined,
+            ),
+    );
+
+    return services.filter(({ id, needs_sign_in }) => needs_sign_in && failed.has(id));
+}
+
 /** Which connected server a call goes to. Our own tools never have two underscores in a row. */
 export function serviceCall(name: string, services: Service[]) {
     const at = name.indexOf('__');
@@ -115,7 +144,8 @@ export function serviceCall(name: string, services: Service[]) {
     return {
         // One that was removed since is only known by the name in the call...
         name: reveal(service?.name ?? slug),
-        tool: reveal(name.slice(at + 2)),
+        id: service?.id,
+        tool: toolLabel(name.slice(at + 2)),
         review: service?.to_review[name],
     };
 }

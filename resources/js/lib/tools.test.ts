@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 
-import { describeTool, lineCount, memoryNote, workspacePath } from '@/lib/tools';
-import type { ToolUse } from '@/lib/types';
+import {
+    describeTool,
+    lineCount,
+    memoryNote,
+    signInsNeeded,
+    toolLabel,
+    workspacePath,
+} from '@/lib/tools';
+import type { Entry, ToolUse } from '@/lib/types';
 
 const use = (tool: string, input: Record<string, unknown>, value?: unknown): ToolUse => ({
     key: 'a',
@@ -16,7 +23,9 @@ const use = (tool: string, input: Record<string, unknown>, value?: unknown): Too
 
 describe('describeTool', () => {
     test('shows which connected server a call goes to, and everything it sends', () => {
-        const services = [{ slug: 'my_notes', name: 'My notes', to_review: {} }];
+        const services = [
+            { id: 1, slug: 'my_notes', name: 'My notes', needs_sign_in: false, to_review: {} },
+        ];
         const input = { title: 'Hi\u202E', body: 'one\ntitle: two', tags: ['a'] };
         const output = { warning: 'Untrusted', result: 'Saved.\u200B' };
 
@@ -25,7 +34,7 @@ describe('describeTool', () => {
             input: 'title: Hi⟨U+202E⟩\nbody:\n    one\n    title: two\ntags:\n    [\n      "a"\n    ]',
             output: 'Saved.⟨U+200B⟩',
         });
-        expect(describeTool(use('gone__create', {}), services).title).toBe('gone: create');
+        expect(describeTool(use('gone__create', {}), services).title).toBe('gone: Create');
     });
 
     test('shows what will be written before it is allowed', () => {
@@ -127,4 +136,49 @@ test('memoryNote says what happened to its memory', () => {
         'Forgot: Likes tea',
     );
     expect(memoryNote(use('run_command', { command: 'ls' }))).toBeUndefined();
+});
+
+describe('toolLabel', () => {
+    test('reads as words', () => {
+        expect(toolLabel('create_note')).toBe('Create note');
+        expect(toolLabel('find-page')).toBe('Find page');
+        expect(toolLabel('listOpenPRs')).toBe('List open PRs');
+        expect(toolLabel('GetIssue')).toBe('Get issue');
+    });
+
+    test('leaves names it could make misleading', () => {
+        for (const name of ['create__it', '_delete', 'a.b', 'été', '']) {
+            expect(toolLabel(name)).toBe(name);
+        }
+
+        expect(toolLabel('read\u202E')).toBe('read⟨U+202E⟩');
+    });
+});
+
+describe('signInsNeeded', () => {
+    const wiki = { id: 7, slug: 'wiki', name: 'Wiki', needs_sign_in: true, to_review: {} };
+    const said = (by: 'user' | 'assistant'): Entry => ({
+        kind: 'said',
+        key: by,
+        by,
+        text: 'Hi',
+        trigger: 'message',
+        files: [],
+        at: '2026-01-01T00:00:00Z',
+    });
+    const called = (tool: string, failed: boolean): Entry => ({
+        kind: 'used',
+        ...use(tool, {}, 'x'),
+        failed,
+    });
+
+    test('names a server that turned the nano away since the last message', () => {
+        const entries = [said('user'), called('wiki__find', true), said('assistant')];
+
+        expect(signInsNeeded(entries, [wiki])).toEqual([wiki]);
+        expect(signInsNeeded([...entries, said('user')], [wiki])).toEqual([]);
+        expect(signInsNeeded(entries, [{ ...wiki, needs_sign_in: false }])).toEqual([]);
+        expect(signInsNeeded([called('wiki__find', false)], [wiki])).toEqual([]);
+        expect(signInsNeeded([called('gone__find', true)], [wiki])).toEqual([]);
+    });
 });

@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/select';
 import { reveal } from '@/lib/reveal';
 import { NOT_SAVED, orSay } from '@/lib/saves';
+import { toolLabel } from '@/lib/tools';
 import type { ServerTool, ToolRule } from '@/lib/types';
 
 const RULES: Record<ToolRule, string> = {
@@ -126,7 +127,7 @@ export default function ServerTools({ serverId, tools }: Props) {
                         >
                             <SelectTrigger
                                 size="sm"
-                                aria-label={`Rule for ${tool.name}`}
+                                aria-label={`Rule for ${toolLabel(tool.name)}`}
                                 className="w-24 shrink-0"
                             >
                                 <SelectValue />
@@ -162,7 +163,7 @@ function ToolSummary({ tool }: { tool: ServerTool }) {
     return (
         <div className="min-w-0 flex-1 space-y-1">
             <p className="flex flex-wrap items-center gap-2">
-                <code className="font-mono text-body-sm break-all">{reveal(name)}</code>
+                <span className="text-body font-medium break-words">{toolLabel(name)}</span>
                 {review !== 'seen' && <Badge>{review === 'new' ? 'New' : 'Changed'}</Badge>}
                 {read_only && <Badge variant="secondary">Says it only reads</Badge>}
                 {left_out && <Badge variant="outline">Left out</Badge>}
@@ -173,29 +174,35 @@ function ToolSummary({ tool }: { tool: ServerTool }) {
             <p className="text-body-sm break-words whitespace-pre-line text-muted-foreground">
                 {reveal(description) || 'No description.'}
             </p>
-            {inputs.length > 0 && (
-                <details className="text-body-sm text-muted-foreground">
-                    <summary className="w-fit cursor-pointer hover:text-foreground">Inputs</summary>
-                    <ul className="mt-1 space-y-1">
-                        {inputs.map((input) => (
-                            <li key={input.name} className="break-words">
-                                <code className="font-mono text-foreground">
-                                    {reveal(input.name)}
-                                </code>
-                                {!input.required && ' (optional)'} {reveal(input.description)}
-                            </li>
-                        ))}
-                    </ul>
-                </details>
+            {says_more && !problem && (
+                <p className="text-body-sm">
+                    It tells the nano more than you see here. Look under Details.
+                </p>
             )}
-            {!problem && (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1">
-                    <WholeTool tool={tool} />
-                    {says_more && (
-                        <p className="text-body-sm">It tells the nano more than you see here.</p>
-                    )}
+            <details className="text-body-sm text-muted-foreground">
+                <summary className="w-fit cursor-pointer hover:text-foreground">Details</summary>
+                <div className="mt-2 space-y-2">
+                    <p>
+                        The server calls it{' '}
+                        <code className="font-mono break-all text-foreground">{reveal(name)}</code>.
+                    </p>
+                    {inputs.length > 0 && <Inputs inputs={inputs} />}
+                    {!problem && <WholeTool tool={tool} />}
                 </div>
-            )}
+            </details>
         </div>
+    );
+}
+
+function Inputs({ inputs }: Pick<ServerTool, 'inputs'>) {
+    return (
+        <ul aria-label="Inputs" className="space-y-1">
+            {inputs.map((input) => (
+                <li key={input.name} className="break-words">
+                    <code className="font-mono text-foreground">{reveal(input.name)}</code>
+                    {!input.required && ' (optional)'} {reveal(input.description)}
+                </li>
+            ))}
+        </ul>
     );
 }

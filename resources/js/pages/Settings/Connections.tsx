@@ -40,7 +40,7 @@ export default function Connections({ servers, redirectAddress }: Props) {
                     {problem}
                 </p>
             )}
-            {servers.length > 0 && (
+            {!adding && servers.length > 0 && (
                 <ul className="mb-3 space-y-3">
                     {servers.map((server) => (
                         <ServerRow key={server.id} server={server} />

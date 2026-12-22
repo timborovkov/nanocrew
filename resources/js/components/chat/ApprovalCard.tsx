@@ -47,7 +47,7 @@ export default function ApprovalCard(props: Props) {
         >
             <p className="flex-1 text-body font-medium">
                 {calls.length === 1 && first
-                    ? `Use ${first.tool} on ${first.name}?`
+                    ? `Use “${first.tool}” on ${first.name}?`
                     : question(calls.length, commands)}
             </p>
             {nothingLeft ? (
@@ -66,20 +66,22 @@ export default function ApprovalCard(props: Props) {
             )}
             {lost.length > 0 && (
                 <p className="w-full text-body-sm text-muted-foreground">
-                    {[...new Set(lost.map(({ tool }) => tool))].join(', ')} changed or went away
-                    since {nano.name} asked, so it won’t be used.{' '}
+                    {names(lost)} changed or went away since {nano.name} asked, so it won’t be used.{' '}
                     {nothingLeft && `${nano.name} can ask again.`}
                 </p>
             )}
             {unseen.length > 0 && (
                 <p className="w-full text-body-sm text-muted-foreground">
-                    {unseenText(unseen)}{' '}
-                    <Link
-                        href="/settings/connections"
-                        className="underline underline-offset-4 hover:text-foreground"
-                    >
-                        Look at your connections
-                    </Link>
+                    {unseenText(unseen)}
+                    {[...new Map(unseen.map(({ id, name }) => [id, name]))].map(([id, name]) => (
+                        <Link
+                            key={id}
+                            href={`/settings/connections/${id}`}
+                            className="ml-1 underline underline-offset-4 hover:text-foreground"
+                        >
+                            Look at {name}
+                        </Link>
+                    ))}
                 </p>
             )}
         </section>
@@ -87,16 +89,19 @@ export default function ApprovalCard(props: Props) {
 }
 
 function unseenText(unseen: { tool: string; review?: Review }[]): string {
-    const names = [...new Set(unseen.map(({ tool }) => tool))];
     const [only] = unseen;
 
-    if (names.length > 1 || !only) {
-        return `${names.join(', ')} are new or changed since you last looked.`;
+    if (new Set(unseen.map(({ tool }) => tool)).size > 1 || !only) {
+        return `${names(unseen)} are new or changed since you last looked.`;
     }
 
     return only.review === 'new'
-        ? `${only.tool} is new since you connected this.`
-        : `${only.tool} changed since you last looked at it.`;
+        ? `${names(unseen)} is new since you connected this.`
+        : `${names(unseen)} changed since you last looked at it.`;
+}
+
+function names(uses: { tool: string }[]): string {
+    return [...new Set(uses.map(({ tool }) => `“${tool}”`))].join(', ');
 }
 
 function question(count: number, commands: boolean): string {

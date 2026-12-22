@@ -5,11 +5,13 @@ import type { RefObject } from 'react';
 
 import ApprovalCard from '@/components/chat/ApprovalCard';
 import { Bubble, UserBubble } from '@/components/chat/Bubble';
+import SignInCard from '@/components/chat/SignInCard';
 import ToolBlock from '@/components/chat/ToolBlock';
 import { Button } from '@/components/ui/button';
 import { currentEntries } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
 import { useDraft } from '@/lib/feed';
+import { signInsNeeded } from '@/lib/tools';
 import type { Chat, Nano, Service } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -116,6 +118,9 @@ export default function Conversation({ nano, chat, services, scroller }: Props) 
                             services={services}
                         />
                     )}
+                    {signInsNeeded(entries, services).map((service) => (
+                        <SignInCard key={service.id} service={service} />
+                    ))}
                     {chat.queued.map(({ id, text, files }) => (
                         <UserBubble key={id} nanoId={nano.id} text={text} files={files} queued />
                     ))}

@@ -188,8 +188,10 @@ export interface ToolText {
 
 /** What a chat needs to describe calls to connected servers. */
 export interface Service {
+    id: number;
     slug: string;
     name: string;
+    needs_sign_in: boolean;
     /** The tools nobody looked at since they appeared or changed, by the name in the call. */
     to_review: Record<string, Review>;
 }
