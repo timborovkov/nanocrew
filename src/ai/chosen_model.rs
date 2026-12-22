@@ -6,7 +6,8 @@ use laravel::config::ai::{Ai, ProviderConfig};
 use laravel::http::client::{self, ConnectionError};
 
 use crate::actions::chatgpt;
-use crate::models::{ModelConnection, Nano, Provider, User};
+use crate::actions::usage::Meter;
+use crate::models::{ModelConnection, Nano, Provider, Purpose, User};
 use crate::services::addresses::Address;
 use crate::services::providers::{self, Access, Refusal};
 
@@ -86,7 +87,17 @@ impl ChosenModel {
         }))
     }
 
-    pub fn apply<A: Agent>(&self, prompt: PendingPrompt<A>) -> PendingPrompt<A> {
+    /// Use this model for a prompt, and write down what it takes.
+    pub fn apply<A: Agent>(&self, prompt: PendingPrompt<A>, nano: &Nano, purpose: Purpose) -> PendingPrompt<A> {
+        let meter = Meter {
+            user_id: nano.user_id,
+            nano_id: nano.id,
+            nano_name: nano.name.clone(),
+            purpose,
+            connection: self.connected.as_ref().map(|to| (to.id, to.access.provider)),
+        };
+        let prompt = prompt.middleware(meter.middleware());
+
         match &self.connected {
             Some(Connected {
                 id,
@@ -193,6 +204,18 @@ pub fn server_model() -> Option<String> {
     usable(ai, &ai.default)
         .and_then(ProviderConfig::default_model)
         .map(str::to_owned)
+}
+
+/// Which provider one of the server's own is, by its name in the config.
+pub fn server_provider(name: &str) -> Option<Provider> {
+    match laravel::config().section::<Ai>().provider(name)? {
+        ProviderConfig::Anthropic(_) => Some(Provider::Anthropic),
+        ProviderConfig::OpenAi(_) => Some(Provider::OpenAi),
+        ProviderConfig::Gemini(_) => Some(Provider::Gemini),
+        ProviderConfig::Xai(_) => Some(Provider::Xai),
+        ProviderConfig::OpenAiCompatible(_) => Some(Provider::Compatible),
+        _ => None,
+    }
 }
 
 fn server_has_model() -> bool {

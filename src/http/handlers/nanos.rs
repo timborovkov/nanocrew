@@ -111,6 +111,7 @@ pub async fn show(
             }),
             memories => memories,
             memoryFitsShared => memory_fits_shared,
+            nanoUsage => actions::usage::of_nano(&nano).await?,
             accountApprovalMode => user.approval_mode,
             modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
         },

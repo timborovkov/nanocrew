@@ -12,3 +12,4 @@ pub mod runs;
 pub mod steering;
 pub mod transcripts;
 pub mod uploads;
+pub mod usage;

@@ -155,6 +155,9 @@ const LIVE_PROPS = [
     'accountApprovalMode',
     'approvalModel',
     'approvalRules',
+    'nanoUsage',
+    'usage',
+    'plans',
 ];
 
 function subscribe(listener: () => void): () => void {
