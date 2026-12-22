@@ -150,7 +150,7 @@ impl Sandbox {
                 docker(&["rm", "--force", "--volumes", name]).await?;
                 docker(&["volume", "rm", "--force", name]).await?;
             }
-            Mode::Fake(fake) => fake.destroy(),
+            Mode::Fake(fake) => fake.destroy().await,
         }
 
         Ok(())
@@ -166,6 +166,14 @@ impl Sandbox {
     pub fn finish_command(&self) {
         if let Mode::Fake(fake) = &self.mode {
             fake.finish_command();
+        }
+    }
+
+    /// Keep a fake sandbox from being removed until this is dropped.
+    pub async fn hold_removals(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        match &self.mode {
+            Mode::Docker(_) => None,
+            Mode::Fake(fake) => Some(fake.hold_removals().await),
         }
     }
 
