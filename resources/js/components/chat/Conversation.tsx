@@ -1,21 +1,18 @@
-// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
-import { ArrowDownIcon } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { CircleAlertIcon } from 'lucide-react';
+import { Fragment } from 'react';
 import type { RefObject } from 'react';
 
 import ApprovalCard from '@/components/chat/ApprovalCard';
 import { Bubble, UserBubble } from '@/components/chat/Bubble';
+import DayHeading from '@/components/chat/DayHeading';
+import Timeline from '@/components/chat/Timeline';
 import ToolBlock from '@/components/chat/ToolBlock';
-import { Button } from '@/components/ui/button';
+import Glyph from '@/components/Glyph';
 import { isHeld } from '@/lib/approvals';
 import { currentEntries } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
 import { useDraft } from '@/lib/feed';
 import type { Chat, Nano } from '@/lib/types';
-import { cn } from '@/lib/utils';
-
-/** How close to the end still counts as reading the latest messages. */
-const NEAR_END = 120;
 
 interface Props {
     nano: Nano;
@@ -24,118 +21,68 @@ interface Props {
 }
 
 export default function Conversation({ nano, chat, scroller }: Props) {
+    const { approvals, queued, working, error } = chat;
     const entries = currentEntries(chat, useDraft(nano.id));
     const headings = dayHeadings(entries);
-    const waiting = new Map(chat.approvals.map((asked) => [asked.id, asked]));
+    const questions = new Map(approvals.map((question) => [question.id, question]));
+    // Calls that nobody has to answer, but that wait for the answer to another one in their step...
     const held = new Set(
         entries.filter(
-            (entry) => entry.kind !== 'said' && isHeld(entry, chat) && !waiting.has(entry.id),
+            (entry) => entry.kind === 'used' && isHeld(entry, chat) && !questions.has(entry.id),
         ),
     );
-    const content = useRef<HTMLDivElement>(null);
-    const [atEnd, setAtEnd] = useState(true);
 
-    useEffect(() => {
-        const box = scroller.current;
-        const inner = content.current;
-
-        if (!box || !inner) {
-            return undefined;
-        }
-
-        let following = true;
-        let end = box.scrollHeight;
-
-        // Measured from the end as it was, because more may have arrived since they scrolled...
-        const onScroll = () => {
-            following = end - box.scrollTop - box.clientHeight < NEAR_END;
-            setAtEnd(following);
-        };
-
-        // New text pushes the end down. Follow it, unless they scrolled up to read...
-        const observer = new ResizeObserver(() => {
-            end = box.scrollHeight;
-
-            if (following) {
-                box.scrollTop = end;
-            }
-        });
-
-        box.addEventListener('scroll', onScroll, { passive: true });
-        observer.observe(inner);
-        observer.observe(box);
-
-        return () => {
-            box.removeEventListener('scroll', onScroll);
-            observer.disconnect();
-        };
-    }, [scroller]);
+    if (entries.length === 0 && queued.length === 0 && !error) {
+        return <Beginning nano={nano} />;
+    }
 
     return (
-        <div className="relative min-h-0 flex-1">
-            <div ref={scroller} className="h-full overflow-y-auto">
-                <div
-                    ref={content}
-                    className="flex flex-col gap-2 px-4 pt-(--chat-top-clearance) pb-12 md:px-[max(1.75rem,calc((100%-60rem)/2))]"
-                >
-                    {entries.length === 0 && chat.queued.length === 0 && (
-                        <p className="py-16 text-center text-body text-muted-foreground">
-                            Say hello, or give {nano.name} something to do.
-                        </p>
-                    )}
-                    {entries.map((entry) => (
-                        <Fragment key={entry.key}>
-                            {headings.has(entry.key) && (
-                                <h2 className="mt-5 mb-1 text-center text-label text-muted-foreground select-none first:mt-0">
-                                    {headings.get(entry.key)}
-                                </h2>
-                            )}
-                            {entry.kind === 'said' ? (
-                                <Bubble nanoId={nano.id} entry={entry} />
-                            ) : (
-                                <ToolBlock
-                                    nanoId={nano.id}
-                                    use={entry}
-                                    asked={entry.output ? undefined : waiting.get(entry.id)}
-                                    held={held.has(entry)}
-                                    working={chat.working}
-                                />
-                            )}
-                        </Fragment>
-                    ))}
-                    {waiting.size > 0 && (
-                        <ApprovalCard
+        <Timeline scroller={scroller}>
+            {entries.map((entry) => (
+                <Fragment key={entry.key}>
+                    <DayHeading text={headings.get(entry.key)} />
+                    {entry.kind === 'said' ? (
+                        <Bubble nanoId={nano.id} entry={entry} />
+                    ) : (
+                        <ToolBlock
                             nanoId={nano.id}
-                            messageId={chat.approvals_in}
-                            asked={chat.approvals}
-                            held={held.size}
-                            offer={chat.approval_offer}
+                            use={entry}
+                            asked={entry.output ? undefined : questions.get(entry.id)}
+                            held={held.has(entry)}
+                            working={working}
                         />
                     )}
-                    {chat.queued.map(({ id, text, files }) => (
-                        <UserBubble key={id} nanoId={nano.id} text={text} files={files} queued />
-                    ))}
-                    {chat.error && (
-                        <p role="alert" className="py-1 text-body text-destructive">
-                            {chat.error}
-                        </p>
-                    )}
-                </div>
-            </div>
-            <Button
-                variant="floating"
-                size="icon-lg"
-                aria-label="Jump to latest"
-                aria-hidden={atEnd}
-                tabIndex={atEnd ? -1 : 0}
-                onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight })}
-                className={cn(
-                    'absolute bottom-11 left-1/2 z-10 -translate-x-1/2 transition-opacity',
-                    atEnd && 'pointer-events-none opacity-0',
-                )}
-            >
-                <ArrowDownIcon />
-            </Button>
+                </Fragment>
+            ))}
+            {approvals.length > 0 && (
+                <ApprovalCard
+                    nanoId={nano.id}
+                    messageId={chat.approvals_in}
+                    asked={approvals}
+                    held={held.size}
+                    offer={chat.approval_offer}
+                />
+            )}
+            {queued.map(({ id, text, files }) => (
+                <UserBubble key={id} nanoId={nano.id} text={text} files={files} queued />
+            ))}
+            {error && (
+                <p role="alert" className="flex gap-2 text-body-sm text-destructive">
+                    <CircleAlertIcon aria-hidden="true" className="mt-px size-4 shrink-0" />
+                    {error}
+                </p>
+            )}
+        </Timeline>
+    );
+}
+
+function Beginning({ nano }: { nano: Nano }) {
+    return (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+            <Glyph seed={nano.glyph} color={nano.color} className="size-12" />
+            <p className="max-w-xs text-body text-muted-foreground">
+                Say hello, or give {nano.name} something to do.
+            </p>
         </div>
     );
 }

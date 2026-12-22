@@ -124,12 +124,12 @@ function Row({ member, selected }: { member: Member; selected: boolean }) {
         <Link
             href={`/nanos/${member.id}`}
             aria-current={selected ? 'page' : undefined}
-            className="flex items-center gap-3 rounded-xl px-3 py-2.5 outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent"
+            className="flex items-center gap-3 rounded-lg px-2.5 py-2 outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent"
         >
             <Glyph
                 seed={member.glyph}
                 color={member.color}
-                className="size-9"
+                className="size-8"
                 busy={member.status === 'working'}
             />
             <span className="min-w-0 flex-1">

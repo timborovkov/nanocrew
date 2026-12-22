@@ -16,16 +16,17 @@
 
     --primary: oklch(0.55 0.165 38);
     --primary-foreground: oklch(0.993 0.003 75);
-    --secondary: oklch(0.905 0.014 62);
+    --secondary: oklch(0.91 0.007 62);
     --secondary-foreground: var(--foreground);
-    --muted: oklch(0.952 0.009 67);
+    --muted: oklch(0.952 0.005 67);
     --muted-foreground: oklch(0.485 0.018 55);
     --faint-foreground: oklch(0.505 0.018 55);
-    --accent: oklch(0.935 0.018 58);
+    --accent: oklch(0.938 0.007 62);
     --accent-foreground: var(--foreground);
 
-    --chat-user: oklch(0.91 0.045 58);
-    --chat-user-foreground: oklch(0.27 0.045 42);
+    --chat-user: oklch(0.235 0.008 50);
+    --chat-user-foreground: oklch(0.985 0.003 75);
+    --chat-nano: oklch(0.938 0.004 70);
 
     --link: oklch(0.5 0.15 38);
     --destructive: oklch(0.465 0.185 18);
@@ -36,17 +37,18 @@
     --input: oklch(0.83 0.014 60);
     --ring: oklch(0.6 0.168 40);
 
-    --sidebar: oklch(0.965 0.009 68);
+    --sidebar: oklch(0.975 0.004 70);
     --sidebar-foreground: var(--foreground);
-    --sidebar-accent: oklch(0.915 0.022 58);
+    --sidebar-accent: oklch(0.928 0.006 65);
     --sidebar-accent-foreground: var(--foreground);
     --sidebar-border: var(--border);
 
     /* Squarer than most, like the nanos' faces. */
     --radius: 0.5rem;
 
-    /* What the chat's floating header covers. */
-    --chat-top-clearance: 4.25rem;
+    /* A chat's column, and the widest thing in it. */
+    --chat-column: 48rem;
+    --chat-measure: 36rem;
 }
 
 [data-theme='dark'] {
@@ -60,14 +62,15 @@
 
     --primary: oklch(0.71 0.15 42);
     --primary-foreground: oklch(0.19 0.03 40);
-    --secondary: oklch(0.3 0.013 50);
-    --muted: oklch(0.255 0.011 50);
+    --secondary: oklch(0.3 0.008 50);
+    --muted: oklch(0.255 0.007 50);
     --muted-foreground: oklch(0.735 0.015 65);
     --faint-foreground: oklch(0.69 0.015 60);
-    --accent: oklch(0.295 0.02 48);
+    --accent: oklch(0.295 0.008 50);
 
-    --chat-user: oklch(0.375 0.062 42);
-    --chat-user-foreground: oklch(0.96 0.015 60);
+    --chat-user: oklch(0.42 0.008 50);
+    --chat-user-foreground: oklch(0.985 0.003 75);
+    --chat-nano: oklch(0.265 0.006 50);
 
     --link: oklch(0.77 0.125 45);
     --destructive: oklch(0.755 0.135 18);
@@ -79,7 +82,7 @@
     --ring: oklch(0.68 0.16 42);
 
     --sidebar: oklch(0.2 0.009 50);
-    --sidebar-accent: oklch(0.285 0.02 48);
+    --sidebar-accent: oklch(0.285 0.008 50);
 }
 
 @theme {

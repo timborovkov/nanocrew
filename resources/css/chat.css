@@ -1,27 +1,138 @@
-/* A see-through surface that floats over the messages. */
-@utility glass {
-    @apply border bg-popover/85 shadow-sm backdrop-blur-md;
+/*
+ * The parts of a chat. What goes in a `chat-log` says who it's from in `data-from`: `nano`, `owner`,
+ * `tool` or `card`. The space around it and the corners of its bubbles follow from that.
+ */
+@utility chat-column {
+    @apply mx-auto w-full max-w-(--chat-column) px-4;
 }
 
-/* Messages fade out as they pass under the header. */
-@utility header-fade {
-    @apply bg-linear-to-b from-background from-35% to-transparent;
+@layer components {
+    .chat-log {
+        @apply flex flex-col items-start;
+
+        > * + * {
+            @apply mt-4;
+        }
+
+        > :is([data-from='nano'], [data-from='tool']) + :is([data-from='tool'], [data-from='nano']),
+        > [data-from='tool'] + [data-from='card'] {
+            @apply mt-2;
+        }
+
+        > [data-from='nano'] + [data-from='nano'],
+        > [data-from='owner'] + [data-from='owner'],
+        > [data-from='tool'] + [data-from='tool'] {
+            @apply mt-1;
+        }
+    }
+
+    /* Leaves room beside it for its copy button. */
+    .chat-message {
+        @apply max-w-[min(100%-2.75rem,var(--chat-measure))];
+    }
+
+    .chat-copy {
+        [data-from='nano'] & {
+            @apply left-full ml-1;
+        }
+
+        [data-from='owner'] & {
+            @apply right-full mr-1;
+        }
+    }
+
+    /* Beside the last bubble, where a browser can do that. Otherwise it's beside the widest. */
+    @supports (anchor-scope: --last-bubble) {
+        .chat-message {
+            anchor-scope: --last-bubble;
+        }
+
+        .bubble:last-child {
+            anchor-name: --last-bubble;
+        }
+
+        .chat-copy {
+            position-anchor: --last-bubble;
+
+            [data-from='nano'] & {
+                left: anchor(right);
+            }
+
+            [data-from='owner'] & {
+                right: anchor(left);
+            }
+        }
+    }
+
+    .bubbles {
+        @apply flex flex-col items-start gap-1;
+
+        [data-from='owner'] & {
+            @apply items-end;
+        }
+    }
+
+    .bubble {
+        @apply max-w-full rounded-2xl bg-chat-nano px-3 py-2 text-body wrap-anywhere;
+
+        [data-from='owner'] & {
+            @apply bg-chat-user text-chat-user-foreground;
+        }
+    }
+
+    /* Bubbles in a row are tight where they meet, on the side they come from. */
+    [data-from='nano'] .bubble:not(:first-child),
+    [data-from='nano'] + [data-from='nano'] .bubble:first-child {
+        @apply rounded-tl-sm;
+    }
+
+    [data-from='nano'] .bubble:not(:last-child),
+    [data-from='nano']:has(+ [data-from='nano']) .bubble:last-child {
+        @apply rounded-bl-sm;
+    }
+
+    [data-from='owner'] .bubble:not(:first-child),
+    [data-from='owner'] + [data-from='owner'] .bubble:first-child {
+        @apply rounded-tr-sm;
+    }
+
+    [data-from='owner']:has(+ [data-from='owner']) .bubble:last-child {
+        @apply rounded-br-sm;
+    }
+
+    /* A line in the middle that nobody said: a day, or something that happened. */
+    .chat-note {
+        @apply w-full py-1 text-center text-label wrap-anywhere text-muted-foreground;
+    }
+
+    .chat-tool {
+        @apply w-full max-w-(--chat-measure) text-body-sm text-muted-foreground;
+    }
+
+    .chat-tool-body {
+        @apply mt-1.5 space-y-1 text-foreground;
+    }
+
+    .chat-card {
+        @apply w-full max-w-(--chat-measure) rounded-2xl border p-3 text-body;
+    }
+
+    /* Where a message is written, or why it can't be. */
+    .chat-box {
+        @apply rounded-2xl border border-input p-1.5 dark:bg-card;
+    }
 }
 
 /* What a nano wrote, already turned into HTML. */
 @layer components {
     .markdown {
-        @apply space-y-2.5 wrap-anywhere;
+        @apply space-y-2 wrap-anywhere;
 
         :is(h1, h2, h3, h4, h5, h6) {
-            @apply mt-4 font-semibold first:mt-0;
+            @apply font-semibold;
         }
 
-        h1 {
-            @apply text-heading2;
-        }
-
-        h2 {
+        :is(h1, h2) {
             @apply text-heading3;
         }
 
@@ -30,15 +141,15 @@
         }
 
         :is(ul, ol) {
-            @apply space-y-1 ps-5;
+            @apply space-y-1 ps-5 marker:text-muted-foreground;
         }
 
         ul {
-            @apply list-[square] marker:text-primary;
+            @apply list-disc;
         }
 
         ol {
-            @apply list-decimal marker:text-muted-foreground;
+            @apply list-decimal;
         }
 
         li > :is(ul, ol) {
@@ -50,36 +161,36 @@
         }
 
         .task-list-item > input {
-            @apply me-1.5 align-middle accent-primary;
+            @apply me-1.5 align-middle accent-foreground;
         }
 
         blockquote {
-            @apply space-y-2.5 border-s-2 border-primary/50 ps-3 text-muted-foreground;
+            @apply space-y-2 border-s-2 border-input ps-3 text-muted-foreground;
         }
 
         code {
-            @apply rounded-sm bg-foreground/8 px-1 py-0.5 font-mono text-body-sm;
+            @apply rounded-sm bg-foreground/8 px-1 py-px font-mono text-label;
         }
 
         pre {
-            @apply overflow-x-auto rounded-lg border bg-background px-3 py-2.5 whitespace-pre;
+            @apply overflow-x-auto rounded-lg bg-background px-3 py-2 leading-4.5 whitespace-pre;
         }
 
         pre code {
-            @apply bg-transparent p-0;
+            @apply bg-transparent p-0 leading-4.5;
         }
 
         /* A wide table scrolls inside the message... */
         table {
-            @apply block w-fit max-w-full overflow-x-auto text-body;
+            @apply block w-fit max-w-full overflow-x-auto text-body-sm;
         }
 
         :is(th, td) {
-            @apply min-w-16 border-b px-2.5 py-1.5 text-start align-top wrap-normal;
+            @apply min-w-16 border-b border-input px-2 py-1 text-start align-top wrap-normal first:ps-0 last:pe-0;
         }
 
         th {
-            @apply border-input font-medium text-muted-foreground;
+            @apply font-medium text-muted-foreground;
         }
 
         tr:last-child > td {
@@ -87,7 +198,7 @@
         }
 
         hr {
-            @apply my-4 border-input;
+            @apply my-3 border-input;
         }
 
         img {

@@ -22,9 +22,6 @@ export const buttonVariants = cva(
                 // Opens a question first, so it isn't filled with red yet.
                 'destructive-secondary':
                     'bg-secondary text-destructive hover:bg-destructive/10 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40',
-                // Round, over the messages.
-                floating:
-                    'glass rounded-full text-muted-foreground hover:text-foreground aria-pressed:bg-primary aria-pressed:text-primary-foreground',
             },
             size: {
                 default: 'h-8 gap-1.5 pointer-coarse:min-h-10 px-2.5',

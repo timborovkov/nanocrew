@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import ChatCard from '@/components/chat/ChatCard';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -44,35 +45,32 @@ export default function ApprovalCard({ nanoId, messageId, asked, held, offer }: 
     }
 
     return (
-        <section
-            aria-label="Needs your OK"
-            className="max-w-[39rem] rounded-2xl bg-muted px-4 py-3"
+        <ChatCard
+            label="Needs your OK"
+            title={question(asked)}
+            actions={
+                <>
+                    <Button disabled={sending} onClick={() => answer(true)}>
+                        Allow once
+                    </Button>
+                    {offer && (
+                        <AlwaysAllow
+                            offer={offer}
+                            disabled={sending}
+                            onConfirm={() => answer(true, true)}
+                        />
+                    )}
+                    <Button variant="secondary" disabled={sending} onClick={() => answer(false)}>
+                        Deny
+                    </Button>
+                </>
+            }
         >
-            <div>
-                <p className="text-body font-medium">{question(asked)}</p>
-                {reasons(asked).map((reason) => (
-                    <p key={reason} className="text-body-sm break-words text-muted-foreground">
-                        {reason}
-                    </p>
-                ))}
-                {held > 0 && <p className="text-body-sm text-muted-foreground">{alsoHeld(held)}</p>}
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-                <Button disabled={sending} onClick={() => answer(true)}>
-                    Allow once
-                </Button>
-                {offer && (
-                    <AlwaysAllow
-                        offer={offer}
-                        disabled={sending}
-                        onConfirm={() => answer(true, true)}
-                    />
-                )}
-                <Button variant="secondary" disabled={sending} onClick={() => answer(false)}>
-                    Deny
-                </Button>
-            </div>
-        </section>
+            {reasons(asked).map((reason) => (
+                <p key={reason}>{reason}</p>
+            ))}
+            {held > 0 && <p>{alsoHeld(held)}</p>}
+        </ChatCard>
     );
 }
 
