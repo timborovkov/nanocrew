@@ -11,6 +11,17 @@ export const inBackground = {
     optimistic: () => undefined,
 };
 
+/** Options for a visit that has to say so when it never reached the server. */
+export function ifOffline(tell: (reason: string) => void) {
+    return {
+        onNetworkError: () => {
+            tell('That didn’t go through. Check your connection and try again.');
+
+            return false;
+        },
+    };
+}
+
 /**
  * Start a save once the ones before it are done, so the answers come back in order and each save
  * knows what the last one changed. `start` gets a function to call when it's done.

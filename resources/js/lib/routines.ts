@@ -1,0 +1,96 @@
+import { describeWhen } from '@/lib/schedules';
+import type { ApprovalMode, Routine, RoutineRun, When } from '@/lib/types';
+
+export interface RoutineForm {
+    name: string;
+    instruction: string;
+    when: When;
+}
+
+/** The run a routine is on, or that waits for its turn. */
+export function currentRun({ runs }: Routine): RoutineRun | undefined {
+    return runs.find(({ status }) => ['queued', 'running', 'waiting'].includes(status));
+}
+
+/** The line under a routine's name. */
+export function summarise(routine: Routine): string {
+    if (routine.gave_up) {
+        return 'Paused after 5 failed runs in a row';
+    }
+
+    const { kind } = routine.when;
+
+    if (kind === 'manual') {
+        return routine.webhook_id ? 'When its webhook is called' : 'Only when you start it';
+    }
+
+    const when = describeWhen(routine.when);
+
+    return routine.webhook_id ? `${when}, or by webhook` : when;
+}
+
+/** What it means for a routine's runs that nobody checked it. */
+export const UNTIL_CHECKED: Record<ApprovalMode, string> = {
+    ask: 'Read it before you say yes to what its runs ask for.',
+    auto: 'Until you do, it asks you for what Auto would normally allow.',
+    never: 'This nano never asks, so it runs like this. Read it first.',
+};
+
+/**
+ * Whether its mark may be why a run asked for something and never got an answer. Only Auto goes by
+ * the mark.
+ */
+export function asksMore({ unchecked, runs }: Routine, mode: ApprovalMode): boolean {
+    return mode === 'auto' && unchecked && runs.some(({ expired }) => expired);
+}
+
+export interface WebhookKey {
+    key: string;
+    version: number;
+}
+
+/** The key that was just made, unless another tab has made a newer one or removed the webhook. */
+export function newKey(routine: Routine, made: WebhookKey | null): string | undefined {
+    const works = routine.webhook_id !== null && made && made.version >= routine.webhook_version;
+
+    return works ? made.key : undefined;
+}
+
+/** Why its webhook turns every call down, if it does. */
+export function whyRefused({ active }: Routine, archived: boolean): string | undefined {
+    if (archived) {
+        return 'This nano is archived, so calls are refused until you restore it.';
+    }
+
+    return active
+        ? undefined
+        : 'This routine is paused, so calls are refused until you turn it on.';
+}
+
+/** Only what was changed, so saving never puts back an old copy of the rest. */
+export function changes(before: RoutineForm, after: RoutineForm): Partial<RoutineForm> {
+    const changed: Partial<RoutineForm> = {};
+
+    if (after.name !== before.name) {
+        changed.name = after.name;
+    }
+
+    if (after.instruction !== before.instruction) {
+        changed.instruction = after.instruction;
+    }
+
+    if (JSON.stringify(after.when) !== JSON.stringify(before.when)) {
+        changed.when = after.when;
+    }
+
+    return changed;
+}
+
+export const RUN_STATES: Record<RoutineRun['status'], string> = {
+    queued: 'Waiting for its turn',
+    running: 'Running',
+    waiting: 'Needs your OK',
+    completed: 'Done',
+    failed: 'Failed',
+    stopped: 'Stopped',
+};

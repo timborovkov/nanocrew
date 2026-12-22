@@ -1,0 +1,89 @@
+import { expect, test } from 'bun:test';
+
+import { asksMore, changes, currentRun, newKey, summarise, whyRefused } from '@/lib/routines';
+import { NEW_WHEN, switchTo } from '@/lib/schedules';
+import type { Routine, RoutineRun } from '@/lib/types';
+
+const run = (status: RoutineRun['status']): RoutineRun => ({
+    id: 1,
+    status,
+    result: '',
+    expired: false,
+    started_at: '2027-01-08T08:00:00Z',
+    webhook: false,
+});
+
+const routine: Routine = {
+    id: 1,
+    name: 'News',
+    instruction: 'Go.',
+    unchecked: false,
+    when: switchTo('manual', NEW_WHEN),
+    active: true,
+    next_run_at: null,
+    gave_up: false,
+    over: false,
+    webhook_id: null,
+    webhook_version: 0,
+    runs: [],
+};
+
+test('a routine is on the run that has not ended', () => {
+    expect(currentRun({ ...routine, runs: [run('completed'), run('failed')] })).toBeUndefined();
+    expect(currentRun({ ...routine, runs: [run('waiting'), run('failed')] })?.status).toBe(
+        'waiting',
+    );
+});
+
+test('the summary says what starts it', () => {
+    expect(summarise(routine)).toBe('Only when you start it');
+    expect(summarise({ ...routine, webhook_id: 'a' })).toBe('When its webhook is called');
+    expect(
+        summarise({
+            ...routine,
+            webhook_id: 'a',
+            when: { ...routine.when, kind: 'hourly', minute: 0 },
+        }),
+    ).toBe('Every hour, or by webhook');
+    expect(summarise({ ...routine, gave_up: true })).toStartWith('Paused');
+});
+
+test('a key is only shown while it works', () => {
+    const made = { key: 'secret', version: 2 };
+    const open = { ...routine, webhook_id: 'a' };
+
+    // The answer may come before the page knows about the new key.
+    expect(newKey({ ...open, webhook_version: 1 }, made)).toBe('secret');
+    expect(newKey({ ...open, webhook_version: 2 }, made)).toBe('secret');
+    expect(newKey({ ...open, webhook_version: 3 }, made)).toBeUndefined();
+    expect(newKey({ ...routine, webhook_version: 2 }, made)).toBeUndefined();
+    expect(newKey(open, null)).toBeUndefined();
+});
+
+test('a webhook says when calls are refused', () => {
+    expect(whyRefused(routine, false)).toBeUndefined();
+    expect(whyRefused({ ...routine, active: false }, false)).toContain('paused');
+    expect(whyRefused(routine, true)).toContain('archived');
+});
+
+test('only what changed is saved', () => {
+    const before = { name: 'News', instruction: 'Go.', when: NEW_WHEN };
+
+    expect(changes(before, { ...before, when: { ...NEW_WHEN } })).toEqual({});
+    expect(changes(before, { ...before, name: 'Weather' })).toEqual({ name: 'Weather' });
+    expect(changes(before, { ...before, when: { ...NEW_WHEN, time: '10:00' } })).toEqual({
+        when: { ...NEW_WHEN, time: '10:00' },
+    });
+});
+
+test('an unchecked routine explains the questions nobody answered', () => {
+    const expired = { ...run('stopped'), expired: true };
+
+    const asked = { ...routine, unchecked: true, runs: [run('completed'), expired] };
+
+    expect(asksMore(asked, 'auto')).toBe(true);
+    expect(asksMore(asked, 'ask')).toBe(false);
+    expect(asksMore(asked, 'never')).toBe(false);
+    expect(asksMore({ ...routine, unchecked: true, runs: [run('completed')] }, 'auto')).toBe(false);
+    expect(asksMore({ ...routine, runs: [expired] }, 'auto')).toBe(false);
+});

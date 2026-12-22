@@ -4,7 +4,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
 import ApprovalCard from '@/components/chat/ApprovalCard';
-import { Bubble, UserBubble } from '@/components/chat/Bubble';
+import { Bubble, HiddenRuns, UserBubble } from '@/components/chat/Bubble';
 import SignInCard from '@/components/chat/SignInCard';
 import ToolBlock from '@/components/chat/ToolBlock';
 import { Button } from '@/components/ui/button';
@@ -32,7 +32,7 @@ export default function Conversation({ nano, chat, services, scroller }: Props) 
     const waiting = new Map(chat.approvals.map((asked) => [asked.id, asked]));
     const held = new Set(
         entries.filter(
-            (entry) => entry.kind !== 'said' && isHeld(entry, chat) && !waiting.has(entry.id),
+            (entry) => entry.kind === 'used' && isHeld(entry, chat) && !waiting.has(entry.id),
         ),
     );
     const content = useRef<HTMLDivElement>(null);
@@ -93,9 +93,9 @@ export default function Conversation({ nano, chat, services, scroller }: Props) 
                                     {headings.get(entry.key)}
                                 </h2>
                             )}
-                            {entry.kind === 'said' ? (
-                                <Bubble nanoId={nano.id} entry={entry} />
-                            ) : (
+                            {entry.kind === 'said' && <Bubble nanoId={nano.id} entry={entry} />}
+                            {entry.kind === 'hidden' && <HiddenRuns {...entry} />}
+                            {entry.kind === 'used' && (
                                 <ToolBlock
                                     nanoId={nano.id}
                                     use={entry}

@@ -50,10 +50,11 @@ export default function Approvals({
                     Checking model
                 </h2>
                 <p className="mb-4 text-body text-muted-foreground">
-                    Checks actions on Auto. It gets your messages, the action, any memory entry it
+                    Checks actions on Auto. It gets what you wrote, the action, any memory entry it
                     changes, and the nano’s name, role and instructions, even if it’s from another
-                    provider. The nano may have put things it read in the action. Without a checking
-                    model, you’re asked.
+                    provider. For a routine, it also gets its instruction and what a webhook sent.
+                    The nano may have put things it read in the action. Without a checking model,
+                    you’re asked.
                 </p>
                 <ModelPicker
                     label="Model"

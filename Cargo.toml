@@ -14,7 +14,9 @@ name = "app"
 
 [dependencies]
 base64 = "=0.23.1"
+cronexpr = "=2.0.0"
 futures-util = { version = "0.3", default-features = false }
+hmac = "=0.13.0"
 laravel-rust = { version = "0.5", features = ["ai", "database-sqlite"] }
 mimalloc = "0.1"
 regex = "1.13.2"
@@ -27,6 +29,7 @@ serde_json = "1"
 sha2 = "=0.11.3"
 # rmcp's own stream type, which limiting a whole stream needs by name. Keep it at the version rmcp uses.
 sse-stream = "=0.2.6"
+subtle = "=2.6.1"
 thiserror = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "sync", "time"] }
 tracing = "0.1"

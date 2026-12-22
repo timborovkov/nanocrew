@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -9,14 +9,15 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::actions::history;
 use crate::actions::transcripts::Transcript;
-use crate::actions::{connections, uploads};
+use crate::actions::{connections, unread_tools, uploads};
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
 use crate::models::{
     ApprovalMode, ApprovalRule, Effect, Entry, Finding, McpTool, Memory, Nano, Review, Reviewed, RuleKind, Run,
-    RunStatus, ToolRule, User,
+    RunStatus, ToolRule, Trigger, User,
 };
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, Verdict, Versions, is_connected,
@@ -79,8 +80,8 @@ impl Gate {
     }
 
     /// The last check, as a tool starts. The calls before it in its step may have taken a while, and
-    /// its owner may have changed something since.
-    pub async fn check(&self, nano: &Nano, call: &ToolContext, tool: &str, arguments: &Value) -> laravel::Result<()> {
+    /// its owner may have changed something since. Returns whether the owner said yes to exactly this.
+    pub async fn check(&self, nano: &Nano, call: &ToolContext, tool: &str, arguments: &Value) -> laravel::Result<bool> {
         let verdict = self.refresh(nano).await?.decide(tool, arguments);
         let yes = self
             .yes
@@ -90,7 +91,9 @@ impl Gate {
 
         match (verdict, yes) {
             (Verdict::Refuse(reason), _) => Err(laravel::abort_with(403, reason)),
-            (Verdict::Allow, _) | (_, Some(Yes::Owner)) | (Verdict::Review, Some(Yes::Model)) => Ok(()),
+            (Verdict::Allow, _) | (_, Some(Yes::Owner)) | (Verdict::Review, Some(Yes::Model)) => {
+                Ok(yes == Some(Yes::Owner))
+            }
             (Verdict::Ask | Verdict::Review, _) => Err(laravel::abort_with(403, ASK_AGAIN)),
         }
     }
@@ -100,21 +103,10 @@ impl Gate {
     pub async fn tell_about(&self, nano: &Nano, tools: Versions, unread: Vec<&McpTool>) -> laravel::Result<()> {
         let _ = self.told.set(tools);
 
-        if let (Some(run_id), false) = (self.run_id, unread.is_empty()) {
-            let rows = unread.into_iter().map(|tool| {
-                db::values! {
-                    nano_id: nano.id,
-                    run_id: run_id,
-                    mcp_tool_id: tool.id,
-                    fingerprint: tool.fingerprint.clone(),
-                }
-            });
-            db::table("unread_tools")
-                .insert_or_ignore(rows.collect::<Vec<_>>())
-                .await?;
+        match self.run_id {
+            Some(run_id) => unread_tools::tell(nano, run_id, &unread).await,
+            None => Ok(()),
         }
-
-        Ok(())
     }
 
     fn said_yes(&self, call: &str, finding: &Finding) {
@@ -163,9 +155,10 @@ impl Gate {
         if let Some(run_id) = self.run_id {
             Run::query()
                 .filter(Run::id.eq(run_id))
-                .filter(Run::outside.eq(false))
+                .filter(Run::outside.eq(false) | Run::repeats_outside.eq(true))
                 .update()
                 .outside(true)
+                .repeats_outside(false)
                 .await?;
         }
 
@@ -221,30 +214,57 @@ pub async fn has_outside_content(nano: &Nano) -> laravel::Result<bool> {
 
     // The owner may have sent a file without having read it...
     Ok(transcript.brings_outside()
+        || history::shows_outside(nano).await?
         || !uploads::of_runs(transcript.run_ids()).await?.is_empty()
-        || has_outside_run(nano, &transcript).await?)
+        || outside_runs(nano, &transcript).exists().await?
+        || runs_in_sight(nano, &transcript)
+            .filter(Run::id.is_in(unread_tools::runs(nano).await?))
+            .exists()
+            .await?)
 }
 
-/// Whether a run that wrote part of this conversation brought in something the messages don't show,
-/// or was told about a connected tool that its owner still hasn't looked at.
-async fn has_outside_run(nano: &Nano, transcript: &Transcript) -> laravel::Result<bool> {
+/// The same for the chat alone, without what routines did and without tools nobody looked at, which
+/// `unread_tools` passes on. Replies that are only marked because they
+/// could see a routine's run don't count, or the two would keep marking each other.
+pub async fn chat_brings_outside(nano: &Nano) -> laravel::Result<bool> {
+    let chat = Transcript::load(nano).await?.only_chat();
+
+    Ok(chat.brings_outside()
+        || !uploads::of_runs(chat.run_ids()).await?.is_empty()
+        || outside_runs(nano, &chat)
+            .filter(Run::trigger.ne(Trigger::Routine))
+            .filter(Run::repeats_outside.eq(false))
+            .exists()
+            .await?)
+}
+
+/// The runs of the chat that a routine's run can see, without other routines'.
+pub async fn chat_runs(nano: &Nano) -> laravel::Result<Vec<u64>> {
+    let chat = Transcript::load(nano).await?.only_chat();
+
+    runs_in_sight(nano, &chat)
+        .filter(Run::trigger.ne(Trigger::Routine))
+        .pluck(Run::id)
+        .await
+}
+
+/// The runs that wrote part of this conversation and brought in something the messages don't show.
+fn outside_runs(nano: &Nano, transcript: &Transcript) -> db::Builder<Run> {
+    runs_in_sight(nano, transcript).filter(Run::outside.eq(true))
+}
+
+fn runs_in_sight(nano: &Nano, transcript: &Transcript) -> db::Builder<Run> {
     let active = Run::status.is_in([RunStatus::Running, RunStatus::Waiting]);
-    let read = Run::prompt_saved.eq(true);
-    let told: Vec<u64> = db::table("unread_tools")
-        .filter(db::col("nano_id").eq(nano.id))
-        .pluck("run_id")
-        .await?;
+    // A routine's run counts for as long as the nano sees it, which `shows_outside` knows...
+    let read = Run::prompt_saved.eq(true) & Run::trigger.ne(Trigger::Routine);
 
     Run::query()
         .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::outside.eq(true) | Run::id.is_in(told.into_iter().collect::<BTreeSet<_>>()))
         // Its row changed when it ended, so one from before the oldest message left nothing here...
         .filter(match transcript.reaches_back_to() {
             Some(oldest) => active | (read & Run::updated_at.ge(oldest)),
             None => active | read,
         })
-        .exists()
-        .await
 }
 
 /// What a nano hears about a call its owner turned down. The chat's `whyNotRun` in
@@ -381,7 +401,8 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>) -> laravel::Result<F
     })
 }
 
-/// What the owner wrote for this run, what joined it, and a little from before.
+/// What the owner wrote for this run, what joined it, and a little from before. For a run of a
+/// routine, also what else there is to know about where its work comes from.
 async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
     let recent = Run::query()
         .filter(Run::nano_id.eq(run.nano_id))
@@ -391,9 +412,21 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
         .get()
         .await?;
     let since = Timestamp::from(laravel::now() - EARLIER_FOR);
-    let mut words = OwnerWords::default();
+    // Nobody looked at a marked one, so that's no reason to do anything...
+    let is_vouched_for = run.trigger == Trigger::Routine && run.written_by_nano && !run.written_after_outside;
+    let mut words = OwnerWords {
+        noted: is_vouched_for.then(|| run.prompt.clone()),
+        webhook: run.webhook_body.clone(),
+        ..OwnerWords::default()
+    };
 
-    for other in recent.into_iter().filter(|other| other.trigger.is_owner()) {
+    // What the owner wrote for a routine is what they ask of its run...
+    let asks = |other: &Run| other.id == run.id && other.trigger == Trigger::Routine && !other.written_by_nano;
+
+    for other in recent
+        .into_iter()
+        .filter(|other| other.trigger.is_owner() || asks(other))
+    {
         let joined = other.id > run.id && other.status == RunStatus::Steered;
 
         if other.id == run.id || joined {

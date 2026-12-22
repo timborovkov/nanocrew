@@ -39,7 +39,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 14] = [
+const TOOLS: [&str; 18] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -54,6 +54,10 @@ const TOOLS: [&str; 14] = [
     "correct_memory",
     "forget_memory",
     "recall_memory",
+    "create_routine",
+    "change_routine",
+    "delete_routine",
+    "list_routines",
 ];
 
 #[derive(Serialize)]
@@ -88,13 +92,14 @@ impl Declared {
     /// whatever its server says about it.
     pub fn of(tool: &str) -> Self {
         match tool {
-            "recall_memory" | "take_screenshot" => Self::LOOKS,
+            "recall_memory" | "list_routines" | "take_screenshot" => Self::LOOKS,
             "list_files" | "read_file" | "read_page" => Self::READS,
             "run_command" => Self::new(Reach::Acts, true),
             "write_file" | "edit_file" => Self::new(Reach::Acts, false),
             "open_page" => Self::new(Reach::Visits("address"), true),
             "click" | "type_text" => Self::new(Reach::Visits("site"), true),
             "remember" | "correct_memory" | "forget_memory" => Self::new(Reach::Lasts(Lasting::Memory), false),
+            "create_routine" | "change_routine" | "delete_routine" => Self::new(Reach::Lasts(Lasting::Routine), false),
             _ if is_connected(tool) => Self::EXTERNAL,
             _ => Self::new(Reach::Unknown, true),
         }

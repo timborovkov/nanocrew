@@ -94,8 +94,8 @@ export default function ServerTools({ serverId, tools }: Props) {
                 <div className="flex flex-wrap items-center gap-3 rounded-xl bg-muted px-4 py-3">
                     <p className="min-w-60 flex-1 text-body">
                         {unseen.length === 1
-                            ? '1 tool is new or changed. Read what it says about itself below. Until you do, your nanos ask before they use it. Nanos that have it also get what they save to memory checked, unless they never ask.'
-                            : `${unseen.length} tools are new or changed. Read what they say about themselves below. Until you do, your nanos ask before they use them. Nanos that have them also get what they save to memory checked, unless they never ask.`}
+                            ? '1 tool is new or changed. Read what it says about itself below. Until you do, your nanos ask before they use it. Nanos that have it also get what they save to memory and the routines they set up checked, unless they never ask.'
+                            : `${unseen.length} tools are new or changed. Read what they say about themselves below. Until you do, your nanos ask before they use them. Nanos that have them also get what they save to memory and the routines they set up checked, unless they never ask.`}
                     </p>
                     <Button
                         variant="secondary"

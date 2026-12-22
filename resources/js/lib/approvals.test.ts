@@ -47,6 +47,7 @@ describe('reasons', () => {
 
         expect(reasons([command, command, asked('click')])).toEqual(['Look⟨U+202E⟩ here.']);
         expect(reasons([asked('remember')])[0]).toContain('from outside');
+        expect(reasons([asked('create_routine')])[0]).toContain('something you want done');
     });
 });
 

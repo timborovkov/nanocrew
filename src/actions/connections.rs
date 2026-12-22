@@ -5,7 +5,7 @@ use laravel::model::{create, update};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::actions::{connection_names, sign_ins, tool_places};
+use crate::actions::{connection_names, sign_ins, tool_places, unread_tools};
 use crate::ai::chosen_model::is_install_owner;
 use crate::config::services::Connections as Settings;
 use crate::models::{McpServer, McpTool, Nano, Review, SignIn, ToolRule, User};
@@ -696,11 +696,7 @@ pub async fn review(server: &McpServer, seen: &[(u64, String)], rule: Option<Too
                 None => tool.await?,
             };
 
-            db::table("unread_tools")
-                .filter(db::col("mcp_tool_id").eq(*id))
-                .filter(db::col("fingerprint").eq(fingerprint.clone()))
-                .delete()
-                .await?;
+            unread_tools::forget(*id, fingerprint).await?;
         }
 
         Ok(true)
