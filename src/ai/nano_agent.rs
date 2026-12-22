@@ -6,10 +6,11 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
-use super::tools::{browser, files};
+use super::tools::{browser, files, routines};
 use crate::actions::approvals::Gate;
+use crate::actions::history::Slot;
 use crate::actions::steering::{self, Steering};
-use crate::models::Nano;
+use crate::models::{Nano, Run, Trigger};
 use crate::services::sandbox::{Browser, Sandbox};
 
 pub struct NanoAgent {
@@ -21,6 +22,10 @@ pub struct NanoAgent {
     pub(super) gate: Gate,
     /// Set when its owner's messages may join while it works.
     steering: Option<Steering>,
+    /// The conversation so far, when the framework can't tell which part to load.
+    earlier: Slot,
+    /// Whether this is a run of a routine, so nobody asked for it just now.
+    pub(super) in_routine: bool,
 }
 
 impl NanoAgent {
@@ -31,6 +36,8 @@ impl NanoAgent {
             shown: Shown::default(),
             gate: Gate::default(),
             steering: None,
+            earlier: Slot::default(),
+            in_routine: false,
         }
     }
 
@@ -43,9 +50,18 @@ impl NanoAgent {
         Self { shown, gate, ..self }
     }
 
+    /// What the run is, and the slot its conversation will be in.
+    pub fn working_on(self, run: &Run, earlier: Slot) -> Self {
+        Self {
+            earlier,
+            in_routine: run.trigger == Trigger::Routine,
+            ..self
+        }
+    }
+
     /// Every tool calls this before it does anything, with whatever `Declared::of` goes by. The
-    /// framework only asks at the start of a step.
-    pub(super) async fn check(&self, call: &ToolContext, tool: &str, arguments: Value) -> laravel::Result<()> {
+    /// framework only asks at the start of a step. Returns whether its owner said yes to exactly this.
+    pub(super) async fn check(&self, call: &ToolContext, tool: &str, arguments: Value) -> laravel::Result<bool> {
         self.gate.check(&self.nano, call, tool, &arguments).await
     }
 
@@ -62,6 +78,10 @@ impl NanoAgent {
             files::read_file,
             files::write_file,
             files::edit_file,
+            routines::create_routine,
+            routines::list_routines,
+            routines::change_routine,
+            routines::delete_routine,
         ];
 
         if self.browser == Browser::Ready {
@@ -144,7 +164,15 @@ impl Agent for NanoAgent {
     }
 
     async fn prepare_step(&self, step: PendingStep) -> laravel::Result<PendingStep> {
-        // Messages join first. The other two only change what this step sends, so nothing they do
+        let step = match self.earlier.take() {
+            Some(earlier) => {
+                let messages = earlier.before(step.messages());
+                step.replace_history(messages)
+            }
+            None => step,
+        };
+
+        // Messages join next. The other two only change what this step sends, so nothing they do
         // may end up in the history that this keeps...
         let step = take_in_messages(self, step).await?;
         self.gate.next_step(&self.nano).await?;
