@@ -2,13 +2,14 @@ Nanocrew
 Copyright 2026 the Nanocrew contributors
 
 Nanocrew includes code adapted from Rakazo, https://github.com/elie222/rakazo,
-used under the Apache License, Version 2.0. Files that contain it say so at the
-top and have been changed.
+Copyright 2026 Rakazo contributors, used under the Apache License, Version 2.0.
+Files that contain it say so at the top and have been changed.
 
 The controls in resources/js/components/ui start from shadcn/ui,
-https://github.com/shadcn-ui/ui, at commit b37b8de86abf8da35698ac8a0249118959330ed6
-(its "base-nova" style). They say so at the top and have been changed. shadcn/ui
-comes with this licence:
+https://github.com/shadcn-ui/ui, in its "base-nova" style, downloaded on
+2026-12-22 when the repository was at commit
+b37b8de86abf8da35698ac8a0249118959330ed6. They say so at the top and have been
+changed. shadcn/ui comes with this licence:
 
 MIT License
 
