@@ -7,6 +7,7 @@ import ActiveSwitch from '@/components/routines/ActiveSwitch';
 import RunButton from '@/components/routines/RunButton';
 import { Button } from '@/components/ui/button';
 import { currentRun, RUN_STATES, summarise } from '@/lib/routines';
+import { reveal } from '@/lib/reveal';
 import { dateAndTime } from '@/lib/time';
 import type { Nano, Routine, SharedProps } from '@/lib/types';
 
@@ -67,13 +68,20 @@ function Row({ routine, archived, onOpen }: RowProps) {
                     className="min-w-0 flex-1 rounded-md text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
                     onClick={onOpen}
                 >
-                    <span className="block truncate text-body font-medium">{routine.name}</span>
+                    <span className="block truncate text-body font-medium">
+                        {reveal(routine.name)}
+                    </span>
                     <span className="block text-label text-muted-foreground">
                         {summarise(routine)}
                     </span>
                     <span className="block text-label text-muted-foreground">
                         {going ? RUN_STATES[going.status] : whatIsNext(routine, timezone)}
                     </span>
+                    {routine.unchecked && (
+                        <span className="block text-label text-warning">
+                            Not checked. Written after reading something from outside.
+                        </span>
+                    )}
                 </button>
                 <RunButton routine={routine} disabled={archived} onError={setError} />
                 <ActiveSwitch routine={routine} onError={setError} />

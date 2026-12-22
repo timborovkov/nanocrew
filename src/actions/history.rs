@@ -5,6 +5,7 @@ use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message, Role, Tool
 use laravel::db;
 use laravel::model::update;
 
+use crate::actions::approvals;
 use crate::models::{Nano, Run, RunStatus, Trigger};
 
 /// How many messages a nano gets of its conversation, besides what its routines did.
@@ -293,11 +294,11 @@ pub async fn shows_outside(nano: &Nano) -> laravel::Result<bool> {
     Ok(recent_runs(nano).await?.iter().any(|run| run.outside))
 }
 
-/// Remember that a run may repeat what a routine brought in from outside, for when that routine's
-/// run is out of sight.
+/// Remember that a run may repeat words from outside that it could see, for when those are out of
+/// sight: what a routine brought in, and for a routine's run also what the chat did.
 ///
-/// Among routines, only a run that brought it in itself counts. If those that may repeat it did too,
-/// each would mark the next, and it would never end. The same goes for replies in the chat.
+/// For a routine's run, only what brought them in itself counts. If whatever may repeat them did too,
+/// each would mark the next, and it would never end.
 pub async fn note_outside(nano: &Nano, run: &mut Run) -> laravel::Result<()> {
     if run.outside {
         return Ok(());
@@ -307,12 +308,13 @@ pub async fn note_outside(nano: &Nano, run: &mut Run) -> laravel::Result<()> {
     let may_repeat = recent_runs(nano)
         .await?
         .iter()
-        .any(|seen| seen.outside && !(is_routine && seen.repeats_outside));
+        .any(|seen| seen.outside && !(is_routine && seen.repeats_outside))
+        || is_routine && approvals::chat_brings_outside(nano).await?;
 
     if may_repeat {
         update!(run {
             outside: true,
-            repeats_outside: is_routine,
+            repeats_outside: true,
         })
         .await?;
     }

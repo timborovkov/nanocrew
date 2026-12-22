@@ -1,12 +1,13 @@
 // Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
 import { usePage } from '@inertiajs/react';
 
-import { RUN_STATES } from '@/lib/routines';
+import { asksMore, RUN_STATES } from '@/lib/routines';
 import { dateAndTime } from '@/lib/time';
-import type { RoutineRun, SharedProps } from '@/lib/types';
+import type { Routine, SharedProps } from '@/lib/types';
 
 /** A routine's latest runs, and what came of them. */
-export default function RunHistory({ runs }: { runs: RoutineRun[] }) {
+export default function RunHistory({ routine }: { routine: Routine }) {
+    const { runs } = routine;
     const { timezone } = usePage<SharedProps>().props;
 
     return (
@@ -16,6 +17,11 @@ export default function RunHistory({ runs }: { runs: RoutineRun[] }) {
             </h3>
             {runs.length === 0 && (
                 <p className="text-body-sm text-muted-foreground">It hasn’t run yet.</p>
+            )}
+            {asksMore(routine) && (
+                <p className="text-body-sm text-muted-foreground">
+                    Nobody checked this routine, so it asks you for what Auto would normally allow.
+                </p>
             )}
             <ul className="divide-y">
                 {runs.map((run) => (

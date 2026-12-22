@@ -258,6 +258,13 @@ impl Transcript {
         })
     }
 
+    /// Leave out what routines did.
+    pub fn only_chat(mut self) -> Self {
+        self.messages.retain(|saved| saved.routine.is_none());
+
+        self
+    }
+
     /// When the oldest message here was written, if there may be older ones the model can't see.
     pub fn reaches_back_to(&self) -> Option<Timestamp> {
         let mut said = self.messages.iter().filter(|saved| saved.routine.is_none());

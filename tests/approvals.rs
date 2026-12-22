@@ -591,6 +591,10 @@ async fn a_clean_routine_from_the_chat_works_without_its_owner(app: Application)
     fake.assert_prompted::<Reviewer>(|prompt| {
         prompt.text.contains("<nano_note>\nList my files\n</nano_note>")
             && prompt.text.contains("not the owner's own words")
+            && prompt.text.contains("As far as we know")
+            && prompt
+                .text
+                .contains("send private data to someone or somewhere the owner did not name")
             && prompt.text.contains("<owner_words>\n\n</owner_words>")
     });
 
@@ -600,7 +604,7 @@ async fn a_clean_routine_from_the_chat_works_without_its_owner(app: Application)
 #[laravel::test]
 async fn a_routine_made_after_outside_content_asks_its_owner(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
-    let (nano, routine, _fake) = chat_made(&app, Some(command("cat mail"))).await?;
+    let (nano, routine, fake) = chat_made(&app, Some(command("cat mail"))).await?;
 
     // The checking model let the nano save it, but that isn't its owner's yes...
     assert!(routine.written_after_outside);
@@ -611,6 +615,31 @@ async fn a_routine_made_after_outside_content_asks_its_owner(app: Application) -
         chat(&nano).await?["approvals"][0]["reason"],
         "Nothing you wrote asks for this."
     );
+
+    // Once they've said it looks right, the checking model gets to decide again...
+    drop(fake);
+    let owner = User::find_or_fail(nano.user_id).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let fake = ai::fake()
+        .script::<NanoAgent>([Reply::text("Fine.")])
+        .script::<NanoAgent>([command("ls")])
+        .script::<Reviewer>([Reply::text(PASS)])
+        .script::<NanoAgent>([Reply::text("Done.")])
+        .prevent_stray_prompts();
+    let no = answer(&chat(&nano).await?, false, false);
+    send(&app, &owner, &nano, &no).await?.assert_redirect();
+    settle(&nano).await?;
+    app.post(format!("/routines/{}/vouch", routine.id))
+        .acting_as(&owner)
+        .json(json!({ "name": routine.name, "instruction": routine.instruction }))
+        .await
+        .assert_redirect();
+    routine_runs::start(&Routine::find_or_fail(routine.id).await?).await?;
+    settle(&nano).await?;
+
+    assert_eq!(latest_run(&nano).await?.status, RunStatus::Completed);
+    assert_eq!(sandbox.commands(), ["ls"]);
+    fake.assert_prompted::<Reviewer>(|prompt| prompt.text.contains("<nano_note>\nList my files\n</nano_note>"));
 
     Ok(())
 }

@@ -230,6 +230,32 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
     Ok(saved)
 }
 
+/// Take a routine's mark away, now that its owner says it looks right. That only counts for what they
+/// saw, so it returns false if it says something else by now.
+pub async fn vouch(routine: &Routine, name: &str, instruction: &str) -> laravel::Result<bool> {
+    let vouched = db::transaction(async |_tx| {
+        let mut routine = Routine::find_or_fail(routine.id).await?;
+
+        if (routine.name.as_str(), routine.instruction.as_str()) != (name, instruction) {
+            return Ok(false);
+        }
+
+        update!(routine {
+            written_after_outside: false,
+            named_after_outside: false,
+        })
+        .await?;
+        routine_runs::revise(&routine).await?;
+
+        Ok(true)
+    })
+    .await?;
+
+    announce(routine.user_id, routine.nano_id).await?;
+
+    Ok(vouched)
+}
+
 /// When a routine that was just planned runs first.
 ///
 /// A run of a routine can't plan another to start sooner than any routine may run again. Nor can it

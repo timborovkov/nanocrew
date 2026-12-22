@@ -237,6 +237,8 @@ export interface Routine {
     id: number;
     name: string;
     instruction: string;
+    /** Its nano wrote some of that after reading something from outside, and nobody checked it. */
+    unchecked: boolean;
     when: When;
     active: boolean;
     next_run_at: string | null;

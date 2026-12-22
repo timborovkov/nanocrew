@@ -9,6 +9,7 @@ import ActiveSwitch from '@/components/routines/ActiveSwitch';
 import LeaveButton from '@/components/routines/LeaveButton';
 import RunButton from '@/components/routines/RunButton';
 import RunHistory from '@/components/routines/RunHistory';
+import UncheckedRoutine from '@/components/routines/UncheckedRoutine';
 import WebhookCard from '@/components/routines/WebhookCard';
 import WhenFields from '@/components/routines/WhenFields';
 import { Button } from '@/components/ui/button';
@@ -63,7 +64,12 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
     }
 
     return (
-        <div className="space-y-6 p-4">
+        <div
+            // Takes the focus when the button that had it goes away...
+            tabIndex={-1}
+            data-routine-editor
+            className="space-y-6 p-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
+        >
             <LeaveButton unsaved={isChanged} onLeave={leave} />
             {routine && (
                 <div className="space-y-2">
@@ -94,6 +100,7 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
                     )}
                 </div>
             )}
+            {routine?.unchecked && <UncheckedRoutine routine={routine} />}
             <form onSubmit={save} className="space-y-4">
                 <Field label="Name" error={errors.name}>
                     {(control) => (
@@ -137,7 +144,7 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
             {routine && (
                 <>
                     <WebhookCard routine={routine} archived={nano.archived_at !== null} />
-                    <RunHistory runs={routine.runs} />
+                    <RunHistory routine={routine} />
                     {errors.remove && (
                         <p role="alert" className="text-body-sm text-destructive">
                             {errors.remove}

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { changes, currentRun, newKey, summarise, whyRefused } from '@/lib/routines';
+import { asksMore, changes, currentRun, newKey, summarise, whyRefused } from '@/lib/routines';
 import { NEW_WHEN, switchTo } from '@/lib/schedules';
 import type { Routine, RoutineRun } from '@/lib/types';
 
@@ -17,6 +17,7 @@ const routine: Routine = {
     id: 1,
     name: 'News',
     instruction: 'Go.',
+    unchecked: false,
     when: switchTo('manual', NEW_WHEN),
     active: true,
     next_run_at: null,
@@ -73,4 +74,12 @@ test('only what changed is saved', () => {
     expect(changes(before, { ...before, when: { ...NEW_WHEN, time: '10:00' } })).toEqual({
         when: { ...NEW_WHEN, time: '10:00' },
     });
+});
+
+test('an unchecked routine explains the questions nobody answered', () => {
+    const expired = { ...run('stopped'), expired: true };
+
+    expect(asksMore({ ...routine, unchecked: true, runs: [run('completed'), expired] })).toBe(true);
+    expect(asksMore({ ...routine, unchecked: true, runs: [run('completed')] })).toBe(false);
+    expect(asksMore({ ...routine, runs: [expired] })).toBe(false);
 });

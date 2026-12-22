@@ -29,6 +29,11 @@ export function summarise(routine: Routine): string {
     return routine.webhook_id ? `${when}, or by webhook` : when;
 }
 
+/** Whether its mark may be why a run asked for something and never got an answer. */
+export function asksMore({ unchecked, runs }: Routine): boolean {
+    return unchecked && runs.some(({ expired }) => expired);
+}
+
 export interface WebhookKey {
     key: string;
     version: number;

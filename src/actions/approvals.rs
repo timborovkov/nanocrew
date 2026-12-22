@@ -192,11 +192,25 @@ pub async fn has_outside_content(nano: &Nano) -> laravel::Result<bool> {
     Ok(transcript.brings_outside()
         || history::shows_outside(nano).await?
         || !uploads::of_runs(transcript.run_ids()).await?.is_empty()
-        || has_outside_run(nano, &transcript).await?)
+        || outside_runs(nano, &transcript).exists().await?)
 }
 
-/// Whether a run that wrote part of this conversation brought in something the messages don't show.
-async fn has_outside_run(nano: &Nano, transcript: &Transcript) -> laravel::Result<bool> {
+/// The same for the chat alone, without what routines did. Replies that are only marked because they
+/// could see a routine's run don't count, or the two would keep marking each other.
+pub async fn chat_brings_outside(nano: &Nano) -> laravel::Result<bool> {
+    let chat = Transcript::load(nano).await?.only_chat();
+
+    Ok(chat.brings_outside()
+        || !uploads::of_runs(chat.run_ids()).await?.is_empty()
+        || outside_runs(nano, &chat)
+            .filter(Run::trigger.ne(Trigger::Routine))
+            .filter(Run::repeats_outside.eq(false))
+            .exists()
+            .await?)
+}
+
+/// The runs that wrote part of this conversation and brought in something the messages don't show.
+fn outside_runs(nano: &Nano, transcript: &Transcript) -> db::Builder<Run> {
     let active = Run::status.is_in([RunStatus::Running, RunStatus::Waiting]);
     // A routine's run counts for as long as the nano sees it, which `shows_outside` knows...
     let read = Run::prompt_saved.eq(true) & Run::trigger.ne(Trigger::Routine);
@@ -209,8 +223,6 @@ async fn has_outside_run(nano: &Nano, transcript: &Transcript) -> laravel::Resul
             Some(oldest) => active | (read & Run::updated_at.ge(oldest)),
             None => active | read,
         })
-        .exists()
-        .await
 }
 
 /// What a nano hears about a call its owner turned down. The chat's `whyNotRun` in

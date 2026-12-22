@@ -21,6 +21,8 @@ pub struct Card {
     id: u64,
     name: String,
     instruction: String,
+    /// Its nano wrote some of that after reading something from outside, and nobody checked it.
+    unchecked: bool,
     when: When,
     active: bool,
     next_run_at: Option<Timestamp>,
@@ -74,6 +76,7 @@ pub async fn load(nano: &Nano) -> laravel::Result<Vec<Card>> {
         .await?
         .into_iter()
         .map(|routine: Routine| Card {
+            unchecked: routine.is_marked(),
             webhook_version: routine.webhook_version,
             runs: history.remove(&routine.id).unwrap_or_default(),
             when: routine.schedule.written(&zone),

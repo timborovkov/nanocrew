@@ -559,6 +559,11 @@ async fn other_peoples_routines_are_not_found(app: Application) -> laravel::Resu
         .await
         .assert_not_found();
     app.delete(&url).acting_as(&stranger).await.assert_not_found();
+    app.post(format!("{url}/vouch"))
+        .acting_as(&stranger)
+        .json(json!({ "name": routine.name, "instruction": routine.instruction }))
+        .await
+        .assert_not_found();
 
     for path in ["run", "webhook"] {
         app.post(format!("{url}/{path}"))

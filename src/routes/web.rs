@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use crate::http::handlers::{
     approval_rules, approval_settings, approvals, archives, computers, connection_tests, feed, files, images, memories,
     messages, model_choices, model_connections, nanos, registrations, routine_runs, routine_webhooks, routines,
-    screenshots, sessions, settings, shared_memories, stops, timezones, uploads,
+    screenshots, sessions, settings, shared_memories, stops, timezones, uploads, vouches,
 };
 
 pub fn routes(route: &mut Router) {
@@ -65,6 +65,7 @@ pub fn routes(route: &mut Router) {
         route.delete("/routines/{routine}", routines::destroy);
         route.post("/routines/{routine}/run", routine_runs::store);
         route.delete("/routines/{routine}/run", routine_runs::destroy);
+        route.post("/routines/{routine}/vouch", vouches::store);
         route.post("/routines/{routine}/webhook", routine_webhooks::store);
         route.delete("/routines/{routine}/webhook", routine_webhooks::destroy);
 

@@ -35,7 +35,7 @@ pub struct Run {
     /// run it's all it read, because its calls don't stay in sight.
     #[default]
     pub outside: bool,
-    /// Only because it could see a routine's run that did, and may repeat it.
+    /// Only because it could see something that did, and may repeat it.
     #[default]
     pub repeats_outside: bool,
     pub attempts: u32,
