@@ -13,8 +13,8 @@ pub const MAX_ROUTINES: usize = 25;
 /// How many of those are kept to look back at.
 const MAX_OVER: usize = 10;
 
-/// The least time between two reminders that runs of routines set, so they can't keep a nano busy.
-const GAP: SignedDuration = SignedDuration::from_mins(MIN_MINUTES as i64);
+/// The least time between two things that runs of routines planned, so they can't keep a nano busy.
+pub const GAP: SignedDuration = SignedDuration::from_mins(MIN_MINUTES as i64);
 
 /// Who saves a routine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,11 +166,14 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
             .unwrap_or(&routine.instruction)
             .trim()
             .to_owned();
-        // The same text is still by whoever wrote it first...
+        // The same text is still by whoever wrote it first. And whatever a nano makes of a text from
+        // outside, it still comes from there. Only the owner can make it theirs...
         let (by_nano, after_outside) = if instruction == routine.instruction {
             (routine.written_by_nano, routine.written_after_outside)
         } else {
-            (by.is_nano(), by.after_outside())
+            let kept = by.is_nano() && routine.written_after_outside;
+
+            (by.is_nano(), kept || by.after_outside())
         };
         let by_run = if planned {
             by.in_routine()
@@ -178,6 +181,7 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
             routine.planned_by_run
         };
         let failures = if resumed { 0 } else { routine.failures };
+        let moved = routine.schedule.is_once() && schedule != routine.schedule;
 
         update!(routine {
             name: name,
@@ -195,6 +199,10 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
         if paused {
             routine_runs::call_off(routine.id).await?;
         } else {
+            if moved {
+                routine_runs::forget_due(routine.id).await?;
+            }
+
             routine_runs::revise(&routine).await?;
         }
 

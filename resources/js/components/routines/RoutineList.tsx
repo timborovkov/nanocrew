@@ -1,13 +1,12 @@
 // Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
-import { router, usePage } from '@inertiajs/react';
+import { usePage } from '@inertiajs/react';
 import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import ActiveSwitch from '@/components/routines/ActiveSwitch';
 import RunButton from '@/components/routines/RunButton';
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
 import { currentRun, RUN_STATES, summarise } from '@/lib/routines';
-import { ifOffline, inBackground, inTurn } from '@/lib/saves';
 import { dateAndTime } from '@/lib/time';
 import type { Nano, Routine, SharedProps } from '@/lib/types';
 
@@ -60,22 +59,6 @@ function Row({ routine, archived, onOpen }: RowProps) {
     const [error, setError] = useState<string>();
     const going = currentRun(routine);
 
-    function setActive(active: boolean) {
-        setError(undefined);
-        inTurn((done) =>
-            router.patch(
-                `/routines/${routine.id}`,
-                { active },
-                {
-                    ...inBackground,
-                    ...ifOffline(setError),
-                    onError: (errors) => setError(Object.values(errors)[0]),
-                    onFinish: done,
-                },
-            ),
-        );
-    }
-
     return (
         <li className="rounded-xl border bg-card p-3">
             <div className="flex items-center gap-2">
@@ -93,12 +76,7 @@ function Row({ routine, archived, onOpen }: RowProps) {
                     </span>
                 </button>
                 <RunButton routine={routine} disabled={archived} onError={setError} />
-                <Switch
-                    aria-label={`${routine.name} is active`}
-                    checked={routine.active}
-                    disabled={routine.over}
-                    onCheckedChange={setActive}
-                />
+                <ActiveSwitch routine={routine} onError={setError} />
             </div>
             {error && (
                 <p role="alert" className="mt-2 text-body-sm text-destructive">

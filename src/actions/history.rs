@@ -1,10 +1,11 @@
+use std::fmt::Write;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message, Role};
+use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message, Role, ToolCall};
 use laravel::db;
 
 use crate::actions::routines::Origin;
-use crate::models::{Nano, Run, Trigger};
+use crate::models::{Nano, Run, RunStatus, Trigger};
 
 /// How many messages a nano gets of its conversation, besides what its routines did.
 const MAX_MESSAGES: u64 = 100;
@@ -12,6 +13,10 @@ const MAX_MESSAGES: u64 = 100;
 /// How much a nano gets of what its routines did: what a run was for, and what came of it.
 const RUNS_PER_ROUTINE: u64 = 3;
 const MAX_RUNS: u64 = 10;
+
+/// How much it gets of what a run had started when it was cut off.
+const MAX_CALLS: usize = 20;
+const MAX_ARGUMENTS: usize = 500;
 
 /// The conversation up to a run, for a nano that has routines. Their runs only take a small part of
 /// it, so however many there are, they never push out what the owner said.
@@ -41,8 +46,38 @@ impl Earlier {
     pub fn before(self, loaded: &[Message]) -> Vec<Message> {
         let own = loaded.iter().skip(self.twice).cloned();
 
-        self.messages.into_iter().chain(own).collect()
+        with_calls(self.messages.into_iter().chain(own))
     }
+}
+
+/// Leave out every result whose call isn't there. Providers reject them.
+fn with_calls(messages: impl Iterator<Item = Message>) -> Vec<Message> {
+    let mut called = Vec::new();
+    let mut kept = Vec::new();
+
+    for mut message in messages {
+        if message.role == Role::Assistant {
+            called = message
+                .content
+                .iter()
+                .filter_map(|part| match part {
+                    ContentPart::ToolCall(call) => Some(call.id.clone()),
+                    _ => None,
+                })
+                .collect();
+        }
+
+        message.content.retain(|part| match part {
+            ContentPart::ToolResult(result) => called.contains(&result.id),
+            _ => true,
+        });
+
+        if message.role != Role::Tool || !message.content.is_empty() {
+            kept.push(message);
+        }
+    }
+
+    kept
 }
 
 #[derive(db::FromRow)]
@@ -124,73 +159,164 @@ async fn last_is_loaded(nano: &Nano) -> laravel::Result<usize> {
 async fn said(nano: &Nano, end: u64, limit: u64) -> laravel::Result<Vec<Row>> {
     let conversation_id = nano.conversation_id.as_str();
 
-    let mut rows: Vec<Row> = db::query!(
+    db::query!(
         "SELECT id, role, content, payload FROM agent_conversation_messages
         WHERE conversation_id = {conversation_id} AND id < {end} AND json_extract(meta, '$.routine') IS NULL
         ORDER BY id DESC LIMIT {limit}"
     )
     .select_as()
-    .await?;
-
-    rows.reverse();
-
-    // Providers reject a result whose call was cut off...
-    let first = rows.iter().position(|row| row.role != "tool").unwrap_or(rows.len());
-
-    Ok(rows.split_off(first))
+    .await
 }
 
-/// The instruction and the last words of each recent run that finished. As in `Transcript::load`,
-/// the join and the `+` let the index find them.
-async fn what_routines_did(nano: &Nano, end: u64) -> laravel::Result<Vec<Row>> {
-    let (nano_id, conversation_id) = (nano.id, nano.conversation_id.as_str());
+/// The runs of routines that a nano gets to see, newest first. Once a routine is gone, only its name
+/// is left to tell them apart.
+async fn recent_runs(nano: &Nano) -> laravel::Result<Vec<Run>> {
+    let nano_id = nano.id;
 
     db::query!(
-        "WITH recent AS (
+        "SELECT * FROM runs WHERE id IN (
             SELECT id FROM (
-                SELECT id, ROW_NUMBER() OVER (PARTITION BY routine_id ORDER BY id DESC) AS place
-                FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine' AND status = 'completed'
+                SELECT id, ROW_NUMBER() OVER (
+                    PARTITION BY COALESCE(routine_id, routine_name) ORDER BY id DESC
+                ) AS place
+                FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
+                AND (status = 'completed' OR status IN ('failed', 'stopped') AND prompt_saved)
             ) WHERE place <= {RUNS_PER_ROUTINE} ORDER BY id DESC LIMIT {MAX_RUNS}
-        ), said AS (
-            SELECT MIN(messages.id) FILTER (WHERE role = 'user') AS asked,
-                MAX(messages.id) FILTER (WHERE role = 'assistant' AND TRIM(content) != '') AS replied
-            FROM recent CROSS JOIN agent_conversation_messages AS messages
-            ON messages.conversation_id = {conversation_id}
-            AND json_extract(messages.meta, '$.run_id') = +recent.id AND messages.id < {end}
-            GROUP BY recent.id
-        )
-        SELECT messages.id, CASE messages.role WHEN 'assistant' THEN 'summary' ELSE messages.role END AS role,
-            messages.content, messages.payload
-        FROM said JOIN agent_conversation_messages AS messages ON messages.id IN (said.asked, said.replied)
-        WHERE said.asked IS NOT NULL AND said.replied IS NOT NULL"
+        ) ORDER BY id DESC"
     )
     .select_as()
     .await
+}
+
+/// The instruction of each recent run and what came of it: its last words, or if it never got that
+/// far, what it had started.
+async fn what_routines_did(nano: &Nano, end: u64) -> laravel::Result<Vec<Row>> {
+    let conversation_id = nano.conversation_id.as_str();
+    let mut told = Vec::new();
+
+    for run in recent_runs(nano).await? {
+        let run_id = run.id;
+        let mut rows: Vec<Row> = db::query!(
+            "SELECT id, role, content, payload FROM agent_conversation_messages
+            WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.run_id') = {run_id} AND id < {end}
+            ORDER BY id"
+        )
+        .select_as()
+        .await?;
+
+        let (Some(asked), Some(last)) = (
+            rows.iter().position(|row| row.role == "user"),
+            rows.last().map(|row| row.id),
+        ) else {
+            continue;
+        };
+        let reply = rows
+            .iter()
+            .rfind(|row| row.role == "assistant" && !row.content.trim().is_empty())
+            .filter(|_| run.status == RunStatus::Completed);
+        let (id, content) = match reply {
+            Some(reply) => (reply.id, reply.content.clone()),
+            None => (last, cut_short(&run, &rows)?),
+        };
+
+        told.push(rows.swap_remove(asked));
+        told.push(Row {
+            id,
+            role: "summary".to_owned(),
+            content,
+            payload: String::new(),
+        });
+    }
+
+    Ok(told)
+}
+
+/// What a run without an answer leaves behind. The nano has to know, or it says it never did
+/// something, or does it twice.
+fn cut_short(run: &Run, rows: &[Row]) -> laravel::Result<String> {
+    let mut calls: Vec<(ToolCall, &str)> = Vec::new();
+
+    for row in rows {
+        let message: Message = serde_json::from_str(&row.payload)?;
+
+        for part in message.content {
+            match part {
+                ContentPart::ToolCall(call) => calls.push((call, "no result, so it may have partly run")),
+                ContentPart::ToolResult(result) => {
+                    if let Some(call) = calls.iter_mut().rfind(|(call, _)| call.id == result.id) {
+                        call.1 = match (result.denied, result.failed) {
+                            (true, _) => "turned down, so it never ran",
+                            (_, true) => "failed or was cut off, so it may have partly run",
+                            _ => "finished",
+                        };
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let ended = match (run.status, &run.error) {
+        (RunStatus::Stopped, _) => "was stopped before I was done.".to_owned(),
+        (RunStatus::Failed, Some(error)) => format!("failed before I was done. {error}"),
+        (RunStatus::Failed, None) => "failed before I was done.".to_owned(),
+        _ => "ended without a reply.".to_owned(),
+    };
+
+    if calls.is_empty() {
+        return Ok(format!("[This run {ended} I hadn't started anything.]"));
+    }
+
+    let left_out = calls.len().saturating_sub(MAX_CALLS);
+    let mut told = format!("[This run {ended} What I had started, oldest first:");
+
+    if left_out > 0 {
+        write!(told, "\n- {left_out} more before these")?;
+    }
+
+    for (call, went) in &calls[left_out..] {
+        let arguments = call.arguments.to_string();
+        let short: String = arguments.chars().take(MAX_ARGUMENTS).collect();
+        let more = if short.len() < arguments.len() { "…" } else { "" };
+
+        write!(told, "\n- {} {short}{more}: {went}", call.name)?;
+    }
+
+    told.push_str("\nI should check what is done before I do any of it again.]");
+
+    Ok(told)
 }
 
 /// What a nano is working from. The runs are the ones it gets to see, and this one.
 ///
 /// When something else can bring words from outside into a conversation, count that here too.
 pub async fn origin(nano: &Nano, run: &Run) -> laravel::Result<Origin> {
-    let nano_id = nano.id;
+    let after_outside = run.brings_outside()
+        || recent_runs(nano).await?.iter().any(Run::brings_outside)
+        || has_read_outside(nano).await?;
 
-    let seen: bool = db::query!(
+    Ok(Origin {
+        in_routine: run.trigger == Trigger::Routine,
+        after_outside,
+    })
+}
+
+/// Whether the messages it still sees show it such an instruction.
+async fn has_read_outside(nano: &Nano) -> laravel::Result<bool> {
+    let conversation_id = nano.conversation_id.as_str();
+
+    Ok(db::query!(
         "SELECT EXISTS (
             SELECT 1 FROM (
-                SELECT id, webhook_bytes, written_after_outside,
-                    ROW_NUMBER() OVER (PARTITION BY routine_id ORDER BY id DESC) AS place
-                FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine' AND status = 'completed'
-            ) WHERE place <= {RUNS_PER_ROUTINE} AND (webhook_bytes IS NOT NULL OR written_after_outside)
+                SELECT json_extract(meta, '$.run_id') AS run_id FROM agent_conversation_messages
+                WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.routine') IS NULL
+                ORDER BY id DESC LIMIT {MAX_MESSAGES}
+            ) AS seen JOIN runs ON runs.id = seen.run_id WHERE runs.read_outside
         )"
     )
     .scalar::<bool>()
     .await?
-    .unwrap_or_default();
-
-    Ok(Origin {
-        in_routine: run.trigger == Trigger::Routine,
-        after_outside: seen || run.brings_outside(),
-    })
+    .unwrap_or_default())
 }
 
 /// Saved messages only point to their images. One that can't be read is left out.

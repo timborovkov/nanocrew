@@ -1,19 +1,21 @@
 // Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
 import { router } from '@inertiajs/react';
-import { ChevronLeftIcon } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
 import ConfirmButton from '@/components/ConfirmButton';
 import Field from '@/components/Field';
+import ActiveSwitch from '@/components/routines/ActiveSwitch';
+import LeaveButton from '@/components/routines/LeaveButton';
 import RunButton from '@/components/routines/RunButton';
 import RunHistory from '@/components/routines/RunHistory';
 import WebhookCard from '@/components/routines/WebhookCard';
 import WhenFields from '@/components/routines/WhenFields';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { changes, currentRun, RUN_STATES } from '@/lib/routines';
+import { changes, currentRun, RUN_STATES, summarise } from '@/lib/routines';
 import type { RoutineForm } from '@/lib/routines';
 import { ifOffline, inBackground } from '@/lib/saves';
 import { NEW_WHEN } from '@/lib/schedules';
@@ -65,12 +67,14 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
 
     return (
         <div className="space-y-6 p-4">
-            <div className="flex items-center gap-1">
-                <Button variant="ghost" size="sm" onClick={onClose}>
-                    <ChevronLeftIcon /> All routines
-                </Button>
-                {routine && (
-                    <div className="ml-auto flex items-center gap-1">
+            <LeaveButton unsaved={isChanged} onLeave={onClose} />
+            {routine && (
+                <div className="space-y-2">
+                    <div className="flex min-h-8 items-center gap-2">
+                        <Label className="mr-auto">
+                            <ActiveSwitch routine={routine} onError={(run) => setErrors({ run })} />
+                            Active
+                        </Label>
                         {going && (
                             <span role="status" className="text-label text-muted-foreground">
                                 {RUN_STATES[going.status]}
@@ -78,16 +82,20 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
                         )}
                         <RunButton
                             routine={routine}
+                            labelled
                             disabled={isChanged || nano.archived_at !== null}
                             onError={(run) => setErrors({ run })}
                         />
                     </div>
-                )}
-            </div>
-            {errors.run && (
-                <p role="alert" className="text-body-sm text-destructive">
-                    {errors.run}
-                </p>
+                    {routine.gave_up && (
+                        <p className="text-body-sm text-warning">{summarise(routine)}</p>
+                    )}
+                    {errors.run && (
+                        <p role="alert" className="text-body-sm text-destructive">
+                            {errors.run}
+                        </p>
+                    )}
+                </div>
             )}
             <form onSubmit={save} className="space-y-4">
                 <Field label="Name" error={errors.name}>

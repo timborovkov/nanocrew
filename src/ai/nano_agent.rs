@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
 use super::tools::{browser, files, routines};
 use crate::actions::history::Slot;
-use crate::actions::routines::Origin;
 use crate::actions::steering::{self, Steering};
 use crate::models::Nano;
 use crate::services::sandbox::{Browser, Sandbox};
@@ -20,7 +19,8 @@ pub struct NanoAgent {
     steering: Option<Steering>,
     /// The conversation so far, when the framework can't tell which part to load.
     earlier: Slot,
-    pub(super) origin: Origin,
+    /// The run it's doing.
+    pub(super) run_id: Option<u64>,
 }
 
 impl NanoAgent {
@@ -31,7 +31,7 @@ impl NanoAgent {
             shown: Shown::default(),
             steering: None,
             earlier: Slot::default(),
-            origin: Origin::default(),
+            run_id: None,
         }
     }
 
@@ -39,10 +39,10 @@ impl NanoAgent {
         Self { steering, ..self }
     }
 
-    pub fn continuing(self, earlier: Slot, origin: Origin) -> Self {
+    pub fn continuing(self, earlier: Slot, run_id: u64) -> Self {
         Self {
             earlier,
-            origin,
+            run_id: Some(run_id),
             ..self
         }
     }

@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import CopyButton from '@/components/chat/CopyButton';
 import Files from '@/components/chat/Files';
 import Markdown from '@/components/chat/Markdown';
-import type { Said, SentFile } from '@/lib/types';
+import type { HiddenRuns as Hidden, Said, SentFile } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 export function Bubble({ nanoId, entry }: { nanoId: number; entry: Said }) {
@@ -51,6 +51,16 @@ function RoutineStart({ name, instruction }: { name: string; instruction: string
                 {instruction}
             </p>
         </details>
+    );
+}
+
+/** Says that a busy routine did more than the chat shows. */
+export function HiddenRuns({ routine, runs }: Hidden) {
+    return (
+        <p className="py-2 text-center text-label wrap-anywhere text-muted-foreground">
+            {runs === 1 ? '1 earlier run' : `${runs} earlier runs`} of {routine}{' '}
+            {runs === 1 ? 'isn’t' : 'aren’t'} shown.
+        </p>
     );
 }
 

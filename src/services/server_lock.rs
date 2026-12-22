@@ -65,7 +65,12 @@ fn beside(database: &Path) -> PathBuf {
 }
 
 async fn wait_for(path: &Path, patience: Duration) -> laravel::Result<ServerLock> {
-    let file = File::options().create(true).write(true).truncate(false).open(path)?;
+    let file = File::options()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|error| unusable(path, &error))?;
     let give_up = Instant::now() + patience;
     let mut said = false;
 
@@ -73,7 +78,7 @@ async fn wait_for(path: &Path, patience: Duration) -> laravel::Result<ServerLock
         match file.try_lock() {
             Ok(()) => return Ok(ServerLock(file)),
             Err(TryLockError::WouldBlock) => {}
-            Err(TryLockError::Error(error)) => return Err(error.into()),
+            Err(TryLockError::Error(error)) => return Err(unusable(path, &error)),
         }
 
         if Instant::now() >= give_up {
@@ -91,6 +96,14 @@ async fn wait_for(path: &Path, patience: Duration) -> laravel::Result<ServerLock
 
         tokio::time::sleep(RETRY).await;
     }
+}
+
+fn unusable(path: &Path, error: &std::io::Error) -> laravel::Error {
+    laravel::Error::msg(format!(
+        "Couldn't lock {}: {error}. Nanocrew keeps this file next to its database and locks it, so that only \
+         one server uses the database. It has to be able to create the file and write to it.",
+        path.display()
+    ))
 }
 
 #[cfg(test)]
@@ -128,5 +141,15 @@ mod tests {
         assert!(second.is_ok());
 
         std::fs::remove_file(path).expect("the lock file");
+    }
+
+    #[tokio::test]
+    async fn an_error_says_which_file_and_what_it_is_for() {
+        let path = std::env::temp_dir().join("nanocrew-nothing-here/data.db.server-lock");
+        let refused = wait_for(&path, Duration::ZERO).await.expect_err("no such folder");
+        let said = refused.to_string();
+
+        assert!(said.contains(&path.display().to_string()), "{said}");
+        assert!(said.contains("only one server"), "{said}");
     }
 }

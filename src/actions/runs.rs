@@ -311,7 +311,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let earlier = history::Slot::default();
     let agent = NanoAgent::new(nano.clone(), browser)
         .taking_in(steering(run, progress))
-        .continuing(earlier.clone(), history::origin(&nano, run).await?);
+        .continuing(earlier.clone(), run.id);
     let tools = agent.tools();
     let agent = agent.for_user(participant).resume(nano.conversation_id.clone());
 

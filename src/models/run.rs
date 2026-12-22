@@ -41,6 +41,15 @@ pub struct Run {
     /// Whether that was more than `webhook_body` holds.
     #[default]
     pub webhook_cut: bool,
+    /// Whether its routine was due, instead of the owner or a webhook starting it. And if so, whether
+    /// a run of a routine had set that time.
+    #[default]
+    pub on_schedule: bool,
+    #[default]
+    pub planned_by_run: bool,
+    /// Whether it read an instruction that was written after reading words from outside.
+    #[default]
+    pub read_outside: bool,
     /// Since when it's been waiting for an answer.
     pub waiting_since: Option<Timestamp>,
     /// Nobody answered in time.
@@ -56,7 +65,7 @@ pub struct Run {
 impl Run {
     /// Whether it works with words a stranger may have written.
     pub fn brings_outside(&self) -> bool {
-        self.webhook_bytes.is_some() || self.written_after_outside
+        self.webhook_bytes.is_some() || self.written_after_outside || self.read_outside
     }
 }
 

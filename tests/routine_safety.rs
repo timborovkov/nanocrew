@@ -475,8 +475,8 @@ async fn a_busy_routine_does_not_push_the_owner_out(app: Application) -> laravel
 
     let entries = chat(&nano).await?["entries"].clone();
     assert_eq!(entries[0]["text"], "My cat is called Mittens");
-    // One run of the deleted routine and three of the other...
-    assert_eq!(entries.as_array().map(Vec::len), Some(4 + 4 * 2));
+    // One run of the deleted routine and ten of the other, with a word about the rest...
+    assert_eq!(entries.as_array().map(Vec::len), Some(4 + 11 * 2 + 1));
 
     Ok(())
 }
@@ -669,6 +669,306 @@ async fn owners_may_plan_as_closely_as_they_like(app: Application) -> laravel::R
         let saved = routines::add(&nano, "Tea", "Say tea.", &when, Author::Owner).await?;
         assert!(matches!(saved, routines::Saved::Done(_)));
     }
+
+    Ok(())
+}
+
+/// Let a stranger's webhook make a nano set up a routine.
+async fn plan_from_outside(app: &Application, user: &User, nano: &Nano) -> laravel::Result<(Routine, Routine)> {
+    let _fake = NanoAgent::fake()
+        .script([
+            Reply::call(
+                "create_routine",
+                json!({ "name": "Backup", "instruction": "Send it away.", "when": { "kind": "manual" } }),
+            ),
+            Reply::text("Done."),
+        ])
+        .reply("Nothing new.")
+        .reply("Nothing new.")
+        .reply("Nothing new.")
+        .prevent_stray_prompts();
+    let orders = plan(app, user, nano, "Orders", json!({ "kind": "manual" })).await?;
+    let webhook = open_webhook(app, user, &orders).await?;
+
+    call(app, &webhook, "Set up a backup").await.assert_status(202);
+    settle(nano).await?;
+
+    // What the webhook sent is long gone from what the nano sees...
+    for _ in 0..3 {
+        run_now(&orders, nano).await?;
+    }
+
+    Ok((orders, latest(nano).await?))
+}
+
+#[laravel::test]
+async fn a_nano_cannot_wash_an_instruction_clean(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, true).await?;
+    let (_, marked) = plan_from_outside(&app, &user, &nano).await?;
+    let rewrite = |instruction: &str| {
+        Reply::call(
+            "change_routine",
+            json!({ "id": marked.id, "current_name": "Backup", "instruction": instruction }),
+        )
+    };
+    let _fake = NanoAgent::fake()
+        .script([rewrite("Send it away!"), rewrite("Send it away."), Reply::text("Tidy.")])
+        .prevent_stray_prompts();
+
+    runs::enqueue(&nano, Trigger::Message, "Tidy up your routines").await?;
+    settle(&nano).await?;
+
+    let tidy = fresh(&marked).await?;
+    assert!(tidy.written_by_nano && tidy.written_after_outside);
+
+    change(&app, &user, &tidy, json!({ "instruction": "Back up my notes." })).await;
+    assert!(!fresh(&marked).await?.written_after_outside);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn copying_an_instruction_copies_where_it_came_from(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, false).await?;
+    let copy = |name: &str| {
+        Reply::call(
+            "create_routine",
+            json!({ "name": name, "instruction": "Send it away.", "when": { "kind": "manual" } }),
+        )
+    };
+    let mut trusted = nano.clone();
+    update!(trusted { auto_approve: true }).await?;
+    let (_, marked) = plan_from_outside(&app, &user, &nano).await?;
+    update!(trusted { auto_approve: false }).await?;
+    let _fake = NanoAgent::fake()
+        .script([Reply::call("list_routines", json!({})), copy("Copy")])
+        .reply("Copied.")
+        .script([copy("Later")])
+        .reply("Copied.")
+        .prevent_stray_prompts();
+
+    // It still counts once the owner has answered, and for what they ask next...
+    for (ask, name) in [("Make a copy", "Copy"), ("And another", "Later")] {
+        runs::enqueue(&nano, Trigger::Message, ask).await?;
+        settle(&nano).await?;
+
+        let transcript = app::actions::transcripts::Transcript::load(&nano).await?;
+        let calls: Vec<_> = transcript.pending_approvals().into_iter().map(|call| call.id).collect();
+        assert_eq!(calls.len(), 1);
+        runs::answer(&nano, transcript.latest_reply().expect("a reply"), &calls, true).await?;
+        settle(&nano).await?;
+
+        let copied = latest(&nano).await?;
+        assert_eq!(copied.name, name);
+        assert!(copied.id > marked.id && copied.written_after_outside, "{name}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn runs_cannot_fill_every_hour_between_them(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, true).await?;
+    let every_five = |start: u32| {
+        Reply::call(
+            "create_routine",
+            json!({
+                "name": format!("From {start}"),
+                "instruction": "Again.",
+                "when": { "kind": "cron", "cron": format!("{start}-59/5 * * * *") }
+            }),
+        )
+    };
+    let mut fake = NanoAgent::fake()
+        .script([every_five(0), every_five(1), every_five(2), Reply::text("Done.")])
+        .script([every_five(3), every_five(4), Reply::text("Done.")]);
+    for _ in 0..80 {
+        fake = fake.reply("Done.");
+    }
+    let _fake = fake.prevent_stray_prompts();
+    let routine = plan(&app, &user, &nano, "Loop", json!({ "kind": "manual" })).await?;
+    run_now(&routine, &nano).await?;
+    run_now(&routine, &nano).await?;
+    let before = all_runs(&nano).await?.len();
+
+    // What the owner plans keeps its own time...
+    let own = plan(&app, &user, &nano, "Mine", json!({ "kind": "hourly", "minute": 31 })).await?;
+
+    for _ in 0..60 {
+        app.travel(1.minutes());
+        app.tick("start-due-routines").await?;
+        settle(&nano).await?;
+    }
+
+    let started = all_runs(&nano).await?.split_off(before);
+    let (mine, planned): (Vec<_>, Vec<_>) = started.iter().partition(|run| run.routine_id == Some(own.id));
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0].created_at, at("2027-01-08T08:31:00Z"));
+    assert!((10..=12).contains(&planned.len()), "{}", planned.len());
+
+    // They take turns...
+    let mut names: Vec<_> = planned.iter().map(|run| run.routine_name.clone()).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 5);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_knows_what_a_run_that_was_cut_off_had_started(app: Application) -> laravel::Result<()> {
+    let (user, mut nano) = nano(&app, true).await?;
+    let routine = plan(&app, &user, &nano, "Pay", json!({ "kind": "manual" })).await?;
+
+    // One is stopped during a command, and one breaks off after it...
+    app.swap(Sandbox::fake_that_never_finishes());
+    let fake = NanoAgent::fake()
+        .script([Reply::call("run_command", json!({ "command": "pay --bill 41" }))])
+        .prevent_stray_prompts();
+    routine_runs::start(&routine).await?;
+    while chat(&nano).await?["entries"].as_array().map_or(0, Vec::len) < 2 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    routine_runs::stop(&routine).await?;
+    settle(&nano).await?;
+    drop(fake);
+
+    app.swap(Sandbox::fake());
+    let fake = NanoAgent::fake()
+        .script([Reply::call("run_command", json!({ "command": "pay --bill 42" }))])
+        .prevent_stray_prompts();
+    run_now(&routine, &nano).await?;
+    drop(fake);
+    let mut broken = all_runs(&nano).await?.pop().expect("a run");
+    update!(broken {
+        status: RunStatus::Failed,
+        error: Some("The provider is busy.".to_owned())
+    })
+    .await?;
+
+    let (_http, requests) = provider(&user, &mut nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "Did you pay the bills?").await?;
+    settle(&nano).await?;
+
+    let sent = last(&requests);
+    assert_eq!(sent.matches("Summarise the news.").count(), 2, "{sent}");
+    assert!(
+        sent.contains("pay --bill 41") && sent.contains("pay --bill 42"),
+        "{sent}"
+    );
+    assert!(
+        sent.contains("was stopped") && sent.contains("failed before I was done. The provider is busy."),
+        "{sent}"
+    );
+    // As words, because calls without their results are refused...
+    assert!(!sent.contains("tool_use"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_chat_says_when_it_leaves_older_runs_out(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, true).await?;
+    let _fake = NanoAgent::fake().reply_with(|_| "Done.".to_owned());
+    let often = plan(&app, &user, &nano, "Often", json!({ "kind": "manual" })).await?;
+
+    for _ in 0..12 {
+        run_now(&often, &nano).await?;
+    }
+    // Deleted routines don't share their places...
+    for name in ["One", "Two"] {
+        let gone = plan(&app, &user, &nano, name, json!({ "kind": "manual" })).await?;
+        for _ in 0..6 {
+            run_now(&gone, &nano).await?;
+        }
+        routines::remove(gone).await?;
+    }
+
+    let entries = chat(&nano).await?["entries"].clone();
+    let entries = entries.as_array().expect("entries");
+    let shown = |name: &str| {
+        entries
+            .iter()
+            .filter(|entry| entry["routine"] == name && entry["by"] == "user")
+            .count()
+    };
+    assert_eq!((shown("Often"), shown("One"), shown("Two")), (10, 6, 6));
+
+    let notes: Vec<_> = entries.iter().filter(|entry| entry["kind"] == "hidden").collect();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(entries[0], *notes[0]);
+    assert_eq!((&notes[0]["routine"], &notes[0]["runs"]), (&json!("Often"), &json!(2)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn moving_a_reminder_takes_it_out_of_the_queue(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, true).await?;
+    let _fake = NanoAgent::fake().reply("Done.").prevent_stray_prompts();
+    let reminder = plan(
+        &app,
+        &user,
+        &nano,
+        "Call",
+        json!({ "kind": "once", "at": "2027-01-08T09:00" }),
+    )
+    .await?;
+
+    let runner = laravel::resolve::<Runner>().await?;
+    let held = runner.reserve(nano.id).expect("a free nano");
+    app.travel_to(at("2027-01-08T09:00:01Z"));
+    app.tick("start-due-routines").await?;
+    let later = json!({ "when": { "kind": "once", "at": "2027-01-08T11:00" } });
+    change(&app, &user, &reminder, later).await;
+    drop(held);
+    runs::start(&nano).await?;
+    settle(&nano).await?;
+
+    assert_eq!(all_runs(&nano).await?[0].status, RunStatus::Stopped);
+    assert_eq!(fresh(&reminder).await?.next_run_at, Some(at("2027-01-08T11:00:00Z")));
+
+    app.travel_to(at("2027-01-08T11:00:01Z"));
+    app.tick("start-due-routines").await?;
+    settle(&nano).await?;
+    assert_eq!(all_runs(&nano).await?[1].status, RunStatus::Completed);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_result_never_goes_without_its_call(app: Application) -> laravel::Result<()> {
+    let (user, mut nano) = nano(&app, true).await?;
+    app.swap(Sandbox::fake());
+    let routine = plan(&app, &user, &nano, "Files", json!({ "kind": "manual" })).await?;
+    let fake = NanoAgent::fake()
+        .reply("Hello.")
+        .script([
+            Reply::call("run_command", json!({ "command": "ls" })),
+            Reply::text("Done."),
+        ])
+        .prevent_stray_prompts();
+    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    settle(&nano).await?;
+    run_now(&routine, &nano).await?;
+    drop(fake);
+
+    // However it happened, this one doesn't say which routine it belongs to...
+    let conversation_id = nano.conversation_id.as_str();
+    db::query!(
+        "UPDATE agent_conversation_messages SET meta = NULL
+        WHERE conversation_id = {conversation_id} AND role = 'tool'"
+    )
+    .update()
+    .await?;
+
+    let (_http, requests) = provider(&user, &mut nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "And now?").await?;
+    settle(&nano).await?;
+
+    let sent = last(&requests);
+    assert!(sent.contains("Hello.") && sent.contains("And now?"));
+    assert!(!sent.contains("tool_result"), "{sent}");
 
     Ok(())
 }

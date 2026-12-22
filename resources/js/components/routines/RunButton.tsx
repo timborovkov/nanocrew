@@ -9,11 +9,13 @@ import type { Routine } from '@/lib/types';
 interface Props {
     routine: Routine;
     disabled?: boolean;
+    /** Says what it does in words, where there's room. */
+    labelled?: boolean;
     onError: (reason: string | undefined) => void;
 }
 
 /** Starts a routine now, or stops the run it's on. */
-export default function RunButton({ routine, disabled, onError }: Props) {
+export default function RunButton({ routine, disabled, labelled, onError }: Props) {
     const url = `/routines/${routine.id}/run`;
     const visit = {
         ...inBackground,
@@ -22,30 +24,20 @@ export default function RunButton({ routine, disabled, onError }: Props) {
         onError: (errors: Record<string, string>) => onError(Object.values(errors)[0]),
     };
 
-    if (currentRun(routine)) {
-        return (
-            <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`Stop ${routine.name}`}
-                title="Stop"
-                onClick={() => router.delete(url, visit)}
-            >
-                <SquareIcon />
-            </Button>
-        );
-    }
+    const going = currentRun(routine) !== undefined;
+    const label = going ? 'Stop' : 'Run now';
 
     return (
         <Button
-            variant="ghost"
-            size="icon"
-            aria-label={`Run ${routine.name} now`}
-            title="Run now"
-            disabled={disabled}
-            onClick={() => router.post(url, {}, visit)}
+            variant={labelled ? 'secondary' : 'ghost'}
+            size={labelled ? 'sm' : 'icon'}
+            aria-label={labelled ? undefined : `${label}: ${routine.name}`}
+            title={labelled ? undefined : label}
+            disabled={!going && disabled}
+            onClick={() => (going ? router.delete(url, visit) : router.post(url, {}, visit))}
         >
-            <PlayIcon />
+            {going ? <SquareIcon /> : <PlayIcon />}
+            {labelled && label}
         </Button>
     );
 }

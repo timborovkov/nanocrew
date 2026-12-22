@@ -9,7 +9,7 @@ use laravel::time::{SignedDuration, Timestamp};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
-use crate::actions::routine_runs::{self, Start};
+use crate::actions::routine_runs::{self, Cause, Start};
 use crate::actions::runs;
 use crate::models::{Nano, Routine};
 
@@ -141,18 +141,20 @@ pub async fn receive(webhook_id: &str, proof: Option<Proof<'_>>, body: &[u8]) ->
             return Ok(Answer::Paused);
         }
 
-        Ok(match routine_runs::queue(&routine, &nano, Some(&sent)).await? {
-            Start::Started => {
-                // Only now, so the sender may try again when nothing came of it...
-                if let Proof::Signed { id, .. } = proof {
-                    remember(&routine, id).await?;
-                }
+        Ok(
+            match routine_runs::queue(&routine, &nano, Cause::Webhook(&sent)).await? {
+                Start::Started => {
+                    // Only now, so the sender may try again when nothing came of it...
+                    if let Proof::Signed { id, .. } = proof {
+                        remember(&routine, id).await?;
+                    }
 
-                Answer::Started
-            }
-            Start::Busy => Answer::Busy,
-            Start::Archived => Answer::Paused,
-        })
+                    Answer::Started
+                }
+                Start::Busy => Answer::Busy,
+                Start::Archived => Answer::Paused,
+            },
+        )
     })
     .await?;
 

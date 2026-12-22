@@ -4,7 +4,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
 import ApprovalCard from '@/components/chat/ApprovalCard';
-import { Bubble, UserBubble } from '@/components/chat/Bubble';
+import { Bubble, HiddenRuns, UserBubble } from '@/components/chat/Bubble';
 import ToolBlock from '@/components/chat/ToolBlock';
 import { Button } from '@/components/ui/button';
 import { currentEntries } from '@/lib/chat';
@@ -84,9 +84,9 @@ export default function Conversation({ nano, chat, scroller }: Props) {
                                     {headings.get(entry.key)}
                                 </h2>
                             )}
-                            {entry.kind === 'said' ? (
-                                <Bubble nanoId={nano.id} entry={entry} />
-                            ) : (
+                            {entry.kind === 'said' && <Bubble nanoId={nano.id} entry={entry} />}
+                            {entry.kind === 'hidden' && <HiddenRuns {...entry} />}
+                            {entry.kind === 'used' && (
                                 <ToolBlock
                                     nanoId={nano.id}
                                     use={entry}

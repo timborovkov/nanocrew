@@ -1,9 +1,9 @@
 use laravel::ai::Message;
 use laravel::db;
 use laravel::model::{create, update};
-use laravel::time::SignedDuration;
+use laravel::time::{SignedDuration, Timestamp};
 
-use crate::actions::routines::{self, zone};
+use crate::actions::routines::{self, GAP, zone};
 use crate::actions::runs;
 use crate::actions::transcripts::Transcript;
 use crate::actions::webhooks::{MAX_TEXT_BYTES, Sent};
@@ -16,7 +16,18 @@ pub const MAX_FAILURES: u32 = 5;
 /// How long a routine waits for an answer, because nobody may be there to give one.
 const PATIENCE: SignedDuration = SignedDuration::from_mins(30);
 
+/// Runs start a little after their minute begins, and never at quite the same moment.
+const SLACK: SignedDuration = SignedDuration::from_secs(30);
+
 const UNFINISHED: [RunStatus; 3] = [RunStatus::Queued, RunStatus::Running, RunStatus::Waiting];
+
+/// What starts a routine.
+#[derive(Clone, Copy)]
+pub enum Cause<'a> {
+    Owner,
+    Schedule,
+    Webhook(&'a Sent),
+}
 
 /// Whether a routine could start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,7 +72,13 @@ async fn start_if_due(routine_id: u64) -> laravel::Result<()> {
             return Ok(None);
         };
         let nano = Nano::find_or_fail(routine.nano_id).await?;
-        let start = queue(&routine, &nano, None).await?;
+
+        // What runs planned has to take turns, however many routines they spread it over...
+        if routine.planned_by_run && had_a_turn(nano.id, now).await? {
+            return Ok(None);
+        }
+
+        let start = queue(&routine, &nano, Cause::Schedule).await?;
 
         // A reminder has no other time, so it waits until the run in its way is done...
         if start == Start::Busy && routine.schedule.is_once() {
@@ -90,6 +107,16 @@ async fn start_if_due(routine_id: u64) -> laravel::Result<()> {
     }
 }
 
+/// Whether something that a run planned has only just started.
+async fn had_a_turn(nano_id: u64, now: Timestamp) -> laravel::Result<bool> {
+    Run::query()
+        .filter(Run::nano_id.eq(nano_id))
+        .filter(Run::planned_by_run.eq(true))
+        .filter(Run::created_at.gt(now - GAP + SLACK))
+        .exists()
+        .await
+}
+
 /// Start a routine now, whatever its schedule says.
 pub async fn start(routine: &Routine) -> laravel::Result<Start> {
     let nano = Nano::find_or_fail(routine.nano_id).await?;
@@ -98,7 +125,7 @@ pub async fn start(routine: &Routine) -> laravel::Result<Start> {
         // Read again, so it does what it says by now...
         let routine = Routine::find_or_fail(routine.id).await?;
 
-        queue(&routine, &nano, None).await
+        queue(&routine, &nano, Cause::Owner).await
     })
     .await?;
 
@@ -110,7 +137,7 @@ pub async fn start(routine: &Routine) -> laravel::Result<Start> {
 }
 
 /// Queue a run. Do it in a transaction, and call `runs::start` once that's done.
-pub async fn queue(routine: &Routine, nano: &Nano, sent: Option<&Sent>) -> laravel::Result<Start> {
+pub async fn queue(routine: &Routine, nano: &Nano, cause: Cause<'_>) -> laravel::Result<Start> {
     if Nano::find_or_fail(nano.id).await?.archived_at.is_some() {
         return Ok(Start::Archived);
     }
@@ -118,6 +145,12 @@ pub async fn queue(routine: &Routine, nano: &Nano, sent: Option<&Sent>) -> larav
     if !unfinished(routine.id).await?.is_empty() {
         return Ok(Start::Busy);
     }
+
+    let on_schedule = matches!(cause, Cause::Schedule);
+    let sent = match cause {
+        Cause::Webhook(sent) => Some(sent),
+        _ => None,
+    };
 
     create!(Run {
         nano: nano,
@@ -133,6 +166,8 @@ pub async fn queue(routine: &Routine, nano: &Nano, sent: Option<&Sent>) -> larav
         webhook_body: sent.map(|sent| sent.text.clone()),
         webhook_bytes: sent.map(|sent| sent.bytes),
         webhook_cut: sent.is_some_and(|sent| sent.cut),
+        on_schedule: on_schedule,
+        planned_by_run: on_schedule && routine.planned_by_run,
     })
     .await?;
 
@@ -160,6 +195,15 @@ async fn queued(routine_id: u64) -> laravel::Result<Vec<Run>> {
 /// Take a routine's work out of the queue. Call it in the transaction that pauses or deletes it.
 pub async fn call_off(routine_id: u64) -> laravel::Result<()> {
     for run in queued(routine_id).await? {
+        drop_from_queue(run).await?;
+    }
+
+    Ok(())
+}
+
+/// Take only what was due out of the queue, for a reminder that moves to another time.
+pub async fn forget_due(routine_id: u64) -> laravel::Result<()> {
+    for run in queued(routine_id).await?.into_iter().filter(|run| run.on_schedule) {
         drop_from_queue(run).await?;
     }
 

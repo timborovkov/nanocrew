@@ -13,10 +13,10 @@ use crate::models::{Nano, Trigger};
 /// How many messages a chat shows, besides what the nano's routines did.
 const MAX_ROWS: u64 = 200;
 
-/// How much it shows of what they did. The newest run is always in there, so its calls can be
-/// answered.
-const RUNS_PER_ROUTINE: u64 = 3;
-const MAX_ROUTINE_ROWS: u64 = 100;
+/// How much it shows of what they did, which is more than the nano itself gets. The newest run is
+/// always in there, so its calls can be answered.
+const RUNS_PER_ROUTINE: u64 = 10;
+const MAX_ROUTINE_ROWS: u64 = 300;
 
 /// One thing shown in a chat.
 #[derive(Debug, Clone, Serialize)]
@@ -35,6 +35,12 @@ pub enum Entry {
         at: Timestamp,
     },
     Used(ToolUse),
+    /// Older runs of a routine that aren't shown.
+    Hidden {
+        key: String,
+        routine: String,
+        runs: u64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -67,6 +73,12 @@ struct Row {
     created_at: Timestamp,
 }
 
+#[derive(db::FromRow)]
+struct Oldest {
+    id: u64,
+    older: u64,
+}
+
 #[derive(Default, Deserialize)]
 struct Meta {
     trigger: Option<Trigger>,
@@ -95,6 +107,8 @@ impl Saved {
 
 pub struct Transcript {
     messages: Vec<Saved>,
+    /// How many runs of the same routine came before the oldest one here, by that one.
+    hidden: HashMap<u64, u64>,
     awaiting_approval: bool,
 }
 
@@ -175,7 +189,9 @@ impl Transcript {
                 SELECT id FROM (
                     SELECT messages.id FROM (
                         SELECT id FROM (
-                            SELECT id, ROW_NUMBER() OVER (PARTITION BY routine_id ORDER BY id DESC) AS place
+                            SELECT id, ROW_NUMBER() OVER (
+                                PARTITION BY COALESCE(routine_id, routine_name) ORDER BY id DESC
+                            ) AS place
                             FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
                             AND (prompt_saved OR status IN ('running', 'waiting'))
                         ) WHERE place <= {RUNS_PER_ROUTINE}
@@ -217,7 +233,14 @@ impl Transcript {
             });
         }
 
+        let shown = messages
+            .iter()
+            .filter(|saved| saved.routine.is_some())
+            .filter_map(Saved::asked_by)
+            .collect();
+
         Ok(Self {
+            hidden: hidden_before(nano, shown).await?,
             messages,
             awaiting_approval,
         })
@@ -234,6 +257,16 @@ impl Transcript {
 
         for saved in &self.messages {
             if saved.message.role == Role::User {
+                let hidden = saved.asked_by().and_then(|run_id| self.hidden.get(&run_id));
+
+                if let (Some(runs), Some(routine)) = (hidden, &saved.routine) {
+                    entries.push(Entry::Hidden {
+                        key: format!("{}-hidden", saved.id),
+                        routine: routine.clone(),
+                        runs: *runs,
+                    });
+                }
+
                 entries.push(Entry::Said {
                     key: format!("{}-0", saved.id),
                     by: Role::User,
@@ -370,6 +403,30 @@ impl Transcript {
             })
             .collect()
     }
+}
+
+/// The oldest of these runs for each routine that has older ones, and how many.
+async fn hidden_before(nano: &Nano, shown: Vec<u64>) -> laravel::Result<HashMap<u64, u64>> {
+    if shown.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let (nano_id, shown) = (nano.id, serde_json::to_string(&shown)?);
+
+    let oldest: Vec<Oldest> = db::query!(
+        "SELECT id, older FROM (
+            SELECT id, older, ROW_NUMBER() OVER (PARTITION BY routine ORDER BY id) AS place FROM (
+                SELECT id, routine, ROW_NUMBER() OVER (PARTITION BY routine ORDER BY id) - 1 AS older FROM (
+                    SELECT id, COALESCE(routine_id, routine_name) AS routine
+                    FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine' AND prompt_saved
+                )
+            ) WHERE id IN (SELECT value FROM json_each({shown}))
+        ) WHERE place = 1 AND older > 0"
+    )
+    .select_as()
+    .await?;
+
+    Ok(oldest.into_iter().map(|run| (run.id, run.older)).collect())
 }
 
 fn record_result(entries: &mut [Entry], result: &ToolResult) {

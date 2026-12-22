@@ -117,7 +117,15 @@ export interface ToolOutput {
     value: unknown;
 }
 
-export type Entry = Said | ({ kind: 'used' } & ToolUse);
+/** Older runs of a routine that the chat leaves out. */
+export interface HiddenRuns {
+    kind: 'hidden';
+    key: string;
+    routine: string;
+    runs: number;
+}
+
+export type Entry = Said | ({ kind: 'used' } & ToolUse) | HiddenRuns;
 
 /** What a nano has done in its current step, before it's saved. */
 export interface Draft {

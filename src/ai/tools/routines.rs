@@ -3,8 +3,9 @@ use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
 
 use super::super::NanoAgent;
-use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved};
-use crate::models::{Nano, Routine, When};
+use crate::actions::history;
+use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Origin, Saved};
+use crate::models::{Nano, Routine, Run, When};
 
 /// Set up a routine: something you do by yourself later, once or again and again. Use it for
 /// requests like "every weekday at 8, summarise the news" and "remind me in 20 minutes".
@@ -22,7 +23,11 @@ pub async fn create_routine(
 ) -> laravel::Result<Value> {
     let (name, instruction) = (written(&name)?, written(&instruction)?);
 
-    outcome(routines::add(&agent.nano, name, instruction, &when, Author::Nano(agent.origin)).await?).await
+    outcome(
+        agent,
+        routines::add(&agent.nano, name, instruction, &when, author(agent).await?).await?,
+    )
+    .await
 }
 
 /// See your routines, and the date and time where your owner is.
@@ -30,6 +35,7 @@ pub async fn create_routine(
 pub async fn list_routines(agent: &NanoAgent) -> laravel::Result<Value> {
     let zone = routines::zone(agent.nano.user_id).await?;
     let all = routines::of(agent.nano.id).await?;
+    note(agent, &all).await?;
 
     Ok(json!({
         "now": laravel::now().timestamp().to_zoned_datetime(zone.clone()).strftime("%A %Y-%m-%dT%H:%M, %Q").to_string(),
@@ -67,7 +73,7 @@ pub async fn change_routine(
         active,
     };
 
-    outcome(routines::change(&routine, &change, Author::Nano(agent.origin)).await?).await
+    outcome(agent, routines::change(&routine, &change, author(agent).await?).await?).await
 }
 
 /// Delete one of your routines.
@@ -112,9 +118,38 @@ fn written(text: &str) -> laravel::Result<&str> {
     Ok(text)
 }
 
-async fn outcome(saved: Saved) -> laravel::Result<Value> {
+/// Who a nano's routine is by. Looked up each time, because of what it may have read since.
+async fn author(agent: &NanoAgent) -> laravel::Result<Author> {
+    let origin = match agent.run_id {
+        Some(run_id) => history::origin(&agent.nano, &Run::find_or_fail(run_id).await?).await?,
+        None => Origin::default(),
+    };
+
+    Ok(Author::Nano(origin))
+}
+
+/// Remember what this run gets to read, in case it copies it.
+async fn note(agent: &NanoAgent, shown: &[Routine]) -> laravel::Result<()> {
+    if let Some(run_id) = agent.run_id
+        && shown.iter().any(|routine| routine.written_after_outside)
+    {
+        Run::query()
+            .filter(Run::id.eq(run_id))
+            .update()
+            .read_outside(true)
+            .await?;
+    }
+
+    Ok(())
+}
+
+async fn outcome(agent: &NanoAgent, saved: Saved) -> laravel::Result<Value> {
     match saved {
-        Saved::Done(routine) => Ok(describe(&routine, &routines::zone(routine.user_id).await?)),
+        Saved::Done(routine) => {
+            note(agent, std::slice::from_ref(&*routine)).await?;
+
+            Ok(describe(&routine, &routines::zone(routine.user_id).await?))
+        }
         Saved::Full => Err(laravel::abort_with(
             422,
             format!("You have {MAX_ROUTINES} routines, which is the most. Nothing was saved."),
