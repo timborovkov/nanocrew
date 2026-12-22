@@ -30,7 +30,8 @@ pub struct Gate {
     standing: Arc<Mutex<Option<Standing>>>,
     /// Who said yes to a call that waited, by its ID, until it runs.
     yes: Arc<Mutex<HashMap<String, Yes>>>,
-    /// Where its calls were let through to.
+    /// Where its owner said yes to going. What a rule or the checking model let through doesn't count,
+    /// because the rules may change while it works.
     visited: Arc<Mutex<HashSet<Site>>>,
     run_id: Option<u64>,
 }
@@ -81,7 +82,7 @@ impl Gate {
 
         match (verdict, yes) {
             (Verdict::Refuse(reason), _) => Err(laravel::abort_with(403, reason)),
-            (Verdict::Allow, _) | (_, Some(Yes::Owner)) | (Verdict::Review, Some(Yes::Model)) => {
+            (_, Some(Yes::Owner)) => {
                 self.visited
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -89,6 +90,7 @@ impl Gate {
 
                 Ok(())
             }
+            (Verdict::Allow, _) | (Verdict::Review, Some(Yes::Model)) => Ok(()),
             (Verdict::Ask | Verdict::Review, _) => Err(laravel::abort_with(403, ASK_AGAIN)),
         }
     }
@@ -550,7 +552,8 @@ pub async fn always_allow(user_id: u64, offer: Offer) -> laravel::Result<()> {
         .effect(Effect::Allow)
         .await?;
 
-    if asked > 0 && offer.kind == RuleKind::Site {
+    // Nothing is under an IP address...
+    if asked > 0 && offer.kind == RuleKind::Site && !Site::is_ip_address(&offer.value) {
         set_rule(user_id, offer.kind, &format!("{UNDER}{}", offer.value), Effect::Ask).await?;
     }
 

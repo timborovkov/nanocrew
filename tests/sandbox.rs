@@ -435,6 +435,61 @@ async fn enter_is_not_pressed_when_typing_fails() -> laravel::Result<()> {
     Ok(())
 }
 
+/// Two sites that keep sending the browser to each other. The first has more to draw. At `/0`, the
+/// address changes whenever the page is read.
+const RESTLESS: &str = r#"cat > /tmp/restless.pl <<'END'
+use IO::Socket::INET;
+my $server = IO::Socket::INET->new(LocalPort => 8000, LocalAddr => '127.0.0.1', Listen => 20) or die;
+while (my $client = $server->accept) {
+    my $request = <$client>;
+    my $host = '';
+    while (<$client>) { $host = $1 if /^Host: (\w+)/i; last if /^\r?\n$/ }
+    my ($after) = $request =~ m{ /(\d+)};
+    my $other = $host eq 'one' ? 'two' : 'one';
+    print $client "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<title>$host</title><body><p>This is $host.</p>",
+        '<p>' . 'Lots to draw. ' x ($host eq 'one' ? 400 : 100),
+        $after ? "<script>onload = () => setTimeout(() => location = 'http://$other.localhost:8000/$after', $after)</script>"
+            : "<script>let i = 0; Object.defineProperty(document.body, 'innerText', { get: () => history.replaceState(0, '', '#' + i++) })</script>";
+    close $client;
+}
+END
+perl /tmp/restless.pl >/dev/null 2>&1 &"#;
+
+#[tokio::test]
+#[ignore = "needs Docker and the browser's image"]
+async fn a_page_that_moves_on_never_gets_another_ones_address() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let name = new_name();
+    sandbox.run(&name, RESTLESS).await?;
+
+    let never_still = sandbox.open_page(&name, "http://one.localhost:8000/0").await;
+    let (mut pages, mut images) = (Vec::new(), Vec::new());
+    pages.extend(sandbox.open_page(&name, "http://one.localhost:8000/90").await.ok());
+    for _ in 0..6 {
+        pages.extend(sandbox.read_page(&name).await.ok());
+        images.extend(sandbox.screenshot(&name).await.ok());
+    }
+    sandbox.destroy(&name).await?;
+
+    let error = never_still.expect_err("its address kept changing").to_string();
+    assert!(error.contains("kept moving on"), "{error}");
+
+    // Right after it moves on, a page can still be empty. It only may not have the other one's words...
+    assert!(!pages.is_empty() && !images.is_empty());
+    for page in pages {
+        let other = if page.address.contains("//one.") { "two" } else { "one" };
+        assert_ne!(page.title, other, "{page:?}");
+        assert!(!page.text.contains(&format!("This is {other}.")), "{page:?}");
+    }
+    for (address, image) in images {
+        if image.len() > 30_000 {
+            assert_eq!(address.contains("//one."), image.len() > 180_000, "{address}");
+        }
+    }
+
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "needs Docker and the browser's image"]
 async fn nothing_on_a_page_reaches_a_blocked_site() -> laravel::Result<()> {
