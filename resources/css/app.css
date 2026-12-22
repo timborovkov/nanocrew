@@ -30,6 +30,14 @@
     --color-chat-user: var(--chat-user);
     --color-chat-user-foreground: var(--chat-user-foreground);
     --color-chat-nano: var(--chat-nano);
+    --color-code-comment: var(--code-comment);
+    --color-code-keyword: var(--code-keyword);
+    --color-code-string: var(--code-string);
+    --color-code-number: var(--code-number);
+    --color-code-name: var(--code-name);
+    --color-code-type: var(--code-type);
+    --color-code-attribute: var(--code-attribute);
+    --color-code-removed: var(--code-removed);
     --color-link: var(--link);
     --color-destructive: var(--destructive);
     --color-warning: var(--warning);

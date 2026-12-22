@@ -1,7 +1,9 @@
 import type { LucideIcon } from 'lucide-react';
 import { ChevronRightIcon } from 'lucide-react';
+import { createContext, use, useState } from 'react';
 import type { ReactNode } from 'react';
 
+import CodeText from '@/components/CodeText';
 import { cn } from '@/lib/utils';
 
 interface Props {
@@ -19,6 +21,9 @@ interface Props {
     children?: ReactNode;
 }
 
+/** Whether the line is folded, so that code nobody looks at needs no colour. */
+const Folded = createContext(false);
+
 /** More of a title than this may not fit on one line. */
 const LONG = 48;
 
@@ -32,6 +37,7 @@ export default function ToolLine({
     open = false,
     children,
 }: Props) {
+    const [isOpen, setIsOpen] = useState(open);
     const text = cn('min-w-0', code && 'font-mono text-label leading-4.5');
     const aside = <span className="shrink-0">{status}</span>;
 
@@ -61,16 +67,22 @@ export default function ToolLine({
     }
 
     return (
-        <details data-from="tool" open={open} className="chat-tool group/tool">
+        <details
+            data-from="tool"
+            open={open}
+            className="chat-tool group/tool"
+            onToggle={(event) => setIsOpen(event.currentTarget.open)}
+        >
             <summary className="-mx-1.5 flex w-fit max-w-[calc(100%+0.75rem)] cursor-pointer list-none gap-2 rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-2.75 [&::-webkit-details-marker]:hidden">
                 <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
                 <span
                     className={cn(
                         text,
                         'truncate group-open/tool:break-words group-open/tool:whitespace-pre-wrap',
+                        code && 'group-open/tool:text-foreground',
                     )}
                 >
-                    {title}
+                    <CodeText language={code && isOpen ? 'bash' : undefined}>{title}</CodeText>
                 </span>
                 {aside}
                 <ChevronRightIcon
@@ -78,16 +90,28 @@ export default function ToolLine({
                     className="mt-0.5 -ml-1 size-3.5 shrink-0 group-open/tool:rotate-90"
                 />
             </summary>
-            {children && <div className="chat-tool-body">{children}</div>}
+            {children && (
+                <Folded value={!isOpen}>
+                    <div className="chat-tool-body">{children}</div>
+                </Folded>
+            )}
         </details>
     );
 }
 
+interface ToolTextProps {
+    children: string;
+    /** What it's written in, if it's code. */
+    language?: string;
+}
+
 /** Text under a tool line: what went in, or what came out. */
-export function ToolText({ children }: { children: string }) {
+export function ToolText({ children, language }: ToolTextProps) {
+    const folded = use(Folded);
+
     return (
         <pre className="max-h-72 overflow-auto rounded-lg bg-chat-nano px-3 py-2 font-mono text-label leading-4.5 break-words whitespace-pre-wrap">
-            {children}
+            <CodeText language={folded ? undefined : language}>{children}</CodeText>
         </pre>
     );
 }

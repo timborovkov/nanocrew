@@ -15,6 +15,20 @@ const use = (tool: string, input: Record<string, unknown>, value?: unknown): Too
 });
 
 describe('describeTool', () => {
+    test('names the language of what is written and read', () => {
+        expect(describeTool(use('write_file', { path: 'a.py', content: 'x' })).inputLanguage).toBe(
+            'py',
+        );
+        expect(
+            describeTool(use('edit_file', { path: 'a.py', old: 'x', new: 'y' })).inputLanguage,
+        ).toBe('diff');
+
+        const read = use('read_file', { path: 'a.py' }, 'x');
+
+        expect(describeTool(read).outputLanguage).toBe('py');
+        expect(describeTool({ ...read, failed: true }).outputLanguage).toBeUndefined();
+    });
+
     test('shows what will be written before it is allowed', () => {
         expect(describeTool(use('write_file', { path: 'a.md', content: 'Hello' }))).toMatchObject({
             title: 'Write /workspace/a.md',
@@ -151,12 +165,15 @@ test('whyNotRun tells a no from a block and from anything else', () => {
     }
 });
 
-test('whyNotRun knows a block that came while the step ran, and leaves real failures alone', () => {
+test('whyNotRun knows a block or a stop while the step ran, and leaves real failures alone', () => {
     const failed = (answer: string) => ({ ...use('click', {}, answer), failed: true });
 
     expect(whyNotRun(failed("Your owner blocked this tool. Don't try."))).toBe('blocked');
     expect(whyNotRun(failed('Your owner wants to be asked about this. Try it again.'))).toBe(
         'not run',
+    );
+    expect(whyNotRun(failed('Interrupted before finishing. It may have partly run.'))).toBe(
+        'stopped',
     );
     expect(whyNotRun(failed("That isn't a text file."))).toBeUndefined();
 });

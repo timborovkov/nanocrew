@@ -77,19 +77,35 @@ export default function ToolBlock({ nanoId, use, asked, held, working }: Props) 
             }
         >
             {(input || output || screenshot) && (
-                <>
-                    {input && <ToolText>{input}</ToolText>}
-                    {screenshot && (
-                        <Screenshot
-                            nanoId={nanoId}
-                            id={screenshot}
-                            className="max-h-96 rounded-lg bg-chat-nano"
-                        />
-                    )}
-                    {output && <ToolText>{output}</ToolText>}
-                </>
+                <Details nanoId={nanoId} view={view} waiting={isWaiting} />
             )}
         </ToolLine>
+    );
+}
+
+interface DetailsProps {
+    nanoId: number;
+    view: ToolView;
+    waiting: boolean;
+}
+
+/** What went in and what came out. */
+function Details({ nanoId, view, waiting }: DetailsProps) {
+    const { input, inputLanguage, output, outputLanguage, screenshot } = view;
+
+    return (
+        <>
+            {/* What waits for an answer stays plain. A colour can make part of it look harmless. */}
+            {input && <ToolText language={waiting ? undefined : inputLanguage}>{input}</ToolText>}
+            {screenshot && (
+                <Screenshot
+                    nanoId={nanoId}
+                    id={screenshot}
+                    className="max-h-96 rounded-lg border bg-chat-nano"
+                />
+            )}
+            {output && <ToolText language={outputLanguage}>{output}</ToolText>}
+        </>
     );
 }
 

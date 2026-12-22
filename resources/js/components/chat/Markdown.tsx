@@ -1,14 +1,16 @@
 import { ImageIcon } from 'lucide-react';
-import { Component, memo, useRef, useState } from 'react';
+import { Component, createContext, memo, use, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
+import type { ExtraProps } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 
 import CopyButton from '@/components/chat/CopyButton';
+import CodeText from '@/components/CodeText';
 import { Button } from '@/components/ui/button';
 import { splitIntoBubbles } from '@/lib/bubbles';
-import { imageHost, isTooMuch, refuseHuge, safeUrl, settleStreaming } from '@/lib/markdown';
+import { codeIn, imageHost, isTooMuch, refuseHuge, safeUrl, settleStreaming } from '@/lib/markdown';
 
 interface Props {
     text: string;
@@ -20,6 +22,9 @@ interface Props {
 
 const REMARK = [remarkGfm, remarkBreaks, refuseHuge];
 const REHYPE = [splitIntoBubbles];
+
+/** Where the text ends for now, if it's still being written. */
+const EndSoFar = createContext(Infinity);
 
 /**
  * What a nano wrote, which nobody checked. HTML stays text, and a link only works if its address is
@@ -37,6 +42,8 @@ export default memo(function Markdown({ text, streaming = false, inBubbles = fal
         return asWritten;
     }
 
+    const settled = streaming ? settleStreaming(text) : text;
+
     const drawn = (
         <ReactMarkdown
             remarkPlugins={REMARK}
@@ -44,20 +51,22 @@ export default memo(function Markdown({ text, streaming = false, inBubbles = fal
             urlTransform={safeUrl}
             components={PARTS}
         >
-            {streaming ? settleStreaming(text) : text}
+            {settled}
         </ReactMarkdown>
     );
 
     return (
-        <Attempt text={text} otherwise={asWritten}>
-            {inBubbles ? (
-                drawn
-            ) : (
-                <div dir="auto" className="markdown">
-                    {drawn}
-                </div>
-            )}
-        </Attempt>
+        <EndSoFar value={streaming ? settled.length : Infinity}>
+            <Attempt text={text} otherwise={asWritten}>
+                {inBubbles ? (
+                    drawn
+                ) : (
+                    <div dir="auto" className="markdown">
+                        {drawn}
+                    </div>
+                )}
+            </Attempt>
+        </EndSoFar>
     );
 });
 
@@ -134,19 +143,27 @@ function ImageOnRequest({ src, alt = '' }: ComponentProps<'img'>) {
     );
 }
 
-function Code({ children }: ComponentProps<'pre'>) {
-    const code = useRef<HTMLPreElement>(null);
+function Code({ node }: ExtraProps) {
+    const { text, language } = codeIn(node);
+    const writing = (node?.position?.end.offset ?? 0) >= use(EndSoFar);
 
     return (
         <div className="group/code relative">
-            <pre ref={code} className="pointer-coarse:pt-10">
-                {children}
+            <pre className="pointer-coarse:pt-10">
+                <code>
+                    <CodeText language={language} writing={writing}>
+                        {text}
+                    </CodeText>
+                </code>
             </pre>
-            <CopyButton
-                label="Copy code"
-                read={() => code.current?.textContent.replace(/\n$/, '') ?? ''}
-                className="absolute top-1 right-1 rounded-md bg-background pointer-coarse:top-0 pointer-coarse:right-0 pointer-fine:opacity-0 pointer-fine:group-hover/code:opacity-100"
-            />
+            <div className="absolute top-0.5 right-0.5 flex items-center rounded-md bg-background transition-opacity focus-within:opacity-100 pointer-coarse:top-0 pointer-coarse:right-0 pointer-fine:opacity-0 pointer-fine:group-hover/code:opacity-100">
+                {text && language && (
+                    <span className="max-w-32 truncate ps-2 text-label text-muted-foreground">
+                        {language}
+                    </span>
+                )}
+                <CopyButton label="Copy code" read={() => text} />
+            </div>
         </div>
     );
 }
