@@ -19,12 +19,14 @@ pub async fn is_running(name: &str) -> laravel::Result<bool> {
     Ok(!running.trim().is_empty())
 }
 
-/// Start a nano's container, creating it if there isn't one with today's settings.
+/// Start a nano's container, creating it if there isn't one with today's settings and image.
 ///
-/// A container keeps the settings it was made with, so turning the network off has to replace it.
-/// Its workspace is a volume, which carries over.
+/// A container keeps what it was made with, so turning the network off, or rebuilding the image,
+/// has to replace it. Its workspace is a volume, which carries over.
 pub async fn ensure_running(config: &SandboxConfig, name: &str) -> laravel::Result<()> {
-    let settings = format!("{} {} {} {}", config.image, config.network, config.memory, config.cpus);
+    // Before anything is removed, so a missing image never costs a nano the computer it has...
+    let image = image_id(&config.image).await?;
+    let settings = format!("{image} {} {} {}", config.network, config.memory, config.cpus);
     let format = r#"{{.State.Running}} {{index .Config.Labels "nanocrew.settings"}}"#;
 
     if let Ok(found) = docker(&["container", "inspect", "--format", format, name]).await {
@@ -80,6 +82,20 @@ pub async fn ensure_running(config: &SandboxConfig, name: &str) -> laravel::Resu
     .await?;
 
     Ok(())
+}
+
+/// The ID of the image itself, because a rebuilt one keeps its name. Downloads it if it isn't here.
+async fn image_id(image: &str) -> laravel::Result<String> {
+    let inspect = ["image", "inspect", "--format", "{{.Id}}", image];
+
+    let id = if let Ok(id) = docker(&inspect).await {
+        id
+    } else {
+        docker(&["pull", "--quiet", image]).await?;
+        docker(&inspect).await?
+    };
+
+    Ok(id.trim().to_owned())
 }
 
 pub async fn execute(config: &SandboxConfig, name: &str, command: &str) -> laravel::Result<CommandOutput> {

@@ -1,5 +1,5 @@
 import Screenshot from '@/components/Screenshot';
-import { describeTool } from '@/lib/tools';
+import { describeTool, lineCount } from '@/lib/tools';
 import type { ToolView } from '@/lib/tools';
 import type { ToolUse } from '@/lib/types';
 
@@ -23,12 +23,15 @@ export default function ToolBlock({ nanoId, use, waiting, working }: Props) {
         );
     }
 
+    const lines = lineCount(view.input ?? '');
+
     return (
         <figure className="overflow-hidden rounded-xl border bg-card font-mono text-body-sm">
             <figcaption className="flex justify-between gap-4 px-4 py-3">
                 <code className="min-w-0 break-words whitespace-pre-wrap">
                     {view.command && <span className="text-faint-foreground select-none">$ </span>}
                     {view.title}
+                    {lines && <span className="text-muted-foreground"> ({lines})</span>}
                 </code>
                 <span className="shrink-0 text-muted-foreground">
                     {statusOf(use, view, waiting, working)}

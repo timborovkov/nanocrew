@@ -22,7 +22,11 @@ pub async fn update(
     Valid(power): Valid<Power>,
 ) -> laravel::Result<Redirect> {
     let done = if power.on {
-        sandbox.start(&nano.sandbox).await
+        // Starting one that's on could replace it for a newer image, in the middle of a command...
+        match sandbox.is_running(&nano.sandbox).await {
+            Ok(true) => Ok(()),
+            _ => sandbox.start(&nano.sandbox).await,
+        }
     } else {
         // The nano would turn it straight back on for its next command...
         let Some(worker) = runner.reserve(nano.id) else {

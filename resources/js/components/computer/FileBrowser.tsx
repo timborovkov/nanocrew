@@ -46,6 +46,9 @@ export default function FileBrowser({ nano, computer, place, busy, visit, onOpen
                     />
                 )}
             </div>
+            {computer.error && computer.folder === folder && (
+                <p className="text-body text-muted-foreground">{computer.error}</p>
+            )}
             {file ? (
                 <FilePreview
                     key={file}
@@ -157,7 +160,7 @@ function Listing({
     onOpen: (entry: FileEntry) => void;
 }) {
     if (computer?.error) {
-        return <p className="text-body text-muted-foreground">{computer.error}</p>;
+        return null;
     }
 
     if (!computer?.files) {

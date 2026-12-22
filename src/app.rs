@@ -1,4 +1,5 @@
 use laravel::foundation::ApplicationBuilder;
+use laravel::http::middleware::TrimStrings;
 use laravel::prelude::*;
 use laravel::{Application, inertia, model};
 
@@ -39,6 +40,8 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
+            // "report " and "report" are two files, and deleting one mustn't delete the other...
+            middleware.replace(TrimStrings::except(["path", "folder", "file"]));
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });

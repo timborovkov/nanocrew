@@ -48,7 +48,7 @@ pub async fn open_conversation(nano: &Nano) -> laravel::Result<()> {
 }
 
 pub async fn retire(nano: Nano, sandbox: &Sandbox) -> laravel::Result<()> {
-    if let Err(error) = sandbox.destroy(&nano.sandbox).await {
+    if let Err(error) = sandbox.retire(&nano.sandbox).await {
         tracing::warn!(sandbox = nano.sandbox, %error, "couldn't remove a retired nano's container");
     }
 

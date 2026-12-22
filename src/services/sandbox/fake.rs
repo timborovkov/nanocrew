@@ -72,7 +72,12 @@ impl Fake {
         lock(&self.commands).clone()
     }
 
-    pub fn list(&self, folder: &str) -> Folder {
+    /// Like Docker, there's nothing to see while it's off.
+    pub fn list(&self, folder: &str) -> Option<Folder> {
+        if !self.is_running() {
+            return None;
+        }
+
         let entries = lock(&self.files)
             .iter()
             .filter_map(|(path, bytes)| {
@@ -87,21 +92,23 @@ impl Fake {
             })
             .collect();
 
-        Folder {
+        Some(Folder {
             entries,
             truncated: false,
-        }
+        })
     }
 
     pub fn read(&self, path: &str) -> Option<Vec<u8>> {
-        lock(&self.files).get(path).cloned()
+        self.is_running()
+            .then(|| lock(&self.files).get(path).cloned())
+            .flatten()
     }
 
-    /// Returns false if something is there already and shouldn't be replaced.
+    /// Returns false if it's off, or something is there already and shouldn't be replaced.
     pub fn write(&self, path: String, bytes: &[u8], replace: bool) -> bool {
         let mut files = lock(&self.files);
 
-        if !replace && files.contains_key(&path) {
+        if !self.is_running() || (!replace && files.contains_key(&path)) {
             return false;
         }
 
@@ -110,7 +117,7 @@ impl Fake {
     }
 
     pub fn delete(&self, path: &str) -> Option<()> {
-        lock(&self.files).remove(path).map(|_| ())
+        self.is_running().then(|| lock(&self.files).remove(path))?.map(|_| ())
     }
 
     #[expect(clippy::unused_self, reason = "every fake page is the same")]

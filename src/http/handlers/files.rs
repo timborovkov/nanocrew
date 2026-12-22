@@ -29,13 +29,13 @@ pub async fn show(
     nano: Nano,
     sandbox: Inject<Sandbox>,
     Query(Path { path }): Query<Path>,
-) -> laravel::Result<Download> {
+) -> laravel::Result<impl IntoResponse> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
     let file = sandbox.stream_file(&nano.sandbox, &path).await?;
     let name = path.rsplit('/').next().unwrap_or("file");
 
-    Ok(Download::try_stream(name, file.chunks()))
+    Ok(Download::try_stream(name, file.chunks()).with_header("content-type", "application/octet-stream"))
 }
 
 pub async fn store(

@@ -1,6 +1,9 @@
+use std::time::Duration;
+
 use app::actions::computers;
 use app::actions::transcripts::Transcript;
 use app::ai::NanoAgent;
+use app::config::services::SandboxConfig;
 use app::models::{Nano, Screenshot, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -26,10 +29,27 @@ async fn send(app: &Application, user: &User, nano: &Nano) -> laravel::Result<()
         .await
         .assert_redirect();
 
+    settle(nano).await
+}
+
+async fn approve(app: &Application, user: &User, nano: &Nano) -> laravel::Result<()> {
+    let transcript = Transcript::load(nano).await?;
+    let calls: Vec<_> = transcript.pending_approvals().into_iter().map(|call| call.id).collect();
+
+    app.post(format!("/nanos/{}/approvals", nano.id))
+        .acting_as(user)
+        .json(json!({ "message_id": transcript.latest_reply(), "calls": calls, "approve": true }))
+        .await
+        .assert_redirect();
+
+    settle(nano).await
+}
+
+async fn settle(nano: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
     while runner.is_active(nano.id) {
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
     Ok(())
@@ -100,6 +120,7 @@ async fn the_panel_shows_files_only_while_the_computer_is_on(app: Application) -
     let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(true).await?;
     sandbox.write_file(&nano.sandbox, "docs/a.txt", b"Hello").await?;
+    sandbox.interrupt(&nano.sandbox).await?;
 
     let page = app
         .get(format!("/nanos/{}?folder=docs&file=docs/a.txt", nano.id))
@@ -207,6 +228,7 @@ async fn files_are_uploaded_downloaded_and_deleted(app: Application) -> laravel:
     let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(true).await?;
     let url = format!("/nanos/{}/files", nano.id);
+    sandbox.start(&nano.sandbox).await?;
 
     app.post(&url)
         .acting_as(&user)
@@ -220,6 +242,7 @@ async fn files_are_uploaded_downloaded_and_deleted(app: Application) -> laravel:
     let disposition = download.header("content-disposition").unwrap_or_default().to_owned();
 
     assert!(disposition.starts_with("attachment"), "{disposition}");
+    assert_eq!(download.header("content-type"), Some("application/octet-stream"));
 
     // The same name again doesn't replace it, and nothing gets out of the workspace...
     app.post(&url)
@@ -417,6 +440,152 @@ async fn a_nano_carries_on_after_its_browser_is_taken_away(app: Application) -> 
 
     assert_eq!(entries[4]["failed"], true);
     assert_eq!(entries[5]["text"], "I can't open that any more.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_approval_for_a_browser_that_is_gone_still_gets_a_reply(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(false).await?;
+    let fake = NanoAgent::fake()
+        .script([Reply::call("open_page", json!({ "address": "https://example.com" }))])
+        .prevent_stray_prompts();
+
+    send(&app, &user, &nano).await?;
+    drop(fake);
+
+    // The network was turned off while it waited...
+    app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake()
+        .reply("I can't open that any more.")
+        .prevent_stray_prompts();
+
+    approve(&app, &user, &nano).await?;
+
+    let entries = entries(&nano).await?;
+
+    assert_eq!(entries[1]["denied"], true);
+    assert_eq!(entries[2]["text"], "I can't open that any more.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn clicking_and_typing_name_the_site(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(true).await?;
+    let click = |address: &str| Reply::call("click", json!({ "address": address, "target": "e1", "label": "More" }));
+    let _fake = NanoAgent::fake()
+        .script([
+            click("https://example.com/somewhere"),
+            click("https://example.org/"),
+            Reply::call("click", json!({ "target": "e1", "label": "More" })),
+            Reply::text("Done."),
+        ])
+        .prevent_stray_prompts();
+
+    send(&app, &user, &nano).await?;
+
+    let entries = entries(&nano).await?;
+    let failed: Vec<_> = (1..4).map(|index| entries[index]["failed"] == true).collect();
+
+    assert_eq!(failed, [false, true, true]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn names_that_only_differ_in_spaces_are_different_files(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(true).await?;
+    let url = format!("/nanos/{}/files", nano.id);
+
+    for path in ["report", "report ", "docs/a", "docs /a", "docs /a "] {
+        sandbox.write_file(&nano.sandbox, path, path.as_bytes()).await?;
+    }
+
+    let page = app
+        .get(format!("/nanos/{}?folder=docs%20&file=docs%20/a%20", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia();
+    page.reload_only(&["computer"])
+        .await
+        .equals("computer.folder", "docs ")
+        .equals("computer.preview.text", "docs /a ")
+        .has_count("computer.files.entries", 2);
+
+    let download = app.get(format!("{url}?path=report%20")).acting_as(&user).await;
+    assert_eq!(download.text(), "report ");
+
+    app.post(&url)
+        .acting_as(&user)
+        .attach("file", Attachment::fake("new ", 1))
+        .form([("folder", "docs ")])
+        .await
+        .assert_redirect();
+    app.delete(format!("{url}?path=report%20"))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    assert!(sandbox.read_file(&nano.sandbox, "report", 100).await.is_ok());
+    assert!(sandbox.read_file(&nano.sandbox, "report ", 100).await.is_err());
+    assert!(sandbox.read_file(&nano.sandbox, "docs /new ", 2000).await.is_ok());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn looking_at_files_never_turns_a_computer_on(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(true).await?;
+    let url = format!("/nanos/{}", nano.id);
+
+    sandbox
+        .write_file(&nano.sandbox, "a.png", b"\x89PNG\r\n\x1a\nrest")
+        .await?;
+    sandbox.interrupt(&nano.sandbox).await?;
+
+    for path in ["?file=a.png", "/files?path=a.png", "/files/image?path=a.png"] {
+        app.get(format!("{url}{path}")).acting_as(&user).await;
+    }
+
+    assert!(!sandbox.is_running(&nano.sandbox).await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+#[ignore = "needs Docker"]
+async fn a_computer_that_hangs_does_not_hold_up_the_page(_app: Application) -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(SandboxConfig {
+        image: "debian:trixie-slim".to_owned(),
+        network: "none".to_owned(),
+        memory: "128m".to_owned(),
+        cpus: "1".to_owned(),
+        command_timeout: 20,
+    });
+    let (_, nano) = nano(true).await?;
+
+    // Every script of ours starts with this program...
+    sandbox
+        .run(
+            &nano.sandbox,
+            "printf '#!/bin/sh\\nexec sleep 60' > /tmp/hang; chmod +x /tmp/hang; mv /tmp/hang /usr/bin/timeout",
+        )
+        .await?;
+
+    let started = std::time::Instant::now();
+    let computer = computers::load(&nano, &sandbox, String::new(), Some("a.txt".to_owned())).await?;
+    let took = started.elapsed();
+    sandbox.retire(&nano.sandbox).await?;
+
+    let computer = serde_json::to_value(computer)?;
+    assert!(took < Duration::from_secs(7), "{took:?}");
+    assert_eq!(computer["state"], "on");
+    assert_eq!(computer["error"], "The computer isn't answering. Try stopping it.");
 
     Ok(())
 }

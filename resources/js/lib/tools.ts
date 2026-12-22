@@ -1,4 +1,7 @@
+import { reveal } from '@/lib/reveal';
 import type { ToolUse } from '@/lib/types';
+
+const LINES_ON_SCREEN = 12;
 
 export interface ToolView {
     /** What it's doing, in a few words. */
@@ -17,7 +20,8 @@ export interface ToolView {
 
 /** Describe a tool call for the chat. A model writes the arguments, so they can be anything. */
 export function describeTool(use: ToolUse): ToolView {
-    const text = (name: string) => asText(use.arguments[name]);
+    // Its owner decides from this, so nothing in it may stay hidden...
+    const text = (name: string) => reveal(asText(use.arguments[name]));
     const output = use.output && !use.denied ? use.output.value : undefined;
     const result = asRecord(output);
     // Failures, and tools that only return a sentence, come back as text...
@@ -57,10 +61,13 @@ export function describeTool(use: ToolUse): ToolView {
         case 'read_page':
             return { title: 'Read the open page', output: page(result.page) || plain };
         case 'click':
-            return { title: `Click “${text('label')}”`, output: page(result.page) || plain };
+            return {
+                title: `Click “${text('label')}” on ${site(text('address'))}`,
+                output: page(result.page) || plain,
+            };
         case 'type_text':
             return {
-                title: `Type in “${text('label')}”${use.arguments.submit === true ? ' and press Enter' : ''}`,
+                title: `Type in “${text('label')}” on ${site(text('address'))}${use.arguments.submit === true ? ' and press Enter' : ''}`,
                 input: text('text'),
                 output: page(result.page) || plain,
             };
@@ -72,7 +79,7 @@ export function describeTool(use: ToolUse): ToolView {
             };
         default:
             return {
-                title: use.tool,
+                title: reveal(use.tool),
                 output: plain || (output ? JSON.stringify(output, null, 2) : ''),
             };
     }
@@ -83,6 +90,18 @@ export function workspacePath(path: string): string {
     const inside = path.replace(/^\/workspace(?=\/|$)/, '').replace(/^(\.?\/)+/, '');
 
     return inside === '' || inside === '.' ? '/workspace' : `/workspace/${inside}`;
+}
+
+/** The part of an address that the server holds the browser to. */
+function site(address: string): string {
+    return (URL.canParse(address) && new URL(address).host) || address || 'an unknown site';
+}
+
+/** How long something is, when there's more of it than fits on screen. */
+export function lineCount(text: string): string | null {
+    const lines = text.replace(/\n$/, '').split('\n').length;
+
+    return lines > LINES_ON_SCREEN ? `${lines.toLocaleString('en')} lines` : null;
 }
 
 function page(value: unknown): string {

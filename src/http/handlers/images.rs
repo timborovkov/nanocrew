@@ -16,7 +16,7 @@ pub async fn show(
 ) -> laravel::Result<Response> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
-    let bytes = sandbox.read_file(&nano.sandbox, &path, MAX_IMAGE_BYTES).await?;
+    let bytes = sandbox.view_file(&nano.sandbox, &path, MAX_IMAGE_BYTES).await?;
     let kind = image_type(&bytes).ok_or_else(|| laravel::abort(415))?;
 
     Ok(inline(bytes, kind))

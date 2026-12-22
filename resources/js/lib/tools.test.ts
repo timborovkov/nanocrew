@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { describeTool, workspacePath } from '@/lib/tools';
+import { describeTool, lineCount, workspacePath } from '@/lib/tools';
 import type { ToolUse } from '@/lib/types';
 
 const use = (tool: string, input: Record<string, unknown>, value?: unknown): ToolUse => ({
@@ -39,8 +39,12 @@ describe('describeTool', () => {
     test('shows the page something led to', () => {
         const page = { address: 'https://example.com/', title: 'Example', text: 'Hi' };
 
-        expect(describeTool(use('click', { label: 'More' }, { page }))).toMatchObject({
-            title: 'Click “More”',
+        expect(
+            describeTool(
+                use('click', { label: 'More', address: 'https://example.com/a' }, { page }),
+            ),
+        ).toMatchObject({
+            title: 'Click “More” on example.com',
             output: 'https://example.com/\nExample\nHi',
         });
     });
@@ -54,11 +58,41 @@ describe('describeTool', () => {
         }
     });
 
+    test('says where it will click and type', () => {
+        const address = 'https://user.example.com:8443/pay?x=1';
+
+        expect(describeTool(use('type_text', { label: 'Card', address, submit: true })).title).toBe(
+            'Type in “Card” on user.example.com:8443 and press Enter',
+        );
+        expect(describeTool(use('click', { label: 'Pay' })).title).toBe(
+            'Click “Pay” on an unknown site',
+        );
+    });
+
+    test('hides nothing its owner has to approve', () => {
+        const sneaky = 'a\u202Eb';
+
+        expect(describeTool(use('run_command', { command: sneaky })).title).toBe('a⟨U+202E⟩b');
+        expect(describeTool(use('write_file', { path: sneaky, content: sneaky }))).toMatchObject({
+            title: 'Write /workspace/a⟨U+202E⟩b',
+            input: 'a⟨U+202E⟩b',
+        });
+        expect(describeTool(use('click', { label: sneaky, address: sneaky })).title).toBe(
+            'Click “a⟨U+202E⟩b” on a⟨U+202E⟩b',
+        );
+        expect(describeTool(use(sneaky, {})).title).toBe('a⟨U+202E⟩b');
+    });
+
     test('hides the result of something the owner turned down', () => {
         const denied = { ...use('open_page', { address: 'https://a.test' }, 'No'), denied: true };
 
         expect(describeTool(denied).output).toBe('');
     });
+});
+
+test('lineCount speaks up when there is more than fits', () => {
+    expect(lineCount('one\ntwo\n')).toBeNull();
+    expect(lineCount('x\n'.repeat(1234))).toBe('1,234 lines');
 });
 
 test('workspacePath accepts every way a nano writes a path', () => {

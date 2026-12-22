@@ -15,7 +15,7 @@ use laravel::config::Section;
 use laravel::container::singleton;
 use serde::Serialize;
 
-pub use browser::{Act, Browser, Page};
+pub use browser::{Act, Browser, Page, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 
 use crate::config::services::SandboxConfig;
@@ -34,8 +34,14 @@ enum Mode {
 
 struct Docker {
     config: SandboxConfig,
-    /// Held while a container starts, so a nano and its owner can't both create it.
-    starting: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    lifecycles: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Lifecycle>>>>,
+}
+
+/// Locked while a container starts or goes away, so two requests never do both at once.
+#[derive(Default)]
+struct Lifecycle {
+    /// The nano was deleted. Anything still in flight for it mustn't bring its computer back.
+    retired: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,7 +57,7 @@ impl Sandbox {
         Self {
             mode: Mode::Docker(Docker {
                 config,
-                starting: Mutex::default(),
+                lifecycles: Mutex::default(),
             }),
         }
     }
@@ -79,18 +85,18 @@ impl Sandbox {
 
     pub async fn run(&self, name: &str, command: &str) -> laravel::Result<CommandOutput> {
         match &self.mode {
-            Mode::Docker(docker) => {
-                docker.ensure_running(name).await?;
-                docker::execute(&docker.config, name, command).await
+            Mode::Docker(computers) => {
+                computers.ensure_running(name).await?;
+                docker::execute(&computers.config, name, command).await
             }
             Mode::Fake(fake) => fake.run(command).await,
         }
     }
 
-    /// Turn the computer on, so what's in it can be looked at. Everything else does this itself.
+    /// Turn the computer on. What a nano does turns it on by itself, but looking at it never does.
     pub async fn start(&self, name: &str) -> laravel::Result<()> {
         match &self.mode {
-            Mode::Docker(docker) => docker.ensure_running(name).await,
+            Mode::Docker(computers) => computers.ensure_running(name).await,
             Mode::Fake(fake) => {
                 fake.set_running(true);
                 Ok(())
@@ -121,17 +127,20 @@ impl Sandbox {
         Ok(())
     }
 
-    /// Remove the container and everything in its workspace.
+    /// Remove the container and everything in its workspace. The next use starts an empty one.
     pub async fn destroy(&self, name: &str) -> laravel::Result<()> {
         match &self.mode {
-            Mode::Docker(computers) => {
-                let starting = computers.starting(name);
-                let _held = starting.lock().await;
+            Mode::Docker(computers) => computers.destroy(name, false).await?,
+            Mode::Fake(fake) => fake.destroy(),
+        }
 
-                docker(&["rm", "--force", "--volumes", name]).await?;
-                docker(&["volume", "rm", "--force", name]).await?;
-                computers.forget(name);
-            }
+        Ok(())
+    }
+
+    /// `destroy`, for a nano that's going away too. Nothing can start its computer after this.
+    pub async fn retire(&self, name: &str) -> laravel::Result<()> {
+        match &self.mode {
+            Mode::Docker(computers) => computers.destroy(name, true).await?,
             Mode::Fake(fake) => fake.destroy(),
         }
 
@@ -154,23 +163,31 @@ impl Sandbox {
 
 impl Docker {
     async fn ensure_running(&self, name: &str) -> laravel::Result<()> {
-        let starting = self.starting(name);
-        let _held = starting.lock().await;
+        let lifecycle = self.lifecycle(name);
+        let lifecycle = lifecycle.lock().await;
+
+        if lifecycle.retired {
+            return Err(laravel::abort_with(410, "This nano was deleted."));
+        }
 
         docker::ensure_running(&self.config, name).await
     }
 
-    fn starting(&self, name: &str) -> Arc<tokio::sync::Mutex<()>> {
-        let mut starting = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
+    async fn destroy(&self, name: &str, retire: bool) -> laravel::Result<()> {
+        let lifecycle = self.lifecycle(name);
+        let mut lifecycle = lifecycle.lock().await;
+        lifecycle.retired |= retire;
 
-        Arc::clone(starting.entry(name.to_owned()).or_default())
+        docker(&["rm", "--force", "--volumes", name]).await?;
+        docker(&["volume", "rm", "--force", name]).await?;
+
+        Ok(())
     }
 
-    fn forget(&self, name: &str) {
-        self.starting
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(name);
+    fn lifecycle(&self, name: &str) -> Arc<tokio::sync::Mutex<Lifecycle>> {
+        let mut lifecycles = self.lifecycles.lock().unwrap_or_else(PoisonError::into_inner);
+
+        Arc::clone(lifecycles.entry(name.to_owned()).or_default())
     }
 }
 

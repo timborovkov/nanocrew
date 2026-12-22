@@ -112,22 +112,42 @@ impl FileStream {
     }
 }
 
+/// For a nano, using these turns its computer on.
 impl Sandbox {
     pub async fn list_files(&self, name: &str, folder: &str) -> laravel::Result<Folder> {
-        let path = WorkspacePath::folder(folder)?;
-
-        if let Mode::Fake(fake) = &self.mode {
-            return Ok(fake.list(&path.folder));
-        }
-
-        let limit = (MAX_ENTRIES + 1).to_string();
-        let listing = self.script(name, "list", &path, &limit, &[], MAX_LISTING_BYTES).await?;
-
-        Ok(Folder::parse(&listing))
+        self.start(name).await?;
+        self.view_folder(name, folder).await
     }
 
     /// Read a whole file, unless it's larger than `limit`.
     pub async fn read_file(&self, name: &str, path: &str, limit: usize) -> laravel::Result<Vec<u8>> {
+        self.start(name).await?;
+        self.view_file(name, path, limit).await
+    }
+
+    /// Save a file, replacing what was there. Creates the folders it needs.
+    pub async fn write_file(&self, name: &str, path: &str, bytes: &[u8]) -> laravel::Result<()> {
+        self.start(name).await?;
+        self.save(name, "write", path, bytes).await
+    }
+}
+
+/// For the owner. These only work while the computer is on, and never start or create it.
+impl Sandbox {
+    pub async fn view_folder(&self, name: &str, folder: &str) -> laravel::Result<Folder> {
+        let path = WorkspacePath::folder(folder)?;
+
+        if let Mode::Fake(fake) = &self.mode {
+            return fake.list(&path.folder).ok_or_else(|| path.explain(None));
+        }
+
+        let limit = (MAX_ENTRIES + 1).to_string();
+        let listing = script(name, "list", &path, &limit, &[], MAX_LISTING_BYTES).await?;
+
+        Ok(Folder::parse(&listing))
+    }
+
+    pub async fn view_file(&self, name: &str, path: &str, limit: usize) -> laravel::Result<Vec<u8>> {
         let path = WorkspacePath::file(path)?;
 
         if let Mode::Fake(fake) = &self.mode {
@@ -138,9 +158,7 @@ impl Sandbox {
         }
 
         // The size and its line break come before the contents...
-        let output = self
-            .script(name, "read", &path, &limit.to_string(), &[], limit + 32)
-            .await?;
+        let output = script(name, "read", &path, &limit.to_string(), &[], limit + 32).await?;
         let start = output.iter().position(|byte| *byte == b'\n').map_or(0, |end| end + 1);
 
         Ok(output[start..].to_vec())
@@ -151,10 +169,7 @@ impl Sandbox {
         let path = WorkspacePath::file(path)?;
 
         match &self.mode {
-            Mode::Docker(docker) => {
-                docker.ensure_running(name).await?;
-                FileStream::open(name, &path, MAX_DOWNLOAD_BYTES).await
-            }
+            Mode::Docker(_) => FileStream::open(name, &path, MAX_DOWNLOAD_BYTES).await,
             Mode::Fake(fake) => {
                 let bytes = fake.read(&path.full()).ok_or_else(|| path.explain(Some(40)))?;
 
@@ -165,11 +180,6 @@ impl Sandbox {
                 })
             }
         }
-    }
-
-    /// Save a file, replacing what was there. Creates the folders it needs.
-    pub async fn write_file(&self, name: &str, path: &str, bytes: &[u8]) -> laravel::Result<()> {
-        self.save(name, "write", path, bytes).await
     }
 
     /// Save a new file. Fails if something already has that name.
@@ -185,7 +195,7 @@ impl Sandbox {
             return fake.delete(&path.full()).ok_or_else(|| path.explain(Some(40)));
         }
 
-        self.script(name, "delete", &path, "0", &[], 0).await?;
+        script(name, "delete", &path, "0", &[], 0).await?;
 
         Ok(())
     }
@@ -205,33 +215,27 @@ impl Sandbox {
             };
         }
 
-        self.script(name, action, &path, &bytes.len().to_string(), bytes, 0)
-            .await?;
+        script(name, action, &path, &bytes.len().to_string(), bytes, 0).await?;
 
         Ok(())
     }
+}
 
-    async fn script(
-        &self,
-        name: &str,
-        action: &str,
-        path: &WorkspacePath,
-        limit: &str,
-        input: &[u8],
-        max_output: usize,
-    ) -> laravel::Result<Vec<u8>> {
-        if let Mode::Docker(docker) = &self.mode {
-            docker.ensure_running(name).await?;
-        }
+async fn script(
+    name: &str,
+    action: &str,
+    path: &WorkspacePath,
+    limit: &str,
+    input: &[u8],
+    max_output: usize,
+) -> laravel::Result<Vec<u8>> {
+    let token = laravel::str::uuid7().to_string();
+    let arguments = [action, &path.folder, &path.name, limit, &token];
+    let child = spawn_script(name, &[], TIME_LIMIT, SCRIPT, &arguments)?;
 
-        let token = laravel::str::uuid7().to_string();
-        let arguments = [action, &path.folder, &path.name, limit, &token];
-        let child = spawn_script(name, &[], TIME_LIMIT, SCRIPT, &arguments)?;
-
-        match finish_script(child, input, TIME_LIMIT, max_output).await? {
-            (Some(0), output) => Ok(output),
-            (code, _) => Err(path.explain(code)),
-        }
+    match finish_script(child, input, TIME_LIMIT, max_output).await? {
+        (Some(0), output) => Ok(output),
+        (code, _) => Err(path.explain(code)),
     }
 }
 
@@ -340,7 +344,11 @@ impl WorkspacePath {
                 422,
                 format!("Couldn't finish with /workspace/{path}. The disk may be full."),
             ),
-            _ => laravel::abort_with(422, format!("Couldn't get to /workspace/{path}.")),
+            // Docker's own failures come out here too...
+            _ => laravel::abort_with(
+                422,
+                format!("Couldn't get to /workspace/{path}. The computer may be asleep."),
+            ),
         }
     }
 }

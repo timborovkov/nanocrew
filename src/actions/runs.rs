@@ -191,14 +191,15 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     }
 
     let prompt = if let (Some(approved), false) = (approved, pending.is_empty()) {
+        let agent = NanoAgent { nano, browser };
+        let tools = agent.tools();
         let decisions = pending.iter().fold(Decisions::new(), |decisions, approval| {
-            decisions.with(&approval.id, decide(approved))
+            let offered = tools.find(&approval.tool).is_some();
+
+            decisions.with(&approval.id, decide(approved, offered))
         });
 
-        NanoAgent { nano, browser }
-            .for_user(participant)
-            .resume(conversation_id)
-            .approvals(decisions)
+        agent.for_user(participant).resume(conversation_id).approvals(decisions)
     } else {
         transcript.settle_interrupted_calls(&nano).await?;
 
@@ -241,11 +242,12 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         .map_err(|error| model.explain(error))
 }
 
-fn decide(approved: bool) -> Decision {
-    if approved {
-        Decision::approve()
-    } else {
-        Decision::reject("Your owner said no to this.")
+/// A setting may have taken the tool away while the call waited, and then it can't run.
+fn decide(approved: bool, offered: bool) -> Decision {
+    match (approved, offered) {
+        (true, true) => Decision::approve(),
+        (true, false) => Decision::reject("Your owner said yes, but you don't have this tool any more."),
+        (false, _) => Decision::reject("Your owner said no to this."),
     }
 }
 

@@ -1,13 +1,19 @@
+use std::time::Duration;
+
 use laravel::db;
 use laravel::model::create;
 use laravel::time::Timestamp;
 use serde::Serialize;
+use tokio::time::{Instant, timeout_at};
 
 use crate::models::{Nano, Screenshot};
 use crate::services::sandbox::{Browser, Folder, Sandbox};
 
 const MAX_PREVIEW_BYTES: usize = 256 * 1024;
 const KEPT_SCREENSHOTS: u64 = 50;
+
+/// How long the panel waits for a container.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// What the Computer panel shows.
 #[derive(Serialize)]
@@ -20,7 +26,7 @@ pub struct Computer {
     /// What's in the folder. Nothing while the computer is off.
     files: Option<Folder>,
     preview: Option<Preview>,
-    /// Why the folder couldn't be shown.
+    /// Why the folder or file couldn't be shown.
     error: Option<String>,
 }
 
@@ -48,10 +54,14 @@ struct Preview {
 }
 
 pub async fn load(nano: &Nano, sandbox: &Sandbox, folder: String, file: Option<String>) -> laravel::Result<Computer> {
-    let state = match sandbox.is_running(&nano.sandbox).await {
-        Ok(true) => State::On,
-        Ok(false) => State::Off,
-        Err(_) => State::Unavailable,
+    // A container that hangs shouldn't leave the panel loading...
+    let deadline = Instant::now() + PATIENCE;
+    let status = async { tokio::join!(sandbox.is_running(&nano.sandbox), sandbox.browser()) };
+
+    let (state, browser) = match timeout_at(deadline, status).await {
+        Ok((Ok(true), browser)) => (State::On, browser),
+        Ok((Ok(false), browser)) => (State::Off, browser),
+        Ok((Err(_), _)) | Err(_) => (State::Unavailable, Browser::Offline),
     };
     let screenshot = db::table("screenshots")
         .select(["id", "address", "created_at"])
@@ -60,34 +70,47 @@ pub async fn load(nano: &Nano, sandbox: &Sandbox, folder: String, file: Option<S
         .first::<Latest>()
         .await?;
 
-    let (mut files, mut preview, mut error) = (None, None, None);
-
-    // Looking never turns it on...
-    if state == State::On {
-        match sandbox.list_files(&nano.sandbox, &folder).await {
-            Ok(listed) => files = Some(listed),
-            Err(failed) => error = Some(failed.to_string()),
-        }
-
-        if let Some(path) = file {
-            let bytes = sandbox.read_file(&nano.sandbox, &path, MAX_PREVIEW_BYTES).await.ok();
-
-            preview = Some(Preview {
-                path,
-                text: bytes.and_then(|bytes| String::from_utf8(bytes).ok()),
-            });
-        }
-    }
-
-    Ok(Computer {
+    let mut computer = Computer {
         state,
-        browser: sandbox.browser().await,
+        browser,
         screenshot,
         folder,
-        files,
-        preview,
-        error,
-    })
+        files: None,
+        preview: None,
+        error: None,
+    };
+
+    if computer.state != State::On {
+        return Ok(computer);
+    }
+
+    let listing = timeout_at(deadline, sandbox.view_folder(&nano.sandbox, &computer.folder));
+    let reading = async {
+        match &file {
+            Some(path) => timeout_at(deadline, sandbox.view_file(&nano.sandbox, path, MAX_PREVIEW_BYTES))
+                .await
+                .map(Result::ok),
+            None => Ok(None),
+        }
+    };
+    let (listed, read) = tokio::join!(listing, reading);
+
+    if listed.is_err() || read.is_err() {
+        computer.error = Some("The computer isn't answering. Try stopping it.".to_owned());
+    }
+
+    match listed {
+        Ok(Ok(files)) => computer.files = Some(files),
+        Ok(Err(failed)) => computer.error = Some(failed.to_string()),
+        Err(_) => {}
+    }
+
+    computer.preview = file.map(|path| Preview {
+        path,
+        text: read.ok().flatten().and_then(|bytes| String::from_utf8(bytes).ok()),
+    });
+
+    Ok(computer)
 }
 
 /// Take a screenshot and keep it, dropping the oldest ones.

@@ -48,7 +48,7 @@ The standard image has no browser, and no network to browse. Build the one that 
 docker build --tag nanocrew-browser docker/browser
 ```
 
-Then set these in `.env` and restart. Files in `/workspace` carry over, but anything a nano installed doesn't.
+Then set these in `.env` and restart.
 
 ```sh
 SANDBOX_IMAGE=nanocrew-browser
@@ -56,11 +56,15 @@ SANDBOX_NETWORK=bridge
 SANDBOX_MEMORY=1g
 ```
 
+Rebuild it now and then with `--pull --no-cache` added, to get security updates for the browser. Nanos move to the new image the next time they use their computer.
+
+A computer is replaced when its image or settings change, and once after upgrading to this version. Files in `/workspace` are kept, but anything a nano installed elsewhere is lost.
+
 ## Security
 
 Nanos run commands a model wrote, so treat this as software for you and people you trust.
 
-- Containers start with no network, no Linux capabilities, and memory, CPU and process limits. `SANDBOX_NETWORK=bridge` gives them internet access, which also lets them reach other machines on your network.
+- Containers start with no network, no Linux capabilities, and memory, CPU and process limits. `SANDBOX_NETWORK=bridge` gives them internet access. A nano can then also reach the machine it runs on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. Block those with firewall rules on the host, in Docker's `DOCKER-USER` chain and in `INPUT`, before you turn this on somewhere that matters.
 - Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.

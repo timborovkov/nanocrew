@@ -8,8 +8,8 @@
 use std::time::Duration;
 
 use app::config::services::SandboxConfig;
-use app::services::sandbox::{Act, Kind, Sandbox};
-use laravel::stream::TryStreamExt;
+use app::services::sandbox::{Act, Kind, Sandbox, Target};
+use laravel::stream::{StreamExt, TryStreamExt};
 
 fn config(image: &str, memory: &str, command_timeout: u64) -> SandboxConfig {
     SandboxConfig {
@@ -264,6 +264,7 @@ while (my $client = $server->accept) {
     my ($path) = $request =~ m{GET (\S*)};
     print $client "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<title>Shop</title><h1>At $path</h1>",
         "<a href=/next>Next</a><input aria-label=Search onchange=\"document.querySelector('h1').textContent = 'Found ' + this.value\">",
+        "<input readonly aria-label=Fixed><p id=keys>none</p><script>onkeydown = e => keys.textContent = 'Pressed ' + e.key</script>",
         "<button onclick=\"document.querySelector('h1').textContent = confirm('Buy it?')\">Buy</button>";
     close $client;
 }
@@ -294,19 +295,26 @@ async fn the_browser_opens_reads_clicks_and_types() -> laravel::Result<()> {
     assert!(sandbox.read_page(&name).await.is_err(), "nothing was open");
     sandbox.run(&name, SITE).await?;
 
-    let page = sandbox.open_page(&name, "http://127.0.0.1:8000/").await?;
+    let home = "http://127.0.0.1:8000/";
+    let on = |reference, label| Target {
+        address: home,
+        reference,
+        label,
+    };
+
+    let page = sandbox.open_page(&name, home).await?;
     let search = target(&page.controls, "Search");
-    let typing = Act::Type {
+    let typing = || Act::Type {
         text: "--json; $(id)",
         submit: true,
     };
-    let typed = sandbox.use_control(&name, &search, "Search", typing).await?;
-    let mislabelled = sandbox.use_control(&name, &search, "Buy", Act::Click).await;
+    let typed = sandbox.use_control(&name, &on(&search, "Search"), typing()).await?;
+    let mislabelled = sandbox.use_control(&name, &on(&search, "Buy"), Act::Click).await;
     let buy = target(&typed.controls, "Buy");
-    let asked = sandbox.use_control(&name, &buy, "Buy", Act::Click).await?;
+    let asked = sandbox.use_control(&name, &on(&buy, "Buy"), Act::Click).await?;
     let next = target(&asked.controls, "Next");
-    let moved = sandbox.use_control(&name, &next, "Next", Act::Click).await?;
-    let stale = sandbox.use_control(&name, &next, "Next", Act::Click).await;
+    let moved = sandbox.use_control(&name, &on(&next, "Next"), Act::Click).await?;
+    let stale = sandbox.use_control(&name, &on(&next, "Next"), Act::Click).await;
     let (address, image) = sandbox.screenshot(&name).await?;
     let user = sandbox
         .run(
@@ -353,6 +361,191 @@ async fn stopping_ends_the_browser_and_it_can_start_again() -> laravel::Result<(
     assert!(!on);
     assert!(!processes.output.contains("chrom"), "{}", processes.output);
     assert_eq!(profiles.output, "1\n");
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the browser's image"]
+async fn an_approved_action_stays_on_the_site_it_was_for() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let name = new_name();
+
+    sandbox.run(&name, SITE).await?;
+    let page = sandbox.open_page(&name, "http://localhost:8000/").await?;
+    let search = target(&page.controls, "Search");
+    let next = target(&page.controls, "Next");
+
+    // The same page, but the owner said yes to it on another site...
+    let elsewhere = |reference, label| Target {
+        address: "http://127.0.0.1:8000/",
+        reference,
+        label,
+    };
+    let typing = Act::Type {
+        text: "secret",
+        submit: true,
+    };
+    let typed = sandbox.use_control(&name, &elsewhere(&search, "Search"), typing).await;
+    let clicked = sandbox.use_control(&name, &elsewhere(&next, "Next"), Act::Click).await;
+    let after = sandbox.read_page(&name).await?;
+    sandbox.destroy(&name).await?;
+
+    for refused in [typed, clicked] {
+        let error = refused.expect_err("it went ahead").to_string();
+        assert!(error.contains("isn't on http://127.0.0.1:8000"), "{error}");
+    }
+
+    assert_eq!(after.address, "http://localhost:8000/");
+    assert!(!after.controls.contains("secret"), "{}", after.controls);
+    assert!(after.text.contains("none"), "{}", after.text);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the browser's image"]
+async fn enter_is_not_pressed_when_typing_fails() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let name = new_name();
+
+    sandbox.run(&name, SITE).await?;
+    let page = sandbox.open_page(&name, "http://127.0.0.1:8000/").await?;
+    let fixed = Target {
+        address: &page.address,
+        reference: &target(&page.controls, "Fixed"),
+        label: "Fixed",
+    };
+    let typing = Act::Type {
+        text: "words",
+        submit: true,
+    };
+    let failed = sandbox.use_control(&name, &fixed, typing).await;
+    let after = sandbox.read_page(&name).await?;
+    sandbox.destroy(&name).await?;
+
+    let error = failed.expect_err("a read-only field took text").to_string();
+    assert!(error.contains("Enter wasn't pressed"), "{error}");
+    assert!(after.text.contains("none"), "{}", after.text);
+
+    Ok(())
+}
+
+/// Whether Docker still has anything for this nano.
+fn leftovers(name: &str) -> String {
+    let filter = format!("name={name}");
+
+    [vec!["ps", "--all", "--quiet"], vec!["volume", "ls", "--quiet"]]
+        .into_iter()
+        .map(|list| docker(&[list, vec!["--filter", &filter]].concat()))
+        .collect()
+}
+
+fn docker(arguments: &[&str]) -> String {
+    let output = std::process::Command::new("docker")
+        .args(arguments)
+        .output()
+        .expect("Docker runs");
+
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn nothing_brings_back_the_computer_of_a_deleted_nano() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+    sandbox.start(&name).await?;
+
+    // Some of these get in before it goes, some while it's going, and some after...
+    let writes = (0..8).map(|turn| {
+        let (sandbox, name) = (&sandbox, &name);
+
+        async move {
+            tokio::time::sleep(Duration::from_millis(turn * 60)).await;
+            sandbox.write_file(name, &format!("{turn}.txt"), b"late").await
+        }
+    });
+    let retiring = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        sandbox.retire(&name).await
+    };
+    let (written, retired) = tokio::join!(laravel::stream::iter(writes).buffered(8).collect::<Vec<_>>(), retiring);
+    retired?;
+
+    assert!(written.last().is_some_and(Result::is_err));
+    assert!(sandbox.run(&name, "ls").await.is_err());
+    assert!(sandbox.start(&name).await.is_err());
+    assert_eq!(leftovers(&name), "");
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn looking_never_starts_a_computer_and_a_reset_one_can_start_again() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+
+    assert!(sandbox.view_folder(&name, "").await.is_err());
+    assert!(sandbox.view_file(&name, "a", 100).await.is_err());
+    assert!(sandbox.stream_file(&name, "a").await.is_err());
+    assert!(sandbox.add_file(&name, "a", b"x").await.is_err());
+    assert!(sandbox.delete_file(&name, "a").await.is_err());
+    assert_eq!(leftovers(&name), "");
+
+    sandbox.write_file(&name, "a", b"x").await?;
+    sandbox.interrupt(&name).await?;
+    assert!(sandbox.view_file(&name, "a", 100).await.is_err());
+    assert!(!sandbox.is_running(&name).await?);
+
+    sandbox.destroy(&name).await?;
+    let fresh = sandbox.list_files(&name, "").await?;
+    sandbox.retire(&name).await?;
+
+    assert!(fresh.entries.is_empty());
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn a_rebuilt_image_replaces_the_container_and_a_missing_one_does_not() -> laravel::Result<()> {
+    let name = new_name();
+    let image = format!("{name}:test");
+    let in_image = |image: &str| Sandbox::docker(config(image, "128m", 20));
+    let build = |line: &str| {
+        let made = docker(&["create", "debian:trixie-slim"]);
+        docker(&[
+            "commit",
+            "--change",
+            &format!("LABEL built={line}"),
+            made.trim(),
+            &image,
+        ]);
+        docker(&["rm", made.trim()]);
+    };
+    let container = || docker(&["container", "inspect", "--format", "{{.Id}}", &name]);
+
+    build("first");
+    in_image(&image).run(&name, "echo kept > note.txt").await?;
+    let first = container();
+    in_image(&image).start(&name).await?;
+    let same = container();
+
+    build("second");
+    let note = in_image(&image).read_file(&name, "note.txt", 100).await?;
+    let second = container();
+
+    let missing = in_image("nanocrew-test-missing:none").start(&name).await;
+    let after = container();
+
+    in_image(&image).destroy(&name).await?;
+    docker(&["image", "rm", "--force", &image]);
+
+    assert_eq!(first, same);
+    assert_ne!(first, second);
+    assert_eq!(note, b"kept\n");
+    assert!(missing.is_err());
+    assert_eq!(second, after);
 
     Ok(())
 }

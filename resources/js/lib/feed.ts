@@ -1,3 +1,4 @@
+import type { ReloadOptions } from '@inertiajs/core';
 import { router } from '@inertiajs/react';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
@@ -8,6 +9,9 @@ const RETRY_DELAY = 3000;
 
 const drafts = new Map<number, Draft>();
 const listeners = new Set<() => void>();
+
+/** What reloads the props that only some pages show, next to the ones that are always live. */
+const extras = new Set<Reloader>();
 
 /**
  * Keep the page up to date with the server. Mounted once, by the layout.
@@ -21,6 +25,7 @@ export function useFeed(): void {
 
 /** Connect, and stay connected until the returned function is called. */
 function openFeed(): () => void {
+    const reload = createReloader({ only: LIVE_PROPS });
     let source: EventSource;
     let retry: ReturnType<typeof setTimeout> | undefined;
 
@@ -41,6 +46,7 @@ function openFeed(): () => void {
         }
 
         reload.request();
+        extras.forEach((extra) => extra.request());
     };
 
     const connect = () => {
@@ -64,11 +70,17 @@ function openFeed(): () => void {
     };
 }
 
-/** Reloads the live props one at a time, so an older answer never lands after a newer one. */
-function createReloader() {
+interface Reloader {
+    request: () => void;
+    stop: () => void;
+}
+
+/** Reloads some props one at a time, so an older answer never lands after a newer one. */
+function createReloader(options: ReloadOptions): Reloader {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let loading = false;
     let again = false;
+    let cancel: (() => void) | undefined;
 
     const request = () => {
         if (loading) {
@@ -81,11 +93,13 @@ function createReloader() {
             timer = undefined;
             loading = true;
             router.reload({
-                only: [...LIVE_PROPS, ...extraProps.keys()],
-                data: Object.assign({}, ...extraProps.values()) as Record<string, string>,
-                preserveUrl: true,
+                ...options,
+                onCancelToken: (token) => {
+                    cancel = token.cancel;
+                },
                 onFinish: () => {
                     loading = false;
+                    cancel = undefined;
 
                     if (again) {
                         again = false;
@@ -96,22 +110,30 @@ function createReloader() {
         }, RELOAD_DELAY);
     };
 
-    return { request, stop: () => clearTimeout(timer) };
+    return {
+        request,
+        stop: () => {
+            clearTimeout(timer);
+            again = false;
+            cancel?.();
+        },
+    };
 }
 
-const reload = createReloader();
-
-/** Props that are only live while something on the page shows them, with the query they need. */
-const extraProps = new Map<string, Record<string, string>>();
-
-/** Keep an optional prop up to date for as long as this is mounted. */
+/**
+ * Keep an optional prop up to date for as long as this is mounted. It loads apart from everything
+ * else, so a slow one never holds up the chat.
+ */
 export function useLiveProp(prop: string, query: Record<string, string>): void {
     useEffect(() => {
-        extraProps.set(prop, query);
+        const reload = createReloader({ only: [prop], data: query, preserveUrl: true });
+
+        extras.add(reload);
         reload.request();
 
         return () => {
-            extraProps.delete(prop);
+            extras.delete(reload);
+            reload.stop();
         };
     }, [prop, query]);
 }
