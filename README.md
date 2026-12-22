@@ -11,7 +11,8 @@ Nanocrew is based on [Rakazo](https://github.com/elie222/rakazo) and built with 
 - Nanos ask before running a command, unless you turn that off for one you trust
 - Nanos remember facts between chats, and you can edit what they remember
 - A nano keeps working if you close the tab, and picks up again if the server restarts
-- Send more messages while it works, or stop it
+- Send more messages while it works and it reads them at its next step, or stop it
+- Send files. They go into the nano's workspace, and the model sees images
 
 Not built yet: scheduled routines, MCP, browser control, and chats with several nanos.
 

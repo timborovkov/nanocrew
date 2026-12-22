@@ -25,12 +25,23 @@ export interface Nano {
     auto_approve: boolean;
 }
 
+/** A file sent with a message. */
+export interface SentFile {
+    id: number;
+    name: string;
+    size: number;
+    image: boolean;
+}
+
 export interface Said {
     kind: 'said';
     key: string;
     by: 'user' | 'assistant';
     text: string;
     trigger: 'message' | 'recovery';
+    files: SentFile[];
+    /** When it was saved. A reply that's still being written has no time yet. */
+    at?: string;
 }
 
 export interface ToolUse {
@@ -60,7 +71,7 @@ export interface Draft {
 export interface Chat {
     entries: Entry[];
     approvals: { id: string }[];
-    queued: { id: number; text: string }[];
+    queued: { id: number; text: string; files: SentFile[] }[];
     draft: Draft;
     working: boolean;
     error: string | null;

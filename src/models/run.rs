@@ -17,6 +17,11 @@ pub struct Run {
     pub prompt_saved: bool,
     /// The owner's answer to the tool calls this run is waiting on.
     pub approved: Option<bool>,
+    /// Whether an earlier run may take this message in while it works.
+    #[default]
+    pub steers: bool,
+    /// Where the message is in the conversation, once an earlier run has taken it in.
+    pub message_id: Option<u64>,
     pub attempts: u32,
     pub error: Option<String>,
     pub created_at: Timestamp,
@@ -42,6 +47,8 @@ pub enum RunStatus {
     Running,
     /// Paused until the owner answers an approval request.
     Waiting,
+    /// Taken in by an earlier run, which answers it.
+    Steered,
     Completed,
     Failed,
     Stopped,

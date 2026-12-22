@@ -6,23 +6,37 @@ use std::time::Duration;
 use laravel::config::Section;
 use laravel::container::singleton;
 use serde::Serialize;
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
-use tokio::time::{Instant, timeout_at};
+use tokio::sync::Notify;
+use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::config::services::SandboxConfig;
 
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;
 
+const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Writes next to the file and then renames, so a command never sees half of one. A lost
+/// connection also ends the input, so the size is checked first.
+const WRITE_SCRIPT: &str = r#"
+    mkdir -p "$(dirname "$1")" &&
+    cat > "$1.part" &&
+    [ "$(wc -c < "$1.part")" -eq "$2" ] &&
+    mv -f "$1.part" "$1"
+"#;
+
 /// Runs each nano's commands inside its own Docker container.
 pub struct Sandbox {
     mode: Mode,
+    /// What a fake was asked to write.
+    written: Mutex<Vec<(String, Vec<u8>)>>,
 }
 
 enum Mode {
     Docker(SandboxConfig),
     Fake(Mutex<Vec<String>>),
-    Endless { interrupted: AtomicBool },
+    Endless { interrupted: AtomicBool, finished: Notify },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -35,24 +49,26 @@ pub struct CommandOutput {
 
 impl Sandbox {
     pub fn docker(config: SandboxConfig) -> Self {
-        Self {
-            mode: Mode::Docker(config),
-        }
+        Self::new(Mode::Docker(config))
     }
 
     /// A sandbox that records commands instead of running them.
     pub fn fake() -> Self {
-        Self {
-            mode: Mode::Fake(Mutex::default()),
-        }
+        Self::new(Mode::Fake(Mutex::default()))
     }
 
     /// A sandbox whose commands run until they're stopped.
     pub fn fake_that_never_finishes() -> Self {
+        Self::new(Mode::Endless {
+            interrupted: AtomicBool::new(false),
+            finished: Notify::new(),
+        })
+    }
+
+    fn new(mode: Mode) -> Self {
         Self {
-            mode: Mode::Endless {
-                interrupted: AtomicBool::new(false),
-            },
+            mode,
+            written: Mutex::default(),
         }
     }
 
@@ -62,7 +78,15 @@ impl Sandbox {
                 ensure_running(config, name).await?;
                 execute(config, name, command).await
             }
-            Mode::Endless { .. } => std::future::pending().await,
+            Mode::Endless { finished, .. } => {
+                finished.notified().await;
+
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    output: "finished".to_owned(),
+                    truncated: false,
+                })
+            }
             Mode::Fake(commands) => {
                 commands
                     .lock()
@@ -78,6 +102,33 @@ impl Sandbox {
         }
     }
 
+    /// Put a file in the workspace, replacing what's there. The path is relative to the workspace.
+    pub async fn write_file(&self, name: &str, path: &str, bytes: &[u8]) -> laravel::Result<()> {
+        if !stays_inside(path) {
+            return Err(laravel::abort_with(422, "That isn't a path inside the workspace."));
+        }
+
+        if let Mode::Docker(config) = &self.mode {
+            ensure_running(config, name).await?;
+
+            return timeout(WRITE_TIMEOUT, write(name, path, bytes))
+                .await
+                .map_err(|_| unavailable("writing a file took too long"))?;
+        }
+
+        self.written
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((path.to_owned(), bytes.to_vec()));
+
+        Ok(())
+    }
+
+    /// The files a fake was asked to write, with their paths.
+    pub fn written(&self) -> Vec<(String, Vec<u8>)> {
+        self.written.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
     /// End everything still running in the container. Files stay, and the next command starts it.
     ///
     /// Dropping `run` only disconnects from the command, which carries on inside the container.
@@ -90,7 +141,7 @@ impl Sandbox {
                     docker(&["kill", name]).await?;
                 }
             }
-            Mode::Endless { interrupted } => interrupted.store(true, Ordering::Relaxed),
+            Mode::Endless { interrupted, .. } => interrupted.store(true, Ordering::Relaxed),
             Mode::Fake(_) => {}
         }
 
@@ -107,9 +158,16 @@ impl Sandbox {
         Ok(())
     }
 
+    /// Let one command of a sandbox made with `fake_that_never_finishes` finish after all.
+    pub fn finish_command(&self) {
+        if let Mode::Endless { finished, .. } = &self.mode {
+            finished.notify_one();
+        }
+    }
+
     /// Whether a sandbox made with `fake_that_never_finishes` was interrupted.
     pub fn was_interrupted(&self) -> bool {
-        matches!(&self.mode, Mode::Endless { interrupted } if interrupted.load(Ordering::Relaxed))
+        matches!(&self.mode, Mode::Endless { interrupted, .. } if interrupted.load(Ordering::Relaxed))
     }
 
     pub fn commands(&self) -> Vec<String> {
@@ -172,6 +230,41 @@ async fn ensure_running(config: &SandboxConfig, name: &str) -> laravel::Result<(
     .await?;
 
     Ok(())
+}
+
+/// Whether a path names something below the folder it's relative to.
+fn stays_inside(path: &str) -> bool {
+    !path.contains('\0')
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+async fn write(name: &str, path: &str, bytes: &[u8]) -> laravel::Result<()> {
+    let mut child = Command::new("docker")
+        .args(["exec", "--interactive", "--workdir", "/workspace", name])
+        // The leading `./` keeps a name that starts with a dash from being read as an option...
+        .args(["sh", "-c", WRITE_SCRIPT, "sh", &format!("./{path}")])
+        .arg(bytes.len().to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(unavailable)?;
+
+    let mut stdin = child.stdin.take().ok_or_else(|| unavailable("no input pipe"))?;
+    // If this fails the script did too, and its own message says more...
+    let sent = stdin.write_all(bytes).await;
+    drop(stdin);
+
+    let output = child.wait_with_output().await.map_err(unavailable)?;
+
+    if !output.status.success() {
+        return Err(unavailable(String::from_utf8_lossy(&output.stderr).trim()));
+    }
+
+    sent.map_err(unavailable)
 }
 
 async fn execute(config: &SandboxConfig, name: &str, command: &str) -> laravel::Result<CommandOutput> {
@@ -259,6 +352,21 @@ fn unavailable(reason: impl std::fmt::Display) -> laravel::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn files_stay_in_the_workspace() {
+        let sandbox = Sandbox::fake();
+
+        for path in ["", "/etc/passwd", "../up", "a/../../b", "a//b", "./a", "a/", "nul\0"] {
+            assert!(
+                sandbox.write_file("nano", path, b"x").await.is_err(),
+                "{path} was allowed"
+            );
+        }
+
+        assert!(sandbox.write_file("nano", "notes/-a b.txt", b"x").await.is_ok());
+        assert_eq!(sandbox.written(), [("notes/-a b.txt".to_owned(), b"x".to_vec())]);
+    }
 
     #[tokio::test]
     async fn long_output_is_cut_off() {

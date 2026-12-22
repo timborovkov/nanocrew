@@ -1,8 +1,11 @@
+use std::collections::HashMap;
+
 use laravel::ai::PendingApproval;
 use serde::Serialize;
 
 use crate::actions::runs;
 use crate::actions::transcripts::{Draft, Entry, Transcript};
+use crate::actions::uploads::{self, Sent};
 use crate::models::{Nano, Run, RunStatus};
 use crate::services::runner::Runner;
 
@@ -23,23 +26,29 @@ pub struct Chat {
 struct Queued {
     id: u64,
     text: String,
+    files: Vec<Sent>,
 }
 
 pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
     let runner = laravel::resolve::<Runner>().await?;
-    let transcript = Transcript::load(nano).await?;
 
+    // Read before the conversation, so a message that's added to it in between is in both and can
+    // be left out here. The other way around, it would be in neither...
     let unfinished = runs::unfinished(vec![nano.id]).await?;
+    let transcript = Transcript::load(nano).await?;
+    let read = transcript.run_ids();
+    let mut files = files_of(&read, &unfinished).await?;
     let waiting = unfinished.iter().any(|run| run.status == RunStatus::Waiting);
 
     let latest = Run::query()
         .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::status.ne(RunStatus::Steered))
         .order_by(Run::id.desc())
         .first()
         .await?;
 
     Ok(Chat {
-        entries: transcript.entries(),
+        entries: transcript.entries(&files),
         approvals: if waiting {
             transcript.pending_approvals()
         } else {
@@ -48,13 +57,26 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
         working: !waiting && !unfinished.is_empty(),
         queued: unfinished
             .into_iter()
-            .filter(|run| !run.prompt_saved)
+            .filter(|run| !run.prompt_saved && !read.contains(&run.id))
             .map(|run| Queued {
                 id: run.id,
                 text: run.prompt,
+                files: files.remove(&run.id).unwrap_or_default(),
             })
             .collect(),
         draft: runner.draft(nano.id),
         error: latest.and_then(|run| run.error),
     })
+}
+
+/// The files each message came with, by run.
+async fn files_of(read: &[u64], unfinished: &[Run]) -> laravel::Result<HashMap<u64, Vec<Sent>>> {
+    let run_ids = read.iter().copied().chain(unfinished.iter().map(|run| run.id));
+    let mut files: HashMap<u64, Vec<Sent>> = HashMap::new();
+
+    for upload in uploads::of_runs(run_ids.collect()).await? {
+        files.entry(upload.run_id).or_default().push(Sent::from(&upload));
+    }
+
+    Ok(files)
 }

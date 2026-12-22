@@ -1,0 +1,33 @@
+import { describe, expect, test } from 'bun:test';
+
+import { choose, fileSize, isAnimatedPng } from '@/lib/files';
+
+const file = (name: string, bytes = 1) => new File([new Uint8Array(bytes)], name);
+
+describe('choose', () => {
+    test('takes files up to the limit', () => {
+        const { files, problem } = choose([file('a'), file('b')], 2);
+
+        expect(files).toHaveLength(2);
+        expect(problem).toBeUndefined();
+    });
+
+    test('says why some were left out', () => {
+        const many = choose([file('a'), file('b')], 3);
+        const big = choose([file('big', 10 * 1024 * 1024 + 1), file('b')], 0);
+
+        expect(many.files.map(({ name }) => name)).toEqual(['a']);
+        expect(many.problem).toContain('4 files');
+        expect(big.files.map(({ name }) => name)).toEqual(['b']);
+        expect(big.problem).toContain('10 MB');
+    });
+});
+
+test('fileSize is short', () => {
+    expect([12, 2048, 1_600_000].map(fileSize)).toEqual(['12 B', '2 KB', '1.5 MB']);
+});
+
+test('isAnimatedPng looks before the picture', async () => {
+    expect(await isAnimatedPng(new File(['PNG IHDR acTL IDAT'], 'a.png'))).toBe(true);
+    expect(await isAnimatedPng(new File(['PNG IHDR IDAT acTL'], 'a.png'))).toBe(false);
+});

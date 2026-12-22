@@ -6,3 +6,4 @@ pub mod registrations;
 pub mod sessions;
 pub mod settings;
 pub mod stops;
+pub mod uploads;

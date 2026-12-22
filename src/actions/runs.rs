@@ -1,15 +1,20 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use laravel::ai::{Agent, Decision, Decisions, Event, PendingPrompt, Stream};
+use laravel::ai::ProviderError;
+use laravel::ai::{Agent, Decision, Decisions, Event, ForUser, PendingPrompt, Stream};
 use laravel::db;
+use laravel::http::UploadedFile;
 use laravel::model::{create, update};
 use laravel::task;
 use serde_json::json;
 use tokio::time::Instant;
 
+use crate::actions::deliveries::{self, Delivery};
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::transcripts::{Draft, Transcript};
+use crate::actions::{steering, uploads};
 use crate::ai::NanoAgent;
 use crate::models::{Nano, Run, RunStatus, Trigger};
 use crate::services::feed::Feed;
@@ -27,16 +32,40 @@ enum Outcome {
 
 /// Queue work for a nano and start on it right away if it's free.
 pub async fn enqueue(nano: &Nano, trigger: Trigger, prompt: &str) -> laravel::Result<Run> {
-    let run = create!(Run {
-        nano: nano,
-        trigger: trigger,
-        status: RunStatus::Queued,
-        prompt: prompt,
-        prompt_saved: false,
-        attempts: 0,
-    })
-    .await?;
+    enqueue_with_files(nano, trigger, prompt, &[]).await
+}
 
+pub async fn enqueue_with_files(
+    nano: &Nano,
+    trigger: Trigger,
+    prompt: &str,
+    files: &[UploadedFile],
+) -> laravel::Result<Run> {
+    let kept = uploads::keep(nano, files).await?;
+
+    let queued = db::transaction(async |_tx| {
+        let run = create!(Run {
+            nano: nano,
+            trigger: trigger,
+            status: RunStatus::Queued,
+            prompt: prompt,
+            prompt_saved: false,
+            steers: trigger == Trigger::Message && steering::allowed(nano).await?,
+            attempts: 0,
+        })
+        .await?;
+
+        uploads::attach(nano, &run, &kept).await?;
+
+        Ok(run)
+    })
+    .await;
+
+    if queued.is_err() {
+        uploads::discard(&kept).await;
+    }
+
+    let run = queued?;
     start(nano).await?;
 
     Ok(run)
@@ -90,23 +119,42 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
 
 /// Queue a run that was cut off, or give up on it if it keeps happening.
 pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
+    let Some(nano) = Nano::find(run.nano_id).await? else {
+        return Ok(());
+    };
+
     // The command it was on may have outlived the server...
-    if let Some(nano) = Nano::find(run.nano_id).await? {
-        interrupt_command(&nano.sandbox).await;
-    }
+    interrupt_command(&nano.sandbox).await;
 
     if retry {
-        update!(run {
+        return update!(run {
             status: RunStatus::Queued
         })
-        .await
-    } else {
-        update!(run {
-            status: RunStatus::Failed,
-            error: Some("This kept getting interrupted, so it was stopped.".to_owned()),
-        })
-        .await
+        .await;
     }
+
+    finish(
+        &run,
+        &nano,
+        RunStatus::Failed,
+        Some("This kept getting interrupted, so it was stopped."),
+    )
+    .await
+}
+
+/// End a run for good.
+async fn finish(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str>) -> laravel::Result<()> {
+    db::transaction(async |_tx| {
+        Run::query()
+            .filter(Run::id.eq(run.id))
+            .update()
+            .status(status)
+            .error(error.map(ToOwned::to_owned))
+            .await?;
+
+        steering::release(nano).await
+    })
+    .await
 }
 
 /// End the command a run was on. A Docker problem is only reported, so the run still ends.
@@ -125,20 +173,13 @@ async fn start(nano: &Nano) -> laravel::Result<()> {
 
 /// Do one claimed run. A failure is saved on the run rather than returned, so the next one starts.
 pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::Result<()> {
-    let sandbox = nano.sandbox.clone();
-
     let outcome = task::select! {
-        outcome = converse(&mut run, nano, progress) => Some(outcome),
+        outcome = converse(&mut run, nano.clone(), progress) => Some(outcome),
         () = progress.stopped() => None,
     };
 
     match outcome {
-        Some(Ok(Outcome::Finished)) => {
-            update!(run {
-                status: RunStatus::Completed
-            })
-            .await?
-        }
+        Some(Ok(Outcome::Finished)) => finish(&run, &nano, RunStatus::Completed, None).await?,
         Some(Ok(Outcome::NeedsApproval)) => {
             update!(run {
                 status: RunStatus::Waiting
@@ -146,20 +187,13 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
             .await?;
         }
         Some(Err(error)) => {
+            let reason = explain(&error, &nano).await?;
             laravel::report(error);
-
-            update!(run {
-                status: RunStatus::Failed,
-                error: Some("Something went wrong. Check your AI provider settings and the server log.".to_owned()),
-            })
-            .await?;
+            finish(&run, &nano, RunStatus::Failed, Some(reason)).await?;
         }
         None => {
-            interrupt_command(&sandbox).await;
-            update!(run {
-                status: RunStatus::Stopped
-            })
-            .await?;
+            interrupt_command(&nano.sandbox).await;
+            finish(&run, &nano, RunStatus::Stopped, None).await?;
         }
     }
 
@@ -169,10 +203,22 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
     Ok(())
 }
 
+/// What to tell the owner about a failed run.
+async fn explain(error: &laravel::Error, nano: &Nano) -> laravel::Result<&'static str> {
+    let refused = error
+        .downcast_ref::<ProviderError>()
+        .is_some_and(|error| matches!(error.status, Some(400 | 413)));
+
+    if refused && deliveries::forget_unanswered_images(nano).await? {
+        return Ok("Your AI provider turned down the message with its image. Try again without the image.");
+    }
+
+    Ok("Something went wrong. Check your AI provider settings and the server log.")
+}
+
 async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Result<Outcome> {
     let transcript = Transcript::load(&nano).await?;
     let pending = transcript.pending_approvals();
-    let conversation_id = nano.conversation_id.clone();
     let participant = (PARTICIPANT, nano.id);
 
     let approved = run.approved;
@@ -182,53 +228,84 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         update!(run { approved: None }).await?;
     }
 
+    let agent = NanoAgent { nano: nano.clone() }
+        .for_user(participant)
+        .resume(nano.conversation_id.clone());
+
     let prompt = if let (Some(approved), false) = (approved, pending.is_empty()) {
         let decisions = pending.iter().fold(Decisions::new(), |decisions, approval| {
             decisions.with(&approval.id, decide(approved))
         });
 
-        NanoAgent { nano }
-            .for_user(participant)
-            .resume(conversation_id)
-            .approvals(decisions)
+        agent.approvals(decisions)
     } else {
         transcript.settle_interrupted_calls(&nano).await?;
 
-        let (trigger, text) = if run.prompt_saved {
-            (Trigger::Recovery, INTERRUPTED)
+        if run.prompt_saved {
+            agent
+                .prompt(INTERRUPTED)
+                .meta(json!({ "trigger": Trigger::Recovery, "run_id": run.id }))
         } else {
-            (run.trigger, run.prompt.as_str())
-        };
-
-        NanoAgent { nano }
-            .for_user(participant)
-            .resume(conversation_id)
-            .prompt(text)
-            .meta(json!({ "trigger": trigger, "run_id": run.id }))
+            deliver(agent, run, &nano, progress).await?
+        }
     };
 
-    let run_id = run.id;
-    let changed = progress.announcer();
+    // Only the owner's own work takes in their messages. Anything else keeps to its task...
+    let prompt = if run.trigger == Trigger::Message {
+        let (run_id, changed) = (run.id, progress.announcer());
+
+        prompt.prepare_step(move |step| {
+            let (nano, changed) = (nano.clone(), changed.clone());
+
+            async move { steering::join(step, &nano, run_id, changed).await }
+        })
+    } else {
+        prompt
+    };
+
+    follow(prompt, progress).await
+}
+
+/// Give the model the message a run is for, with its files.
+async fn deliver(
+    agent: ForUser<NanoAgent>,
+    run: &Run,
+    nano: &Nano,
+    progress: &Progress,
+) -> laravel::Result<PendingPrompt<NanoAgent>> {
+    deliveries::forget_older_images(nano).await?;
+
+    let delivery = Arc::new(Delivery::prepare(nano, run).await?);
+    let prompt = delivery
+        .attachments()
+        .fold(agent.prompt(delivery.text()), PendingPrompt::attach)
+        .meta(json!({ "trigger": run.trigger, "run_id": run.id }));
+
+    let (run_id, conversation_id, changed) = (run.id, nano.conversation_id.clone(), progress.announcer());
 
     // By now the framework has saved the prompt, and it hasn't called the provider yet...
-    let prompt = prompt.on_start(move |_, _, _| {
-        let changed = changed.clone();
+    Ok(prompt.on_start(move |_, _, _| {
+        let (delivery, conversation_id, changed) = (Arc::clone(&delivery), conversation_id.clone(), changed.clone());
 
         async move {
-            let saved = Run::query()
-                .filter(Run::id.eq(run_id))
-                .update()
-                .prompt_saved(true)
-                .await;
+            let saved = db::transaction(async |_tx| {
+                if delivery.has_files() {
+                    delivery.tidy(&conversation_id).await?;
+                }
 
-            match saved {
+                Run::query()
+                    .filter(Run::id.eq(run_id))
+                    .update()
+                    .prompt_saved(true)
+                    .await
+            });
+
+            match saved.await {
                 Ok(_) => changed(),
                 Err(error) => laravel::report(error),
             }
         }
-    });
-
-    follow(prompt, progress).await
+    }))
 }
 
 fn decide(approved: bool) -> Decision {

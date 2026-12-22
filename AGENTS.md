@@ -6,7 +6,7 @@ Self-hosted AI teammates, called nanos. Each nano has a job, a memory, a convers
 
 1. Anything that wants a nano to work calls `actions::runs::enqueue` with a `Trigger`. That saves a row in `runs` and wakes the `Runner`.
 2. `services::runner` works through each nano's queued runs, one at a time per nano, as background work that outlives the request.
-3. `actions::runs` runs `NanoAgent` and follows its events. `run_command` pauses for approval unless the nano's `auto_approve` is on. The run is then `waiting` until `approvals::store` queues it again.
+3. `actions::runs` runs `NanoAgent` and follows its events. `run_command` pauses for approval unless the nano's `auto_approve` is on. The run is then `waiting` until `approvals::store` queues it again. Between steps, `actions::steering` adds messages the owner sent meanwhile. Their runs become `steered`, and go back to `queued` if the run ends before it replies to them.
 4. The framework stores each finished step. `actions::transcripts` turns those rows into what the page shows. Until a step is stored, it's a `Draft`.
 5. `services::feed` tells the owner's open pages that something changed, and they read their props again. Only drafts carry data.
 
@@ -15,8 +15,9 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 ## Rules to keep
 
 - Every handler that takes a `Nano` must check `NanoPolicy::manage`. Other people's nanos are a 404.
-- Work a nano does always goes through `runs::enqueue`, never straight to `NanoAgent`, so it survives a restart.
+- Work a nano does always goes through `runs::enqueue` (`enqueue_with_files` for a message with files), never straight to `NanoAgent`, so it survives a restart.
 - Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens.
+- End a run with `finish` in `actions::runs`, so messages it never replied to are released.
 - An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.
 - After saving something a page shows, call `Feed::changed`. Add the prop's name to `LIVE_PROPS` in `resources/js/lib/feed.ts`.
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
@@ -47,7 +48,7 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/actions/` — Hiring and retiring nanos, doing runs, reading chats and transcripts.
+- `src/actions/` — Hiring and retiring nanos, doing runs, taking in messages and files, reading chats and transcripts.
 - `src/ai/` — The nano agent and its tools.
 - `src/services/` — The Docker sandbox, the runner and the feed.
 - `src/config/` — Application configuration structs.

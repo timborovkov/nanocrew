@@ -1,6 +1,7 @@
 use laravel::db::{self, values};
 use laravel::model::create;
 
+use crate::actions::uploads;
 use crate::models::{Nano, User};
 use crate::services::sandbox::Sandbox;
 
@@ -52,6 +53,8 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox) -> laravel::Result<()> {
         tracing::warn!(sandbox = nano.sandbox, %error, "couldn't remove a retired nano's container");
     }
 
+    let nano_id = nano.id;
+
     db::transaction(async |_tx| {
         db::table("agent_conversation_messages")
             .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
@@ -67,5 +70,6 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox) -> laravel::Result<()> {
     })
     .await?;
 
-    Ok(())
+    // Afterwards, so a file sent meanwhile has no nano to belong to and cleans up after itself...
+    uploads::remove_all(nano_id).await
 }

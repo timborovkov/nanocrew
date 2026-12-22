@@ -1,20 +1,33 @@
-import { useEffect, useRef } from 'react';
+// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
+import { ArrowDownIcon } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 
 import ApprovalCard from '@/components/chat/ApprovalCard';
 import { Bubble, UserBubble } from '@/components/chat/Bubble';
 import ToolBlock from '@/components/chat/ToolBlock';
+import { Button } from '@/components/ui/button';
 import { currentEntries } from '@/lib/chat';
+import { dayHeadings } from '@/lib/days';
 import { useDraft } from '@/lib/feed';
 import type { Chat, Nano } from '@/lib/types';
+import { cn } from '@/lib/utils';
 
 /** How close to the end still counts as reading the latest messages. */
 const NEAR_END = 120;
 
-export default function Conversation({ nano, chat }: { nano: Nano; chat: Chat }) {
+interface Props {
+    nano: Nano;
+    chat: Chat;
+    scroller: RefObject<HTMLDivElement | null>;
+}
+
+export default function Conversation({ nano, chat, scroller }: Props) {
     const entries = currentEntries(chat, useDraft(nano.id));
+    const headings = dayHeadings(entries);
     const waiting = new Set(chat.approvals.map(({ id }) => id));
-    const scroller = useRef<HTMLDivElement>(null);
     const content = useRef<HTMLDivElement>(null);
+    const [atEnd, setAtEnd] = useState(true);
 
     useEffect(() => {
         const box = scroller.current;
@@ -28,6 +41,7 @@ export default function Conversation({ nano, chat }: { nano: Nano; chat: Chat })
 
         const onScroll = () => {
             following = box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END;
+            setAtEnd(following);
         };
 
         // New text pushes the end down. Follow it, unless they scrolled up to read...
@@ -39,43 +53,69 @@ export default function Conversation({ nano, chat }: { nano: Nano; chat: Chat })
 
         box.addEventListener('scroll', onScroll, { passive: true });
         observer.observe(inner);
+        observer.observe(box);
 
         return () => {
             box.removeEventListener('scroll', onScroll);
             observer.disconnect();
         };
-    }, []);
+    }, [scroller]);
 
     return (
-        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
-            <div ref={content} className="mx-auto max-w-3xl space-y-4 px-4 py-6">
-                {entries.length === 0 && chat.queued.length === 0 && (
-                    <p className="py-16 text-center text-body text-muted-foreground">
-                        Say hello, or give {nano.name} something to do.
-                    </p>
-                )}
-                {entries.map((entry) =>
-                    entry.kind === 'said' ? (
-                        <Bubble key={entry.key} entry={entry} />
-                    ) : (
-                        <ToolBlock
-                            key={entry.key}
-                            use={entry}
-                            waiting={waiting.has(entry.id)}
-                            working={chat.working}
-                        />
-                    ),
-                )}
-                {waiting.size > 0 && <ApprovalCard nanoId={nano.id} calls={[...waiting]} />}
-                {chat.error && (
-                    <p role="alert" className="text-body text-destructive">
-                        {chat.error}
-                    </p>
-                )}
-                {chat.queued.map(({ id, text }) => (
-                    <UserBubble key={id} text={text} queued />
-                ))}
+        <div className="relative min-h-0 flex-1">
+            <div ref={scroller} className="h-full overflow-y-auto">
+                <div
+                    ref={content}
+                    className="flex flex-col gap-2 px-4 pt-(--chat-top-clearance) pb-12 md:px-[max(1.75rem,calc((100%-60rem)/2))]"
+                >
+                    {entries.length === 0 && chat.queued.length === 0 && (
+                        <p className="py-16 text-center text-body text-muted-foreground">
+                            Say hello, or give {nano.name} something to do.
+                        </p>
+                    )}
+                    {entries.map((entry) => (
+                        <Fragment key={entry.key}>
+                            {headings.has(entry.key) && (
+                                <h2 className="mt-5 mb-1 text-center text-label text-muted-foreground select-none first:mt-0">
+                                    {headings.get(entry.key)}
+                                </h2>
+                            )}
+                            {entry.kind === 'said' ? (
+                                <Bubble nanoId={nano.id} entry={entry} />
+                            ) : (
+                                <ToolBlock
+                                    use={entry}
+                                    waiting={waiting.has(entry.id)}
+                                    working={chat.working}
+                                />
+                            )}
+                        </Fragment>
+                    ))}
+                    {waiting.size > 0 && <ApprovalCard nanoId={nano.id} calls={[...waiting]} />}
+                    {chat.error && (
+                        <p role="alert" className="py-1 text-body text-destructive">
+                            {chat.error}
+                        </p>
+                    )}
+                    {chat.queued.map(({ id, text, files }) => (
+                        <UserBubble key={id} nanoId={nano.id} text={text} files={files} queued />
+                    ))}
+                </div>
             </div>
+            <Button
+                variant="floating"
+                size="icon-lg"
+                aria-label="Jump to latest"
+                aria-hidden={atEnd}
+                tabIndex={atEnd ? -1 : 0}
+                onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight })}
+                className={cn(
+                    'absolute bottom-11 left-1/2 z-10 -translate-x-1/2 transition-opacity',
+                    atEnd && 'pointer-events-none opacity-0',
+                )}
+            >
+                <ArrowDownIcon />
+            </Button>
         </div>
     );
 }
