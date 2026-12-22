@@ -1,96 +1,105 @@
-/* From Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew. */
+/*
+ * Every raw value the interface uses. Components only see the names, which app.css hands to Tailwind.
+ * Warm greys, led by the orange of the first nano. Text on any surface here keeps 4.5:1.
+ */
+:root {
+    color-scheme: light;
 
-:root,
-[data-theme='dark'] {
-    color-scheme: dark;
-    --background: #0a0a0a;
-    --dialog: #161616;
-    --foreground: #f5f5f5;
-    --card: #232323;
-    --card-foreground: #f5f5f5;
-    --popover: #232323;
-    --popover-foreground: #f5f5f5;
-    --glass-fill: #2c2c2e;
-    --glass-stroke: #fcfcfc26;
-    --primary: #f5f5f5;
-    --primary-foreground: #121212;
-    --secondary: #f5f5f514;
-    --secondary-foreground: #f5f5f5;
-    --chat-user: #3e3e3e;
-    --chat-user-foreground: #f5f5f5;
-    --muted: #232323;
-    --muted-foreground: #f5f5f5a8;
-    --faint-foreground: #f5f5f58a;
-    --accent: #f5f5f51a;
-    --accent-foreground: #f5f5f5;
-    --destructive: #ff6463;
-    --destructive-fill: #cf2b35;
-    --destructive-foreground: #ffffff;
-    --border: #f5f5f51a;
-    --input: #f5f5f538;
-    --ring: #1884fc;
-    --sidebar: #0a0a0a;
-    --sidebar-foreground: #f5f5f5;
-    --sidebar-border: #f5f5f50f;
-    --sidebar-accent: #f5f5f514;
-    --sidebar-accent-foreground: #f5f5f5;
-    --link: #4d9bff;
-    --success: #00ba69;
-    --warning: #e28600;
-    --status-working: #4d9bff;
-    --unread: #4d9bff;
-    --working-dot: #0e9f5a;
-    --overlay: #000000b2;
-    --scrollbar: #f5f5f538;
-    --scrollbar-hover: #f5f5f580;
-    --primary-hover: #dbdbdb;
-    --primary-disabled: #f5f5f521;
-    --radius: 0.75rem;
+    --background: oklch(0.993 0.003 75);
+    --foreground: oklch(0.22 0.014 50);
+    --card: oklch(0.972 0.006 70);
+    --card-foreground: var(--foreground);
+    --popover: oklch(1 0 0);
+    --popover-foreground: var(--foreground);
+    --dialog: var(--popover);
+    --overlay: oklch(0.22 0.014 50 / 30%);
+
+    --primary: oklch(0.55 0.165 38);
+    --primary-foreground: oklch(0.993 0.003 75);
+    --secondary: oklch(0.905 0.014 62);
+    --secondary-foreground: var(--foreground);
+    --muted: oklch(0.952 0.009 67);
+    --muted-foreground: oklch(0.485 0.018 55);
+    --faint-foreground: oklch(0.505 0.018 55);
+    --accent: oklch(0.935 0.018 58);
+    --accent-foreground: var(--foreground);
+
+    --chat-user: oklch(0.91 0.045 58);
+    --chat-user-foreground: oklch(0.27 0.045 42);
+
+    --link: oklch(0.5 0.15 38);
+    --destructive: oklch(0.465 0.185 18);
+    --warning: oklch(0.495 0.105 75);
+    --status-working: oklch(0.475 0.085 172);
+
+    --border: oklch(0.9 0.01 65);
+    --input: oklch(0.83 0.014 60);
+    --ring: oklch(0.6 0.168 40);
+
+    --sidebar: oklch(0.965 0.009 68);
+    --sidebar-foreground: var(--foreground);
+    --sidebar-accent: oklch(0.915 0.022 58);
+    --sidebar-accent-foreground: var(--foreground);
+    --sidebar-border: var(--border);
+
+    /* Squarer than most, like the nanos' faces. */
+    --radius: 0.5rem;
+
+    /* What the chat's floating header covers. */
+    --chat-top-clearance: 4.25rem;
 }
 
-[data-theme='light'] {
-    color-scheme: light;
-    --background: #ffffff;
-    --dialog: #ffffff;
-    --foreground: #1c1c1c;
-    --card: #f2f2f2;
-    --card-foreground: #1c1c1c;
-    --popover: #ffffff;
-    --popover-foreground: #1c1c1c;
-    --glass-fill: #ffffff;
-    --glass-stroke: #14141416;
-    --primary: #1c1c1c;
-    --primary-foreground: #fcfcfc;
-    --secondary: #1c1c1c0f;
-    --secondary-foreground: #1c1c1c;
-    --chat-user: #1c1c1c;
-    --chat-user-foreground: #ffffff;
-    --muted: #f2f2f2;
-    --muted-foreground: #1c1c1cad;
-    --faint-foreground: #1c1c1c8f;
-    --accent: #1c1c1c0f;
-    --accent-foreground: #1c1c1c;
-    --destructive: #cd2834;
-    --destructive-fill: #e72e3b;
-    --destructive-foreground: #ffffff;
-    --border: #1c1c1c1f;
-    --input: #1c1c1c3d;
-    --ring: #1e86fc;
-    --sidebar: #f5f5f5;
-    --sidebar-foreground: #1c1c1c;
-    --sidebar-border: #1c1c1c1f;
-    --sidebar-accent: #1c1c1c14;
-    --sidebar-accent-foreground: #1c1c1c;
-    --link: #0b6dd3;
-    --success: #00854a;
-    --warning: #aa6300;
-    --status-working: #0b6dd3;
-    --unread: #0b6dd3;
-    --working-dot: #10ab61;
-    --overlay: #00000080;
-    --scrollbar: #1c1c1c3d;
-    --scrollbar-hover: #1c1c1c85;
-    --primary-hover: #363636;
-    --primary-disabled: #1c1c1c26;
-    --radius: 0.75rem;
+[data-theme='dark'] {
+    color-scheme: dark;
+
+    --background: oklch(0.175 0.007 50);
+    --foreground: oklch(0.945 0.008 70);
+    --card: oklch(0.212 0.009 50);
+    --popover: oklch(0.235 0.01 50);
+    --overlay: oklch(0.1 0.005 50 / 60%);
+
+    --primary: oklch(0.71 0.15 42);
+    --primary-foreground: oklch(0.19 0.03 40);
+    --secondary: oklch(0.3 0.013 50);
+    --muted: oklch(0.255 0.011 50);
+    --muted-foreground: oklch(0.735 0.015 65);
+    --faint-foreground: oklch(0.69 0.015 60);
+    --accent: oklch(0.295 0.02 48);
+
+    --chat-user: oklch(0.375 0.062 42);
+    --chat-user-foreground: oklch(0.96 0.015 60);
+
+    --link: oklch(0.77 0.125 45);
+    --destructive: oklch(0.755 0.135 18);
+    --warning: oklch(0.8 0.125 78);
+    --status-working: oklch(0.77 0.1 172);
+
+    --border: oklch(0.31 0.013 50);
+    --input: oklch(0.4 0.017 50);
+    --ring: oklch(0.68 0.16 42);
+
+    --sidebar: oklch(0.2 0.009 50);
+    --sidebar-accent: oklch(0.285 0.02 48);
+}
+
+@theme {
+    --font-sans: ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
+    --font-mono: ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;
+
+    --text-label: 0.75rem;
+    --text-label--line-height: 1rem;
+    --text-body-sm: 0.8125rem;
+    --text-body-sm--line-height: 1.125rem;
+    --text-body: 0.875rem;
+    --text-body--line-height: 1.25rem;
+    --text-body-lg: 0.9375rem;
+    --text-body-lg--line-height: 1.4375rem;
+    --text-heading3: 1rem;
+    --text-heading3--line-height: 1.375rem;
+    --text-heading2: 1.25rem;
+    --text-heading2--line-height: 1.625rem;
+    --text-heading2--letter-spacing: -0.01em;
+    --text-heading1: 1.75rem;
+    --text-heading1--line-height: 2.125rem;
+    --text-heading1--letter-spacing: -0.02em;
 }

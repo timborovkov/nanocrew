@@ -1,166 +1,77 @@
-/* Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew. */
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import './tokens.css';
-@import './variants.css';
 @import './chat.css';
 
-@source '../js';
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
-@source not '../../src';
-@source not '../../storage';
-@source not '../../target';
-
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
-
-/* Web type: the system font and one type scale, so sizes stay consistent and a theme can change
-   them in one place. Tailwind's default sizes are switched off; use these. */
-@theme {
-    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --font-mono:
-        ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
-        monospace;
-    --text-*: initial;
-    --text-caption: 11px;
-    --text-caption--line-height: 16px;
-    --text-caption--letter-spacing: 0.005em;
-    --text-label: 12px;
-    --text-label--line-height: 16px;
-    --text-body-sm: 13px;
-    --text-body-sm--line-height: 18px;
-    --text-body: 14px;
-    --text-body--line-height: 20px;
-    --text-body-lg: 15px;
-    --text-body-lg--line-height: 22px;
-    --text-heading3: 17px;
-    --text-heading3--line-height: 24px;
-    --text-heading3--letter-spacing: -0.008em;
-    --text-heading2: 22px;
-    --text-heading2--line-height: 28px;
-    --text-heading2--letter-spacing: -0.012em;
-    --text-heading1: 26px;
-    --text-heading1--line-height: 32px;
-    --text-heading1--letter-spacing: -0.015em;
-    --text-display: 32px;
-    --text-display--line-height: 40px;
-    --text-display--letter-spacing: -0.02em;
-}
+/* Our controls say which way they run in one attribute... */
+@custom-variant data-horizontal (&:where([data-orientation='horizontal']));
+@custom-variant data-vertical (&:where([data-orientation='vertical']));
 
 @theme inline {
     --color-background: var(--background);
-    --color-dialog: var(--dialog);
     --color-foreground: var(--foreground);
     --color-card: var(--card);
     --color-card-foreground: var(--card-foreground);
     --color-popover: var(--popover);
     --color-popover-foreground: var(--popover-foreground);
+    --color-dialog: var(--dialog);
+    --color-overlay: var(--overlay);
     --color-primary: var(--primary);
     --color-primary-foreground: var(--primary-foreground);
-    --color-primary-hover: var(--primary-hover);
-    --color-primary-disabled: var(--primary-disabled);
     --color-secondary: var(--secondary);
     --color-secondary-foreground: var(--secondary-foreground);
-    --color-chat-user: var(--chat-user);
-    --color-chat-user-foreground: var(--chat-user-foreground);
     --color-muted: var(--muted);
     --color-muted-foreground: var(--muted-foreground);
     --color-faint-foreground: var(--faint-foreground);
     --color-accent: var(--accent);
     --color-accent-foreground: var(--accent-foreground);
+    --color-chat-user: var(--chat-user);
+    --color-chat-user-foreground: var(--chat-user-foreground);
+    --color-link: var(--link);
     --color-destructive: var(--destructive);
-    --color-destructive-fill: var(--destructive-fill);
-    --color-destructive-foreground: var(--destructive-foreground);
+    --color-warning: var(--warning);
+    --color-status-working: var(--status-working);
     --color-border: var(--border);
     --color-input: var(--input);
     --color-ring: var(--ring);
     --color-sidebar: var(--sidebar);
     --color-sidebar-foreground: var(--sidebar-foreground);
-    --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent: var(--sidebar-accent);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-    --color-link: var(--link);
-    --color-success: var(--success);
-    --color-warning: var(--warning);
-    --color-status-working: var(--status-working);
-    --color-unread: var(--unread);
-    --color-overlay: var(--overlay);
-    --color-scrollbar: var(--scrollbar);
-    --color-scrollbar-hover: var(--scrollbar-hover);
-    --radius-sm: calc(var(--radius) - 4px);
-    --radius-md: calc(var(--radius) - 2px);
-    --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) + 4px);
-    --radius-2xl: calc(var(--radius) + 8px);
-    --animate-caret-blink: caret-blink 1.25s ease-out infinite;
+    --color-sidebar-border: var(--sidebar-border);
 
-    @keyframes caret-blink {
-        0%,
-        70%,
-        100% {
-            opacity: 1;
-        }
-        20%,
-        50% {
-            opacity: 0;
-        }
-    }
+    --radius-sm: calc(var(--radius) * 0.5);
+    --radius-md: calc(var(--radius) * 0.75);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.25);
+    --radius-2xl: calc(var(--radius) * 1.75);
+    --radius-3xl: calc(var(--radius) * 2.25);
+    --radius-4xl: calc(var(--radius) * 2.75);
 }
 
 @layer base {
     * {
         @apply border-border outline-ring/50;
     }
+
     body {
-        @apply bg-background text-foreground;
+        @apply bg-background text-body text-foreground;
     }
-    button:not(:disabled),
-    [role='button']:not(:disabled) {
-        cursor: pointer;
-    }
-}
 
-/* Glass: a frosted surface for controls that float over content. It has no outline: a soft
-   shadow lifts it off the page, and in dark it sits a step above the page with light on its top
-   edge. It looks the same on every platform. A pressed or open state tints it without losing the
-   frost. */
-:root,
-[data-theme='dark'] {
-    --glass-tint: var(--card);
-    --glass-edge: transparent;
-    --glass-shine: rgb(255 255 255 / 0.1);
-    --glass-drop: rgb(0 0 0 / 0.5);
-}
-
-[data-theme='light'] {
-    --glass-tint: var(--background);
-    --glass-edge: rgb(0 0 0 / 0.04);
-    --glass-shine: transparent;
-    --glass-drop: rgb(0 0 0 / 0.07);
-}
-
-@utility glass {
-    background-color: color-mix(in srgb, var(--glass-tint) 78%, transparent);
-    backdrop-filter: blur(14px) saturate(180%);
-    box-shadow:
-        inset 0 0.5px 0 var(--glass-shine),
-        0 0 0 0.5px var(--glass-edge),
-        0 2px 8px var(--glass-drop);
-    /* An open menu tints its trigger; a toggled panel does not, since the panel shows it. */
-    &:where(:hover, [data-active], [aria-pressed='true'], [aria-haspopup][aria-expanded='true']) {
-        background-image: linear-gradient(var(--accent), var(--accent));
+    ::selection {
+        @apply bg-primary/25;
     }
-    /* Hovering an open or pressed control deepens its tint, so the hover still shows. */
-    &:where(:hover):where(
-            [data-active],
-            [aria-pressed='true'],
-            [aria-haspopup][aria-expanded='true']
-        ) {
-        background-image:
-            linear-gradient(var(--accent), var(--accent)),
-            linear-gradient(var(--accent), var(--accent));
-    }
-    @media (prefers-reduced-transparency: reduce) {
-        background-color: var(--muted);
-        backdrop-filter: none;
+
+    @media (prefers-reduced-motion: reduce) {
+        *,
+        ::before,
+        ::after {
+            scroll-behavior: auto !important;
+            transition-duration: 1ms !important;
+            animation-duration: 1ms !important;
+            animation-iteration-count: 1 !important;
+        }
     }
 }

@@ -28,7 +28,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
                             key={href}
                             href={href}
                             aria-current={url.startsWith(href) ? 'page' : undefined}
-                            className="rounded-lg px-3 py-1.5 text-body text-muted-foreground hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-foreground"
+                            className="rounded-lg px-3 py-1.5 text-body text-muted-foreground hover:text-foreground pointer-coarse:py-2.5 aria-[current=page]:bg-accent aria-[current=page]:text-foreground"
                         >
                             {label}
                         </Link>

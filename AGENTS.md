@@ -40,8 +40,8 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 ## Frontend
 
 - Pages get their data as Inertia props and change it with Inertia visits. Don't add a client-side data store or `fetch` calls.
-- Use `components/ui/` for controls and `Field` for labelled ones. Copy a missing control from Rakazo's `packages/ui-web`.
-- Use the colours and text sizes in `resources/css/`, never raw values, so both themes work.
+- Use `components/ui/` for controls and `Field` for labelled ones. Start a missing one from shadcn/ui's Base UI version (`https://ui.shadcn.com/r/styles/base-nova/<name>.json`), with the first line the others have.
+- Use the colours and text sizes from `resources/css/tokens.css`, never raw values, so both themes work. Text keeps a contrast of 4.5:1. A new text size also goes in `SIZES` in `lib/utils.ts`.
 - Something that opens beside a chat is a panel: add it to `resources/js/panels/index.ts`. A settings page goes in `layouts/SettingsLayout.tsx`. `Settings/Appearance` is a small example.
 - React Doctor must report nothing. Never disable a rule, inline or in config. Fix the code.
 - Put logic in `lib/` with a `bun test` beside it.

@@ -29,7 +29,10 @@ export default function Sidebar({ className }: { className?: string }) {
             )}
         >
             <header className="flex items-center gap-1 px-3 pt-3 pb-2">
-                <Link href="/" className="flex-1 truncate px-2 text-heading3 font-semibold">
+                <Link
+                    href="/"
+                    className="flex-1 truncate px-2 py-1 text-heading3 pointer-coarse:py-2.5 font-semibold"
+                >
                     {props.appName}
                 </Link>
                 <Link href="/nanos/new" aria-label="New nano" className={iconLink}>
