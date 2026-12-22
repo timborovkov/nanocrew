@@ -156,6 +156,11 @@ const LIVE_PROPS = [
     'accountApprovalMode',
     'approvalModel',
     'approvalRules',
+    'telegramBot',
+    'telegramAccount',
+    'pushDevices',
+    'thisDevice',
+    'privateNotifications',
 ];
 
 function subscribe(listener: () => void): () => void {

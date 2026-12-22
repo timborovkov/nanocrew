@@ -1,0 +1,84 @@
+use laravel::inertia::{self, Page, props};
+use laravel::model::update;
+use laravel::prelude::*;
+use laravel::validation::{Sometimes, invalid};
+use serde_json::json;
+
+use crate::actions::telegram::{accounts, bots};
+use crate::models::{Nano, NanoPolicy, TelegramBotPolicy, User};
+
+/// The Messaging page. Everyone sees which bot to write to, and only the install's owner can change it.
+pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let manages_bot = user.can(TelegramBotPolicy::manage, ()).await?;
+    let bot = bots::current().await?.map(|bot| {
+        json!({
+            "username": bot.username,
+            "webhook": bot.webhook_secret.is_some(),
+            "problem": bot.problem.filter(|_| manages_bot),
+        })
+    });
+
+    Ok(inertia::render(
+        "Settings/Messaging",
+        props! {
+            telegramBot => bot,
+            telegramAccount => accounts::of(user.id).await?.map(|account| json!({
+                "name": account.name,
+                "nano_id": account.nano_id,
+                "notices": account.notices,
+                "blocked": account.blocked,
+            })),
+            managesBot => manages_bot,
+            webhookPossible => bots::can_be_called(),
+        },
+    ))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Choices {
+    pub nano_id: Sometimes<u64>,
+    pub notices: Sometimes<bool>,
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<Choices>,
+) -> laravel::Result<Redirect> {
+    let Some(mut account) = accounts::of(user.id).await? else {
+        return Err(laravel::abort(404));
+    };
+
+    if let Some(notices) = input.notices.present().copied() {
+        update!(account { notices: notices }).await?;
+        accounts::tell(user.id).await?;
+    }
+
+    if let Some(nano_id) = input.nano_id.present().copied() {
+        accounts::switch(account, &usable(&user, nano_id).await?).await?;
+    }
+
+    Ok(Redirect::back())
+}
+
+pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
+    let Some(account) = accounts::of(user.id).await? else {
+        return Err(laravel::abort(404));
+    };
+
+    accounts::unlink(account).await?;
+
+    Ok(Redirect::back())
+}
+
+/// One of their own nanos that can answer.
+pub async fn usable(user: &User, nano_id: u64) -> laravel::Result<Nano> {
+    let nano = Nano::find_or_fail(nano_id).await?;
+    user.authorize(NanoPolicy::manage, &nano).await?;
+
+    if nano.archived_at.is_some() {
+        invalid!("nano_id" => "This nano is archived. Restore it first.");
+    }
+
+    Ok(nano)
+}

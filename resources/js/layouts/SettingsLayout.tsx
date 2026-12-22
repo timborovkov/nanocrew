@@ -10,6 +10,8 @@ const PAGES = [
     { href: '/settings/memory', label: 'Memory' },
     { href: '/settings/models', label: 'Models' },
     { href: '/settings/approvals', label: 'Approvals' },
+    { href: '/settings/messaging', label: 'Messaging' },
+    { href: '/settings/notifications', label: 'Notifications' },
     { href: '/settings/timezone', label: 'Timezone' },
 ];
 

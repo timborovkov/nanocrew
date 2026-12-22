@@ -79,6 +79,7 @@ pub async fn change_routine(
         instruction,
         when,
         active,
+        to_telegram: None,
     };
 
     outcome(

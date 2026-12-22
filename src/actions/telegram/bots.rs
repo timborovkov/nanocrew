@@ -1,0 +1,196 @@
+use laravel::db;
+use laravel::model::{create, update};
+use laravel::time::{SignedDuration, Timestamp};
+
+use crate::models::{TelegramBot, TelegramCard, TelegramCode, TelegramOutgoing, User};
+use crate::services::feed::Feed;
+use crate::services::telegram::{Api, Refusal};
+
+/// Where Telegram calls this server, if it does.
+pub const WEBHOOK_ROUTE: &str = "/telegram";
+
+const BAD_TOKEN: &str = "Telegram doesn’t take this token any more. Paste a new one.";
+const TAKEN: &str =
+    "Something else uses this bot too, so messages may not arrive here. Stop it there, or make a new bot.";
+
+/// How long to leave Telegram alone when something is wrong that only a person can fix.
+const PAUSE: SignedDuration = SignedDuration::from_mins(1);
+
+/// The bot, if someone set one up.
+pub async fn current() -> laravel::Result<Option<TelegramBot>> {
+    TelegramBot::query().order_by(TelegramBot::id.asc()).first().await
+}
+
+/// Whether Telegram could call this server. It only calls encrypted addresses.
+pub fn can_be_called() -> bool {
+    laravel::config().app.url.starts_with("https://")
+}
+
+/// Set up a bot, or change how the current one works. Without a token it keeps the one it has.
+///
+/// Returns what's wrong if Telegram doesn't go along with it.
+pub async fn save(token: Option<&str>, by_webhook: bool) -> laravel::Result<Result<(), &'static str>> {
+    let current = current().await?;
+    let token = match (token, &current) {
+        (Some(token), _) => token.trim().to_owned(),
+        (None, Some(bot)) => (*bot.token).clone(),
+        (None, None) => return Ok(Err("Paste the token first.")),
+    };
+
+    if !Api::is_token(&token) {
+        return Ok(Err("That doesn’t look like a token. Copy all of it from BotFather."));
+    }
+
+    let api = Api::new(&token);
+    let me = match api.me().await {
+        Ok(me) => me,
+        Err(refusal) => return Ok(Err(explain(&refusal))),
+    };
+    let Some(username) = me.username else {
+        return Ok(Err("Telegram didn’t say what this bot is called. Try again."));
+    };
+
+    let secret = by_webhook.then(|| laravel::str::random(64));
+
+    // Save it first, because Telegram may call as soon as it knows the secret...
+    db::transaction(async |_tx| {
+        if current.as_ref().is_some_and(|bot| bot.telegram_id != me.id) {
+            forget_messages().await?;
+        }
+
+        match current {
+            Some(mut bot) => {
+                update!(bot {
+                    telegram_id: me.id,
+                    username: username,
+                    token: token.clone(),
+                    webhook_secret: secret.clone(),
+                    problem: None::<String>,
+                    send_after: None::<Timestamp>,
+                    ask_after: None::<Timestamp>,
+                })
+                .await
+            }
+            None => {
+                create!(TelegramBot {
+                    telegram_id: me.id,
+                    username: username,
+                    token: token.clone(),
+                    webhook_secret: secret.clone(),
+                })
+                .await?;
+
+                Ok(())
+            }
+        }
+    })
+    .await?;
+
+    let address = format!("{}/api{WEBHOOK_ROUTE}", laravel::config().app.url.trim_end_matches('/'));
+    let arranged = match &secret {
+        Some(secret) => api.call_back(&address, secret).await,
+        None => api.stop_calling().await,
+    };
+
+    // The menu is only there to help, so it doesn't matter much if this fails...
+    let _ = api.offer_commands().await;
+
+    if arranged.is_err() && by_webhook {
+        note_problem(
+            Some("Telegram couldn’t be told where this server is. Save again, or let the server ask."),
+            None,
+        )
+        .await?;
+
+        return Ok(Err(
+            "Telegram didn’t accept this server’s address. It has to be reachable from the internet.",
+        ));
+    }
+
+    tell_everyone().await?;
+
+    Ok(Ok(()))
+}
+
+/// Forget the bot. People stay linked, in case it comes back with a new token.
+pub async fn remove(bot: TelegramBot) -> laravel::Result<()> {
+    let api = Api::new(&bot.token);
+
+    db::transaction(async |_tx| {
+        forget_messages().await?;
+        TelegramCode::query().delete().await?;
+        bot.delete().await
+    })
+    .await?;
+
+    // If this fails, Telegram's calls are turned down from now on...
+    let _ = api.stop_calling().await;
+
+    tell_everyone().await
+}
+
+/// What another bot was sent or still had to say has nothing to do with this one.
+async fn forget_messages() -> laravel::Result<()> {
+    db::table("telegram_updates").delete().await?;
+    TelegramOutgoing::query().delete().await?;
+    TelegramCard::query().delete().await?;
+
+    Ok(())
+}
+
+/// Write down why the bot doesn't work, and leave Telegram alone for a while. Or that it works again.
+pub async fn note(refusal: Option<&Refusal>) -> laravel::Result<()> {
+    let problem = match refusal {
+        None => None,
+        Some(Refusal::BadToken) => Some(BAD_TOKEN),
+        Some(Refusal::Taken) => Some(TAKEN),
+        Some(_) => return Ok(()),
+    };
+
+    note_problem(problem, problem.map(|_| laravel::now().timestamp() + PAUSE)).await
+}
+
+async fn note_problem(problem: Option<&str>, until: Option<Timestamp>) -> laravel::Result<()> {
+    let Some(mut bot) = current().await? else {
+        return Ok(());
+    };
+
+    if bot.problem.as_deref() == problem && until.is_none() {
+        return Ok(());
+    }
+
+    let is_news = bot.problem.as_deref() != problem;
+
+    update!(bot {
+        problem: problem.map(ToOwned::to_owned),
+        ask_after: until,
+    })
+    .await?;
+
+    if is_news {
+        tell_everyone().await?;
+    }
+
+    Ok(())
+}
+
+/// Everyone's settings say which bot to write to.
+async fn tell_everyone() -> laravel::Result<()> {
+    let feed = laravel::resolve::<Feed>().await?;
+
+    for user_id in User::query().pluck(User::id).await? {
+        feed.shared_changed(user_id);
+    }
+
+    Ok(())
+}
+
+fn explain(refusal: &Refusal) -> &'static str {
+    match refusal {
+        Refusal::BadToken | Refusal::Rejected(_) | Refusal::Blocked => {
+            "Telegram doesn’t know this token. Copy it from BotFather again."
+        }
+        Refusal::TooFast { .. } => "Telegram wants a short break. Try again in a minute.",
+        Refusal::Taken | Refusal::Down => "Telegram can’t be reached right now. Try again in a minute.",
+    }
+}

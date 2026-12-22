@@ -35,6 +35,8 @@ pub enum Entry {
         trigger: Trigger,
         /// The routine it belongs to.
         routine: Option<String>,
+        /// Someone else wrote it, and the owner passed it on.
+        forwarded: bool,
         files: Vec<Sent>,
         at: Timestamp,
     },
@@ -91,6 +93,7 @@ struct Meta {
     trigger: Option<Trigger>,
     run_id: Option<u64>,
     routine: Option<String>,
+    forwarded: Option<bool>,
 }
 
 struct Saved {
@@ -101,6 +104,7 @@ struct Saved {
     trigger: Trigger,
     run_id: Option<u64>,
     routine: Option<String>,
+    forwarded: bool,
     at: Timestamp,
 }
 
@@ -241,6 +245,7 @@ impl Transcript {
                 run_id: meta.run_id,
                 trigger: meta.trigger.unwrap_or(Trigger::Message),
                 routine: meta.routine,
+                forwarded: meta.forwarded.unwrap_or(false),
                 at: row.created_at,
             });
         }
@@ -391,6 +396,7 @@ impl Transcript {
                     text: saved.said.clone(),
                     trigger: saved.trigger,
                     routine: saved.routine.clone(),
+                    forwarded: saved.forwarded,
                     files: saved
                         .asked_by()
                         .and_then(|run_id| files.get(&run_id).cloned())
@@ -409,6 +415,7 @@ impl Transcript {
                         text: text.clone(),
                         trigger: saved.trigger,
                         routine: saved.routine.clone(),
+                        forwarded: false,
                         files: Vec::new(),
                         at: saved.at,
                     }),

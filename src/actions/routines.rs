@@ -64,6 +64,7 @@ pub struct Change {
     pub instruction: Option<String>,
     pub when: Option<When>,
     pub active: Option<bool>,
+    pub to_telegram: Option<bool>,
 }
 
 /// How saving a routine went.
@@ -195,6 +196,7 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
             routine.planned_by_run
         };
         let failures = if resumed { 0 } else { routine.failures };
+        let to_telegram = change.to_telegram.unwrap_or(routine.to_telegram);
         let moved = routine.schedule.is_once() && schedule != routine.schedule;
 
         update!(routine {
@@ -208,6 +210,7 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
             next_run_at: next,
             planned_by_run: by_run,
             failures: failures,
+            to_telegram: to_telegram,
         })
         .await?;
 

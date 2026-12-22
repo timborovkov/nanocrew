@@ -13,12 +13,18 @@ repository = "https://github.com/timborovkov/nanocrew"
 name = "app"
 
 [dependencies]
+# Signs and encrypts notifications. Keep it at the version rustls uses.
+aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc-sys"] }
 base64 = "=0.23.1"
 cronexpr = "=2.0.0"
 futures-util = { version = "0.3", default-features = false }
 hmac = "=0.13.0"
+# Recognises files by their contents. Keep it at the version laravel-rust uses.
+infer = { version = "=0.19.0", default-features = false }
 laravel-rust = { version = "0.5", features = ["ai", "database-sqlite"] }
 mimalloc = "0.1"
+# Reads the Markdown of a reply, to send it with Telegram's own formatting.
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 regex = "1.13.2"
 rmcp = { version = "=3.17.0", default-features = false, features = [
     "client",

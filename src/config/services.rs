@@ -39,6 +39,13 @@ pub struct Connections {
 }
 
 #[derive(Debug, Clone, Section)]
+pub struct Telegram {
+    /// Where Telegram answers. Only someone with a Bot API server of their own changes it.
+    #[env("TELEGRAM_API_URL", default = "https://api.telegram.org")]
+    pub api_url: String,
+}
+
+#[derive(Debug, Clone, Section)]
 pub struct Proxies {
     /// The reverse proxies in front of Nanocrew. Only they can say which address a request is from.
     #[env("TRUSTED_PROXIES", default = TrustedProxies::default())]

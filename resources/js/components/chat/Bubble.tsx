@@ -22,7 +22,14 @@ export function Bubble({ nanoId, entry }: { nanoId: number; entry: Said }) {
     }
 
     if (entry.by === 'user') {
-        return <UserBubble nanoId={nanoId} text={entry.text} files={entry.files} />;
+        return (
+            <UserBubble
+                nanoId={nanoId}
+                text={entry.text}
+                files={entry.files}
+                forwarded={entry.forwarded}
+            />
+        );
     }
 
     return (
@@ -68,12 +75,20 @@ interface UserBubbleProps {
     nanoId: number;
     text: string;
     files: SentFile[];
+    forwarded?: boolean;
     queued?: boolean;
 }
 
-export function UserBubble({ nanoId, text, files, queued = false }: UserBubbleProps) {
+export function UserBubble({
+    nanoId,
+    text,
+    files,
+    forwarded = false,
+    queued = false,
+}: UserBubbleProps) {
     return (
         <div className={cn('flex flex-col items-end gap-2', queued && 'opacity-60')}>
+            {forwarded && <span className="text-label text-muted-foreground">Forwarded</span>}
             {files.length > 0 && <Files nanoId={nanoId} files={files} />}
             {text && (
                 <Row text={text} className="flex-row-reverse">
