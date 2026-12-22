@@ -14,7 +14,6 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.string("approved_fingerprint").nullable();
             table.string("rule");
             table.boolean("offered");
-            table.timestamp("changed_at");
             table.timestamps();
             table.unique(["mcp_server_id", "name"]);
         })

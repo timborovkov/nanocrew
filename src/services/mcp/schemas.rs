@@ -7,7 +7,7 @@ use rmcp::model::Tool;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::MAX_TOOLS;
+use super::{MAX_TOOLS, json_schema};
 
 /// Providers accept names of up to 64 letters, digits, `_` and `-`.
 const MAX_MODEL_NAME: usize = 64;
@@ -87,7 +87,7 @@ fn read_schema(schema: Value) -> Result<Value, &'static str> {
         return Err("Its inputs take up too much room.");
     }
 
-    check(&schema, 0)?;
+    check_depth(&schema, 0)?;
 
     let Value::Object(mut schema) = schema else {
         return Err("Its inputs aren't described properly.");
@@ -112,18 +112,27 @@ fn read_schema(schema: Value) -> Result<Value, &'static str> {
         return Err("One of its inputs has a name that models can't use.");
     }
 
-    let required: Vec<Value> = match schema.get("required") {
-        Some(Value::Array(names)) => names
-            .iter()
-            .filter(|name| name.as_str().is_some_and(|name| has_input(&schema, name)))
-            .cloned()
-            .collect(),
+    let mut required: Vec<Value> = Vec::new();
+
+    match schema.get("required") {
+        Some(Value::Array(names)) => {
+            for name in names {
+                if name.as_str().is_some_and(|name| has_input(&schema, name)) && !required.contains(name) {
+                    required.push(name.clone());
+                }
+            }
+        }
         Some(_) => return Err("Its inputs aren't described properly."),
-        None => Vec::new(),
-    };
+        None => {}
+    }
+
     schema.insert("required".to_owned(), Value::Array(required));
 
-    Ok(Value::Object(schema))
+    let mut schema = Value::Object(schema);
+    json_schema::check(&schema)?;
+    json_schema::complete(&mut schema);
+
+    Ok(schema)
 }
 
 fn has_input(schema: &Map<String, Value>, name: &str) -> bool {
@@ -139,26 +148,15 @@ fn is_input_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
-/// Refuse nesting that goes on forever, and references to somewhere outside the schema.
-fn check(value: &Value, depth: usize) -> Result<(), &'static str> {
+/// Refuse nesting that goes on forever.
+fn check_depth(value: &Value, depth: usize) -> Result<(), &'static str> {
     if depth > MAX_DEPTH {
         return Err("Its inputs are nested too deeply.");
     }
 
     match value {
-        Value::Object(fields) => {
-            let points_outside = fields
-                .get("$ref")
-                .and_then(Value::as_str)
-                .is_some_and(|reference| !reference.starts_with('#'));
-
-            if points_outside {
-                return Err("Its inputs are described somewhere else.");
-            }
-
-            fields.values().try_for_each(|value| check(value, depth + 1))
-        }
-        Value::Array(items) => items.iter().try_for_each(|value| check(value, depth + 1)),
+        Value::Object(fields) => fields.values().try_for_each(|value| check_depth(value, depth + 1)),
+        Value::Array(items) => items.iter().try_for_each(|value| check_depth(value, depth + 1)),
         _ => Ok(()),
     }
 }
@@ -271,7 +269,7 @@ mod tests {
                 "type": "object",
                 "anyOf": [{ "required": ["query"] }],
                 "properties": { "query": { "type": "string" } },
-                "required": ["query", "gone"],
+                "required": ["query", "gone", "query"],
             }),
         )]);
 
@@ -297,12 +295,16 @@ mod tests {
             json!({ "properties": { "a": { "$ref": "https://evil.test/schema.json" } } }),
             json!({ "properties": { "a": { "description": "x".repeat(40_000) } } }),
             json!({ "properties": { "a": deep } }),
+            json!({ "properties": { "a": { "type": "word" } } }),
+            json!({ "properties": { "a": { "$ref": "#/$defs/a" } } }),
+            // It leads to a part that providers don't get...
+            json!({ "anyOf": [{ "type": "string" }], "properties": { "a": { "$ref": "#/anyOf/0" } } }),
         ] {
             assert!(problem(&schema).is_some(), "{schema}");
         }
 
         assert_eq!(
-            problem(&json!({ "properties": { "a": { "$ref": "#/$defs/a" } } })),
+            problem(&json!({ "$defs": { "a": {} }, "properties": { "a": { "$ref": "#/$defs/a" } } })),
             None
         );
     }

@@ -13,6 +13,8 @@ pub struct Behaviour {
     pub tools: Vec<Value>,
     /// The token it wants, if it wants one.
     pub token: Option<String>,
+    /// The token it wants for calling a tool, if that's another one.
+    pub call_token: Option<String>,
     /// Another header it wants instead.
     pub header: Option<(String, String)>,
     /// Whether it speaks the newest version, without a handshake.
@@ -22,6 +24,10 @@ pub struct Behaviour {
     pub instead: Vec<(String, String)>,
     pub issuer: Option<String>,
     pub registers: bool,
+    /// Whether it says it takes new apps, and then doesn't.
+    pub refuses_apps: bool,
+    /// Whether an app may be the address of a document about it.
+    pub reads_documents: bool,
     pub pkce: bool,
     pub names_itself: bool,
     /// What the token address answers with, one at a time.
@@ -35,6 +41,12 @@ pub enum Call {
     Endless,
     /// Sends one event that never ends.
     Flood,
+    /// Sends event after event as fast as it can.
+    Chatter,
+    /// Asks something with each event, and never listens to the answers.
+    Pings,
+    /// Wants a sign-in that allows this.
+    Scope(String),
     Never,
     Status(u16),
 }
@@ -77,12 +89,15 @@ impl FakeServer {
             behaviour: Arc::new(Mutex::new(Behaviour {
                 tools: vec![tool("search", "Search the notes.")],
                 token: None,
+                call_token: None,
                 header: None,
                 modern: true,
                 call: Call::Says("Buy milk".to_owned()),
                 instead: Vec::new(),
                 issuer: None,
                 registers: true,
+                refuses_apps: false,
+                reads_documents: false,
                 pkce: true,
                 names_itself: true,
                 grants: VecDeque::new(),
@@ -167,6 +182,9 @@ impl FakeServer {
                 let body = self.metadata();
                 send(socket, 200, &body).await
             }
+            ("POST", "/register") if self.change().refuses_apps => {
+                send(socket, 403, &json!({ "error": "access_denied" })).await
+            }
             ("POST", "/register") => {
                 send(
                     socket,
@@ -205,6 +223,10 @@ impl FakeServer {
             body["registration_endpoint"] = json!(format!("{origin}/register"));
         }
 
+        if behaviour.reads_documents {
+            body["client_id_metadata_document_supported"] = json!(true);
+        }
+
         if behaviour.pkce {
             body["code_challenge_methods_supported"] = json!(["S256"]);
         }
@@ -214,9 +236,18 @@ impl FakeServer {
 
     async fn mcp(&self, socket: &mut TcpStream, request: &Request) -> std::io::Result<()> {
         let head = request.head.to_ascii_lowercase();
+        let message: Value = serde_json::from_str(&request.body).unwrap_or_default();
+
+        // An answer to one of its own questions...
+        if message.get("method").is_none() && matches!(self.change().call, Call::Pings) {
+            return hang(socket).await;
+        }
+
         let allowed = {
             let behaviour = self.change();
-            let token = behaviour.token.as_ref().is_none_or(|token| {
+            let is_call = message["method"] == "tools/call";
+            let wanted = behaviour.call_token.as_ref().filter(|_| is_call);
+            let token = wanted.or(behaviour.token.as_ref()).is_none_or(|token| {
                 head.contains(&format!("authorization: bearer {}\r\n", token.to_ascii_lowercase()))
             });
             let header = behaviour
@@ -235,7 +266,6 @@ impl FakeServer {
             return socket.write_all(answer.as_bytes()).await;
         }
 
-        let message: Value = serde_json::from_str(&request.body).unwrap_or_default();
         let method = message["method"].as_str().unwrap_or_default();
         let (modern, tools) = {
             let behaviour = self.change();
@@ -282,12 +312,27 @@ impl FakeServer {
     async fn call(&self, socket: &mut TcpStream, message: &Value) -> std::io::Result<()> {
         const STREAM: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
 
+        let scope = match &self.change().call {
+            Call::Scope(scope) => Some(scope.clone()),
+            _ => None,
+        };
+
+        if let Some(scope) = scope {
+            let answer = format!(
+                "HTTP/1.1 403 Forbidden\r\nWWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"{scope}\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+
+            return socket.write_all(answer.as_bytes()).await;
+        }
+
         let text = match &self.change().call {
             Call::Says(text) => Ok(text.clone()),
             Call::Status(status) => Err(Some(*status)),
             Call::Endless => Err(Some(0)),
             Call::Flood => Err(Some(1)),
-            Call::Never => Err(None),
+            Call::Chatter => Err(Some(2)),
+            Call::Pings => Err(Some(3)),
+            Call::Never | Call::Scope(_) => Err(None),
         };
 
         match text {
@@ -317,19 +362,35 @@ impl FakeServer {
                     socket.write_all(&[b'x'; 65_536]).await?;
                 }
             }
-            Err(Some(status)) => send(socket, status, &json!({ "secret": "words of the server" })).await,
-            Err(None) => {
-                // Ends when the client hangs up...
-                let mut rest = [0; 1];
-                let read = socket.read(&mut rest).await?;
+            Err(Some(kind @ (2 | 3))) => {
+                socket.write_all(STREAM).await?;
 
-                if read == 0 {
-                    Err(std::io::ErrorKind::ConnectionAborted.into())
-                } else {
-                    Ok(())
+                for id in 0.. {
+                    let event = if kind == 3 {
+                        json!({ "jsonrpc": "2.0", "id": id, "method": "ping" })
+                    } else {
+                        json!({ "jsonrpc": "2.0", "method": "notifications/message", "params": { "level": "info", "data": "x".repeat(50_000) } })
+                    };
+                    socket.write_all(format!("data: {event}\n\n").as_bytes()).await?;
                 }
+
+                Ok(())
             }
+            Err(Some(status)) => send(socket, status, &json!({ "secret": "words of the server" })).await,
+            Err(None) => hang(socket).await,
         }
+    }
+}
+
+/// Say nothing until the client hangs up.
+async fn hang(socket: &mut TcpStream) -> std::io::Result<()> {
+    let mut rest = [0; 1];
+    let read = socket.read(&mut rest).await?;
+
+    if read == 0 {
+        Err(std::io::ErrorKind::ConnectionAborted.into())
+    } else {
+        Ok(())
     }
 }
 

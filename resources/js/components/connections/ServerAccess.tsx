@@ -1,15 +1,17 @@
 import { router, usePage } from '@inertiajs/react';
+import { useState } from 'react';
 
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { inBackground, inTurn } from '@/lib/saves';
+import { NOT_SAVED, inBackground, inTurn, orSay } from '@/lib/saves';
 import type { Server, SharedProps } from '@/lib/types';
 
 /** Which nanos may use a server. */
 export default function ServerAccess({ server }: { server: Server }) {
     const { crew } = usePage<SharedProps>().props;
     const chosen = new Set(server.nano_ids);
+    const [problem, setProblem] = useState<string>();
 
     function save(access: Pick<Server, 'all_nanos' | 'nano_ids'>) {
         inTurn((done) =>
@@ -21,6 +23,9 @@ export default function ServerAccess({ server }: { server: Server }) {
                     optimistic: (props) => ({
                         server: { ...(props as unknown as { server: Server }).server, ...access },
                     }),
+                    ...orSay(setProblem),
+                    onSuccess: () => setProblem(undefined),
+                    onError: () => setProblem(NOT_SAVED),
                     onFinish: done,
                 },
             ),
@@ -42,6 +47,11 @@ export default function ServerAccess({ server }: { server: Server }) {
                     }
                 />
             </div>
+            {problem && (
+                <p role="alert" className="text-body-sm text-destructive">
+                    {problem}
+                </p>
+            )}
             {!server.all_nanos && (
                 <ul className="space-y-3 px-4">
                     {crew.map(({ id, name }) => (

@@ -23,6 +23,7 @@ const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
     entries,
     approvals: [],
     approvals_in: null,
+    outdated: [],
     queued: [],
     draft: saved,
     working: true,

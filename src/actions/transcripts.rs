@@ -252,16 +252,6 @@ impl Transcript {
             .next()
     }
 
-    /// When the nano sent its latest message.
-    pub fn asked_at(&self) -> Option<Timestamp> {
-        let latest = self.latest_reply()?;
-
-        self.messages
-            .iter()
-            .find(|saved| saved.id == latest)
-            .map(|saved| saved.at)
-    }
-
     /// The tool calls waiting for the owner's answer.
     pub fn pending_approvals(&self) -> Vec<PendingApproval> {
         if !self.awaiting_approval {

@@ -15,6 +15,7 @@ use crate::actions::nanos::PARTICIPANT;
 use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::uploads;
+use crate::ai::connections::Versions;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
 use crate::models::{Nano, Run, RunStatus, Trigger};
 use crate::services::feed::Feed;
@@ -302,10 +303,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     }
 
     let connections = Connections::of(&nano).await?;
-    let changed: Vec<bool> = pending
-        .iter()
-        .map(|approval| connections.changed_since(&approval.tool, transcript.asked_at()))
-        .collect();
+    let versions = connections.versions();
+    let asked_about = Versions::asked_about(run);
     let agent = NanoAgent::new(nano.clone(), browser)
         .taking_in(steering(run, progress))
         .connected_to(connections);
@@ -313,14 +312,11 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let agent = agent.for_user(participant).resume(nano.conversation_id.clone());
 
     let prompt = if let (Some(approved), false) = (approved, pending.is_empty()) {
-        let decisions = pending
-            .iter()
-            .zip(changed)
-            .fold(Decisions::new(), |decisions, (approval, changed)| {
-                let offered = tools.find(&approval.tool).is_some() && !changed;
+        let decisions = pending.iter().fold(Decisions::new(), |decisions, approval| {
+            let offered = tools.find(&approval.tool).is_some() && asked_about.still_has(&versions, &approval.tool);
 
-                decisions.with(&approval.id, decide(approved, offered))
-            });
+            decisions.with(&approval.id, decide(approved, offered))
+        });
 
         agent.approvals(decisions)
     } else {
@@ -341,6 +337,16 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         // Read from the provider's own error, before that's turned into words for the owner...
         Err(error) if RunFailure::may_be_an_image(&error) && deliveries::forget_unanswered_images(&nano).await? => {
             Err(RunFailure::refused_image().into())
+        }
+        Ok(Outcome::NeedsApproval) => {
+            let calls = Transcript::load(&nano).await?.pending_approvals();
+            let asked_about = serde_json::to_value(versions.of_calls(&calls))?;
+            update!(run {
+                asked_about: Some(asked_about)
+            })
+            .await?;
+
+            Ok(Outcome::NeedsApproval)
         }
         result => result.map_err(|error| model.explain(error)),
     }
@@ -395,7 +401,10 @@ fn decide(approved: bool, offered: bool) -> Decision {
     match (approved, offered) {
         (true, true) => Decision::approve(),
         (true, false) => Decision::reject("Your owner said yes, but this tool changed or went away since you asked."),
-        (false, _) => Decision::reject("Your owner said no to this."),
+        (false, true) => Decision::reject("Your owner said no to this."),
+        (false, false) => {
+            Decision::reject("Your owner didn't allow this. The tool changed or went away since you asked.")
+        }
     }
 }
 

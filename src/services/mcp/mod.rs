@@ -1,6 +1,8 @@
 //! Talks to MCP servers over Streamable HTTP. Everything a server says is untrusted: it's limited
 //! in size and time, and never logged.
 
+pub mod json_schema;
+mod meter;
 pub mod oauth;
 mod results;
 pub mod schemas;
@@ -21,6 +23,7 @@ use rmcp::transport::streamable_http_client::{
 use rmcp::{RoleClient, model::ClientCapabilities};
 
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
+use meter::{Meter, MeteredClient};
 use results::Results;
 use schemas::Offered;
 
@@ -78,6 +81,9 @@ pub enum Failure {
 /// An open connection to a server, closed when it's dropped.
 pub struct Session {
     running: RunningService<RoleClient, ClientConfig>,
+    meter: Meter,
+    /// The token it was opened with, to say which one was turned down.
+    token: Option<String>,
     pub tools: Vec<Offered>,
 }
 
@@ -90,13 +96,24 @@ pub struct Returned {
 
 impl Session {
     pub async fn open(address: &Address, credential: &Credential) -> Result<Self, Failure> {
-        let opened = tokio::time::timeout(CONNECT_TIMEOUT, Self::handshake(address, credential));
+        let meter = Meter::new();
+        let opened = tokio::select! {
+            biased;
+            () = meter.overflowed() => Err(Failure::TooLarge),
+            opened = Self::handshake(address, credential, meter.clone()) => opened,
+            () = tokio::time::sleep(CONNECT_TIMEOUT) => Err(Failure::TimedOut),
+        };
 
-        opened.await.unwrap_or(Err(Failure::TimedOut))
+        match opened {
+            // The protocol's own library leaves out that it wasn't allowed to connect...
+            Err(Failure::Unreachable) => Err(address.refusal().await.map_or(Failure::Unreachable, Failure::Address)),
+            opened => opened,
+        }
     }
 
-    async fn handshake(address: &Address, credential: &Credential) -> Result<Self, Failure> {
+    async fn handshake(address: &Address, credential: &Credential, meter: Meter) -> Result<Self, Failure> {
         let client = address.transport().map_err(|_| Failure::Unreachable)?;
+        let client = MeteredClient::new(client, meter.clone());
         let mut config = StreamableHttpClientTransportConfig::with_uri(address.url.as_str())
             .max_json_response_size(MAX_RESPONSE_BYTES)
             .max_sse_event_size(MAX_RESPONSE_BYTES)
@@ -128,16 +145,29 @@ impl Session {
 
         Ok(Self {
             running,
+            meter,
+            token: match credential {
+                Credential::Bearer(token) => Some(token.clone()),
+                _ => None,
+            },
             tools: schemas::read(listed.items),
         })
     }
 
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+
     pub async fn call(&self, tool: &str, arguments: JsonObject) -> Result<Returned, Failure> {
         let request = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
-        let answer = tokio::time::timeout(CALL_TIMEOUT, self.running.call_tool_once(request))
-            .await
-            .map_err(|_| Failure::TimedOut)?
-            .map_err(|error| read_error(&error))?;
+        self.meter.reset();
+
+        let answer = tokio::select! {
+            biased;
+            () = self.meter.overflowed() => return Err(Failure::TooLarge),
+            answer = self.running.call_tool_once(request) => answer.map_err(|error| read_error(&error))?,
+            () = tokio::time::sleep(CALL_TIMEOUT) => return Err(Failure::TimedOut),
+        };
 
         Ok(match answer {
             CallToolResponse::Complete(result) => Results::read(result),
@@ -178,6 +208,16 @@ pub fn read_header_name(name: &str) -> Option<HeaderName> {
 }
 
 impl Failure {
+    /// The same as [`Self::explain`], for a server that has no name yet.
+    pub fn explain_unnamed(&self) -> String {
+        let text = self.explain("this server");
+
+        match text.strip_prefix("this") {
+            Some(rest) => format!("This{rest}"),
+            None => text,
+        }
+    }
+
     /// Say what went wrong, to the owner or to the nano. `name` is what the owner calls the server.
     pub fn explain(&self, name: &str) -> String {
         match self {

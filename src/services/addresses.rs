@@ -137,6 +137,17 @@ impl Address {
         .build()
     }
 
+    /// Why nothing may connect to this address, going by where its name leads now.
+    pub async fn refusal(&self) -> Option<&'static str> {
+        let url = reqwest::Url::parse(&self.url).ok()?;
+        let reach = Reach {
+            trusted: self.trusted,
+            encrypted: url.scheme() == "https",
+        };
+
+        reach.look_up(url.domain()?).await.ok()?.err()
+    }
+
     /// The same server with `/v1` at the end, if the address is only a host.
     pub fn with_version(&self) -> Option<Self> {
         let bare = reqwest::Url::parse(&self.url).is_ok_and(|url| url.path() == "/");
@@ -200,6 +211,24 @@ impl Reach {
             Err(NEEDS_HTTPS)
         }
     }
+
+    /// The addresses behind a name that may be used, or why none may.
+    async fn look_up(self, name: &str) -> std::io::Result<Result<Vec<SocketAddr>, &'static str>> {
+        let mut refusal = None;
+        let mut allowed = Vec::new();
+
+        for found in tokio::net::lookup_host((name, 0)).await? {
+            match self.check(found.ip()) {
+                Ok(()) => allowed.push(found),
+                Err(reason) => refusal = Some(reason),
+            }
+        }
+
+        Ok(match refusal {
+            Some(reason) if allowed.is_empty() => Err(reason),
+            _ => Ok(allowed),
+        })
+    }
 }
 
 impl Resolve for Reach {
@@ -207,20 +236,9 @@ impl Resolve for Reach {
         let reach = *self;
 
         Box::pin(async move {
-            let mut refusal = None;
-            let mut allowed: Vec<SocketAddr> = Vec::new();
+            let allowed = reach.look_up(name.as_str()).await??;
 
-            for found in tokio::net::lookup_host((name.as_str(), 0)).await? {
-                match reach.check(found.ip()) {
-                    Ok(()) => allowed.push(found),
-                    Err(reason) => refusal = Some(reason),
-                }
-            }
-
-            match refusal {
-                Some(reason) if allowed.is_empty() => Err(reason.into()),
-                _ => Ok(Box::new(allowed.into_iter()) as Addrs),
-            }
+            Ok(Box::new(allowed.into_iter()) as Addrs)
         })
     }
 }

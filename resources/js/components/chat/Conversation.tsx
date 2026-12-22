@@ -28,8 +28,11 @@ export default function Conversation({ nano, chat, services, scroller }: Props) 
     const headings = dayHeadings(entries);
     const waiting = new Set(chat.approvals.map(({ id }) => id));
     const asked = entries.flatMap((entry) =>
-        entry.kind === 'used' && !entry.output && waiting.has(entry.id) ? [entry.tool] : [],
+        entry.kind === 'used' && !entry.output && waiting.has(entry.id)
+            ? [{ id: entry.id, tool: entry.tool }]
+            : [],
     );
+    const outdated = new Set(chat.outdated);
     const content = useRef<HTMLDivElement>(null);
     const [atEnd, setAtEnd] = useState(true);
 
@@ -103,10 +106,13 @@ export default function Conversation({ nano, chat, services, scroller }: Props) 
                     ))}
                     {waiting.size > 0 && (
                         <ApprovalCard
-                            nanoId={nano.id}
+                            nano={nano}
                             messageId={chat.approvals_in}
                             calls={[...waiting]}
-                            tools={asked}
+                            tools={asked.map(({ tool }) => tool)}
+                            outdated={asked
+                                .filter(({ id }) => outdated.has(id))
+                                .map(({ tool }) => tool)}
                             services={services}
                         />
                     )}

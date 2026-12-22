@@ -1,4 +1,6 @@
 use laravel::cache;
+use laravel::db;
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::task;
@@ -80,12 +82,19 @@ pub async fn begin(
     }
 
     let redirect = redirect_address();
-    let client = match typed {
-        Some(typed) => Ok(found.typed_client(typed.id, typed.secret)),
-        None => match before.and_then(|server| known_client(server, &found)) {
-            Some(client) => Ok(client),
-            None => found.register(address, &redirect, document_address().as_deref()).await,
-        },
+    let stuck = stuck_client(session, user_id, address);
+    let stuck = stuck.as_ref().map(|client| client.id.as_str());
+    let known = before
+        .and_then(|server| known_client(server, &found, &redirect))
+        .filter(|client| client.typed || stuck != Some(&client.id));
+    let client = match (typed, known) {
+        (Some(typed), _) => Ok(found.typed_client(typed.id, typed.secret, &redirect)),
+        (None, Some(client)) => Ok(client),
+        (None, None) => {
+            found
+                .new_client(address, &redirect, document_address().as_deref(), stuck)
+                .await
+        }
     };
     let client = match client {
         Ok(client) => client,
@@ -119,13 +128,28 @@ pub async fn begin(
 }
 
 /// The client from the last sign-in. It only means something to the issuer it's from.
-fn known_client(server: &McpServer, found: &Found) -> Option<Client> {
+fn known_client(server: &McpServer, found: &Found, redirect: &str) -> Option<Client> {
     let grant = read_grant(server)?;
 
-    (grant.found.issuer == found.issuer && !grant.client.is_expired()).then_some(grant.client)
+    (grant.found.issuer == found.issuer && grant.client.works_for(redirect)).then_some(grant.client)
 }
 
-fn join_scopes(first: Option<&str>, second: &str) -> String {
+/// The client of a sign-in to this server that never came back. The issuer may have shown an error
+/// instead, for example because it forgot the client, and then using it again leads nowhere.
+fn stuck_client(session: &Session, user_id: u64, address: &Address) -> Option<Client> {
+    let pending = read_pending(session)?;
+
+    (pending.user_id == user_id && pending.address == address.url && !pending.client.typed).then_some(pending.client)
+}
+
+fn read_pending(session: &Session) -> Option<Pending> {
+    let saved = session.get::<String>(SESSION_KEY)?;
+    let saved = laravel::crypt::decrypt_string(&saved).ok()?;
+
+    serde_json::from_str(&saved).ok()
+}
+
+pub fn join_scopes(first: Option<&str>, second: &str) -> String {
     let mut scopes: Vec<&str> = Vec::new();
 
     for scope in first.unwrap_or_default().split(' ').chain(second.split(' ')) {
@@ -145,12 +169,9 @@ pub async fn finish(
     callback: Callback,
 ) -> laravel::Result<Result<(Purpose, Address, Grant), Problem>> {
     let too_late = || Ok(Err(Problem::Other(TOO_LATE.to_owned())));
-    let saved = session
-        .get::<String>(SESSION_KEY)
-        .and_then(|saved| laravel::crypt::decrypt_string(&saved).ok())
-        .and_then(|saved| serde_json::from_str::<Pending>(&saved).ok());
+    let waiting = read_pending(session).filter(|pending| pending.state == state && pending.user_id == user_id);
 
-    let Some(pending) = saved.filter(|pending| pending.state == state && pending.user_id == user_id) else {
+    let Some(pending) = waiting else {
         return too_late();
     };
 
@@ -164,10 +185,15 @@ pub async fn finish(
         Ok(address) => address,
         Err(reason) => return Ok(Err(Problem::Other(reason.to_owned()))),
     };
+    let client = pending.client.clone();
     let grant = pending
         .found
         .redeem(&address, pending.client, callback, &pending.redirect, &pending.verifier)
         .await;
+
+    if let (Err(Problem::RefusedClient { .. }), Purpose::Again { server_id }) = (&grant, &pending.purpose) {
+        forget_client(*server_id, &client).await?;
+    }
 
     Ok(grant.map(|grant| (pending.purpose, address, grant)))
 }
@@ -238,21 +264,81 @@ async fn renew_alone(
         return Ok(Ok(Credential::Bearer(grant.access_token)));
     }
 
+    let client = grant.client.clone();
+
     match grant.renew(address).await {
         Ok(grant) => {
-            // Unless its owner signed in again meanwhile, or removed it...
-            McpServer::query()
+            let saved = McpServer::query()
                 .filter(McpServer::id.eq(server.id))
                 .filter(McpServer::version.eq(&server.version))
                 .update()
                 .encrypted_secret(Some(laravel::crypt::encrypt_string(&write_grant(&grant)?)?))
                 .await?;
 
-            Ok(Ok(Credential::Bearer(grant.access_token)))
+            if saved == 1 {
+                return Ok(Ok(Credential::Bearer(grant.access_token)));
+            }
+
+            // Its owner signed in again meanwhile, or removed it, so nothing would ever end this one...
+            end(grant, address.clone());
+
+            let latest = McpServer::find(server_id).await?;
+            let latest = latest.and_then(|server| read_grant(&server));
+
+            Ok(match latest.filter(|grant| grant.is_fresh(rejected)) {
+                Some(grant) => Ok(Credential::Bearer(grant.access_token)),
+                None => Err(Failure::NeedsSignIn),
+            })
+        }
+        Err(NotRenewed::RefusedClient) => {
+            forget_client(server_id, &client).await?;
+
+            Ok(Err(Failure::NeedsSignIn))
         }
         Err(NotRenewed::Ended) => Ok(Err(Failure::NeedsSignIn)),
         Err(NotRenewed::Later(failure)) => Ok(Err(failure)),
     }
+}
+
+/// Don't use a client for the next sign-in, because the issuer doesn't accept it any more.
+async fn forget_client(server_id: u64, client: &Client) -> laravel::Result<()> {
+    db::transaction(async |_tx| {
+        let Some(mut server) = McpServer::find(server_id).await? else {
+            return Ok(());
+        };
+        let Some(mut grant) = read_grant(&server).filter(|grant| grant.client.is(client)) else {
+            return Ok(());
+        };
+
+        grant.client.refused = true;
+        let secret = laravel::crypt::encrypt_string(&write_grant(&grant)?)?;
+
+        update!(server {
+            encrypted_secret: Some(secret)
+        })
+        .await
+    })
+    .await
+}
+
+/// Use a new sign-in for a server, and end the one it had. Returns false if the server is gone.
+pub async fn replace(server: &McpServer, address: &Address, grant: Grant) -> laravel::Result<bool> {
+    let Some(before) = connections::replace_secret(server, &write_grant(&grant)?).await? else {
+        end(grant, address.clone());
+
+        return Ok(false);
+    };
+
+    if let Some(old) = read_grant(&before).filter(|old| !old.shares_a_token_with(&grant)) {
+        end(old, address.clone());
+    }
+
+    Ok(true)
+}
+
+/// End a sign-in at its issuer. Nobody has to wait for one that may be down.
+pub fn end(grant: Grant, address: Address) {
+    task::spawn(async move { grant.revoke(&address).await });
 }
 
 pub fn write_grant(grant: &Grant) -> laravel::Result<String> {
@@ -267,15 +353,24 @@ fn read_grant(server: &McpServer) -> Option<Grant> {
 
 /// Remove a server, and end its sign-in where the server can do that.
 pub async fn remove(server: McpServer) -> laravel::Result<()> {
-    let grant = read_grant(&server).filter(|_| server.sign_in == SignIn::Oauth);
     let address = connections::read_address(server.user_id, &server.address).await?;
+    let user_id = server.user_id;
 
-    server.delete().await?;
+    // Read again, because its sign-in may have been renewed a moment ago...
+    let grant = db::transaction(async |_tx| {
+        let Some(server) = McpServer::find(server.id).await? else {
+            return Ok(None);
+        };
+        let grant = read_grant(&server);
+        server.delete().await?;
+
+        Ok(grant)
+    })
+    .await?;
 
     if let (Some(grant), Ok(address)) = (grant, address) {
-        // Its owner needn't wait for a server that may be down...
-        task::spawn(async move { grant.revoke(&address).await });
+        end(grant, address);
     }
 
-    Ok(())
+    connections::tell(user_id).await
 }

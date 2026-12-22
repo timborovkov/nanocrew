@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import WholeTool from '@/components/connections/WholeTool';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -17,6 +18,7 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import { reveal } from '@/lib/reveal';
+import { NOT_SAVED, orSay } from '@/lib/saves';
 import type { ServerTool, ToolRule } from '@/lib/types';
 
 const RULES: Record<ToolRule, string> = {
@@ -37,6 +39,7 @@ interface Props {
 export default function ServerTools({ serverId, tools }: Props) {
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string>();
+    const leftOut = tools.filter(({ left_out }) => left_out).length;
     const unseen = tools.filter(({ review }) => review !== 'seen');
 
     // What was on screen goes along, so a choice can't count for something that just changed...
@@ -47,10 +50,11 @@ export default function ServerTools({ serverId, tools }: Props) {
             {
                 preserveScroll: true,
                 preserveState: true,
+                ...orSay(setError),
                 onStart: () => setSaving(true),
                 onSuccess: () => setError(undefined),
                 onError: (errors) => {
-                    setError(errors.rule ?? 'That didn’t save. Try again.');
+                    setError(errors.rule ?? NOT_SAVED);
                     router.reload();
                 },
                 onFinish: () => setSaving(false),
@@ -101,6 +105,7 @@ export default function ServerTools({ serverId, tools }: Props) {
                     </Button>
                 </div>
             )}
+            {leftOut > 0 && <LeftOut count={leftOut} />}
             {error && (
                 <p role="alert" className="text-body-sm text-destructive">
                     {error}
@@ -112,7 +117,7 @@ export default function ServerTools({ serverId, tools }: Props) {
             <ul className="divide-y rounded-xl border empty:hidden">
                 {tools.map((tool) => (
                     <li key={tool.id} className="flex items-start gap-4 p-4">
-                        <ToolText tool={tool} />
+                        <ToolSummary tool={tool} />
                         <Select
                             value={tool.rule}
                             items={RULES}
@@ -141,8 +146,18 @@ export default function ServerTools({ serverId, tools }: Props) {
     );
 }
 
-function ToolText({ tool }: { tool: ServerTool }) {
-    const { name, description, inputs, review, read_only, problem } = tool;
+function LeftOut({ count }: { count: number }) {
+    return (
+        <p className="rounded-xl bg-muted px-4 py-3 text-body">
+            {count === 1 ? '1 tool is' : `${count} tools are`} left out for some of your nanos. A
+            nano has room for 100 tools, or fewer long ones, from all its connections together.
+            Block the ones they don’t need to make room.
+        </p>
+    );
+}
+
+function ToolSummary({ tool }: { tool: ServerTool }) {
+    const { name, description, inputs, review, read_only, problem, left_out, says_more } = tool;
 
     return (
         <div className="min-w-0 flex-1 space-y-1">
@@ -150,6 +165,7 @@ function ToolText({ tool }: { tool: ServerTool }) {
                 <code className="font-mono text-body-sm break-all">{reveal(name)}</code>
                 {review !== 'seen' && <Badge>{review === 'new' ? 'New' : 'Changed'}</Badge>}
                 {read_only && <Badge variant="secondary">Says it only reads</Badge>}
+                {left_out && <Badge variant="outline">Left out</Badge>}
             </p>
             {problem && (
                 <p className="text-body-sm text-destructive">It can’t be used. {problem}</p>
@@ -171,6 +187,14 @@ function ToolText({ tool }: { tool: ServerTool }) {
                         ))}
                     </ul>
                 </details>
+            )}
+            {!problem && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1">
+                    <WholeTool tool={tool} />
+                    {says_more && (
+                        <p className="text-body-sm">It tells the nano more than you see here.</p>
+                    )}
+                </div>
             )}
         </div>
     );

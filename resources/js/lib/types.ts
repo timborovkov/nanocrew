@@ -127,6 +127,8 @@ export interface Chat {
     approvals: { id: string }[];
     /** The message those calls are in. */
     approvals_in: number | null;
+    /** The ones that can't go ahead, whatever the answer is, because the tool changed or is gone. */
+    outdated: string[];
     queued: { id: number; text: string; files: SentFile[] }[];
     draft: Draft;
     working: boolean;
@@ -168,8 +170,20 @@ export interface ServerTool {
     review: Review;
     /** Why it can't be used. */
     problem: string | null;
+    /** Whether some nano has too many tools to get this one too. */
+    left_out: boolean;
+    /** Whether nanos get text about it that isn't here. */
+    says_more: boolean;
     /** Sent back with a choice, so it only counts for what was on screen. */
     fingerprint: string;
+}
+
+/** Everything a nano is told about a tool. */
+export interface ToolText {
+    id: number;
+    name: string;
+    description: string;
+    inputs: unknown;
 }
 
 /** What a chat needs to describe calls to connected servers. */

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use laravel::db;
 use laravel::model::{create, update};
@@ -6,16 +6,20 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::actions::sign_ins;
+use crate::actions::{sign_ins, tool_places};
 use crate::ai::chosen_model::is_install_owner;
 use crate::config::services::Connections as Settings;
 use crate::models::{McpServer, McpTool, Nano, Review, SignIn, ToolRule, User};
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
+use crate::services::feed::Feed;
 use crate::services::mcp::schemas::{self, Offered};
-use crate::services::mcp::{Credential, Failure, Session};
+use crate::services::mcp::{Credential, Failure, Session, json_schema};
 
 const OWN_NETWORK_IS_OFF: &str = "That address is on this server's own network. To use those, set \
                                   CONNECTIONS_ON_OWN_NETWORK=true in Nanocrew's settings file and restart.";
+
+/// What a sign-in may ask for in all.
+const MAX_SCOPE_BYTES: usize = 2000;
 
 /// A connected server as its owner sees it. Its secret never leaves the server.
 #[derive(Serialize)]
@@ -46,6 +50,10 @@ pub struct ToolCard {
     rule: ToolRule,
     review: Review,
     problem: Option<String>,
+    /// Whether some nano can't use it, because its connections have more tools than it has room for.
+    left_out: bool,
+    /// Whether nanos get text about it that isn't here.
+    says_more: bool,
     /// Sent back with a choice, so it only counts for what its owner saw.
     fingerprint: String,
 }
@@ -55,6 +63,15 @@ struct InputCard {
     name: String,
     description: String,
     required: bool,
+}
+
+/// Everything a model is told about a tool, to the letter.
+#[derive(Serialize)]
+pub struct ToolText {
+    id: u64,
+    name: String,
+    description: String,
+    inputs: Value,
 }
 
 /// What a chat needs to describe calls to connected servers.
@@ -112,6 +129,7 @@ pub async fn card(server: McpServer) -> laravel::Result<ServerCard> {
 /// The tools a server has today. The ones that say they only read come first.
 pub async fn tool_cards(server: &McpServer) -> laravel::Result<Vec<ToolCard>> {
     let mut tools = tools_of(server).await?;
+    let left_out = left_out(server).await?;
     tools.sort_by_key(|tool| (tool.review() == Review::Seen, !tool.read_only, tool.name.clone()));
 
     Ok(tools
@@ -119,6 +137,8 @@ pub async fn tool_cards(server: &McpServer) -> laravel::Result<Vec<ToolCard>> {
         .map(|tool| ToolCard {
             review: tool.review(),
             inputs: inputs(&tool.input_schema),
+            left_out: left_out.contains(&tool.id),
+            says_more: tool.problem.is_none() && json_schema::says_more(&tool.input_schema),
             id: tool.id,
             name: tool.name,
             description: tool.description,
@@ -128,6 +148,60 @@ pub async fn tool_cards(server: &McpServer) -> laravel::Result<Vec<ToolCard>> {
             fingerprint: tool.fingerprint,
         })
         .collect())
+}
+
+pub async fn tool_text(server: &McpServer, tool_id: u64) -> laravel::Result<Option<ToolText>> {
+    let tools = tools_of(server).await?;
+
+    Ok(tools.into_iter().find(|tool| tool.id == tool_id).map(|tool| ToolText {
+        id: tool.id,
+        name: schemas::model_name(&server.slug, &tool.name),
+        description: describe(server, &tool),
+        inputs: tool.input_schema,
+    }))
+}
+
+/// A tool's description as models get it.
+pub fn describe(server: &McpServer, tool: &McpTool) -> String {
+    format!("From {}: {}", server.name, tool.description)
+}
+
+/// The tools of a server that at least one nano has no room for.
+async fn left_out(server: &McpServer) -> laravel::Result<HashSet<u64>> {
+    let nanos = Nano::query().filter(Nano::user_id.eq(server.user_id)).get().await?;
+    let mut offers = Vec::new();
+
+    for other in servers(server.user_id).await? {
+        let chosen: Vec<u64> = other.nanos().get().await?.into_iter().map(|nano| nano.id).collect();
+        let tools: Vec<McpTool> = usable_tools(&other).await?;
+
+        offers.push((other, chosen, tools));
+    }
+
+    let mut seen: HashSet<Vec<u64>> = HashSet::new();
+    let mut left_out = HashSet::new();
+
+    for nano in nanos {
+        let (ids, tools): (Vec<_>, Vec<_>) = offers
+            .iter()
+            .filter(|(other, chosen, _)| other.all_nanos || chosen.contains(&nano.id))
+            .map(|(other, _, tools)| (other.id, tools.clone()))
+            .unzip();
+
+        // Most nanos have the same connections...
+        if !seen.insert(ids.clone()) {
+            continue;
+        }
+
+        let places = tool_places::share_out(&tools);
+
+        if let Some(index) = ids.iter().position(|id| *id == server.id) {
+            let without = tools[index].iter().zip(&places[index]).filter(|(_, place)| !**place);
+            left_out.extend(without.map(|(tool, _)| tool.id));
+        }
+    }
+
+    Ok(left_out)
 }
 
 fn inputs(schema: &Value) -> Vec<InputCard> {
@@ -190,16 +264,42 @@ pub async fn tools_of(server: &McpServer) -> laravel::Result<Vec<McpTool>> {
         .await
 }
 
+pub async fn usable_tools(server: &McpServer) -> laravel::Result<Vec<McpTool>> {
+    Ok(tools_of(server).await?.into_iter().filter(McpTool::is_usable).collect())
+}
+
 /// Read an address someone typed, held to where they may go today.
 pub async fn read_address(user_id: u64, address: &str) -> laravel::Result<Result<Address, &'static str>> {
     let is_owner = is_install_owner(user_id).await?;
     let trusted = is_owner && laravel::config().section::<Settings>().own_network;
 
-    Ok(Address::parse_exact(address, trusted).map_err(|reason| match reason {
+    Ok(Address::parse_exact(address, trusted).map_err(|reason| advise(reason, is_owner, trusted)))
+}
+
+/// The person who set this up can do something about an address that isn't allowed.
+fn advise(reason: &'static str, is_owner: bool, trusted: bool) -> &'static str {
+    match reason {
         NOT_YOURS if is_owner => OWN_NETWORK_IS_OFF,
         NEEDS_HTTPS if is_owner && !trusted => "Use an address that starts with https://.",
         reason => reason,
-    }))
+    }
+}
+
+/// Connect to an address for someone. What it says when that fails is for them.
+pub async fn connect(
+    user_id: u64,
+    address: &Address,
+    credential: &Credential,
+) -> laravel::Result<Result<Session, Failure>> {
+    match Session::open(address, credential).await {
+        Err(Failure::Address(reason)) => {
+            let is_owner = is_install_owner(user_id).await?;
+            let trusted = is_owner && laravel::config().section::<Settings>().own_network;
+
+            Ok(Err(Failure::Address(advise(reason, is_owner, trusted))))
+        }
+        opened => Ok(opened),
+    }
 }
 
 /// Save a server that let us in, with the tools it has. Its owner just chose it, so those count as seen.
@@ -242,42 +342,49 @@ async fn free_slug(user_id: u64, name: &str) -> laravel::Result<String> {
     Ok(slug)
 }
 
-/// Use a new secret for a server, and start over with whether it works.
-pub async fn replace_secret(server: &McpServer, secret: &str) -> laravel::Result<()> {
-    McpServer::query()
-        .filter(McpServer::id.eq(server.id))
-        .update()
-        .encrypted_secret(Some(laravel::crypt::encrypt_string(secret)?))
-        .version(new_version())
-        .needs_sign_in(false)
-        .problem(None::<String>)
-        .await?;
+/// Use a new secret for a server, and start over with whether it works. Returns the server as it
+/// was, unless it's gone.
+pub async fn replace_secret(server: &McpServer, secret: &str) -> laravel::Result<Option<McpServer>> {
+    let secret = laravel::crypt::encrypt_string(secret)?;
 
-    Ok(())
+    db::transaction(async |_tx| {
+        let before = McpServer::find(server.id).await?;
+        McpServer::query()
+            .filter(McpServer::id.eq(server.id))
+            .update()
+            .encrypted_secret(Some(secret.clone()))
+            .version(new_version())
+            .needs_sign_in(false)
+            .problem(None::<String>)
+            .await?;
+
+        Ok(before)
+    })
+    .await
 }
 
 fn new_version() -> String {
     laravel::str::uuid7().to_string()
 }
 
-/// Connect to a saved server, renewing its sign-in if it has to.
-pub async fn open(server: &McpServer) -> laravel::Result<Result<Session, Failure>> {
+/// Connect to a saved server, renewing its sign-in if it has to. `rejected` is a token it turned down.
+pub async fn open(server: &McpServer, rejected: Option<&str>) -> laravel::Result<Result<Session, Failure>> {
     let address = match read_address(server.user_id, &server.address).await? {
         Ok(address) => address,
         Err(reason) => return Ok(Err(Failure::Address(reason))),
     };
-    let credential = match sign_ins::credential(server, &address, None).await? {
+    let credential = match sign_ins::credential(server, &address, rejected).await? {
         Ok(credential) => credential,
         Err(failure) => return Ok(Err(failure)),
     };
-    let opened = Session::open(&address, &credential).await;
+    let opened = connect(server.user_id, &address, &credential).await?;
 
     // It may have ended early, or on another clock...
-    if let (Err(Failure::NeedsSignIn), SignIn::Oauth, Credential::Bearer(rejected)) =
-        (&opened, server.sign_in, &credential)
+    if let (Err(Failure::NeedsSignIn), None, SignIn::Oauth, Credential::Bearer(rejected)) =
+        (&opened, rejected, server.sign_in, &credential)
     {
         return Ok(match sign_ins::credential(server, &address, Some(rejected)).await? {
-            Ok(credential) => Session::open(&address, &credential).await,
+            Ok(credential) => connect(server.user_id, &address, &credential).await?,
             Err(failure) => Err(failure),
         });
     }
@@ -287,7 +394,12 @@ pub async fn open(server: &McpServer) -> laravel::Result<Result<Session, Failure
 
 /// Connect to a server and remember what came of it.
 pub async fn check(server: &McpServer) -> laravel::Result<Result<Session, Failure>> {
-    let opened = open(server).await?;
+    check_without(server, None).await
+}
+
+/// The same as [`check`], but not with the token the server just turned down.
+pub async fn check_without(server: &McpServer, rejected: Option<&str>) -> laravel::Result<Result<Session, Failure>> {
+    let opened = open(server, rejected).await?;
     record(server, opened.as_ref().map_err(Clone::clone)).await?;
 
     Ok(opened)
@@ -296,11 +408,6 @@ pub async fn check(server: &McpServer) -> laravel::Result<Result<Session, Failur
 /// Remember whether a server works, and which tools it has.
 pub async fn record(server: &McpServer, opened: Result<&Session, Failure>) -> laravel::Result<()> {
     let failure = opened.as_ref().err();
-    let more = match failure {
-        Some(Failure::NeedsMore(Some(scope))) => Some(scope.clone()),
-        _ => server.scope.clone(),
-    };
-
     // A sign-in that was replaced meanwhile says nothing about the new one...
     let updated = McpServer::query()
         .filter(McpServer::id.eq(server.id))
@@ -308,9 +415,12 @@ pub async fn record(server: &McpServer, opened: Result<&Session, Failure>) -> la
         .update()
         .needs_sign_in(failure == Some(&Failure::NeedsSignIn))
         .problem(failure.map(|failure| failure.explain(&server.name)))
-        .scope(more)
         .checked_at(Some(laravel::now().timestamp()))
         .await?;
+
+    if let Some(Failure::NeedsMore(Some(scope))) = failure {
+        ask_for_more(server.id, scope).await?;
+    }
 
     match opened {
         Ok(session) if updated == 1 => keep_tools(server.id, &session.tools).await,
@@ -318,12 +428,30 @@ pub async fn record(server: &McpServer, opened: Result<&Session, Failure>) -> la
     }
 }
 
-/// Save the tools a server has now. New ones and ones that changed ask first, until their owner
-/// has looked at them.
-pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<()> {
+/// Remember what a sign-in has to allow, next to what the server wanted before.
+async fn ask_for_more(server_id: u64, scope: &str) -> laravel::Result<()> {
     db::transaction(async |_tx| {
         let Some(mut server) = McpServer::find(server_id).await? else {
             return Ok(());
+        };
+        let joined = sign_ins::join_scopes(server.scope.as_deref(), scope);
+
+        // One that asks for something new each time shouldn't fill the address of the sign-in page...
+        if joined.len() > MAX_SCOPE_BYTES {
+            return Ok(());
+        }
+
+        update!(server { scope: Some(joined) }).await
+    })
+    .await
+}
+
+/// Save the tools a server has now. New ones and ones that changed ask first, until their owner
+/// has looked at them.
+pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<()> {
+    let changed_for = db::transaction(async |_tx| {
+        let Some(mut server) = McpServer::find(server_id).await? else {
+            return Ok(None);
         };
         let is_first = server.listed_at.is_none();
         let known = McpTool::query()
@@ -331,20 +459,20 @@ pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<
             .get()
             .await?;
         let now: Timestamp = laravel::now().timestamp();
+        let is_the_same = |known: &McpTool| {
+            let tool = offered.iter().find(|tool| tool.name == known.name);
+            known.offered == tool.is_some()
+                && tool.is_none_or(|tool| {
+                    known.fingerprint == tool.fingerprint && known.problem.as_deref() == tool.problem
+                })
+        };
+        let is_known = |tool: &Offered| known.iter().any(|known| known.name == tool.name);
+        let changed = !known.iter().all(is_the_same) || !offered.iter().all(is_known);
 
         for tool in offered {
             let problem = tool.problem.map(str::to_owned);
 
             match known.iter().find(|known| known.name == tool.name) {
-                Some(known) if known.fingerprint == tool.fingerprint => {
-                    McpTool::query()
-                        .filter(McpTool::id.eq(known.id))
-                        .update()
-                        .offered(true)
-                        .read_only(tool.read_only)
-                        .problem(problem)
-                        .await?;
-                }
                 Some(known) => {
                     McpTool::query()
                         .filter(McpTool::id.eq(known.id))
@@ -355,7 +483,6 @@ pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<
                         .description(tool.description.clone())
                         .input_schema(tool.input_schema.clone())
                         .fingerprint(tool.fingerprint.clone())
-                        .changed_at(now)
                         .await?;
                 }
                 None => {
@@ -370,7 +497,6 @@ pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<
                         approved_fingerprint: is_first.then(|| tool.fingerprint.clone()),
                         rule: ToolRule::Default,
                         offered: true,
-                        changed_at: now,
                     })
                     .await?;
                 }
@@ -391,9 +517,23 @@ pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<
             }
         }
 
-        update!(server { listed_at: Some(now) }).await
+        update!(server { listed_at: Some(now) }).await?;
+
+        Ok(changed.then_some(server.user_id))
     })
-    .await
+    .await?;
+
+    match changed_for {
+        Some(user_id) => tell(user_id).await,
+        None => Ok(()),
+    }
+}
+
+/// Have a person's open pages read their connections again. A chat may be asking about one.
+pub async fn tell(user_id: u64) -> laravel::Result<()> {
+    laravel::resolve::<Feed>().await?.shared_changed(user_id);
+
+    Ok(())
 }
 
 pub async fn rename(server: &McpServer, name: &str) -> laravel::Result<()> {
@@ -403,7 +543,7 @@ pub async fn rename(server: &McpServer, name: &str) -> laravel::Result<()> {
         .name(name)
         .await?;
 
-    Ok(())
+    tell(server.user_id).await
 }
 
 /// Choose which nanos may use a server.
@@ -426,7 +566,7 @@ pub async fn share(server: &McpServer, all_nanos: bool, nano_ids: &[u64]) -> lar
     })
     .await?;
 
-    Ok(())
+    tell(server.user_id).await
 }
 
 pub async fn may_use(nano: &Nano, server: &McpServer) -> laravel::Result<bool> {
@@ -468,6 +608,8 @@ pub async fn review(server: &McpServer, seen: &[(u64, String)], rule: Option<Too
         Ok(())
     })
     .await?;
+
+    tell(server.user_id).await?;
 
     Ok(true)
 }

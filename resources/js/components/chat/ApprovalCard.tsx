@@ -3,28 +3,33 @@ import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { serviceCall } from '@/lib/tools';
-import type { Review, Service } from '@/lib/types';
+import type { Nano, Review, Service } from '@/lib/types';
 
 interface Props {
-    nanoId: number;
+    nano: Nano;
     /** The message the calls are in, because a provider can use their IDs again later. */
     messageId: number | null;
     calls: string[];
     /** The tools they use. */
     tools: string[];
+    /** The ones among them that can't run any more, even with a yes. */
+    outdated: string[];
     services: Service[];
 }
 
-export default function ApprovalCard({ nanoId, messageId, calls, tools, services }: Props) {
+export default function ApprovalCard(props: Props) {
+    const { nano, messageId, calls, tools, outdated, services } = props;
     const commands = tools.every((tool) => tool === 'run_command');
     const uses = tools.flatMap((tool) => serviceCall(tool, services) ?? []);
-    const unseen = uses.filter(({ review }) => review);
+    const lost = outdated.flatMap((tool) => serviceCall(tool, services) ?? []);
+    const nothingLeft = outdated.length === calls.length;
+    const unseen = nothingLeft ? [] : uses.filter(({ review }) => review);
     const [first] = uses;
     const [sending, setSending] = useState(false);
 
     function answer(approve: boolean) {
         router.post(
-            `/nanos/${nanoId}/approvals`,
+            `/nanos/${nano.id}/approvals`,
             { message_id: messageId, calls, approve },
             {
                 preserveScroll: true,
@@ -45,12 +50,27 @@ export default function ApprovalCard({ nanoId, messageId, calls, tools, services
                     ? `Use ${first.tool} on ${first.name}?`
                     : question(calls.length, commands)}
             </p>
-            <Button variant="secondary" disabled={sending} onClick={() => answer(false)}>
-                {commands ? 'Don’t run' : 'Don’t allow'}
-            </Button>
-            <Button disabled={sending} onClick={() => answer(true)}>
-                {commands ? 'Run' : 'Allow'}
-            </Button>
+            {nothingLeft ? (
+                <Button disabled={sending} onClick={() => answer(false)}>
+                    Continue without {calls.length === 1 ? 'it' : 'them'}
+                </Button>
+            ) : (
+                <>
+                    <Button variant="secondary" disabled={sending} onClick={() => answer(false)}>
+                        {commands ? 'Don’t run' : 'Don’t allow'}
+                    </Button>
+                    <Button disabled={sending} onClick={() => answer(true)}>
+                        {commands ? 'Run' : 'Allow'}
+                    </Button>
+                </>
+            )}
+            {lost.length > 0 && (
+                <p className="w-full text-body-sm text-muted-foreground">
+                    {[...new Set(lost.map(({ tool }) => tool))].join(', ')} changed or went away
+                    since {nano.name} asked, so it won’t be used.{' '}
+                    {nothingLeft && `${nano.name} can ask again.`}
+                </p>
+            )}
             {unseen.length > 0 && (
                 <p className="w-full text-body-sm text-muted-foreground">
                     {unseenText(unseen)}{' '}

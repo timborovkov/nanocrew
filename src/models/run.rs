@@ -2,6 +2,7 @@ use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::Nano;
 
@@ -17,6 +18,9 @@ pub struct Run {
     pub prompt_saved: bool,
     /// The owner's answer to the tool calls this run is waiting on.
     pub approved: Option<bool>,
+    /// The connected tools in those calls, with the fingerprint each had when the model got it. The
+    /// owner's yes only counts for that version.
+    pub asked_about: Option<Value>,
     /// Whether an earlier run may take this message in while it works.
     #[default]
     pub steers: bool,

@@ -6,6 +6,7 @@ use serde::Serialize;
 use crate::actions::runs;
 use crate::actions::transcripts::{Draft, Entry, Transcript};
 use crate::actions::uploads::{self, Sent};
+use crate::ai::connections::outdated;
 use crate::models::{Nano, Run, RunStatus};
 use crate::services::runner::Runner;
 
@@ -16,6 +17,8 @@ pub struct Chat {
     approvals: Vec<PendingApproval>,
     /// The message those calls are in, to send back with an answer.
     approvals_in: Option<u64>,
+    /// The calls among them that can't go ahead any more, whatever the answer is.
+    outdated: Vec<String>,
     /// Messages the nano hasn't read yet.
     queued: Vec<Queued>,
     draft: Draft,
@@ -40,6 +43,14 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
     let held = runs::held(nano).await?;
     let transcript = Transcript::load(nano).await?;
     let read = transcript.run_ids();
+    let (approvals, outdated) = match unfinished.iter().find(|run| run.status == RunStatus::Waiting) {
+        Some(run) => {
+            let approvals = transcript.pending_approvals();
+            let outdated = outdated(nano, run, &approvals).await?;
+            (approvals, outdated)
+        }
+        None => Default::default(),
+    };
     let waiting = unfinished.iter().any(|run| run.status == RunStatus::Waiting);
 
     let working = !waiting && !unfinished.is_empty();
@@ -62,11 +73,8 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
     Ok(Chat {
         approvals_in: transcript.latest_reply(),
         entries: transcript.entries(&files),
-        approvals: if waiting {
-            transcript.pending_approvals()
-        } else {
-            Vec::new()
-        },
+        approvals,
+        outdated,
         working,
         queued: unread
             .into_iter()

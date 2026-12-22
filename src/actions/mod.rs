@@ -10,5 +10,6 @@ pub mod previews;
 pub mod runs;
 pub mod sign_ins;
 pub mod steering;
+pub mod tool_places;
 pub mod transcripts;
 pub mod uploads;

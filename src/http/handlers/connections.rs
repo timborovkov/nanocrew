@@ -7,7 +7,7 @@ use crate::actions::connections::{self, NewServer};
 use crate::actions::sign_ins::{self, Purpose};
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
 use crate::models::{McpServer, McpServerPolicy, SignIn, User};
-use crate::services::mcp::{Credential, Failure, Session as Line, read_header_name};
+use crate::services::mcp::{Credential, Failure, read_header_name};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -83,8 +83,8 @@ pub async fn store(
         (Some(secret), None) => Credential::Bearer(secret),
         _ => Credential::None,
     };
-    let line = Line::open(&address, &credential)
-        .await
+    let line = connections::connect(user.id, &address, &credential)
+        .await?
         .map_err(|failure| no_way_in(&failure, input.sign_in))?;
     let new = NewServer {
         name,
@@ -98,13 +98,30 @@ pub async fn store(
     Ok(redirect!(show, &server).into_response())
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, mcp_server: McpServer) -> laravel::Result<Page> {
+#[laravel::query]
+pub struct LookedAt {
+    /// The tool whose text is on screen.
+    pub tool: Option<u64>,
+}
+
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    mcp_server: McpServer,
+    Query(looked_at): Query<LookedAt>,
+) -> laravel::Result<Page> {
     user.authorize(McpServerPolicy::manage, &mcp_server).await?;
+
+    let server = mcp_server.clone();
 
     Ok(inertia::render(
         "Settings/Connection",
         props! {
             tools => connections::tool_cards(&mcp_server).await?,
+            // It can be long, so only for the tool someone looks at...
+            toolText => inertia::optional(async move || match looked_at.tool {
+                Some(id) => connections::tool_text(&server, id).await,
+                None => Ok(None),
+            }),
             server => connections::card(mcp_server).await?,
             redirectAddress => sign_ins::redirect_address(),
         },
@@ -142,7 +159,7 @@ pub fn no_way_in(failure: &Failure, sign_in: SignIn) -> laravel::Error {
             refused("sign_in", "This server doesn't let everyone in. Choose how to sign in.")
         }
         (Failure::NeedsMore(_), _) => refused("secret", "That isn't allowed to use this server."),
-        (failure, _) => refused("address", failure.explain("This server")),
+        (failure, _) => refused("address", failure.explain_unnamed()),
     }
 }
 

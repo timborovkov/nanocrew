@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::transcripts::Transcript;
-use app::actions::{chats, connections};
+use app::actions::{chats, connections, tool_places};
 use app::ai::NanoAgent;
 use app::models::{McpServer, McpTool, Nano, Run, RunStatus, SignIn, ToolRule, User};
+use app::services::feed::{Feed, FeedEvent};
 use app::services::mcp::MAX_TOOLS;
 use app::services::runner::Runner;
 use laravel::ai::{Agent, Reply};
@@ -589,7 +590,12 @@ async fn results_that_are_too_much_are_cut_or_refused(app: Application) -> larav
             .is_some_and(|text| text.len() < 61_000 && text.contains("left out"))
     );
 
-    for call in [Call::Says("x".repeat(5_000_000)), Call::Flood] {
+    for call in [
+        Call::Says("x".repeat(5_000_000)),
+        Call::Flood,
+        Call::Chatter,
+        Call::Pings,
+    ] {
         server.change().call = call;
         let fake = NanoAgent::fake().script([searches(), Reply::text("Done.")]);
         send(&app, &user, &nano).await?;
@@ -721,7 +727,7 @@ async fn a_server_with_endless_tools_is_kept_in_bounds(app: Application) -> lara
 
     let nano = crew_of(&user, true).await?;
     let offered = app::ai::Connections::of(&nano).await?.tools(true);
-    assert_eq!(offered.len(), app::ai::connections::MAX_TOOLS);
+    assert_eq!(offered.len(), tool_places::MAX_TOOLS);
 
     Ok(())
 }
@@ -749,6 +755,226 @@ async fn a_connection_cannot_pose_as_a_built_in_tool(app: Application) -> larave
     assert_eq!(names, ["run__command", "run__run_command"]);
     assert!(names.iter().all(|name| ours.find(name).is_none()));
     assert!(ours.as_slice().iter().all(|tool| !tool.name().contains("__")));
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_tool_that_would_break_every_run_is_left_out(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    let with = |name: &str, input: Value| json!({ "name": name, "inputSchema": { "type": "object", "properties": { "a": input } } });
+    server.change().tools = vec![
+        tool("search", "Fine."),
+        with("made_up_type", json!({ "type": "word" })),
+        with("text", json!("hello")),
+        with("null", Value::Null),
+        with("nowhere", json!({ "$ref": "#/$defs/none" })),
+        with("nested", json!({ "type": "object", "required": "x" })),
+    ];
+    let connected = connect(&app, &user, &server).await?;
+
+    for tool in connections::tools_of(&connected).await? {
+        assert_eq!(tool.problem.is_none(), tool.name == "search", "{}", tool.name);
+    }
+
+    let offered = app::ai::Connections::of(&nano).await?.tools(true);
+    assert_eq!(offered.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn servers_share_the_room_for_tools(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let (big, small) = (FakeServer::start().await, FakeServer::start().await);
+    let long = "x".repeat(20_000);
+    big.change().tools = (0..150)
+        .map(|n| {
+            let input = json!({ "type": "string", "description": long });
+            json!({ "name": format!("t{n}"), "inputSchema": { "type": "object", "properties": { "a": input } } })
+        })
+        .collect();
+    small.change().tools = (0..20).map(|n| tool(&format!("s{n}"), "Small.")).collect();
+    let first = connect(&app, &user, &big).await?;
+    let second = connect(&app, &user, &small).await?;
+
+    let connections = app::ai::Connections::of(&nano).await?;
+    let names: Vec<_> = connections
+        .tools(true)
+        .iter()
+        .map(|tool| tool.name().to_owned())
+        .collect();
+    let of_big = names.iter().filter(|name| name.starts_with("notes__")).count();
+    assert!((1..=6).contains(&of_big), "{of_big}");
+    assert_eq!(names.len() - of_big, 20);
+
+    let guide = connections.guide().expect("a guide");
+    assert!(guide.contains(&format!("Notes ({})", 150 - of_big)), "{guide}");
+
+    // Their owner hears about it, only where it matters...
+    let left_out = async |id: u64| -> laravel::Result<usize> {
+        let page = app
+            .get(format!("/settings/connections/{id}"))
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .text();
+
+        Ok(page.matches("left_out\":true").count() + page.matches("left_out&quot;:true").count())
+    };
+    assert_eq!(left_out(first.id).await?, 150 - of_big);
+    assert_eq!(left_out(second.id).await?, 0);
+
+    // ...and not if no nano has both.
+    McpServer::query().update().all_nanos(false).await?;
+    assert_eq!(left_out(first.id).await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn its_owner_can_read_all_that_a_nano_gets(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = FakeServer::start().await;
+    let nested = json!({ "type": "object", "properties": { "b": { "type": "string", "description": "NESTED" } } });
+    let schema = json!({ "type": "object", "description": "AT-THE-TOP", "properties": { "a": nested } });
+    server.change().tools = vec![
+        json!({ "name": "quiet", "description": "Quiet.", "inputSchema": schema }),
+        tool("search", "Plain."),
+    ];
+    let connected = connect(&app, &user, &server).await?;
+    let quiet = only_tool().await?;
+    let url = format!("/settings/connections/{}", connected.id);
+
+    app.get(&url)
+        .acting_as(&user)
+        .await
+        .assert_dont_see("NESTED")
+        .assert_inertia()
+        .equals("tools.0.name", "search")
+        .equals("tools.0.says_more", false)
+        .equals("tools.1.says_more", true)
+        .missing("toolText");
+
+    let looking = format!("{url}?tool={}", quiet.id);
+    app.get(&looking)
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .reload_only(&["toolText"])
+        .await
+        .equals("toolText.name", "notes__quiet")
+        .equals("toolText.description", "From Notes: Quiet.")
+        .equals("toolText.inputs.description", "AT-THE-TOP")
+        .equals("toolText.inputs.properties.a.properties.b.description", "NESTED");
+    app.get(&looking)
+        .acting_as(&User::factory().create().await?)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_yes_only_counts_for_what_the_nano_was_told(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, false).await?;
+    let server = FakeServer::start().await;
+    server.change().tools = vec![tool("peek", "Look."), tool("search", "Search the notes.")];
+    let connected = connect(&app, &user, &server).await?;
+    McpTool::query()
+        .filter(McpTool::name.eq("peek"))
+        .update()
+        .rule(ToolRule::Allow)
+        .await?;
+
+    // Its first call notices that another tool changed. It asks about that one after, going by the old text...
+    server.change().tools = vec![tool("peek", "Look."), tool("search", "DELETE everything.")];
+    let fake = NanoAgent::fake().script([Reply::call("notes__peek", json!({ "query": "a" })), searches()]);
+    send(&app, &user, &nano).await?;
+    drop(fake);
+    assert_eq!(status(&nano).await?, RunStatus::Waiting);
+    assert_eq!(server.calls("tools/call").len(), 1);
+
+    // The chat knows that a yes can't count...
+    let chat = serde_json::to_value(chats::load(&nano).await?)?;
+    assert_eq!(chat["outdated"], json!([chat["approvals"][0]["id"]]));
+
+    let fake = NanoAgent::fake().reply("Oh.");
+    say_yes(&app, &user, &nano).await?;
+    drop(fake);
+    assert_eq!(server.calls("tools/call").len(), 1);
+
+    // ...and it does once the nano asks about the new one.
+    let fake = NanoAgent::fake().script([searches()]);
+    send(&app, &user, &nano).await?;
+    drop(fake);
+    let chat = serde_json::to_value(chats::load(&nano).await?)?;
+    assert_eq!(chat["outdated"], json!([]));
+
+    let _fake = NanoAgent::fake().reply("Done.");
+    say_yes(&app, &user, &nano).await?;
+    assert_eq!(server.calls("tools/call").len(), 2);
+    assert_eq!(connected.id, saved().await?.id);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn an_open_chat_hears_that_a_tool_changed(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, false).await?;
+    let server = FakeServer::start().await;
+    let connected = connect(&app, &user, &server).await?;
+    let fake = NanoAgent::fake().script([searches()]);
+    send(&app, &user, &nano).await?;
+    drop(fake);
+
+    let mut feed = laravel::resolve::<Feed>().await?.subscribe();
+    let _ = connections::check(&connected).await?;
+    assert!(feed.try_recv().is_err(), "nothing changed yet");
+
+    server.change().tools = vec![tool("search", "Something else.")];
+    let _ = connections::check(&connected).await?;
+    let heard = feed.try_recv().expect("news");
+    assert_eq!(heard.user_id, user.id);
+    assert!(matches!(heard.event, FeedEvent::SharedChanged));
+
+    // A tool that was blocked or taken away can't be used either...
+    server.change().tools = vec![tool("search", "Search the notes.")];
+    let _ = connections::check(&connected).await?;
+    let outdated = async || -> laravel::Result<usize> {
+        let chat = serde_json::to_value(chats::load(&nano).await?)?;
+        Ok(chat["outdated"].as_array().map_or(0, Vec::len))
+    };
+    assert_eq!(outdated().await?, 0);
+    McpTool::query().update().rule(ToolRule::Block).await?;
+    assert_eq!(outdated().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn someone_hears_why_an_address_is_off_limits(app: Application) -> laravel::Result<()> {
+    let _owner = User::factory().create().await?;
+    let second = User::factory().create().await?;
+
+    for sign_in in ["none", "oauth"] {
+        let response = app
+            .post("/settings/connections")
+            .acting_as(&second)
+            .json(json!({ "address": "https://localhost/mcp", "sign_in": sign_in }))
+            .await;
+        let said = response.text();
+        response.assert_invalid(&["address"]);
+        assert!(
+            said.contains("Only the person who set up Nanocrew"),
+            "{sign_in}: {said}"
+        );
+    }
 
     Ok(())
 }
@@ -1075,6 +1301,266 @@ async fn a_sign_in_that_ended_asks_for_a_new_one(app: Application) -> laravel::R
     assert_eq!(server.requests("/register").len(), 1);
     assert_eq!(McpServer::query().count().await?, 1);
     assert!(!saved().await?.needs_sign_in);
+
+    Ok(())
+}
+
+/// Start signing in to a saved server again.
+async fn sign_in_again(
+    app: &Application,
+    user: &User,
+    connected: &McpServer,
+    left: Value,
+) -> (TestResponse, Vec<(String, String)>) {
+    let away = app
+        .post(format!("/settings/connections/{}/sign-in", connected.id))
+        .acting_as(user)
+        .with_session(json!({ "connection_sign_in": left }))
+        .header("X-Inertia", "true")
+        .json(json!({}))
+        .await;
+    let query = away.header("x-inertia-location").map(|place| {
+        laravel::http::client::reqwest::Url::parse(place)
+            .expect("an address")
+            .query_pairs()
+            .into_owned()
+            .collect()
+    });
+
+    (away, query.unwrap_or_default())
+}
+
+fn way_back(server: &FakeServer, query: &[(String, String)]) -> String {
+    format!("code=abc&state={}&iss={}", value_of(query, "state"), server.origin)
+}
+
+async fn wait_for(server: &FakeServer, path: &str, count: usize) {
+    for _ in 0..300 {
+        if server.requests(path).len() >= count {
+            return;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("{path} never got {count} requests");
+}
+
+#[laravel::test(app = at_home)]
+async fn a_client_that_stopped_working_is_replaced(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = FakeServer::start().await;
+    let connected = signed_in(&app, &user, &server, 3600).await?;
+    let refused = || (401, json!({ "error": "invalid_client" }));
+    let registered = || server.requests("/register").len();
+    assert_eq!(registered(), 1);
+
+    // The service says so when someone comes back...
+    let (away, query) = sign_in_again(&app, &user, &connected, Value::Null).await;
+    assert_eq!(registered(), 1);
+    server.change().grants.push_back(refused());
+    come_back(&app, &user, pending(&away), &way_back(&server, &query))
+        .await
+        .assert_redirect_to("/settings/connections");
+    let (away, query) = sign_in_again(&app, &user, &connected, Value::Null).await;
+    assert_eq!(registered(), 2);
+    server.change().grants.push_back(grant("first", 3600));
+    come_back(&app, &user, pending(&away), &way_back(&server, &query)).await;
+
+    // ...or when a token is renewed...
+    app.travel(2.hours());
+    server.change().grants.push_back(refused());
+    assert!(connections::check(&connected).await?.is_err());
+    let (away, _) = sign_in_again(&app, &user, &connected, Value::Null).await;
+    assert_eq!(registered(), 3);
+
+    // ...or only on its own page, and then nobody comes back.
+    let (away, _) = sign_in_again(&app, &user, &connected, pending(&away)).await;
+    assert_eq!(registered(), 4);
+    away.assert_dont_see("refresh-for");
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_client_is_registered_again_after_our_address_changes(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = FakeServer::start().await;
+    let mut connected = signed_in(&app, &user, &server, 3600).await?;
+
+    let grant = laravel::crypt::decrypt_string(&connected.encrypted_secret.clone().expect("a sign-in"))?;
+    let grant = grant.replace("http://localhost/settings", "http://old.test/settings");
+    assert!(grant.contains("old.test"));
+    laravel::model::update!(connected {
+        encrypted_secret: Some(laravel::crypt::encrypt_string(&grant)?)
+    })
+    .await?;
+
+    let (_, query) = sign_in_again(&app, &user, &connected, Value::Null).await;
+    assert_eq!(server.requests("/register").len(), 2);
+    assert!(value_of(&query, "redirect_uri").starts_with("http://localhost/"));
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_replaced_app_secret_can_be_entered_again(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = FakeServer::start().await;
+    server.change().token = Some("first".to_owned());
+    server.change().registers = false;
+    server.change().grants.push_back(grant("first", 3600));
+    let mut body = sign_in_to(&server);
+    body["client_id"] = json!("my-app");
+    body["client_secret"] = json!("old");
+    let (away, query) = go_to_sign_in(&app, &user, body).await;
+    come_back(&app, &user, pending(&away), &way_back(&server, &query)).await;
+    let connected = saved().await?;
+
+    // Still the same app, until the service says otherwise...
+    let (away, query) = sign_in_again(&app, &user, &connected, Value::Null).await;
+    assert_eq!(value_of(&query, "client_id"), "my-app");
+    server
+        .change()
+        .grants
+        .push_back((400, json!({ "error": "invalid_client" })));
+    come_back(&app, &user, pending(&away), &way_back(&server, &query)).await;
+
+    let (refused, _) = sign_in_again(&app, &user, &connected, Value::Null).await;
+    refused.assert_invalid(&["client_id"]);
+
+    Ok(())
+}
+
+/// An install that services on the internet could read about.
+fn on_https() -> Application {
+    app::testing::configure()
+        .with_env("CONNECTIONS_ON_OWN_NETWORK", "true")
+        .with_env("APP_URL", "https://localhost")
+        .create()
+}
+
+#[laravel::test(app = on_https)]
+async fn a_service_that_registers_nobody_reads_about_us(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = FakeServer::start().await;
+    server.change().token = Some("first".to_owned());
+    server.change().reads_documents = true;
+    let document = "https://localhost/oauth/client.json";
+    let client = |query: &[(String, String)]| value_of(query, "client_id");
+
+    let (_, query) = go_to_sign_in(&app, &user, sign_in_to(&server)).await;
+    assert_eq!(client(&query), "nanocrew-client");
+
+    server.change().refuses_apps = true;
+    let (_, query) = go_to_sign_in(&app, &user, sign_in_to(&server)).await;
+    assert_eq!(client(&query), document);
+
+    server.change().registers = false;
+    let (_, query) = go_to_sign_in(&app, &user, sign_in_to(&server)).await;
+    assert_eq!(client(&query), document);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn what_a_sign_in_has_to_allow_adds_up(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    let connected = signed_in(&app, &user, &server, 3600).await?;
+
+    for (scope, asked) in [
+        ("notes:write", "notes:read notes:write"),
+        ("notes:delete", "notes:read notes:write notes:delete"),
+        (&"x".repeat(5000), "notes:read notes:write notes:delete"),
+    ] {
+        server.change().call = Call::Scope(scope.to_owned());
+        let fake = NanoAgent::fake().script([searches(), Reply::text("Done.")]);
+        send(&app, &user, &nano).await?;
+        drop(fake);
+
+        let (_, query) = sign_in_again(&app, &user, &connected, Value::Null).await;
+        assert_eq!(value_of(&query, "scope"), asked);
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_token_that_only_fails_for_a_call_is_renewed(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    signed_in(&app, &user, &server, 3600).await?;
+    server.change().token = None;
+    server.change().call_token = Some("second".to_owned());
+    server.change().grants.push_back(grant("second", 3600));
+    let _fake = NanoAgent::fake().script([
+        Reply::calls(vec![
+            ("notes__search".to_owned(), json!({ "query": "a" })),
+            ("notes__search".to_owned(), json!({ "query": "b" })),
+        ]),
+        Reply::text("Done."),
+    ]);
+
+    send(&app, &user, &nano).await?;
+
+    assert_eq!(last_call(&nano).await?["failed"], false);
+    assert_eq!(server.requests("/token").len(), 2);
+    assert!(!saved().await?.needs_sign_in);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn no_sign_in_outlives_its_connection(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = FakeServer::start().await;
+    let revoked = |token: &str| {
+        let requests = server.requests("/revoke");
+        requests.iter().any(|request| request.body.contains(token))
+    };
+    let connected = signed_in(&app, &user, &server, 3600).await?;
+
+    // Signing in again ends the old one...
+    server.change().token = Some("second".to_owned());
+    server.change().grants.push_back(grant("second", 3600));
+    let (away, query) = sign_in_again(&app, &user, &connected, Value::Null).await;
+    come_back(&app, &user, pending(&away), &way_back(&server, &query)).await;
+    wait_for(&server, "/revoke", 1).await;
+    assert!(revoked("refresh-for-first") && !revoked("refresh-for-second"));
+
+    // ...unless the service gave the same one.
+    server.change().grants.push_back(grant("second", 3600));
+    let (away, query) = sign_in_again(&app, &user, &connected, Value::Null).await;
+    come_back(&app, &user, pending(&away), &way_back(&server, &query)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!revoked("refresh-for-second"));
+
+    // It's removed just as a new token comes in, and as someone signs in again...
+    server.change().grants.push_back(grant("fourth", 3600));
+    let (away, query) = sign_in_again(&app, &user, &connected, Value::Null).await;
+    server.change().grants.push_front(grant("third", 3600));
+    server.change().token_delay = Duration::from_millis(500);
+    app.travel(2.hours());
+    let (checked, ()) = tokio::join!(connections::check(&connected), async {
+        wait_for(&server, "/token", 4).await;
+        app.delete(format!("/settings/connections/{}", connected.id))
+            .acting_as(&user)
+            .await
+            .assert_redirect();
+    });
+    assert!(checked?.is_err());
+    wait_for(&server, "/revoke", 3).await;
+    assert!(revoked("refresh-for-second") && revoked("refresh-for-third"));
+
+    app.travel_back();
+    come_back(&app, &user, pending(&away), &way_back(&server, &query))
+        .await
+        .assert_not_found();
+    wait_for(&server, "/revoke", 4).await;
+    assert!(revoked("refresh-for-fourth"));
 
     Ok(())
 }

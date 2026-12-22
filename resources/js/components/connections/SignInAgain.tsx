@@ -27,6 +27,8 @@ function SignIn({ server, redirectAddress }: Props) {
         client_id: '',
         client_secret: '',
     });
+    const [ownApp, setOwnApp] = useState(false);
+    const withApp = ownApp || errors.client_id !== undefined;
     const problem = errors.address ?? errors.secret;
 
     function submit(event: FormEvent) {
@@ -35,8 +37,8 @@ function SignIn({ server, redirectAddress }: Props) {
     }
 
     return (
-        <form onSubmit={submit} className={errors.client_id ? 'w-full space-y-3' : 'space-y-3'}>
-            {errors.client_id && (
+        <form onSubmit={submit} className={withApp ? 'w-full space-y-3' : 'space-y-3'}>
+            {withApp && (
                 <ClientFields
                     redirectAddress={redirectAddress}
                     clientId={data.client_id}
@@ -47,13 +49,20 @@ function SignIn({ server, redirectAddress }: Props) {
                     onClientSecret={(value) => setData('client_secret', value)}
                 />
             )}
-            <Button
-                type="submit"
-                variant={server.needs_sign_in ? 'default' : 'outline'}
-                disabled={processing}
-            >
-                Sign in again
-            </Button>
+            <div className="flex flex-wrap gap-2">
+                <Button
+                    type="submit"
+                    variant={server.needs_sign_in ? 'default' : 'outline'}
+                    disabled={processing}
+                >
+                    Sign in again
+                </Button>
+                {!withApp && (
+                    <Button type="button" variant="ghost" onClick={() => setOwnApp(true)}>
+                        Use my own app
+                    </Button>
+                )}
+            </div>
             {problem && (
                 <p role="alert" className="text-body-sm text-destructive">
                     {problem}

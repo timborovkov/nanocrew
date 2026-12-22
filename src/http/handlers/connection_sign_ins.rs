@@ -8,8 +8,8 @@ use crate::actions::sign_ins::{self, Purpose, TypedClient};
 use crate::http::handlers::connections::{self as pages, no_way_in, refused};
 use crate::models::{McpServer, McpServerPolicy, SignIn, User};
 use crate::services::addresses::Address;
+use crate::services::mcp::Credential;
 use crate::services::mcp::oauth::{self, Callback, Problem};
-use crate::services::mcp::{Credential, Session as Line};
 
 #[laravel::input]
 #[validate(authorize(McpServerPolicy::manage, route))]
@@ -57,8 +57,8 @@ pub async fn store(
         None => Credential::Bearer(secret.clone()),
     };
 
-    Line::open(&address, &credential)
-        .await
+    connections::connect(user.id, &address, &credential)
+        .await?
         .map_err(|failure| no_way_in(&failure, mcp_server.sign_in))?;
 
     connections::replace_secret(&mcp_server, &secret).await?;
@@ -84,12 +84,12 @@ pub async fn show(
             return Ok(redirect!(pages::index).into_response());
         }
     };
-    let secret = sign_ins::write_grant(&grant)?;
 
     match purpose {
         Purpose::Add { name } => {
             // Kept even if this fails, so nobody has to sign in twice...
-            let opened = Line::open(&address, &Credential::Bearer(grant.access_token)).await;
+            let secret = sign_ins::write_grant(&grant)?;
+            let opened = connections::connect(user.id, &address, &Credential::Bearer(grant.access_token)).await?;
             let new = NewServer {
                 name,
                 address,
@@ -102,10 +102,15 @@ pub async fn show(
             Ok(redirect!(pages::show, &server).into_response())
         }
         Purpose::Again { server_id } => {
-            let server = McpServer::find_or_fail(server_id).await?;
+            // Removed while its owner was away, so nobody needs the new sign-in...
+            let Some(server) = McpServer::find(server_id).await? else {
+                sign_ins::end(grant, address);
+
+                return Err(laravel::abort(404));
+            };
             user.authorize(McpServerPolicy::manage, &server).await?;
 
-            connections::replace_secret(&server, &secret).await?;
+            sign_ins::replace(&server, &address, grant).await?;
             check_again(server.id).await
         }
     }
@@ -150,7 +155,7 @@ pub async fn send_away(
         Ok(page) => Ok(inertia::location(page)?.into_response()),
         Err(Problem::NeedsClient) => Err(refused(
             "client_id",
-            "This server doesn't take new apps by itself. Create one there, and enter its details here.",
+            "This server doesn't take new apps by itself. Enter the details of one you made there.",
         )),
         Err(problem) => Err(refused("address", explain(problem))),
     }
@@ -165,6 +170,12 @@ fn host(address: &str) -> Option<String> {
 fn explain(problem: Problem) -> String {
     match problem {
         Problem::NeedsClient => "This server doesn't take new apps by itself.".to_owned(),
+        Problem::RefusedClient { typed: true } => {
+            "The server doesn't accept that client ID or secret. Sign in again with the right ones.".to_owned()
+        }
+        Problem::RefusedClient { typed: false } => {
+            "The server doesn't know Nanocrew any more. Sign in again, and it's added as a new app.".to_owned()
+        }
         Problem::Other(reason) => reason,
     }
 }

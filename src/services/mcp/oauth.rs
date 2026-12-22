@@ -51,6 +51,10 @@ pub struct Client {
     /// Whether its owner typed it in.
     pub typed: bool,
     expires_at: Option<i64>,
+    /// Where it may send people back to.
+    redirect: String,
+    /// Whether the issuer stopped accepting it.
+    pub refused: bool,
 }
 
 /// What a sign-in gave us. It only works with the issuer and server in it.
@@ -68,6 +72,10 @@ pub struct Grant {
 pub enum Problem {
     /// The server can't register us by itself, so its owner has to.
     NeedsClient,
+    /// The issuer doesn't know the client, or not with this secret.
+    RefusedClient {
+        typed: bool,
+    },
     Other(String),
 }
 
@@ -93,7 +101,7 @@ impl Problem {
 
 impl From<Failure> for Problem {
     fn from(failure: Failure) -> Self {
-        Self::Other(failure.explain("The server"))
+        Self::Other(failure.explain_unnamed())
     }
 }
 
@@ -148,20 +156,39 @@ pub async fn discover(server: &Address) -> Result<Found, Problem> {
 
 impl Found {
     /// Get a client for this issuer. `document` is the public address of [`about_us`], if we have one.
-    pub async fn register(&self, server: &Address, callback: &str, document: Option<&str>) -> Result<Client, Problem> {
-        let Some(register) = &self.register else {
-            return match document.filter(|_| self.reads_documents) {
-                Some(document) => Ok(Client {
-                    id: document.to_owned(),
-                    secret: None,
-                    method: "none".to_owned(),
-                    typed: false,
-                    expires_at: None,
-                }),
-                None => Err(Problem::NeedsClient),
-            };
-        };
+    /// `stuck` is a client that didn't get its owner through the issuer's page the last time.
+    ///
+    /// The specification prefers the document. It only works if the issuer can reach this install,
+    /// though, and many are on a home network, where the owner would end up at an error on the
+    /// issuer's page. So it's for when registering doesn't work.
+    pub async fn new_client(
+        &self,
+        server: &Address,
+        callback: &str,
+        document: Option<&str>,
+        stuck: Option<&str>,
+    ) -> Result<Client, Problem> {
+        let described = document.filter(|_| self.reads_documents).map(|document| Client {
+            id: document.to_owned(),
+            secret: None,
+            method: "none".to_owned(),
+            typed: false,
+            expires_at: None,
+            redirect: callback.to_owned(),
+            refused: false,
+        });
 
+        match (&self.register, described) {
+            (None, described) => described.ok_or(Problem::NeedsClient),
+            (Some(_), Some(described)) if stuck.is_some_and(|id| id != described.id) => Ok(described),
+            (Some(register), described) => match (self.register(server, register, callback).await, described) {
+                (Err(_), Some(described)) => Ok(described),
+                (registered, _) => registered,
+            },
+        }
+    }
+
+    async fn register(&self, server: &Address, register: &str, callback: &str) -> Result<Client, Problem> {
         let method = if self.allows("none") {
             "none"
         } else {
@@ -200,11 +227,13 @@ impl Found {
                 .get("client_secret_expires_at")
                 .and_then(Value::as_i64)
                 .filter(|at| *at > 0),
+            redirect: callback.to_owned(),
+            refused: false,
         })
     }
 
     /// A client its owner registered by hand.
-    pub fn typed_client(&self, id: String, secret: Option<String>) -> Client {
+    pub fn typed_client(&self, id: String, secret: Option<String>, callback: &str) -> Client {
         Client {
             method: if secret.is_some() {
                 self.method_with_secret()
@@ -216,6 +245,8 @@ impl Found {
             secret,
             typed: true,
             expires_at: None,
+            redirect: callback.to_owned(),
+            refused: false,
         }
     }
 
@@ -277,6 +308,9 @@ impl Found {
             (_, Some("access_denied")) => {
                 return Err(Problem::other("You turned the sign-in down, or the server did."));
             }
+            (_, Some("invalid_client" | "unauthorized_client")) => {
+                return Err(Problem::RefusedClient { typed: client.typed });
+            }
             _ => return Err(Problem::other("The server couldn't sign you in. Try again.")),
         };
 
@@ -289,13 +323,11 @@ impl Found {
         let answer = self.ask_for_token(server, &client, form).await?;
 
         if answer.status != 200 {
-            return Err(Problem::other(
-                if answer.json().is_ok_and(|body| body["error"] == "invalid_client") {
-                    "The server doesn't accept that client ID or secret."
-                } else {
-                    "The server didn't accept the sign-in. Try again."
-                },
-            ));
+            return Err(if answer.refuses_client() {
+                Problem::RefusedClient { typed: client.typed }
+            } else {
+                Problem::other("The server didn't accept the sign-in. Try again.")
+            });
         }
 
         read_grant(&answer.json()?, self, client, None)
@@ -356,12 +388,23 @@ impl Client {
     pub fn is_expired(&self) -> bool {
         self.expires_at.is_some_and(|at| at <= now())
     }
+
+    /// Whether a new sign-in that comes back to `callback` can use it.
+    pub fn works_for(&self, callback: &str) -> bool {
+        self.redirect == callback && !self.refused && !self.is_expired()
+    }
+
+    pub fn is(&self, other: &Self) -> bool {
+        self.id == other.id && self.secret == other.secret
+    }
 }
 
 /// Why a token couldn't be renewed.
 pub enum NotRenewed {
     /// Signing in again is the only way on.
     Ended,
+    /// So is this, and with another client.
+    RefusedClient,
     Later(Failure),
 }
 
@@ -390,9 +433,16 @@ impl Grant {
                 .json()
                 .and_then(|body| read_grant(&body, self.found, self.client, Some(refresh_token)))
                 .map_err(|_| NotRenewed::Later(Failure::NotMcp)),
+            400 | 401 | 403 if answer.refuses_client() => Err(NotRenewed::RefusedClient),
             400 | 401 | 403 => Err(NotRenewed::Ended),
             status => Err(NotRenewed::Later(Failure::Status(status))),
         }
+    }
+
+    /// Whether ending one would end the other. Some issuers give the same tokens again.
+    pub fn shares_a_token_with(&self, other: &Self) -> bool {
+        self.access_token == other.access_token
+            || (self.refresh_token.is_some() && self.refresh_token == other.refresh_token)
     }
 
     /// Ask the issuer to forget this sign-in, if it can.
@@ -628,6 +678,11 @@ impl Answer {
     fn json(&self) -> Result<Value, Problem> {
         serde_json::from_slice(&self.body)
             .map_err(|_| Problem::other("This server's sign-in sent back something unexpected."))
+    }
+
+    fn refuses_client(&self) -> bool {
+        self.json()
+            .is_ok_and(|body| body["error"] == "invalid_client" || body["error"] == "unauthorized_client")
     }
 }
 

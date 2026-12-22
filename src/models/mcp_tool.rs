@@ -25,8 +25,6 @@ pub struct McpTool {
     pub rule: ToolRule,
     /// Whether the server still has it. Rules outlive a tool that comes and goes.
     pub offered: bool,
-    /// When its description or inputs last changed.
-    pub changed_at: Timestamp,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]
@@ -92,7 +90,6 @@ impl McpToolFactory {
             approved_fingerprint: Some("seen".to_owned()),
             rule: ToolRule::Default,
             offered: true,
-            changed_at: laravel::now(),
         })
     }
 }

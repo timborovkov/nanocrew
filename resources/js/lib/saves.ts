@@ -20,3 +20,25 @@ export function inTurn(start: (done: () => void) => void): void {
 
     last = last.then(run, run);
 }
+
+/** What to say when a save got no answer, or one that makes no sense. */
+export const NOT_SAVED = 'That didn’t save. Check your connection and try again.';
+
+/**
+ * Options for a visit that has to say so when it fails, because the page goes back to what it was
+ * and that's easy to miss.
+ */
+export function orSay(say: (problem: string) => void) {
+    return {
+        onNetworkError: () => {
+            say(NOT_SAVED);
+
+            return false;
+        },
+        onHttpException: () => {
+            say(NOT_SAVED);
+
+            return false;
+        },
+    };
+}
