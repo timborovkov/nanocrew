@@ -84,7 +84,7 @@ function ProfileForm({ nano }: { nano: Nano }) {
                 )}
             </Field>
             <div className="flex items-center justify-between gap-4">
-                <Label htmlFor="auto-approve">Run commands without asking me</Label>
+                <Label htmlFor="auto-approve">Use its computer without asking me</Label>
                 <Switch
                     id="auto-approve"
                     checked={data.auto_approve}

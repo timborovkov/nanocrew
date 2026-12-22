@@ -25,15 +25,19 @@ export default function Conversation({ nano, chat }: { nano: Nano; chat: Chat })
         }
 
         let following = true;
+        let end = box.scrollHeight;
 
+        // Measured from the end as it was, because more may have arrived since they scrolled...
         const onScroll = () => {
-            following = box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END;
+            following = end - box.scrollTop - box.clientHeight < NEAR_END;
         };
 
         // New text pushes the end down. Follow it, unless they scrolled up to read...
         const observer = new ResizeObserver(() => {
+            end = box.scrollHeight;
+
             if (following) {
-                box.scrollTop = box.scrollHeight;
+                box.scrollTop = end;
             }
         });
 
@@ -60,13 +64,25 @@ export default function Conversation({ nano, chat }: { nano: Nano; chat: Chat })
                     ) : (
                         <ToolBlock
                             key={entry.key}
+                            nanoId={nano.id}
                             use={entry}
                             waiting={waiting.has(entry.id)}
                             working={chat.working}
                         />
                     ),
                 )}
-                {waiting.size > 0 && <ApprovalCard nanoId={nano.id} calls={[...waiting]} />}
+                {waiting.size > 0 && (
+                    <ApprovalCard
+                        nanoId={nano.id}
+                        calls={[...waiting]}
+                        commands={entries.every(
+                            (entry) =>
+                                entry.kind !== 'used' ||
+                                !waiting.has(entry.id) ||
+                                entry.tool === 'run_command',
+                        )}
+                    />
+                )}
                 {chat.error && (
                     <p role="alert" className="text-body text-destructive">
                         {chat.error}

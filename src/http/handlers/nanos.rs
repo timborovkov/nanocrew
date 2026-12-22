@@ -50,16 +50,34 @@ pub async fn store(
     Ok(redirect!(show, &nano))
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, nano: Nano) -> laravel::Result<Page> {
+/// Where the Computer panel is looking.
+#[laravel::query]
+pub struct Place {
+    #[default]
+    pub folder: String,
+    pub file: Option<String>,
+}
+
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    nano: Nano,
+    sandbox: Inject<Sandbox>,
+    Query(place): Query<Place>,
+) -> laravel::Result<Page> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
     let chat = actions::chats::load(&nano).await?;
+    let looked_at = nano.clone();
 
     Ok(inertia::render(
         "Nanos/Show",
         props! {
             nano => &nano,
             chat => chat,
+            // Asks Docker, so only for a page with the panel open...
+            computer => inertia::optional(async move || {
+                actions::computers::load(&looked_at, &sandbox, place.folder, place.file).await
+            }),
         },
     ))
 }

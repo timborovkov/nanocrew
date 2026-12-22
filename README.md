@@ -8,12 +8,14 @@ Nanocrew is based on [Rakazo](https://github.com/elie222/rakazo) and built with 
 
 - Create nanos and chat with them, with replies streaming in live
 - Each nano runs commands in its own Docker container, and its files persist
-- Nanos ask before running a command, unless you turn that off for one you trust
+- See what's on a nano's computer: browse, preview, upload, download and delete its files, or stop and reset it
+- Nanos can browse the web in their own container, once you [turn that on](#give-nanos-a-browser)
+- Nanos ask before they run a command, change a file or use the web, unless you turn that off for one you trust
 - Nanos remember facts between chats, and you can edit what they remember
 - A nano keeps working if you close the tab, and picks up again if the server restarts
 - Send more messages while it works, or stop it
 
-Not built yet: scheduled routines, MCP, browser control, and chats with several nanos.
+Not built yet: scheduled routines, MCP, and chats with several nanos.
 
 ## Run it
 
@@ -37,11 +39,29 @@ Open <http://localhost:8000> and sign up. The first account owns the install, an
 
 To use another model or provider, change `AI_PROVIDER` in `.env`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
 
+### Give nanos a browser
+
+The standard image has no browser, and no network to browse. Build the one that does:
+
+```sh
+docker build --tag nanocrew-browser docker/browser
+```
+
+Then set these in `.env` and restart. Files in `/workspace` carry over, but anything a nano installed doesn't.
+
+```sh
+SANDBOX_IMAGE=nanocrew-browser
+SANDBOX_NETWORK=bridge
+SANDBOX_MEMORY=1g
+```
+
 ## Security
 
 Nanos run commands a model wrote, so treat this as software for you and people you trust.
 
 - Containers start with no network, no Linux capabilities, and memory, CPU and process limits. `SANDBOX_NETWORK=bridge` gives them internet access, which also lets them reach other machines on your network.
+- Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking.
+- The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
 - Nanocrew controls Docker, which is effectively root on the machine it runs on. Don't expose it to the internet without HTTPS in front.
 
@@ -52,12 +72,12 @@ bun run hooks   # install the git hooks, once
 bun run dev
 ```
 
-| Check                              | Command                                                                       |
-| ---------------------------------- | ----------------------------------------------------------------------------- |
-| Rust format and lint               | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`              |
-| Rust tests                         | `cargo test`, or `cargo test -- --include-ignored` to include real containers |
-| Everything in the frontend         | `bun run verify`                                                              |
-| Dependency licences and advisories | `cargo deny check`, `bun audit`                                               |
+| Check                              | Command                                                                                                     |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Rust format and lint               | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`                                            |
+| Rust tests                         | `cargo test`, or `cargo test -- --include-ignored` to include real containers, with the browser image built |
+| Everything in the frontend         | `bun run verify`                                                                                            |
+| Dependency licences and advisories | `cargo deny check`, `bun audit`                                                                             |
 
 The frontend checks include [React Doctor](https://react.doctor), which has to report nothing at all. CI runs all of these, and `main` only takes pull requests that pass.
 

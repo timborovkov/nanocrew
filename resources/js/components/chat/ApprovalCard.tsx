@@ -3,7 +3,14 @@ import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 
-export default function ApprovalCard({ nanoId, calls }: { nanoId: number; calls: string[] }) {
+interface Props {
+    nanoId: number;
+    calls: string[];
+    /** Whether they're all commands, rather than other things it wants to do. */
+    commands: boolean;
+}
+
+export default function ApprovalCard({ nanoId, calls, commands }: Props) {
     const [sending, setSending] = useState(false);
 
     function answer(approve: boolean) {
@@ -21,15 +28,21 @@ export default function ApprovalCard({ nanoId, calls }: { nanoId: number; calls:
 
     return (
         <section aria-label="Needs your OK" className="flex flex-wrap items-center gap-3">
-            <p className="flex-1 text-body font-medium">
-                {calls.length === 1 ? 'Run this command?' : `Run these ${calls.length} commands?`}
-            </p>
+            <p className="flex-1 text-body font-medium">{question(calls.length, commands)}</p>
             <Button variant="secondary" disabled={sending} onClick={() => answer(false)}>
-                Don’t run
+                {commands ? 'Don’t run' : 'Don’t allow'}
             </Button>
             <Button disabled={sending} onClick={() => answer(true)}>
-                Run
+                {commands ? 'Run' : 'Allow'}
             </Button>
         </section>
     );
+}
+
+function question(count: number, commands: boolean): string {
+    if (commands) {
+        return count === 1 ? 'Run this command?' : `Run these ${count} commands?`;
+    }
+
+    return count === 1 ? 'Allow this?' : `Allow these ${count} actions?`;
 }

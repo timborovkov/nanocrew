@@ -175,6 +175,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let conversation_id = nano.conversation_id.clone();
     let participant = (PARTICIPANT, nano.id);
 
+    let browser = laravel::resolve::<Sandbox>().await?.browser().await;
     let approved = run.approved;
 
     // An answer counts once. If this stops partway, asking again beats running something twice...
@@ -187,7 +188,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             decisions.with(&approval.id, decide(approved))
         });
 
-        NanoAgent { nano }
+        NanoAgent { nano, browser }
             .for_user(participant)
             .resume(conversation_id)
             .approvals(decisions)
@@ -200,7 +201,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             (run.trigger, run.prompt.as_str())
         };
 
-        NanoAgent { nano }
+        NanoAgent { nano, browser }
             .for_user(participant)
             .resume(conversation_id)
             .prompt(text)
@@ -235,7 +236,7 @@ fn decide(approved: bool) -> Decision {
     if approved {
         Decision::approve()
     } else {
-        Decision::reject("Your owner said no to this command.")
+        Decision::reject("Your owner said no to this.")
     }
 }
 

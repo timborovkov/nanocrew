@@ -21,7 +21,6 @@ export function useFeed(): void {
 
 /** Connect, and stay connected until the returned function is called. */
 function openFeed(): () => void {
-    const reload = createReloader();
     let source: EventSource;
     let retry: ReturnType<typeof setTimeout> | undefined;
 
@@ -82,7 +81,9 @@ function createReloader() {
             timer = undefined;
             loading = true;
             router.reload({
-                only: LIVE_PROPS,
+                only: [...LIVE_PROPS, ...extraProps.keys()],
+                data: Object.assign({}, ...extraProps.values()) as Record<string, string>,
+                preserveUrl: true,
                 onFinish: () => {
                     loading = false;
 
@@ -96,6 +97,23 @@ function createReloader() {
     };
 
     return { request, stop: () => clearTimeout(timer) };
+}
+
+const reload = createReloader();
+
+/** Props that are only live while something on the page shows them, with the query they need. */
+const extraProps = new Map<string, Record<string, string>>();
+
+/** Keep an optional prop up to date for as long as this is mounted. */
+export function useLiveProp(prop: string, query: Record<string, string>): void {
+    useEffect(() => {
+        extraProps.set(prop, query);
+        reload.request();
+
+        return () => {
+            extraProps.delete(prop);
+        };
+    }, [prop, query]);
 }
 
 function notify(): void {

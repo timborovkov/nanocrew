@@ -13,7 +13,7 @@ pub struct Nano {
     pub job: String,
     /// Notes the nano keeps between conversations.
     pub memory: String,
-    /// Whether commands run without asking the owner first.
+    /// Whether it uses its computer without asking the owner first.
     pub auto_approve: bool,
     #[serde(skip)]
     pub conversation_id: String,

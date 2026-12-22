@@ -1,7 +1,10 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
+use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
 
-use crate::http::handlers::{approvals, feed, messages, nanos, registrations, sessions, settings, stops};
+use crate::http::handlers::{
+    approvals, computers, feed, files, images, messages, nanos, registrations, screenshots, sessions, settings, stops,
+};
 
 pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -24,6 +27,24 @@ pub fn routes(route: &mut Router) {
         route.post("/nanos/{nano}/messages", messages::store);
         route.post("/nanos/{nano}/approvals", approvals::store);
         route.post("/nanos/{nano}/stop", stops::store);
+
+        // The first start may have to download the image...
+        route
+            .put("/nanos/{nano}/computer", computers::update)
+            .middleware(Timeout::after(5.minutes()));
+        route
+            .delete("/nanos/{nano}/computer", computers::destroy)
+            .middleware(Timeout::after(2.minutes()));
+        route.get("/nanos/{nano}/files", files::show);
+        route
+            .post("/nanos/{nano}/files", files::store)
+            .middleware(LimitUploads::megabytes(26))
+            .middleware(Timeout::after(2.minutes()));
+        route
+            .delete("/nanos/{nano}/files", files::destroy)
+            .middleware(Timeout::after(2.minutes()));
+        route.get("/nanos/{nano}/files/image", images::show);
+        route.get("/nanos/{nano}/screenshots/{screenshot}", screenshots::show);
 
         route.get("/settings", settings::index);
         route.get("/settings/appearance", settings::appearance);
