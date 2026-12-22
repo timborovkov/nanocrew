@@ -101,6 +101,7 @@ pub async fn answer(nano: &Nano, message_id: u64, calls: &[String], approve: boo
         update!(run {
             status: RunStatus::Queued,
             approved: Some(approve),
+            stopping: false,
             attempts: 0,
         })
         .await?;
@@ -140,16 +141,18 @@ pub async fn stop(nano: &Nano) -> laravel::Result<()> {
             .status(RunStatus::Stopped)
             .await?;
 
+        // Written down first, so a crash before the run ends doesn't start it again...
         Run::query()
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::status.eq(RunStatus::Running))
-            .exists()
+            .update()
+            .stopping(true)
             .await
     })
     .await?;
 
     // Without a run to end, the stop would hit the next one instead...
-    if running {
+    if running > 0 {
         laravel::resolve::<Runner>().await?.stop(nano.id);
     }
 
@@ -158,11 +161,12 @@ pub async fn stop(nano: &Nano) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Messages that were stopped before the nano read them, oldest first.
+/// Messages whose run ended before the nano read them, oldest first. Without a model, for example,
+/// a run fails before it gets that far.
 pub async fn held(nano: &Nano) -> laravel::Result<Vec<Run>> {
     Run::query()
         .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::status.eq(RunStatus::Stopped))
+        .filter(Run::status.is_in([RunStatus::Stopped, RunStatus::Failed]))
         .filter(Run::trigger.eq(Trigger::Message))
         .filter(Run::prompt_saved.eq(false))
         .order_by(Run::id.asc())
@@ -178,6 +182,10 @@ pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
 
     // The command it was on may have outlived the server...
     interrupt_command(&nano.sandbox).await;
+
+    if run.stopping {
+        return finish(&run, &nano, RunStatus::Stopped, None).await;
+    }
 
     if retry {
         return update!(run {
@@ -321,7 +329,7 @@ async fn deliver(
     nano: &Nano,
     progress: &Progress,
 ) -> laravel::Result<PendingPrompt<NanoAgent>> {
-    // The owner is back, so the nano can read what they wrote before they stopped it...
+    // The owner is back, so the nano can read what it missed...
     if run.trigger == Trigger::Message {
         for held in held(nano).await? {
             deliveries::catch_up(nano, &held).await?;

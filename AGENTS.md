@@ -17,7 +17,8 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - Every handler that takes a `Nano` must check `NanoPolicy::manage`. Other people's nanos are a 404.
 - Work a nano does always goes through `runs::enqueue` (`enqueue_with_files` for a message with files), never straight to `NanoAgent`, so it survives a restart.
 - Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens.
-- When the owner says stop, call `runs::stop`, not `Runner::stop`. It also stops every message they sent before. Those stay in the chat, and the nano reads them when the owner writes again. Runs with other triggers keep their place in the queue.
+- When the owner says stop, call `runs::stop`, not `Runner::stop`. It also stops every message they sent before. Runs with other triggers keep their place in the queue.
+- A message whose run ended before the nano read it stays in the chat, whether the run was stopped, archived or failed. The nano reads it when the owner writes again.
 - End a run with `finish` in `actions::runs`, so messages it never replied to are released.
 - An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.
 - After saving something a page shows, call `Feed::changed`. Add the prop's name to `LIVE_PROPS` in `resources/js/lib/feed.ts`.

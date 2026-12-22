@@ -22,6 +22,9 @@ pub struct Run {
     pub steers: bool,
     /// Where the message is in the conversation, once an earlier run has taken it in.
     pub message_id: Option<u64>,
+    /// The owner said stop, but the run hasn't ended yet. A restart shouldn't pick it up again.
+    #[default]
+    pub stopping: bool,
     pub attempts: u32,
     pub error: Option<String>,
     pub created_at: Timestamp,
@@ -50,7 +53,8 @@ pub enum RunStatus {
     /// Taken in by an earlier run, which answers it.
     Steered,
     Completed,
+    /// The nano hasn't read its message if `prompt_saved` is still false.
     Failed,
-    /// Ended by the owner. The nano hasn't read its message if `prompt_saved` is still false.
+    /// Ended by the owner. The same goes for its message.
     Stopped,
 }

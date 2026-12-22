@@ -44,7 +44,7 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
 
     let working = !waiting && !unfinished.is_empty();
 
-    // Held messages are older than any that were sent after the stop...
+    // Held messages are older than any that still wait for their turn...
     let unread: Vec<Run> = held
         .into_iter()
         .chain(unfinished)

@@ -316,7 +316,7 @@ async fn giving_up_on_a_run_releases_its_unanswered_messages(app: Application) -
     settle(&nano).await?;
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Failed, RunStatus::Completed]);
-    assert_eq!(said(&nano).await?, ["And say hi", "Hi!"]);
+    assert_eq!(said(&nano).await?, ["Look around", "And say hi", "Hi!"]);
 
     Ok(())
 }
@@ -886,6 +886,79 @@ async fn a_failure_after_a_stop_does_not_start_the_stopped_messages(app: Applica
 }
 
 #[laravel::test]
+async fn a_message_without_a_model_waits_for_one(app: Application) -> laravel::Result<()> {
+    let (user, mut nano) = nano().await?;
+    let _disk = storage::fake("local")?;
+    app.swap(Sandbox::fake());
+    let (_http, requests) = answer_with(vec![events(&says("Hello!")), events(&says("Sure."))]);
+
+    // Its key can't be read, as after a lost APP_KEY, so the run ends before it starts...
+    connect(&user, &mut nano).await?;
+    let key = db::table("model_connections").value::<String>("encrypted_key").await?;
+    db::table("model_connections")
+        .update(db::values! { encrypted_key: "unreadable" })
+        .await?;
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .form([("message", "Hi")])
+        .attach("files[]", Attachment::from_data("a,b", "data.csv"))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "Anyone there?").await?;
+    settle(&nano).await?;
+
+    let failed = chat(&nano).await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Failed; 2]);
+    assert!(failed["error"].is_string());
+    assert_eq!(failed["working"], false);
+    assert_eq!(failed["entries"], json!([]));
+    assert_eq!(failed["queued"][0]["text"], "Hi");
+    assert_eq!(failed["queued"][0]["files"][0]["name"], "data.csv");
+    assert_eq!(failed["queued"][1]["text"], "Anyone there?");
+    assert_eq!(requests.lock().expect("lock").len(), 0);
+
+    db::table("model_connections")
+        .update(db::values! { encrypted_key: key })
+        .await?;
+    runs::enqueue(&nano, Trigger::Message, "Now?").await?;
+    settle(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "Thanks").await?;
+    settle(&nano).await?;
+
+    assert_eq!(
+        said(&nano).await?,
+        ["Hi", "Anyone there?", "Now?", "Hello!", "Thanks", "Sure."]
+    );
+    assert_eq!(queued(&nano).await?, 0);
+
+    let first = requests.lock().expect("lock")[0]["messages"].to_string();
+    for text in ["Hi", "Anyone there?", "Now?", "data.csv"] {
+        assert_eq!(first.matches(text).count(), 1, "{first}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_crash_after_a_stop_does_not_start_the_run_again(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
+
+    start_command(&nano).await?;
+    stop(&app, &user, &nano).await?;
+    db::table("runs").update(db::values! { status: "running" }).await?;
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped]);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn stopping_leaves_other_work_in_the_queue(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano().await?;
     app.swap(Sandbox::fake_that_never_finishes());
@@ -964,7 +1037,7 @@ async fn files_without_a_message_are_swept_up(app: Application) -> laravel::Resu
         .acting_as(&user)
         .attach("files[]", Attachment::from_data("a,b", "data.csv"))
         .await
-        .assert_status(413);
+        .assert_invalid(&["files"]);
 
     Ok(())
 }
@@ -1078,8 +1151,10 @@ async fn only_the_owner_gets_files_and_never_as_a_page(app: Application) -> lara
 
     assert_eq!(Upload::query().count().await?, 3);
 
+    // Keeping what it remembered keeps no files...
     app.delete(format!("/nanos/{}", nano.id))
         .acting_as(&user)
+        .json(json!({ "keep_memory": true }))
         .await
         .assert_redirect();
 

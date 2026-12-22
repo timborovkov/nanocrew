@@ -153,8 +153,7 @@ function post(nanoId: number, onSent: () => void): void {
             preserveState: true,
             onSuccess: ({ component }) =>
                 end(component.startsWith('Auth/') ? SIGNED_OUT : undefined),
-            // On another page these may be that page's own errors...
-            onError: (errors) => end(messageProblem(errors)),
+            onError: (errors) => end(Object.values(errors)[0] ?? FAILED),
             onHttpException: ({ data }) => {
                 end(messageIn(data) ?? FAILED);
 
@@ -170,11 +169,6 @@ function post(nanoId: number, onSent: () => void): void {
             onFinish: () => end(),
         },
     );
-}
-
-/** Leave out errors that aren't about a message. A bad file's error is under `files.0`. */
-export function messageProblem(errors: Record<string, string>): string | undefined {
-    return Object.entries(errors).find(([field]) => /^(message|files)(\.|$)/.test(field))?.[1];
 }
 
 /** What the server's error page says. */

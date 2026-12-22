@@ -98,14 +98,14 @@ export default function Conversation({ nano, chat, scroller }: Props) {
                             calls={[...waiting]}
                         />
                     )}
+                    {chat.queued.map(({ id, text, files }) => (
+                        <UserBubble key={id} nanoId={nano.id} text={text} files={files} queued />
+                    ))}
                     {chat.error && (
                         <p role="alert" className="py-1 text-body text-destructive">
                             {chat.error}
                         </p>
                     )}
-                    {chat.queued.map(({ id, text, files }) => (
-                        <UserBubble key={id} nanoId={nano.id} text={text} files={files} queued />
-                    ))}
                 </div>
             </div>
             <Button

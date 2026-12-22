@@ -1,5 +1,6 @@
 use laravel::http::UploadedFile;
 use laravel::prelude::*;
+use laravel::validation::invalid;
 
 use crate::actions::{runs, uploads};
 use crate::models::{Nano, NanoPolicy, Trigger};
@@ -22,11 +23,7 @@ pub struct NewMessage {
 
 pub async fn store(nano: Nano, Valid(input): Valid<NewMessage>) -> laravel::Result<Redirect> {
     if !uploads::fit(&nano, &input.files).await? {
-        // Not a form error, because the page may have moved on by now, and those only show there...
-        return Err(laravel::abort_with(
-            413,
-            "This nano has no room for more files. All of them together can be up to 1 GB.",
-        ));
+        invalid!("files" => "This nano has no room for more files. All of them together can be up to 1 GB.");
     }
 
     let message = input.message.unwrap_or_default();
