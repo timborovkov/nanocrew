@@ -2,14 +2,10 @@ import inertia from '@inertiajs/vite';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import laravel from 'laravel-vite-plugin';
-import { defineConfig, lazyPlugins } from 'vite-plus';
+import { defineConfig } from 'vite';
 
-export default defineConfig(({ isSsrBuild }) => ({
-    lint: {
-        ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'target/**'],
-        options: { denyWarnings: true, typeAware: true, typeCheck: true },
-    },
-    plugins: lazyPlugins(() => [
+export default defineConfig({
+    plugins: [
         laravel({
             input: 'resources/js/app.tsx',
             refresh: ['resources/views/**'],
@@ -18,10 +14,9 @@ export default defineConfig(({ isSsrBuild }) => ({
         inertia(),
         react(),
         tailwindcss(),
-    ]),
-    ssr: isSsrBuild ? { noExternal: true } : undefined,
+    ],
     server: {
         host: 'localhost',
         watch: { ignored: ['**/storage/**', '**/target/**'] },
     },
-}));
+});

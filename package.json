@@ -1,49 +1,40 @@
 {
     "private": true,
     "type": "module",
+    "packageManager": "bun@1.5.0",
     "scripts": {
-        "dev": "concurrently --kill-others --names server,queue,vite --prefix-colors blue,green,magenta \"npm run dev:server\" \"npm run dev:queue\" \"npm run dev:vite\"",
-        "dev:server": "nodemon --watch src --watch database/migrations --watch database/schema --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,sql,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run\"",
-        "dev:queue": "nodemon --watch src --watch database/migrations --watch database/schema --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,sql,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run --quiet -- queue:work\"",
-        "dev:vite": "vp dev",
-        "build": "vp build",
-        "build:ssr": "vp build && vp build --ssr",
-        "ssr": "node bootstrap/ssr/app.js",
-        "types:check": "tsc --noEmit",
-        "lint": "vp lint",
-        "format": "prettier --write .",
-        "format:check": "prettier --check .",
-        "check": "npm run format:check && npm run lint && npm run types:check",
+        "dev": "bun run --parallel dev:server dev:vite",
+        "dev:server": "nodemon --watch src --watch database/migrations --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run\"",
+        "dev:vite": "vite dev",
+        "build": "vite build",
+        "doctor": "react-doctor . --yes --no-telemetry --no-supply-chain --no-respect-inline-disables --blocking warning",
+        "verify": "bun fmt --check && bun lint && bun check && bun test && bun run doctor",
         "hooks": "lefthook install"
     },
     "dependencies": {
-        "@fontsource-variable/instrument-sans": "^5.3.1",
-        "@inertiajs/react": "^3.11.0",
-        "@inertiajs/vite": "^3.11.0",
-        "@tailwindcss/vite": "^4.3.3",
-        "@types/react": "^19.3.0",
-        "@types/react-dom": "^19.3.0",
-        "@vitejs/plugin-react": "^6.1.1",
-        "react": "^19.3.0",
-        "react-dom": "^19.3.0",
-        "tailwindcss": "^4.3.3",
-        "typescript": "^5.9.3",
-        "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+        "@base-ui/react": "1.10.0",
+        "@inertiajs/react": "3.12.0",
+        "@inertiajs/vite": "3.12.0",
+        "@tailwindcss/vite": "4.3.5",
+        "@vitejs/plugin-react": "6.4.0",
+        "class-variance-authority": "0.7.1",
+        "clsx": "2.1.1",
+        "laravel-vite-plugin": "3.2.1",
+        "lucide-react": "1.95.0",
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
+        "sonner": "2.0.8",
+        "tailwind-merge": "3.7.3",
+        "tailwindcss": "4.3.5",
+        "tw-animate-css": "1.5.0",
+        "vite": "8.4.5"
     },
     "devDependencies": {
-        "@types/node": "^22.13.5",
-        "concurrently": "^10.0.6",
-        "laravel-vite-plugin": "^3.2.0",
-        "lefthook": "^2.3.3",
-        "nodemon": "3.1.11",
-        "prettier": "^3.10.3",
-        "prettier-plugin-tailwindcss": "^0.8.1",
-        "vite-plus": "1.8.0"
-    },
-    "overrides": {
-        "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
-    },
-    "engines": {
-        "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
+        "@types/bun": "1.5.0",
+        "@types/react": "19.3.4",
+        "@types/react-dom": "19.3.0",
+        "lefthook": "2.3.3",
+        "nodemon": "3.1.14",
+        "react-doctor": "0.9.23"
     }
 }

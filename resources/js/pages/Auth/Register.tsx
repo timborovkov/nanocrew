@@ -1,65 +1,75 @@
 import { Form, Link } from '@inertiajs/react';
 
-import AuthLayout from '@/components/AuthLayout';
-import Field, { buttonClass, inputClass } from '@/components/Field';
+import AuthPage from '@/components/AuthPage';
+import Field from '@/components/Field';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 
 export default function Register() {
     return (
-        <AuthLayout title="Create your account">
+        <AuthPage title="Create your account">
             <Form action="/register" method="post" className="space-y-5">
                 {({ errors, processing }) => (
                     <>
                         <Field label="Name" error={errors.name}>
-                            {(id) => <input id={id} name="name" autoComplete="name" required className={inputClass} />}
+                            {(control) => (
+                                <Input
+                                    {...control}
+                                    name="name"
+                                    size="lg"
+                                    autoComplete="name"
+                                    required
+                                />
+                            )}
                         </Field>
                         <Field label="Email" error={errors.email}>
-                            {(id) => (
-                                <input
-                                    id={id}
+                            {(control) => (
+                                <Input
+                                    {...control}
                                     name="email"
                                     type="email"
+                                    size="lg"
                                     autoComplete="email"
                                     required
-                                    className={inputClass}
                                 />
                             )}
                         </Field>
                         <Field label="Password" error={errors.password}>
-                            {(id) => (
-                                <input
-                                    id={id}
+                            {(control) => (
+                                <Input
+                                    {...control}
                                     name="password"
                                     type="password"
+                                    size="lg"
                                     autoComplete="new-password"
                                     required
-                                    className={inputClass}
                                 />
                             )}
                         </Field>
                         <Field label="Password again">
-                            {(id) => (
-                                <input
-                                    id={id}
+                            {(control) => (
+                                <Input
+                                    {...control}
                                     name="password_confirmation"
                                     type="password"
+                                    size="lg"
                                     autoComplete="new-password"
                                     required
-                                    className={inputClass}
                                 />
                             )}
                         </Field>
-                        <button type="submit" disabled={processing} className={`${buttonClass} w-full`}>
+                        <Button type="submit" size="lg" disabled={processing} className="w-full">
                             Create account
-                        </button>
+                        </Button>
                     </>
                 )}
             </Form>
-            <p className="text-muted">
+            <p className="text-body text-muted-foreground">
                 Already signed up?{' '}
-                <Link href="/login" className="font-medium text-ink underline underline-offset-4">
+                <Link href="/login" className="text-foreground underline underline-offset-4">
                     Log in
                 </Link>
             </p>
-        </AuthLayout>
+        </AuthPage>
     );
 }

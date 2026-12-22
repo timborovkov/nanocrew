@@ -4,7 +4,7 @@ interface Props {
     busy?: boolean;
 }
 
-const COLORS = ['#c4411c', '#1f6f5c', '#3d55a8', '#8a5a00', '#8b3a72', '#3f6b1f'];
+const COLORS = ['#e0643c', '#3aa58c', '#6d86e0', '#c98a1b', '#c0609f', '#74a83f'];
 
 /** Each nano's face: a mirrored pixel pattern that is always the same for the same nano. */
 export default function Glyph({ seed, className = 'size-10', busy = false }: Props) {
@@ -36,7 +36,14 @@ export default function Glyph({ seed, className = 'size-10', busy = false }: Pro
             className={`shrink-0 ${className} ${busy ? 'motion-safe:animate-pulse' : ''}`}
         >
             {cells.map(([x, y]) => (
-                <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill={COLORS[seed % COLORS.length]} />
+                <rect
+                    key={`${x}-${y}`}
+                    x={x}
+                    y={y}
+                    width="1"
+                    height="1"
+                    fill={COLORS[seed % COLORS.length]}
+                />
             ))}
         </svg>
     );

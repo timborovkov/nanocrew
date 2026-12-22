@@ -2,19 +2,43 @@
 
 Self-hosted AI teammates, called nanos. Each nano has a job, a memory, a conversation, and a Docker container it runs commands in. Built with Laravel for Rust, Inertia, React, TypeScript and Tailwind.
 
-## How a turn works
+## How a run works
 
-1. `messages::store` (or `approvals::store`) marks the nano busy with `Turns::begin`, so it does one thing at a time.
-2. `actions::turns` runs `NanoAgent` as background work and forwards events to the browser over SSE. The turn outlives the browser connection.
-3. `run_command` pauses for approval unless the nano's `auto_approve` is on, then runs through `services::sandbox`.
-4. The framework stores each step. `actions::transcripts` turns those rows into what the page shows.
+1. Anything that wants a nano to work calls `actions::runs::enqueue` with a `Trigger`. That saves a row in `runs` and wakes the `Runner`.
+2. `services::runner` works through each nano's queued runs, one at a time per nano, as background work that outlives the request.
+3. `actions::runs` runs `NanoAgent` and follows its events. `run_command` pauses for approval unless the nano's `auto_approve` is on. The run is then `waiting` until `approvals::store` queues it again.
+4. The framework stores each finished step. `actions::transcripts` turns those rows into what the page shows. Until a step is stored, it's a `Draft`.
+5. `services::feed` tells the owner's open pages that something changed, and they read their props again. Only drafts carry data.
 
-`Turns` lives in memory, so run a single server process.
+The `runs` table is the source of truth. After a crash or restart, the `recover-runs` tick queues whatever was cut off. The runner and feed live in memory, so run a single server process.
 
 ## Rules to keep
 
 - Every handler that takes a `Nano` must check `NanoPolicy::manage`. Other people's nanos are a 404.
+- Work a nano does always goes through `runs::enqueue`, never straight to `NanoAgent`, so it survives a restart.
+- Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens.
+- An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.
+- After saving something a page shows, call `Feed::changed`. Add the prop's name to `LIVE_PROPS` in `resources/js/lib/feed.ts`.
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
+
+## Building from Rakazo
+
+Features follow [Rakazo](https://github.com/elie222/rakazo). Read its docs and code for the slice first, then match its behaviour and layout in the simplest way that fits this stack. Don't port its infrastructure, names or mascots.
+
+A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
+
+```
+// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
+```
+
+## Frontend
+
+- Pages get their data as Inertia props and change it with Inertia visits. Don't add a client-side data store or `fetch` calls.
+- Use `components/ui/` for controls and `Field` for labelled ones. Copy a missing control from Rakazo's `packages/ui-web`.
+- Use the colours and text sizes in `resources/css/`, never raw values, so both themes work.
+- Something that opens beside a chat is a panel: add it to `resources/js/panels/index.ts`. A settings page goes in `layouts/SettingsLayout.tsx`. `Settings/Appearance` is a small example.
+- React Doctor must report nothing. Never disable a rule, inline or in config. Fix the code.
+- Put logic in `lib/` with a `bun test` beside it.
 
 ## Project Layout
 
@@ -23,9 +47,9 @@ Self-hosted AI teammates, called nanos. Each nano has a job, a memory, a convers
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/actions/` — Hiring and retiring nanos, running turns, reading transcripts.
+- `src/actions/` — Hiring and retiring nanos, doing runs, reading chats and transcripts.
 - `src/ai/` — The nano agent and its tools.
-- `src/services/` — The Docker sandbox and the busy tracker.
+- `src/services/` — The Docker sandbox, the runner and the feed.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
 - `src/events/` & `src/listeners/` — Application events and listeners.
@@ -39,17 +63,17 @@ Self-hosted AI teammates, called nanos. Each nano has a job, a memory, a convers
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
 - Lint Rust: `cargo clippy --all-targets`
 - Format Rust: `cargo fmt`
-- Typecheck frontend: `npm run types:check`
-- Check frontend (Prettier, lint, types): `npm run check`; format it with `npm run format`
+- Check everything in the frontend: `bun run verify`
+- Format frontend: `bun fmt`
 - Run the Docker sandbox tests too: `cargo test -- --include-ignored`
-- Build frontend assets: `npm run build` (or `npm run build:ssr` for SSR)
+- Build frontend assets: `bun run build`
 
 ## Conventions
 
 - Check the installed framework docs first. Never guess Laravel for Rust APIs from Laravel PHP or other Rust frameworks—use the `writing-laravel-rust-apps` skill to locate and read the exact Markdown docs for the installed `laravel-rust` version.
 - Check sibling files before adding new code and match the application's existing patterns. Be disciplined about creating new folders—organize cleanly by domain, keep a model's factory and policy in the same file as the model, and group small sets of events or listeners together rather than splitting every type into its own file.
 - Keep handlers lean and resource-oriented, using standard CRUD actions (`index`, `show`, `create`, `store`, `edit`, `update`, `destroy`). When an operation doesn't fit those verbs, create a focused sub-resource handler module rather than adding custom verb functions to an existing resource.
-- Write expressive, direct, idiomatic Rust. Favor clear domain names, short cohesive functions, and shallow structure over layers of indirection (no speculative repositories or abstract wrappers). Use comments sparingly—only for a non-obvious *why*, never to narrate what the code does.
+- Write expressive, direct, idiomatic Rust. Favor clear domain names, short cohesive functions, and shallow structure over layers of indirection (no speculative repositories or abstract wrappers). Use comments sparingly—only for a non-obvious _why_, never to narrate what the code does.
 - Keep tests straightforward and focused on app behavior. Write HTTP feature tests (`app.get`, `app.post`, etc.) with subsystem fakes (`queue::fake`, `mail::fake`, etc.), and test jobs, listeners, and scheduled logic directly in their own test files. Verify changes with real tests rather than throwaway scripts, and do not test framework behavior itself.
 
 ## Skills
@@ -63,5 +87,5 @@ Load the relevant skill under `.agents/skills/` when working on these areas:
 - `queues-and-workflows` — Queued jobs, durable workflows, events, listeners, and scheduled tasks.
 - `ai-sdk` — AI agents, tools, structured output, streaming chat, conversations, embeddings, media generation, classification, and AI fakes.
 - `testing-laravel-rust-apps` — Writing feature tests, database/factory/seeder setup, faking subsystems, and testing jobs and scheduled code directly.
-- `inertia-frontend` — Building Inertia v3 + React + TypeScript pages, forms, shared props, and Vite Plus assets.
+- `inertia-frontend` — Building Inertia v3 + React + TypeScript pages, forms, shared props, and Vite assets.
 - `upgrading-laravel-rust` — Upgrading `laravel-rust` to the latest release and applying applicable changes from the bundled `docs/upgrade.md`.

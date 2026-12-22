@@ -2,7 +2,7 @@
 
 Self-hosted AI teammates, written in Rust. Each one is a **nano**: it has a job, a memory, and its own computer.
 
-Nanocrew is a small project inspired by [Rakazo](https://github.com/elie222/rakazo), built with [Laravel for Rust](https://github.com/laravel/rust). It's early, so expect rough edges.
+Nanocrew is based on [Rakazo](https://github.com/elie222/rakazo) and built with [Laravel for Rust](https://github.com/laravel/rust). It's early, so expect rough edges.
 
 ## What works
 
@@ -10,17 +10,18 @@ Nanocrew is a small project inspired by [Rakazo](https://github.com/elie222/raka
 - Each nano runs commands in its own Docker container, and its files persist
 - Nanos ask before running a command, unless you turn that off for one you trust
 - Nanos remember facts between chats, and you can edit what they remember
-- A nano keeps working if you close the tab
+- A nano keeps working if you close the tab, and picks up again if the server restarts
+- Send more messages while it works, or stop it
 
 Not built yet: scheduled routines, MCP, browser control, and chats with several nanos.
 
 ## Run it
 
-You need [Rust](https://rustup.rs), Node 24, Docker, and an [Anthropic API key](https://platform.claude.com).
+You need [Rust](https://rustup.rs), [Bun 1.5](https://bun.com), Docker, and an [Anthropic API key](https://platform.claude.com).
 
 ```sh
 git clone https://github.com/timborovkov/nanocrew && cd nanocrew
-npm ci && npm run build
+bun install && bun run build
 cp .env.example .env
 ```
 
@@ -47,20 +48,19 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 ## Develop
 
 ```sh
-npm run hooks   # install the git hooks, once
-npm run dev:server
-npm run dev:vite
+bun run hooks   # install the git hooks, once
+bun run dev
 ```
 
-| Check | Command |
-| --- | --- |
-| Rust format and lint | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` |
-| Tests | `cargo test`, or `cargo test -- --include-ignored` to include real containers |
-| Frontend format, lint and types | `npm run check` |
-| Dependency licences and advisories | `cargo deny check` |
+| Check                              | Command                                                                       |
+| ---------------------------------- | ----------------------------------------------------------------------------- |
+| Rust format and lint               | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`              |
+| Rust tests                         | `cargo test`, or `cargo test -- --include-ignored` to include real containers |
+| Everything in the frontend         | `bun run verify`                                                              |
+| Dependency licences and advisories | `cargo deny check`, `bun audit`                                               |
 
-CI runs all of these, and `main` only takes pull requests that pass.
+The frontend checks include [React Doctor](https://react.doctor), which has to report nothing at all. CI runs all of these, and `main` only takes pull requests that pass.
 
 ## License
 
-[MIT](LICENSE)
+[Apache 2.0](LICENSE). Parts are adapted from Rakazo, see [NOTICE](NOTICE).

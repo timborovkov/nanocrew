@@ -1,0 +1,68 @@
+import { describe, expect, test } from 'bun:test';
+
+import { currentEntries } from '@/lib/chat';
+import type { Chat, Draft, Entry, ToolUse } from '@/lib/types';
+
+const tool = (id: string, output: string | null = null): ToolUse => ({
+    key: id,
+    id,
+    tool: 'run_command',
+    arguments: { command: 'ls' },
+    output: output === null ? null : { kind: 'text', value: output },
+    failed: false,
+    denied: false,
+});
+
+const draft = (version: number, text = '', tools: ToolUse[] = []): Draft => ({
+    version,
+    text,
+    tools,
+});
+
+const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
+    entries,
+    approvals: [],
+    queued: [],
+    draft: saved,
+    working: true,
+    error: null,
+});
+
+const said = (text: string): Entry => ({
+    kind: 'said',
+    key: text,
+    by: 'assistant',
+    text,
+    trigger: 'message',
+});
+
+describe('currentEntries', () => {
+    test('adds what is being written after what is saved', () => {
+        const entries = currentEntries(chat([said('Hi')]), draft(2, 'Looking', [tool('a')]));
+
+        expect(entries.map(({ key }) => key)).toEqual(['Hi', 'draft', 'a']);
+    });
+
+    test('shows a step once when it was saved while its tools still run', () => {
+        const entries = currentEntries(
+            chat([said('Looking'), { kind: 'used', ...tool('a') }]),
+            draft(2, 'Looking', [tool('a', 'file.txt')]),
+        );
+
+        expect(entries).toHaveLength(2);
+        expect(entries[1]).toMatchObject({ id: 'a', output: { value: 'file.txt' } });
+    });
+
+    test('ignores a streamed draft older than the one the page loaded with', () => {
+        expect(currentEntries(chat([said('Done')], draft(5)), draft(4, 'Do'))).toHaveLength(1);
+    });
+
+    test('never replaces a saved result', () => {
+        const entries = currentEntries(
+            chat([{ kind: 'used', ...tool('a', 'saved') }]),
+            draft(2, '', [tool('a', 'drafted')]),
+        );
+
+        expect(entries[0]).toMatchObject({ output: { value: 'saved' } });
+    });
+});

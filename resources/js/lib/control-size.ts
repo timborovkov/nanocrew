@@ -1,0 +1,20 @@
+// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
+
+/** One height per size name for every form control, so controls side by side line up. */
+export const controlHeight = {
+    xs: 'h-6',
+    sm: 'h-7',
+    default: 'h-8',
+    lg: 'h-9',
+    xl: 'h-12',
+} as const;
+
+/** Square controls, such as icon buttons, on the same scale. */
+export const controlSquare = {
+    xs: 'size-6',
+    sm: 'size-7',
+    default: 'size-8',
+    lg: 'size-9',
+} as const;
+
+export type FieldSize = Exclude<keyof typeof controlHeight, 'xs'>;

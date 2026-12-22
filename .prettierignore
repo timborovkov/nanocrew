@@ -1,8 +1,0 @@
-target
-storage
-public/build
-bootstrap/ssr
-package-lock.json
-.agents
-resources/views
-*.md

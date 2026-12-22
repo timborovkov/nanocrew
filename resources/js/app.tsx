@@ -1,10 +1,18 @@
 import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
 
+import AppLayout from '@/layouts/AppLayout';
+import SettingsLayout from '@/layouts/SettingsLayout';
+
 void createInertiaApp({
     serverHead: true,
-    progress: {
-        color: '#b83a17',
+    progress: { color: '#4d9bff' },
+    layout: (name) => {
+        if (name === 'Error' || name.startsWith('Auth/')) {
+            return undefined;
+        }
+
+        return name.startsWith('Settings/') ? [AppLayout, SettingsLayout] : AppLayout;
     },
 });
 

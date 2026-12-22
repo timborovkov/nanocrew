@@ -1,5 +1,7 @@
 //! Runs real containers, so these need Docker: `cargo test --test sandbox -- --ignored`.
 
+use std::time::Duration;
+
 use app::config::services::SandboxConfig;
 use app::services::sandbox::Sandbox;
 
@@ -59,6 +61,26 @@ async fn the_sandbox_is_locked_down() -> laravel::Result<()> {
 
     assert_eq!(interfaces.output.trim(), "lo");
     assert!(capabilities.output.trim().ends_with("0000000000000000"));
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn an_interrupted_command_really_ends() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+    sandbox.run(&name, "echo kept > before.txt").await?;
+
+    let command = sandbox.run(&name, "sleep 2; echo late > after.txt");
+    assert!(tokio::time::timeout(Duration::from_secs(1), command).await.is_err());
+
+    sandbox.interrupt(&name).await?;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    let files = sandbox.run(&name, "ls").await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!(files.output, "before.txt\n");
 
     Ok(())
 }

@@ -1,0 +1,96 @@
+use std::collections::HashMap;
+
+use laravel::db;
+use laravel::time::Timestamp;
+use serde::Serialize;
+
+use crate::actions::runs;
+use crate::models::{Nano, Run, RunStatus, User};
+
+const PREVIEW_CHARS: usize = 120;
+
+/// One nano in the sidebar.
+#[derive(Serialize)]
+pub struct Member {
+    id: u64,
+    name: String,
+    status: Status,
+    /// The start of the latest message.
+    preview: String,
+    /// When that was.
+    at: Option<Timestamp>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Ready,
+    Working,
+    Waiting,
+}
+
+impl Status {
+    fn of(nano_id: u64, unfinished: &[Run]) -> Self {
+        let mut runs = unfinished.iter().filter(|run| run.nano_id == nano_id).peekable();
+
+        if runs.peek().is_none() {
+            Self::Ready
+        } else if runs.any(|run| run.status == RunStatus::Waiting) {
+            Self::Waiting
+        } else {
+            Self::Working
+        }
+    }
+}
+
+#[derive(db::FromRow)]
+struct Latest {
+    conversation_id: String,
+    content: String,
+    created_at: Timestamp,
+}
+
+pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
+    let user_id = user.id;
+
+    let nanos = Nano::query()
+        .filter(Nano::user_id.eq(user_id))
+        .order_by(Nano::id.asc())
+        .get()
+        .await?;
+
+    let ids: Vec<u64> = nanos.iter().map(|nano| nano.id).collect();
+    let unfinished = runs::unfinished(ids).await?;
+
+    let latest: Vec<Latest> = db::query!(
+        "SELECT conversation_id, content, created_at FROM agent_conversation_messages WHERE id IN (
+            SELECT MAX(messages.id) FROM agent_conversation_messages AS messages
+            JOIN nanos ON nanos.conversation_id = messages.conversation_id
+            WHERE nanos.user_id = {user_id} AND messages.role IN ('user', 'assistant') AND messages.content != ''
+            GROUP BY messages.conversation_id
+        )"
+    )
+    .select_as()
+    .await?;
+    let mut latest: HashMap<_, _> = latest
+        .into_iter()
+        .map(|message| (message.conversation_id.clone(), message))
+        .collect();
+
+    Ok(nanos
+        .into_iter()
+        .map(|nano| {
+            let latest = latest.remove(&nano.conversation_id);
+
+            Member {
+                id: nano.id,
+                name: nano.name,
+                status: Status::of(nano.id, &unfinished),
+                at: latest.as_ref().map(|message| message.created_at),
+                preview: latest.map_or_else(String::new, |message| {
+                    message.content.chars().take(PREVIEW_CHARS).collect()
+                }),
+            }
+        })
+        .collect())
+}

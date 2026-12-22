@@ -1,44 +1,141 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use laravel::ai::{ContentPart, Message, PendingApproval, Role, ToolCall, ToolOutput, ToolResult};
 use laravel::db::{self, values};
-use serde::Serialize;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::models::Nano;
+use crate::models::{Nano, Trigger};
 
 const MAX_ROWS: u64 = 200;
 
-#[derive(Debug, Serialize)]
+/// One thing shown in a chat.
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Entry {
     Said {
+        /// Stable across reloads, so the page can keep its place.
+        key: String,
         by: Role,
         text: String,
+        /// What started this, for messages nobody typed.
+        trigger: Trigger,
+        at: Timestamp,
     },
-    Used {
-        id: String,
-        tool: String,
-        arguments: Value,
-        output: Option<ToolOutput>,
-        failed: bool,
-        denied: bool,
-    },
+    Used(ToolUse),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ToolUse {
+    pub key: String,
+    pub id: String,
+    pub tool: String,
+    pub arguments: Value,
+    pub output: Option<ToolOutput>,
+    pub failed: bool,
+    pub denied: bool,
+}
+
+/// What a nano has done in the current step, before the framework saves it.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Draft {
+    /// Only goes up, so a page can tell which of two drafts is newer.
+    pub version: u64,
+    pub text: String,
+    pub tools: Vec<ToolUse>,
 }
 
 #[derive(db::FromRow)]
 struct Row {
+    id: u64,
     status: String,
     payload: String,
+    meta: Option<String>,
+    created_at: Timestamp,
+}
+
+#[derive(Default, Deserialize)]
+struct Meta {
+    trigger: Option<Trigger>,
+}
+
+struct Saved {
+    id: u64,
+    message: Message,
+    trigger: Trigger,
+    at: Timestamp,
 }
 
 pub struct Transcript {
-    messages: Vec<Message>,
+    messages: Vec<Saved>,
     awaiting_approval: bool,
+}
+
+static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
+
+impl ToolUse {
+    fn new(call: ToolCall) -> Self {
+        Self {
+            key: call.id.clone(),
+            id: call.id,
+            tool: call.name,
+            arguments: call.arguments,
+            output: None,
+            failed: false,
+            denied: false,
+        }
+    }
+
+    fn finish(&mut self, result: &ToolResult) {
+        self.output = Some(result.output.clone());
+        self.failed = result.failed;
+        self.denied = result.denied;
+    }
+}
+
+impl Draft {
+    pub fn called(&mut self, call: ToolCall) {
+        self.tools.push(ToolUse::new(call));
+    }
+
+    pub fn returned(&mut self, result: &ToolResult) {
+        let position = self.tools.iter().position(|tool| tool.id == result.id);
+
+        let tool = if let Some(position) = position {
+            &mut self.tools[position]
+        } else {
+            // An approved call was made in an earlier step, so this draft hasn't seen it...
+            self.tools.push(ToolUse::new(ToolCall {
+                id: result.id.clone(),
+                name: result.name.clone(),
+                arguments: result.arguments.clone(),
+                result_id: result.result_id.clone(),
+            }));
+            let last = self.tools.len() - 1;
+            &mut self.tools[last]
+        };
+
+        tool.finish(result);
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// A copy with a newer version than any before it.
+    pub fn advance(&self) -> Self {
+        Self {
+            version: DRAFT_VERSION.fetch_add(1, Ordering::Relaxed),
+            ..self.clone()
+        }
+    }
 }
 
 impl Transcript {
     pub async fn load(nano: &Nano) -> laravel::Result<Self> {
         let mut rows = db::table("agent_conversation_messages")
-            .select(["status", "payload"])
+            .select(["id", "status", "payload", "meta", "created_at"])
             .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
             .order_by(db::col("id").desc())
             .limit(MAX_ROWS)
@@ -57,7 +154,19 @@ impl Transcript {
                 awaiting_approval = row.status == "awaiting_approval";
             }
 
-            messages.push(message);
+            let meta: Meta = row
+                .meta
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?
+                .unwrap_or_default();
+
+            messages.push(Saved {
+                id: row.id,
+                message,
+                trigger: meta.trigger.unwrap_or(Trigger::Message),
+                at: row.created_at,
+            });
         }
 
         Ok(Self {
@@ -69,21 +178,17 @@ impl Transcript {
     pub fn entries(&self) -> Vec<Entry> {
         let mut entries = Vec::new();
 
-        for message in &self.messages {
-            for part in &message.content {
+        for saved in &self.messages {
+            for (index, part) in saved.message.content.iter().enumerate() {
                 match part {
                     ContentPart::Text { text } if !text.is_empty() => entries.push(Entry::Said {
-                        by: message.role,
+                        key: format!("{}-{index}", saved.id),
+                        by: saved.message.role,
                         text: text.clone(),
+                        trigger: saved.trigger,
+                        at: saved.at,
                     }),
-                    ContentPart::ToolCall(call) => entries.push(Entry::Used {
-                        id: call.id.clone(),
-                        tool: call.name.clone(),
-                        arguments: call.arguments.clone(),
-                        output: None,
-                        failed: false,
-                        denied: false,
-                    }),
+                    ContentPart::ToolCall(call) => entries.push(Entry::Used(ToolUse::new(call.clone()))),
                     ContentPart::ToolResult(result) => record_result(&mut entries, result),
                     _ => {}
                 }
@@ -127,7 +232,7 @@ impl Transcript {
                 status: "completed",
                 content: "",
                 payload: serde_json::to_string(&Message::tool_results(results))?,
-                created_at: laravel::now().timestamp(),
+                created_at: laravel::now(),
             })
             .await?;
 
@@ -138,14 +243,14 @@ impl Transcript {
         let Some(last) = self
             .messages
             .iter()
-            .rposition(|message| message.role == Role::Assistant)
+            .rposition(|saved| saved.message.role == Role::Assistant)
         else {
             return Vec::new();
         };
 
         let answered: Vec<_> = self.messages[last + 1..]
             .iter()
-            .flat_map(|message| &message.content)
+            .flat_map(|saved| &saved.message.content)
             .filter_map(|part| match part {
                 ContentPart::ToolResult(result) => Some(result.id.as_str()),
                 _ => None,
@@ -153,6 +258,7 @@ impl Transcript {
             .collect();
 
         self.messages[last]
+            .message
             .content
             .iter()
             .filter_map(|part| match part {
@@ -164,18 +270,13 @@ impl Transcript {
 }
 
 fn record_result(entries: &mut [Entry], result: &ToolResult) {
-    let call = entries
-        .iter_mut()
-        .rev()
-        .find(|entry| matches!(entry, Entry::Used { id, .. } if *id == result.id));
+    let tool = entries.iter_mut().rev().find_map(|entry| match entry {
+        Entry::Used(tool) if tool.id == result.id => Some(tool),
+        _ => None,
+    });
 
-    if let Some(Entry::Used {
-        output, failed, denied, ..
-    }) = call
-    {
-        *output = Some(result.output.clone());
-        *failed = result.failed;
-        *denied = result.denied;
+    if let Some(tool) = tool {
+        tool.finish(result);
     }
 }
 
