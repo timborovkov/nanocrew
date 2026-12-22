@@ -15,10 +15,12 @@ pub struct ModelConnection {
     pub provider: Provider,
     /// Where a [`Provider::Compatible`] server is.
     pub address: Option<String>,
+    /// The key, or the whole account for [`Provider::ChatGpt`].
+    ///
     /// Decrypted only to call the provider, so a changed `APP_KEY` doesn't break the settings page.
     #[serde(skip)]
     pub encrypted_key: Option<String>,
-    /// The key's last characters, so its owner can tell which one it is.
+    /// The key's last characters or the account's email, so its owner can tell which one it is.
     pub key_hint: Option<String>,
     /// What the provider offered when the key was last tested.
     #[serde(skip)]
@@ -39,6 +41,8 @@ pub struct ModelConnection {
 pub enum Provider {
     Anthropic,
     OpenAi,
+    /// OpenAI, on the plan of a ChatGPT account someone signed in to.
+    ChatGpt,
     OpenRouter,
     Gemini,
     Xai,
@@ -51,6 +55,7 @@ impl Provider {
         match self {
             Self::Anthropic => "Anthropic",
             Self::OpenAi => "OpenAI",
+            Self::ChatGpt => "ChatGPT",
             Self::OpenRouter => "OpenRouter",
             Self::Gemini => "Google Gemini",
             Self::Xai => "xAI",

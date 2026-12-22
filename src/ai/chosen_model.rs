@@ -5,6 +5,7 @@ use laravel::ai::{Agent, InsufficientCredits, Overloaded, PendingPrompt, Provide
 use laravel::config::ai::{Ai, ProviderConfig};
 use laravel::http::client::{self, ConnectionError};
 
+use crate::actions::chatgpt;
 use crate::models::{ModelConnection, Nano, Provider, User};
 use crate::services::addresses::Address;
 use crate::services::providers::{self, Access, Refusal};
@@ -19,6 +20,7 @@ pub struct ChosenModel {
 }
 
 struct Connected {
+    id: u64,
     access: Access,
     /// What the framework files this connection's replies under. Reasoning is only sent back to
     /// the connection it came from, so a new key gets a new name.
@@ -76,6 +78,7 @@ impl ChosenModel {
 
         Ok(Some(Self {
             connected: Some(Connected {
+                id: connection.id,
                 name: format!("connection-{}", connection.version),
                 access,
                 model,
@@ -85,9 +88,12 @@ impl ChosenModel {
 
     pub fn apply<A: Agent>(&self, prompt: PendingPrompt<A>) -> PendingPrompt<A> {
         match &self.connected {
-            Some(Connected { access, name, model }) => {
-                prompt.provider(access.target(name.clone())).model(model.as_str())
-            }
+            Some(Connected {
+                id,
+                access,
+                name,
+                model,
+            }) => prompt.provider(access.target(name.clone(), *id)).model(model.as_str()),
             None => prompt,
         }
     }
@@ -142,6 +148,15 @@ pub async fn access(connection: &ModelConnection) -> laravel::Result<Result<Acce
         None => None,
     };
 
+    if connection.provider == Provider::ChatGpt {
+        return Ok(chatgpt::token(connection.id).await?.map(|token| Access {
+            provider: connection.provider,
+            address: None,
+            key: Some(token),
+            account: None,
+        }));
+    }
+
     let key = connection
         .encrypted_key
         .as_deref()
@@ -159,6 +174,7 @@ pub async fn access(connection: &ModelConnection) -> laravel::Result<Result<Acce
         provider: connection.provider,
         address,
         key,
+        account: None,
     }))
 }
 
@@ -220,7 +236,7 @@ impl fmt::Display for RunFailure {
 impl std::error::Error for RunFailure {}
 
 impl RunFailure {
-    fn new(reason: impl Into<Cow<'static, str>>, detail: impl Into<String>) -> Self {
+    pub(super) fn new(reason: impl Into<Cow<'static, str>>, detail: impl Into<String>) -> Self {
         Self {
             reason: reason.into(),
             detail: detail.into(),
@@ -301,11 +317,7 @@ impl RunFailure {
 
     fn read_provider_error(error: &ProviderError, provider: Option<Provider>) -> Self {
         let status = error.status.unwrap_or_default();
-        let code = error
-            .code
-            .as_deref()
-            .filter(|code| is_plain_code(code))
-            .unwrap_or("none");
+        let code = plain_code(error.code.as_deref().unwrap_or_default());
         let detail = format!("the provider answered with status {status} and code {code}");
         let words = error.message.to_ascii_lowercase();
 
@@ -352,9 +364,12 @@ fn connection_error(error: &laravel::Error) -> Option<&ConnectionError> {
         })
 }
 
-/// Whether a provider's error code is a short name, such as `invalid_request_error`.
-fn is_plain_code(code: &str) -> bool {
-    code.len() <= 40 && code.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+/// A provider's error code, if it's a short name such as `invalid_request_error`. Anything else
+/// could hold more than a code.
+pub(super) fn plain_code(code: &str) -> &str {
+    let is_plain = (1..=64).contains(&code.len()) && code.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+
+    if is_plain { code } else { "none" }
 }
 
 #[cfg(test)]
