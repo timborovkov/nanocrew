@@ -75,9 +75,9 @@ pub struct Transcript {
 static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 impl ToolUse {
-    fn new(call: ToolCall) -> Self {
+    fn new(key: String, call: ToolCall) -> Self {
         Self {
-            key: call.id.clone(),
+            key,
             id: call.id,
             tool: call.name,
             arguments: call.arguments,
@@ -96,7 +96,7 @@ impl ToolUse {
 
 impl Draft {
     pub fn called(&mut self, call: ToolCall) {
-        self.tools.push(ToolUse::new(call));
+        self.tools.push(ToolUse::new(call.id.clone(), call));
     }
 
     pub fn returned(&mut self, result: &ToolResult) {
@@ -106,12 +106,12 @@ impl Draft {
             &mut self.tools[position]
         } else {
             // An approved call was made in an earlier step, so this draft hasn't seen it...
-            self.tools.push(ToolUse::new(ToolCall {
+            self.called(ToolCall {
                 id: result.id.clone(),
                 name: result.name.clone(),
                 arguments: result.arguments.clone(),
                 result_id: result.result_id.clone(),
-            }));
+            });
             let last = self.tools.len() - 1;
             &mut self.tools[last]
         };
@@ -188,7 +188,10 @@ impl Transcript {
                         trigger: saved.trigger,
                         at: saved.at,
                     }),
-                    ContentPart::ToolCall(call) => entries.push(Entry::Used(ToolUse::new(call.clone()))),
+                    ContentPart::ToolCall(call) => {
+                        // Its own ID may come back in a later message...
+                        entries.push(Entry::Used(ToolUse::new(format!("{}-{index}", saved.id), call.clone())));
+                    }
                     ContentPart::ToolResult(result) => record_result(&mut entries, result),
                     _ => {}
                 }
@@ -196,6 +199,16 @@ impl Transcript {
         }
 
         entries
+    }
+
+    /// The ID of the nano's latest message, which is the one its waiting calls are in.
+    pub fn latest_reply(&self) -> Option<u64> {
+        let replies = self.messages.iter().rev();
+
+        replies
+            .filter(|saved| saved.message.role == Role::Assistant)
+            .map(|saved| saved.id)
+            .next()
     }
 
     /// The tool calls waiting for the owner's answer.

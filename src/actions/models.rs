@@ -1,0 +1,307 @@
+use laravel::db;
+use laravel::model::{create, update};
+use serde::Serialize;
+
+use crate::ai::chosen_model::{self, access};
+use crate::models::{ListedModel, ModelConnection, Nano, Provider, User};
+use crate::services::addresses::Address;
+use crate::services::providers::{Access, Connected, Refusal};
+
+/// The shortest key that still keeps most of itself secret when its last characters are shown.
+const MIN_HINTED_KEY: usize = 12;
+
+/// A connection as its owner sees it. The key itself never leaves the server.
+#[derive(Serialize)]
+pub struct ConnectionCard {
+    id: u64,
+    provider: Provider,
+    label: String,
+    address: Option<String>,
+    has_key: bool,
+    checked: bool,
+    key_hint: Option<String>,
+}
+
+/// The models one connection offers in the picker.
+#[derive(Serialize)]
+pub struct ModelGroup {
+    connection_id: u64,
+    label: String,
+    models: Vec<ListedModel>,
+}
+
+/// The model nanos use when they don't have their own.
+#[derive(Serialize)]
+pub struct MainModel {
+    connection_id: Option<u64>,
+    /// Its ID, or the one in `.env` if there's no connection. Empty when nothing is set up.
+    name: Option<String>,
+    /// The one in `.env`, if it can be used.
+    server: Option<String>,
+}
+
+/// Someone's pick from the list, or an ID they typed.
+pub struct Choice {
+    pub connection_id: u64,
+    pub model: String,
+}
+
+pub fn main_model(user: &User) -> MainModel {
+    let server = chosen_model::server_model();
+
+    match user.model_connection_id.zip(user.model_name.clone()) {
+        Some((connection_id, name)) => MainModel {
+            connection_id: Some(connection_id),
+            name: Some(name),
+            server,
+        },
+        None => MainModel {
+            connection_id: None,
+            name: server.clone(),
+            server,
+        },
+    }
+}
+
+pub async fn cards(user_id: u64) -> laravel::Result<Vec<ConnectionCard>> {
+    let connections = connections(user_id).await?;
+
+    Ok(connections
+        .into_iter()
+        .map(|connection| ConnectionCard {
+            id: connection.id,
+            provider: connection.provider,
+            label: label(&connection),
+            address: connection.address,
+            has_key: connection.encrypted_key.is_some(),
+            checked: connection.checked,
+            key_hint: connection.key_hint,
+        })
+        .collect())
+}
+
+pub async fn groups(user_id: u64) -> laravel::Result<Vec<ModelGroup>> {
+    let connections = connections(user_id).await?;
+    let labels: Vec<String> = connections.iter().map(label).collect();
+
+    Ok(connections
+        .into_iter()
+        .zip(&labels)
+        .map(|(connection, label)| ModelGroup {
+            connection_id: connection.id,
+            // Two accounts with one provider are told apart by their keys...
+            label: match &connection.key_hint {
+                Some(hint) if labels.iter().filter(|other| *other == label).count() > 1 => format!("{label} ({hint})"),
+                _ => label.clone(),
+            },
+            models: connection.models.0,
+        })
+        .collect())
+}
+
+async fn connections(user_id: u64) -> laravel::Result<Vec<ModelConnection>> {
+    ModelConnection::query()
+        .filter(ModelConnection::user_id.eq(user_id))
+        .order_by(ModelConnection::id.asc())
+        .get()
+        .await
+}
+
+fn label(connection: &ModelConnection) -> String {
+    let host = connection
+        .address
+        .as_deref()
+        .and_then(|address| Address::parse(address, true).ok())
+        .map(|address| address.host);
+
+    host.unwrap_or_else(|| connection.provider.label().to_owned())
+}
+
+/// What someone typed, ready to try.
+pub async fn read_access(
+    user_id: u64,
+    provider: Provider,
+    address: Option<&str>,
+    key: Option<String>,
+) -> laravel::Result<Result<Access, Refusal>> {
+    if provider != Provider::Compatible {
+        return Ok(match key {
+            Some(key) => Ok(Access {
+                provider,
+                address: None,
+                key: Some(key),
+            }),
+            None => Err(Refusal::key("Enter your key.")),
+        });
+    }
+
+    let trusted = chosen_model::is_install_owner(user_id).await?;
+
+    Ok(Address::parse(address.unwrap_or_default(), trusted)
+        .map(|address| Access {
+            provider,
+            address: Some(address),
+            key,
+        })
+        .map_err(Refusal::address))
+}
+
+/// Save a provider that answered. Someone's first one becomes their main model.
+pub async fn save(user: &User, connected: Connected) -> laravel::Result<ModelConnection> {
+    let Connected { access, models } = connected;
+    let checked = models.is_some();
+    let models = models.unwrap_or_default();
+    let first_model = first_model(&access, &models);
+    let secret = Secret::of(access.key.as_deref())?;
+
+    db::transaction(async |_tx| {
+        let connection = create!(ModelConnection {
+            user: user,
+            provider: access.provider,
+            address: access.address.map(|address| address.url),
+            encrypted_key: secret.encrypted,
+            key_hint: secret.hint,
+            models: models,
+            checked: checked,
+            version: new_version(),
+        })
+        .await?;
+
+        let mut user = User::find_or_fail(user.id).await?;
+
+        if let (None, Some(model)) = (user.model_connection_id, first_model) {
+            update!(user {
+                model_connection_id: Some(connection.id),
+                model_name: Some(model),
+            })
+            .await?;
+        }
+
+        Ok(connection)
+    })
+    .await
+}
+
+/// Use a new key or address. Returns false if someone else changed the connection in the meantime,
+/// because the key that was kept might belong to an address that's gone.
+pub async fn replace(connection: &ModelConnection, connected: Connected) -> laravel::Result<bool> {
+    let Connected { access, models } = connected;
+    let secret = Secret::of(access.key.as_deref())?;
+    let address = access.address.map(|address| address.url);
+    let checked = models.is_some();
+    let kept = if address == connection.address {
+        connection.models.0.clone()
+    } else {
+        Vec::new()
+    };
+
+    // Every column each time, so a key can't end up beside another edit's address...
+    let updated = ModelConnection::query()
+        .filter(ModelConnection::id.eq(connection.id))
+        .filter(ModelConnection::version.eq(&connection.version))
+        .update()
+        .address(address)
+        .encrypted_key(secret.encrypted)
+        .key_hint(secret.hint)
+        .models(models.unwrap_or(kept))
+        .checked(checked)
+        .version(new_version())
+        .await?;
+
+    Ok(updated == 1)
+}
+
+fn new_version() -> String {
+    laravel::str::uuid7().to_string()
+}
+
+/// The access to try for an edit: the saved key stays unless there's a new one or a new address.
+pub async fn read_edit(
+    connection: &ModelConnection,
+    address: Option<&str>,
+    key: Option<String>,
+) -> laravel::Result<Result<Access, Refusal>> {
+    let saved = connection.address.as_deref();
+    let typed = address.map(|address| address.trim().trim_end_matches('/'));
+
+    if key.is_none() && (connection.provider != Provider::Compatible || typed == saved) {
+        return access(connection).await;
+    }
+
+    read_access(connection.user_id, connection.provider, typed, key).await
+}
+
+/// Keep what a test found out. A server that no longer lists its models keeps the old list.
+pub async fn refresh(connection: &ModelConnection, models: Option<Vec<ListedModel>>) -> laravel::Result<()> {
+    let checked = models.is_some();
+    let models = models.unwrap_or_else(|| connection.models.0.clone());
+
+    ModelConnection::query()
+        .filter(ModelConnection::id.eq(connection.id))
+        .filter(ModelConnection::version.eq(&connection.version))
+        .update()
+        .models(models)
+        .checked(checked)
+        .await?;
+
+    Ok(())
+}
+
+/// Forget a key, and let whatever used it fall back to the next choice.
+pub async fn remove(connection: ModelConnection) -> laravel::Result<()> {
+    db::transaction(async |_tx| {
+        User::query()
+            .filter(User::model_connection_id.eq(connection.id))
+            .update()
+            .model_connection_id(None::<u64>)
+            .model_name(None::<String>)
+            .await?;
+
+        Nano::query()
+            .filter(Nano::model_connection_id.eq(connection.id))
+            .update()
+            .model_connection_id(None::<u64>)
+            .model_name(None::<String>)
+            .await?;
+
+        connection.delete().await
+    })
+    .await?;
+
+    Ok(())
+}
+
+fn first_model(access: &Access, models: &[ListedModel]) -> Option<String> {
+    if let [only] = models {
+        return Some(only.id.clone());
+    }
+
+    let usual = access.usual_model()?;
+    // Some providers only list the dated name of a model, such as `model-20260101`...
+    let dated = format!("{usual}-20");
+
+    models
+        .iter()
+        .find(|model| model.id == usual)
+        .or_else(|| models.iter().find(|model| model.id.starts_with(&dated)))
+        .map(|model| model.id.clone())
+}
+
+struct Secret {
+    encrypted: Option<String>,
+    hint: Option<String>,
+}
+
+impl Secret {
+    fn of(key: Option<&str>) -> laravel::Result<Self> {
+        let hint = key
+            .filter(|key| key.len() >= MIN_HINTED_KEY)
+            .and_then(|key| key.get(key.len() - 4..))
+            .map(str::to_owned);
+
+        Ok(Self {
+            encrypted: key.map(laravel::crypt::encrypt_string).transpose()?,
+            hint,
+        })
+    }
+}

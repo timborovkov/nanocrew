@@ -1,0 +1,104 @@
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use laravel::validation::InvalidInput;
+
+use crate::actions::models;
+use crate::models::{ModelConnection, ModelConnectionPolicy, Provider, User};
+use crate::services::providers::{Access, Connected, Refusal};
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct NewConnection {
+    pub provider: Provider,
+    #[validate(max_length(2000))]
+    pub address: Option<String>,
+    #[validate(max_length(500))]
+    pub key: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authorize(ModelConnectionPolicy::manage, route))]
+pub struct EditConnection {
+    #[validate(max_length(2000))]
+    pub address: Option<String>,
+    #[validate(max_length(500))]
+    pub key: Option<String>,
+}
+
+pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let user_id = user.id;
+    let connections = models::cards(user_id).await?;
+
+    Ok(inertia::render(
+        "Settings/Models",
+        props! {
+            connections => connections,
+            modelGroups => inertia::optional(async move || models::groups(user_id).await),
+        },
+    ))
+}
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<NewConnection>,
+) -> laravel::Result<Redirect> {
+    let key = read_key(input.key)?;
+    let access = models::read_access(user.id, input.provider, input.address.as_deref(), key).await?;
+
+    models::save(&user, connect(access).await?).await?;
+
+    Ok(redirect!(index))
+}
+
+pub async fn update(
+    model_connection: ModelConnection,
+    Valid(input): Valid<EditConnection>,
+) -> laravel::Result<Redirect> {
+    let key = read_key(input.key)?;
+    let access = models::read_edit(&model_connection, input.address.as_deref(), key).await?;
+
+    if !models::replace(&model_connection, connect(access).await?).await? {
+        return Err(refused(Refusal::key(
+            "This connection changed while you were saving. Check it and try again.",
+        )));
+    }
+
+    Ok(redirect!(index))
+}
+
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    model_connection: ModelConnection,
+) -> laravel::Result<Redirect> {
+    user.authorize(ModelConnectionPolicy::manage, &model_connection).await?;
+
+    models::remove(model_connection).await?;
+
+    Ok(redirect!(index))
+}
+
+/// Nothing is saved until the provider has answered.
+pub async fn connect(access: Result<Access, Refusal>) -> laravel::Result<Connected> {
+    let connected = match access {
+        Ok(access) => access.connect().await,
+        Err(refusal) => Err(refusal),
+    };
+
+    connected.map_err(refused)
+}
+
+fn refused(Refusal { field, message }: Refusal) -> laravel::Error {
+    InvalidInput::new().with(field, message).into()
+}
+
+fn read_key(key: Option<String>) -> laravel::Result<Option<String>> {
+    let Some(key) = key.map(|key| key.trim().to_owned()).filter(|key| !key.is_empty()) else {
+        return Ok(None);
+    };
+
+    if key.chars().all(|c| c.is_ascii_graphic()) {
+        Ok(Some(key))
+    } else {
+        Err(refused(Refusal::key("That doesn't look like a key. Copy it again.")))
+    }
+}

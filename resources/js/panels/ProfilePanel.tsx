@@ -2,6 +2,7 @@ import { router, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import Field from '@/components/Field';
+import NanoModel from '@/components/models/NanoModel';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -24,6 +25,7 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
     // It can add to its memory while this is open, so start over from what it saved...
     return (
         <div className="space-y-8 p-4">
+            <NanoModel nano={nano} />
             <ProfileForm key={nano.memory} nano={nano} />
             <DeleteNano nano={nano} />
         </div>

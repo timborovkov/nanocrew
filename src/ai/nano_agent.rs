@@ -1,4 +1,4 @@
-use laravel::ai::{self, Agent, Tool, Tools};
+use laravel::ai::{self, Agent, ContentPart, Message, PendingStep, Role, Tool, Tools};
 use laravel::container::Inject;
 use laravel::model::update;
 use laravel::prelude::*;
@@ -103,6 +103,10 @@ impl Agent for NanoAgent {
 
         tools
     }
+
+    async fn prepare_step(&self, step: PendingStep) -> laravel::Result<PendingStep> {
+        Ok(without_empty_replies(step))
+    }
 }
 
 impl NanoAgent {
@@ -116,4 +120,25 @@ impl NanoAgent {
             tool.require_approval("This nano asks before it changes anything.".to_owned())
         }
     }
+}
+
+/// Leave out replies that broke off before they said anything. Providers reject them.
+fn without_empty_replies(step: PendingStep) -> PendingStep {
+    if !step.messages().iter().any(is_empty_reply) {
+        return step;
+    }
+
+    let messages = step.messages().iter().filter(|message| !is_empty_reply(message));
+    let messages = messages.cloned().collect();
+
+    step.with_messages(messages)
+}
+
+fn is_empty_reply(message: &Message) -> bool {
+    message.role == Role::Assistant
+        && !message.content.iter().any(|part| match part {
+            ContentPart::Text { text } => !text.is_empty(),
+            ContentPart::ToolCall(_) => true,
+            _ => false,
+        })
 }

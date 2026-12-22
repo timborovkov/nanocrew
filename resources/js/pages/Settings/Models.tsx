@@ -1,0 +1,84 @@
+import { Head, usePage } from '@inertiajs/react';
+import { PlusIcon } from 'lucide-react';
+import { useState } from 'react';
+
+import ConnectionForm from '@/components/models/ConnectionForm';
+import ConnectionRow from '@/components/models/ConnectionRow';
+import ModelPicker from '@/components/models/ModelPicker';
+import { Button } from '@/components/ui/button';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { PROVIDER_IDS, PROVIDERS } from '@/lib/providers';
+import type { Connection, Provider, SharedProps } from '@/lib/types';
+
+export default function Models({ connections }: { connections: Connection[] }) {
+    const { mainModel } = usePage<SharedProps>().props;
+    const [adding, setAdding] = useState<Provider | null>(null);
+    const server = mainModel?.server;
+
+    return (
+        <div className="space-y-8">
+            <Head title="Models" />
+            <section aria-labelledby="main-model">
+                <h2 id="main-model" className="mb-1 text-heading3 font-medium">
+                    Main model
+                </h2>
+                <p className="mb-4 text-body text-muted-foreground">
+                    Your nanos think with this, unless you give one its own model.
+                </p>
+                <ModelPicker
+                    label="Model"
+                    url="/settings/main-model"
+                    connectionId={mainModel?.connection_id ?? null}
+                    model={mainModel?.connection_id ? mainModel.name : null}
+                    fallback={server ? `This server’s default (${server})` : 'None'}
+                />
+            </section>
+            <section aria-labelledby="providers">
+                <h2 id="providers" className="mb-1 text-heading3 font-medium">
+                    Providers
+                </h2>
+                <p className="mb-4 text-body text-muted-foreground">
+                    Connect one with your own key. Only your nanos use it.
+                </p>
+                {connections.length > 0 && (
+                    <ul className="mb-3 space-y-3">
+                        {connections.map((connection) => (
+                            <ConnectionRow key={connection.id} connection={connection} />
+                        ))}
+                    </ul>
+                )}
+                {adding ? (
+                    <ConnectionForm
+                        key={adding}
+                        provider={adding}
+                        onClose={() => setAdding(null)}
+                    />
+                ) : (
+                    <AddProvider onAdd={setAdding} />
+                )}
+            </section>
+        </div>
+    );
+}
+
+function AddProvider({ onAdd }: { onAdd: (provider: Provider) => void }) {
+    return (
+        <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="outline" />}>
+                <PlusIcon /> Add provider
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="w-60">
+                {PROVIDER_IDS.map((provider) => (
+                    <DropdownMenuItem key={provider} onClick={() => onAdd(provider)}>
+                        {PROVIDERS[provider].name}
+                    </DropdownMenuItem>
+                ))}
+            </DropdownMenuContent>
+        </DropdownMenu>
+    );
+}

@@ -10,6 +10,7 @@ pub fn configure() -> ApplicationBuilder {
     crate::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_envs([
+            ("AI_PROVIDER", "anthropic"),
             ("APP_ENV", "testing"),
             ("APP_DEBUG", "true"),
             ("ALLOW_REGISTRATION", "false"),

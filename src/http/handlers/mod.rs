@@ -1,9 +1,12 @@
 pub mod approvals;
 pub mod computers;
+pub mod connection_tests;
 pub mod feed;
 pub mod files;
 pub mod images;
 pub mod messages;
+pub mod model_choices;
+pub mod model_connections;
 pub mod nanos;
 pub mod registrations;
 pub mod screenshots;

@@ -22,6 +22,7 @@ const draft = (version: number, text = '', tools: ToolUse[] = []): Draft => ({
 const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
     entries,
     approvals: [],
+    approvals_in: null,
     queued: [],
     draft: saved,
     working: true,
@@ -55,6 +56,38 @@ describe('currentEntries', () => {
 
     test('ignores a streamed draft older than the one the page loaded with', () => {
         expect(currentEntries(chat([said('Done')], draft(5)), draft(4, 'Do'))).toHaveLength(1);
+    });
+
+    test('keeps calls apart when a provider uses the same ID again', () => {
+        const entries = currentEntries(
+            chat([
+                { kind: 'used', ...tool('call_0', 'old') },
+                { kind: 'used', ...tool('call_0') },
+            ]),
+            draft(2, '', [tool('call_0', 'new')]),
+        );
+
+        expect(entries).toMatchObject([{ output: { value: 'old' } }, { output: { value: 'new' } }]);
+
+        const next = currentEntries(
+            chat([{ kind: 'used', ...tool('call_0', 'old') }]),
+            draft(2, 'Again', [tool('call_0')]),
+        );
+
+        expect(next).toMatchObject([
+            { output: { value: 'old' } },
+            { text: 'Again' },
+            { output: null },
+        ]);
+
+        const other = { ...tool('call_0', 'new'), arguments: { command: 'pwd' } };
+
+        expect(
+            currentEntries(
+                chat([{ kind: 'used', ...tool('call_0', 'old') }]),
+                draft(2, '', [other]),
+            ),
+        ).toHaveLength(2);
     });
 
     test('never replaces a saved result', () => {

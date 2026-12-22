@@ -66,7 +66,7 @@ export default function Conversation({ nano, chat }: { nano: Nano; chat: Chat })
                             key={entry.key}
                             nanoId={nano.id}
                             use={entry}
-                            waiting={waiting.has(entry.id)}
+                            waiting={!entry.output && waiting.has(entry.id)}
                             working={chat.working}
                         />
                     ),
@@ -74,10 +74,12 @@ export default function Conversation({ nano, chat }: { nano: Nano; chat: Chat })
                 {waiting.size > 0 && (
                     <ApprovalCard
                         nanoId={nano.id}
+                        messageId={chat.approvals_in}
                         calls={[...waiting]}
                         commands={entries.every(
                             (entry) =>
                                 entry.kind !== 'used' ||
+                                entry.output !== null ||
                                 !waiting.has(entry.id) ||
                                 entry.tool === 'run_command',
                         )}

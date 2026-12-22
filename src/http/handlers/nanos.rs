@@ -78,6 +78,7 @@ pub async fn show(
             computer => inertia::optional(async move || {
                 actions::computers::load(&looked_at, &sandbox, place.folder, place.file).await
             }),
+            modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
         },
     ))
 }

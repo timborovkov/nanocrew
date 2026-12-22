@@ -14,12 +14,13 @@ Nanocrew is based on [Rakazo](https://github.com/elie222/rakazo) and built with 
 - Nanos remember facts between chats, and you can edit what they remember
 - A nano keeps working if you close the tab, and picks up again if the server restarts
 - Send more messages while it works, or stop it
+- Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
 
 Not built yet: scheduled routines, MCP, and chats with several nanos.
 
 ## Run it
 
-You need [Rust](https://rustup.rs), [Bun 1.5](https://bun.com), Docker, and an [Anthropic API key](https://platform.claude.com).
+You need [Rust](https://rustup.rs), [Bun 1.5](https://bun.com), Docker, and an API key for a model provider or a server such as [Ollama](https://ollama.com).
 
 ```sh
 git clone https://github.com/timborovkov/nanocrew && cd nanocrew
@@ -27,7 +28,7 @@ bun install && bun run build
 cp .env.example .env
 ```
 
-Put your key in `.env` as `ANTHROPIC_API_KEY`, then:
+Then:
 
 ```sh
 cargo run -- key:generate
@@ -37,7 +38,7 @@ cargo run -- serve
 
 Open <http://localhost:8000> and sign up. The first account owns the install, and sign-up closes after that.
 
-To use another model or provider, change `AI_PROVIDER` in `.env`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
+Connect a model in Settings, under Models. For a default that everyone on the install can use, put a key in `.env` as `ANTHROPIC_API_KEY`, or change `AI_PROVIDER`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
 
 ### Give nanos a browser
 
@@ -63,6 +64,8 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
+- Saved API keys are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again.
+- Only the first account can connect a model server on Nanocrew's own network, such as Ollama on localhost. Others need a public `https://` address.
 - Nanocrew controls Docker, which is effectively root on the machine it runs on. Don't expose it to the internet without HTTPS in front.
 
 ## Develop

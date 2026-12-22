@@ -3,7 +3,8 @@ use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    approvals, computers, feed, files, images, messages, nanos, registrations, screenshots, sessions, settings, stops,
+    approvals, computers, connection_tests, feed, files, images, messages, model_choices, model_connections, nanos,
+    registrations, screenshots, sessions, settings, stops,
 };
 
 pub fn routes(route: &mut Router) {
@@ -27,6 +28,7 @@ pub fn routes(route: &mut Router) {
         route.post("/nanos/{nano}/messages", messages::store);
         route.post("/nanos/{nano}/approvals", approvals::store);
         route.post("/nanos/{nano}/stop", stops::store);
+        route.put("/nanos/{nano}/model", model_choices::nano);
 
         // The first start may have to download the image...
         route
@@ -48,6 +50,12 @@ pub fn routes(route: &mut Router) {
 
         route.get("/settings", settings::index);
         route.get("/settings/appearance", settings::appearance);
+        route.get("/settings/models", model_connections::index);
+        route.post("/settings/models", model_connections::store);
+        route.put("/settings/models/{model_connection}", model_connections::update);
+        route.delete("/settings/models/{model_connection}", model_connections::destroy);
+        route.post("/settings/models/{model_connection}/test", connection_tests::store);
+        route.put("/settings/main-model", model_choices::main);
     });
 
     // Answers guests itself, so logging in never lands someone on a stream...

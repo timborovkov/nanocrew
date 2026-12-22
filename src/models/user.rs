@@ -14,6 +14,9 @@ pub struct User {
     pub password: PasswordHash,
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
+    /// Their main model, which nanos use unless they have one of their own.
+    pub model_connection_id: Option<u64>,
+    pub model_name: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

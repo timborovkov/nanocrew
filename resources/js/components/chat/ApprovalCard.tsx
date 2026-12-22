@@ -5,18 +5,20 @@ import { Button } from '@/components/ui/button';
 
 interface Props {
     nanoId: number;
+    /** The message the calls are in, because a provider can use their IDs again later. */
+    messageId: number | null;
     calls: string[];
     /** Whether they're all commands, rather than other things it wants to do. */
     commands: boolean;
 }
 
-export default function ApprovalCard({ nanoId, calls, commands }: Props) {
+export default function ApprovalCard({ nanoId, messageId, calls, commands }: Props) {
     const [sending, setSending] = useState(false);
 
     function answer(approve: boolean) {
         router.post(
             `/nanos/${nanoId}/approvals`,
-            { calls, approve },
+            { message_id: messageId, calls, approve },
             {
                 preserveScroll: true,
                 preserveState: true,
