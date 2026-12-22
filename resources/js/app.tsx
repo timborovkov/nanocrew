@@ -3,6 +3,9 @@ import { createInertiaApp, router } from '@inertiajs/react';
 
 import AppLayout from '@/layouts/AppLayout';
 import SettingsLayout from '@/layouts/SettingsLayout';
+import { readRefusals } from '@/lib/refusals';
+
+readRefusals();
 
 void createInertiaApp({
     serverHead: true,

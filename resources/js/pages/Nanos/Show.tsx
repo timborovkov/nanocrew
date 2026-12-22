@@ -1,4 +1,4 @@
-import { Head } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { XIcon } from 'lucide-react';
 import { useState } from 'react';
 
@@ -20,11 +20,19 @@ export default function Show({ nano, chat }: { nano: Nano; chat: Chat }) {
             <Head title={nano.name} />
             <section aria-label={`Chat with ${nano.name}`} className="flex min-w-0 flex-1 flex-col">
                 <PageHeader>
-                    <Glyph seed={nano.id} className="size-8" busy={chat.working} />
+                    <Glyph
+                        seed={nano.glyph}
+                        color={nano.color}
+                        className="size-8"
+                        busy={chat.working}
+                    />
                     <div className="min-w-0 flex-1">
                         <h1 className="truncate text-body-lg font-medium">{nano.name}</h1>
-                        <p className="text-label text-muted-foreground" role="status">
-                            {statusText(chat)}
+                        <p className="truncate text-label text-muted-foreground">
+                            {nano.role && `${nano.role} · `}
+                            <span role="status">
+                                {nano.archived_at ? 'Archived' : statusText(chat)}
+                            </span>
                         </p>
                     </div>
                     {PANELS.map(({ id, label, icon: Icon }) => (
@@ -41,8 +49,14 @@ export default function Show({ nano, chat }: { nano: Nano; chat: Chat }) {
                     ))}
                 </PageHeader>
                 <Conversation key={nano.id} nano={nano} chat={chat} />
-                <ModelHint nano={nano} />
-                <Composer key={`composer-${nano.id}`} nano={nano} working={chat.working} />
+                {nano.archived_at ? (
+                    <ArchivedNotice nano={nano} />
+                ) : (
+                    <>
+                        <ModelHint nano={nano} />
+                        <Composer key={`composer-${nano.id}`} nano={nano} working={chat.working} />
+                    </>
+                )}
             </section>
             {panel && (
                 <aside
@@ -65,6 +79,29 @@ export default function Show({ nano, chat }: { nano: Nano; chat: Chat }) {
                     </div>
                 </aside>
             )}
+        </div>
+    );
+}
+
+function ArchivedNotice({ nano }: { nano: Nano }) {
+    return (
+        <div className="mx-auto w-full max-w-3xl px-4 pb-4">
+            <div className="flex items-center justify-between gap-4 rounded-2xl border bg-card px-4 py-3">
+                <p className="text-body text-muted-foreground">
+                    {nano.name} is archived. Restore it to send messages.
+                </p>
+                <Button
+                    variant="secondary"
+                    onClick={() =>
+                        router.delete(`/nanos/${nano.id}/archive`, {
+                            preserveScroll: true,
+                            preserveState: true,
+                        })
+                    }
+                >
+                    Restore
+                </Button>
+            </div>
         </div>
     );
 }

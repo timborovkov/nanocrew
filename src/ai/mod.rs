@@ -1,4 +1,5 @@
 pub mod chosen_model;
+mod memory;
 pub mod nano_agent;
 
 pub use chosen_model::{ChosenModel, RunFailure};

@@ -2,8 +2,11 @@
 
 use std::time::Duration;
 
+use app::actions::nanos;
 use app::config::services::SandboxConfig;
+use app::models::{Nano, User};
 use app::services::sandbox::Sandbox;
+use laravel::testing::prelude::*;
 
 fn sandbox(command_timeout: u64) -> (Sandbox, String) {
     let config = SandboxConfig {
@@ -79,6 +82,31 @@ async fn an_interrupted_command_really_ends() -> laravel::Result<()> {
 
     let files = sandbox.run(&name, "ls").await?;
     sandbox.destroy(&name).await?;
+
+    assert_eq!(files.output, "before.txt\n");
+
+    Ok(())
+}
+
+#[laravel::test]
+#[ignore = "needs Docker"]
+async fn archiving_ends_what_runs_in_the_background(_app: Application) -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano { sandbox: name, ..nano };
+
+    sandbox
+        .run(
+            &nano.sandbox,
+            "(sleep 2; echo late > after.txt) > /dev/null 2>&1 & echo kept > before.txt",
+        )
+        .await?;
+    nanos::archive(&nano, &sandbox).await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    let files = sandbox.run(&nano.sandbox, "ls").await?;
+    sandbox.destroy(&nano.sandbox).await?;
 
     assert_eq!(files.output, "before.txt\n");
 

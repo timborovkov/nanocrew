@@ -56,9 +56,12 @@ function openFeed(): () => void {
         });
     };
 
+    // Going back shows a page as it was then...
+    window.addEventListener('popstate', reload.request);
     connect();
 
     return () => {
+        window.removeEventListener('popstate', reload.request);
         clearTimeout(retry);
         reload.stop();
         source.close();
@@ -102,7 +105,7 @@ function notify(): void {
     listeners.forEach((listener) => listener());
 }
 
-const LIVE_PROPS = ['crew', 'chat', 'nano'];
+const LIVE_PROPS = ['crew', 'archived', 'chat', 'nano', 'memories', 'memoryFitsShared'];
 
 function subscribe(listener: () => void): () => void {
     listeners.add(listener);

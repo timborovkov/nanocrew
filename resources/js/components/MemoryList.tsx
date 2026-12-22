@@ -1,0 +1,239 @@
+import { router, useForm, usePage } from '@inertiajs/react';
+import { PencilIcon, Trash2Icon } from 'lucide-react';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+
+import Field from '@/components/Field';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+    AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { listMemories } from '@/lib/memory';
+import { inBackground } from '@/lib/saves';
+import { shortTime } from '@/lib/time';
+import type { Memory, SharedProps } from '@/lib/types';
+
+const MAX_CHARS = 1000;
+
+interface Props {
+    memories: Memory[];
+    /** Where a new entry is posted. */
+    action: string;
+}
+
+/** Memory entries to search, add, edit and delete. */
+export default function MemoryList({ memories, action }: Props) {
+    const [query, setQuery] = useState('');
+    const [editing, setEditing] = useState<Memory[]>([]);
+    const found = listMemories(memories, query, editing);
+
+    return (
+        <div className="space-y-4">
+            <AddMemory action={action} />
+            {memories.length > 0 && (
+                <Input
+                    type="search"
+                    aria-label="Search memory"
+                    placeholder="Search memory"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                />
+            )}
+            {found.length === 0 && (
+                <p className="py-6 text-center text-body text-muted-foreground">
+                    {memories.length === 0 ? 'Nothing saved yet.' : 'Nothing matches.'}
+                </p>
+            )}
+            <ul className="space-y-2">
+                {found.map(({ memory, gone }) => (
+                    <li key={memory.id} className="rounded-xl border bg-card p-3">
+                        {editing.some(({ id }) => id === memory.id) ? (
+                            <EditMemory
+                                memory={memory}
+                                gone={gone}
+                                action={action}
+                                onClose={() =>
+                                    setEditing((open) => open.filter(({ id }) => id !== memory.id))
+                                }
+                            />
+                        ) : (
+                            <Entry
+                                memory={memory}
+                                onEdit={() => setEditing((open) => [...open, memory])}
+                            />
+                        )}
+                    </li>
+                ))}
+            </ul>
+        </div>
+    );
+}
+
+function AddMemory({ action }: { action: string }) {
+    const { data, setData, post, processing, errors, reset } = useForm({ text: '' });
+
+    function add(event: FormEvent) {
+        event.preventDefault();
+        post(action, { ...inBackground, onSuccess: () => reset() });
+    }
+
+    return (
+        <form onSubmit={add} className="space-y-2">
+            <Field label="Add something to remember" error={errors.text}>
+                {(control) => (
+                    <Textarea
+                        {...control}
+                        value={data.text}
+                        rows={2}
+                        maxLength={MAX_CHARS}
+                        placeholder="I write dates as day, month, year."
+                        onChange={(event) => setData('text', event.target.value)}
+                    />
+                )}
+            </Field>
+            <Button
+                type="submit"
+                variant="secondary"
+                disabled={processing || data.text.trim() === ''}
+            >
+                Add
+            </Button>
+        </form>
+    );
+}
+
+function Entry({ memory, onEdit }: { memory: Memory; onEdit: () => void }) {
+    const author = useAuthor(memory);
+
+    return (
+        <>
+            <p className="text-body break-words whitespace-pre-wrap">{memory.text}</p>
+            <div className="mt-1 flex items-center gap-1">
+                <p className="min-w-0 flex-1 truncate text-label text-muted-foreground">
+                    {author} ·{' '}
+                    <time dateTime={memory.updated_at}>{shortTime(memory.updated_at)}</time>
+                </p>
+                <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Edit"
+                    className="text-muted-foreground"
+                    onClick={onEdit}
+                >
+                    <PencilIcon />
+                </Button>
+                <DeleteMemory memory={memory} />
+            </div>
+        </>
+    );
+}
+
+/** Who wrote it last. */
+function useAuthor({ by_owner, author_id }: Memory): string {
+    const { crew, archived } = usePage<SharedProps>().props;
+
+    if (by_owner) {
+        return 'You';
+    }
+
+    return [...crew, ...archived].find(({ id }) => id === author_id)?.name ?? 'A deleted nano';
+}
+
+interface EditMemoryProps {
+    memory: Memory;
+    /** Whether it was deleted in the meantime. Saving then adds it again. */
+    gone: boolean;
+    action: string;
+    onClose: () => void;
+}
+
+function EditMemory({ memory, gone, action, onClose }: EditMemoryProps) {
+    const { data, setData, patch, post, processing, errors } = useForm({
+        text: memory.text,
+        // Stays what it was when they started, so the server can tell if it changed since...
+        seen: memory.text,
+    });
+
+    function save(event: FormEvent) {
+        event.preventDefault();
+
+        if (gone) {
+            post(action, { ...inBackground, onSuccess: onClose });
+        } else {
+            patch(`/memories/${memory.id}`, {
+                ...inBackground,
+                onSuccess: onClose,
+                // Just deleted, and the feed is about to say so...
+                onHttpException: ({ status }) => status !== 404,
+            });
+        }
+    }
+
+    return (
+        <form onSubmit={save} className="space-y-2">
+            <Field label="Edit" error={errors.text}>
+                {(control) => (
+                    <Textarea
+                        {...control}
+                        value={data.text}
+                        maxLength={MAX_CHARS}
+                        required
+                        onChange={(event) => setData('text', event.target.value)}
+                    />
+                )}
+            </Field>
+            {gone && (
+                <p role="status" className="text-body-sm text-muted-foreground">
+                    This was deleted while you were editing. Saving adds it again.
+                </p>
+            )}
+            <div className="flex gap-2">
+                <Button type="submit" size="sm" disabled={processing}>
+                    Save
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={onClose}>
+                    Cancel
+                </Button>
+            </div>
+        </form>
+    );
+}
+
+function DeleteMemory({ memory }: { memory: Memory }) {
+    return (
+        <AlertDialog>
+            <AlertDialogTrigger
+                render={<Button variant="destructive-ghost" size="icon-sm" aria-label="Delete" />}
+            >
+                <Trash2Icon />
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+                <AlertDialogHeader>
+                    <AlertDialogTitle>Delete this from memory?</AlertDialogTitle>
+                    <AlertDialogDescription className="line-clamp-4 break-words">
+                        {memory.text}
+                    </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                        variant="destructive"
+                        onClick={() => router.delete(`/memories/${memory.id}`, inBackground)}
+                    >
+                        Delete
+                    </AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
+    );
+}

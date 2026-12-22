@@ -22,6 +22,8 @@ pub struct Envelope {
 pub enum FeedEvent {
     /// Something was saved, so the page should read it again. Carries no data of its own.
     Changed { nano_id: u64 },
+    /// Something all of a person's nanos share was saved.
+    SharedChanged,
     /// What a nano is writing right now, before it's saved.
     Draft { nano_id: u64, draft: Draft },
 }
@@ -34,6 +36,10 @@ impl Feed {
 
     pub fn changed(&self, user_id: u64, nano_id: u64) {
         self.publish(user_id, FeedEvent::Changed { nano_id });
+    }
+
+    pub fn shared_changed(&self, user_id: u64) {
+        self.publish(user_id, FeedEvent::SharedChanged);
     }
 
     pub fn subscribe(&self) -> Receiver<Envelope> {

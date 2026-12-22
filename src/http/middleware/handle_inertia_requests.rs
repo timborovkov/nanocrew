@@ -9,9 +9,9 @@ pub struct HandleInertiaRequests;
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         let user = request.user::<User>().await?;
-        let crew = match &user {
-            Some(user) => crew::load(user).await?,
-            None => Vec::new(),
+        let (crew, archived) = match &user {
+            Some(user) => (crew::load(user).await?, crew::archived(user).await?),
+            None => (Vec::new(), Vec::new()),
         };
 
         let main_model = user.as_ref().map(models::main_model);
@@ -20,6 +20,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             appName => laravel::config().app.name.clone(),
             userName => user.map(|user| user.name),
             crew => crew,
+            archived => archived,
             mainModel => main_model,
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
         })
