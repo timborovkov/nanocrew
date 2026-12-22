@@ -2,7 +2,7 @@
 
 Self-hosted AI teammates, written in Rust. Each one is a **nano**: it has a job, a memory, and its own computer.
 
-Nanocrew is based on [Rakazo](https://github.com/elie222/rakazo) and built with [Laravel for Rust](https://github.com/laravel/rust). It's early, so expect rough edges.
+Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's early, so expect rough edges.
 
 ## What works
 
@@ -94,4 +94,4 @@ The frontend checks include [React Doctor](https://react.doctor), which has to r
 
 ## License
 
-[Apache 2.0](LICENSE). Parts are adapted from Rakazo, see [NOTICE](NOTICE).
+[Apache 2.0](LICENSE). Code from other projects is listed in [NOTICE](NOTICE).
