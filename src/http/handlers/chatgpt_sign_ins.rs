@@ -1,14 +1,13 @@
 use laravel::http::client::reqwest::Url;
 use laravel::prelude::*;
-use laravel::validation::InvalidInput;
 
 use crate::actions::chatgpt;
+use crate::app::host_of;
 use crate::http::handlers::model_connections;
 use crate::models::{ModelConnection, ModelConnectionPolicy, Provider, User};
 use crate::services::chatgpt::{self as openai, Attempt, Callback};
 use crate::services::providers::Refusal;
 
-const ATTEMPT: &str = "chatgpt_attempt";
 /// Why the last sign-in didn't work, for the page people land on.
 pub const REFUSAL: &str = "chatgpt_refusal";
 
@@ -29,7 +28,6 @@ pub struct PastedAddress {
 pub async fn create(
     Authenticated(user): Authenticated<User>,
     Query(input): Query<SignIn>,
-    session: Session,
     request: Request,
 ) -> laravel::Result<Redirect> {
     let connection = match input.connection {
@@ -52,28 +50,33 @@ pub async fn create(
     let attempt = Attempt::new(local_port(&request), again, account.as_ref());
     let url = attempt.url(&openai::host_id(), account.as_ref())?;
 
-    session.put(ATTEMPT, attempt);
+    chatgpt::begin(&user, &attempt).await?;
 
     Ok(Redirect::to(url))
 }
 
 /// Where ChatGPT sends people back to, when Nanocrew runs on their own machine.
-pub async fn show(user: Option<Authenticated<User>>, session: Session, request: Request) -> laravel::Result<Redirect> {
+pub async fn show(user: Option<Authenticated<User>>, request: Request) -> laravel::Result<Redirect> {
     let address = request.full_url();
     let callback = Callback::read(&address);
 
-    let result = match (user, waiting(&session, &callback)) {
-        (Some(Authenticated(user)), Some(attempt)) => {
-            session.forget(ATTEMPT);
+    let page = redirect!(model_connections::index);
+    let waiting = match user {
+        Some(Authenticated(user)) => chatgpt::waiting(&user, &callback).await?.map(|attempt| (user, attempt)),
+        None => None,
+    };
+
+    let result = match waiting {
+        Some((user, attempt)) if chatgpt::claim(&user, &attempt).await? => {
             chatgpt::finish(user, attempt, callback).await?
         }
+        Some(_) => return Ok(page),
         // OpenAI only comes back to 127.0.0.1, and a browser on localhost is logged in there...
-        _ if request.host() == "127.0.0.1" => {
+        None if request.host() == "127.0.0.1" && host_of(&laravel::config().app.url) != "127.0.0.1" => {
             return Ok(Redirect::to(address.replacen("127.0.0.1", "localhost", 1)));
         }
-        _ => Err(Refusal::address(openai::START_AGAIN)),
+        None => Err(Refusal::address(openai::START_AGAIN)),
     };
-    let page = redirect!(model_connections::index);
 
     Ok(match result {
         Ok(_) => page,
@@ -84,19 +87,21 @@ pub async fn show(user: Option<Authenticated<User>>, session: Session, request: 
 /// Take the address someone ended up at, when Nanocrew runs somewhere else.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
-    session: Session,
     Valid(input): Valid<PastedAddress>,
 ) -> laravel::Result<Redirect> {
     let callback = Callback::read(&input.address);
 
-    let Some(attempt) = waiting(&session, &callback) else {
-        return Err(refused(Refusal::address(
+    let Some(attempt) = chatgpt::waiting(&user, &callback).await? else {
+        return Err(model_connections::refused(Refusal::address(
             "That isn't the address from your last sign-in. Copy all of it, or start again.",
         )));
     };
 
-    session.forget(ATTEMPT);
-    chatgpt::finish(user, attempt, callback).await?.map_err(refused)?;
+    if chatgpt::claim(&user, &attempt).await? {
+        chatgpt::finish(user, attempt, callback)
+            .await?
+            .map_err(model_connections::refused)?;
+    }
 
     Ok(redirect!(model_connections::index))
 }
@@ -104,12 +109,6 @@ pub async fn store(
 /// Whether ChatGPT can send this browser straight back here.
 pub fn returns_here(request: &Request) -> bool {
     local_port(request).is_some()
-}
-
-fn waiting(session: &Session, callback: &Callback) -> Option<Attempt> {
-    session
-        .get::<Attempt>(ATTEMPT)
-        .filter(|attempt| attempt.matches(callback))
 }
 
 /// The port this browser reaches Nanocrew at, if that's on its own machine.
@@ -121,8 +120,4 @@ fn local_port(request: &Request) -> Option<u16> {
     }
 
     url.port_or_known_default()
-}
-
-fn refused(Refusal { field, message }: Refusal) -> laravel::Error {
-    InvalidInput::new().with(field, message).into()
 }

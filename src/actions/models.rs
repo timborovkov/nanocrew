@@ -270,12 +270,19 @@ pub async fn refresh(connection: &ModelConnection, models: Option<Vec<ListedMode
     Ok(())
 }
 
-/// Forget a key, and let whatever used it fall back to the next choice.
-pub async fn remove(connection: ModelConnection) -> laravel::Result<()> {
+/// Forget a key, and let whatever used it fall back to the next choice. Returns false if OpenAI didn't
+/// confirm the end of a ChatGPT sign-in.
+pub async fn remove(connection: ModelConnection) -> laravel::Result<bool> {
     if connection.provider == Provider::ChatGpt {
-        chatgpt::sign_out(&connection).await?;
+        return chatgpt::sign_out(connection.id, forget(connection)).await;
     }
 
+    forget(connection).await?;
+
+    Ok(true)
+}
+
+async fn forget(connection: ModelConnection) -> laravel::Result<()> {
     db::transaction(async |_tx| {
         User::query()
             .filter(User::model_connection_id.eq(connection.id))

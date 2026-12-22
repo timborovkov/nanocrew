@@ -45,6 +45,9 @@ pub async fn index(
     ))
 }
 
+const NOT_SIGNED_OUT: &str = "It's removed here, but OpenAI didn't confirm that Nanocrew is signed out. \
+    To be sure, disconnect Nanocrew in ChatGPT's settings.";
+
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewConnection>,
@@ -83,9 +86,14 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     user.authorize(ModelConnectionPolicy::manage, &model_connection).await?;
 
-    models::remove(model_connection).await?;
+    let signed_out = models::remove(model_connection).await?;
+    let page = redirect!(index);
 
-    Ok(redirect!(index))
+    Ok(if signed_out {
+        page
+    } else {
+        page.with(chatgpt_sign_ins::REFUSAL, NOT_SIGNED_OUT)
+    })
 }
 
 /// Nothing is saved until the provider has answered.
@@ -98,7 +106,7 @@ pub async fn connect(access: Result<Access, Refusal>) -> laravel::Result<Connect
     connected.map_err(refused)
 }
 
-fn refused(Refusal { field, message }: Refusal) -> laravel::Error {
+pub fn refused(Refusal { field, message }: Refusal) -> laravel::Error {
     InvalidInput::new().with(field, message).into()
 }
 

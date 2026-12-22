@@ -94,7 +94,7 @@ pub fn create() -> Application {
     configure().create()
 }
 
-fn host_of(url: &str) -> &str {
+pub fn host_of(url: &str) -> &str {
     let host = url.split_once("://").map_or(url, |(_, rest)| rest);
 
     host.split([':', '/']).next().unwrap_or_default()

@@ -13,11 +13,9 @@ use serde_json::Value;
 /// Made for these tests. It signs nothing else.
 const KEY: &str = include_str!("fixtures/id-token-key.pem");
 const KEYS: &str = include_str!("fixtures/id-token-keys.json");
-const ATTEMPT: &str = "chatgpt_attempt";
 
 /// A sign-in that was started, with what ChatGPT was asked.
 struct Started {
-    session: Value,
     asked: Url,
 }
 
@@ -42,7 +40,6 @@ async fn start(app: &Application, user: &User, host: &str, url: &str) -> Started
 
     Started {
         asked: Url::parse(response.header("location").expect("a redirect")).expect("a URL"),
-        session: json!({ ATTEMPT: response.session(ATTEMPT).expect("an attempt") }),
     }
 }
 
@@ -78,6 +75,7 @@ fn tokens(id_token: &str, name: &str, lifetime: i64) -> Value {
 fn openai(tokens: Value) -> client::HttpFake {
     client::fake()
         .with("auth.openai.com/api/accounts/oauth/token", tokens)
+        .with("auth.openai.com/api/accounts/oauth/revoke", "")
         .with(
             "auth.openai.com/.well-known/jwks.json",
             serde_json::from_str::<Value>(KEYS).expect("the keys"),
@@ -101,7 +99,6 @@ async fn signed_in(app: &Application, user: &User, lifetime: i64) -> laravel::Re
     app.get(started.answer())
         .header("host", "localhost:8000")
         .acting_as(user)
-        .with_session(&started.session)
         .await
         .assert_redirect_to("/settings/models")
         .assert_session_missing("chatgpt_refusal");
@@ -190,10 +187,8 @@ async fn signing_in_connects_the_plan_and_keeps_its_tokens_secret(app: Applicati
     app.get(started.answer())
         .header("host", "localhost:8000")
         .acting_as(&user)
-        .with_session(&started.session)
         .await
-        .assert_redirect_to("/settings/models")
-        .assert_session_missing(ATTEMPT);
+        .assert_redirect_to("/settings/models");
 
     http.assert_sent(|request| {
         let form = request.data();
@@ -230,7 +225,6 @@ async fn someone_on_another_machine_pastes_the_address(app: Application) -> lara
     let paste = async |address: String| {
         app.post("/settings/chatgpt/sign-in")
             .acting_as(&user)
-            .with_session(&started.session)
             .json(json!({ "address": address }))
             .await
     };
@@ -245,8 +239,7 @@ async fn someone_on_another_machine_pastes_the_address(app: Application) -> lara
     // A bad copy doesn't use up the sign-in...
     paste("http://127.0.0.1:1455/auth/callback?code=x&state=other".to_owned())
         .await
-        .assert_invalid(&["address"])
-        .assert_session_present(ATTEMPT);
+        .assert_invalid(&["address"]);
 
     paste(format!("http://127.0.0.1:1455{}", started.answer()))
         .await
@@ -259,46 +252,50 @@ async fn someone_on_another_machine_pastes_the_address(app: Application) -> lara
 #[laravel::test]
 async fn a_sign_in_that_cannot_be_trusted_is_not_saved(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let started = start(&app, &user, "localhost:8000", "/settings/chatgpt/sign-in").await;
-    let without_plan = {
-        let mut granted = tokens(&started.id_token("me"), "1", 3600);
-        granted["scope"] = json!("openid profile email");
-        granted
+    let forge = |mut id_token: String| {
+        id_token.replace_range(id_token.len() - 20..id_token.len() - 10, "AAAAAAAAAA");
+        id_token
     };
-    let mut forged = started.id_token("me");
-    forged.replace_range(forged.len() - 20..forged.len() - 10, "AAAAAAAAAA");
 
-    for (granted, answer, expected) in [
-        (without_plan, started.answer(), "didn't let Nanocrew use your plan"),
-        (tokens(&forged, "1", 3600), started.answer(), "unexpected"),
-        (
-            tokens(&id_token("me", "replayed"), "1", 3600),
-            started.answer(),
-            "unexpected",
-        ),
-        (
-            tokens(&started.id_token("me"), "1", 3600),
-            started.answer().replace("auth.openai.com", "evil.example.com"),
-            "Start again",
-        ),
-        (
-            tokens(&started.id_token("me"), "1", 3600),
-            started.answer().replace("code=the-code", "error=access_denied"),
-            "didn't allow",
-        ),
+    for (case, expected, revoked) in [
+        ("no plan", "didn't let Nanocrew use your plan", true),
+        ("forged", "unexpected", true),
+        ("replayed", "unexpected", true),
+        ("another issuer", "Start again", false),
+        ("declined", "didn't allow", false),
     ] {
-        let _http = openai(granted);
+        let started = start(&app, &user, "localhost:8000", "/settings/chatgpt/sign-in").await;
+        let id_token = match case {
+            "forged" => forge(started.id_token("me")),
+            "replayed" => id_token("me", "replayed"),
+            _ => started.id_token("me"),
+        };
+        let mut granted = tokens(&id_token, "1", 3600);
+        let answer = match case {
+            "another issuer" => started.answer().replace("auth.openai.com", "evil.example.com"),
+            "declined" => started.answer().replace("code=the-code", "error=access_denied"),
+            _ => started.answer(),
+        };
+
+        if case == "no plan" {
+            granted["scope"] = json!("openid profile email");
+        }
+
+        let http = openai(granted);
 
         app.get(answer)
             .header("host", "localhost:8000")
             .acting_as(&user)
-            .with_session(&started.session)
             .await
             .assert_redirect_to("/settings/models")
             .assert_session_where("chatgpt_refusal", |refusal: String| {
-                assert!(refusal.contains(expected), "{refusal}");
+                assert!(refusal.contains(expected), "{case}: {refusal}");
                 true
             });
+
+        // Tokens nobody saved don't stay open at OpenAI...
+        let revokes = http.sent().iter().filter(|r| r.url().ends_with("/revoke")).count();
+        assert_eq!(revokes, usize::from(revoked), "{case}");
     }
 
     assert_eq!(ModelConnection::query().count().await?, 0);
@@ -321,12 +318,12 @@ async fn signing_in_again_keeps_the_connection_and_only_takes_its_account(app: A
     assert_eq!(started.asked("login_hint").as_deref(), Some("me@example.com"));
 
     for (subject, refused) in [("someone-else", true), ("me", false)] {
+        let started = start(&app, &user, "localhost:8000", &url).await;
         let _http = openai(tokens(&started.id_token(subject), "2", 3600));
         let response = app
             .get(started.answer())
             .header("host", "localhost:8000")
             .acting_as(&user)
-            .with_session(&started.session)
             .await;
 
         assert_eq!(response.session("chatgpt_refusal").is_some(), refused, "{subject}");
@@ -472,7 +469,7 @@ async fn the_plans_own_errors_say_what_to_do(app: Application) -> laravel::Resul
                     .status(status)
                     .json(json!({ "error": { "code": code, "message": "leaky access-1" } })),
             )
-            .with("auth.openai.com/*", client::response().status(503));
+            .with("auth.openai.com/*", tokens("not-checked-again", "2", 3600));
         let error = send(&app, &user, &nano).await?.expect("an error");
 
         assert!(error.contains(expected), "{status}: {error}");
@@ -589,12 +586,146 @@ async fn a_new_sign_in_that_cannot_be_saved_is_ended(app: Application) -> larave
     app.get(started.answer())
         .header("host", "localhost:8000")
         .acting_as(&user)
-        .with_session(&started.session)
         .await
         .assert_redirect_to("/settings/models");
 
     http.assert_sent(|request| request.url().ends_with("/revoke") && request.data()["token"] == "refresh-1");
     assert_eq!(ModelConnection::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn reloading_the_page_does_not_send_the_code_again(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let started = start(&app, &user, "localhost:8000", "/settings/chatgpt/sign-in").await;
+    let http = openai(tokens(&started.id_token("me"), "1", 3600));
+    let come_back = async |user: &User| {
+        app.get(started.answer())
+            .header("host", "localhost:8000")
+            .acting_as(user)
+            .await
+    };
+
+    // The answer is only good for whoever started it...
+    let stranger = User::factory().create().await?;
+    come_back(&stranger).await.assert_session_present("chatgpt_refusal");
+    http.assert_nothing_sent();
+
+    for _ in 0..2 {
+        come_back(&user)
+            .await
+            .assert_redirect_to("/settings/models")
+            .assert_session_missing("chatgpt_refusal");
+    }
+
+    let codes = http.sent().iter().filter(|r| r.url().ends_with("/token")).count();
+    assert_eq!(codes, 1);
+    assert_eq!(ModelConnection::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn testing_the_plan_renews_a_refused_token(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let connection = signed_in(&app, &user, 3600).await?;
+    let url = format!("/settings/models/{}/test", connection.id);
+
+    {
+        let http = client::fake()
+            .with(
+                "api.openai.com/v1/models",
+                client::sequence().push(client::response().status(401)).push(
+                    json!({ "models": [{ "slug": "gpt-newer", "display_name": "Newer", "visibility": "list" }] }),
+                ),
+            )
+            .with("auth.openai.com/*", tokens("not-checked-again", "2", 3600));
+        app.post(&url).acting_as(&user).await.assert_redirect();
+        http.assert_sent(|request| request.has_header("authorization", "Bearer access-2"));
+    }
+
+    let _http = client::fake()
+        .with("api.openai.com/v1/models", client::response().status(401))
+        .with(
+            "auth.openai.com/*",
+            client::response().status(400).json(json!({ "error": "invalid_grant" })),
+        );
+    app.post(&url)
+        .acting_as(&user)
+        .json(json!({}))
+        .await
+        .assert_invalid(&["key"]);
+    assert!(!ModelConnection::find_or_fail(connection.id).await?.checked);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn new_tokens_are_saved_when_whoever_asked_is_gone(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let connection = signed_in(&app, &user, 60).await?;
+    let http = openai(tokens("not-checked-again", "2", 3600));
+
+    // Stopping a nano drops its work like this...
+    let asked = tokio::time::timeout(Duration::ZERO, chatgpt::token(connection.id)).await;
+    assert!(asked.is_err(), "it was already done");
+
+    let renewed = async || {
+        let connection = ModelConnection::find_or_fail(connection.id).await?;
+        let account = chatgpt::open(&connection).expect("an account");
+        Ok::<_, laravel::Error>(account.fresh_token() == Some("access-2"))
+    };
+
+    for _ in 0..200 {
+        if renewed().await? {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    assert!(renewed().await?);
+    assert_eq!(http.sent().len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_unconfirmed_sign_out_says_so(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let connection = signed_in(&app, &user, 3600).await?;
+    let http = client::fake().with("auth.openai.com/*", client::response().status(503));
+
+    app.delete(format!("/settings/models/{}", connection.id))
+        .acting_as(&user)
+        .await
+        .assert_session_where("chatgpt_refusal", |message: String| {
+            message.contains("ChatGPT's settings")
+        });
+
+    assert_eq!(http.sent().len(), 2, "it tries once more");
+    assert_eq!(ModelConnection::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_provider_removed_during_the_sign_in_leaves_nothing_open(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let connection = signed_in(&app, &user, 3600).await?;
+    let url = format!("/settings/chatgpt/sign-in?connection={}", connection.id);
+    let started = start(&app, &user, "localhost:8000", &url).await;
+    let http = openai(tokens(&started.id_token("me"), "2", 3600));
+
+    connection.delete().await?;
+    app.get(started.answer())
+        .header("host", "localhost:8000")
+        .acting_as(&user)
+        .await
+        .assert_session_present("chatgpt_refusal");
+
+    http.assert_sent(|request| request.url().ends_with("/revoke") && request.data()["token"] == "refresh-2");
 
     Ok(())
 }

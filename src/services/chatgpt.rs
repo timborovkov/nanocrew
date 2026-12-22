@@ -4,6 +4,7 @@
 //! Each account registers its own client the first time, so there's no client ID or secret to set up.
 
 use std::fmt;
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
@@ -37,6 +38,8 @@ pub const CALLBACK_PATH: &str = "/auth/callback";
 /// Nothing listens here when Nanocrew runs elsewhere. The address still holds the answer.
 const UNUSED_PORT: u16 = 1455;
 
+const STATE_LENGTH: usize = 40;
+
 /// Tokens last an hour. One is only checked when a request starts, so it needn't outlast the reply.
 const MIN_LIFETIME_SECONDS: i64 = 5 * 60;
 
@@ -45,7 +48,7 @@ const UNEXPECTED: &str = "OpenAI sent back something unexpected. Try again in a 
 pub const START_AGAIN: &str = "That sign-in is over. Start again.";
 pub const ENDED: &str = "Your ChatGPT sign-in has ended. Sign in again in Settings, under Models.";
 
-/// A sign-in someone started. It stays in their session until they come back.
+/// A sign-in someone started, kept until they come back.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Attempt {
     state: String,
@@ -133,7 +136,7 @@ impl Attempt {
     /// `port` is where this browser reaches Nanocrew on its own machine, if it does.
     pub fn new(port: Option<u16>, connection_id: Option<u64>, account: Option<&Account>) -> Self {
         Self {
-            state: laravel::str::random(40),
+            state: laravel::str::random(STATE_LENGTH),
             nonce: laravel::str::random(40),
             verifier: laravel::str::random(64),
             redirect_uri: format!("http://127.0.0.1:{}{CALLBACK_PATH}", port.unwrap_or(UNUSED_PORT)),
@@ -179,6 +182,11 @@ impl Attempt {
         }
 
         Ok(url.into())
+    }
+
+    /// What names this attempt, in OpenAI's answer too.
+    pub fn state(&self) -> &str {
+        &self.state
     }
 
     /// Whether an answer belongs to this attempt.
@@ -232,31 +240,60 @@ impl Attempt {
 
         let mut granted: Granted = response.json().map_err(|_| Refusal::address(UNEXPECTED))?;
         let id_token = granted.id_token.take().unwrap_or_default();
-        let claims = verify(&id_token, &client_id, &self.nonce).await?;
+        let has_plan = granted.scope.split_whitespace().any(|scope| scope == PLAN_SCOPE);
+        let account = Account {
+            client_id,
+            subject: String::new(),
+            email: None,
+            id_token,
+            tokens: Some(granted.into_tokens(None).ok_or_else(|| Refusal::address(UNEXPECTED))?),
+        };
 
-        if self.again.is_some_and(|again| again.subject != claims.sub) {
+        match self.check(&account, has_plan).await {
+            Ok(claims) => Ok(Account {
+                subject: claims.sub,
+                email: claims.email,
+                ..account
+            }),
+            Err(refusal) => {
+                // Signing in again may share a session with the tokens that are still saved...
+                if self.again.is_none() {
+                    account.revoke().await;
+                }
+
+                Err(refusal)
+            }
+        }
+    }
+
+    /// Whether an account OpenAI gave out is the right one, and may be used.
+    async fn check(&self, account: &Account, has_plan: bool) -> Result<Claims, Refusal> {
+        let claims = verify(&account.id_token, &account.client_id, &self.nonce).await?;
+
+        if self.again.as_ref().is_some_and(|again| again.subject != claims.sub) {
             return Err(Refusal::address(
                 "That's a different ChatGPT account. Add it as a new provider instead.",
             ));
         }
 
-        if !granted.scope.split_whitespace().any(|scope| scope == PLAN_SCOPE) {
+        if !has_plan {
             return Err(Refusal::address(
                 "ChatGPT signed you in, but didn't let Nanocrew use your plan. Try again and allow it.",
             ));
         }
 
-        Ok(Account {
-            client_id,
-            subject: claims.sub,
-            email: claims.email,
-            id_token,
-            tokens: Some(granted.into_tokens(None).ok_or_else(|| Refusal::address(UNEXPECTED))?),
-        })
+        Ok(claims)
     }
 }
 
 impl Callback {
+    /// Which attempt this answers, if it could be one of ours.
+    pub fn state(&self) -> Option<&str> {
+        let state = self.state.as_deref()?;
+
+        (state.len() == STATE_LENGTH && state.chars().all(|c| c.is_ascii_alphanumeric())).then_some(state)
+    }
+
     /// Read the address someone ended up at.
     pub fn read(address: &str) -> Self {
         let query = address.trim().split_once('?').map_or("", |(_, query)| query);
@@ -356,16 +393,20 @@ impl Account {
             return true;
         };
 
-        send(
-            REVOKE,
-            &[
-                ("token", &tokens.refresh),
-                ("token_type_hint", "refresh_token"),
-                ("client_id", &self.client_id),
-            ],
-        )
-        .await
-        .is_ok_and(|response| response.successful())
+        let form = [
+            ("token", tokens.refresh.as_str()),
+            ("token_type_hint", "refresh_token"),
+            ("client_id", &self.client_id),
+        ];
+        let ended = async || send(REVOKE, &form).await.is_ok_and(|response| response.successful());
+
+        if ended().await {
+            return true;
+        }
+
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        ended().await
     }
 }
 
