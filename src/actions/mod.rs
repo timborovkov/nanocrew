@@ -1,4 +1,5 @@
 pub mod chats;
+pub mod computers;
 pub mod crew;
 pub mod deliveries;
 pub mod memories;

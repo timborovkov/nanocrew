@@ -8,7 +8,9 @@ Nanocrew is based on [Rakazo](https://github.com/elie222/rakazo) and built with 
 
 - Create nanos and chat with them, with replies streaming in live
 - Each nano runs commands in its own Docker container, and its files persist
-- Nanos ask before running a command, unless you turn that off for one you trust
+- See what's on a nano's computer: browse, preview, upload, download and delete its files, or stop and reset it
+- Nanos can browse the web in their own container, once you [turn that on](#give-nanos-a-browser)
+- Nanos ask before they run a command, change a file or use the web, unless you turn that off for one you trust
 - Nanos remember facts between chats, on their own or shared by the whole crew, and you can edit what they remember
 - Archive a nano you don't need now, and restore it later with everything it had
 - A nano keeps working if you close the tab, and picks up again if the server restarts
@@ -16,7 +18,7 @@ Nanocrew is based on [Rakazo](https://github.com/elie222/rakazo) and built with 
 - Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
 
-Not built yet: scheduled routines, MCP, browser control, and chats with several nanos.
+Not built yet: scheduled routines, MCP, and chats with several nanos.
 
 ## Run it
 
@@ -40,11 +42,35 @@ Open <http://localhost:8000> and sign up. The first account owns the install, an
 
 Connect a model in Settings, under Models. For a default that everyone on the install can use, put a key in `.env` as `ANTHROPIC_API_KEY`, or change `AI_PROVIDER`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
 
+### Give nanos a browser
+
+The standard image has no browser, and no network to browse. Build the one that does:
+
+```sh
+docker build --tag nanocrew-browser docker/browser
+```
+
+Then set these in `.env` and restart.
+
+```sh
+SANDBOX_IMAGE=nanocrew-browser
+SANDBOX_NETWORK=bridge
+SANDBOX_MEMORY=1g
+```
+
+Rebuild it now and then with `--pull --no-cache` added, to get security updates for the browser. Nanos move to the new image the next time they use their computer.
+
+A computer is replaced when its image or settings change, and once after upgrading to this version. Files in `/workspace` are kept, but anything a nano installed elsewhere is lost.
+
+Known limit: a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
+
 ## Security
 
 Nanos run commands a model wrote, so treat this as software for you and people you trust.
 
-- Containers start with no network, no Linux capabilities, and memory, CPU and process limits. `SANDBOX_NETWORK=bridge` gives them internet access, which also lets them reach other machines on your network.
+- Containers start with no network, no Linux capabilities, and memory, CPU and process limits. `SANDBOX_NETWORK=bridge` gives them internet access. A nano can then also reach the machine it runs on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. Block those with firewall rules on the host, in Docker's `DOCKER-USER` chain and in `INPUT`, before you turn this on somewhere that matters.
+- Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking.
+- The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
 - Saved API keys are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again.
 - Only the first account can connect a model server on Nanocrew's own network, such as Ollama on localhost. Others need a public `https://` address.
@@ -57,12 +83,12 @@ bun run hooks   # install the git hooks, once
 bun run dev
 ```
 
-| Check                              | Command                                                                       |
-| ---------------------------------- | ----------------------------------------------------------------------------- |
-| Rust format and lint               | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`              |
-| Rust tests                         | `cargo test`, or `cargo test -- --include-ignored` to include real containers |
-| Everything in the frontend         | `bun run verify`                                                              |
-| Dependency licences and advisories | `cargo deny check`, `bun audit`                                               |
+| Check                              | Command                                                                                                     |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Rust format and lint               | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`                                            |
+| Rust tests                         | `cargo test`, or `cargo test -- --include-ignored` to include real containers, with the browser image built |
+| Everything in the frontend         | `bun run verify`                                                                                            |
+| Dependency licences and advisories | `cargo deny check`, `bun audit`                                                                             |
 
 The frontend checks include [React Doctor](https://react.doctor), which has to report nothing at all. CI runs all of these, and `main` only takes pull requests that pass.
 

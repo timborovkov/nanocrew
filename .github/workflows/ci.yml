@@ -39,6 +39,9 @@ jobs:
             - name: Lint
               run: cargo clippy --locked --all-targets -- -D warnings
 
+            - name: Build the browser image
+              run: docker build --tag nanocrew-browser docker/browser
+
             # Includes the ignored tests, which run real containers.
             - name: Test
               run: cargo test --locked --no-fail-fast -- --include-ignored

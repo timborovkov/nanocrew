@@ -6,7 +6,7 @@ Self-hosted AI teammates, called nanos. Each nano has a job, a memory, a convers
 
 1. Anything that wants a nano to work calls `actions::runs::enqueue` with a `Trigger`. That saves a row in `runs` and wakes the `Runner`.
 2. `services::runner` works through each nano's queued runs, one at a time per nano, as background work that outlives the request.
-3. `actions::runs` picks the run's `ChosenModel`, runs `NanoAgent` and follows its events. `run_command` pauses for approval unless the nano's `auto_approve` is on. The run is then `waiting` until `approvals::store` queues it again. Between steps, `actions::steering` adds messages the owner sent meanwhile. Their runs become `steered`, and go back to `queued` if the run ends before it says something to the owner.
+3. `actions::runs` picks the run's `ChosenModel`, runs `NanoAgent` and follows its events. Tools that change something or reach outside pause for approval unless the nano's `auto_approve` is on. The run is then `waiting` until `approvals::store` queues it again. Between steps, `actions::steering` adds messages the owner sent meanwhile. Their runs become `steered`, and go back to `queued` if the run ends before it says something to the owner.
 4. The framework stores each finished step. `actions::transcripts` turns those rows into what the page shows. Until a step is stored, it's a `Draft`.
 5. `services::feed` tells the owner's open pages that something changed, and they read their props again. Only drafts carry data.
 
@@ -72,7 +72,7 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - Format Rust: `cargo fmt`
 - Check everything in the frontend: `bun run verify`
 - Format frontend: `bun fmt`
-- Run the Docker sandbox tests too: `cargo test -- --include-ignored`
+- Run the Docker sandbox tests too: `docker build --tag nanocrew-browser docker/browser`, then `cargo test -- --include-ignored`
 - Build frontend assets: `bun run build`
 
 ## Conventions

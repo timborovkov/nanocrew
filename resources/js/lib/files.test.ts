@@ -24,7 +24,14 @@ describe('choose', () => {
 });
 
 test('fileSize is short', () => {
-    expect([12, 2048, 1_600_000].map(fileSize)).toEqual(['12 B', '2 KB', '1.5 MB']);
+    expect([12, 1536, 2048, 1_600_000, 25 * 1024 * 1024, 3 * 1024 ** 3].map(fileSize)).toEqual([
+        '12 B',
+        '1.5 KB',
+        '2 KB',
+        '1.5 MB',
+        '25 MB',
+        '3 GB',
+    ]);
 });
 
 test('isAnimatedPng looks before the picture', async () => {

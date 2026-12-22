@@ -161,13 +161,15 @@ pub async fn restore(nano: &mut Nano) -> laravel::Result<()> {
 
 /// Delete a nano. `keep_memory` leaves what it remembered to the rest of the crew.
 pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel::Result<()> {
-    if let Err(error) = sandbox.destroy(&nano.sandbox).await {
+    if let Err(error) = sandbox.retire(&nano.sandbox).await {
         tracing::warn!(sandbox = nano.sandbox, %error, "couldn't remove a retired nano's container");
     }
 
     let nano_id = nano.id;
 
-    db::transaction(async |_tx| {
+    let name = nano.sandbox.clone();
+
+    let deleted = db::transaction(async |_tx| {
         if keep_memory {
             update!(Memory::query().filter(Memory::nano_id.eq(nano.id)) {
                 nano_id: None::<u64>,
@@ -187,7 +189,14 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
 
         nano.delete().await
     })
-    .await?;
+    .await;
+
+    // It's still here, so it needs a computer after all...
+    if deleted.is_err() {
+        sandbox.unretire(&name).await;
+    }
+
+    deleted?;
 
     // Afterwards, so a file sent meanwhile has no nano to belong to and cleans up after itself...
     uploads::remove_all(nano_id).await

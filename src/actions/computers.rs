@@ -1,0 +1,157 @@
+use std::time::Duration;
+
+use laravel::db;
+use laravel::model::create;
+use laravel::time::Timestamp;
+use serde::Serialize;
+use tokio::time::{Instant, timeout_at};
+
+use crate::models::{Nano, Screenshot};
+use crate::services::sandbox::{Browser, Folder, Sandbox};
+
+const MAX_PREVIEW_BYTES: usize = 256 * 1024;
+const KEPT_SCREENSHOTS: u64 = 50;
+
+/// How long the panel waits for a container.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// What the Computer panel shows.
+#[derive(Serialize)]
+pub struct Computer {
+    state: State,
+    browser: Browser,
+    screenshot: Option<Latest>,
+    /// The open folder, as the page asked for it.
+    folder: String,
+    /// What's in the folder. Nothing while the computer is off.
+    files: Option<Folder>,
+    preview: Option<Preview>,
+    /// Why the folder or file couldn't be shown.
+    error: Option<String>,
+}
+
+#[derive(Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum State {
+    On,
+    Off,
+    /// Docker isn't answering.
+    Unavailable,
+}
+
+#[derive(Serialize, db::FromRow)]
+struct Latest {
+    id: u64,
+    address: String,
+    created_at: Timestamp,
+}
+
+#[derive(Serialize)]
+struct Preview {
+    path: String,
+    /// The start of the file, if it's text and not too long.
+    text: Option<String>,
+}
+
+pub async fn load(nano: &Nano, sandbox: &Sandbox, folder: String, file: Option<String>) -> laravel::Result<Computer> {
+    // A container that hangs shouldn't leave the panel loading...
+    let deadline = Instant::now() + PATIENCE;
+    let status = async { tokio::join!(sandbox.is_running(&nano.sandbox), sandbox.browser()) };
+
+    let (state, browser) = match timeout_at(deadline, status).await {
+        Ok((Ok(true), browser)) => (State::On, browser),
+        Ok((Ok(false), browser)) => (State::Off, browser),
+        Ok((Err(_), _)) | Err(_) => (State::Unavailable, Browser::Offline),
+    };
+    let screenshot = db::table("screenshots")
+        .select(["id", "address", "created_at"])
+        .filter(db::col("nano_id").eq(nano.id))
+        .order_by(db::col("id").desc())
+        .first::<Latest>()
+        .await?;
+
+    let mut computer = Computer {
+        state,
+        browser,
+        screenshot,
+        folder,
+        files: None,
+        preview: None,
+        error: None,
+    };
+
+    if computer.state != State::On {
+        return Ok(computer);
+    }
+
+    let listing = timeout_at(deadline, sandbox.view_folder(&nano.sandbox, &computer.folder));
+    let reading = async {
+        match &file {
+            Some(path) => timeout_at(deadline, sandbox.view_file(&nano.sandbox, path, MAX_PREVIEW_BYTES))
+                .await
+                .map(Result::ok),
+            None => Ok(None),
+        }
+    };
+    let (listed, read) = tokio::join!(listing, reading);
+
+    if listed.is_err() || read.is_err() {
+        computer.error = Some("The computer isn't answering. Try stopping it.".to_owned());
+    }
+
+    match listed {
+        Ok(Ok(files)) => computer.files = Some(files),
+        Ok(Err(failed)) => computer.error = Some(failed.to_string()),
+        Err(_) => {}
+    }
+
+    computer.preview = file.map(|path| Preview {
+        path,
+        text: read.ok().flatten().and_then(|bytes| String::from_utf8(bytes).ok()),
+    });
+
+    Ok(computer)
+}
+
+/// Take a screenshot and keep it, dropping the oldest ones.
+pub async fn take_screenshot(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<Screenshot> {
+    let (address, image) = sandbox.screenshot(&nano.sandbox).await?;
+
+    let screenshot = create!(Screenshot {
+        nano: nano,
+        address: address,
+        image: image,
+    })
+    .await?;
+
+    let kept = Screenshot::query()
+        .filter(Screenshot::nano_id.eq(nano.id))
+        .count()
+        .await?;
+
+    if kept > KEPT_SCREENSHOTS {
+        let nano_id = nano.id;
+
+        db::query!(
+            "DELETE FROM screenshots WHERE nano_id = {nano_id} AND id NOT IN (
+                SELECT id FROM screenshots WHERE nano_id = {nano_id} ORDER BY id DESC LIMIT {KEPT_SCREENSHOTS}
+            )"
+        )
+        .delete()
+        .await?;
+    }
+
+    Ok(screenshot)
+}
+
+/// Throw the computer away, with its files and screenshots. The next one starts empty.
+pub async fn reset(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
+    sandbox.destroy(&nano.sandbox).await?;
+
+    Screenshot::query()
+        .filter(Screenshot::nano_id.eq(nano.id))
+        .delete()
+        .await?;
+
+    Ok(())
+}

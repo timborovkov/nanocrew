@@ -1,5 +1,6 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::task;
 use laravel::validation::{Sometimes, invalid};
 
 use crate::actions;
@@ -77,10 +78,24 @@ pub async fn store(
     Ok(redirect!(show, &nano))
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, nano: Nano) -> laravel::Result<Page> {
+/// Where the Computer panel is looking.
+#[laravel::query]
+pub struct Place {
+    #[default]
+    pub folder: String,
+    pub file: Option<String>,
+}
+
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    nano: Nano,
+    sandbox: Inject<Sandbox>,
+    Query(place): Query<Place>,
+) -> laravel::Result<Page> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
     let chat = actions::chats::load(&nano).await?;
+    let looked_at = nano.clone();
     let memories = actions::memories::own(&nano).await?;
     let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
 
@@ -89,6 +104,10 @@ pub async fn show(Authenticated(user): Authenticated<User>, nano: Nano) -> larav
         props! {
             nano => &nano,
             chat => chat,
+            // Asks Docker, so only for a page with the panel open...
+            computer => inertia::optional(async move || {
+                actions::computers::load(&looked_at, &sandbox, place.folder, place.file).await
+            }),
             memories => memories,
             memoryFitsShared => memory_fits_shared,
             modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
@@ -129,14 +148,22 @@ pub async fn destroy(
     feed: Inject<Feed>,
     Valid(input): Valid<DeleteNano>,
 ) -> laravel::Result<Redirect> {
-    // Held until it's gone, so a late message can't start its container again...
-    let Some(_worker) = runner.reserve(nano.id) else {
+    let Some(worker) = runner.reserve(nano.id) else {
         return Err(laravel::abort_with(409, "Stop this nano before you delete it."));
     };
     let (user_id, nano_id) = (nano.user_id, nano.id);
 
-    actions::nanos::retire(nano, &sandbox, input.keep_memory.unwrap_or(false)).await?;
-    feed.changed(user_id, nano_id);
+    // Its own task, because closing the page would otherwise leave the nano half deleted...
+    task::spawn(async move {
+        // Held until it's gone, so a late message can't start its container again...
+        let _worker = worker;
+
+        actions::nanos::retire(nano, &sandbox, input.keep_memory.unwrap_or(false)).await?;
+        feed.changed(user_id, nano_id);
+
+        Ok::<_, laravel::Error>(())
+    })
+    .await??;
 
     Ok(redirect!(index))
 }

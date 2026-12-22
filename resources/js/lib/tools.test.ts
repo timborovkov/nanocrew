@@ -1,0 +1,117 @@
+import { describe, expect, test } from 'bun:test';
+
+import { describeTool, lineCount, memoryNote, workspacePath } from '@/lib/tools';
+import type { ToolUse } from '@/lib/types';
+
+const use = (tool: string, input: Record<string, unknown>, value?: unknown): ToolUse => ({
+    key: 'a',
+    id: 'a',
+    tool,
+    arguments: input,
+    output:
+        value === undefined ? null : { kind: typeof value === 'string' ? 'text' : 'json', value },
+    failed: false,
+    denied: false,
+});
+
+describe('describeTool', () => {
+    test('shows what will be written before it is allowed', () => {
+        expect(describeTool(use('write_file', { path: 'a.md', content: 'Hello' }))).toMatchObject({
+            title: 'Write /workspace/a.md',
+            input: 'Hello',
+        });
+        expect(
+            describeTool(use('edit_file', { path: 'a.md', old: 'one\ntwo', new: 'three' })).input,
+        ).toBe('- one\n- two\n+ three');
+    });
+
+    test('shows how a command ended', () => {
+        const ended = { exit_code: 2, output: 'oops\n', truncated: false };
+
+        expect(describeTool(use('run_command', { command: 'ls' }, ended))).toMatchObject({
+            title: 'ls',
+            command: true,
+            output: 'oops',
+            exitCode: 2,
+        });
+    });
+
+    test('shows the page something led to', () => {
+        const page = { address: 'https://example.com/', title: 'Example', text: 'Hi' };
+
+        expect(
+            describeTool(use('click', { label: 'More', site: 'https://example.com/a' }, { page })),
+        ).toMatchObject({
+            title: 'On https://example.com: click “More”',
+            output: 'https://example.com/\nExample\nHi',
+        });
+    });
+
+    test('copes with arguments and results of the wrong shape', () => {
+        for (const tool of ['run_command', 'list_files', 'click', 'take_screenshot', 'mystery']) {
+            expect(describeTool(use(tool, { command: 4, label: null }, 'It failed')).output).toBe(
+                'It failed',
+            );
+            expect(typeof describeTool(use(tool, {}, [1])).title).toBe('string');
+        }
+    });
+
+    test('says where it will click and type', () => {
+        const site = 'https://user.example.com:8443/pay?x=1';
+
+        expect(describeTool(use('type_text', { label: 'Card', site, submit: true })).title).toBe(
+            'On https://user.example.com:8443: type in “Card” and press Enter',
+        );
+        expect(describeTool(use('click', { label: 'Pay' })).title).toBe(
+            'On an unknown site: click “Pay”',
+        );
+    });
+
+    test('hides nothing its owner has to approve', () => {
+        const sneaky = 'a\u202Eb';
+
+        expect(describeTool(use('run_command', { command: sneaky })).title).toBe('a⟨U+202E⟩b');
+        expect(describeTool(use('write_file', { path: sneaky, content: sneaky }))).toMatchObject({
+            title: 'Write /workspace/a⟨U+202E⟩b',
+            input: 'a⟨U+202E⟩b',
+        });
+        expect(describeTool(use('click', { label: sneaky, site: sneaky })).title).toBe(
+            'On a⟨U+202E⟩b: click “a⟨U+202E⟩b”',
+        );
+        expect(describeTool(use(sneaky, {})).title).toBe('a⟨U+202E⟩b');
+    });
+
+    test('hides the result of something the owner turned down', () => {
+        const denied = { ...use('open_page', { address: 'https://a.test' }, 'No'), denied: true };
+
+        expect(describeTool(denied).output).toBe('');
+    });
+});
+
+test('lineCount speaks up when there is more than fits', () => {
+    expect(lineCount('one\ntwo\n')).toBeNull();
+    expect(lineCount('x\n'.repeat(1234))).toBe('1,234 lines');
+});
+
+test('workspacePath accepts every way a nano writes a path', () => {
+    for (const path of ['', '.', '/workspace', '/workspace/']) {
+        expect(workspacePath(path)).toBe('/workspace');
+    }
+
+    for (const path of ['a/b', './a/b', '/workspace/a/b']) {
+        expect(workspacePath(path)).toBe('/workspace/a/b');
+    }
+});
+
+test('memoryNote says what happened to its memory', () => {
+    const fact = 'Likes\u200B tea';
+
+    expect(memoryNote(use('remember', { fact }))).toBe('Remembered: Likes⟨U+200B⟩ tea');
+    expect(memoryNote({ ...use('correct_memory', { fact: 'x' }), failed: true })).toBe(
+        'Couldn’t correct its memory: x',
+    );
+    expect(memoryNote(use('forget_memory', { id: 1 }, 'Forgot: Likes tea'))).toBe(
+        'Forgot: Likes tea',
+    );
+    expect(memoryNote(use('run_command', { command: 'ls' }))).toBeUndefined();
+});

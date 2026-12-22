@@ -1,10 +1,10 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::LimitUploads;
+use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    approvals, archives, connection_tests, feed, memories, messages, model_choices, model_connections, nanos,
-    registrations, sessions, settings, shared_memories, stops, uploads,
+    approvals, archives, computers, connection_tests, feed, files, images, memories, messages, model_choices,
+    model_connections, nanos, registrations, screenshots, sessions, settings, shared_memories, stops, uploads,
 };
 
 pub fn routes(route: &mut Router) {
@@ -23,7 +23,10 @@ pub fn routes(route: &mut Router) {
         route.post("/nanos", nanos::store);
         route.get("/nanos/{nano}", nanos::show);
         route.patch("/nanos/{nano}", nanos::update);
-        route.delete("/nanos/{nano}", nanos::destroy);
+        // Removing a container and its files can be slow...
+        route
+            .delete("/nanos/{nano}", nanos::destroy)
+            .middleware(Timeout::after(2.minutes()));
 
         route
             .post("/nanos/{nano}/messages", messages::store)
@@ -33,6 +36,23 @@ pub fn routes(route: &mut Router) {
         route.post("/nanos/{nano}/stop", stops::store);
         route.put("/nanos/{nano}/model", model_choices::nano);
 
+        // The first start may have to download the image...
+        route
+            .put("/nanos/{nano}/computer", computers::update)
+            .middleware(Timeout::after(5.minutes()));
+        route
+            .delete("/nanos/{nano}/computer", computers::destroy)
+            .middleware(Timeout::after(2.minutes()));
+        route.get("/nanos/{nano}/files", files::show);
+        route
+            .post("/nanos/{nano}/files", files::store)
+            .middleware(LimitUploads::megabytes(26))
+            .middleware(Timeout::after(2.minutes()));
+        route
+            .delete("/nanos/{nano}/files", files::destroy)
+            .middleware(Timeout::after(2.minutes()));
+        route.get("/nanos/{nano}/files/image", images::show);
+        route.get("/nanos/{nano}/screenshots/{screenshot}", screenshots::show);
         route.post("/nanos/{nano}/archive", archives::store);
         route.delete("/nanos/{nano}/archive", archives::destroy);
         route.post("/nanos/{nano}/memories", memories::store);

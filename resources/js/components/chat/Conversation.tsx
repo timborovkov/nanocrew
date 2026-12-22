@@ -38,16 +38,20 @@ export default function Conversation({ nano, chat, scroller }: Props) {
         }
 
         let following = true;
+        let end = box.scrollHeight;
 
+        // Measured from the end as it was, because more may have arrived since they scrolled...
         const onScroll = () => {
-            following = box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END;
+            following = end - box.scrollTop - box.clientHeight < NEAR_END;
             setAtEnd(following);
         };
 
         // New text pushes the end down. Follow it, unless they scrolled up to read...
         const observer = new ResizeObserver(() => {
+            end = box.scrollHeight;
+
             if (following) {
-                box.scrollTop = box.scrollHeight;
+                box.scrollTop = end;
             }
         });
 
@@ -84,6 +88,7 @@ export default function Conversation({ nano, chat, scroller }: Props) {
                                 <Bubble nanoId={nano.id} entry={entry} />
                             ) : (
                                 <ToolBlock
+                                    nanoId={nano.id}
                                     use={entry}
                                     waiting={!entry.output && waiting.has(entry.id)}
                                     working={chat.working}
@@ -96,6 +101,13 @@ export default function Conversation({ nano, chat, scroller }: Props) {
                             nanoId={nano.id}
                             messageId={chat.approvals_in}
                             calls={[...waiting]}
+                            commands={entries.every(
+                                (entry) =>
+                                    entry.kind !== 'used' ||
+                                    entry.output !== null ||
+                                    !waiting.has(entry.id) ||
+                                    entry.tool === 'run_command',
+                            )}
                         />
                     )}
                     {chat.queued.map(({ id, text, files }) => (

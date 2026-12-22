@@ -48,13 +48,16 @@ export function release({ preview }: Picked): void {
 }
 
 export function fileSize(bytes: number): string {
-    if (bytes < 1024) {
-        return `${bytes} B`;
+    const units = ['B', 'KB', 'MB', 'GB'];
+    let size = bytes;
+    let unit = 0;
+
+    while (size >= 1024 && unit < units.length - 1) {
+        size /= 1024;
+        unit += 1;
     }
 
-    return bytes < 1024 * 1024
-        ? `${Math.round(bytes / 1024)} KB`
-        : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+    return `${Number(size.toFixed(size < 10 ? 1 : 0))} ${units[unit]}`;
 }
 
 /** Make a large photo small enough for a model to look at. Anything it can't read stays as it is. */

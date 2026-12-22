@@ -293,6 +293,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let pending = transcript.pending_approvals();
     let participant = (PARTICIPANT, nano.id);
 
+    let browser = laravel::resolve::<Sandbox>().await?.browser().await;
     let approved = run.approved;
 
     // An answer counts once. If this stops partway, asking again beats running something twice...
@@ -300,14 +301,15 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         update!(run { approved: None }).await?;
     }
 
-    let agent = NanoAgent::new(nano.clone())
-        .taking_in(steering(run, progress))
-        .for_user(participant)
-        .resume(nano.conversation_id.clone());
+    let agent = NanoAgent::new(nano.clone(), browser).taking_in(steering(run, progress));
+    let tools = agent.tools();
+    let agent = agent.for_user(participant).resume(nano.conversation_id.clone());
 
     let prompt = if let (Some(approved), false) = (approved, pending.is_empty()) {
         let decisions = pending.iter().fold(Decisions::new(), |decisions, approval| {
-            decisions.with(&approval.id, decide(approved))
+            let offered = tools.find(&approval.tool).is_some();
+
+            decisions.with(&approval.id, decide(approved, offered))
         });
 
         agent.approvals(decisions)
@@ -377,11 +379,12 @@ async fn deliver(
     }))
 }
 
-fn decide(approved: bool) -> Decision {
-    if approved {
-        Decision::approve()
-    } else {
-        Decision::reject("Your owner said no to this command.")
+/// A setting may have taken the tool away while the call waited, and then it can't run.
+fn decide(approved: bool, offered: bool) -> Decision {
+    match (approved, offered) {
+        (true, true) => Decision::approve(),
+        (true, false) => Decision::reject("Your owner said yes, but you don't have this tool any more."),
+        (false, _) => Decision::reject("Your owner said no to this."),
     }
 }
 

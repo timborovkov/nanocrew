@@ -2,6 +2,7 @@ import { usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import Sidebar from '@/components/Sidebar';
+import { useNoStrayDrops } from '@/lib/drops';
 import { useFeed } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
@@ -12,6 +13,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
 
     useFeed();
     useTheme();
+    useNoStrayDrops();
 
     return (
         <div className="flex h-dvh overflow-hidden">

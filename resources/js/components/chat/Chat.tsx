@@ -25,6 +25,7 @@ export default function Chat({ nano, chat, openPanel, onOpenPanel }: Props) {
     return (
         <DropZone
             label={`Chat with ${nano.name}`}
+            hint="Drop files to add them"
             closed={nano.archived_at !== null}
             onFiles={message.add}
         >

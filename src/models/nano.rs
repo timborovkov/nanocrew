@@ -21,7 +21,7 @@ pub struct Nano {
     /// Which pattern its face is drawn from.
     #[default]
     pub glyph: u32,
-    /// Whether commands run without asking the owner first.
+    /// Whether it uses its computer without asking the owner first.
     pub auto_approve: bool,
     /// The model it thinks with, or its owner's main model if this is empty.
     pub model_connection_id: Option<u64>,

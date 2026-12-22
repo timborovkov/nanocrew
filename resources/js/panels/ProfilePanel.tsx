@@ -79,7 +79,7 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
                 />
             </div>
             <div className="flex items-center justify-between gap-4 rounded-xl bg-card px-4 py-3">
-                <Label htmlFor="auto-approve">Run commands without asking me</Label>
+                <Label htmlFor="auto-approve">Use its computer without asking me</Label>
                 <Switch
                     id="auto-approve"
                     checked={nano.auto_approve}
@@ -352,7 +352,8 @@ function DeleteNano({
                 <AlertDialogHeader>
                     <AlertDialogTitle>Delete {nano.name}?</AlertDialogTitle>
                     <AlertDialogDescription>
-                        This deletes its chat and all the files on its computer. You can’t undo it.
+                        This deletes its chat, its computer’s files and its screenshots. You can’t
+                        undo it.
                     </AlertDialogDescription>
                 </AlertDialogHeader>
                 <div className="space-y-2">

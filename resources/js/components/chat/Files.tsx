@@ -6,7 +6,7 @@ import type { SentFile } from '@/lib/types';
 /** The files sent with a message. An image opens in a new tab, and anything else downloads. */
 export default function Files({ nanoId, files }: { nanoId: number; files: SentFile[] }) {
     return (
-        <ul aria-label="Files" className="flex flex-wrap justify-end gap-2">
+        <ul aria-label="Files" className="flex max-w-full flex-wrap justify-end gap-2">
             {files.map(({ id, name, size, image }) => (
                 <li key={id} className="max-w-full">
                     <a

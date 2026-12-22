@@ -496,13 +496,12 @@ async fn files_reach_the_workspace_and_images_reach_the_model(app: Application) 
     settle(&nano).await?;
 
     let uploads = Upload::query().order_by(Upload::id.asc()).get().await?;
-    let written = sandbox.written();
+    let [image, data] = [&uploads[0], &uploads[1]];
+    let image = format!("uploads/{}/cat.png", image.id);
+    let data = format!("uploads/{}/data.csv", data.id);
 
-    assert_eq!(written[0].0, format!("uploads/{}/cat.png", uploads[0].id));
-    assert_eq!(
-        written[1],
-        (format!("uploads/{}/data.csv", uploads[1].id), b"a,b".to_vec())
-    );
+    assert!(sandbox.view_file(&nano.sandbox, &image, 10_000).await.is_ok());
+    assert_eq!(sandbox.view_file(&nano.sandbox, &data, 10).await?, b"a,b");
 
     let chat = chat(&nano).await?;
 
@@ -558,7 +557,9 @@ async fn files_sent_during_a_command_join_the_next_step(app: Application) -> lar
     settle(&nano).await?;
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Completed, RunStatus::Steered]);
-    assert_eq!(sandbox.written().len(), 1);
+
+    let path = Upload::query().first_or_fail().await?.workspace_path();
+    assert!(sandbox.view_file(&nano.sandbox, &path, 10_000).await.is_ok());
 
     assert_eq!(chat(&nano).await?["entries"][2]["files"][0]["name"], "cat.png");
 
@@ -1274,6 +1275,41 @@ async fn only_the_owner_gets_files_and_never_as_a_page(app: Application) -> lara
 
     assert_eq!(Upload::query().count().await?, 0);
     assert!(storage::disk("local")?.all_files("").next().await.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn files_start_the_computer_of_a_nano_that_may_work(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake().reply("Got it.").prevent_stray_prompts();
+    let long = format!("{}.pdf", "報".repeat(100));
+    let send = || {
+        app.post(format!("/nanos/{}/messages", nano.id))
+            .acting_as(&user)
+            .attach("files[]", Attachment::from_data("a,b", &long))
+    };
+
+    app.post(format!("/nanos/{}/archive", nano.id)).acting_as(&user).await;
+    send().await.assert_status(409);
+    settle(&nano).await?;
+    assert!(!sandbox.is_running(&nano.sandbox).await?);
+
+    app.delete(format!("/nanos/{}/archive", nano.id)).acting_as(&user).await;
+    send().await.assert_redirect();
+    settle(&nano).await?;
+
+    let path = Upload::query().first_or_fail().await?.workspace_path();
+    assert!(path.ends_with("報.pdf"));
+    assert_eq!(sandbox.view_file(&nano.sandbox, &path, 10).await?, b"a,b");
+
+    // Its files are still on disk, but there's nowhere to put them any more...
+    sandbox.retire(&nano.sandbox).await?;
+    send().await.assert_redirect();
+    settle(&nano).await?;
+    assert!(!sandbox.is_running(&nano.sandbox).await?);
 
     Ok(())
 }

@@ -23,7 +23,7 @@ pub struct NewMessage {
 
 pub async fn store(nano: Nano, Valid(input): Valid<NewMessage>) -> laravel::Result<Redirect> {
     if !uploads::fit(&nano, &input.files).await? {
-        invalid!("files" => "This nano has no room for more files. All of them together can be up to 1 GB.");
+        invalid!("files" => "This chat has no room for more files. All the files in it can be up to 1 GB together.");
     }
 
     let message = input.message.unwrap_or_default();

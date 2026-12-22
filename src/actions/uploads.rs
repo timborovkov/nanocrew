@@ -13,7 +13,7 @@ const DISK: &str = "local";
 
 const FOLDER: &str = "uploads";
 
-/// File systems allow 255 bytes, and the name gets an ending while it's being written.
+/// File systems allow 255 bytes. This leaves room for an ending, like the `.bak` of a copy.
 const MAX_NAME_BYTES: usize = 200;
 
 /// Longer than any message takes to be saved after its files are.

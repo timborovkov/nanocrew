@@ -133,6 +133,26 @@ export interface Chat {
     error: string | null;
 }
 
+export type FileKind = 'folder' | 'file' | 'other';
+
+export interface FileEntry {
+    name: string;
+    kind: FileKind;
+    size: number;
+    modified_at: string | null;
+}
+
+/** A nano's computer, as its panel shows it. */
+export interface Computer {
+    state: 'on' | 'off' | 'unavailable';
+    browser: 'ready' | 'offline' | 'missing';
+    screenshot: { id: number; address: string; created_at: string } | null;
+    folder: string;
+    files: { entries: FileEntry[]; truncated: boolean } | null;
+    preview: { path: string; text: string | null } | null;
+    error: string | null;
+}
+
 export type FeedEvent =
     | { type: 'connected' }
     | { type: 'changed'; nano_id: number }

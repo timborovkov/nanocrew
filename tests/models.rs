@@ -620,11 +620,12 @@ async fn an_answer_only_counts_for_the_message_it_was_given_to(app: Application)
 #[laravel::test]
 async fn a_reply_that_breaks_off_is_a_failure(app: Application) -> laravel::Result<()> {
     let (address, seen) = serve(|request, _| {
-        if request.contains("empty") {
+        // Quoted, because the tools' descriptions use some of these words...
+        if request.contains(r#""empty""#) {
             stream(&[json!({ "error": { "message": "leaky words" } })])
-        } else if request.contains("partial") {
+        } else if request.contains(r#""partial""#) {
             stream(&[says("Well", None)])
-        } else if request.contains("router") {
+        } else if request.contains(r#""router""#) {
             stream(&[says("Well", Some("error"))])
         } else {
             stream(&[says("Fine.", Some("stop"))])

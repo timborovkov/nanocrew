@@ -558,3 +558,51 @@ async fn deleting_a_nano_removes_its_conversation(app: Application) -> laravel::
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_deletion_finishes_after_the_page_is_closed(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(true).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let runner = laravel::resolve::<Runner>().await?;
+
+    let request = async {
+        app.delete(format!("/nanos/{}", nano.id)).acting_as(&user).await;
+        panic!("the page stayed open");
+    };
+    let started = async {
+        while !runner.is_active(nano.id) {
+            tokio::task::yield_now().await;
+        }
+    };
+
+    // Whichever is first drops the other, as a closed page drops its request...
+    tokio::select! {
+        () = started => {}
+        () = request => {}
+    }
+    settle(&nano).await?;
+
+    assert!(Nano::find(nano.id).await?.is_none());
+    assert!(sandbox.start(&nano.sandbox).await.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_that_could_not_be_deleted_keeps_working(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(true).await?;
+    let sandbox = app.swap(Sandbox::fake());
+
+    db::query!("CREATE TRIGGER keep BEFORE DELETE ON nanos BEGIN SELECT RAISE(ABORT, 'no'); END")
+        .statement()
+        .await?;
+    app.delete(format!("/nanos/{}", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_status(500);
+
+    assert!(Nano::find(nano.id).await?.is_some());
+    assert!(sandbox.start(&nano.sandbox).await.is_ok());
+
+    Ok(())
+}
