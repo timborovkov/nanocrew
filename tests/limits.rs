@@ -755,3 +755,65 @@ async fn a_run_gets_one_lot_of_time_and_says_when_it_is_up(app: Application) -> 
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_yes_is_never_too_late(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano(false).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake()
+        .script([lists_files()])
+        .script([Reply::text("All sorted.")])
+        .prevent_stray_prompts();
+    let run = runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
+    settle(&nano).await?;
+    db::table("runs")
+        .filter(db::col("id").eq(run.id))
+        .update(db::values! { worked_ms: 30 * 60_000 })
+        .await?;
+
+    let asked = chat(&nano).await?;
+    let card = &asked["cards"][0];
+    let call = card["questions"][0]["id"].as_str().expect("a call").to_owned();
+    let message = card["message_id"].as_u64().expect("a message");
+    assert!(runs::answer(&nano, owner(&nano).await?, message, &[call], true).await?);
+    settle(&nano).await?;
+
+    assert_eq!(sandbox.commands().len(), 1);
+    assert_eq!(Run::find_or_fail(run.id).await?.status, RunStatus::Completed);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_owner_hears_when_their_rules_stood_in_the_way(app: Application) -> laravel::Result<()> {
+    // One more or one less than half of what it tried...
+    for (blocked, is_told) in [(20, true), (19, false)] {
+        let (user, nano) = nano(true).await?;
+        app.swap(Sandbox::fake());
+        app.post("/settings/approval-rules")
+            .acting_as(&user)
+            .json(json!({ "kind": "tool", "value": "run_command", "effect": "block" }))
+            .await
+            .assert_redirect();
+        // Each refusal starts a new round with the model...
+        let fake = (0..blocked).fold(NanoAgent::fake(), |fake, _| fake.script([lists_files()]));
+        let mut rest: Vec<_> = (blocked + 1..MAX_STEPS)
+            .map(|_| Reply::call("recall_memory", json!({ "query": "tea" })))
+            .collect();
+        rest.push(Reply::text("I couldn’t do it."));
+        let _fake = fake.script(rest).prevent_stray_prompts();
+
+        let run = runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
+        settle(&nano).await?;
+
+        let run = Run::find_or_fail(run.id).await?;
+        assert!(run.reached_limit);
+        assert_eq!(
+            run.error
+                .is_some_and(|error| error.contains("Settings, under Approvals")),
+            is_told
+        );
+    }
+
+    Ok(())
+}

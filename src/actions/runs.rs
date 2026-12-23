@@ -41,6 +41,9 @@ const NOBODY_ANSWERED: &str = "Nobody answered within 30 minutes, so this wasn't
 /// How long a run may work in all, checks included. Waiting for its owner doesn't count.
 const MAX_TIME: Duration = Duration::from_mins(30);
 
+/// What it gets at least once its owner answered, so their yes is never for nothing.
+const TIME_AFTER_ANSWER: Duration = Duration::from_mins(5);
+
 /// What the owner sees when a nano used all its steps and didn't say how far it got either.
 const NO_ANSWER_AT_LIMIT: &str = "It reached the limit of what it can do in one go, and didn’t say what is done and \
     what isn’t. Write “go on” to let it carry on.";
@@ -49,9 +52,35 @@ const NO_ANSWER_AT_LIMIT: &str = "It reached the limit of what it can do in one 
 const CUT_OFF_AT_LIMIT: &str = "It reached the limit of what it can do in one go before it was finished. Write “go \
     on” to let it carry on.";
 
+/// Whatever it said, only the owner can do something about this.
+const BLOCKED_TO_THE_LIMIT: &str = "Most of what it tried was blocked, and it reached the limit of what it can do in one \
+    go. Check your rules in Settings, under Approvals. Then write “go on” to let it carry on.";
+
+/// What a run did since it started or its owner last answered.
+#[derive(Default)]
+struct Count {
+    steps: usize,
+    calls: usize,
+    refused: usize,
+}
+
+impl Count {
+    fn reached_limit(&self, problem: Option<&'static str>) -> Outcome {
+        let is_blocked = self.refused * 2 > self.calls;
+
+        Outcome::ReachedLimit {
+            problem: if is_blocked {
+                Some(BLOCKED_TO_THE_LIMIT)
+            } else {
+                problem
+            },
+        }
+    }
+}
+
 enum Outcome {
     Finished,
-    /// It used all its steps. The `problem` is that it didn't tell its owner how far it got.
+    /// It used all its steps. The `problem` is what its owner has to know besides its answer.
     ReachedLimit {
         problem: Option<&'static str>,
     },
@@ -522,7 +551,9 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 }
 
 async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Result<Outcome> {
-    let until = Instant::now() + MAX_TIME.saturating_sub(Duration::from_millis(run.worked_ms));
+    let left = MAX_TIME.saturating_sub(Duration::from_millis(run.worked_ms));
+    let least = run.approved.map_or(Duration::ZERO, |_| TIME_AFTER_ANSWER);
+    let until = Instant::now() + left.max(least);
 
     // Chosen once, so changing a model or key never disturbs a run that already started...
     let model = ChosenModel::of(&nano, &*run).await?;
@@ -607,7 +638,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         }
     };
 
-    let mut steps = 0;
+    let mut count = Count::default();
 
     loop {
         // Only now, because answering old calls and adding held messages both change it...
@@ -623,7 +654,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         // What a check lets through goes on in the same run, so it doesn't get new steps or time...
         prompt = prompt
             .max_conversation_messages(latest)
-            .max_steps(MAX_STEPS.saturating_sub(steps))
+            .max_steps(MAX_STEPS.saturating_sub(count.steps))
             .timeout(SignedDuration::try_from(
                 until.saturating_duration_since(Instant::now()),
             )?);
@@ -635,7 +666,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             &model,
             &gate,
             progress,
-            &mut steps,
+            &mut count,
         )
         .await
         {
@@ -645,12 +676,10 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                 return Err(RunFailure::out_of_time().into());
             }
             // Whatever went wrong on the last turn, the work before it is there to go on from...
-            Err(error) if steps + 1 >= MAX_STEPS => {
+            Err(error) if count.steps + 1 >= MAX_STEPS => {
                 laravel::report(model.explain(error));
 
-                return Ok(Outcome::ReachedLimit {
-                    problem: Some(NO_ANSWER_AT_LIMIT),
-                });
+                return Ok(count.reached_limit(Some(NO_ANSWER_AT_LIMIT)));
             }
             // Read from the provider's own error, before that's turned into words for the owner...
             Err(error)
@@ -743,7 +772,7 @@ async fn follow(
     model: &ChosenModel,
     gate: &Gate,
     progress: &Progress,
-    steps: &mut usize,
+    count: &mut Count,
 ) -> laravel::Result<Outcome> {
     let mut events: Stream<String> = prompt.stream();
     let mut draft = Draft::of(run.id);
@@ -782,6 +811,9 @@ async fn follow(
                 unsent = true;
             }
             Event::ToolResult { result, .. } => {
+                count.calls += 1;
+                count.refused += usize::from(result.denied);
+
                 // The nano keeps seeing what a routine's run came to, long after its calls are gone...
                 if run.trigger == Trigger::Routine && !result.denied && Declared::of(&result.name).brings_outside {
                     gate.saw_outside().await?;
@@ -791,17 +823,15 @@ async fn follow(
                 unsent = true;
             }
             Event::StepFinish(step) => {
-                *steps += 1;
+                count.steps += 1;
 
                 if let Err(failure) = model.check_finished(&step) {
                     deliveries::mark_cut_short(nano).await?;
 
-                    if *steps >= MAX_STEPS && !step.text.trim().is_empty() {
+                    if count.steps >= MAX_STEPS && !step.text.trim().is_empty() {
                         laravel::report(failure);
 
-                        return Ok(Outcome::ReachedLimit {
-                            problem: Some(CUT_OFF_AT_LIMIT),
-                        });
+                        return Ok(count.reached_limit(Some(CUT_OFF_AT_LIMIT)));
                     }
 
                     return Err(failure.into());
@@ -812,18 +842,16 @@ async fn follow(
                     return Ok(Outcome::NeedsApproval);
                 }
 
-                if *steps < MAX_STEPS {
+                if count.steps < MAX_STEPS {
                     return Ok(Outcome::Finished);
                 }
 
                 // It can still call a tool on its last turn. That never runs, and isn't an answer...
-                return Ok(Outcome::ReachedLimit {
-                    problem: match (response.text.trim(), response.stopped_by) {
-                        ("", _) => Some(NO_ANSWER_AT_LIMIT),
-                        (_, StoppedBy::Model) => None,
-                        _ => Some(CUT_OFF_AT_LIMIT),
-                    },
-                });
+                return Ok(count.reached_limit(match (response.text.trim(), response.stopped_by) {
+                    ("", _) => Some(NO_ANSWER_AT_LIMIT),
+                    (_, StoppedBy::Model) => None,
+                    _ => Some(CUT_OFF_AT_LIMIT),
+                }));
             }
             _ => {}
         }

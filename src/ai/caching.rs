@@ -21,7 +21,7 @@ pub enum Caching {
     Automatic,
     /// Where we put a mark.
     Marked,
-    /// The same, but OpenRouter only lets us ask for one at the end. This is the name its options go by.
+    /// The same, but the framework only lets us ask OpenRouter for one at the end. This is the name its options go by.
     MarkedAtTheEnd(String),
 }
 
@@ -29,17 +29,29 @@ fn mark() -> Value {
     json!({ "type": "ephemeral" })
 }
 
-impl Caching {
-    /// Mark the end of each request, which moves along with the conversation, and the instructions.
-    pub fn ask<A: Agent>(&self, prompt: PendingPrompt<A>) -> PendingPrompt<A> {
-        let at_the_end = |name: &str| ProviderOptions::new().set(name, "cache_control", mark());
+fn at_the_end(name: &str) -> ProviderOptions {
+    ProviderOptions::new().set(name, "cache_control", mark())
+}
 
+impl Caching {
+    /// Mark the instructions, and the end of each request, which moves along with the conversation.
+    pub fn ask<A: Agent>(&self, prompt: PendingPrompt<A>) -> PendingPrompt<A> {
         match self {
-            Self::Automatic => prompt,
+            // Those wait for `mark_later_step`...
+            Self::Automatic | Self::MarkedAtTheEnd(_) => prompt,
             Self::Marked => prompt
                 .cache_instructions(true)
                 .provider_options(at_the_end("anthropic")),
-            Self::MarkedAtTheEnd(name) => prompt.provider_options(at_the_end(name)),
+        }
+    }
+
+    /// Mark the end where that's the only mark, once a run is past its first step. The memories are
+    /// before it and change, so the next message rarely finds it, and a single answer would only pay
+    /// for the mark.
+    pub fn mark_later_step(&self, step: PendingStep) -> PendingStep {
+        match self {
+            Self::MarkedAtTheEnd(name) => step.with_provider_options(at_the_end(name)),
+            _ => step,
         }
     }
 
