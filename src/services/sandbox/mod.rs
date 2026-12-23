@@ -10,6 +10,7 @@ mod files;
 mod railway;
 mod screen;
 mod starting;
+mod view_only;
 mod workspaces;
 
 use std::collections::HashMap;
@@ -26,6 +27,7 @@ pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Target, 
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 pub use screen::{Screen, ScreenInput};
 pub use starting::Stage;
+pub use view_only::ViewOnly;
 pub use workspaces::Workspaces;
 
 use crate::config::services::{RailwayConfig, SandboxConfig};
@@ -201,6 +203,21 @@ impl Sandbox {
     pub fn show_page(&self, page: Page) {
         if let Mode::Fake(fake) = &self.mode {
             fake.show_page(page);
+        }
+    }
+
+    /// Give the fake a screen, which `typed` belongs to.
+    pub fn add_screen(&self) {
+        if let Mode::Fake(fake) = &self.mode {
+            fake.add_screen();
+        }
+    }
+
+    /// Every byte that was sent to the fake's screen.
+    pub fn typed(&self) -> Vec<u8> {
+        match &self.mode {
+            Mode::Docker(_) => Vec::new(),
+            Mode::Fake(fake) => fake.typed(),
         }
     }
 

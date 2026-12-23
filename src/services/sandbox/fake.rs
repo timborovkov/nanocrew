@@ -1,9 +1,12 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use tokio::sync::Notify;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use tokio::sync::{Notify, mpsc};
 
+use super::docker::{Exit, Process, unavailable};
 use super::starting::{Stage, Start};
 use super::{CommandOutput, Entry, Folder, Kind, Page};
 
@@ -22,6 +25,8 @@ pub struct Fake {
     refuses_starts: AtomicBool,
     refuses_removals: AtomicBool,
     page: Mutex<Option<Page>>,
+    /// What was sent to its screen, if it has one.
+    typed: Arc<Mutex<Option<Vec<u8>>>>,
 }
 
 impl Fake {
@@ -186,6 +191,44 @@ impl Fake {
             kept.strip_prefix(path)
                 .is_none_or(|rest| !rest.is_empty() && !rest.starts_with('/'))
         });
+    }
+
+    pub fn add_screen(&self) {
+        *lock(&self.typed) = Some(Vec::new());
+    }
+
+    pub fn typed(&self) -> Vec<u8> {
+        lock(&self.typed).clone().unwrap_or_default()
+    }
+
+    /// A screen that never shows anything, and writes down what it's sent.
+    pub async fn screen(&self, mut input: mpsc::Receiver<Vec<u8>>) -> laravel::Result<Process> {
+        let _held = self.starts.lock().await;
+
+        if lock(&self.typed).is_none() {
+            return Err(unavailable("this fake has no screen"));
+        }
+
+        let typed = Arc::clone(&self.typed);
+        let (shows, output) = tokio::io::duplex(1);
+        tokio::spawn(async move {
+            while let Some(line) = input.recv().await {
+                let bytes = BASE64.decode(line.trim_ascii_end()).unwrap_or_default();
+                lock(&typed).get_or_insert_default().extend(bytes);
+            }
+
+            drop(shows);
+        });
+
+        Ok(Process {
+            output: Box::pin(output),
+            end: Box::pin(async {
+                Ok(Exit {
+                    code: Some(0),
+                    errors: String::new(),
+                })
+            }),
+        })
     }
 
     pub fn show_page(&self, page: Page) {
