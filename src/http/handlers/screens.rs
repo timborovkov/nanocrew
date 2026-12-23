@@ -64,7 +64,7 @@ pub async fn show(
 
     task::spawn(async move {
         let Ok(mut socket) = socket.await else { return };
-        let (code, reason) = match attend(&mut socket, &nano, &runner, &sandbox, purpose.control).await {
+        let (code, reason) = match attend(&mut socket, &user, &nano, &runner, &sandbox, purpose.control).await {
             Ok(code) => (code, String::new()),
             Err(error) => (REFUSED, error.to_string()),
         };
@@ -110,6 +110,7 @@ fn is_from_here(headers: &HeaderMap) -> bool {
 
 async fn attend(
     socket: &mut WebSocket,
+    user: &User,
     nano: &Nano,
     runner: &Runner,
     sandbox: &Sandbox,
@@ -129,7 +130,7 @@ async fn attend(
             "It’s busy, or its browser is open in another window. Stop it first, or wait until that’s done.",
         ));
     };
-    let ended = use_screen(socket, nano, sandbox).await;
+    let ended = use_screen(socket, user, nano, sandbox).await;
 
     // What came in meanwhile is waiting for this...
     drop(worker);
@@ -138,13 +139,13 @@ async fn attend(
     ended
 }
 
-async fn use_screen(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox) -> laravel::Result<u16> {
+async fn use_screen(socket: &mut WebSocket, user: &User, nano: &Nano, sandbox: &Sandbox) -> laravel::Result<u16> {
     if Nano::find_or_fail(nano.id).await?.archived_at.is_some() {
         return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
     }
 
     // Otherwise the browser would start again without them, and once more for the nano's next step...
-    sandbox.block_hosts(&nano.sandbox, approvals::blocked_hosts(nano).await?);
+    sandbox.block_hosts(&nano.sandbox, approvals::blocked_hosts(nano, user).await?);
     sandbox.start(&nano.sandbox).await?;
     waiting::browser_taken(nano).await?;
 

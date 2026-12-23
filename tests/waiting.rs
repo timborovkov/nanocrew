@@ -11,6 +11,7 @@ use app::models::{
 };
 use app::services::runner::Runner;
 use app::services::sandbox::{Page, Sandbox};
+use app::testing::owner;
 use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::model::update;
@@ -45,7 +46,7 @@ async fn nano() -> laravel::Result<(User, Nano)> {
 }
 
 async fn say(nano: &Nano, message: &str) -> laravel::Result<()> {
-    runs::enqueue(nano, Trigger::Message, message).await?;
+    runs::enqueue(nano, owner(nano).await?, Trigger::Message, message).await?;
 
     settle(nano).await
 }
@@ -364,11 +365,11 @@ async fn an_answer_given_while_the_nano_works_waits_its_turn(app: Application) -
         says("Listed."),
         says("Written."),
     ]);
-    approvals::set_rule(user.id, RuleKind::Tool, "run_command", Effect::Allow).await?;
+    approvals::set_rule(&user, RuleKind::Tool, "run_command", Effect::Allow).await?;
 
     say(&nano, "Write a note").await?;
     let card = chat(&nano).await?["cards"][0].clone();
-    runs::enqueue(&nano, Trigger::Message, "List my files").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "List my files").await?;
     wait_until("the command", async || {
         Ok(lines(&nano).await?.last().is_some_and(|line| line == "ls: open"))
     })
@@ -376,7 +377,7 @@ async fn an_answer_given_while_the_nano_works_waits_its_turn(app: Application) -
     assert_eq!(chat(&nano).await?["working"], true);
 
     // This one is for the run at work, and the answer for the one that waits...
-    runs::enqueue(&nano, Trigger::Message, "All of them").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "All of them").await?;
     answer(&app, &user, &nano, &card, true).await.assert_redirect();
     assert_eq!(
         statuses(&nano).await?,
@@ -491,7 +492,7 @@ async fn a_late_yes_is_judged_by_the_rules_of_that_moment(app: Application) -> l
     say(&nano, "What's there?").await?;
     let card = chat(&nano).await?["cards"][0].clone();
     say(&nano, "Hello").await?;
-    approvals::set_rule(user.id, RuleKind::Tool, "run_command", Effect::Block).await?;
+    approvals::set_rule(&user, RuleKind::Tool, "run_command", Effect::Block).await?;
 
     answer(&app, &user, &nano, &card, true).await.assert_redirect();
     settle(&nano).await?;
@@ -691,7 +692,7 @@ async fn a_waiting_run_remembers_what_it_had_read(app: Application) -> laravel::
         let (_http, _) = provider(vec![says("Read it."), runs_command("ls"), says("Hi.")]);
 
         // The mark is on the first run, and the second one only sees what that wrote...
-        runs::enqueue_carrying(&nano, Trigger::Message, "Read this", outside).await?;
+        runs::enqueue_carrying(&nano, owner(&nano).await?, Trigger::Message, "Read this", outside).await?;
         settle(&nano).await?;
         say(&nano, "And now?").await?;
         say(&nano, "Hello").await?;
@@ -713,7 +714,7 @@ async fn a_strangers_request_never_stands_in_the_owners_way(app: Application) ->
     let (user, nano) = nano().await?;
     let (_http, _) = provider(vec![runs_command("ls"), runs_command("ls"), says("Here you go.")]);
 
-    runs::enqueue_carrying(&nano, Trigger::Message, "A stranger's words", true).await?;
+    runs::enqueue_carrying(&nano, owner(&nano).await?, Trigger::Message, "A stranger's words", true).await?;
     settle(&nano).await?;
     say(&nano, "List my files").await?;
 
@@ -1024,7 +1025,7 @@ async fn a_command_that_was_cut_off_never_breaks_the_chat(app: Application) -> l
 
         let card = chat(&nano).await?["cards"][0].clone();
         set_mode(&nano, ApprovalMode::Never).await?;
-        runs::enqueue(&nano, Trigger::Message, "Take your time").await?;
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Take your time").await?;
         wait_until("the command", async || {
             Ok(lines(&nano).await?.iter().any(|line| line.starts_with("sleep 9")))
         })
@@ -1032,7 +1033,7 @@ async fn a_command_that_was_cut_off_never_breaks_the_chat(app: Application) -> l
         let runner = laravel::resolve::<Runner>().await?;
 
         if case == "stopped" {
-            runs::stop(&nano).await?;
+            runs::stop(&nano, owner(&nano).await?).await?;
             settle(&nano).await?;
             app.travel(31.minutes());
             app.tick("expire-approvals").await?;
@@ -1314,7 +1315,7 @@ async fn a_message_a_waiting_run_read_is_not_answered_twice(app: Application) ->
         .await?
         .reserve(nano.id)
         .expect("a free nano");
-    runs::enqueue(&nano, Trigger::Message, "Hidden ones too").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hidden ones too").await?;
     let read = first.waits_in.expect("a step") - 1;
     db::query!(
         "UPDATE runs SET status = 'steered', prompt_saved = 1, message_id = {read}
@@ -1443,7 +1444,7 @@ async fn a_change_to_a_skill_waits_beside_other_cards(app: Application) -> larav
     for (card, steps) in [(&cards[1], "First."), (&cards[2], "First.")] {
         answer(&app, &user, &nano, card, true).await.assert_redirect();
         settle(&nano).await?;
-        let now = skills::of(user.id).await?.pop().expect("a skill");
+        let now = skills::of(&user).await?.pop().expect("a skill");
         assert_eq!(Contents::of(&now).await?.steps, steps);
     }
 
@@ -1510,7 +1511,7 @@ async fn a_nano_does_nothing_while_its_owner_uses_the_browser(app: Application) 
     // What `screens` does for as long as they have control...
     let runner = laravel::resolve::<Runner>().await?;
     let control = runner.reserve(nano.id).expect("nobody else has it");
-    runs::enqueue(&nano, Trigger::Message, "Open the news").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Open the news").await?;
     answer(&app, &user, &nano, &card, true).await.assert_redirect();
     app.tick("recover-runs").await?;
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1575,7 +1576,7 @@ async fn a_routines_takeover_expires_unless_its_owner_is_at_it(app: Application)
     assert_eq!(statuses(&nano).await?, [RunStatus::Waiting]);
 
     // After a restart, a run that was cut off still says that it's running...
-    runs::enqueue(&nano, Trigger::Message, "Sleep").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sleep").await?;
     db::query!("UPDATE runs SET status = 'running' WHERE nano_id = {nano.id} AND prompt = 'Sleep'")
         .statement()
         .await?;
@@ -1723,7 +1724,7 @@ async fn the_page_stays_as_it_is_until_its_owner_took_over(app: Application) -> 
         let (user, nano) = nano().await?;
         // Neither a rule nor the mode gets it past this...
         set_mode(&nano, ApprovalMode::Never).await?;
-        approvals::set_rule(user.id, RuleKind::Site, "example.com", Effect::Allow).await?;
+        approvals::set_rule(&user, RuleKind::Site, "example.com", Effect::Allow).await?;
         let tries = || answers(&[call(tool, &arguments)], "tool_use");
         let reads = answers(&[call("read_page", &json!({}))], "tool_use");
         let (_http, _) = provider(vec![

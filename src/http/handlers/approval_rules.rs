@@ -39,7 +39,7 @@ pub async fn store(
         invalid!(value => "There's no such rule for this tool.");
     }
 
-    approvals::set_rule(user.id, input.kind, &value, input.effect).await?;
+    approvals::set_rule(&user, input.kind, &value, input.effect).await?;
     feed.shared_changed(user.id);
 
     Ok(redirect!(index))

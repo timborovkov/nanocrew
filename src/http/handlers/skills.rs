@@ -76,7 +76,7 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let contents =
         Contents::read(&input.name, &input.description, &input.steps, files(input.files)).map_err(refused)?;
-    let skill = saved(skills::add(user.id, &contents, Author::Owner, input.nano_ids.as_deref(), None).await?)?;
+    let skill = saved(skills::add(&user, &contents, Author::Owner, input.nano_ids.as_deref(), None).await?)?;
 
     Ok(redirect!(show, &skill))
 }
