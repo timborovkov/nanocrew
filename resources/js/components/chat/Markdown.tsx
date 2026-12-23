@@ -42,33 +42,42 @@ export default memo(function Markdown({ text, streaming = false, inBubbles = fal
         return asWritten;
     }
 
-    const settled = streaming ? settleStreaming(text) : text;
-
-    const drawn = (
-        <ReactMarkdown
-            remarkPlugins={REMARK}
-            rehypePlugins={inBubbles ? REHYPE : undefined}
-            urlTransform={safeUrl}
-            components={PARTS}
-        >
-            {settled}
-        </ReactMarkdown>
+    // Everything that reads the text happens inside the attempt, so it can't take the page along...
+    return (
+        <Attempt text={text} otherwise={asWritten}>
+            {inBubbles ? (
+                <Drawn text={text} streaming={streaming} rehypePlugins={REHYPE} />
+            ) : (
+                <div dir="auto" className="markdown">
+                    <Drawn text={text} streaming={streaming} />
+                </div>
+            )}
+        </Attempt>
     );
+});
+
+interface DrawnProps {
+    text: string;
+    streaming: boolean;
+    rehypePlugins?: typeof REHYPE;
+}
+
+function Drawn({ text, streaming, rehypePlugins }: DrawnProps) {
+    const settled = streaming ? settleStreaming(text) : text;
 
     return (
         <EndSoFar value={streaming ? settled.length : Infinity}>
-            <Attempt text={text} otherwise={asWritten}>
-                {inBubbles ? (
-                    drawn
-                ) : (
-                    <div dir="auto" className="markdown">
-                        {drawn}
-                    </div>
-                )}
-            </Attempt>
+            <ReactMarkdown
+                remarkPlugins={REMARK}
+                rehypePlugins={rehypePlugins}
+                urlTransform={safeUrl}
+                components={PARTS}
+            >
+                {settled}
+            </ReactMarkdown>
         </EndSoFar>
     );
-});
+}
 
 interface AttemptProps {
     text: string;
