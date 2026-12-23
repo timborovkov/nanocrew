@@ -312,8 +312,10 @@ async fn changed_settings_reach_a_computer_that_is_already_on() -> laravel::Resu
 /// A site inside the container, so the browser has something to open without a network.
 const SITE: &str = r#"cat > /tmp/site.pl <<'END'
 use IO::Socket::INET;
+$SIG{CHLD} = 'IGNORE';
 my $server = IO::Socket::INET->new(LocalPort => 8000, LocalAddr => '127.0.0.1', Listen => 9) or die;
 while (my $client = $server->accept) {
+    next if fork;
     my $request = <$client>;
     while (<$client>) { last if /^\r?\n$/ }
     my ($path) = $request =~ m{GET (\S*)};
@@ -322,6 +324,7 @@ while (my $client = $server->accept) {
         "<input readonly aria-label=Fixed><p id=keys>none</p><script>onkeydown = e => keys.textContent = 'Pressed ' + e.key</script>",
         "<button onclick=\"document.querySelector('h1').textContent = confirm('Buy it?')\">Buy</button>";
     close $client;
+    exit;
 }
 END
 perl /tmp/site.pl >/dev/null 2>&1 &"#;
@@ -355,7 +358,7 @@ async fn an_image_without_a_browser_says_so() {
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn the_browser_opens_reads_clicks_and_types() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
     let name = new_name();
 
     assert!(sandbox.read_page(&name).await.is_err(), "nothing was open");
@@ -407,12 +410,15 @@ async fn the_browser_opens_reads_clicks_and_types() -> laravel::Result<()> {
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn stopping_ends_the_browser_and_it_can_start_again() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
     let name = new_name();
 
     sandbox.run(&name, SITE).await?;
     sandbox.open_page(&name, "http://127.0.0.1:8000/").await?;
-    let zombies = sandbox.run(&name, "grep -l '^State:.Z' /proc/[0-9]*/status").await?;
+    // One that just ended is there for a moment...
+    let zombies = sandbox
+        .run(&name, "sleep 1; grep -l '^State:.Z' /proc/[0-9]*/status")
+        .await?;
 
     sandbox.interrupt(&name).await?;
     let on = sandbox.is_running(&name).await?;
@@ -434,7 +440,7 @@ async fn stopping_ends_the_browser_and_it_can_start_again() -> laravel::Result<(
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn an_approved_action_stays_on_the_site_it_was_for() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
     let name = new_name();
 
     sandbox.run(&name, SITE).await?;
@@ -472,7 +478,7 @@ async fn an_approved_action_stays_on_the_site_it_was_for() -> laravel::Result<()
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn enter_is_not_pressed_when_typing_fails() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
     let name = new_name();
 
     sandbox.run(&name, SITE).await?;
@@ -501,8 +507,10 @@ async fn enter_is_not_pressed_when_typing_fails() -> laravel::Result<()> {
 /// address changes whenever the page is read.
 const RESTLESS: &str = r#"cat > /tmp/restless.pl <<'END'
 use IO::Socket::INET;
+$SIG{CHLD} = 'IGNORE';
 my $server = IO::Socket::INET->new(LocalPort => 8000, LocalAddr => '127.0.0.1', Listen => 20) or die;
 while (my $client = $server->accept) {
+    next if fork;
     my $request = <$client>;
     my $host = '';
     while (<$client>) { $host = $1 if /^Host: (\w+)/i; last if /^\r?\n$/ }
@@ -513,6 +521,7 @@ while (my $client = $server->accept) {
         $after ? "<script>onload = () => setTimeout(() => location = 'http://$other.localhost:8000/$after', $after)</script>"
             : "<script>let i = 0; Object.defineProperty(document.body, 'innerText', { get: () => history.replaceState(0, '', '#' + i++) })</script>";
     close $client;
+    exit;
 }
 END
 perl /tmp/restless.pl >/dev/null 2>&1 &"#;
@@ -520,14 +529,14 @@ perl /tmp/restless.pl >/dev/null 2>&1 &"#;
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn a_page_that_moves_on_never_gets_another_ones_address() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
     let name = new_name();
     sandbox.run(&name, RESTLESS).await?;
 
     let never_still = sandbox.open_page(&name, "http://one.localhost:8000/0").await;
     let (mut pages, mut images) = (Vec::new(), Vec::new());
-    pages.extend(sandbox.open_page(&name, "http://one.localhost:8000/90").await.ok());
-    for _ in 0..6 {
+    pages.extend(sandbox.open_page(&name, "http://one.localhost:8000/300").await.ok());
+    for _ in 0..12 {
         pages.extend(sandbox.read_page(&name).await.ok());
         images.extend(sandbox.screenshot(&name).await.ok());
     }
@@ -559,8 +568,10 @@ async fn nothing_on_a_page_reaches_a_blocked_site() -> laravel::Result<()> {
 use IO::Socket::INET;
 open(HITS, '>>', '/tmp/hits');
 HITS->autoflush(1);
+$SIG{CHLD} = 'IGNORE';
 my $server = IO::Socket::INET->new(LocalPort => 8000, LocalAddr => '0.0.0.0', Listen => 20) or die;
 while (my $client = $server->accept) {
+    next if fork;
     my $request = <$client>;
     my $host = '';
     while (<$client>) { $host = $1 if /^Host: (\S+)/i; last if /^\r?\n$/ }
@@ -576,11 +587,12 @@ while (my $client = $server->accept) {
             "<script>fetch('http://bad.localhost:8000/fetch', { mode: 'no-cors' }); new WebSocket('ws://bad.localhost:8000/socket')</script>";
     }
     close $client;
+    exit;
 }
 END
 perl /tmp/pages.pl >/dev/null 2>&1 &"#;
 
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
     let name = new_name();
     let home = "http://good.localhost:8000/";
     let standing = Standing {
@@ -834,7 +846,7 @@ async fn archiving_ends_what_runs_in_the_background(_app: Application) -> larave
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn what_is_in_a_frame_cannot_be_used() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
     let name = new_name();
     let framed = "$path eq '/pay' ? '<input aria-label=Card>' :
         '<input aria-label=Before><iframe src=http://localhost:8000/pay></iframe><input aria-label=After>',";
@@ -881,10 +893,45 @@ async fn what_is_in_a_frame_cannot_be_used() -> laravel::Result<()> {
     Ok(())
 }
 
+/// Pages that only fill in after they've loaded. The one at `/never` stays empty.
+const LATE: &str = r#"cat > /tmp/late.pl <<'END'
+use IO::Socket::INET;
+$SIG{CHLD} = 'IGNORE';
+my $server = IO::Socket::INET->new(LocalPort => 8000, LocalAddr => '127.0.0.1', Listen => 9) or die;
+while (my $client = $server->accept) {
+    next if fork;
+    my $request = <$client>;
+    while (<$client>) { last if /^\r?\n$/ }
+    print $client "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<body>";
+    print $client "<script>setTimeout(() => document.body.append('Here at last'), 2500)</script>" unless $request =~ /never/;
+    close $client;
+    exit;
+}
+END
+perl /tmp/late.pl >/dev/null 2>&1 &"#;
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_slow_page_gets_time_and_an_empty_one_says_so() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let name = new_name();
+
+    sandbox.run(&name, LATE).await?;
+    let late = sandbox.open_page(&name, "http://127.0.0.1:8000/late").await;
+    let empty = sandbox.open_page(&name, "http://127.0.0.1:8000/never").await;
+    sandbox.destroy(&name).await?;
+    let (late, empty) = (late?, empty?);
+
+    assert_eq!((late.text.as_str(), late.note), ("Here at last", None));
+    assert!(empty.note.is_some_and(|note| note.contains("empty")), "{empty:?}");
+
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn a_page_with_a_long_address_can_be_used() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
     let name = new_name();
     let address = format!("http://127.0.0.1:8000/?q={}", "a".repeat(1_500));
 

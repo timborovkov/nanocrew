@@ -15,7 +15,7 @@ import { uploadProblem } from '@/lib/workspace';
 const STATES = { on: 'On', off: 'Asleep', unavailable: 'Not available' };
 
 export default function ComputerPanel({ nano }: { nano: Nano }) {
-    const { props } = usePage<{ computer?: Computer }>();
+    const { props } = usePage<{ computer?: Computer; isShared: boolean }>();
     const [place, setPlace] = useState<Place>({ folder: '' });
     const [computer, setComputer] = useState(props.computer);
     const [error, setError] = useState<string | null>(null);
@@ -181,6 +181,7 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                         >
                             This deletes every file on it, everything installed on it, and its
                             screenshots. Its chat and memory stay.
+                            {props.isShared && ' That’s for everyone in the space, not only you.'}
                         </ConfirmButton>
                     )}
                 </div>

@@ -6,8 +6,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{invites, members, spaces};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Effect, McpServer, Memory, ModelConnection, Nano, Provider, Routine, RuleKind, Run, Screenshot,
-    SpaceInvite, SpaceMember, Trigger, Upload, User,
+    ApprovalRule, Effect, McpServer, Memory, ModelConnection, Nano, Provider, PushSubscription, Routine, RuleKind, Run,
+    Screenshot, SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -28,6 +28,10 @@ enum Who {
     Members,
     /// The space's owners.
     Owners,
+    /// Whoever hired the nano, and the space's owners. The others know it's there.
+    MakerOrOwners,
+    /// Whoever set the install up.
+    Installer,
     /// The one it belongs to, and nobody else in the space.
     Theirs,
     /// The one it belongs to. The others in the space may know it's there.
@@ -67,7 +71,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /nanos/{nano}/screenshots/{screenshot}", Members),
     ("POST /nanos/{nano}/archive", Members),
     ("DELETE /nanos/{nano}/archive", Members),
-    ("DELETE /nanos/{nano}", Members),
+    ("DELETE /nanos/{nano}", MakerOrOwners),
     ("POST /nanos/{nano}/memories", Members),
     ("PATCH /memories/{memory}", Members),
     ("DELETE /memories/{memory}", Members),
@@ -98,6 +102,18 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/approval-rules", SignedIn),
     ("GET /settings/connections", SignedIn),
     ("POST /settings/connections", SignedIn),
+    ("GET /nanos/{nano}/watch", Members),
+    ("GET /settings/messaging", SignedIn),
+    ("POST /settings/messaging/code", SignedIn),
+    ("PATCH /settings/messaging/account", Theirs),
+    ("DELETE /settings/messaging/account", Theirs),
+    ("PUT /settings/messaging/bot", Installer),
+    ("DELETE /settings/messaging/bot", Installer),
+    ("GET /settings/notifications", SignedIn),
+    ("PUT /settings/notifications", SignedIn),
+    ("POST /settings/notifications/devices", SignedIn),
+    ("DELETE /settings/notifications/devices/{push_subscription}", Theirs),
+    ("POST /api/telegram", Anyone),
     ("POST /spaces", SignedIn),
     ("POST /spaces/{space}/memories", Members),
     ("POST /spaces/{space}/open", Members),
@@ -242,6 +258,22 @@ impl World {
             effect: Effect::Ask,
         })
         .await?;
+        let device = create!(PushSubscription {
+            user_id: holder.id,
+            endpoint: format!("https://push.example.com/{}", holder.id),
+            public_key: "a-key",
+            encrypted_auth: "",
+            device: "Private laptop",
+        })
+        .await?;
+        create!(TelegramAccount {
+            user_id: holder.id,
+            telegram_id: i64::try_from(holder.id)?,
+            name: "@private",
+            nano_id: Some(nano.id),
+            notices: true,
+        })
+        .await?;
         invites::invite(&space, &owner, None).await?;
         let invite = SpaceInvite::query()
             .filter(SpaceInvite::space_id.eq(space.id))
@@ -272,6 +304,7 @@ impl World {
                 ("{model_connection}", connection.id),
                 ("{mcp_server}", server.id),
                 ("{approval_rule}", rule.id),
+                ("{push_subscription}", device.id),
                 ("{space_invite}", invite.id),
                 ("{space_member}", held.id),
                 ("{space}", space.id),
@@ -322,9 +355,10 @@ fn may(who: Who, visitor: Visitor) -> bool {
         (SignedIn, _) => true,
         (_, Visitor::Outsider | Visitor::Former) => false,
         (Members, _) => true,
+        (Installer, _) => false,
         (Owners, visitor) => visitor == Visitor::Owner,
         (Theirs | TheirsInSight, visitor) => visitor == Visitor::Holder,
-        (TheirsOrOwners, visitor) => visitor != Visitor::Member,
+        (TheirsOrOwners | MakerOrOwners, visitor) => visitor != Visitor::Member,
     }
 }
 
@@ -361,12 +395,14 @@ async fn nobody_gets_in_where_they_should_not(app: Application) -> laravel::Resu
         let shut = World::new().await?;
 
         for visitor in VISITORS {
-            // This one never ends for someone signed in. What they hear is tested in `spaces.rs`...
-            if *route == "GET /feed" && visitor != Visitor::Guest {
+            let inside = may(*who, visitor);
+
+            // These don't end for someone who gets in. What they do is tested in `spaces.rs` and
+            // `notifications.rs`...
+            if *route == "GET /feed" && visitor != Visitor::Guest || route.ends_with("/watch") && inside {
                 continue;
             }
 
-            let inside = may(*who, visitor);
             // Whoever gets in may change what the next one finds...
             let own = if inside { Some(World::new().await?) } else { None };
             sandbox.write_file("any", "a.txt", b"Hi").await?;
@@ -377,7 +413,7 @@ async fn nobody_gets_in_where_they_should_not(app: Application) -> laravel::Resu
                 _ if *who == Anyone => status != 500,
                 _ if inside => !matches!(status, 401 | 403 | 404 | 500),
                 Visitor::Guest => status == 401 || answer.header("location").is_some_and(|to| to.ends_with("/login")),
-                Visitor::Member | Visitor::Owner if *who == TheirsInSight => status == 403,
+                Visitor::Member | Visitor::Owner if matches!(who, TheirsInSight | MakerOrOwners) => status == 403,
                 _ => status == 404,
             };
 
@@ -398,14 +434,21 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
     let world = World::new().await?;
 
     for (route, who) in ROUTES {
-        if !route.starts_with("GET ") || !matches!(who, SignedIn | Members) {
+        if !route.starts_with("GET ") || route.ends_with("/watch") || !matches!(who, SignedIn | Members) {
             continue;
         }
 
         for visitor in [Visitor::Member, Visitor::Owner] {
             let page = world.visit(&app, route, visitor).await;
 
-            for secret in ["127.0.0.1:9", "Private notes", "sk-ant", "\"1234\""] {
+            for secret in [
+                "127.0.0.1:9",
+                "Private notes",
+                "Private laptop",
+                "@private",
+                "sk-ant",
+                "\"1234\"",
+            ] {
                 assert!(!page.text().contains(secret), "{route} shows {visitor:?} {secret}");
             }
         }
@@ -415,6 +458,8 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
     for (route, secret) in [
         ("GET /settings/connections", "Private notes"),
         ("GET /settings/models", "\"1234\""),
+        ("GET /settings/notifications", "Private laptop"),
+        ("GET /settings/messaging", "@private"),
     ] {
         let page = world.visit(&app, route, Visitor::Holder).await;
         assert!(page.text().contains(secret), "{route}");

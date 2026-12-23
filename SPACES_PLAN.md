@@ -2,7 +2,6 @@
 
 Working notes for this branch only. Delete this file before the pull request is marked ready.
 
-Rakazo: `docs/spaces.md`, `docs/account.md`, and the space code in `packages/core`, `packages/db`, `apps/web`.
 This slice changes who may see what, everywhere. It merges last in wave 3 and takes in the other three. Write down every table and route and its rule before you start, and test all of them.
 
 Build:
@@ -162,7 +161,7 @@ Check membership when a run is queued, claimed, answered and before each step. A
 | Nano's job, last edited by B                      | Not A's intent. The reviewer is told B wrote it                                                                                                                                                                                                   |
 | Shared or nano memory, files                      | Same: information                                                                                                                                                                                                                                 |
 | Another member's words are in what the model sees | Marks the run `outside`, so Auto is stricter                                                                                                                                                                                                      |
-| Never ask, with another member's words in sight   | Connected tools still ask (question 2)                                                                                                                                                                                                            |
+| Never ask, in a space that has or had others      | Connected tools still ask, unless the tool is on "Always allow" (question 2)                                                                                                                                                                      |
 | A's approval is waiting                           | B sees "Waiting for Alice" without buttons, arguments or connection details                                                                                                                                                                       |
 | "Always allow"                                    | Saves to the run's person's rules                                                                                                                                                                                                                 |
 | B presses Stop                                    | Stops the current or waiting run and B's own queued ones. A's queued ones stay. A stop isn't a yes                                                                                                                                                |
@@ -248,7 +247,7 @@ Step 9, from the other slices' plans: skills are personal. Pages belong to the s
 ## 7. Open questions
 
 1. **May invited people use the server's own model key from `.env`?** Recommend no: only the install's owner (the first user), with a setting to share it. Otherwise one person's key pays for others. On upgrade, other existing users lose that fallback, so say so in the release note.
-2. **Should Never ask still ask for connected tools when another member's words are in sight?** Recommend yes. Otherwise B can steer A's accounts by writing in the chat. The cost is more questions in shared chats.
+2. **Should connected tools still ask on Never ask?** Decided: yes, in every space that has or had a second person, unless the tool is on "Always allow". Otherwise B can steer A's accounts, also with a file, which carries no mark.
 3. **May members run or resume someone else's routine?** Recommend only after taking it over, so it uses their own accounts.
-4. **May any member delete a nano or wipe its computer?** Recommend yes, with a confirmation, matching Rakazo's shared model.
+4. **May any member delete a nano or wipe its computer?** Decided: only whoever hired it and the space's owners delete it. Any member may archive it or reset its computer, and the question says that it's for everyone.
 5. **More than one owner?** Recommend yes, through "Make owner". Otherwise the last owner can only delete the space.

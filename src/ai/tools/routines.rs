@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::super::NanoAgent;
 use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved};
-use crate::models::{Nano, Person, Routine, When};
+use crate::models::{Person, Routine, When};
 
 /// Set up a routine: something you do by yourself later, once or again and again. Use it for
 /// requests like "every weekday at 8, summarise the news" and "remind me in 20 minutes".
@@ -61,8 +61,8 @@ pub async fn list_routines(agent: &NanoAgent, call: ToolContext) -> laravel::Res
     }))
 }
 
-/// Change one of your routines, or pause it. Leave out what stays the same. Changing someone else's
-/// makes it your owner's, so only do that if your owner asks for it.
+/// Change one of your routines, or pause it. Leave out what stays the same. Someone else's you can't
+/// change. Your owner can take it over in the app.
 #[ai::tool(sequential)]
 #[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
 pub async fn change_routine(
@@ -83,7 +83,7 @@ pub async fn change_routine(
 ) -> laravel::Result<Value> {
     let approved = agent.check(&call, "change_routine", json!({})).await?;
 
-    let routine = find(&agent.nano, id, &current_name).await?;
+    let routine = find(agent, id, &current_name).await?;
 
     for text in name.iter().chain(&instruction) {
         written(text)?;
@@ -94,6 +94,7 @@ pub async fn change_routine(
         instruction,
         when,
         active,
+        to_telegram: None,
     };
 
     outcome(
@@ -103,7 +104,7 @@ pub async fn change_routine(
     .await
 }
 
-/// Delete one of your routines.
+/// Delete one of your routines, unless it's someone else's.
 #[ai::tool(sequential)]
 pub async fn delete_routine(
     agent: &NanoAgent,
@@ -115,7 +116,7 @@ pub async fn delete_routine(
 ) -> laravel::Result<String> {
     agent.check(&call, "delete_routine", json!({})).await?;
 
-    let routine = find(&agent.nano, id, &name).await?;
+    let routine = find(agent, id, &name).await?;
     let done = format!("Deleted: {}", routine.name);
 
     routines::remove(routine).await?;
@@ -123,13 +124,14 @@ pub async fn delete_routine(
     Ok(done)
 }
 
-/// A routine of this nano. Another nano's looks like it isn't there.
+/// A routine of this nano, for the person it works for now. Any other looks like it isn't there.
 ///
 /// The owner may have said yes to the name they saw, so that has to be right too.
-async fn find(nano: &Nano, id: u64, name: &str) -> laravel::Result<Routine> {
+async fn find(agent: &NanoAgent, id: u64, name: &str) -> laravel::Result<Routine> {
     Routine::find(id)
         .await?
-        .filter(|routine| routine.nano_id == nano.id && routine.name == name.trim())
+        .filter(|routine| routine.nano_id == agent.nano.id && routine.name == name.trim())
+        .filter(|routine| Person::from(routine) == agent.gate.person())
         .ok_or_else(|| {
             laravel::abort_with(
                 404,

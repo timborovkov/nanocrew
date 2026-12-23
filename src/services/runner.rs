@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::container::{Inject, singleton};
@@ -24,6 +24,8 @@ pub struct Runner {
 
 struct Active {
     stop: Arc<Notify>,
+    /// The runs that have to end. A stop can come so late that the next run has begun.
+    stopped: HashSet<u64>,
     draft: Draft,
     /// Another run was queued while the worker may have been finishing.
     look_again: bool,
@@ -33,6 +35,7 @@ impl Default for Active {
     fn default() -> Self {
         Self {
             stop: Arc::default(),
+            stopped: HashSet::new(),
             // Newer than anything the last run sent, so a page drops that...
             draft: Draft::default().advance(),
             look_again: false,
@@ -45,6 +48,7 @@ pub struct Progress {
     runner: Runner,
     feed: Inject<Feed>,
     nano: Nano,
+    run_id: u64,
     /// Who the run is for.
     person: Person,
 }
@@ -84,14 +88,15 @@ impl Runner {
         })
     }
 
-    /// End the run in progress. Queued runs still start afterwards, so use `runs::stop` for the owner.
-    pub fn stop(&self, nano_id: u64) -> bool {
+    /// End this run if it's still in progress, and no other. Queued runs start afterwards, so use
+    /// `runs::stop` for the owner.
+    pub fn stop(&self, nano_id: u64, run_id: u64) {
         self.with_active(|active| {
-            active
-                .get(&nano_id)
-                .inspect(|worker| worker.stop.notify_one())
-                .is_some()
-        })
+            if let Some(worker) = active.get_mut(&nano_id) {
+                worker.stopped.insert(run_id);
+                worker.stop.notify_one();
+            }
+        });
     }
 
     pub fn is_active(&self, nano_id: u64) -> bool {
@@ -156,19 +161,13 @@ impl Worker {
                     runner: self.runner.clone(),
                     feed: laravel::resolve::<Feed>().await?,
                     nano: nano.clone(),
+                    run_id: run.id,
                     person: (&run).into(),
                 };
 
                 let done = runs::execute(run, nano, &progress).await;
                 usage::settle().await;
                 done?;
-
-                // A stop meant for this run shouldn't end the next one...
-                self.runner.with_active(|active| {
-                    if let Some(worker) = active.get_mut(&self.nano_id) {
-                        worker.stop = Arc::default();
-                    }
-                });
             }
 
             // A run queued since the last look would otherwise wait for the next recovery...
@@ -242,13 +241,18 @@ impl Progress {
 
     /// Finishes when the owner asks this nano to stop.
     pub async fn stopped(&self) {
-        let stop = self
-            .runner
-            .with_active(|active| active.get(&self.nano.id).map(|worker| Arc::clone(&worker.stop)));
+        loop {
+            let worker = self.runner.with_active(|active| {
+                let worker = active.get(&self.nano.id)?;
 
-        match stop {
-            Some(stop) => stop.notified().await,
-            None => std::future::pending().await,
+                Some((Arc::clone(&worker.stop), worker.stopped.contains(&self.run_id)))
+            });
+
+            match worker {
+                Some((_, true)) => return,
+                Some((stop, false)) => stop.notified().await,
+                None => std::future::pending().await,
+            }
         }
     }
 }

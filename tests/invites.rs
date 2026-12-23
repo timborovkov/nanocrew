@@ -309,6 +309,37 @@ async fn an_invite_is_only_sent_when_email_is_set_up(app: Application) -> larave
 }
 
 #[laravel::test(app = with_mail)]
+async fn one_person_only_sends_so_many_emails(app: Application) -> laravel::Result<()> {
+    let (ann, space) = space().await?;
+    let _mail = mail::fake();
+
+    for number in 0..=20 {
+        // They're for one person, so another space doesn't give them more...
+        let space = if number % 2 == 0 {
+            spaces::create("Another", &ann).await?
+        } else {
+            space.clone()
+        };
+        let answer = app
+            .post(format!("/spaces/{}/invites", space.id))
+            .acting_as(&ann)
+            .json(json!({ "email": format!("ben{number}@home.test") }))
+            .await;
+
+        if number < 20 {
+            answer.assert_ok();
+        } else {
+            answer.assert_invalid(&["email"]);
+        }
+    }
+
+    // A link they pass on themselves is still theirs to make...
+    link(&app, &ann, &space).await;
+
+    Ok(())
+}
+
+#[laravel::test(app = with_mail)]
 async fn an_invite_goes_out_by_email(app: Application) -> laravel::Result<()> {
     let mut ann = User::factory().create().await?;
     update!(ann { name: "<b>Ann</b>" }).await?;

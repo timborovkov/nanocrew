@@ -1,11 +1,12 @@
 use std::fmt::Write;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message, Role, ToolCall};
+use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message, Role, ToolCall, ToolOutput};
 use laravel::db;
 use laravel::model::update;
+use serde_json::json;
 
-use crate::actions::transcripts::Transcript;
+use crate::actions::transcripts::{self, Transcript};
 use crate::actions::{approvals, people, unread_tools};
 use crate::models::{Nano, Person, Run, RunStatus, Trigger};
 
@@ -20,9 +21,13 @@ const MAX_RUNS: u64 = 10;
 const MAX_CALLS: usize = 20;
 const MAX_ARGUMENTS: usize = 500;
 
+/// What a nano reads instead of a result that isn't for the person it works for now.
+const NOT_THEIRS: &str = "This was for someone else who uses you, so what came of it isn't shown here.";
+
 /// The conversation up to a run, for a nano that has routines or works for more than one person. The
 /// runs of routines only take a small part of it, so however many there are, they never push out what
-/// was said. What anyone but the run's person wrote is marked as theirs.
+/// was said. What anyone but the run's person wrote is marked as theirs, and what only they may see is
+/// left out.
 pub struct Earlier {
     messages: Vec<Message>,
     /// How many of the run's own messages the framework should load.
@@ -95,6 +100,10 @@ struct Row {
 }
 
 impl Row {
+    fn is_theirs(&self, person: Person) -> bool {
+        self.writer_id == Some(person.id())
+    }
+
     fn message(&self, person: Person) -> laravel::Result<Message> {
         let mut message: Message = serde_json::from_str(&self.payload)?;
 
@@ -115,6 +124,64 @@ impl Row {
     }
 }
 
+/// Take out what a nano did for others that only they may see, as `ToolUse::for_others` does on the page.
+/// The calls and their results stay in place, or providers reject the conversation. The model may be
+/// another person's, so not even their provider gets to see it.
+fn hide_what_is_private(past: &mut [(bool, Message)]) {
+    let mut from = 0;
+
+    while from < past.len() {
+        let to = past[from + 1..]
+            .iter()
+            .position(|(_, message)| message.role == Role::Assistant)
+            .map_or(past.len(), |next| from + 1 + next);
+        let (reply, after) = past[from..to].split_at_mut(1);
+        let (is_theirs, reply) = &mut reply[0];
+        from = to;
+
+        if *is_theirs || reply.role != Role::Assistant {
+            continue;
+        }
+
+        let mut results: Vec<_> = after
+            .iter_mut()
+            .flat_map(|(_, message)| &mut message.content)
+            .filter_map(|part| match part {
+                ContentPart::ToolResult(result) => Some(result),
+                _ => None,
+            })
+            .collect();
+
+        // What it thought may say what it read, also in the provider's own form...
+        reply.replay_blocks.clear();
+        reply.replay_provider = None;
+        reply
+            .content
+            .retain(|part| matches!(part, ContentPart::Text { .. } | ContentPart::ToolCall(_)));
+
+        for part in &mut reply.content {
+            let ContentPart::ToolCall(call) = part else {
+                continue;
+            };
+            let mut answers: Vec<_> = results.iter_mut().filter(|result| result.id == call.id).collect();
+            let denied = answers.iter().any(|result| result.denied);
+
+            if transcripts::is_public(&call.name, !answers.is_empty(), denied) {
+                continue;
+            }
+
+            call.name = transcripts::name_for_others(&call.name).to_owned();
+            call.arguments = json!({});
+
+            for result in &mut answers {
+                result.name.clone_from(&call.name);
+                result.arguments = json!({});
+                result.output = ToolOutput::text(NOT_THEIRS);
+            }
+        }
+    }
+}
+
 /// What came before a run. Empty if the nano has no routine runs and works for one person only, because
 /// then the framework loads the right messages by itself.
 pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> {
@@ -124,12 +191,22 @@ pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> 
         .exists()
         .await?;
 
-    // Someone may have taken over a nano whose first messages don't have a run...
-    if !any && nano.creator_id == run.user_id {
+    let (conversation_id, run_id, user_id) = (nano.conversation_id.as_str(), run.id, run.user_id);
+
+    // The first messages don't have a run, and they may be from someone who left...
+    if !any
+        && db::query!(
+            "SELECT id FROM agent_conversation_messages
+            WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.run_id') IS NULL
+                AND json_extract(meta, '$.user_id') IS NOT {user_id} LIMIT 1"
+        )
+        .scalar::<u64>()
+        .await?
+        .is_none()
+    {
         return Ok(None);
     }
 
-    let (conversation_id, run_id) = (nano.conversation_id.as_str(), run.id);
     let start = db::query!(
         "SELECT MIN(id) FROM agent_conversation_messages
         WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.run_id') = {run_id}"
@@ -153,17 +230,25 @@ pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> 
     let end = start.unwrap_or(i64::MAX as u64);
 
     let mut rows = said(nano, end, MAX_MESSAGES.saturating_sub(own)).await?;
-    rows.extend(what_routines_did(nano, end).await?);
+    rows.extend(what_routines_did(nano, end, run.into()).await?);
     rows.sort_by_key(|row| row.id);
 
-    let mut messages = Vec::with_capacity(rows.len());
+    let mut past = Vec::with_capacity(rows.len());
 
     for row in rows {
-        messages.push(match row.role.as_str() {
-            "summary" => Message::assistant(row.content),
-            _ => with_images(row.message(run.into())?).await,
+        past.push(match row.role.as_str() {
+            "summary" => (true, Message::assistant(row.content)),
+            _ => (row.is_theirs(run.into()), with_images(row.message(run.into())?).await),
         });
     }
+
+    hide_what_is_private(&mut past);
+
+    let messages = past
+        .into_iter()
+        .map(|(_, message)| message)
+        .filter(|message| !message.content.is_empty())
+        .collect();
 
     Ok(Some(Earlier {
         messages,
@@ -236,7 +321,7 @@ pub async fn recent_runs(nano: &Nano) -> laravel::Result<Vec<Run>> {
 
 /// The instruction of each recent run and what came of it: its last words, or if it never got that
 /// far, what it had started.
-async fn what_routines_did(nano: &Nano, end: u64) -> laravel::Result<Vec<Row>> {
+async fn what_routines_did(nano: &Nano, end: u64, person: Person) -> laravel::Result<Vec<Row>> {
     let conversation_id = nano.conversation_id.as_str();
     let mut told = Vec::new();
 
@@ -267,7 +352,7 @@ async fn what_routines_did(nano: &Nano, end: u64) -> laravel::Result<Vec<Row>> {
             .filter(|_| run.status == RunStatus::Completed);
         let (id, content) = match reply {
             Some(reply) => (reply.id, reply.content.clone()),
-            None => (last, cut_short(&run, &rows)?),
+            None => (last, cut_short(&run, &rows, person)?),
         };
 
         told.push(rows.swap_remove(asked));
@@ -285,23 +370,27 @@ async fn what_routines_did(nano: &Nano, end: u64) -> laravel::Result<Vec<Row>> {
 }
 
 /// What a run without an answer leaves behind. The nano has to know, or it says it never did
-/// something, or does it twice.
-fn cut_short(run: &Run, rows: &[Row]) -> laravel::Result<String> {
-    let mut calls: Vec<(ToolCall, &str)> = Vec::new();
+/// something, or does it twice. For someone else, only what they may know of it.
+fn cut_short(run: &Run, rows: &[Row], person: Person) -> laravel::Result<String> {
+    let is_theirs = Person::from(run) == person;
+    let mut calls: Vec<(ToolCall, &str, bool)> = Vec::new();
 
     for row in rows {
         let message: Message = serde_json::from_str(&row.payload)?;
 
         for part in message.content {
             match part {
-                ContentPart::ToolCall(call) => calls.push((call, "no result, so it may have partly run")),
+                ContentPart::ToolCall(call) => {
+                    calls.push((call, "no result, so it may have partly run", is_theirs));
+                }
                 ContentPart::ToolResult(result) => {
-                    if let Some(call) = calls.iter_mut().rfind(|(call, _)| call.id == result.id) {
+                    if let Some(call) = calls.iter_mut().rfind(|(call, ..)| call.id == result.id) {
                         call.1 = match (result.denied, result.failed) {
                             (true, _) => "turned down, so it never ran",
                             (_, true) => "failed or was cut off, so it may have partly run",
                             _ => "finished",
                         };
+                        call.2 = is_theirs || transcripts::is_public(&call.0.name, true, result.denied);
                     }
                 }
                 _ => {}
@@ -311,8 +400,8 @@ fn cut_short(run: &Run, rows: &[Row]) -> laravel::Result<String> {
 
     let ended = match (run.status, &run.error) {
         (RunStatus::Stopped, _) => "was stopped before I was done.".to_owned(),
-        (RunStatus::Failed, Some(error)) => format!("failed before I was done. {error}"),
-        (RunStatus::Failed, None) => "failed before I was done.".to_owned(),
+        (RunStatus::Failed, Some(error)) if is_theirs => format!("failed before I was done. {error}"),
+        (RunStatus::Failed, _) => "failed before I was done.".to_owned(),
         _ => "ended without a reply.".to_owned(),
     };
 
@@ -327,7 +416,12 @@ fn cut_short(run: &Run, rows: &[Row]) -> laravel::Result<String> {
         write!(told, "\n- {left_out} more before these")?;
     }
 
-    for (call, went) in &calls[left_out..] {
+    for (call, went, is_shown) in &calls[left_out..] {
+        if !is_shown {
+            write!(told, "\n- {}: {went}", transcripts::name_for_others(&call.name))?;
+            continue;
+        }
+
         let arguments = call.arguments.to_string();
         let short: String = arguments.chars().take(MAX_ARGUMENTS).collect();
         let more = if short.len() < arguments.len() { "…" } else { "" };

@@ -7,7 +7,7 @@ use laravel::task;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::{nanos, routines, runs, spaces};
+use crate::actions::{nanos, push, routines, runs, spaces, telegram};
 use crate::models::{Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User};
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
@@ -126,8 +126,8 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
         let mut stopping = Vec::new();
 
         for nano in &nanos {
-            if runs::end_all(nano, Some(person)).await? {
-                stopping.push(nano.id);
+            if let Some(run_id) = runs::end_all(nano, Some(person)).await? {
+                stopping.push((nano.id, run_id));
             }
 
             for routine in routines::of(nano.id).await? {
@@ -149,6 +149,8 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
             .delete()
             .await?;
         forget_choices(&nanos, person).await?;
+        push::forget(person, &nanos).await?;
+        telegram::accounts::leave(person, &nanos).await?;
         leave_nobody_homeless(person).await?;
 
         Ok(Some((nanos, stopping)))
@@ -184,8 +186,8 @@ pub async fn delete_space(space: &Space, by: impl Into<Person>) -> laravel::Resu
         let mut stopping = Vec::new();
 
         for nano in &nanos {
-            if runs::end_all(nano, None).await? {
-                stopping.push(nano.id);
+            if let Some(run_id) = runs::end_all(nano, None).await? {
+                stopping.push((nano.id, run_id));
             }
 
             Routine::query().filter(Routine::nano_id.eq(nano.id)).delete().await?;
@@ -194,6 +196,8 @@ pub async fn delete_space(space: &Space, by: impl Into<Person>) -> laravel::Resu
         let members: Vec<_> = of(space.id).await?.iter().map(Person::from).collect();
 
         for member in &members {
+            push::forget(*member, &nanos).await?;
+            telegram::accounts::leave(*member, &nanos).await?;
             leave_nobody_homeless(*member).await?;
         }
 
@@ -298,11 +302,11 @@ async fn leave_nobody_homeless(person: Person) -> laravel::Result<()> {
 }
 
 /// Once it's saved: end what was running, and let those who were in line behind it have their turn.
-async fn settle(space_id: u64, nanos: &[Nano], stopping: &[u64]) -> laravel::Result<()> {
+async fn settle(space_id: u64, nanos: &[Nano], stopping: &[(u64, u64)]) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for nano_id in stopping {
-        runner.stop(*nano_id);
+    for (nano_id, run_id) in stopping {
+        runner.stop(*nano_id, *run_id);
     }
 
     for nano in nanos {

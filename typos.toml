@@ -1,2 +1,6 @@
+[default]
+# Keys and hashes, which aren't words...
+extend-ignore-re = ["[A-Za-z0-9_-]{80,}"]
+
 [files]
 extend-exclude = [".agents/", "bun.lock", "public/"]

@@ -29,7 +29,12 @@ export function useRoutineForm(nanoId: number, routine: Routine | undefined) {
 }
 
 function asForm(routine: Routine | undefined): RoutineForm {
-    const { name, instruction, when } = routine ?? { name: '', instruction: '', when: NEW_WHEN };
+    const { name, instruction, when, to_telegram } = routine ?? {
+        name: '',
+        instruction: '',
+        when: NEW_WHEN,
+        to_telegram: false,
+    };
 
-    return { name, instruction, when };
+    return { name, instruction, when, to_telegram };
 }

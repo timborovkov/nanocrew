@@ -14,6 +14,7 @@ use crate::actions::approvals::{self, Gate, Settled};
 use crate::actions::deliveries::{self, Delivery};
 use crate::actions::history;
 use crate::actions::nanos::PARTICIPANT;
+use crate::actions::notices;
 use crate::actions::routine_runs;
 use crate::actions::spaces;
 use crate::actions::steering::{self, Steering};
@@ -77,7 +78,15 @@ pub async fn enqueue_carrying(
     prompt: &str,
     outside: bool,
 ) -> laravel::Result<Run> {
-    queue(nano, person.into(), trigger, prompt, &[], outside).await
+    let work = Work {
+        person: person.into(),
+        trigger,
+        prompt,
+        outside,
+        forwarded: false,
+    };
+
+    queue(nano, &work, &[]).await
 }
 
 pub async fn enqueue_with_files(
@@ -87,46 +96,60 @@ pub async fn enqueue_with_files(
     prompt: &str,
     files: &[UploadedFile],
 ) -> laravel::Result<Run> {
-    queue(nano, person.into(), trigger, prompt, files, false).await
+    let work = Work {
+        person: person.into(),
+        trigger,
+        prompt,
+        outside: false,
+        forwarded: false,
+    };
+
+    queue(nano, &work, files).await
 }
 
-async fn queue(
-    nano: &Nano,
-    person: Person,
-    trigger: Trigger,
-    prompt: &str,
-    files: &[UploadedFile],
-    outside: bool,
-) -> laravel::Result<Run> {
-    let kept = uploads::keep(nano, files).await?;
+/// What a run is for.
+pub struct Work<'a> {
+    pub person: Person,
+    pub trigger: Trigger,
+    pub prompt: &'a str,
+    /// Whether the prompt may hold a stranger's words.
+    pub outside: bool,
+    /// Whether the prompt is a message someone else wrote and the owner passed on.
+    pub forwarded: bool,
+}
 
-    let queued = db::transaction(async |_tx| {
-        // It may have been archived since the caller loaded it...
-        if Nano::find_or_fail(nano.id).await?.archived_at.is_some() {
-            return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
-        }
+/// Save work together with its files. Do it in a transaction, and call `start` once that's done.
+pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> laravel::Result<Run> {
+    // It may have been archived since the caller loaded it...
+    if Nano::find_or_fail(nano.id).await?.archived_at.is_some() {
+        return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
+    }
 
-        // Or they may have left its space...
-        laravel::abort_unless(spaces::role(person, nano.space_id).await?.is_some(), 404)?;
+    // Or they may have left its space...
+    laravel::abort_unless(spaces::role(work.person, nano.space_id).await?.is_some(), 404)?;
 
-        let run = create!(Run {
-            nano: nano,
-            user_id: person.id(),
-            trigger: trigger,
-            status: RunStatus::Queued,
-            prompt: prompt,
-            prompt_saved: false,
-            steers: trigger == Trigger::Message && steering::allowed(nano).await?,
-            outside: outside,
-            attempts: 0,
-        })
-        .await?;
-
-        uploads::attach(nano, &run, &kept).await?;
-
-        Ok(run)
+    let run = create!(Run {
+        nano: nano,
+        user_id: work.person.id(),
+        trigger: work.trigger,
+        status: RunStatus::Queued,
+        prompt: work.prompt,
+        prompt_saved: false,
+        steers: work.trigger == Trigger::Message && steering::allowed(nano).await?,
+        outside: work.outside || work.forwarded,
+        forwarded: work.forwarded,
+        attempts: 0,
     })
-    .await;
+    .await?;
+
+    uploads::attach(nano, &run, kept).await?;
+
+    Ok(run)
+}
+
+async fn queue(nano: &Nano, work: &Work<'_>, files: &[UploadedFile]) -> laravel::Result<Run> {
+    let kept = uploads::keep(nano, files).await?;
+    let queued = db::transaction(async |_tx| save(nano, work, &kept).await).await;
 
     if queued.is_err() {
         uploads::discard(&kept).await;
@@ -150,8 +173,29 @@ pub async fn answer(
     answer: impl Into<Answer>,
 ) -> laravel::Result<bool> {
     let (person, answer) = (person.into(), answer.into());
+    let answered = record_answer(nano, person, message_id, calls, answer).await?;
 
-    let answered = db::transaction(async |_tx| {
+    if answered {
+        // Other pages show the rules too...
+        if answer == Answer::Always {
+            connections::tell(person).await?;
+        }
+
+        start(nano).await?;
+    }
+
+    Ok(answered)
+}
+
+/// The part of `answer` that belongs in a transaction. Call `start` once that's done.
+pub async fn record_answer(
+    nano: &Nano,
+    person: Person,
+    message_id: u64,
+    calls: &[String],
+    answer: Answer,
+) -> laravel::Result<bool> {
+    db::transaction(async |_tx| {
         let waiting = Run::query()
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::status.eq(RunStatus::Waiting))
@@ -195,18 +239,7 @@ pub async fn answer(
 
         Ok(true)
     })
-    .await?;
-
-    if answered {
-        // Other pages show the rules too...
-        if answer == Answer::Always {
-            connections::tell(person).await?;
-        }
-
-        start(nano).await?;
-    }
-
-    Ok(answered)
+    .await
 }
 
 /// A nano's runs that haven't ended yet, oldest first.
@@ -226,9 +259,15 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
 ///
 /// Messages the nano hasn't read stay in the chat. It reads them when the owner writes again.
 pub async fn stop(nano: &Nano, person: impl Into<Person>) -> laravel::Result<()> {
-    let person = person.into();
+    let running = record_stop(nano, person.into()).await?;
 
-    let running = db::transaction(async |_tx| {
+    end_stopped(nano, running).await
+}
+
+/// The part of `stop` that belongs in a transaction. Returns the run that has to end,
+/// for `end_stopped` once that's done.
+pub async fn record_stop(nano: &Nano, person: Person) -> laravel::Result<Option<u64>> {
+    db::transaction(async |_tx| {
         // These may have joined a run that a restart put back in the queue...
         steering::let_go_of(nano, person).await?;
 
@@ -253,18 +292,24 @@ pub async fn stop(nano: &Nano, person: impl Into<Person>) -> laravel::Result<()>
         }
 
         // Written down first, so a crash before the run ends doesn't start it again...
-        Run::query()
+        let running = Run::query()
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::status.eq(RunStatus::Running))
-            .update()
-            .stopping(true)
-            .await
-    })
-    .await?;
+            .first()
+            .await?;
 
-    // Without a run to end, the stop would hit the next one instead...
-    if running > 0 {
-        laravel::resolve::<Runner>().await?.stop(nano.id);
+        if let Some(run) = &running {
+            Run::query().filter(Run::id.eq(run.id)).update().stopping(true).await?;
+        }
+
+        Ok(running.map(|run| run.id))
+    })
+    .await
+}
+
+pub async fn end_stopped(nano: &Nano, running: Option<u64>) -> laravel::Result<()> {
+    if let Some(run_id) = running {
+        laravel::resolve::<Runner>().await?.stop(nano.id, run_id);
     }
 
     // Others may have been in line behind it...
@@ -272,9 +317,9 @@ pub async fn stop(nano: &Nano, person: impl Into<Person>) -> laravel::Result<()>
 }
 
 /// End everything a nano does or has left to do for this person, or for everyone. Call it in a
-/// transaction. If it says so, something is still running, and `Runner::stop` ends that afterwards.
-pub async fn end_all(nano: &Nano, person: Option<Person>) -> laravel::Result<bool> {
-    let mut is_running = false;
+/// transaction. It gives back what's still running, for `Runner::stop` to end afterwards.
+pub async fn end_all(nano: &Nano, person: Option<Person>) -> laravel::Result<Option<u64>> {
+    let mut running = None;
 
     for run in unfinished(vec![nano.id]).await? {
         if person.is_some_and(|person| Person::from(&run) != person) {
@@ -284,7 +329,7 @@ pub async fn end_all(nano: &Nano, person: Option<Person>) -> laravel::Result<boo
         match run.status {
             RunStatus::Running => {
                 Run::query().filter(Run::id.eq(run.id)).update().stopping(true).await?;
-                is_running = true;
+                running = Some(run.id);
             }
             RunStatus::Waiting => {
                 Transcript::load(nano).await?.decline_pending_calls(nano).await?;
@@ -300,7 +345,7 @@ pub async fn end_all(nano: &Nano, person: Option<Person>) -> laravel::Result<boo
         None => steering::let_go(nano).await?,
     }
 
-    Ok(is_running)
+    Ok(running)
 }
 
 /// Messages whose run ended before the nano read them, oldest first. Without a model, for example,
@@ -374,10 +419,13 @@ async fn finish(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str>) 
         routine_runs::ended(run, status).await?;
 
         if stopping || status == RunStatus::Stopped {
-            steering::let_go(nano).await
+            steering::let_go(nano).await?;
         } else {
-            steering::release(nano).await
+            steering::release(nano).await?;
         }
+
+        // Last, because by now it's clear which messages this run has answered...
+        notices::ended(run, nano, status, error).await
     })
     .await
 }
@@ -416,13 +464,22 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
     match outcome {
         Some(Ok(Outcome::Finished)) => finish(&run, &nano, RunStatus::Completed, None).await?,
         Some(Ok(Outcome::NeedsApproval)) => {
-            let waiting = Run::query()
-                .filter(Run::id.eq(run.id))
-                .filter(Run::stopping.eq(false))
-                .update()
-                .status(RunStatus::Waiting)
-                .waiting_since(Some(laravel::now()))
-                .await?;
+            let waiting = db::transaction(async |_tx| {
+                let waiting = Run::query()
+                    .filter(Run::id.eq(run.id))
+                    .filter(Run::stopping.eq(false))
+                    .update()
+                    .status(RunStatus::Waiting)
+                    .waiting_since(Some(laravel::now()))
+                    .await?;
+
+                if waiting > 0 {
+                    notices::asked(run.id, &nano).await?;
+                }
+
+                Ok(waiting)
+            })
+            .await?;
 
             // Stopped a moment ago, so there's nothing left to ask...
             if waiting == 0 {
@@ -588,7 +645,7 @@ async fn working_for(nano: &Nano, run: &Run, transcript: &Transcript) -> laravel
 
 /// What to save with each message of a run, so the chat can tell where it came from.
 fn meta(run: &Run, trigger: Trigger) -> Value {
-    json!({ "trigger": trigger, "run_id": run.id, "routine": run.routine_name })
+    json!({ "trigger": trigger, "run_id": run.id, "routine": run.routine_name, "forwarded": run.forwarded })
 }
 
 /// Lets the owner's messages join the run between its steps. Only their own work takes them in.

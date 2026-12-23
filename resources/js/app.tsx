@@ -9,7 +9,7 @@ readRefusals();
 
 void createInertiaApp({
     serverHead: true,
-    progress: { color: '#4d9bff' },
+    progress: { color: 'var(--primary)' },
     layout: (name) => {
         if (name === 'Error' || name === 'Invite' || name.startsWith('Auth/')) {
             return undefined;

@@ -66,6 +66,10 @@ export default function Invites({ space, invites, canSend }: Props) {
                     A link lets one person in, for seven days. They can make an account with it,
                     also when sign-up is closed.
                 </p>
+                <p className="text-body-sm text-muted-foreground">
+                    Whoever joins can read every chat here, from the start. That includes what nanos
+                    wrote from your connections, such as your email.
+                </p>
             </div>
             <form onSubmit={make} className="space-y-3">
                 {canSend && (

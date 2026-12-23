@@ -34,7 +34,8 @@ export default function Connections({ servers, nanos, redirectAddress }: Props) 
             </h2>
             <p className="mb-4 text-body text-muted-foreground">
                 Give your nanos tools from other services, through MCP servers. Only connect ones
-                you trust: they see what your nanos send them.
+                you trust: they see what your nanos send them. In a shared space, only you see what
+                they return, but everyone reads what a nano writes from it.
             </p>
             {typeof problem === 'string' && (
                 <p role="alert" className="mb-4 text-body text-destructive">

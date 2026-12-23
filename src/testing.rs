@@ -37,6 +37,8 @@ pub fn configure_without_database() -> ApplicationBuilder {
         ("SEARCH_ENGINE", "database"),
         ("SESSION_DRIVER", "memory"),
         ("SMS_SENDER", "log"),
+        // Nobody has this address, so no test can reach the real one...
+        ("TELEGRAM_API_URL", "https://telegram.test"),
         ("WORKFLOW_STORE", "memory"),
     ])
 }

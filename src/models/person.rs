@@ -1,10 +1,13 @@
-use super::{ApprovalRule, McpServer, ModelConnection, Routine, Run, SpaceMember, UsageRecord, User};
+use super::{
+    ApprovalRule, McpServer, ModelConnection, PushSubscription, Routine, Run, SpaceMember, TelegramAccount,
+    UsageRecord, User,
+};
 
 /// Whose models, keys, connections, rules and timezone count, and whose yes.
 ///
 /// It only comes from someone who is signed in, or from something that is theirs, such as a run. A nano
 /// doesn't have one, because more than one person may ask it for something.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Person(u64);
 
 impl Person {
@@ -59,5 +62,18 @@ impl From<&UsageRecord> for Person {
 impl From<&ModelConnection> for Person {
     fn from(connection: &ModelConnection) -> Self {
         Self(connection.user_id)
+    }
+}
+
+impl From<&PushSubscription> for Person {
+    fn from(subscription: &PushSubscription) -> Self {
+        Self(subscription.user_id)
+    }
+}
+
+/// Whoever linked it. What they send from Telegram counts as theirs.
+impl From<&TelegramAccount> for Person {
+    fn from(account: &TelegramAccount) -> Self {
+        Self(account.user_id)
     }
 }

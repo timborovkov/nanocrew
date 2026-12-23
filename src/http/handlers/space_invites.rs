@@ -1,10 +1,14 @@
 use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
 use laravel::validation::invalid;
 use serde_json::{Value, json};
 
 use crate::actions::invites;
 use crate::http::handlers::invites as invited;
 use crate::models::{Space, SpaceInvite, SpaceInvitePolicy, SpacePolicy, User};
+
+/// How many invites one person can have sent by email in a day.
+const EMAILS_A_DAY: u32 = 20;
 
 #[laravel::input]
 #[validate(authorize(SpacePolicy::own, route))]
@@ -24,6 +28,15 @@ pub async fn store(
 ) -> laravel::Result<Json<Value>> {
     if input.email.is_some() && !invites::can_send() {
         invalid!("email" => "This server can't send email yet.");
+    }
+
+    // Anyone can sign up on some servers, and none of them should send much mail to strangers...
+    if input.email.is_some()
+        && rate_limit::attempt(&format!("invite-emails:{}", user.id), Limit::per_day(EMAILS_A_DAY))
+            .await?
+            .is_err()
+    {
+        invalid!("email" => "That’s enough emails for today. You can still create a link and send it yourself.");
     }
 
     let Some((id, token)) = invites::invite(&space, &user, input.email.clone()).await? else {

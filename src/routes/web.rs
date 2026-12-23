@@ -6,9 +6,10 @@ use crate::actions::sign_ins;
 use crate::http::handlers::{
     approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computers, connection_checks,
     connection_sign_ins, connection_tests, connection_tools, connections, feed, files, images, invited_accounts,
-    invites, joins, memories, messages, model_choices, model_connections, nanos, open_spaces, registrations,
-    routine_owners, routine_runs, routine_webhooks, routines, screenshots, sessions, settings, shared_memories,
-    space_invites, space_members, spaces, stops, timezones, uploads, usage, vouches,
+    invites, joins, memories, messages, model_choices, model_connections, nanos, notifications, open_spaces,
+    push_subscriptions, registrations, routine_owners, routine_runs, routine_webhooks, routines, screenshots, sessions,
+    settings, shared_memories, space_invites, space_members, spaces, stops, telegram_accounts, telegram_bots,
+    telegram_codes, timezones, uploads, usage, vouches, watches,
 };
 use crate::services::chatgpt::CALLBACK_PATH;
 
@@ -116,6 +117,20 @@ pub fn routes(route: &mut Router) {
         route.patch("/settings/approval-rules/{approval_rule}", approval_rules::update);
         route.delete("/settings/approval-rules/{approval_rule}", approval_rules::destroy);
 
+        route.get("/settings/messaging", telegram_accounts::index);
+        route.patch("/settings/messaging/account", telegram_accounts::update);
+        route.delete("/settings/messaging/account", telegram_accounts::destroy);
+        route.post("/settings/messaging/code", telegram_codes::store);
+        route.put("/settings/messaging/bot", telegram_bots::update);
+        route.delete("/settings/messaging/bot", telegram_bots::destroy);
+        route.get("/settings/notifications", notifications::index);
+        route.put("/settings/notifications", notifications::update);
+        route.post("/settings/notifications/devices", push_subscriptions::store);
+        route.delete(
+            "/settings/notifications/devices/{push_subscription}",
+            push_subscriptions::destroy,
+        );
+
         // Someone else's server may take its time...
         route.middleware(Timeout::after(2.minutes())).group(|route| {
             route.post("/settings/connections", connections::store);
@@ -138,6 +153,7 @@ pub fn routes(route: &mut Router) {
 
     // Answers guests itself, so logging in never lands someone on a stream...
     route.get("/feed", feed::show);
+    route.get("/nanos/{nano}/watch", watches::show);
 
     route.fallback(async || laravel::abort(404));
 }

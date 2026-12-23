@@ -39,6 +39,8 @@ pub enum Entry {
         trigger: Trigger,
         /// The routine it belongs to.
         routine: Option<String>,
+        /// Someone else wrote it, and the owner passed it on.
+        forwarded: bool,
         files: Vec<Sent>,
         at: Timestamp,
     },
@@ -102,6 +104,7 @@ struct Meta {
     routine: Option<String>,
     /// Only on messages from before those had a run.
     user_id: Option<u64>,
+    forwarded: Option<bool>,
 }
 
 struct Saved {
@@ -113,6 +116,7 @@ struct Saved {
     run_id: Option<u64>,
     routine: Option<String>,
     user_id: Option<u64>,
+    forwarded: bool,
     at: Timestamp,
 }
 
@@ -139,6 +143,17 @@ pub struct Transcript {
 
 static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 
+/// Whether everyone who uses a nano may see what one call was given and what came of it, and not only
+/// the person it worked for.
+pub fn is_public(tool: &str, answered: bool, denied: bool) -> bool {
+    !is_connected(tool) && answered && !denied
+}
+
+/// What others see a tool called. Which connection it's from is only for whoever has that.
+pub fn name_for_others(tool: &str) -> &str {
+    tool.split_once(SEPARATOR).map_or(tool, |(_, name)| name)
+}
+
 impl ToolUse {
     fn new(key: String, call: ToolCall) -> Self {
         Self {
@@ -156,18 +171,12 @@ impl ToolUse {
     /// What someone other than its run's person gets to see. What was done on the computer is there for
     /// everyone, but not what was only asked for, and never what went to or came from a connected server.
     fn for_others(self) -> Self {
-        let connected = is_connected(&self.tool);
-
-        if !connected && !self.denied && self.output.is_some() {
+        if is_public(&self.tool, self.output.is_some(), self.denied) {
             return self;
         }
 
         Self {
-            // Which connection it was is theirs too...
-            tool: match self.tool.split_once(SEPARATOR) {
-                Some((_, name)) if connected => name.to_owned(),
-                _ => self.tool,
-            },
+            tool: name_for_others(&self.tool).to_owned(),
             arguments: json!({}),
             output: self.output.map(|_| ToolOutput::text("")),
             private: true,
@@ -301,6 +310,7 @@ impl Transcript {
                 trigger: meta.trigger.unwrap_or(Trigger::Message),
                 routine: meta.routine,
                 user_id: meta.user_id,
+                forwarded: meta.forwarded.unwrap_or(false),
                 at: row.created_at,
             });
         }
@@ -475,6 +485,7 @@ impl Transcript {
                     text: saved.said.clone(),
                     trigger: saved.trigger,
                     routine: saved.routine.clone(),
+                    forwarded: saved.forwarded,
                     files: saved
                         .asked_by()
                         .and_then(|run_id| files.get(&run_id).cloned())
@@ -494,6 +505,7 @@ impl Transcript {
                         text: text.clone(),
                         trigger: saved.trigger,
                         routine: saved.routine.clone(),
+                        forwarded: false,
                         files: Vec::new(),
                         at: saved.at,
                     }),

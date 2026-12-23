@@ -31,6 +31,7 @@ pub struct Card {
     by_nano: bool,
     when: When,
     active: bool,
+    to_telegram: bool,
     next_run_at: Option<Timestamp>,
     /// It was paused because it kept failing.
     gave_up: bool,
@@ -103,6 +104,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Vec
             name: routine.name,
             instruction: routine.instruction,
             active: routine.active,
+            to_telegram: routine.to_telegram,
             next_run_at: routine.next_run_at,
             webhook_id: routine.webhook_id.filter(|_| owner.is_none()),
             owner,

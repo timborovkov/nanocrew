@@ -121,14 +121,13 @@ async fn restore(app: &Application, user: &User, nano: &Nano) -> laravel::Result
 
 /// Pretend the server died. Whatever was running is left as it was.
 async fn crash(nano: &Nano, run: usize) -> laravel::Result<()> {
-    laravel::resolve::<Runner>().await?.stop(nano.id);
-    settle(nano).await?;
-
     let runs = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .order_by(Run::id.asc())
         .get()
         .await?;
+    laravel::resolve::<Runner>().await?.stop(nano.id, runs[run].id);
+    settle(nano).await?;
 
     db::table("runs")
         .filter(db::col("id").eq(runs[run].id))

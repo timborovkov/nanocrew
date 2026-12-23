@@ -433,8 +433,8 @@ async fn a_stop_sent_right_after_a_message_counts(app: Application) -> laravel::
         .script([asks_to_list_files(), Reply::text("Done.")])
         .prevent_stray_prompts();
 
-    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Look around").await?;
-    laravel::resolve::<Runner>().await?.stop(nano.id);
+    let run = runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Look around").await?;
+    laravel::resolve::<Runner>().await?.stop(nano.id, run.id);
     settle(&nano).await?;
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Stopped]);
@@ -469,7 +469,7 @@ async fn an_approval_is_used_up_before_its_command_runs(app: Application) -> lar
 
     assert!(chat(&nano).await?["approvals"].as_array().is_some_and(Vec::is_empty));
 
-    laravel::resolve::<Runner>().await?.stop(nano.id);
+    laravel::resolve::<Runner>().await?.stop(nano.id, run(&nano).await?.id);
     settle(&nano).await?;
     drop(fake);
 
@@ -504,7 +504,7 @@ async fn a_message_shows_once_while_the_nano_thinks(app: Application) -> laravel
     assert_eq!(chat["entries"][0]["text"], "Look around");
     assert_eq!(chat["queued"].as_array().map(Vec::len), Some(0));
 
-    laravel::resolve::<Runner>().await?.stop(nano.id);
+    laravel::resolve::<Runner>().await?.stop(nano.id, run(&nano).await?.id);
     settle(&nano).await
 }
 

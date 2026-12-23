@@ -13,6 +13,8 @@ use crate::services::addresses::Address;
 use crate::services::providers::{self, Access, Refusal};
 
 const NO_MODEL: &str = "No model is connected yet. Connect one in Settings, under Models.";
+const NO_MODEL_OF_THEIR_OWN: &str = "You need a model of your own here. Connect one in Settings, under Models. The \
+    server has one too, but only whoever set the server up may use it. They can share it with SHARE_SERVER_MODEL.";
 const TURNED_DOWN: &str = "The model's provider turned the request down. Try again, or choose another model.";
 const UNKNOWN: &str = "Something went wrong. Check your AI provider settings and the server log.";
 
@@ -53,7 +55,13 @@ impl ChosenModel {
 
         // The server's own costs whoever set it up...
         if !may_use_server(person).await? {
-            return Err(RunFailure::new(NO_MODEL, "this person may not use the server's model").into());
+            let reason = if server_model().is_some() {
+                NO_MODEL_OF_THEIR_OWN
+            } else {
+                NO_MODEL
+            };
+
+            return Err(RunFailure::new(reason, "this person may not use the server's model").into());
         }
 
         Ok(Self {

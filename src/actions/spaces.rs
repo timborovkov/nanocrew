@@ -5,7 +5,7 @@ use laravel::hash::Password;
 use laravel::model::{create, update};
 use serde::Serialize;
 
-use crate::models::{Nano, Person, Role, Space, SpaceMember, User};
+use crate::models::{Nano, Person, Role, Space, SpaceInvite, SpaceMember, User};
 
 /// What someone is in a space, or nothing if it's not theirs to see. Every check of whether someone
 /// belongs somewhere ends up here.
@@ -85,6 +85,17 @@ pub async fn is_shared(space_id: u64) -> laravel::Result<bool> {
         .await?;
 
     Ok(members > 1)
+}
+
+/// Whether anyone but this space's only member may have left something in it, such as a file on a
+/// computer, which doesn't say whose it is.
+pub async fn has_been_shared(space_id: u64) -> laravel::Result<bool> {
+    Ok(is_shared(space_id).await?
+        || SpaceInvite::query()
+            .filter(SpaceInvite::space_id.eq(space_id))
+            .filter(!SpaceInvite::used_at.is_null())
+            .exists()
+            .await?)
 }
 
 /// The space someone is looking at: the one they opened last, or else their first.

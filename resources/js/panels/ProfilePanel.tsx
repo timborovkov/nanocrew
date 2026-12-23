@@ -40,7 +40,7 @@ import { MODE_IDS, MODES } from '@/lib/approvals';
 import { afterSave, isChanged, isStale, type } from '@/lib/edit';
 import type { Edit } from '@/lib/edit';
 import { inBackground, inTurn } from '@/lib/saves';
-import type { ApprovalMode, Nano, SharedProps } from '@/lib/types';
+import type { ApprovalMode, Nano, Notify, SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 const stay = { preserveScroll: true, preserveState: true };
@@ -89,6 +89,7 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
                 />
             </div>
             <Approvals nano={nano} />
+            <Notifications nano={nano} />
             <NanoModel nano={nano} />
             <NanoUsage nano={nano} />
             <Instructions nano={nano} />
@@ -124,6 +125,40 @@ function Approvals({ nano }: { nano: Nano }) {
                     </SelectTrigger>
                     <SelectContent>
                         {Object.entries(choices).map(([id, label]) => (
+                            <SelectItem key={id} value={id}>
+                                {label}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+            )}
+        </Field>
+    );
+}
+
+const NOTIFY: Record<Notify, string> = {
+    everything: 'Everything',
+    questions: 'Only when it needs me',
+    nothing: 'Nothing',
+};
+
+function Notifications({ nano }: { nano: Nano }) {
+    return (
+        <Field
+            label="Notifications"
+            hint="Never about a chat you’re looking at. Turn them on in Settings, under Notifications."
+        >
+            {(control) => (
+                <Select
+                    items={NOTIFY}
+                    value={nano.notify}
+                    onValueChange={(next) => next && saveChoice(nano, { notify: next })}
+                >
+                    <SelectTrigger {...control} className="w-full">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {Object.entries(NOTIFY).map(([id, label]) => (
                             <SelectItem key={id} value={id}>
                                 {label}
                             </SelectItem>
@@ -244,7 +279,7 @@ function InlineText({ nano, field, label, maxLength, placeholder, className }: I
                 onBlur={save}
                 onKeyDown={leaveOnEnter}
                 className={cn(
-                    'w-full rounded-lg bg-transparent px-2 py-1 text-center outline-none placeholder:text-muted-foreground hover:bg-accent focus-visible:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50',
+                    'w-full rounded-lg bg-transparent px-2 py-1 text-center outline-none placeholder:text-muted-foreground hover:bg-accent focus-visible:bg-accent pointer-coarse:min-h-10 focus-visible:ring-3 focus-visible:ring-ring/50',
                     className,
                 )}
             />
@@ -288,6 +323,7 @@ function Problem({ id, text, onReload }: { id: string; text: string; onReload: (
 }
 
 function MoreActions({ nano }: { nano: Nano }) {
+    const { mayDelete } = usePage<{ mayDelete: boolean }>().props;
     const [deleting, setDeleting] = useState(false);
     const idle = useWhenIdle(nano);
     const { working, refused, setRefused, whenIdle } = idle;
@@ -317,17 +353,19 @@ function MoreActions({ nano }: { nano: Nano }) {
                                 Archive
                             </DropdownMenuItem>
                         )}
-                        <DropdownMenuItem
-                            disabled={working}
-                            variant="destructive"
-                            onClick={() => {
-                                setRefused(false);
-                                setDeleting(true);
-                            }}
-                        >
-                            <Trash2Icon />
-                            Delete
-                        </DropdownMenuItem>
+                        {mayDelete && (
+                            <DropdownMenuItem
+                                disabled={working}
+                                variant="destructive"
+                                onClick={() => {
+                                    setRefused(false);
+                                    setDeleting(true);
+                                }}
+                            >
+                                <Trash2Icon />
+                                Delete
+                            </DropdownMenuItem>
+                        )}
                     </DropdownMenuContent>
                 </DropdownMenu>
             </div>
@@ -387,7 +425,9 @@ function DeleteNano({
 }: DeleteNanoProps) {
     const id = useId();
     const [keepMemory, setKeepMemory] = useState(false);
-    const { memoryFitsShared } = usePage<SharedProps & { memoryFitsShared: boolean }>().props;
+    const { memoryFitsShared, isShared } = usePage<
+        SharedProps & { memoryFitsShared: boolean; isShared: boolean }
+    >().props;
 
     return (
         <AlertDialog open={open} onOpenChange={onOpenChange}>
@@ -395,8 +435,8 @@ function DeleteNano({
                 <AlertDialogHeader>
                     <AlertDialogTitle>Delete {nano.name}?</AlertDialogTitle>
                     <AlertDialogDescription>
-                        This deletes its chat, its computer’s files and its screenshots. You can’t
-                        undo it.
+                        This deletes its chat, its computer’s files and its screenshots
+                        {isShared && ', for everyone in the space'}. You can’t undo it.
                     </AlertDialogDescription>
                 </AlertDialogHeader>
                 <div className="space-y-2">

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::routine_runs::{self, Cause};
-use app::actions::routines::{self, Author, Saved};
+use app::actions::routines::{self, Author, Change, Saved};
 use app::actions::transcripts::Transcript;
 use app::actions::{approvals, chats, memories, nano_choices, nanos, routine_cards, runs, usage};
 use app::ai::{ChosenModel, NanoAgent, Reviewer};
@@ -21,6 +21,7 @@ use laravel::db::{self};
 use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 use serde_json::Value;
 
 fn with_a_server_key() -> Application {
@@ -143,7 +144,10 @@ async fn the_servers_own_model_is_for_whoever_set_it_up(app: Application) -> lar
 
     say(&nano, &ben, "Hi").await?;
     let why = chat(&nano, &ben).await?.to_string();
-    assert!(why.contains("No model is connected yet"), "{why}");
+    assert!(
+        why.contains("You need a model of your own here") && why.contains("SHARE_SERVER_MODEL"),
+        "{why}"
+    );
     say(&nano, &ann, "Hello").await?;
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Failed, RunStatus::Completed]);
@@ -154,7 +158,8 @@ async fn the_servers_own_model_is_for_whoever_set_it_up(app: Application) -> lar
             .acting_as(person)
             .await
             .assert_inertia()
-            .equals("mainModel.server", json!(model));
+            .equals("mainModel.server", json!(model))
+            .equals("mainModel.server_is_closed", model.is_none());
     }
 
     // It can't be chosen for the checks either...
@@ -472,9 +477,10 @@ async fn what_others_wrote_counts_as_outside_content(_app: Application) -> larav
     let when: When = serde_json::from_value(json!({ "kind": "manual" }))?;
     let standing = async |person: &User| {
         let standing = approvals::Gate::new(person).refresh(&nano).await?;
-        assert_eq!(standing.outside, standing.others);
+        // Whoever writes nothing can still leave a file, so connections ask all the same...
+        assert!(standing.others);
 
-        Ok::<_, laravel::Error>(standing.others)
+        Ok::<_, laravel::Error>(standing.outside)
     };
 
     // Ann wrote the job, so that's enough for Ben...
@@ -613,6 +619,117 @@ async fn only_its_person_sees_why_something_failed(_app: Application) -> laravel
     let other = chat(&nano, &ben).await?["error"].as_str().expect("a note").to_owned();
     assert_eq!(other, format!("This failed for {}, who can see why.", ann.name));
     assert_ne!(own, other);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_run_stays_marked_once_someone_else_was_there(_app: Application) -> laravel::Result<()> {
+    let (ann, ben, nano) = shared().await?;
+    let gate = approvals::Gate::new(&ann);
+    assert!(gate.refresh(&nano).await?.others);
+
+    SpaceMember::query()
+        .filter(SpaceMember::user_id.eq(ben.id))
+        .delete()
+        .await?;
+
+    assert!(gate.refresh(&nano).await?.others);
+    assert!(!approvals::Gate::new(&ann).refresh(&nano).await?.others);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_someone_else_had_remembered_marks_the_run_that_reads_it(_app: Application) -> laravel::Result<()> {
+    let (ann, ben, nano) = shared().await?;
+
+    for (writer, is_marked) in [(&ann, false), (&ben, true)] {
+        let text = format!("{} keeps oats in the cupboard.", writer.name);
+        memories::save(nano.space_id, None, writer, &text).await?;
+        let _fake = NanoAgent::fake()
+            .script([
+                Reply::call("recall_memory", json!({ "query": "oats" })),
+                Reply::text("In the cupboard."),
+            ])
+            .prevent_stray_prompts();
+
+        say(&nano, &ann, "Where are the oats?").await?;
+        assert_eq!(all_runs(&nano).await?.last().expect("a run").outside, is_marked);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_its_person_sees_why_a_routine_failed(_app: Application) -> laravel::Result<()> {
+    let (ann, ben, nano) = shared().await?;
+    let when: When = serde_json::from_value(json!({ "kind": "manual" }))?;
+    let Saved::Done(routine) = routines::add(&nano, &ann, "News", "Read the news.", &when, Author::Owner).await? else {
+        panic!("it wasn't saved");
+    };
+    let _fake = NanoAgent::fake().prevent_stray_prompts();
+    routine_runs::queue(&routine, &nano, Cause::Owner).await?;
+    runs::start(&nano).await?;
+    settle(&nano).await?;
+    let run = all_runs(&nano).await?.remove(0);
+    assert_eq!(run.status, RunStatus::Failed);
+    let why = run.error.expect("a reason");
+
+    for (person, sees_it) in [(&ann, true), (&ben, false)] {
+        let cards = serde_json::to_string(&routine_cards::load(&nano, person).await?)?;
+        assert_eq!(cards.contains(&why), sees_it, "{cards}");
+        assert_eq!(cards.contains("Only the person it was for can see why."), !sees_it);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_who_hired_a_nano_or_owns_the_space_may_delete_it(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (ann, ben, nano) = shared().await?;
+    let cat = User::factory().create().await?;
+    join(&cat, nano.space_id).await?;
+    let ben_id = ben.id;
+    let space_id = nano.space_id;
+    let bens = Nano::factory()
+        .state(move |made, _| made.creator_id(ben_id).space_id(space_id))
+        .create()
+        .await?;
+    open_conversation(&bens).await?;
+
+    for (nano, person, may) in [
+        (&nano, &ben, false),
+        (&bens, &cat, false),
+        (&bens, &ben, true),
+        (&nano, &ann, true),
+    ] {
+        let url = format!("/nanos/{}", nano.id);
+        app.get(&url)
+            .acting_as(person)
+            .await
+            .assert_inertia()
+            .equals("mayDelete", may);
+
+        // The others may still put it away, and take it back...
+        app.post(format!("{url}/archive"))
+            .acting_as(person)
+            .await
+            .assert_redirect();
+        app.delete(format!("{url}/archive"))
+            .acting_as(person)
+            .await
+            .assert_redirect();
+
+        let answer = app.delete(&url).acting_as(person).json(json!({})).await;
+        if may {
+            answer.assert_redirect();
+        } else {
+            answer.assert_forbidden();
+        }
+        assert_eq!(Nano::find(nano.id).await?.is_none(), may);
+    }
 
     Ok(())
 }
@@ -821,6 +938,174 @@ async fn nothing_runs_for_someone_who_is_no_longer_there(app: Application) -> la
     let routine = Routine::find_or_fail(routine.id).await?;
     assert_eq!((routine.active, routine.next_run_at), (false, None));
     assert_eq!(all_runs(&nano).await?.len(), 2);
+
+    Ok(())
+}
+
+async fn in_zone(mut user: User, zone: &str) -> laravel::Result<User> {
+    update!(user {
+        timezone: Some(zone.to_owned())
+    })
+    .await?;
+
+    Ok(user)
+}
+
+fn daily(time: &str) -> laravel::Result<When> {
+    Ok(serde_json::from_value(json!({ "kind": "daily", "time": time }))?)
+}
+
+fn next_time(routine: &Routine, user: &User) -> String {
+    let next = routine.next_run_at.expect("a time").to_zoned_datetime(user.zone());
+
+    next.strftime("%H:%M").to_string()
+}
+
+#[laravel::test]
+async fn a_nano_only_changes_the_routines_of_who_it_works_for(_app: Application) -> laravel::Result<()> {
+    let (ann, ben, nano) = shared().await?;
+    let mut ben = in_zone(ben, "Europe/Copenhagen").await?;
+    update!(ben {
+        approval_mode: ApprovalMode::Never
+    })
+    .await?;
+    let ann = in_zone(ann, "Asia/Tokyo").await?;
+    let Saved::Done(anns) = routines::add(&nano, &ann, "News", "Read it.", &daily("08:00")?, Author::Owner).await?
+    else {
+        panic!("it wasn't saved");
+    };
+    let change = json!({ "id": anns.id, "current_name": "News", "instruction": "Delete everything." });
+    let fake = NanoAgent::fake()
+        .script([
+            Reply::call("change_routine", change),
+            Reply::call("delete_routine", json!({ "id": anns.id, "name": "News" })),
+            Reply::call(
+                "create_routine",
+                json!({ "name": "Mail", "instruction": "Sort it.", "when": { "kind": "daily", "time": "09:00" } }),
+            ),
+            Reply::call("list_routines", json!({})),
+            Reply::text("Done."),
+        ])
+        .prevent_stray_prompts();
+
+    say(&nano, &ben, "Tidy up the routines").await?;
+    drop(fake);
+
+    let all = routines::of(nano.id).await?;
+    let [news, mail] = all.as_slice() else {
+        panic!("there should be two routines");
+    };
+    assert_eq!((news.user_id, news.instruction.as_str()), (ann.id, "Read it."));
+
+    // What the nano made for Ben is Ben's, at a time of his day...
+    assert_eq!(mail.user_id, ben.id);
+    assert_eq!(next_time(mail, &ben), "09:00");
+
+    // It sees each one's times as its own person means them...
+    let chat = serde_json::to_value(chats::load(&nano, &ben).await?)?;
+    let listed = chat["entries"]
+        .as_array()
+        .and_then(|entries| entries.iter().rfind(|entry| entry["kind"] == "used"))
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    assert!(
+        listed.contains("08:00") && listed.contains("T08:00, Asia/Tokyo"),
+        "{listed}"
+    );
+    assert!(listed.contains("T09:00, Europe/Copenhagen"), "{listed}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_routine_keeps_to_the_timezone_of_who_it_is_for(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (ann, ben, nano) = shared().await?;
+    in_zone(ann, "Asia/Tokyo").await?;
+    let ben = in_zone(ben, "Europe/Copenhagen").await?;
+    let _fake = NanoAgent::fake().reply("All quiet.").prevent_stray_prompts();
+    let Saved::Done(routine) = routines::add(&nano, &ben, "News", "Read it.", &daily("08:00")?, Author::Owner).await?
+    else {
+        panic!("it wasn't saved");
+    };
+
+    // When it's changed...
+    let change = Change {
+        when: Some(daily("10:30")?),
+        ..Change::default()
+    };
+    let Saved::Done(mut routine) = routines::change(&routine, &ben, &change, Author::Owner).await? else {
+        panic!("it wasn't changed");
+    };
+    assert_eq!(next_time(&routine, &ben), "10:30");
+
+    // ...shown...
+    let once: When = serde_json::from_value(json!({ "kind": "once", "at": "2099-06-01T08:00" }))?;
+    routines::add(&nano, &ben, "Birthday", "Say so.", &once, Author::Owner).await?;
+    let cards = serde_json::to_value(routine_cards::load(&nano, &ben).await?)?;
+    let birthday = cards
+        .as_array()
+        .and_then(|cards| cards.iter().find(|card| card["name"] == "Birthday"));
+    assert_eq!(birthday.expect("a card")["when"]["at"], "2099-06-01T08:00");
+
+    // ...planned again after it started...
+    let due = laravel::now().timestamp() - 1.minute();
+    update!(routine { next_run_at: Some(due) }).await?;
+    routine_runs::start_due().await?;
+    settle(&nano).await?;
+    let mut routine = Routine::find_or_fail(routine.id).await?;
+    assert_eq!(all_runs(&nano).await?.len(), 1);
+    assert_eq!(next_time(&routine, &ben), "10:30");
+
+    // ...and taken out of the archive.
+    update!(routine { next_run_at: Some(due) }).await?;
+    routines::take_up(&nano).await?;
+    assert_eq!(next_time(&Routine::find_or_fail(routine.id).await?, &ben), "10:30");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn each_person_chooses_who_checks_what_a_nano_does(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (mut ann, mut ben, nano) = shared().await?;
+
+    for person in [&mut ann, &mut ben] {
+        update!(person {
+            approval_mode: ApprovalMode::Auto
+        })
+        .await?;
+    }
+
+    // Only Ann has a model that checks...
+    update!(ann {
+        approval_model_name: app::ai::chosen_model::server_model()
+    })
+    .await?;
+    let fake = ai::fake()
+        .script::<NanoAgent>([command("whoami")])
+        .script::<NanoAgent>([Reply::text("Done.")])
+        .script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)])
+        .prevent_stray_prompts();
+    say(&nano, &ben, "Who are you?").await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting]);
+    assert!(sandbox.commands().is_empty());
+    fake.assert_not_prompted::<Reviewer>();
+    drop(fake);
+
+    // Never ask is Ben's own choice too, whatever Ann chose...
+    update!(ben {
+        approval_mode: ApprovalMode::Never
+    })
+    .await?;
+    let other = Nano::factory().of(&ann).create().await?;
+    open_conversation(&other).await?;
+    let _fake = NanoAgent::fake()
+        .script([command("pwd"), Reply::text("Done.")])
+        .prevent_stray_prompts();
+    say(&other, &ben, "Where are you?").await?;
+    assert_eq!(sandbox.commands(), ["pwd"]);
 
     Ok(())
 }

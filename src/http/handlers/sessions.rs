@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use laravel::rate_limit::Limit;
 use laravel::session::Session;
 
-use crate::http::handlers::{invites, nanos, registrations};
+use crate::http::handlers::{invites, nanos, push_subscriptions, registrations};
 use crate::models::User;
 
 #[laravel::input]
@@ -39,7 +39,13 @@ pub async fn store(auth: Auth<User>, session: Session, form: Valid<Login>) -> la
     Ok(Redirect::intended(nanos::index, ()))
 }
 
-pub async fn destroy(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redirect> {
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    auth: Auth<User>,
+    inertia: Inertia,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    push_subscriptions::forget(&user, &request).await?;
     auth.logout().await?;
 
     inertia.clear_history();

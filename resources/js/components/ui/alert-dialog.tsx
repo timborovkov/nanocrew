@@ -1,9 +1,9 @@
-// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
+// From shadcn/ui (https://github.com/shadcn-ui/ui), MIT. Changed for Nanocrew.
 import { AlertDialog as AlertDialogPrimitive } from '@base-ui/react/alert-dialog';
-import { Button } from '@/components/ui/button';
+import type { ComponentProps } from 'react';
 
-import { cn, stateClassName } from '@/lib/utils';
-import type * as React from 'react';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
 function AlertDialog({ ...props }: AlertDialogPrimitive.Root.Props) {
     return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />;
@@ -21,7 +21,7 @@ function AlertDialogOverlay({ className, ...props }: AlertDialogPrimitive.Backdr
     return (
         <AlertDialogPrimitive.Backdrop
             data-slot="alert-dialog-overlay"
-            className={stateClassName(
+            className={cn(
                 'fixed inset-0 isolate z-50 bg-overlay duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
                 className,
             )}
@@ -43,8 +43,8 @@ function AlertDialogContent({
             <AlertDialogPrimitive.Popup
                 data-slot="alert-dialog-content"
                 data-size={size}
-                className={stateClassName(
-                    'group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100%-2rem)] w-full -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl bg-dialog p-4 text-foreground ring-1 ring-foreground/10 duration-100 outline-none data-[size=default]:max-w-xs data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+                className={cn(
+                    'group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-[size=default]:max-w-sm data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
                     className,
                 )}
                 {...props}
@@ -53,7 +53,7 @@ function AlertDialogContent({
     );
 }
 
-function AlertDialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
+function AlertDialogHeader({ className, ...props }: ComponentProps<'div'>) {
     return (
         <div
             data-slot="alert-dialog-header"
@@ -66,7 +66,7 @@ function AlertDialogHeader({ className, ...props }: React.ComponentProps<'div'>)
     );
 }
 
-function AlertDialogFooter({ className, ...props }: React.ComponentProps<'div'>) {
+function AlertDialogFooter({ className, ...props }: ComponentProps<'div'>) {
     return (
         <div
             data-slot="alert-dialog-footer"
@@ -79,7 +79,7 @@ function AlertDialogFooter({ className, ...props }: React.ComponentProps<'div'>)
     );
 }
 
-function AlertDialogMedia({ className, ...props }: React.ComponentProps<'div'>) {
+function AlertDialogMedia({ className, ...props }: ComponentProps<'div'>) {
     return (
         <div
             data-slot="alert-dialog-media"
@@ -95,11 +95,11 @@ function AlertDialogMedia({ className, ...props }: React.ComponentProps<'div'>) 
 function AlertDialogTitle({
     className,
     ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Title>) {
+}: ComponentProps<typeof AlertDialogPrimitive.Title>) {
     return (
         <AlertDialogPrimitive.Title
             data-slot="alert-dialog-title"
-            className={stateClassName(
+            className={cn(
                 'text-heading3 font-medium sm:group-data-[size=default]/alert-dialog-content:group-has-data-[slot=alert-dialog-media]/alert-dialog-content:col-start-2',
                 className,
             )}
@@ -111,11 +111,11 @@ function AlertDialogTitle({
 function AlertDialogDescription({
     className,
     ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Description>) {
+}: ComponentProps<typeof AlertDialogPrimitive.Description>) {
     return (
         <AlertDialogPrimitive.Description
             data-slot="alert-dialog-description"
-            className={stateClassName(
+            className={cn(
                 'text-body text-balance text-muted-foreground md:text-pretty *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground',
                 className,
             )}
@@ -124,8 +124,8 @@ function AlertDialogDescription({
     );
 }
 
-function AlertDialogAction({ className, ...props }: React.ComponentProps<typeof Button>) {
-    return <Button data-slot="alert-dialog-action" className={className} {...props} />;
+function AlertDialogAction({ className, ...props }: ComponentProps<typeof Button>) {
+    return <Button data-slot="alert-dialog-action" className={cn(className)} {...props} />;
 }
 
 function AlertDialogCancel({
@@ -133,12 +133,11 @@ function AlertDialogCancel({
     variant = 'outline',
     size = 'default',
     ...props
-}: AlertDialogPrimitive.Close.Props &
-    Pick<React.ComponentProps<typeof Button>, 'variant' | 'size'>) {
+}: AlertDialogPrimitive.Close.Props & Pick<ComponentProps<typeof Button>, 'variant' | 'size'>) {
     return (
         <AlertDialogPrimitive.Close
             data-slot="alert-dialog-cancel"
-            className={className}
+            className={cn(className)}
             render={<Button variant={variant} size={size} />}
             {...props}
         />

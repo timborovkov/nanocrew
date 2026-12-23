@@ -40,6 +40,9 @@ pub struct Run {
     /// Only because it could see something that did, and may repeat it.
     #[default]
     pub repeats_outside: bool,
+    /// The owner passed on a message that someone else wrote.
+    #[default]
+    pub forwarded: bool,
     pub attempts: u32,
     /// The routine it belongs to, and what that was called at the time.
     pub routine_id: Option<u64>,
@@ -75,6 +78,13 @@ pub struct Run {
     pub nano: BelongsTo<Nano>,
     #[belongs_to]
     pub user: BelongsTo<User>,
+}
+
+impl Run {
+    /// Whether its message is what the owner wrote. One they passed on is a stranger's.
+    pub fn is_owners_words(&self) -> bool {
+        self.trigger.is_owner() && !self.forwarded
+    }
 }
 
 /// What asked for a run.

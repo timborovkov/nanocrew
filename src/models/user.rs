@@ -31,6 +31,9 @@ pub struct User {
     pub approval_model_name: Option<String>,
     /// The space they opened last.
     pub space_id: Option<u64>,
+    /// Whether notifications leave out who it's about and what it says. Anyone can read a locked screen.
+    #[default]
+    pub private_notifications: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[has_many]

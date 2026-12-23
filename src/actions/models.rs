@@ -39,6 +39,8 @@ pub struct MainModel {
     name: Option<String>,
     /// The one in `.env`, if it can be used.
     server: Option<String>,
+    /// Whether there's one in `.env` that only others may use.
+    server_is_closed: bool,
 }
 
 /// Someone's pick from the list, or an ID they typed.
@@ -49,17 +51,20 @@ pub struct Choice {
 
 pub async fn main_model(user: &User) -> laravel::Result<MainModel> {
     let server = chosen_model::server_model_for(user).await?;
+    let server_is_closed = is_closed(server.as_ref());
 
     Ok(match user.model_connection_id.zip(user.model_name.clone()) {
         Some((connection_id, name)) => MainModel {
             connection_id: Some(connection_id),
             name: Some(name),
             server,
+            server_is_closed,
         },
         None => MainModel {
             connection_id: None,
             name: server.clone(),
             server,
+            server_is_closed,
         },
     })
 }
@@ -75,8 +80,13 @@ pub async fn approval_model(user: &User) -> laravel::Result<MainModel> {
     Ok(MainModel {
         connection_id: user.approval_connection_id,
         name,
+        server_is_closed: is_closed(server.as_ref()),
         server,
     })
+}
+
+fn is_closed(server: Option<&String>) -> bool {
+    server.is_none() && chosen_model::server_model().is_some()
 }
 
 pub async fn cards(user_id: u64) -> laravel::Result<Vec<ConnectionCard>> {

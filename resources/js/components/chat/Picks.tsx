@@ -1,4 +1,3 @@
-// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
 import { PaperclipIcon, XIcon } from 'lucide-react';
 
 import { fileSize } from '@/lib/files';
@@ -9,42 +8,40 @@ interface Props {
     onRemove: (pick: Picked) => void;
 }
 
-/** The files that go along with the message being written. */
+/** The files that go with the message being written, each with a way to leave it out. */
 export default function Picks({ picks, onRemove }: Props) {
     return (
-        <ul aria-label="Files to send" className="mb-3 flex flex-wrap items-center gap-2">
+        <ul aria-label="Files to send" className="flex flex-wrap gap-2 p-1.5 pb-2">
             {picks.map((pick) => (
                 <li
                     key={pick.id}
-                    className="relative flex h-14 max-w-60 items-center gap-2 rounded-xl border bg-card text-body-sm"
+                    className="flex h-10 max-w-64 items-center gap-2 rounded-lg bg-muted pr-1 text-body-sm"
                 >
-                    {pick.preview ? (
-                        <img
-                            src={pick.preview}
-                            alt={pick.file.name}
-                            className="size-14 rounded-xl object-cover"
-                        />
-                    ) : (
-                        <>
-                            <PaperclipIcon className="ml-3 size-4 shrink-0 text-muted-foreground" />
-                            <span className="min-w-0 pr-4">
-                                <span className="block truncate">{pick.file.name}</span>
-                                <span className="text-muted-foreground">
-                                    {fileSize(pick.file.size)}
-                                </span>
-                            </span>
-                        </>
-                    )}
+                    <Preview pick={pick} />
                     <button
                         type="button"
                         aria-label={`Remove ${pick.file.name}`}
+                        className="relative grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground outline-none after:absolute after:-inset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                         onClick={() => onRemove(pick)}
-                        className="absolute -top-2 -right-2 grid size-6 place-items-center rounded-full border bg-card text-muted-foreground shadow-xs outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
                     >
                         <XIcon className="size-3.5" />
                     </button>
                 </li>
             ))}
         </ul>
+    );
+}
+
+function Preview({ pick: { file, preview } }: { pick: Picked }) {
+    return (
+        <>
+            {preview ? (
+                <img src={preview} alt="" className="size-10 rounded-lg object-cover" />
+            ) : (
+                <PaperclipIcon className="ml-2.5 size-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <span className="truncate">{file.name}</span>
+            <span className="shrink-0 text-muted-foreground">{fileSize(file.size)}</span>
+        </>
     );
 }

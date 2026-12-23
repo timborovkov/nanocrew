@@ -1,14 +1,15 @@
 use laravel::model::create;
 use serde::Serialize;
 
-use crate::models::{ApprovalMode, Nano, NanoChoice, Person};
+use crate::models::{ApprovalMode, Nano, NanoChoice, Notify, Person};
 
-/// A person's mode and model for a nano. Whatever is empty follows their account.
+/// What a person chose for a nano. An empty mode or model follows their account.
 #[derive(Default, Serialize)]
 pub struct Choice {
     pub approval_mode: Option<ApprovalMode>,
     pub model_connection_id: Option<u64>,
     pub model_name: Option<String>,
+    pub notify: Notify,
 }
 
 /// A nano as one person has it.
@@ -37,6 +38,7 @@ pub async fn of(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Choic
         approval_mode: row.approval_mode,
         model_connection_id: row.model_connection_id,
         model_name: row.model_name,
+        notify: row.notify.unwrap_or_default(),
     }))
 }
 
@@ -47,6 +49,21 @@ pub async fn set_mode(nano: &Nano, person: impl Into<Person>, mode: Option<Appro
         NanoChoice::user_id.eq(user_id) & NanoChoice::nano_id.eq(nano.id),
         create!(NanoChoice {
             approval_mode: mode,
+            ..
+        }),
+    )
+    .await?;
+
+    Ok(())
+}
+
+pub async fn set_notify(nano: &Nano, person: impl Into<Person>, notify: Notify) -> laravel::Result<()> {
+    let user_id = person.into().id();
+
+    NanoChoice::update_or_create(
+        NanoChoice::user_id.eq(user_id) & NanoChoice::nano_id.eq(nano.id),
+        create!(NanoChoice {
+            notify: Some(notify),
             ..
         }),
     )

@@ -31,6 +31,10 @@ export default function ServerAccess({ server }: { server: Server }) {
             <h2 id="access" className="text-body-lg font-medium">
                 Who may use it
             </h2>
+            <p className="text-body-sm text-muted-foreground">
+                Your nanos only use it for you. In a shared space, everyone reads what a nano writes
+                from it, and it asks you each time unless you always allow a tool.
+            </p>
             <NanoChoice access={server} onChange={save} />
             {problem && (
                 <p role="alert" className="text-body-sm text-destructive">

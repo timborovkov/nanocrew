@@ -5,7 +5,7 @@ use laravel::validation::{Sometimes, invalid};
 
 use crate::actions::nanos::{Edit, Profile};
 use crate::actions::{self, spaces};
-use crate::models::{ApprovalMode, Color, Nano, NanoPolicy, User};
+use crate::models::{ApprovalMode, Color, Nano, NanoPolicy, Notify, User};
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -39,12 +39,13 @@ pub struct EditNano {
     pub glyph: Sometimes<u32>,
     /// Only for whoever sends it. Null follows their account.
     pub approval_mode: Sometimes<Option<ApprovalMode>>,
+    pub notify: Sometimes<Notify>,
     /// What the text said when the owner started editing it. Texts are sent one at a time.
     pub seen: Option<String>,
 }
 
 #[laravel::input]
-#[validate(authorize(NanoPolicy::manage, route))]
+#[validate(authorize(NanoPolicy::delete, route))]
 pub struct DeleteNano {
     /// Whether the rest of the crew gets what it remembered.
     pub keep_memory: Option<bool>,
@@ -107,6 +108,7 @@ pub async fn show(
     let (planned, viewer) = (nano.clone(), user.clone());
     let memories = actions::memories::cards(actions::memories::own(&nano).await?, &user).await?;
     let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
+    let may_delete = user.can(NanoPolicy::delete, &nano).await?;
     let services = actions::connections::labels(&user).await?;
 
     Ok(inertia::render(
@@ -122,6 +124,8 @@ pub async fn show(
             routines => inertia::optional(async move || actions::routine_cards::load(&planned, &viewer).await),
             memories => memories,
             memoryFitsShared => memory_fits_shared,
+            mayDelete => may_delete,
+            isShared => spaces::is_shared(nano.space_id).await?,
             nanoUsage => actions::usage::of_nano(&nano, &user).await?,
             accountApprovalMode => user.approval_mode,
             modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
@@ -156,6 +160,10 @@ pub async fn update(
 
     if let Some(mode) = input.approval_mode.present() {
         actions::nano_choices::set_mode(&nano, &user, *mode).await?;
+    }
+
+    if let Some(notify) = input.notify.present() {
+        actions::nano_choices::set_notify(&nano, &user, *notify).await?;
     }
 
     feed.changed(&nano);

@@ -64,6 +64,7 @@ pub struct Change {
     pub instruction: Option<String>,
     pub when: Option<When>,
     pub active: Option<bool>,
+    pub to_telegram: Option<bool>,
 }
 
 impl Change {
@@ -75,6 +76,7 @@ impl Change {
                 instruction: None,
                 when: None,
                 active: Some(false),
+                to_telegram: None,
             }
         )
     }
@@ -155,8 +157,7 @@ pub async fn add(
     Ok(saved)
 }
 
-/// Change a routine for this person. If it was someone else's, it's theirs from now on, unless all they
-/// do is pause it.
+/// Change a routine for this person. All they can do with someone else's is pause it.
 pub async fn change(
     routine: &Routine,
     person: impl Into<Person>,
@@ -168,9 +169,8 @@ pub async fn change(
     let saved = db::transaction(async |_tx| {
         let mut routine = Routine::find_or_fail(routine.id).await?;
 
-        if Person::from(&routine) != person && !change.only_pauses() {
-            hand_over(&mut routine, person, now).await?;
-        }
+        // Someone may have taken it over a moment ago...
+        laravel::abort_unless(Person::from(&routine) == person || change.only_pauses(), 404)?;
 
         let zone = zone(&routine).await?;
         let archived = Nano::find_or_fail(routine.nano_id).await?.archived_at.is_some();
@@ -231,6 +231,7 @@ pub async fn change(
             routine.planned_by_run
         };
         let failures = if resumed { 0 } else { routine.failures };
+        let to_telegram = change.to_telegram.unwrap_or(routine.to_telegram);
         let moved = routine.schedule.is_once() && schedule != routine.schedule;
 
         update!(routine {
@@ -244,6 +245,7 @@ pub async fn change(
             next_run_at: next,
             planned_by_run: by_run,
             failures: failures,
+            to_telegram: to_telegram,
         })
         .await?;
 
@@ -318,6 +320,8 @@ async fn hand_over(routine: &mut Routine, person: Person, now: Timestamp) -> lar
         next_run_at: next,
         active: active,
         failures: 0_u32,
+        // Whether it goes to their Telegram is theirs to choose...
+        to_telegram: false,
     })
     .await
 }

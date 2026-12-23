@@ -105,11 +105,14 @@ function Offered({ offer }: { offer: Offer }) {
                 </p>
                 <ul className="list-disc space-y-1.5 pl-5">
                     <li>
-                        Everyone in the space sees what’s in its chats, and can use its nanos and
-                        their files.
+                        Everyone in the space sees what’s in its chats, with the commands its nanos
+                        run and what those return. They can use its nanos and their files.
                     </li>
                     <li>What you write or upload there may go to other members’ AI providers.</li>
-                    <li>Your keys, connected apps and approvals stay yours.</li>
+                    <li>
+                        Your keys, connections and approvals stay yours. But everyone reads what a
+                        nano writes, also when it got that from your connections.
+                    </li>
                 </ul>
             </div>
             {userName === null ? <NewAccount /> : <Join userName={userName} />}

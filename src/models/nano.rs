@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::spaces;
 
-use super::{ApprovalMode, NanoChoice, Person, Space, User};
+use super::{ApprovalMode, NanoChoice, Person, Role, Space, User};
 
 #[model]
 pub struct Nano {
@@ -55,6 +55,17 @@ pub enum Color {
     Green,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Notify {
+    /// Questions, long tasks that are done, and what routines report.
+    #[default]
+    Everything,
+    /// Only questions.
+    Questions,
+    Nothing,
+}
+
 impl Nano {
     /// Whether anyone but this person wrote some of what it's told about itself.
     pub fn is_described_by_others(&self, person: Person) -> bool {
@@ -83,6 +94,18 @@ impl NanoPolicy {
     /// Everyone in its space may.
     pub async fn manage(user: &User, nano: &Nano) -> laravel::Result<Access> {
         for_members(user, nano.space_id).await
+    }
+
+    /// Whoever hired it, and the space's owners. The others would lose it with everything in it.
+    pub async fn delete(user: &User, nano: &Nano) -> laravel::Result<Access> {
+        Ok(match spaces::role(user, nano.space_id).await? {
+            Some(Role::Owner) => Access::allow(),
+            Some(Role::Member) if nano.creator_id == user.id => Access::allow(),
+            Some(Role::Member) => {
+                Access::deny("Only whoever hired this nano, or an owner of the space, can delete it.")
+            }
+            None => Access::deny_as_not_found(),
+        })
     }
 }
 

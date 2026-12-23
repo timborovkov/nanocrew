@@ -2,9 +2,13 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, memories, spaces};
-use app::models::{ApprovalMode, Memory, Nano, NanoChoice, Role, Space, SpaceMember, User};
+use app::ai::NanoAgent;
+use app::models::{ApprovalMode, Memory, Nano, NanoChoice, Notify, Role, Run, RunStatus, Space, SpaceMember, User};
 use app::services::feed::{Feed, FeedEvent, Following};
+use app::services::runner::Runner;
+use app::services::sandbox::Sandbox;
 use app::testing::join;
+use laravel::ai::Agent;
 use laravel::db::{self, FromRow, col, values};
 use laravel::model::update;
 use laravel::testing::prelude::*;
@@ -68,6 +72,10 @@ async fn members_share_a_nano_and_nobody_else_sees_it(app: Application) -> larav
         .assert_inertia()
         .has_count("crew", 0)
         .has_count("spaces", 1);
+
+    // What the browser keeps for going back is unreadable once they log out...
+    let page = app.get(&url).acting_as(&ann).await;
+    assert!(page.text().contains(r#""encryptHistory":true"#));
 
     // Nor once the space is on its way out...
     update!(Space::query().filter(Space::id.eq(nano.space_id)) { deleted_at: Some(laravel::now().timestamp()) })
@@ -183,6 +191,32 @@ async fn only_members_hear_about_a_nano(_app: Application) -> laravel::Result<()
     Ok(())
 }
 
+#[laravel::test]
+async fn a_page_that_fell_behind_still_loses_what_it_may_not_hear(_app: Application) -> laravel::Result<()> {
+    let Home { ann, ben, nano, .. } = home().await?;
+    let feed = laravel::resolve::<Feed>().await?;
+    let mut bens = feed.follow(&ben).await?;
+
+    SpaceMember::query()
+        .filter(SpaceMember::user_id.eq(ben.id) & SpaceMember::space_id.eq(nano.space_id))
+        .delete()
+        .await?;
+    feed.moved(&ben);
+
+    // More than it can hold, so the news that he left is lost...
+    for _ in 0..5_000 {
+        feed.person_changed(&ann);
+    }
+
+    assert!(matches!(next(&mut bens).await?, Some(FeedEvent::Connected)));
+    while next(&mut bens).await?.is_some() {}
+
+    feed.changed(&nano);
+    assert!(next(&mut bens).await?.is_none());
+
+    Ok(())
+}
+
 #[derive(FromRow)]
 struct OldMemory {
     id: u64,
@@ -196,12 +230,110 @@ struct OldMemory {
 /// A database made by the version before spaces, with three people, four nanos and all they had.
 #[laravel::test(app = with_an_old_database)]
 async fn nothing_is_lost_when_nanos_move_into_spaces(app: Application) -> laravel::Result<()> {
+    fill(&[BEFORE_SPACES]).await?;
+
+    move_into_spaces(
+        &app,
+        &[
+            (2, 3, Some(ApprovalMode::Never), Some(1), None),
+            (5, 4, None, Some(2), None),
+            (5, 8, Some(ApprovalMode::Auto), None, None),
+        ],
+    )
+    .await
+}
+
+/// The same, after Telegram and notifications came, with one run that waits for an answer and two in
+/// the queue.
+#[laravel::test(app = with_a_later_database)]
+async fn work_goes_on_after_nanos_move_into_spaces(app: Application) -> laravel::Result<()> {
+    fill(&[BEFORE_SPACES, include_str!("fixtures/before-spaces-later.sql")]).await?;
+    let tables = [
+        "telegram_accounts",
+        "telegram_requests",
+        "telegram_cards",
+        "telegram_outgoing",
+        "push_subscriptions",
+        "push_messages",
+    ];
+
+    move_into_spaces(
+        &app,
+        &[
+            (2, 3, Some(ApprovalMode::Never), Some(1), Some(Notify::Questions)),
+            (5, 4, None, Some(2), None),
+            (2, 6, None, None, Some(Notify::Nothing)),
+            (5, 8, Some(ApprovalMode::Auto), None, None),
+        ],
+    )
+    .await?;
+
+    for table in tables {
+        assert_eq!(db::table(table).count().await?, 1, "{table}");
+    }
+
+    let ben = User::find_or_fail(5).await?;
+    let nano = Nano::find_or_fail(8).await?;
+    let mut people = Vec::new();
+
+    for id in [13, 14, 15] {
+        let run = Run::find_or_fail(id).await?;
+        people.push((run.user_id, run.status));
+    }
+
+    assert_eq!(
+        people,
+        [(5, RunStatus::Waiting), (5, RunStatus::Queued), (2, RunStatus::Queued)]
+    );
+
+    // Ben's answer still counts, and then what he sent after it has its turn...
+    let sandbox = app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake()
+        .reply("Here.")
+        .reply("That was all.")
+        .prevent_stray_prompts();
+    app.post("/nanos/8/approvals")
+        .acting_as(&ben)
+        .json(json!({ "message_id": 30, "calls": ["call-13"], "approve": true }))
+        .await
+        .assert_redirect();
+
+    let runner = laravel::resolve::<Runner>().await?;
+    for _ in 0..500 {
+        if !runner.is_active(nano.id) {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    assert_eq!(sandbox.commands(), ["pwd"]);
+    for id in [13, 14] {
+        assert_eq!(Run::find_or_fail(id).await?.status, RunStatus::Completed);
+    }
+
+    Ok(())
+}
+
+type Chosen = (u64, u64, Option<ApprovalMode>, Option<u64>, Option<Notify>);
+
+const BEFORE_SPACES: &str = include_str!("fixtures/before-spaces.sql");
+
+async fn fill(statements: &[&'static str]) -> laravel::Result<()> {
     db::default_connection()?
         .schema()
         .without_foreign_key_constraints(async |tx| {
-            tx.query(include_str!("fixtures/before-spaces.sql")).unprepared().await
+            for sql in statements {
+                tx.query(*sql).unprepared().await?;
+            }
+
+            Ok(())
         })
-        .await?;
+        .await
+}
+
+/// Migrate a filled database, and check that everything is still there and with the right person.
+async fn move_into_spaces(app: &Application, chosen: &[Chosen]) -> laravel::Result<()> {
     let before = counts().await?;
     let owners: Vec<(u64, u64, String, String)> = db::table("nanos")
         .select(("id", "user_id", "name", "job"))
@@ -266,16 +398,10 @@ async fn nothing_is_lost_when_nanos_move_into_spaces(app: Application) -> larave
             choice.nano_id,
             choice.approval_mode,
             choice.model_connection_id,
+            choice.notify,
         ));
     }
-    assert_eq!(
-        choices,
-        [
-            (2, 3, Some(ApprovalMode::Never), Some(1)),
-            (5, 4, None, Some(2)),
-            (5, 8, Some(ApprovalMode::Auto), None),
-        ]
-    );
+    assert_eq!(choices, chosen);
 
     // Every run is its owner's, and every old chat still opens, for its owner alone...
     let strays = db::query!(
@@ -322,7 +448,15 @@ async fn nothing_is_lost_when_nanos_move_into_spaces(app: Application) -> larave
 }
 
 fn with_an_old_database() -> Application {
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("before-spaces.sqlite");
+    with_database("before-spaces.sqlite")
+}
+
+fn with_a_later_database() -> Application {
+    with_database("before-spaces-later.sqlite")
+}
+
+fn with_database(name: &str) -> Application {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::File::create(&path).expect("an empty file");
 
     app::testing::configure_without_database()

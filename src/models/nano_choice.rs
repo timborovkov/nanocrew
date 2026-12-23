@@ -1,7 +1,7 @@
 use laravel::model::model;
 use laravel::time::Timestamp;
 
-use super::ApprovalMode;
+use super::{ApprovalMode, Notify};
 
 /// What one person chose for one nano. It only counts when the nano works for them.
 #[model]
@@ -14,6 +14,8 @@ pub struct NanoChoice {
     /// The model it thinks with, or their main model if this is empty.
     pub model_connection_id: Option<u64>,
     pub model_name: Option<String>,
+    /// What they want to hear about it, or everything if this is empty.
+    pub notify: Option<Notify>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

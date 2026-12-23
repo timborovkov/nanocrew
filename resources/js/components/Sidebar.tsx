@@ -32,7 +32,10 @@ export default function Sidebar({ className }: { className?: string }) {
             )}
         >
             <header className="flex items-center gap-1 px-3 pt-3 pb-2">
-                <Link href="/" className="flex-1 truncate px-2 text-heading3 font-semibold">
+                <Link
+                    href="/"
+                    className="flex-1 truncate px-2 py-1 text-heading3 pointer-coarse:py-2.5 font-semibold"
+                >
                     {props.appName}
                 </Link>
                 <Link href="/nanos/new" aria-label="New nano" className={iconLink}>
@@ -132,12 +135,12 @@ function Row({ member, selected }: { member: Member; selected: boolean }) {
         <Link
             href={`/nanos/${member.id}`}
             aria-current={selected ? 'page' : undefined}
-            className="flex items-center gap-3 rounded-xl px-3 py-2.5 outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent"
+            className="flex items-center gap-3 rounded-lg px-2.5 py-2 outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent"
         >
             <Glyph
                 seed={member.glyph}
                 color={member.color}
-                className="size-9"
+                className="size-8"
                 busy={member.status === 'working'}
             />
             <span className="min-w-0 flex-1">

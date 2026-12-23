@@ -2,6 +2,7 @@ import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 import type { MouseEvent } from 'react';
 
+import ChatCard from '@/components/chat/ChatCard';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -63,28 +64,11 @@ export default function ApprovalCard({ nano, messageId, asked, held, offer, serv
     }
 
     return (
-        <section
-            aria-label="Needs your OK"
-            className="max-w-[39rem] rounded-2xl bg-muted px-4 py-3"
-        >
-            <div>
-                <p className="text-body font-medium break-words">{question(asked, services)}</p>
-                {reasons(asked).map((reason) => (
-                    <p key={reason} className="text-body-sm break-words text-muted-foreground">
-                        {reason}
-                    </p>
-                ))}
-                {lost.length > 0 && (
-                    <p className="text-body-sm break-words text-muted-foreground">
-                        {toolNames(lost, uses)} changed or went away since {nano.name} asked, so it
-                        won’t be used. {nothingLeft && `${nano.name} can ask again.`}
-                    </p>
-                )}
-                {unseen.length > 0 && <Unseen unseen={unseen} uses={uses} />}
-                {held > 0 && <p className="text-body-sm text-muted-foreground">{alsoHeld(held)}</p>}
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-                {nothingLeft ? (
+        <ChatCard
+            label="Needs your OK"
+            title={question(asked, services)}
+            actions={
+                nothingLeft ? (
                     <Button disabled={sending} onClick={(event) => answer(event, false)}>
                         Continue without {asked.length === 1 ? 'it' : 'them'}
                     </Button>
@@ -108,9 +92,21 @@ export default function ApprovalCard({ nano, messageId, asked, held, offer, serv
                             Deny
                         </Button>
                     </>
-                )}
-            </div>
-        </section>
+                )
+            }
+        >
+            {reasons(asked).map((reason) => (
+                <p key={reason}>{reason}</p>
+            ))}
+            {lost.length > 0 && (
+                <p>
+                    {toolNames(lost, uses)} changed or went away since {nano.name} asked, so it
+                    won’t be used. {nothingLeft && `${nano.name} can ask again.`}
+                </p>
+            )}
+            {unseen.length > 0 && <Unseen unseen={unseen} uses={uses} />}
+            {held > 0 && <p>{alsoHeld(held)}</p>}
+        </ChatCard>
     );
 }
 
@@ -122,7 +118,7 @@ function usesIn(asked: Question[], services: Service[]): Use[] {
 
 function Unseen({ unseen, uses }: { unseen: Use[]; uses: Use[] }) {
     return (
-        <p className="text-body-sm break-words text-muted-foreground">
+        <p>
             {unseenText(unseen, uses)}
             {[...new Map(unseen.map(({ id, name }) => [id, name]))].map(([id, name]) => (
                 <Link

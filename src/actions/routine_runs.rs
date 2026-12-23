@@ -257,9 +257,7 @@ pub async fn stop(routine: &Routine) -> laravel::Result<()> {
         for mut run in unfinished(routine.id).await? {
             if run.status == RunStatus::Running {
                 update!(run { stopping: true }).await?;
-
-                // The run can't end while this transaction is open, so this never stops the next one...
-                runner.stop(nano.id);
+                runner.stop(nano.id, run.id);
                 continue;
             }
 

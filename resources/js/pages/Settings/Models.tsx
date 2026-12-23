@@ -37,6 +37,14 @@ export default function Models({ connections, chatGptRefusal }: Props) {
                 <p className="mb-4 text-body text-muted-foreground">
                     Your nanos think with this, unless you give one its own model.
                 </p>
+                {mainModel?.server_is_closed && !mainModel.connection_id && (
+                    <p className="mb-4 rounded-xl border bg-card p-3 text-body">
+                        You need a model of your own, so connect a provider below. The server has
+                        one too, but only whoever set the server up may use it. They can share it by
+                        setting <code className="font-mono text-label">SHARE_SERVER_MODEL</code> to
+                        true.
+                    </p>
+                )}
                 <ModelPicker
                     label="Model"
                     url="/settings/main-model"
