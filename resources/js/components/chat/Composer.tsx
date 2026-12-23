@@ -7,7 +7,7 @@ import Picks from '@/components/chat/Picks';
 import ReplyChip from '@/components/chat/ReplyChip';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { MAX_TEXT } from '@/lib/message';
+import { MAX_TEXT, MESSAGE_BOX } from '@/lib/message';
 import type { MessageForm } from '@/lib/message';
 import type { Nano } from '@/lib/types';
 
@@ -63,6 +63,7 @@ export default function Composer({ nano, working, message, box }: Props) {
                 <div className="flex items-end gap-1">
                     <FileButton onFiles={add} />
                     <textarea
+                        id={MESSAGE_BOX}
                         ref={box}
                         rows={1}
                         aria-describedby={answers && chipId}

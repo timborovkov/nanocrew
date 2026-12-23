@@ -769,6 +769,7 @@ pub fn declined(call: ToolCall) -> ToolResult {
     }
 }
 
+/// The chat's `wasStopped` in `resources/js/lib/tools.ts` goes by how this starts.
 fn interrupted(call: ToolCall) -> ToolResult {
     ToolResult {
         id: call.id,
