@@ -1,9 +1,11 @@
 //! The places where each nano's container is on a machine of its own, at a provider.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures_util::FutureExt;
+use laravel::time::Timestamp;
 
 use super::daytona::Daytona;
 use super::docker::{Input, Process, unavailable};
@@ -20,6 +22,68 @@ pub enum Build {
     Going,
     /// Why, in a sentence or two.
     Failed(String),
+}
+
+/// When looking at a machine has to stop, at a provider that takes every command for use. Otherwise a
+/// page that's open would keep it on for good, and someone pays for that.
+pub struct Looks {
+    /// How long the provider leaves a machine on that nobody uses.
+    idle_after: Duration,
+    machines: Mutex<HashMap<String, Looked>>,
+}
+
+#[derive(Default)]
+struct Looked {
+    /// How many commands use it right now.
+    in_use: usize,
+    /// When someone first looked since it was last used.
+    since: Option<Timestamp>,
+}
+
+/// Held while a command uses a machine.
+pub struct InUse {
+    looks: Arc<Looks>,
+    name: String,
+}
+
+impl Looks {
+    pub fn new(idle_after: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            idle_after,
+            machines: Mutex::default(),
+        })
+    }
+
+    pub fn use_it(self: &Arc<Self>, name: &str) -> InUse {
+        self.lock().entry(name.to_owned()).or_default().in_use += 1;
+
+        InUse {
+            looks: Arc::clone(self),
+            name: name.to_owned(),
+        }
+    }
+
+    /// Whether nobody used a machine for so long that looking at it is all that keeps it on.
+    pub fn are_over(&self, name: &str) -> bool {
+        let now = laravel::now().timestamp();
+        let mut machines = self.lock();
+        let looked = machines.entry(name.to_owned()).or_default();
+
+        looked.in_use == 0 && *looked.since.get_or_insert(now) < now - self.idle_after
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Looked>> {
+        self.machines.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        if let Some(looked) = self.looks.lock().get_mut(&self.name) {
+            looked.in_use -= 1;
+            looked.since = None;
+        }
+    }
 }
 
 /// What each one does is boxed, because its steps nest deeper than the compiler follows in a run.
@@ -43,7 +107,7 @@ impl Remote {
     /// Whether a nano's machine is on, for something that uses it or only looks. Asking never wakes it.
     pub async fn is_awake(&self, name: &str, is_used: bool) -> laravel::Result<bool> {
         match self {
-            Self::Railway(railway) => railway.is_awake(name).boxed().await,
+            Self::Railway(railway) => railway.is_awake(name, is_used).boxed().await,
             Self::E2b(e2b) => e2b.is_awake(name).boxed().await,
             Self::Daytona(daytona) => daytona.is_awake(name, is_used).boxed().await,
         }
@@ -77,7 +141,8 @@ impl Remote {
     }
 
     /// Run `docker` on a machine that's awake. Unless it `is_used`, that doesn't keep the machine on for
-    /// longer. Railway counts every command as use, so there it does. With `input`, `max_output` has to be modest.
+    /// longer. Where the provider takes every command for use, `Looks` end after a while. With `input`,
+    /// `max_output` has to be modest.
     pub async fn docker(
         &self,
         name: &str,
@@ -88,7 +153,12 @@ impl Remote {
         is_used: bool,
     ) -> laravel::Result<Process> {
         match self {
-            Self::Railway(railway) => railway.docker(name, arguments, input, limit, max_output).boxed().await,
+            Self::Railway(railway) => {
+                railway
+                    .docker(name, arguments, input, limit, max_output, is_used)
+                    .boxed()
+                    .await
+            }
             Self::E2b(e2b) => {
                 e2b.docker(name, arguments, input, limit, max_output, is_used)
                     .boxed()

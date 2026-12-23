@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use base64::Engine;
@@ -16,7 +16,6 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use laravel::http::client::reqwest::Url;
 use laravel::http::client::{Client, Error, PendingRequest, Response};
 use laravel::task;
-use laravel::time::Timestamp;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -25,7 +24,7 @@ use tokio::sync::{OwnedMutexGuard, oneshot};
 use tokio::time::{Instant, sleep};
 
 use super::docker::{Exit, Input, Process, unavailable};
-use super::remote::{Build, docker_line, fits, quote, quoted};
+use super::remote::{Build, InUse, Looks, docker_line, fits, quote, quoted};
 
 const API: &str = "https://app.daytona.io/api";
 /// The key only goes to addresses here.
@@ -86,8 +85,7 @@ pub struct Daytona {
     key: String,
     client: Client,
     machines: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Machine>>>>,
-    /// When each machine was last used, or first looked at.
-    used_at: Mutex<HashMap<String, Timestamp>>,
+    looks: Arc<Looks>,
 }
 
 /// What's known about a nano's machine.
@@ -150,7 +148,7 @@ impl Daytona {
             key,
             client,
             machines: Mutex::default(),
-            used_at: Mutex::default(),
+            looks: Looks::new(Duration::from_mins(IDLE_MINUTES.into())),
         }
     }
 
@@ -260,10 +258,9 @@ impl Daytona {
         }
     }
 
-    /// Whether the machine is on. Asking never wakes it. Daytona takes every command for use, also one that
-    /// only looks. So for that, a machine nobody used for a while is off, or looking would keep it on.
+    /// Whether the machine is on. Asking never wakes it. For looks alone, it's off once those are over.
     pub async fn is_awake(&self, name: &str, is_used: bool) -> laravel::Result<bool> {
-        if !is_used && self.is_idle(name) {
+        if !is_used && self.looks.are_over(name) {
             return Ok(false);
         }
 
@@ -414,7 +411,6 @@ impl Daytona {
         }
 
         *machine = Machine::default();
-        self.lock_uses().remove(name);
 
         Ok(())
     }
@@ -448,7 +444,9 @@ impl Daytona {
     ) -> laravel::Result<Process> {
         let script = fits(script)?;
 
-        if is_used {
+        let in_use = is_used.then(|| self.looks.use_it(name));
+
+        if in_use.is_some() {
             self.extend(name).await;
         }
 
@@ -458,7 +456,7 @@ impl Daytona {
             door: self.door(name).await?,
             folder: format!("{FOLDER}/{}", laravel::str::uuid7()),
             is_live: matches!(input, Some(Input::Live(_))),
-            is_used,
+            in_use,
         };
         let (mut writer, output) = tokio::io::duplex(64 * 1024);
         let (mut ended, end) = oneshot::channel();
@@ -491,8 +489,6 @@ impl Daytona {
     /// Keep a machine from being stopped, unless that was just done. If it can't be, the command that
     /// needs it finds out.
     async fn extend(&self, name: &str) {
-        self.lock_uses().insert(name.to_owned(), laravel::now().timestamp());
-
         let mut machine = self.machine(name).await;
         let is_recent = machine.extended_at.is_some_and(|at| at.elapsed() < EXTEND_EVERY);
         let Some(door) = machine.door.clone().filter(|_| !is_recent) else {
@@ -509,17 +505,6 @@ impl Daytona {
         if let Err(refused) = extended {
             tracing::warn!(name, status = refused.status, "couldn't keep a Daytona sandbox awake");
         }
-    }
-
-    fn is_idle(&self, name: &str) -> bool {
-        let now = laravel::now().timestamp();
-        let used_at = *self.lock_uses().entry(name.to_owned()).or_insert(now);
-
-        used_at < now - Duration::from_mins(IDLE_MINUTES.into())
-    }
-
-    fn lock_uses(&self) -> MutexGuard<'_, HashMap<String, Timestamp>> {
-        self.used_at.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn machine(&self, name: &str) -> OwnedMutexGuard<Machine> {
@@ -773,7 +758,7 @@ struct Call {
     door: Door,
     folder: String,
     is_live: bool,
-    is_used: bool,
+    in_use: Option<InUse>,
 }
 
 /// How far a command is.
@@ -808,7 +793,7 @@ impl Call {
         let keep_awake = async {
             loop {
                 sleep(EXTEND_EVERY).await;
-                if self.is_used {
+                if self.in_use.is_some() {
                     self.daytona.extend(&self.name).await;
                 }
             }

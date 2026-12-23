@@ -22,7 +22,7 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep};
 
 use super::docker::{Exit, Input, MAX_ERROR_BYTES, Process, unavailable};
-use super::remote::{docker_line, fits, quote};
+use super::remote::{InUse, Looks, docker_line, fits, quote};
 
 const API: &str = "https://backboard.railway.com";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -51,6 +51,7 @@ pub struct Railway {
     environment: String,
     client: Client,
     machines: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Machine>>>>,
+    looks: Arc<Looks>,
 }
 
 /// What's known about a nano's machine.
@@ -117,6 +118,7 @@ impl Railway {
             environment,
             client,
             machines: Mutex::default(),
+            looks: Looks::new(Duration::from_mins(SLEEP_AFTER_MINUTES.into())),
         }
     }
 
@@ -164,8 +166,12 @@ impl Railway {
         }
     }
 
-    /// Whether the machine is on. Asking never wakes it.
-    pub async fn is_awake(&self, name: &str) -> laravel::Result<bool> {
+    /// Whether the machine is on. Asking never wakes it. For looks alone, it's off once those are over.
+    pub async fn is_awake(&self, name: &str, is_used: bool) -> laravel::Result<bool> {
+        if !is_used && self.looks.are_over(name) {
+            return Ok(false);
+        }
+
         let machine = self.machine(name);
         let mut machine = machine.lock().await;
 
@@ -189,7 +195,7 @@ impl Railway {
     }
 
     async fn wake_up(self: &Arc<Self>, name: &str, may_create: bool) -> laravel::Result<bool> {
-        if self.is_awake(name).await? {
+        if self.is_awake(name, true).await? {
             return Ok(true);
         }
 
@@ -232,7 +238,7 @@ impl Railway {
 
         // The first command wakes a sleeping machine. Docker needs a moment longer...
         let ready = "for _ in $(seq 120); do docker info >/dev/null 2>&1 && exit; sleep 0.5; done; exit 1";
-        let exit = self.execute(name, ready, None).await?.end.await?;
+        let exit = self.execute(name, ready, None, true).await?.end.await?;
 
         if exit.code == Some(0) {
             Ok(true)
@@ -268,8 +274,9 @@ impl Railway {
         input: Option<Input>,
         limit: Option<Duration>,
         max_output: Option<usize>,
+        is_used: bool,
     ) -> laravel::Result<Process> {
-        if !self.is_awake(name).await? {
+        if !self.is_awake(name, is_used).await? {
             return Err(unavailable("the computer is asleep"));
         }
 
@@ -278,10 +285,17 @@ impl Railway {
             _ => docker_script(arguments, input.is_some(), limit, max_output),
         };
 
-        self.execute(name, &script, input).await
+        self.execute(name, &script, input, is_used).await
     }
 
-    async fn execute(self: &Arc<Self>, name: &str, script: &str, input: Option<Input>) -> laravel::Result<Process> {
+    async fn execute(
+        self: &Arc<Self>,
+        name: &str,
+        script: &str,
+        input: Option<Input>,
+        is_used: bool,
+    ) -> laravel::Result<Process> {
+        let in_use = is_used.then(|| self.looks.use_it(name));
         // The same name again gives the same command, so this can be sent twice...
         let session = format!("n-{}", laravel::str::uuid7());
         let command = json!({
@@ -319,6 +333,7 @@ impl Railway {
             railway: Arc::clone(self),
             name: name.to_owned(),
             session,
+            _in_use: in_use,
         };
 
         task::spawn(async move {
@@ -533,6 +548,7 @@ struct Call {
     railway: Arc<Railway>,
     name: String,
     session: String,
+    _in_use: Option<InUse>,
 }
 
 impl Call {
