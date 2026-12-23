@@ -1,6 +1,9 @@
 # Builds the image from this folder instead of downloading it:
 #
-#     docker compose --file compose.yaml --file compose.build.yaml up --build --detach --wait
+#     echo COMPOSE_FILE=compose.yaml:compose.build.yaml >> .env
+#     docker compose up --build --detach --wait
+#
+# The line in .env makes every other `docker compose` command use that image too.
 
 services:
     nanocrew:

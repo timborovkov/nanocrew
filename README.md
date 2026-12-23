@@ -33,6 +33,18 @@ Not built yet: chats with several nanos.
 
 You need [Docker](https://docs.docker.com/get-started/get-docker/), and an API key for a model provider, a ChatGPT plan, or a server such as [Ollama](https://ollama.com).
 
+There's no release to download yet, so for now you build it from source. That takes a while the first time:
+
+```sh
+git clone https://github.com/timborovkov/nanocrew && cd nanocrew
+echo COMPOSE_FILE=compose.yaml:compose.build.yaml >> .env
+docker compose up --build --detach --wait
+```
+
+The line in `.env` makes every `docker compose` command use your own build. On Windows, write `;` instead of `:` in it.
+
+Once there's a release, this is all it takes. Until then, it fails because there's nothing to download:
+
 ```sh
 mkdir nanocrew && cd nanocrew
 curl -fsSLO https://raw.githubusercontent.com/timborovkov/nanocrew/main/compose.yaml
@@ -40,13 +52,6 @@ docker compose up --detach --wait
 ```
 
 Open <http://localhost:8000> and sign up. The first account owns the install, and sign-up closes after that. Then connect a model in Settings, under Models. Ollama on the same machine is at `http://host.docker.internal:11434/v1`, once it [listens on more than localhost](https://docs.ollama.com/faq).
-
-There's no release to download yet. Until there is, build it from source, which takes a few minutes:
-
-```sh
-git clone https://github.com/timborovkov/nanocrew && cd nanocrew
-docker compose --file compose.yaml --file compose.build.yaml up --build --detach --wait
-```
 
 Nanocrew controls Docker on your machine, to give each nano a container. **That amounts to root on the machine**, so run it only where that's fine.
 

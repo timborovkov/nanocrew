@@ -7,6 +7,16 @@ You need a server with [Docker](https://docs.docker.com/engine/install/), and a 
 
 ## Set it up
 
+There's no release to download yet, so for now you need a copy of the repository, and build Nanocrew from it:
+
+```sh
+git clone https://github.com/timborovkov/nanocrew && cd nanocrew
+(umask 077 && echo "SIGN_UP_CODE=$(openssl rand -hex 16)" > .env)
+echo COMPOSE_FILE=compose.yaml:compose.build.yaml >> .env
+```
+
+Once there's a release, you only need one file from it:
+
 ```sh
 mkdir nanocrew && cd nanocrew
 curl -fsSLO https://raw.githubusercontent.com/timborovkov/nanocrew/main/compose.yaml
@@ -20,13 +30,11 @@ APP_URL=https://nanos.example.com
 COMPOSE_PROFILES=https
 ```
 
-`COMPOSE_PROFILES=https` also starts [Caddy](https://caddyserver.com), which gets a certificate for that domain and renews it. Then:
+`COMPOSE_PROFILES=https` also starts [Caddy](https://caddyserver.com), which gets a certificate for that domain and renews it. Then start it. Leave out `--build` if you use a release:
 
 ```sh
-docker compose up --detach --wait
+docker compose up --build --detach --wait
 ```
-
-There's no release to download yet. Until there is, [build it from source](../README.md#install-it) in a copy of the repository, with your `.env` in the same folder.
 
 Open your domain and sign up with the code from `.env`. The first account owns the install. After that the code no longer matters, and nobody else can sign up.
 
