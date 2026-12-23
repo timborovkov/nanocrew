@@ -183,7 +183,7 @@ impl Docker {
 
     pub async fn is_running(&self, name: &str) -> laravel::Result<bool> {
         if let Host::Remote(remote) = &self.host
-            && !remote.is_awake(name).await?
+            && !remote.is_awake(name, !self.only_looks).await?
         {
             return Ok(false);
         }
@@ -201,7 +201,7 @@ impl Docker {
     /// has to replace it. Its workspace is a volume, which carries over.
     pub async fn ensure_running(&self, name: &str, start: &Start<'_>) -> laravel::Result<()> {
         if let Host::Remote(remote) = &self.host
-            && !remote.is_awake(name).await?
+            && !remote.is_awake(name, true).await?
         {
             start.is(Stage::Starting);
             remote.wake(name).await?;

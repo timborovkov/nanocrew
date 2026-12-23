@@ -128,6 +128,30 @@ async fn looking_at_a_sleeping_computer_does_not_wake_it(_app: Application) -> l
 }
 
 #[laravel::test]
+async fn looking_does_not_keep_a_machine_on(app: Application) -> laravel::Result<()> {
+    let http = fake_with("RUNNING", |_: &Request| {
+        client::response()
+            .body("{\"type\":\"stdout\",\"seq\":1,\"data\":\"YWJj\"}\n{\"type\":\"exit\",\"exitCode\":0}\n")
+    });
+    let sandbox = railway();
+
+    sandbox.interrupt("nano-1").await?;
+    assert!(sandbox.is_running("nano-1").await?);
+
+    // Every command counts as use there, so after a while nobody asks any more...
+    app.travel(6.minutes());
+    let before = http.sent().len();
+    assert!(!sandbox.is_running("nano-1").await?);
+    assert!(sandbox.view_folder("nano-1", "").await.is_err());
+    assert_eq!(http.sent().len(), before);
+
+    sandbox.interrupt("nano-1").await?;
+    assert!(sandbox.is_running("nano-1").await?);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn output_carries_on_after_a_lost_connection(_app: Application) -> laravel::Result<()> {
     // "container" in Base64, cut in the middle...
     let logs = client::sequence()
