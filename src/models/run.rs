@@ -120,6 +120,9 @@ pub struct Reviewed {
     pub finding: Finding,
     /// The memory entry it changes, as the nano saw it.
     pub entry: Option<Entry>,
+    /// Which version of which server's tool it is, for a connected one.
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

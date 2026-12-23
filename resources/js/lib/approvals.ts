@@ -1,5 +1,15 @@
 import { reveal } from '@/lib/reveal';
-import type { ApprovalMode, Card, Question, Rule, RuleTarget, ToolUse } from '@/lib/types';
+import { serviceCall } from '@/lib/tools';
+import type {
+    ApprovalMode,
+    Card,
+    Offer,
+    Question,
+    Rule,
+    RuleTarget,
+    Service,
+    ToolUse,
+} from '@/lib/types';
 
 interface Choice {
     label: string;
@@ -11,7 +21,7 @@ export const MODE_IDS: ApprovalMode[] = ['ask', 'auto', 'never'];
 export const MODES: Record<ApprovalMode, Choice> = {
     ask: {
         label: 'Ask',
-        detail: 'You say yes before a nano runs a command, changes a file or uses the web. Once it has read something from outside, you also say yes to what it saves to memory and to changes in its routines.',
+        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to what it saves to memory and to changes in its routines.',
     },
     auto: {
         label: 'Auto',
@@ -19,7 +29,7 @@ export const MODES: Record<ApprovalMode, Choice> = {
     },
     never: {
         label: 'Never ask',
-        detail: 'Nanos act without asking. What they save to memory and the routines they set up aren’t checked either, even after reading a web page, and shared memory carries it to all your nanos. Blocks still count.',
+        detail: 'Nanos act without asking. What they save to memory and the routines they set up aren’t checked either, even after reading a web page, and shared memory carries it to all your nanos. Blocks still count. A connected tool still asks if you set it to, or if it’s new or changed.',
     },
 };
 
@@ -123,8 +133,26 @@ export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effe
     }
 }
 
+/** What “Always allow” means for what's on the card, and where to undo it. */
+export function offered(offer: Offer, services: Service[]): { name: string; scope: string } {
+    if (offer.kind !== 'connected') {
+        return {
+            name: ruleName(offer),
+            scope: `${ruleScope({ ...offer, effect: 'allow' })} You can undo this in Settings, under Approvals.`,
+        };
+    }
+
+    const use = serviceCall(offer.value, services);
+    const [name, tool, call] = use ? [use.name, use.tool, use.call] : ['', offer.value, ''];
+
+    return {
+        name: `${tool} on ${name}`,
+        scope: `Every nano that can use ${name} can use this tool (${call}) without asking, with any inputs. It asks again if the tool changes. You can undo this in Settings, under Connections.`,
+    };
+}
+
 /** What the card asks. */
-export function question(asked: Question[]): string {
+export function question(asked: Question[], services: Service[] = []): string {
     const count = asked.length;
 
     if (asked.every(({ tool }) => tool === 'run_command')) {
@@ -139,9 +167,13 @@ export function question(asked: Question[]): string {
 
     const [only] = asked;
 
-    return count === 1 && only
-        ? (QUESTIONS[only.tool] ?? 'Allow this?')
-        : `Allow these ${count} actions?`;
+    if (count > 1 || !only) {
+        return `Allow these ${count} actions?`;
+    }
+
+    const use = serviceCall(only.tool, services);
+
+    return use ? `Use “${use.tool}” on ${use.name}?` : (QUESTIONS[only.tool] ?? 'Allow this?');
 }
 
 const QUESTIONS: Record<string, string> = {
@@ -190,6 +222,6 @@ function outside(tool: string): string | undefined {
 
     return (
         wanted &&
-        `This chat has content from outside, such as a file or a web page. Check that this is something you want ${wanted}.`
+        `This chat has content from outside, such as a file, a web page or a connected tool. Check that this is something you want ${wanted}.`
     );
 }

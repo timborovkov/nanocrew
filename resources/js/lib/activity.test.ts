@@ -35,6 +35,7 @@ const card = (messageId: number, ...ids: string[]): Card => ({
         arguments: { command: id },
         reason: null,
         entry: null,
+        outdated: false,
     })),
     offer: null,
 });

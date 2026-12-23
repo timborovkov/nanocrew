@@ -9,6 +9,7 @@ use laravel::db::{self, values};
 
 use crate::actions::approvals;
 use crate::actions::transcripts::{SET_ASIDE, Transcript, declined};
+use crate::actions::unread_tools;
 use crate::models::{Nano, Run, RunStatus};
 
 const MESSAGES: &str = "agent_conversation_messages";
@@ -225,10 +226,10 @@ async fn set_aside(nano: &Nano, run: &Run) -> laravel::Result<()> {
     }
 
     // By the time it's answered, what this run read may be out of sight...
-    if !run.outside
-        && (Transcript::load(nano).await?.brings_outside()
-            || approvals::had_outside_content(nano, message_id, run.updated_at).await?)
-    {
+    let seen = approvals::sight_of(nano, message_id, run.updated_at).await?;
+    unread_tools::carry_over(run, &seen.runs).await?;
+
+    if !run.outside && (seen.outside || Transcript::load(nano).await?.brings_outside()) {
         Run::query()
             .filter(Run::id.eq(run.id))
             .update()
@@ -286,6 +287,8 @@ pub struct Elsewhere {
     pub call: PendingApproval,
     /// Whether it came from the owner's own words, with nothing from outside in sight.
     pub is_owners: bool,
+    /// Which version of a connected tool it's for.
+    pub version: Option<String>,
 }
 
 /// The calls other runs of this nano still wait on.
@@ -294,9 +297,14 @@ pub async fn elsewhere(nano: &Nano, run: &Run) -> laravel::Result<Vec<Elsewhere>
 
     for other in open(nano).await?.into_iter().filter(|other| other.id != run.id) {
         if let Some(step) = Step::load(nano, other.waits_in.unwrap_or_default()).await? {
-            let is_owners = other.trigger.is_owner() && !other.outside;
+            let is_marked = other.outside || unread_tools::were_told(&[other.id]).await?;
+            let is_owners = other.trigger.is_owner() && !is_marked;
 
-            calls.extend(step.pending().into_iter().map(|call| Elsewhere { call, is_owners }));
+            calls.extend(step.pending().into_iter().map(|call| Elsewhere {
+                version: approvals::version_asked_about(&other, &call.id),
+                call,
+                is_owners,
+            }));
         }
     }
 

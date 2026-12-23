@@ -27,7 +27,7 @@ pub fn configure() -> ApplicationBuilder {
         })
         // A provider's key has no business in the session. People paste them into the address too...
         .with_errors(|errors, _| {
-            errors.dont_flash(["key", "address"]);
+            errors.dont_flash(["key", "address", "secret", "client_secret"]);
 
             // Otherwise a refusal waits in the session for the next page load, which can be another
             // tab's, and the save looks like it worked. `lib/refusals.ts` reads the answer...

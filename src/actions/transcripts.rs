@@ -90,7 +90,7 @@ struct Row {
 }
 
 #[derive(db::FromRow)]
-struct Hidden {
+pub struct Hidden {
     routine: String,
     runs: u64,
     newest: u64,
@@ -162,8 +162,6 @@ pub struct Part {
 
 pub struct Transcript {
     messages: Vec<Saved>,
-    /// The runs of routines that aren't here, oldest first.
-    hidden: Vec<Hidden>,
     awaiting_approval: bool,
 }
 
@@ -244,7 +242,17 @@ impl Transcript {
 
         // The join and the `+` let the index find the few runs, instead of reading the whole chat...
         let rows = db::query!(
-            "SELECT id, role, status, content, payload, meta, created_at FROM agent_conversation_messages
+            "WITH RECURSIVE each(routine) AS (
+                SELECT MIN(COALESCE(routine_id, routine_name)) FROM runs
+                WHERE nano_id = {nano_id} AND trigger = 'routine'
+                UNION ALL
+                SELECT (
+                    SELECT MIN(COALESCE(routine_id, routine_name)) FROM runs
+                    WHERE nano_id = {nano_id} AND trigger = 'routine'
+                    AND COALESCE(routine_id, routine_name) > each.routine
+                ) FROM each WHERE each.routine IS NOT NULL
+            )
+            SELECT id, role, status, content, payload, meta, created_at FROM agent_conversation_messages
             WHERE id IN (
                 SELECT id FROM (
                     SELECT id FROM agent_conversation_messages
@@ -256,13 +264,12 @@ impl Transcript {
                     SELECT id FROM (
                         SELECT recent.id, ROW_NUMBER() OVER latest AS place, SUM(COUNT(*)) OVER latest AS total
                         FROM (
-                            SELECT id FROM (
-                                SELECT id, ROW_NUMBER() OVER (
-                                    PARTITION BY COALESCE(routine_id, routine_name) ORDER BY id DESC
-                                ) AS place
-                                FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
+                            SELECT latest.id FROM each CROSS JOIN runs AS latest ON latest.id IN (
+                                SELECT id FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
+                                AND COALESCE(routine_id, routine_name) = each.routine
                                 AND (prompt_saved OR status IN ('running', 'waiting'))
-                            ) WHERE place <= {RUNS_PER_ROUTINE}
+                                ORDER BY id DESC LIMIT {RUNS_PER_ROUTINE}
+                            )
                         ) AS recent CROSS JOIN agent_conversation_messages AS messages
                         ON messages.conversation_id = {conversation_id}
                         AND json_extract(messages.meta, '$.run_id') = +recent.id
@@ -276,17 +283,7 @@ impl Transcript {
         .select_as()
         .await?;
 
-        let messages = saved(rows)?;
-        let shown = messages
-            .iter()
-            .filter(|saved| saved.routine.is_some())
-            .filter_map(Saved::asked_by)
-            .collect();
-
-        Ok(Self {
-            hidden: not_shown(nano, shown).await?,
-            ..Self::of(messages)
-        })
+        Ok(Self::of(saved(rows)?))
     }
 
     /// The chat as it was right after this message, without what routines did.
@@ -364,7 +361,6 @@ impl Transcript {
                 .iter()
                 .rfind(|saved| saved.message.role == Role::Assistant)
                 .is_some_and(|saved| saved.awaiting_approval),
-            hidden: Vec::new(),
             messages,
         }
     }
@@ -492,10 +488,23 @@ impl Transcript {
         ids.into_iter().collect()
     }
 
+    /// The runs of routines that aren't here, oldest first. This counts every run there ever was, so
+    /// only the page asks for it.
+    pub async fn hidden(&self, nano: &Nano) -> laravel::Result<Vec<Hidden>> {
+        let routines = self.messages.iter().filter(|saved| saved.routine.is_some());
+
+        not_shown(nano, routines.filter_map(Saved::asked_by).collect()).await
+    }
+
     /// What to show, with the files that came with each run's message, and the message it answers.
-    pub fn entries(&self, files: &HashMap<u64, Vec<Sent>>, quotes: &HashMap<u64, Quote>) -> Vec<Entry> {
+    pub fn entries(
+        &self,
+        files: &HashMap<u64, Vec<Sent>>,
+        quotes: &HashMap<u64, Quote>,
+        hidden: &[Hidden],
+    ) -> Vec<Entry> {
+        let mut hidden = hidden.iter().peekable();
         let mut entries = Vec::new();
-        let mut hidden = self.hidden.iter().peekable();
 
         for saved in self.messages.iter().filter(|saved| !saved.set_aside) {
             while let Some(runs) = hidden.next_if(|runs| saved.asked_by().is_some_and(|run_id| run_id > runs.newest)) {

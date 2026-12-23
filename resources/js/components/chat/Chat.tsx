@@ -8,16 +8,17 @@ import DropZone from '@/components/chat/DropZone';
 import ModelHint from '@/components/models/ModelHint';
 import { useMessage } from '@/lib/message';
 import type { Answered } from '@/lib/replies';
-import type { Chat as ChatData, Nano } from '@/lib/types';
+import type { Chat as ChatData, Nano, Service } from '@/lib/types';
 
 interface Props {
     nano: Nano;
     chat: ChatData;
+    services: Service[];
     openPanel: string | null;
     onOpenPanel: (id: string | null) => void;
 }
 
-export default function Chat({ nano, chat, openPanel, onOpenPanel }: Props) {
+export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: Props) {
     const scroller = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLTextAreaElement>(null);
     const message = useMessage(nano.id, () =>
@@ -40,6 +41,7 @@ export default function Chat({ nano, chat, openPanel, onOpenPanel }: Props) {
             <Conversation
                 nano={nano}
                 chat={chat}
+                services={services}
                 scroller={scroller}
                 onReply={nano.archived_at ? undefined : reply}
             />

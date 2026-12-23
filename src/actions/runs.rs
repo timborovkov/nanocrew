@@ -10,7 +10,7 @@ use laravel::task;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use crate::actions::approvals::{self, Gate, Settled};
+use crate::actions::approvals::{self, Gate, Settled, Sight};
 use crate::actions::deliveries::{self, Delivery};
 use crate::actions::history;
 use crate::actions::nanos::PARTICIPANT;
@@ -18,10 +18,10 @@ use crate::actions::replies::Original;
 use crate::actions::routine_runs;
 use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
-use crate::actions::uploads;
 use crate::actions::waiting::{self, Step};
+use crate::actions::{connections, unread_tools, uploads};
 use crate::ai::memory::Shown;
-use crate::ai::{ChosenModel, NanoAgent, RunFailure};
+use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
 use crate::models::{Nano, Purpose, Reviewed, Run, RunStatus, Trigger};
 use crate::services::approvals::Declared;
 use crate::services::feed::Feed;
@@ -69,7 +69,12 @@ pub async fn enqueue(nano: &Nano, trigger: Trigger, prompt: &str) -> laravel::Re
 /// follows the words. A nano's tool gets it from `Gate::has_outside`, and anything else from
 /// `approvals::has_outside_content`.
 pub async fn enqueue_carrying(nano: &Nano, trigger: Trigger, prompt: &str, outside: bool) -> laravel::Result<Run> {
-    queue(nano, trigger, prompt, &[], outside, None).await
+    let seen = Sight {
+        outside,
+        ..Sight::default()
+    };
+
+    queue(nano, trigger, prompt, &[], seen, None).await
 }
 
 pub async fn enqueue_with_files(
@@ -78,7 +83,7 @@ pub async fn enqueue_with_files(
     prompt: &str,
     files: &[UploadedFile],
 ) -> laravel::Result<Run> {
-    queue(nano, trigger, prompt, files, false, None).await
+    queue(nano, trigger, prompt, files, Sight::default(), None).await
 }
 
 /// `enqueue_with_files`, for a message from the owner that answers another one in the chat. If that
@@ -89,9 +94,9 @@ pub async fn enqueue_reply(
     files: &[UploadedFile],
     original: &Original,
 ) -> laravel::Result<Run> {
-    let outside = original.brings_outside(nano).await?;
+    let seen = original.sight(nano).await?;
 
-    queue(nano, Trigger::Message, prompt, files, outside, Some(&original.key)).await
+    queue(nano, Trigger::Message, prompt, files, seen, Some(&original.key)).await
 }
 
 async fn queue(
@@ -99,7 +104,7 @@ async fn queue(
     trigger: Trigger,
     prompt: &str,
     files: &[UploadedFile],
-    outside: bool,
+    seen: Sight,
     reply_to: Option<&str>,
 ) -> laravel::Result<Run> {
     let kept = uploads::keep(nano, files).await?;
@@ -117,13 +122,14 @@ async fn queue(
             prompt: prompt,
             prompt_saved: false,
             steers: trigger == Trigger::Message && steering::allowed(nano).await?,
-            outside: outside,
+            outside: seen.outside,
             reply_to: reply_to.map(ToOwned::to_owned),
             attempts: 0,
         })
         .await?;
 
         uploads::attach(nano, &run, &kept).await?;
+        unread_tools::carry_over(&run, &seen.runs).await?;
 
         Ok(run)
     })
@@ -163,7 +169,7 @@ pub async fn answer(
             return Ok(false);
         };
 
-        let asked = approvals::questions(&run, step.pending());
+        let asked = approvals::questions(nano, &run, step.pending()).await?;
         let same_calls = asked.len() == calls.len() && asked.iter().all(|question| calls.contains(&question.id));
 
         if !same_calls {
@@ -192,6 +198,11 @@ pub async fn answer(
     .await?;
 
     if answered {
+        // Other pages show the rules too...
+        if answer == Answer::Always {
+            connections::tell(nano.user_id).await?;
+        }
+
         start(nano).await?;
     }
 
@@ -423,11 +434,16 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let mut transcript = Transcript::load(&nano).await?;
     let pending = transcript.pending_approvals();
 
+    let asked_about = reviewed.iter().flat_map(|items| items.iter());
+    let asked_about = asked_about.filter_map(|item| Some((item.tool.clone(), item.version.clone()?)));
+    let connections = Connections::of(&nano, &gate, &asked_about.collect()).await?;
+
     history::note_outside(&nano, run).await?;
 
     let earlier = history::Slot::default();
     let agent = || {
         NanoAgent::new(nano.clone(), browser)
+            .connected_to(connections.clone())
             .taking_in(steering(run, progress))
             .continuing(shown.clone(), gate.clone())
             .working_on(run, earlier.clone())

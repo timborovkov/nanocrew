@@ -98,7 +98,7 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
         .await?;
 
     Ok(Chat {
-        entries: transcript.entries(&files, &quotes),
+        entries: transcript.entries(&files, &quotes, &transcript.hidden(nano).await?),
         runs,
         cards,
         working,
@@ -138,7 +138,7 @@ pub async fn around(nano: &Nano, key: &str) -> laravel::Result<Option<Earlier>> 
     let (runs, quotes) = runs_of(nano, &part.transcript, &[]).await?;
 
     Ok(Some(Earlier {
-        entries: part.transcript.entries(&files, &quotes),
+        entries: part.transcript.entries(&files, &quotes, &[]),
         runs,
         before: part.before,
         gap_before: part.gap_before,
@@ -191,7 +191,7 @@ async fn cards(nano: &Nano, unfinished: &[Run]) -> laravel::Result<Vec<Card>> {
         let Some(step) = Step::load(nano, message_id).await? else {
             continue;
         };
-        let questions = approvals::questions(run, step.pending());
+        let questions = approvals::questions(nano, run, step.pending()).await?;
 
         cards.push(Card {
             message_id,

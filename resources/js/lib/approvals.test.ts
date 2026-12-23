@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { alsoHeld, cardOf, question, reasons, ruleScope, ruleSite } from '@/lib/approvals';
+import { alsoHeld, cardOf, offered, question, reasons, ruleScope, ruleSite } from '@/lib/approvals';
 import type { Card, Question, ToolUse } from '@/lib/types';
 
 const asked = (tool: string, reason: string | null = null): Question => ({
@@ -9,6 +9,7 @@ const asked = (tool: string, reason: string | null = null): Question => ({
     arguments: {},
     reason,
     entry: null,
+    outdated: false,
 });
 
 describe('question', () => {
@@ -18,6 +19,25 @@ describe('question', () => {
         expect(question([asked('made_up')])).toBe('Allow this?');
         expect(question([asked('remember')])).toBe('Allow this change to memory?');
         expect(question([asked('remember'), asked('run_command')])).toBe('Allow these 2 actions?');
+    });
+});
+
+describe('for a connected tool', () => {
+    const notes = { id: 3, slug: 'notes', name: 'My notes', needs_sign_in: false, to_review: {} };
+
+    test('the question names the tool and its server', () => {
+        expect(question([asked('notes__find_page')], [notes])).toBe('Use “Find page” on My notes?');
+        expect(question([asked('gone__find')], [notes])).toBe('Use “Find” on gone?');
+    });
+
+    test('“Always allow” says exactly which tool it covers', () => {
+        const { name, scope } = offered({ kind: 'connected', value: 'notes__find_page' }, [notes]);
+
+        expect(name).toBe('Find page on My notes');
+        expect(scope).toContain('(notes__find_page)');
+        expect(scope).toContain('if the tool changes');
+        expect(scope).toContain('under Connections');
+        expect(offered({ kind: 'site', value: 'a.test' }, [notes]).scope).toContain('Approvals');
     });
 });
 

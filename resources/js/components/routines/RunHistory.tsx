@@ -3,10 +3,15 @@ import { usePage } from '@inertiajs/react';
 
 import { asksMore, RUN_STATES } from '@/lib/routines';
 import { dateAndTime } from '@/lib/time';
-import type { Routine, SharedProps } from '@/lib/types';
+import type { ApprovalMode, Routine, SharedProps } from '@/lib/types';
+
+interface Props {
+    routine: Routine;
+    mode: ApprovalMode;
+}
 
 /** A routine's latest runs, and what came of them. */
-export default function RunHistory({ routine }: { routine: Routine }) {
+export default function RunHistory({ routine, mode }: Props) {
     const { runs } = routine;
     const { timezone } = usePage<SharedProps>().props;
 
@@ -18,7 +23,7 @@ export default function RunHistory({ routine }: { routine: Routine }) {
             {runs.length === 0 && (
                 <p className="text-body-sm text-muted-foreground">It hasn’t run yet.</p>
             )}
-            {asksMore(routine) && (
+            {asksMore(routine, mode) && (
                 <p className="text-body-sm text-muted-foreground">
                     Nobody checked this routine, so it asks you for what Auto would normally allow.
                 </p>

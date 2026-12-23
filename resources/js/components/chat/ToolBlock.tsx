@@ -14,7 +14,7 @@ import Screenshot from '@/components/Screenshot';
 import { Spinner } from '@/components/ui/spinner';
 import { describeTool, lineCount, memoryNote, wasStopped, whyNotRun } from '@/lib/tools';
 import type { ToolView } from '@/lib/tools';
-import type { Question, ToolUse } from '@/lib/types';
+import type { Question, Service, ToolUse } from '@/lib/types';
 
 const ICONS: Record<string, LucideIcon> = {
     run_command: SquareTerminalIcon,
@@ -36,6 +36,7 @@ const ICONS: Record<string, LucideIcon> = {
 interface Props {
     nanoId: number;
     use: ToolUse;
+    services: Service[];
     /** Set while its owner has to answer it. */
     asked?: Question;
     /** Whether it waits because something else in its step does. */
@@ -46,7 +47,7 @@ interface Props {
     onOpen: () => void;
 }
 
-export default function ToolBlock({ nanoId, use, asked, held, working, onOpen }: Props) {
+export default function ToolBlock({ nanoId, use, services, asked, held, working, onOpen }: Props) {
     const icon = ICONS[use.tool] ?? WrenchIcon;
     const isWaiting = Boolean(asked) || held;
     const note = isWaiting ? undefined : memoryNote(use);
@@ -55,8 +56,8 @@ export default function ToolBlock({ nanoId, use, asked, held, working, onOpen }:
         return <ToolLine icon={icon} title={note} onOpen={onOpen} />;
     }
 
-    const view = describeTool(use, asked?.entry);
-    const { title, command, input, output, screenshot } = view;
+    const view = describeTool(use, services, asked?.entry);
+    const { title, call, command, input, output, screenshot } = view;
     const lines = lineCount(input ?? '');
 
     return (
@@ -79,6 +80,7 @@ export default function ToolBlock({ nanoId, use, asked, held, working, onOpen }:
                 )
             }
         >
+            {isWaiting && call && <p className="font-mono text-label wrap-anywhere">{call}</p>}
             {(input || output || screenshot) && (
                 <Details nanoId={nanoId} view={view} waiting={isWaiting} />
             )}

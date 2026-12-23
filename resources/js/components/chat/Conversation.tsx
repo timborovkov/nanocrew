@@ -7,6 +7,7 @@ import { Bubble, HiddenRuns, UserBubble } from '@/components/chat/Bubble';
 import CardLink from '@/components/chat/CardLink';
 import DayHeading from '@/components/chat/DayHeading';
 import FoldLine from '@/components/chat/FoldLine';
+import SignInCard from '@/components/chat/SignInCard';
 import Timeline from '@/components/chat/Timeline';
 import ToolBlock from '@/components/chat/ToolBlock';
 import Glyph from '@/components/Glyph';
@@ -19,17 +20,19 @@ import { useDraft } from '@/lib/feed';
 import { useFolding } from '@/lib/folding';
 import { answered } from '@/lib/replies';
 import type { Answered } from '@/lib/replies';
-import type { Chat, Nano } from '@/lib/types';
+import { signInsNeeded } from '@/lib/tools';
+import type { Chat, Nano, Service } from '@/lib/types';
 
 interface Props {
     nano: Nano;
     chat: Chat;
+    services: Service[];
     scroller: RefObject<HTMLDivElement | null>;
     /** Left out while the nano can't be written to. */
     onReply?: (answers: Answered) => void;
 }
 
-export default function Conversation({ nano, chat, scroller, onReply }: Props) {
+export default function Conversation({ nano, chat, services, scroller, onReply }: Props) {
     const { cards, queued, error } = chat;
     const reach = useReach(chat, currentEntries(chat, useDraft(nano.id)));
     const [folds] = useFolding();
@@ -78,6 +81,7 @@ export default function Conversation({ nano, chat, scroller, onReply }: Props) {
                     <ToolBlock
                         nanoId={nano.id}
                         use={line.use}
+                        services={services}
                         asked={line.asked}
                         held={line.waits}
                         working={line.running}
@@ -93,7 +97,14 @@ export default function Conversation({ nano, chat, scroller, onReply }: Props) {
                     />
                 );
             case 'card':
-                return <ApprovalCard nanoId={nano.id} card={line.card} held={line.held} />;
+                return (
+                    <ApprovalCard
+                        nano={nano}
+                        card={line.card}
+                        held={line.held}
+                        services={services}
+                    />
+                );
             case 'gap':
                 return <p className="chat-note">Some messages in between aren’t shown.</p>;
         }
@@ -111,6 +122,9 @@ export default function Conversation({ nano, chat, scroller, onReply }: Props) {
             >
                 {lines.map((line) => (
                     <Fragment key={line.key}>{show(line)}</Fragment>
+                ))}
+                {signInsNeeded(entries, services).map((service) => (
+                    <SignInCard key={service.id} service={service} />
                 ))}
                 {queued.map(({ key, text, files, reply_to: quote }) => (
                     <UserBubble

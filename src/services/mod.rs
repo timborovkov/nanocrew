@@ -3,6 +3,7 @@ pub mod approvals;
 pub mod chatgpt;
 pub mod feed;
 pub mod hidden;
+pub mod mcp;
 pub mod prices;
 pub mod providers;
 pub mod runner;

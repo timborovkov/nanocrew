@@ -9,7 +9,8 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::actions::{approvals, previews, uploads};
+use crate::actions::approvals::{self, Sight};
+use crate::actions::{previews, uploads};
 use crate::models::{Nano, Run, Trigger};
 
 /// How much of the original goes along to the model.
@@ -116,14 +117,19 @@ impl Original {
         )
     }
 
-    /// Whether a stranger's words may be in it, going by what the nano could see when it was written.
-    /// By now that may be out of sight, so an answer has to carry the mark along.
-    pub async fn brings_outside(&self, nano: &Nano) -> laravel::Result<bool> {
-        match (&self.run, self.row) {
-            (Some(run), _) => Ok(run.outside || run.trigger.brings_outside() || !self.files.is_empty()),
-            (None, Some(row)) => approvals::had_outside_content(nano, row, self.at).await,
-            (None, None) => Ok(true),
-        }
+    /// What was in sight when it was written, so a stranger's words may be in it. By now that may be out
+    /// of sight, so an answer has to carry the mark along.
+    pub async fn sight(&self, nano: &Nano) -> laravel::Result<Sight> {
+        let outside = match (&self.run, self.row) {
+            (Some(run), _) => run.outside || run.trigger.brings_outside() || !self.files.is_empty(),
+            (None, Some(row)) => return approvals::sight_of(nano, row, self.at).await,
+            (None, None) => true,
+        };
+
+        Ok(Sight {
+            outside,
+            ..Sight::default()
+        })
     }
 }
 
