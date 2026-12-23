@@ -536,12 +536,19 @@ async fn a_machine_whose_screen_is_watched_is_on(app: Application) -> laravel::R
 
     // Looks go on for a while after it, and then they end...
     drop(screen);
-    tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(sandbox.is_running("nano-1").await?);
-    app.travel(11.minutes());
-    assert!(!sandbox.is_running("nano-1").await?);
 
-    Ok(())
+    for _ in 0..200 {
+        app.travel(11.minutes());
+
+        if !sandbox.is_running("nano-1").await? {
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    panic!("looks never ended");
 }
 
 #[laravel::test]

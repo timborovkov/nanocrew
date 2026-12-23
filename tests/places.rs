@@ -642,13 +642,18 @@ async fn a_computer_is_written_down_first_and_does_not_start_after_a_move(app: A
 async fn a_computer_that_moves_while_it_is_written_down_never_starts(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let (_, nano) = owner().await?;
-    let mut starting = Box::pin(sandbox.start(&nano.sandbox));
+    // A whole change of the key fits into that...
+    let moving = sandbox.clone();
+    db::listen(move |query| {
+        let sql = query.sql.to_lowercase();
 
-    // It gets as far as the database, and a whole change of the key fits in there...
-    assert!(futures_util::poll!(&mut starting).is_pending());
-    sandbox.choose(Place::Local);
+        if sql.starts_with("insert") && sql.contains("computers") {
+            moving.choose(Place::Local);
+        }
+    });
 
-    assert_eq!(starting.await.expect_err("it moved").status(), 409);
+    let started = sandbox.start(&nano.sandbox).await;
+    assert_eq!(started.expect_err("it moved").status(), 409);
     assert!(!sandbox.was_interrupted(), "it started in the old account");
     assert!(places_of(&nano).await?.is_empty());
 
