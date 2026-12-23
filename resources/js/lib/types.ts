@@ -36,7 +36,18 @@ export interface PlaceCard {
     /** How many were made here and not removed. */
     computers: number;
     /** How many nanos' files from here were brought over, unless nanos use these computers now. */
-    files: { waiting: number; moving: number; done: number; problem: string | null } | null;
+    files: FilesProgress | null;
+    /** How many of those belong to other people's nanos. */
+    others: number;
+}
+
+export interface FilesProgress {
+    waiting: number;
+    moving: number;
+    done: number;
+    /** There wasn't even a computer any more. */
+    gone: number;
+    problem: string | null;
 }
 
 export type ApprovalMode = 'ask' | 'auto' | 'never';
@@ -279,6 +290,8 @@ export interface Chat {
     /** Whether its computer is starting, which can take minutes. */
     starting_computer: boolean;
     error: string | null;
+    /** Something to know about the latest run, though it did not fail. */
+    note: string | null;
 }
 
 export type ServerSignIn = 'none' | 'token' | 'header' | 'oauth';
@@ -358,6 +371,8 @@ export interface Computer {
     /** Downloading is a part of starting. */
     state: 'on' | 'starting' | 'downloading' | 'off' | 'unavailable';
     browser: 'ready' | 'offline' | 'missing';
+    /** It lost its sign-ins, not long ago. */
+    browser_moved: boolean;
     screenshot: { id: number; address: string; created_at: string } | null;
     folder: string;
     files: { entries: FileEntry[]; truncated: boolean } | null;
@@ -367,10 +382,18 @@ export interface Computer {
     error: string | null;
 }
 
+/** A computer a nano had before computers moved. */
+export interface OldComputer {
+    place: Place;
+    name: string;
+    brought: 'files' | 'nothing' | 'gone' | null;
+    /** The folder its files are in now, unless they're where they were. */
+    folder: string | null;
+}
+
 export interface FilesBefore {
-    state: 'waiting' | 'moving' | 'done';
-    /** The folders they're in now, if they'd have been in the way of newer ones. */
-    folders: string[];
+    state: 'waiting' | 'in_line' | 'moving' | 'done';
+    computers: OldComputer[];
     problem: string | null;
 }
 
@@ -404,6 +427,8 @@ export interface RoutineRun {
     result: string;
     /** It asked for something, and nobody answered in time. */
     expired: boolean;
+    /** It used all its steps, so there may be work left. */
+    reached_limit: boolean;
     started_at: string;
     webhook: boolean;
 }

@@ -11,10 +11,10 @@ use laravel::time::Dates;
 use laravel::{Error, storage, task};
 
 use crate::actions::{nanos, places};
-use crate::models::Place;
+use crate::models::{Computer, Place};
 use crate::services::archive::{self, About, DATABASE, KEY, UPLOADS};
 use crate::services::sandbox::Workspaces;
-use crate::services::server_lock;
+use crate::services::server_lock::{self, Held};
 
 /// Where `docker/start.sh` keeps the key it made.
 const KEY_FILE: &str = "app/app.key";
@@ -401,7 +401,7 @@ pub async fn restore(
             format!(
                 "These computers were in use here, and no nano in the backup has them. Once you're sure, delete them \
                  with `docker volume rm`: {names}. What a nano's browser is signed in to is in another volume, with \
-                 `-browser` after the name."
+                 `-profile` or `-browser` after the name."
             )
         } else {
             format!(
@@ -824,8 +824,7 @@ fn sweep(folder: &Path) -> io::Result<()> {
     }
 
     // `Unfinished::new` holds this until its folder is locked too...
-    let turn = File::open(folder)?;
-    turn.lock()?;
+    let _turn = Held::lock(File::open(folder)?)?;
 
     for path in left {
         if !is_held(&path) {
@@ -854,7 +853,7 @@ fn folders_in(folder: &Path, start: &str) -> io::Result<Vec<PathBuf>> {
 fn is_held(folder: &Path) -> bool {
     match File::open(folder) {
         Err(error) => error.kind() != io::ErrorKind::NotFound,
-        Ok(folder) => folder.try_lock().is_err(),
+        Ok(folder) => Held::at_once(folder).is_none(),
     }
 }
 
@@ -1280,7 +1279,7 @@ fn is_sandbox(name: &str) -> bool {
 
 /// Whether it's from "Test connection", which removes its computer again.
 fn is_trial(name: &str) -> bool {
-    name.strip_prefix("nanocrew-test-")
+    name.strip_prefix(Computer::TRIAL)
         .is_some_and(|id| is_sandbox(&format!("nanocrew-{id}")))
 }
 
@@ -1613,7 +1612,7 @@ fn inside(uploads: &Path, path: &Path) -> String {
 /// it from one that was left behind.
 struct Unfinished(
     PathBuf,
-    #[expect(dead_code, reason = "dropping it lets go of the lock")] Option<File>,
+    #[expect(dead_code, reason = "dropping it lets go of the lock")] Option<Held>,
 );
 
 impl Unfinished {
@@ -1624,12 +1623,11 @@ impl Unfinished {
 
     fn new(folder: &Path) -> io::Result<Self> {
         // A disk that can't lock can't sweep either, so the folder is safe there too...
-        let turn = File::open(folder)?;
-        let _ = turn.lock();
+        let _turn = Held::lock(File::open(folder)?);
 
         let path = folder.join(format!("{UNFINISHED}{}", laravel::str::uuid7()));
         archive::create_folder(&path)?;
-        let held = File::open(&path).ok().filter(|held| held.try_lock().is_ok());
+        let held = File::open(&path).ok().and_then(Held::at_once);
 
         Ok(Self(path, held))
     }
@@ -1650,6 +1648,7 @@ impl Drop for Unfinished {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::server_lock::while_programs_start;
 
     #[test]
     fn what_is_left_behind_is_named() {
@@ -1663,7 +1662,9 @@ mod tests {
         let said = left_behind(&home, &BTreeSet::from([used.to_owned()])).expect("a folder is left");
 
         assert!(
-            said.contains(&format!("docker volume rm --force {gone} {gone}-browser`")),
+            said.contains(&format!(
+                "docker volume rm --force {gone} {gone}-browser {gone}-profile`"
+            )),
             "{said}"
         );
         assert!(said.contains(&folder.display().to_string()), "{said}");
@@ -1735,6 +1736,27 @@ mod tests {
         assert_eq!(fs::read(home.0.join(READY).join(KEY))?, b"key");
 
         Ok(())
+    }
+
+    #[test]
+    fn a_folder_nobody_works_in_is_never_held() -> laravel::Result<()> {
+        let home = Folder::new()?;
+
+        // For a moment, a program that starts has a copy of every open file...
+        while_programs_start(|| {
+            for _ in 0..3_000 {
+                let unfinished = Unfinished::new(&home.0)?;
+                let path = unfinished.0.clone();
+                assert!(is_held(&path));
+
+                unfinished.keep();
+                // The second look comes right after the first let go...
+                assert!(!is_held(&path) && !is_held(&path));
+                fs::remove_dir(&path)?;
+            }
+
+            Ok(())
+        })
     }
 
     #[test]

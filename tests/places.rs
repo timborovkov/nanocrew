@@ -238,6 +238,8 @@ async fn a_deleted_nano_loses_its_computers_everywhere(app: Application) -> lara
     choose_next(&app, &owner, "railway").await.assert_redirect();
     sandbox.start(&nano.sandbox).await?;
     sandbox.refuse_removals(true);
+    let runner = laravel::resolve::<Runner>().await?;
+    idle(&runner, &nano).await;
 
     app.delete(format!("/nanos/{}", nano.id))
         .acting_as(&owner)
@@ -370,6 +372,7 @@ async fn a_restart_keeps_the_choice_and_an_unreadable_key_says_so(_app: Applicat
         network: "none".to_owned(),
         memory: "128m".to_owned(),
         cpus: "1".to_owned(),
+        processes: 256,
         command_timeout: 5,
     };
     let sandbox = Sandbox::docker(config.clone());
@@ -556,9 +559,23 @@ async fn an_install_in_use_can_leave_an_account_behind(app: Application) -> lara
         let _http = railway("one");
         save_key(&app, &owner, KEY).await.assert_redirect();
     }
+    // Nobody has anything there yet, so no nano is in the way...
+    {
+        let _http = railway("before");
+        let _working = runner.reserve(nano.id);
+        save_key(&app, &owner, "another-token-1234").await.assert_redirect();
+        let _http = railway("one");
+        save_key(&app, &owner, KEY).await.assert_redirect();
+    }
     choose_next(&app, &owner, "railway").await.assert_redirect();
     sandbox.start(&nano.sandbox).await?;
     idle(&runner, &nano).await;
+    app.get("/settings/computers")
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .equals("places.1.computers", 1)
+        .equals("places.1.others", 0);
     let _http = railway("two");
 
     let refused = forget(false).await;
@@ -673,6 +690,131 @@ async fn without_docker_no_computer_is_written_down(app: Application) -> laravel
     // One that was made before may still be there when Docker is back...
     assert!(sandbox.start(&earlier.sandbox).await.is_err());
     assert_eq!(places_of(&earlier).await?, [Place::Local]);
+
+    Ok(())
+}
+
+/// Whether computers are kept from starting, which a start that's let through would wait to find out.
+async fn is_closed(sandbox: &Sandbox, nano: &Nano) -> bool {
+    matches!(
+        tokio::time::timeout(Duration::from_millis(50), sandbox.start(&nano.sandbox)).await,
+        Ok(Err(error)) if error.status() == 409
+    )
+}
+
+#[laravel::test]
+async fn no_computer_starts_in_an_account_that_is_being_left(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (owner, nano) = owner().await?;
+    let runner = laravel::resolve::<Runner>().await?;
+    {
+        let _http = railway("one");
+        save_key(&app, &owner, KEY).await.assert_redirect();
+    }
+    choose_next(&app, &owner, "railway").await.assert_redirect();
+    idle(&runner, &nano).await;
+    let _http = railway("two");
+
+    // Stopping the old computers waits for this one, which someone turned on...
+    let held = sandbox.hold_starts().await;
+    let changing = async {
+        written_down(&nano).await?;
+
+        Ok::<_, laravel::Error>(
+            app.put("/settings/computers/railway/key")
+                .acting_as(&owner)
+                .json(json!({ "key": "another-token-1234", "forget": true }))
+                .await,
+        )
+    };
+    let turning_on = async {
+        written_down(&nano).await?;
+        // ...and someone else does the same meanwhile, for a nano they only just hired.
+        let (_, hired) = self::owner().await?;
+        let mut closed = false;
+
+        for _ in 0..100 {
+            closed = is_closed(&sandbox, &hired).await;
+
+            if closed {
+                break;
+            }
+        }
+
+        drop(held);
+
+        Ok::<_, laravel::Error>((closed, hired))
+    };
+    let (_, changed, turned_on) = tokio::join!(sandbox.start(&nano.sandbox), changing, turning_on);
+    let (closed, hired) = turned_on?;
+
+    assert!(closed, "a computer could start in the old account");
+    changed?.assert_redirect();
+    assert!(
+        !sandbox.is_running(&nano.sandbox).await?,
+        "it stayed on in the old account"
+    );
+    assert_eq!(Computer::query().count().await?, 0);
+
+    sandbox.start(&hired.sandbox).await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_test_removes_its_computer_whatever_happens_to_its_place(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (owner, _) = owner().await?;
+    let held = sandbox.hold_starts().await;
+    let changing = async {
+        while Computer::query().count().await? == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        // Nobody has files on it...
+        app.get("/settings/computers")
+            .acting_as(&owner)
+            .await
+            .assert_inertia()
+            .equals("places.0.computers", 0);
+        sandbox.block(Place::Local, "Its key is another one.");
+        drop(held);
+
+        Ok::<_, laravel::Error>(())
+    };
+
+    let (tested, changed) = tokio::join!(app.post("/settings/computers/local/test").acting_as(&owner), changing);
+    changed?;
+
+    tested.assert_redirect();
+    assert_eq!(Computer::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_owner_hears_when_computers_belong_to_others(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (owner, nano) = owner().await?;
+    let (_, theirs) = self::owner().await?;
+    {
+        let _http = railway("one");
+        save_key(&app, &owner, KEY).await.assert_redirect();
+    }
+    choose_next(&app, &owner, "railway").await.assert_redirect();
+    sandbox.start(&nano.sandbox).await?;
+    sandbox.start(&theirs.sandbox).await?;
+
+    app.get("/settings/computers")
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .equals("places.1.computers", 2)
+        .equals("places.1.others", 1);
+    let _http = railway("two");
+    let refused = save_key(&app, &owner, "another-token-1234").await;
+    refused.assert_invalid(&["account"]);
+    assert!(refused.text().contains("1 of them belongs to someone else's nano"));
 
     Ok(())
 }

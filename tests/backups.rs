@@ -616,6 +616,65 @@ async fn a_database_from_before_places_were_saved_works_too() -> laravel::Result
     Ok(())
 }
 
+/// The tick that removes the computers of deleted nanos goes by these.
+#[tokio::test]
+async fn a_copy_never_removes_a_computer_of_the_install_it_came_from() -> laravel::Result<()> {
+    for is_old in [false, true] {
+        let mut install = Install::new().await?;
+        let nano = fill(&install).await?;
+        let gone = new_name();
+
+        if is_old {
+            for sql in [
+                "DROP TABLE computers",
+                "DROP TABLE computer_places",
+                "CREATE TABLE leftover_computers (id INTEGER PRIMARY KEY, sandbox TEXT, created_at TEXT, updated_at TEXT)",
+                "DELETE FROM migrations WHERE migration = '2026_12_26_100000_create_computers_tables'",
+            ] {
+                install.change(sql).await?;
+            }
+            let id = &gone;
+            install
+                .app
+                .scope(async || {
+                    db::query!("INSERT INTO leftover_computers (sandbox) VALUES ({id})")
+                        .statement()
+                        .await?;
+
+                    Ok::<_, laravel::Error>(())
+                })
+                .await?;
+            install.restart();
+        } else {
+            install
+                .write_down(&[(&nano.sandbox, "local"), (&nano.sandbox, "railway"), (&gone, "local")])
+                .await?;
+        }
+
+        let docker = FakeDocker::new(&install, r#"case "$*" in *volume\ ls*) echo there;; esac"#)?;
+        let backed_up = docker.nanocrew(&install, &["backup"]).output()?;
+        assert!(backed_up.status.success());
+        let backup = install.only_backup().to_string_lossy().into_owned();
+
+        let mut copy = Install::new().await?;
+        let (worked, said) = docker.restore(&copy, &[&backup]);
+        assert!(worked, "{said}");
+        copy.restart();
+        copy.migrate().await;
+
+        let new = copy.sandbox().await?;
+        assert_ne!(new, nano.sandbox);
+        assert_eq!(copy.computers().await?, at(&[(&new, "local")]), "old: {is_old}");
+        let (_, deleted) = made_and_deleted(&docker);
+        assert!(
+            !deleted.contains(&nano.sandbox) && !deleted.contains(&gone),
+            "{deleted}"
+        );
+    }
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_key_someone_set_is_never_overruled() -> laravel::Result<()> {
     let old = Install::new().await?;
@@ -1095,7 +1154,9 @@ async fn a_restore_that_fails_says_why_and_cleans_up() -> laravel::Result<()> {
     assert_eq!(made.len(), 2, "{calls}");
     for volume in made {
         assert!(
-            calls.contains(&format!("volume rm --force {volume} {volume}-browser\n")),
+            calls.contains(&format!(
+                "volume rm --force {volume} {volume}-browser {volume}-profile\n"
+            )),
             "{calls}"
         );
     }
@@ -1158,9 +1219,10 @@ async fn computers_of_nanos_that_are_not_in_the_backup_stay() -> laravel::Result
     assert!(said.contains(&later.sandbox), "{said}");
     assert!(!docker.calls().contains(&later.sandbox), "{}", docker.calls());
     assert!(
-        docker
-            .calls()
-            .contains(&format!("volume rm --force {0} {0}-browser\n", nano.sandbox)),
+        docker.calls().contains(&format!(
+            "volume rm --force {0} {0}-browser {0}-profile\n",
+            nano.sandbox
+        )),
         "{}",
         docker.calls()
     );
@@ -1557,7 +1619,14 @@ struct Volume(String);
 impl Drop for Volume {
     fn drop(&mut self) {
         let _ = Command::new("docker")
-            .args(["volume", "rm", "--force", &self.0, &format!("{}-browser", self.0)])
+            .args([
+                "volume",
+                "rm",
+                "--force",
+                &self.0,
+                &format!("{}-browser", self.0),
+                &format!("{}-profile", self.0),
+            ])
             .output();
     }
 }

@@ -20,6 +20,11 @@ FROM scratch AS pptx
 ADD --checksum=sha256:160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba \
     https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl /
 
+FROM debian:trixie-slim AS ports
+RUN apt-get update && apt-get install --yes --no-install-recommends gcc libc6-dev
+COPY no_ports.c /
+RUN gcc -O2 -Wall -Werror -shared -fPIC -o /no_ports.so /no_ports.c
+
 FROM debian:trixie-slim
 
 # Lets Nanocrew see that this image has a browser.
@@ -48,14 +53,27 @@ COPY --from=pptx / /tmp/pptx
 RUN pip install --break-system-packages --no-cache-dir --no-deps --no-index --root-user-action ignore /tmp/pptx/*.whl \
     && rm -r /tmp/pptx
 
-# The whole container is the nano's own, so pip may install into it when there is internet access.
+# A nano's commands run as a user of their own, so they can't get to the browser or change what it uses.
+# The label lets Nanocrew see that. Only root could change the files below, and nothing runs as root.
+LABEL nanocrew.apart="1"
+RUN useradd --create-home --uid 1001 --shell /bin/bash nano \
+    && chmod 700 /home/browser /home/nano \
+    && install --directory --mode 1777 /tmp/.X11-unix \
+    && install --directory /usr/local/lib/nanocrew
+COPY --chmod=644 pipe.py /usr/local/lib/nanocrew/pipe.py
+COPY --chmod=755 browser.sh /usr/local/lib/nanocrew/chromium
+COPY --from=ports --chmod=644 /no_ports.so /usr/local/lib/nanocrew/no_ports.so
+
+# With internet access, pip and npm install into the nano's own home folder.
 ENV LANG=C.UTF-8 \
+    NPM_CONFIG_PREFIX=/home/nano/.local \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_ROOT_USER_ACTION=ignore
 
 # Chromium's own sandbox needs extra privileges that a nano's container never gets, so the container
-# is the boundary. The browser also runs as its own user, which can't change the nano's files. It has a
-# window, because many sites refuse one without. TigerVNC is its screen, so its owner can see and use it.
+# is the boundary. The browser runs as its own user and the nano's commands as another, so neither can
+# touch the other's files or programs. It has a window, because many sites refuse one without. TigerVNC
+# is its screen, so its owner can see and use it.
 ENV AGENT_BROWSER_CONFIG=/etc/agent-browser.json \
     AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium \
     AGENT_BROWSER_HEADED=1 \

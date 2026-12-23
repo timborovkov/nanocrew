@@ -309,6 +309,7 @@ fn sandbox() -> Sandbox {
         network: "none".to_owned(),
         memory: "512m".to_owned(),
         cpus: "1".to_owned(),
+        processes: 256,
         command_timeout: 5,
     });
     let key = Key {

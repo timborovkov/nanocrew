@@ -69,6 +69,7 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
     const [screen, setScreen] = useState<OpenScreen | null>(null);
     const [ending, setEnding] = useState<Ending | null>(null);
     const [typing, setTyping] = useState(false);
+    const [exposed, setExposed] = useState(false);
     const status = ending ? 'You don’t have control' : screen ? 'You have control' : 'Connecting…';
 
     return (
@@ -121,8 +122,14 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
                 {ending ? (
                     <div className="max-w-sm space-y-3 p-4 text-center">
                         <p role="alert">{ending.reason}</p>
-                        <Button variant="secondary" onClick={() => setEnding(null)}>
-                            Try again
+                        <Button
+                            variant="secondary"
+                            onClick={() => {
+                                setExposed(exposed || ending.exposed === true);
+                                setEnding(null);
+                            }}
+                        >
+                            {ending.exposed ? 'Take control anyway' : 'Try again'}
                         </Button>
                     </div>
                 ) : (
@@ -130,6 +137,7 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
                         label={`${nano.name}’s browser`}
                         nanoId={nano.id}
                         control
+                        exposed={exposed}
                         className="absolute inset-0"
                         onOpen={(opened) => {
                             setScreen(opened);

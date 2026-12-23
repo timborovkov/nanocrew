@@ -1,10 +1,10 @@
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use app::actions::memories;
 use app::actions::nanos::{Profile, hire, open_conversation};
 use app::actions::transcripts::Transcript;
-use app::actions::{chats, runs};
+use app::actions::{chats, crew, runs};
 use app::ai::NanoAgent;
 use app::models::{ModelConnection, Nano, Run, RunStatus, Trigger, Upload, User};
 use app::services::runner::Runner;
@@ -1336,6 +1336,55 @@ async fn files_start_the_computer_of_a_nano_that_may_work(app: Application) -> l
     send().await.assert_redirect();
     settle(&nano).await?;
     assert!(!sandbox.is_running(&nano.sandbox).await?);
+
+    Ok(())
+}
+
+/// Give a nano this many messages at once, every other one of them its own.
+async fn talk_long(nano: &Nano, messages: u64) -> laravel::Result<()> {
+    let conversation = nano.conversation_id.as_str();
+
+    db::query!(
+        "WITH RECURSIVE past(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM past WHERE n < {messages})
+        INSERT INTO agent_conversation_messages
+            (conversation_id, agent, role, status, content, payload, created_at)
+        SELECT {conversation}, 'nano', CASE WHEN n % 2 THEN 'user' ELSE 'assistant' END, 'completed',
+            'Message ' || n, json_object(), datetime('2020-01-01', n || ' minutes') FROM past"
+    )
+    .statement()
+    .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_crew_list_takes_no_longer_as_chats_grow(_app: Application) -> laravel::Result<()> {
+    let mut took = Vec::new();
+
+    for messages in [1_000, 50_000] {
+        let user = User::factory().create().await?;
+
+        for _ in 0..3 {
+            let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+            open_conversation(&nano).await?;
+            talk_long(&nano, messages).await?;
+        }
+
+        let mut best = Duration::MAX;
+
+        for _ in 0..10 {
+            let start = Instant::now();
+            let crew = serde_json::to_value(crew::load(&user).await?)?;
+            best = best.min(start.elapsed());
+
+            assert_eq!(crew[2]["preview"], format!("Message {messages}"));
+        }
+
+        took.push(best);
+    }
+
+    // Reading them all takes about 50 times as long. A busy machine may triple it...
+    assert!(took[1] < took[0] * 8, "{took:?}");
 
     Ok(())
 }

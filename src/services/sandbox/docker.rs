@@ -5,6 +5,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use laravel::time::Timestamp;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -12,7 +13,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout, timeout_at};
 
 use super::remote::Remote;
-use super::starting::{Stage, Start};
+use super::starting::{Stage, Start, Starts};
 use super::{CommandOutput, STOP_LIMIT};
 use crate::config::services::SandboxConfig;
 
@@ -27,6 +28,19 @@ const LOCAL_PART_BYTES: usize = 64 * 1024;
 
 const NOT_INSTALLED: &str = "Docker isn't installed on this machine. Install it as \
     https://docs.docker.com/engine/install says, or choose another place in Settings, under Computers.";
+
+/// Marks a container whose commands run as `NANO`, away from the browser.
+const APART: &str = "apart";
+/// The user that commands run as, where the image has one for them.
+const NANO: &str = "nano";
+/// Its ID in `docker/computer/Dockerfile`, which files keep under any image.
+const NANO_ID: &str = "1001";
+/// Marks a container whose browser left its old sign-ins behind, with when that was.
+const BROWSER_MOVED: &str = "nanocrew.browser-moved";
+/// Where a nano's own programs are found, after everything that came with the image. The browser never
+/// looks there.
+const NANO_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/nano/.local/bin";
+
 /// How long to keep waiting after `timeout` should have ended a command inside the container.
 const GRACE: Duration = Duration::from_secs(10);
 
@@ -110,6 +124,16 @@ pub struct Exit {
     pub errors: String,
 }
 
+/// What an image is like.
+struct Image {
+    /// The ID of the image itself, because a rebuilt one keeps its name.
+    id: String,
+    /// Whether it keeps commands away from its browser.
+    apart: bool,
+    /// Who commands run as, in Docker's own words. Nothing means root.
+    user: String,
+}
+
 impl Docker {
     pub fn new(config: SandboxConfig, host: Host) -> Self {
         let answers_within = match host {
@@ -125,6 +149,11 @@ impl Docker {
             answers_within,
             downloads_within: DOWNLOADS_WITHIN,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_program(self, program: PathBuf) -> Self {
+        Self { program, ..self }
     }
 
     /// Whether the place answers, without starting anything.
@@ -163,15 +192,32 @@ impl Docker {
 
         let config = &self.config;
         // Before anything is removed, so a missing image never costs a nano the computer it has...
-        let image = self.image_id(name, &config.image, start).await?;
-        let settings = format!("{image} {} {} {} profile", config.network, config.memory, config.cpus);
-        let format = r#"{{.State.Running}} {{index .Config.Labels "nanocrew.settings"}}"#;
+        let Image { id: image, apart, user } = self.image(name, &config.image, start).await?;
+        let processes = config.processes.to_string();
+        let kind = match processes.as_str() {
+            _ if apart => &format!("{processes} {APART}"),
+            // As it was before there was a setting for that, so nothing has to be replaced...
+            "256" => "profile",
+            other => other,
+        };
+        let settings = format!("{image} {} {} {} {kind}", config.network, config.memory, config.cpus);
+        let format = format!(
+            r#"{{{{.State.Running}}}} {{{{index .Config.Labels "nanocrew.settings"}}}}|{{{{index .Config.Labels "{BROWSER_MOVED}"}}}}"#
+        );
+        let mut browser_moved = String::new();
 
         if let Ok(found) = self
-            .ask(name, &["container", "inspect", "--format", format, name])
+            .ask(name, &["container", "inspect", "--format", &format, name])
             .await?
         {
-            match found.trim().split_once(' ') {
+            let (found, moved) = found.trim().rsplit_once('|').unwrap_or((found.trim(), ""));
+
+            // With another image, commands can get to the browser again...
+            if apart {
+                moved.clone_into(&mut browser_moved);
+            }
+
+            match found.split_once(' ') {
                 Some(("true", made_with)) if made_with == settings => return Ok(()),
                 Some((_, made_with)) if made_with == settings => {
                     start.is(Stage::Starting);
@@ -186,13 +232,50 @@ impl Docker {
         }
 
         start.is(Stage::Starting);
-        let volume = format!("{name}:/workspace");
-        // Holds what the browser is signed in to, away from the nano's files...
-        let browser = format!("{}:/home/browser", browser_volume(name));
-        let settings = format!("nanocrew.settings={settings}");
 
-        self.docker(
-            name,
+        if apart {
+            // Commands could change this one through the running browser, and what they left there would
+            // still be at work. So the browser starts over, once.
+            let old = open_browser_volume(name);
+            let had_one = self
+                .docker(name, &["volume", "ls", "--quiet", "--filter", &format!("name=^{old}$")])
+                .await?;
+
+            if !had_one.trim().is_empty() {
+                // Every computer has the volume, also one that never had a browser...
+                let look = ["sh", "-c", "[ ! -d /old/profile ] || echo used"];
+                let used = self
+                    .look_after(name, &format!("{old}:/old:ro,nocopy"), &["--user", "browser"], &look)
+                    .await?;
+                self.docker(name, &["volume", "rm", "--force", &old]).await?;
+
+                if !used.trim().is_empty() {
+                    browser_moved = Timestamp::now().as_second().to_string();
+                }
+            }
+        }
+
+        // Commands may have run as someone else until now, with another image or before a backup...
+        self.settle_files(name, apart, &user).await?;
+
+        // Without `nocopy`, Docker makes root the owner of an empty one again...
+        let volume = format!("{name}:/workspace{}", if apart { ":nocopy" } else { "" });
+        // Holds what the browser is signed in to, away from the nano's files...
+        let browser = if apart {
+            browser_volume(name)
+        } else {
+            open_browser_volume(name)
+        };
+        let browser = format!("{browser}:/home/browser");
+        let user = if apart {
+            ["--user", NANO, "--env", NANO_PATH].as_slice()
+        } else {
+            &[]
+        };
+        let settings = format!("nanocrew.settings={settings}");
+        let browser_moved = format!("{BROWSER_MOVED}={browser_moved}");
+
+        let options = [
             &[
                 "run",
                 "--detach",
@@ -203,6 +286,8 @@ impl Docker {
                 "app=nanocrew",
                 "--label",
                 &settings,
+                "--label",
+                &browser_moved,
                 "--hostname",
                 "nano",
                 "--network",
@@ -214,7 +299,7 @@ impl Docker {
                 "--cpus",
                 &config.cpus,
                 "--pids-limit",
-                "256",
+                &processes,
                 "--cap-drop",
                 "ALL",
                 "--security-opt",
@@ -225,18 +310,98 @@ impl Docker {
                 &browser,
                 "--workdir",
                 "/workspace",
-                &config.image,
-                "sleep",
-                "infinity",
             ],
-        )
-        .await?;
+            user,
+            &[&config.image, "sleep", "infinity"],
+        ]
+        .concat();
+
+        self.docker(name, &options).await?;
 
         Ok(())
     }
 
-    /// The ID of the image itself, because a rebuilt one keeps its name. Downloads it if it isn't here.
-    async fn image_id(&self, name: &str, image: &str, start: &Start<'_>) -> laravel::Result<String> {
+    /// Whether commands in this container are kept away from its browser. An older image doesn't do that.
+    pub async fn is_apart(&self, name: &str) -> laravel::Result<bool> {
+        let format = r#"{{index .Config.Labels "nanocrew.settings"}}"#;
+        let made_with = self
+            .docker(name, &["container", "inspect", "--format", format, name])
+            .await?;
+
+        Ok(is_apart(&made_with))
+    }
+
+    /// When this computer's browser left its old sign-ins behind, if it did.
+    pub async fn browser_moved_at(&self, name: &str) -> laravel::Result<Option<Timestamp>> {
+        let format = format!(r#"{{{{index .Config.Labels "{BROWSER_MOVED}"}}}}"#);
+        let moved = self
+            .docker(name, &["container", "inspect", "--format", &format, name])
+            .await?;
+
+        Ok(moved
+            .trim()
+            .parse()
+            .ok()
+            .and_then(|seconds| Timestamp::from_second(seconds).ok()))
+    }
+
+    /// Make sure that a nano's commands can use its files. They belong to `NANO` where the image has one.
+    /// Another image is left to its own ways, but takes back what an earlier one gave to `NANO`.
+    ///
+    /// No other container has the right to do that.
+    async fn settle_files(&self, name: &str, apart: bool, user: &str) -> laravel::Result<()> {
+        let script = format!(
+            r#"[ -z "$2" ] || [ "$(stat -c %u /workspace)" = {NANO_ID} ] || exit 0; exec chown -Rh "$1" /workspace"#
+        );
+        let (owner, only_back) = match user {
+            _ if apart => ("nano:nano", ""),
+            "" => ("root:root", "back"),
+            user => (user, "back"),
+        };
+
+        let rights = ["--user", "root", "--cap-add", "CHOWN", "--cap-add", "DAC_READ_SEARCH"];
+        let command = ["sh", "-c", &script, "sh", owner, only_back];
+
+        self.look_after(name, &format!("{name}:/workspace"), &rights, &command)
+            .await?;
+
+        Ok(())
+    }
+
+    /// Run one of our own commands on a volume, in a container that does nothing else.
+    async fn look_after(
+        &self,
+        name: &str,
+        volume: &str,
+        options: &[&str],
+        command: &[&str],
+    ) -> laravel::Result<String> {
+        let (program, arguments) = command.split_first().expect("a command");
+        let run = [
+            "run",
+            "--rm",
+            "--label",
+            "app=nanocrew",
+            "--network",
+            "none",
+            "--memory",
+            &self.config.memory,
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--volume",
+            volume,
+            "--entrypoint",
+            program,
+        ];
+
+        self.docker(name, &[&run, options, &[&self.config.image], arguments].concat())
+            .await
+    }
+
+    /// Look at an image. Downloads it if it isn't here.
+    async fn image(&self, name: &str, image: &str, start: &Start<'_>) -> laravel::Result<Image> {
         let format = "{{.Id}} {{json .Config}}";
         let inspect = ["image", "inspect", "--format", format, image];
 
@@ -258,7 +423,11 @@ impl Docker {
         let has_browser = config["Labels"]["nanocrew.browser"] == "1";
         self.lacks_browser.store(!has_browser, Ordering::Relaxed);
 
-        Ok(id.to_owned())
+        Ok(Image {
+            id: id.to_owned(),
+            apart: config["Labels"]["nanocrew.apart"] == "1",
+            user: config["User"].as_str().unwrap_or_default().to_owned(),
+        })
     }
 
     /// End everything that's running in the container.
@@ -283,8 +452,18 @@ impl Docker {
         }
 
         self.docker(name, &["rm", "--force", "--volumes", name]).await?;
-        self.docker(name, &["volume", "rm", "--force", name, &browser_volume(name)])
-            .await?;
+        self.docker(
+            name,
+            &[
+                "volume",
+                "rm",
+                "--force",
+                name,
+                &browser_volume(name),
+                &open_browser_volume(name),
+            ],
+        )
+        .await?;
 
         Ok(())
     }
@@ -308,14 +487,19 @@ impl Docker {
                 .docker(name, &["volume", "ls", "--quiet", "--filter", &named])
                 .await?;
 
-            // Files without a container can't be read like this, and mustn't pass for none...
-            return if volume.trim().is_empty() {
-                Ok(None)
-            } else {
-                Err(unavailable(
-                    "its old container is gone, though its files are still there",
-                ))
-            };
+            if volume.trim().is_empty() {
+                return Ok(None);
+            }
+
+            // `docker container prune` leaves the files behind, and only a container can read them. This one
+            // never starts, and has no settings, so the next command replaces it...
+            self.image(name, &self.config.image, &Starts::default().begin(name))
+                .await?;
+            let volume = format!("{name}:/workspace:nocopy");
+            let options = ["--name", name, "--label", "app=nanocrew", "--network", "none"];
+            let rest = ["--volume", &volume, &self.config.image, "true"];
+            self.docker(name, &[&["create"], options.as_slice(), &rest].concat())
+                .await?;
         }
 
         // Whatever still runs there could change files while they're read...
@@ -526,7 +710,16 @@ fn how_to_fix(error: laravel::Error) -> laravel::Error {
     }
 }
 
+fn is_apart(made_with: &str) -> bool {
+    made_with.trim().ends_with(&format!(" {APART}"))
+}
+
 pub(super) fn browser_volume(name: &str) -> String {
+    format!("{name}-profile")
+}
+
+/// The same for an image whose commands can get at its browser.
+pub(super) fn open_browser_volume(name: &str) -> String {
     format!("{name}-browser")
 }
 
@@ -634,7 +827,6 @@ pub fn unavailable(reason: impl std::fmt::Display) -> laravel::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::super::starting::Starts;
     use super::*;
 
     #[test]
@@ -685,6 +877,7 @@ mod tests {
                 network: "none".to_owned(),
                 memory: "128m".to_owned(),
                 cpus: "1".to_owned(),
+                processes: 256,
                 command_timeout: 5,
             };
             let docker = Docker::new(config, Host::Local);
@@ -716,6 +909,7 @@ mod tests {
             network: "none".to_owned(),
             memory: "1g".to_owned(),
             cpus: "1".to_owned(),
+            processes: 256,
             command_timeout: 5,
         };
         let docker = Docker {
@@ -756,13 +950,13 @@ mod tests {
             ("container inspect", vec!["image inspect", "container inspect"]),
             (
                 "run --detach",
-                vec!["image inspect", "container inspect", "run --detach"],
+                vec!["image inspect", "container inspect", "run --rm", "run --detach"],
             ),
         ];
 
         for (hangs, expected) in stages {
             let (asked, started, has_browser) = start_with(&format!(
-                "case \"$1 $2\" in '{hangs}') exec sleep 60 ;; 'image inspect') echo 'id {{}}' ;; *) exit 1 ;; esac"
+                "case \"$1 $2\" in '{hangs}') exec sleep 60 ;; 'image inspect') echo 'id {{}}' ;; 'run --rm') ;; *) exit 1 ;; esac"
             ))
             .await;
 

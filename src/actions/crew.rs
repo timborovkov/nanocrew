@@ -99,13 +99,16 @@ pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
     let ids: Vec<u64> = nanos.iter().map(|nano| nano.id).collect();
     let unfinished = runs::unfinished(ids).await?;
 
+    // Looks back from the end of each chat, because a chat can hold years of messages...
     let latest: Vec<Latest> = db::query!(
         "SELECT conversation_id, role, content, json_extract(meta, '$.routine') AS routine, created_at
         FROM agent_conversation_messages WHERE id IN (
-            SELECT MAX(messages.id) FROM agent_conversation_messages AS messages
-            JOIN nanos ON nanos.conversation_id = messages.conversation_id
-            WHERE nanos.user_id = {user_id} AND messages.role IN ('user', 'assistant') AND messages.content != ''
-            GROUP BY messages.conversation_id
+            SELECT (
+                SELECT messages.id FROM agent_conversation_messages AS messages
+                WHERE messages.conversation_id = nanos.conversation_id
+                    AND messages.role IN ('user', 'assistant') AND messages.content != ''
+                ORDER BY messages.id DESC LIMIT 1
+            ) FROM nanos WHERE nanos.user_id = {user_id}
         )"
     )
     .select_as()

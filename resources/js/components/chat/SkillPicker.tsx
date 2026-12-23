@@ -3,7 +3,7 @@ import { useId, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 
 import type { MessageForm } from '@/lib/message';
-import { findSkills, slashQuery } from '@/lib/skills';
+import { findSkills, slashQuery, stillClosedAt } from '@/lib/skills';
 import type { SkillChoice } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -16,6 +16,11 @@ export function useSkillPicker({ text, write }: MessageForm) {
     const query = slashQuery(text);
     const [marked, setMarked] = useState({ query, at: 0 });
     const [closedAt, setClosedAt] = useState<string>();
+
+    if (closedAt !== stillClosedAt(closedAt, text)) {
+        setClosedAt(undefined);
+    }
+
     const found = query === undefined || text === closedAt ? [] : findSkills(skills, query);
     // Typing more starts at the top again...
     const at = marked.query === query ? Math.min(marked.at, found.length - 1) : 0;

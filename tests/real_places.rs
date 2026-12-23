@@ -48,6 +48,7 @@ async fn connect(place: Place, secret: String) -> laravel::Result<(Key, Sandbox)
         network: "none".to_owned(),
         memory: "128m".to_owned(),
         cpus: "0.5".to_owned(),
+        processes: 256,
         command_timeout: 5,
     });
     sandbox.connect(key.clone(), client);

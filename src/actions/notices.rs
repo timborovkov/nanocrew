@@ -68,6 +68,11 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
         return Ok(());
     }
 
+    let (error, note) = if status == RunStatus::Completed {
+        (None, error)
+    } else {
+        (error, None)
+    };
     let came_to = match error {
         Some(error) => error.to_owned(),
         None => replies::said(nano, run.id, 0)
@@ -76,17 +81,22 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
             .map(|said| said.content)
             .unwrap_or_default(),
     };
+    let reached_limit = run.reached_limit && error.is_none();
     let sent_on = match &account {
         Some(account) => {
             reports_to_telegram(run).await? && !came_to.is_empty() && {
                 let mut text = Rich::default();
                 text.push_bold(&format!(
-                    "{}: {}",
+                    "{}: {}{}",
                     nano.name,
-                    run.routine_name.as_deref().unwrap_or("Routine")
+                    run.routine_name.as_deref().unwrap_or("Routine"),
+                    if reached_limit { " (reached its limit)" } else { "" }
                 ));
                 text.push("\n");
                 text.append(Rich::markdown(&came_to));
+                if let Some(note) = note {
+                    text.push(&format!("\n\n{note}"));
+                }
                 replies::send(account, nano, &text).await?;
                 replies::send_pages(account, nano, run.id, 0).await?;
 
@@ -105,10 +115,19 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
 
     let is_private = User::find_or_fail(run.user_id).await?.private_notifications;
     let what = match (is_routine, error) {
+        (true, None) if reached_limit => "A routine reached its limit, so it may not be done.",
+        (false, None) if reached_limit => "A nano reached its limit, so it may not be done.",
         (true, None) => "A routine has something for you.",
         (true, Some(_)) => "A routine failed.",
         (false, None) => "A nano is done.",
         (false, Some(_)) => "A nano couldn’t finish.",
+    };
+    let ended = match (&run.routine_name, error) {
+        (Some(name), None) if reached_limit => format!("{name} (reached its limit)"),
+        (Some(name), _) => name.clone(),
+        (None, None) if reached_limit => "reached its limit".to_owned(),
+        (None, None) => "done".to_owned(),
+        (None, Some(_)) => "couldn’t finish".to_owned(),
     };
     let preview = shorten(&previews::plain(&came_to));
 
@@ -118,7 +137,7 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
         if is_private {
             text.push(what);
         } else {
-            text.push_bold(&title(nano, run.routine_name.as_deref().unwrap_or("done"), false));
+            text.push_bold(&title(nano, &ended, false));
             text.push(&format!("\n{preview}"));
         }
 
@@ -130,7 +149,7 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
         run,
         nano,
         &push::Notice {
-            title: title(nano, run.routine_name.as_deref().unwrap_or("done"), is_private),
+            title: title(nano, &ended, is_private),
             body: if is_private || preview.is_empty() {
                 what.to_owned()
             } else {
