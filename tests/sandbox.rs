@@ -11,7 +11,7 @@ use app::actions::nanos;
 use app::config::services::SandboxConfig;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
 use app::services::approvals::{Rule, Standing};
-use app::services::sandbox::{Act, Kind, PageMark, Sandbox, Screen, Target};
+use app::services::sandbox::{Act, BROWSER_MARK, Kind, PageMark, Sandbox, Screen, Target};
 use laravel::stream::{StreamExt, TryStreamExt};
 use laravel::testing::prelude::*;
 
@@ -682,6 +682,7 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
             .to_vec(),
         outside: false,
         connected: Default::default(),
+        own_sites: Default::default(),
         awaits_takeover: false,
     };
 
@@ -1032,6 +1033,7 @@ const LOGIN: &str = "cat >/tmp/login.py <<'END'
 import http.server
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        with open('/tmp/asked', 'a') as asked: print(self.path, file=asked)
         self.send_response(200)
         if self.path == '/in':
             self.send_header('Set-Cookie', 'user=ana; Max-Age=86400')
@@ -1158,21 +1160,98 @@ async fn an_owner_who_comes_late_gets_the_page_back() -> laravel::Result<()> {
 
     // Its machine went to sleep meanwhile...
     sandbox.interrupt(&name).await?;
-    sandbox.run(&name, LOGIN).await?;
+    sandbox.run(&name, &format!("rm -f /tmp/asked; {LOGIN}")).await?;
     let _screen = sandbox.screen(&name, true).await?;
 
-    // It opens while the screen is already there, and until then no page is open...
-    let mut address = None;
-    for _ in 0..40 {
-        if let Ok(page) = sandbox.read_page(&name).await {
-            address = Some(page.address);
+    // It opens while the screen is already there. Nothing else uses the browser meanwhile, like when
+    // the nano waits...
+    for _ in 0..80 {
+        let asked = sandbox.run(&name, "cat /tmp/asked 2>/dev/null").await?;
+        if asked.output.contains("/later") {
             break;
         }
         laravel::task::sleep(Duration::from_millis(250)).await;
     }
+    laravel::task::sleep(Duration::from_secs(1)).await;
+    let page = sandbox.read_page(&name).await;
     sandbox.destroy(&name).await?;
 
-    assert_eq!(address.as_deref(), Some("http://127.0.0.1:8000/later"));
+    assert_eq!(page?.address, "http://127.0.0.1:8000/later");
+
+    Ok(())
+}
+
+/// Answers with what a browser says it is, in a page, in what a page asks for, and in a WebSocket.
+const ECHO: &str = "cat >/tmp/echo.py <<'END'
+import http.server
+class Site(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with open('/tmp/agents', 'a') as agents:
+            agents.write(self.path + ' ' + self.headers['User-Agent'] + '\\n')
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html')
+        self.end_headers()
+        self.wfile.write(b'<p>Hello<script>fetch(\"/fetch\"); new WebSocket(\"ws://\" + location.host + \"/socket\")</script>')
+    def log_message(self, *_): pass
+http.server.ThreadingHTTPServer(('127.0.0.1', 8000), Site).serve_forever()
+END
+setsid python3 /tmp/echo.py >/dev/null 2>&1 </dev/null &
+for _ in $(seq 100); do python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", 8000))' 2>/dev/null && break; sleep 0.1; done";
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_nanos_browser_always_says_what_it_is() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let name = new_name();
+    let says = async |paths: &[&str]| -> laravel::Result<bool> {
+        for _ in 0..80 {
+            let agents = sandbox.run(&name, "cat /tmp/agents 2>/dev/null").await?.output;
+            let marked = |path: &&str| {
+                agents
+                    .lines()
+                    .any(|line| line.starts_with(&format!("{path} ")) && line.contains(BROWSER_MARK))
+            };
+            if paths.iter().all(marked) {
+                return Ok(true);
+            }
+            laravel::task::sleep(Duration::from_millis(250)).await;
+        }
+        Ok(false)
+    };
+
+    // One that was already open, from before it said so...
+    sandbox.run(&name, ECHO).await?;
+    let watched = sandbox.screen(&name, false).await?;
+    laravel::task::sleep(Duration::from_secs(2)).await;
+    let old = std::process::Command::new("docker")
+        .args([
+            "exec",
+            "--user",
+            "browser",
+            "--workdir",
+            "/home/browser",
+            "--env",
+            "DISPLAY=:1",
+        ])
+        .args(["--env", "XAUTHORITY=/home/browser/.screen/secret"])
+        .args(["--env", "AGENT_BROWSER_PROFILE=/home/browser/profile", &name])
+        .args(["agent-browser", "open", "http://127.0.0.1:8000/old"])
+        .output()?;
+    drop(watched);
+    let before = sandbox.run(&name, "cat /tmp/agents").await?;
+    sandbox.open_page(&name, "http://127.0.0.1:8000/tool").await?;
+    let in_tools = says(&["/tool", "/fetch", "/socket"]).await?;
+
+    // And when its owner takes control after it was closed...
+    sandbox.interrupt(&name).await?;
+    sandbox.run(&name, &format!("rm -f /tmp/agents; {ECHO}")).await?;
+    let _screen = sandbox.screen(&name, true).await?;
+    let on_screen = says(&["/tool", "/fetch", "/socket"]).await?;
+    sandbox.destroy(&name).await?;
+
+    assert!(old.status.success(), "{old:?}");
+    assert!(before.output.contains("/old ") && !before.output.contains(BROWSER_MARK));
+    assert!(in_tools && on_screen, "{in_tools} {on_screen}");
 
     Ok(())
 }

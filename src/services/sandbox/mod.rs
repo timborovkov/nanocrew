@@ -29,7 +29,7 @@ use tokio::sync::OwnedMutexGuard;
 use tokio::time::timeout;
 
 pub use bring::Bringing;
-pub use browser::{Act, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
+pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 pub use places::Key;
 pub use screen::{Screen, ScreenInput};
