@@ -10,6 +10,11 @@ permissions: {}
 concurrency:
     group: ${{ github.workflow }}
 
+# Named, because only then a failure inside a pipe counts.
+defaults:
+    run:
+        shell: bash
+
 env:
     IMAGE: ghcr.io/${{ github.repository_owner }}/nanocrew
 
@@ -39,6 +44,14 @@ jobs:
                       echo "$name: $result"
                       [[ "$result" == success ]]
                   done
+
+            # That only runs when something that can break the image changes.
+            - name: Check that the app image passed, if it was tested there
+              run: |
+                  result=$(gh api "$REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=App%20image&app_id=15368" \
+                      --jq 'if .total_count == 0 then "not tested" else .check_runs[0].conclusion // "not finished" end')
+                  echo "App image: $result"
+                  [[ "$result" == success || "$result" == "not tested" ]]
 
     build:
         name: Build for ${{ matrix.arch }}
@@ -96,25 +109,39 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions:
-            contents: read
             packages: write
         steps:
-            # Not after an older one, like a fix for 0.1 once there's a 0.2, or when an old one runs again.
-            - name: Find out whether this is the newest version
-              id: newest
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |
-                  tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref')
-                  newest=$(sed 's|^refs/tags/v||' <<< "$tags" | grep --extended-regexp '^[0-9]+\.[0-9]+\.[0-9]+$' |
-                      sort --version-sort | tail -1 || true)
-                  echo "The newest version is ${newest:-a test version}."
-                  echo "version=$newest" >> "$GITHUB_OUTPUT"
-
             - name: Log in
               env:
                   TOKEN: ${{ github.token }}
               run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+            # Not after an older one, like a fix for 0.1 once there's a 0.2, or when an old one runs again. Only what
+            # was published counts, because a tag can be a mistake that never became an image.
+            - name: Find out whether this is the newest version
+              id: newest
+              env:
+                  TOKEN: ${{ github.token }}
+              run: |
+                  image="${IMAGE#ghcr.io/}"
+                  token=$(curl --fail --silent --show-error --retry 3 --user "$GITHUB_ACTOR:$TOKEN" \
+                      "https://ghcr.io/token?service=ghcr.io&scope=repository:$image:pull" | jq --raw-output .token)
+                  echo "::add-mask::$token"
+
+                  # The registry gives 1000 tags at a time, and the address of the next ones.
+                  next="/v2/$image/tags/list?n=1000"
+                  published=
+                  while [[ -n "$next" ]]; do
+                      page=$(curl --fail --silent --show-error --retry 3 --header "Authorization: Bearer $token" \
+                          --dump-header headers "https://ghcr.io$next" | jq --raw-output '.tags[]')
+                      published+="$page"$'\n'
+                      next=$(sed --quiet --regexp-extended 's/^link: *<([^>]+)>.*/\1/Ip' headers)
+                  done
+
+                  newest=$(printf '%s\n' "$published" "${GITHUB_REF_NAME#v}" |
+                      grep --extended-regexp '^[0-9]+\.[0-9]+\.[0-9]+$' | sort --version-sort | tail -1 || true)
+                  echo "The newest version is ${newest:-a test version}."
+                  echo "version=$newest" >> "$GITHUB_OUTPUT"
 
             - name: Join both into one tag
               env:

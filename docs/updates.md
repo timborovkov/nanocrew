@@ -28,7 +28,7 @@ New versions can change `compose.yaml` too. Their release notes say so.
 `docker compose logs nanocrew` says why. To go back, you need the version you had and the backup you just made. The backup's name has both, like `nanocrew-0.1.0-20270101-080000.tar`.
 
 1. Stop it: `docker compose stop nanocrew`
-2. Put the old version in `.env`: `NANOCREW_VERSION=0.1.0`. From source, run `git checkout` with the commit you noted, and `docker compose build`. Once it's fixed, `git checkout main` brings you back to the newest source.
+2. Put the old version in `.env`: `NANOCREW_VERSION=0.1.0`. From source, run `git checkout` with the commit you noted, and `docker compose build`. Once there's a fix, make a backup, and run `git checkout main && git pull && docker compose up --build --detach --wait`.
 3. Put the backup back, and start:
 
     ```sh

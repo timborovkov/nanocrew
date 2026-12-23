@@ -11,7 +11,8 @@ There's no release to download yet, so for now you need a copy of the repository
 
 ```sh
 git clone https://github.com/timborovkov/nanocrew && cd nanocrew
-(umask 077 && echo "SIGN_UP_CODE=$(head -c 16 /dev/urandom | base64)" >> .env)
+touch .env && chmod 600 .env
+echo "SIGN_UP_CODE=$(head -c 16 /dev/urandom | base64)" >> .env
 printf 'COMPOSE_FILE=compose.yaml:compose.build.yaml\nCOMPOSE_PATH_SEPARATOR=:\n' >> .env
 ```
 
@@ -20,7 +21,8 @@ Once there's a release, you only need one file from it:
 ```sh
 mkdir nanocrew && cd nanocrew
 curl -fsSLO https://raw.githubusercontent.com/timborovkov/nanocrew/main/compose.yaml
-(umask 077 && echo "SIGN_UP_CODE=$(head -c 16 /dev/urandom | base64)" >> .env)
+touch .env && chmod 600 .env
+echo "SIGN_UP_CODE=$(head -c 16 /dev/urandom | base64)" >> .env
 ```
 
 Look into `.env`: there has to be a long code after `SIGN_UP_CODE=`. Then add your domain to that file, without anything after it, not even a `/`:

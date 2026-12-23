@@ -40,6 +40,7 @@ There's no release to download yet, so for now you build it from source. That ne
 ```sh
 git clone https://github.com/timborovkov/nanocrew && cd nanocrew
 printf 'COMPOSE_FILE=compose.yaml:compose.build.yaml\nCOMPOSE_PATH_SEPARATOR=:\n' >> .env
+chmod 600 .env
 docker compose up --build --detach --wait
 ```
 
@@ -63,7 +64,7 @@ Nanocrew controls Docker on your machine, to give each nano a container. **That 
 - [Update it](docs/updates.md)
 - [Run it from source](#develop)
 
-Settings go in a file called `.env` beside `compose.yaml`. After you change it, run `docker compose up --detach --wait` again. If something else uses port 8000, set `NANOCREW_PORT` to another one there.
+Settings go in a file called `.env` beside `compose.yaml`. It can hold secrets, so run `chmod 600 .env` once, and only you can read it. After you change it, run `docker compose up --detach --wait` again. If something else uses port 8000, set `NANOCREW_PORT` to another one there.
 
 Install it once per machine. A second folder with the same `compose.yaml` controls the same Nanocrew, not another one.
 
