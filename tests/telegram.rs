@@ -1635,3 +1635,32 @@ async fn people_only_reach_their_own_link(app: Application) -> laravel::Result<(
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_nano_that_needs_its_owner_says_where_to_go(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    app.swap(Sandbox::fake_with_browser());
+    let _model = NanoAgent::fake()
+        .script([Reply::call(
+            "request_takeover",
+            json!({ "reason": "Sign in to the bank." }),
+        )])
+        .script([Reply::text("Thanks.")])
+        .prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Get my statement")).await?;
+    let card = telegram.last_text();
+    assert!(
+        card.contains("Sign in to the bank.") && card.contains(&format!("/nanos/{}", nano.id)),
+        "{card}"
+    );
+
+    hear(&app, &nano, telegram.press(ADA, &telegram.button("I’m done"))).await?;
+    assert_eq!(telegram.buttons()[0].0, "Done");
+    assert_eq!(telegram.last_text(), "Thanks.");
+    assert!(chat(&nano).await?.to_string().contains("gave the browser back"));
+
+    Ok(())
+}

@@ -12,7 +12,7 @@
 
 The command says how big it is, and what all of them take up. It refuses when there isn't enough room, and never replaces an older one. Old backups aren't deleted for you. A backup that was killed leaves a copy of the database in a folder called `.unfinished-…`, which the next one into the same folder deletes.
 
-Not in it are your `.env` or variables, and anything a nano installed outside `/workspace`. A file that a nano is writing during the backup may be half written in it.
+Not in it are your `.env` or variables, anything a nano installed outside `/workspace`, and what nanos' browsers are signed in to. A nano that gets a new computer from a restore has to sign in again. A file that a nano is writing during the backup may be half written in it.
 
 ## On Railway
 
@@ -88,7 +88,7 @@ Everything is unpacked and checked before anything changes, so you need free spa
 
 A backup from an older version works too. Its database is updated when Nanocrew starts. One from a newer version is refused.
 
-It doesn't restore over data. `--replace` deletes what's there, so make a backup of that first, and stop the server. Nanos you created after the backup are gone then, but their computers aren't. The command lists those, so you can delete them yourself.
+It doesn't restore over data. `--replace` deletes what's there, so make a backup of that first, and stop the server. Nanos you created after the backup are gone then, but their computers aren't. The command lists those, so you can delete them yourself. The replaced computers are deleted, and with them what their browsers were signed in to.
 
 This also works when the database is damaged. The damaged one is kept beside the new one, as `database.sqlite.damaged-…`, and so is its key. Nanocrew can't tell then which computers its nanos had, so it leaves them all alone and says how to find them.
 

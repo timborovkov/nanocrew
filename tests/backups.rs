@@ -727,7 +727,10 @@ async fn a_restore_that_fails_says_why_and_cleans_up() -> laravel::Result<()> {
         .collect();
     assert_eq!(made.len(), 2, "{calls}");
     for volume in made {
-        assert!(calls.contains(&format!("volume rm --force {volume}\n")), "{calls}");
+        assert!(
+            calls.contains(&format!("volume rm --force {volume} {volume}-browser\n")),
+            "{calls}"
+        );
     }
     for nano in [&first, &second] {
         assert!(!calls.contains(&nano.sandbox), "{calls}");
@@ -788,7 +791,9 @@ async fn computers_of_nanos_that_are_not_in_the_backup_stay() -> laravel::Result
     assert!(said.contains(&later.sandbox), "{said}");
     assert!(!docker.calls().contains(&later.sandbox), "{}", docker.calls());
     assert!(
-        docker.calls().contains(&format!("volume rm --force {}", nano.sandbox)),
+        docker
+            .calls()
+            .contains(&format!("volume rm --force {0} {0}-browser\n", nano.sandbox)),
         "{}",
         docker.calls()
     );
@@ -974,7 +979,7 @@ struct Volume(String);
 impl Drop for Volume {
     fn drop(&mut self) {
         let _ = Command::new("docker")
-            .args(["volume", "rm", "--force", &self.0])
+            .args(["volume", "rm", "--force", &self.0, &format!("{}-browser", self.0)])
             .output();
     }
 }
@@ -1048,6 +1053,8 @@ async fn a_nanos_own_files_come_back_as_they_were() -> laravel::Result<()> {
         &replaced.0,
         "--volume",
         &format!("{}:/workspace", replaced.0),
+        "--volume",
+        &format!("{}-browser:/home/browser", replaced.0),
         "debian:trixie-slim",
         "sleep",
         "600",

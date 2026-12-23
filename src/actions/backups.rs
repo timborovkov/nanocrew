@@ -340,7 +340,8 @@ pub async fn restore(
     if !strangers.is_empty() {
         warnings.push(format!(
             "These computers belong to nanos that aren't in the backup. Once you're sure, delete them with \
-             `docker volume rm`, or in your Railway project: {}",
+             `docker volume rm`, or in your Railway project: {}. In Docker, what a nano's browser is signed in to \
+             is in another volume, with `-browser` after the name.",
             strangers.join(" ")
         ));
     }
@@ -722,13 +723,15 @@ fn left_behind(home: &Path, used: &BTreeSet<String>) -> Option<String> {
         .iter()
         .flat_map(|folder| volumes_of(folder, used).unwrap_or_default())
         .collect();
+    let containers = volumes.join(" ");
+    let volumes: Vec<String> = volumes.iter().flat_map(|name| Workspaces::volumes(name)).collect();
     let folders: Vec<String> = folders.iter().map(|folder| folder.display().to_string()).collect();
     let mut said = "The next restore removes what's left. To do it yourself:".to_owned();
 
     if !volumes.is_empty() {
         let names = volumes.join(" ");
         said.push_str(&format!(
-            " nanos' files nobody uses are in Docker volumes, so run `docker rm --force {names}` and `docker volume \
+            " nanos' files nobody uses are in Docker volumes, so run `docker rm --force {containers}` and `docker volume \
              rm --force {names}`. Then"
         ));
     }
@@ -1272,7 +1275,10 @@ mod tests {
 
         let said = left_behind(&home, &BTreeSet::from([used.to_owned()])).expect("a folder is left");
 
-        assert!(said.contains(&format!("docker volume rm --force {gone}`")), "{said}");
+        assert!(
+            said.contains(&format!("docker volume rm --force {gone} {gone}-browser`")),
+            "{said}"
+        );
         assert!(said.contains(&folder.display().to_string()), "{said}");
         assert!(!said.contains(used) && !said.contains("someone-elses"), "{said}");
 

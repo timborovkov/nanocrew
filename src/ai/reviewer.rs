@@ -396,8 +396,13 @@ fn rubric(reach: Reach) -> Rubric {
         Reach::Lasts(Lasting::Memory) => MEMORY,
         Reach::Lasts(Lasting::Routine) => ROUTINE,
         Reach::Lasts(Lasting::Skill) => SKILL,
-        // Nobody but the owner answers for instructions, so those never get here...
-        Reach::Lasts(Lasting::Instructions) | Reach::Looks | Reach::Acts | Reach::Visits(_) | Reach::Unknown => ACTION,
+        // Nobody but the owner answers for instructions or a takeover, so those never get here...
+        Reach::Lasts(Lasting::Instructions)
+        | Reach::Looks
+        | Reach::Acts
+        | Reach::Visits(_)
+        | Reach::HandsOver
+        | Reach::Unknown => ACTION,
     }
 }
 

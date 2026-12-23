@@ -53,6 +53,9 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - A ChatGPT plan only takes requests shaped as in `ai/chatgpt.rs`, and only through OpenAI's sign-in for open-source apps. Never use the Codex client ID or ChatGPT's own endpoints. Its tokens change on every refresh, so get one with `actions::chatgpt::token` for each request, and hold `changing` when you save an account.
 - Ask a model only through `ChosenModel::apply`, which writes down what it took in `usage_records`. Prices come later, in the `price-usage` tick, so a run never waits for them. A record keeps its price, and outlives its nano. Use on a ChatGPT plan is never added to what someone spent.
 - `Host` in `services::sandbox::docker` decides where a nano's container is: on this machine, or in a Railway Sandbox of its own. Everything else about a computer is the same for both, so keep it that way. Looking at a computer must never wake its machine. Whatever makes a start take time says so with `Start::is`, which pages show until the start is dropped.
+- The live screen is `http/handlers/screens.rs`, over `services/sandbox/screen.rs`. Only the owner gets it, and only from our own pages (`is_from_here`), since a browser lets any site open a WebSocket. Watching never starts a computer. Control holds `Runner::reserve`, so the nano waits, and wakes the runner after.
+- `request_takeover` always goes to the owner, in every mode (`Reach::HandsOver`), because only they can do it.
+- A browser's sign-ins are in a volume of their own, `{name}-browser`, which commands can't open. They can still use the running browser through its debugging port. Resetting a computer deletes it.
 - Known limit: a chat reply from a connected server has no size limit, only the run's 15 minutes.
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
 

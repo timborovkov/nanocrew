@@ -23,6 +23,7 @@ pub mod registrations;
 pub mod routine_runs;
 pub mod routine_webhooks;
 pub mod routines;
+pub mod screens;
 pub mod screenshots;
 pub mod sessions;
 pub mod settings;

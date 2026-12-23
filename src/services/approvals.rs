@@ -26,6 +26,8 @@ pub enum Reach {
     Visits(&'static str),
     /// What it saves is still there in later chats.
     Lasts(Lasting),
+    /// It hands the screen to the owner, so only they can say when it's done.
+    HandsOver,
     /// Nobody said, so its owner decides every time.
     Unknown,
 }
@@ -40,7 +42,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 21] = [
+const TOOLS: [&str; 22] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -51,6 +53,7 @@ const TOOLS: [&str; 21] = [
     "read_file",
     "read_page",
     "take_screenshot",
+    "request_takeover",
     "remember",
     "correct_memory",
     "forget_memory",
@@ -102,6 +105,7 @@ impl Declared {
             "write_file" | "edit_file" => Self::new(Reach::Acts, false),
             "open_page" => Self::new(Reach::Visits("address"), true),
             "click" | "type_text" => Self::new(Reach::Visits("site"), true),
+            "request_takeover" => Self::new(Reach::HandsOver, false),
             "remember" | "correct_memory" | "forget_memory" => Self::new(Reach::Lasts(Lasting::Memory), false),
             "create_routine" | "change_routine" | "delete_routine" => Self::new(Reach::Lasts(Lasting::Routine), false),
             "save_skill" | "change_skill" => Self::new(Reach::Lasts(Lasting::Skill), false),
@@ -125,7 +129,7 @@ impl Declared {
             _ if is_connected(tool) => None,
             Reach::Acts => Some((RuleKind::Tool, tool.to_owned())),
             Reach::Visits(_) => self.site(arguments).map(|site| (RuleKind::Site, site.to_string())),
-            Reach::Looks | Reach::Lasts(_) | Reach::Unknown => None,
+            Reach::Looks | Reach::Lasts(_) | Reach::HandsOver | Reach::Unknown => None,
         }
     }
 }
@@ -324,7 +328,7 @@ impl Standing {
         let site = site.flatten();
 
         match (declared.reach, self.mode) {
-            (Reach::Unknown, _) => Verdict::Ask,
+            (Reach::Unknown | Reach::HandsOver, _) => Verdict::Ask,
             // Nobody has looked at what it does now, so nothing its owner said before covers it...
             _ if connected.is_some_and(|tool| tool.review != Review::Seen) => Verdict::Ask,
             _ if rule == Some(ToolRule::Ask) => Verdict::Ask,
