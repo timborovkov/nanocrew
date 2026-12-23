@@ -7,7 +7,6 @@ use laravel::container::Inject;
 use laravel::db::DatabaseManager;
 
 use crate::actions::backups::{self, Restore};
-use crate::services::sandbox::Sandbox;
 
 /// Put a backup in place. Stop the server first.
 #[command("restore")]
@@ -32,7 +31,6 @@ async fn restore(
     #[arg(long, value_name = "GB", default_value_t = 100)]
     max_gb: u64,
     database: Inject<DatabaseManager>,
-    sandbox: Inject<Sandbox>,
     console: &mut Console,
 ) -> laravel::Result<()> {
     let source: Box<dyn Read + Send> = if file.as_os_str() == "-" {
@@ -48,14 +46,15 @@ async fn restore(
         max_bytes: max_gb.saturating_mul(1_000_000_000),
     };
 
-    let restored = backups::restore(source, options, &database, &sandbox).await?;
+    let restored = backups::restore(source, options, &database).await?;
 
     for warning in &restored.warnings {
         console.warn(warning);
     }
 
     console.success(format!(
-        "Restored a backup from Nanocrew {}. Nanos whose files are back: {}. Start the server to use it.",
+        "Restored a backup from Nanocrew {}. Nanos whose files are back: {}. Start the server to use it. If you \
+         installed from source, run `cargo run -- migrate` first.",
         restored.version, restored.workspaces
     ));
 

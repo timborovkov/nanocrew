@@ -12,6 +12,8 @@ import {
 } from '@/lib/drafts';
 import { choose, fileCount, MAX_FILES, pick, release, shrink } from '@/lib/files';
 import type { Picked } from '@/lib/files';
+import { keepMentions } from '@/lib/mentions';
+import type { Mention } from '@/lib/mentions';
 import type { Answered } from '@/lib/replies';
 
 /** The server has the same limit, in `messages.rs`. */
@@ -28,6 +30,8 @@ const SIGNED_OUT = 'Your message wasn’t sent, because you were signed out. Sen
 export interface MessageForm {
     text: string;
     picks: Picked[];
+    /** The IDs of the nanos picked from the list. */
+    picked: number[];
     /** The message it answers. */
     answers?: Answered;
     /** What's being sent right now, in a few words. */
@@ -35,7 +39,8 @@ export interface MessageForm {
     /** Why files were left out, or why the last send failed. */
     problem?: string;
     canSend: boolean;
-    write: (text: string) => void;
+    /** `cursor` is where the change ended. A mention picked just now comes with it. */
+    write: (text: string, cursor: number, mention?: Mention) => void;
     add: (files: File[]) => void;
     remove: (pick: Picked) => void;
     /** Answer a message, or nothing in particular any more. */
@@ -43,8 +48,9 @@ export interface MessageForm {
     send: () => void;
 }
 
-export function useMessage(nanoId: number, onSent: () => void): MessageForm {
-    const read = () => readDraft(nanoId);
+/** `chat` is the address of the chat it goes to, such as `/nanos/1`. */
+export function useMessage(chat: string, onSent: () => void): MessageForm {
+    const read = () => readDraft(chat);
     const draft = useSyncExternalStore(subscribe, read, read);
     const isOpen = useRef(false);
 
@@ -53,20 +59,20 @@ export function useMessage(nanoId: number, onSent: () => void): MessageForm {
 
         return () => {
             isOpen.current = false;
-            leaveDraft(nanoId);
+            leaveDraft(chat);
         };
-    }, [nanoId]);
+    }, [chat]);
 
     const isEmpty = draft.text.trim() === '' && draft.picks.length === 0;
     const canSend = !isEmpty && !draft.sending && draft.preparing === 0;
 
     async function add(files: File[]) {
-        changeDraft(nanoId, ({ preparing }) => ({ preparing: preparing + 1 }));
+        changeDraft(chat, ({ preparing }) => ({ preparing: preparing + 1 }));
 
         // Shrink first, because a photo over the limit may fit afterwards...
         const smaller = await Promise.all(files.map(shrink));
 
-        changeDraft(nanoId, ({ picks, preparing }) => {
+        changeDraft(chat, ({ picks, preparing }) => {
             if (!isOpen.current) {
                 return { preparing: preparing - 1 };
             }
@@ -83,7 +89,7 @@ export function useMessage(nanoId: number, onSent: () => void): MessageForm {
 
     function remove(removed: Picked) {
         release(removed);
-        changeDraft(nanoId, ({ picks }) => ({
+        changeDraft(chat, ({ picks }) => ({
             picks: picks.filter(({ id }) => id !== removed.id),
             problem: undefined,
         }));
@@ -97,9 +103,9 @@ export function useMessage(nanoId: number, onSent: () => void): MessageForm {
         const problem = whyTooMuch(draft);
 
         if (problem) {
-            changeDraft(nanoId, () => ({ problem }));
+            changeDraft(chat, () => ({ problem }));
         } else {
-            post(nanoId, () => {
+            post(chat, () => {
                 if (isOpen.current) {
                     onSent();
                 }
@@ -110,14 +116,19 @@ export function useMessage(nanoId: number, onSent: () => void): MessageForm {
     return {
         text: draft.text,
         picks: draft.picks,
+        picked: draft.mentions.map(({ id }) => id),
         answers: draft.answers,
         sending: draft.sending && (draft.sending.text || fileCount(draft.sending.picks.length)),
         problem: draft.problem,
         canSend,
-        write: (text) => changeDraft(nanoId, () => ({ text })),
+        write: (text, cursor, mention) =>
+            changeDraft(chat, (draft) => ({
+                text,
+                mentions: keepMentions(draft.mentions, draft.text, text, cursor, mention),
+            })),
         add: (files) => void add(files),
         remove,
-        reply: (answers) => changeDraft(nanoId, () => ({ answers, problem: undefined })),
+        reply: (answers) => changeDraft(chat, () => ({ answers, problem: undefined })),
         send,
     };
 }
@@ -132,9 +143,8 @@ function whyTooMuch({ text, picks }: { text: string; picks: Picked[] }): string 
 }
 
 /** Send the draft. It carries on if they open another page, and ends in exactly one way. */
-function post(nanoId: number, onSent: () => void): void {
-    const { text, picks, answers } = startSending(nanoId);
-    const message = { message: text, ...(answers && { reply_to: answers.key }) };
+function post(chat: string, onSent: () => void): void {
+    const { text, picks, mentions, answers } = startSending(chat);
     let isOver = false;
 
     const end = (problem?: string) => {
@@ -145,17 +155,24 @@ function post(nanoId: number, onSent: () => void): void {
         isOver = true;
 
         if (problem) {
-            returnSending(nanoId, problem);
+            returnSending(chat, problem);
         } else {
-            finishSending(nanoId);
+            finishSending(chat);
             onSent();
         }
     };
 
     router.post(
-        `/nanos/${nanoId}/messages`,
-        // The server expects a real upload in `files`, so leave it out when there is none...
-        picks.length > 0 ? { ...message, files: picks.map(({ file }) => file) } : message,
+        `${chat}/messages`,
+        {
+            message: text,
+            // The server expects a real upload in `files`, so leave it out when there is none...
+            ...(picks.length > 0 && { files: picks.map(({ file }) => file) }),
+            ...(mentions.length > 0 && {
+                mentions: [...new Set(mentions.map(({ id }) => id))],
+            }),
+            ...(answers && { reply_to: answers.key }),
+        },
         {
             async: true,
             preserveScroll: true,

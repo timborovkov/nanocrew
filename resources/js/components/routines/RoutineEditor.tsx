@@ -4,15 +4,17 @@ import { useState } from 'react';
 import ConfirmButton from '@/components/ConfirmButton';
 import Problem from '@/components/Problem';
 import ActiveSwitch from '@/components/routines/ActiveSwitch';
+import GithubCard from '@/components/routines/GithubCard';
 import LeaveButton from '@/components/routines/LeaveButton';
 import RoutineFields from '@/components/routines/RoutineFields';
 import RunButton from '@/components/routines/RunButton';
 import RunHistory from '@/components/routines/RunHistory';
+import SkippedEvents from '@/components/routines/SkippedEvents';
 import UncheckedRoutine from '@/components/routines/UncheckedRoutine';
 import WebhookCard from '@/components/routines/WebhookCard';
 import { Label } from '@/components/ui/label';
 import { dropRoutineDraft } from '@/lib/routine-drafts';
-import { currentRun, RUN_STATES, summarise } from '@/lib/routines';
+import { currentRun, isUnchecked, RUN_STATES, runMode, summarise } from '@/lib/routines';
 import { ifOffline, inBackground } from '@/lib/saves';
 import type { ApprovalMode, Nano, Routine } from '@/lib/types';
 import { useRoutineForm } from '@/lib/use-routine-form';
@@ -28,7 +30,7 @@ interface Props {
 export default function RoutineEditor({ nano, routine, onClose }: Props) {
     const draft = useRoutineForm(nano.id, routine);
     const { accountApprovalMode } = usePage<{ accountApprovalMode: ApprovalMode }>().props;
-    const mode = nano.approval_mode ?? accountApprovalMode;
+    const mode = runMode(nano.approval_mode ?? accountApprovalMode, routine);
     const isArchived = nano.archived_at !== null;
     const isChanged = Object.keys(draft.changed).length > 0;
 
@@ -46,7 +48,7 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
         >
             <LeaveButton unsaved={isChanged} onLeave={leave} />
             {routine && <State routine={routine} canRun={!isChanged && !isArchived} />}
-            {routine?.unchecked && <UncheckedRoutine routine={routine} mode={mode} />}
+            {isUnchecked(routine) && <UncheckedRoutine routine={routine} mode={mode} />}
             <RoutineFields
                 nano={nano}
                 routine={routine}
@@ -57,7 +59,9 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
             {routine && (
                 <>
                     <WebhookCard routine={routine} archived={isArchived} />
+                    <GithubCard routine={routine} archived={isArchived} />
                     <RunHistory routine={routine} mode={mode} />
+                    <SkippedEvents events={routine.skipped} />
                     <DeleteRoutine routine={routine} onDeleted={leave} />
                 </>
             )}

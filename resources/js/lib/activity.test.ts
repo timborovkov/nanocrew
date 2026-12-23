@@ -36,11 +36,17 @@ const card = (messageId: number, ...ids: string[]): Card => ({
         reason: null,
         entry: null,
         outdated: false,
+        lent: false,
     })),
     offer: null,
+    errand: null,
 });
 
-const work = (status: Work['status'], worked = 12_000): Work => ({ status, worked_ms: worked });
+const work = (status: Work['status'], worked = 12_000): Work => ({
+    status,
+    worked_ms: worked,
+    may_pass: false,
+});
 
 const lines = (entries: Entry[], options: Partial<Parameters<typeof linesOf>[1]> = {}): Line[] =>
     linesOf(entries, {
@@ -226,4 +232,24 @@ test('a gap shows where messages are missing', () => {
 
 test('duration is short', () => {
     expect([200, 12_400, 65_000, 7_260_000].map(duration)).toEqual(['1s', '12s', '1m 5s', '2h 1m']);
+});
+
+test('work that others do never folds', () => {
+    const entries = [
+        used('5-0', 1),
+        used('5-1', 1, { tool: 'ask_nano', output: { kind: 'json', value: { exchange: 1 } } }),
+        used('5-2', 1, { tool: 'split_off', output: { kind: 'json', value: { helpers: [] } } }),
+        said('6-0'),
+    ];
+
+    expect(read(lines(entries))).toEqual(['Done, 3 tools, 12s', '5-1', '5-2', '6-0']);
+});
+
+test('in a group, only its own words fold the last thing a nano did', () => {
+    const by = (nano: number, entry: Entry): Entry => Object.assign(entry, { nano_id: nano });
+    const runs = { 1: work('running') };
+    const call = by(1, used('5-0', 1));
+
+    expect(read(lines([call, by(2, said('6-0'))], { runs }))).toEqual(['5-0', '6-0']);
+    expect(read(lines([call, by(1, said('6-0'))], { runs }))).toEqual(['Working, 1 tool', '6-0']);
 });

@@ -4,13 +4,13 @@ use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message};
 use laravel::db::{self, values};
 use serde_json::json;
 
-use crate::actions::{replies, routine_runs, routines, uploads};
+use crate::actions::{delegation, groups, replies, routine_runs, routines, uploads};
 use crate::ai::skills;
 use crate::models::{Nano, Run, Trigger, Upload};
 use crate::services::sandbox::Sandbox;
 
 /// The status of a reply the provider never finished.
-const CUT_SHORT: &str = "cut_short";
+pub const CUT_SHORT: &str = "cut_short";
 
 /// How far back to look for the message that a step answers.
 const LATEST: u64 = 10;
@@ -28,10 +28,10 @@ const MAX_OLDER_IMAGE_BYTES: u64 = 9_000_000;
 /// A message on its way to the model, with its files already on the nano's computer.
 pub struct Delivery {
     run_id: u64,
-    forwarded: bool,
+    meta: serde_json::Value,
     said: String,
     /// What the model reads: also when it was sent, the skill it asks for, which message this one answers,
-    /// where the files are, which routine this is, or that someone else wrote it.
+    /// where the files are, which routine this is, or who said it. The owner never sees the rest.
     told: String,
     images: Vec<Image>,
 }
@@ -94,13 +94,23 @@ impl Delivery {
             run.prompt.clone()
         };
         let sent = sent_at(run).await?;
-        let told = format!("{words}{more}\n\n{sent}").trim_start().to_owned();
+        let words = match run.trigger {
+            Trigger::Group => groups::told(run, nano).await? + &more,
+            // Another nano's words can't pick a skill...
+            Trigger::Request | Trigger::Answer => delegation::told(run).await?,
+            Trigger::Message | Trigger::Recovery | Trigger::Routine => words + &more,
+        };
+        // A routine's says when it started...
+        let told = match routine_runs::told(run).await? {
+            Some(told) if run.trigger == Trigger::Routine => told,
+            _ => format!("{words}\n\n{sent}").trim_start().to_owned(),
+        };
 
         Ok(Self {
             run_id: run.id,
-            forwarded: run.forwarded,
+            meta: meta(run, run.trigger),
             said: run.prompt.clone(),
-            told: routine_runs::told(run).await?.unwrap_or(told),
+            told,
             images,
         })
     }
@@ -141,8 +151,7 @@ impl Delivery {
                     status: "completed",
                     content: self.said.as_str(),
                     payload: self.saved()?,
-                    meta: json!({ "trigger": Trigger::Message, "run_id": self.run_id, "forwarded": self.forwarded })
-                        .to_string(),
+                    meta: self.meta.to_string(),
                     created_at: laravel::now(),
                 },
                 "id",
@@ -152,8 +161,8 @@ impl Delivery {
         Ok(u64::try_from(id)?)
     }
 
-    /// Write down that the framework saved the message. It saves what the model reads as if the
-    /// owner had written it, and a copy of every image, so tidy that too.
+    /// Write down that the framework saved the message. It saves what the model was told
+    /// as if the owner had written it, and a copy of every image, so tidy that too.
     pub async fn settle(&self, conversation_id: &str) -> laravel::Result<()> {
         let (said, payload, run_id) = (self.said.as_str(), self.saved()?, self.run_id);
 
@@ -170,6 +179,23 @@ impl Delivery {
         })
         .await
     }
+}
+
+/// What to save with each message of a run, so the chat can say where it came from.
+pub fn meta(run: &Run, trigger: Trigger) -> serde_json::Value {
+    let exchange_id = match trigger {
+        Trigger::Request => run.exchange_id,
+        Trigger::Answer => run.answer_to,
+        _ => None,
+    };
+
+    json!({
+        "trigger": trigger,
+        "run_id": run.id,
+        "routine": run.routine_name,
+        "exchange_id": exchange_id,
+        "forwarded": run.forwarded,
+    })
 }
 
 /// When a message was sent, on the clock of whoever sent it. It's saved with the message and stays the same, so

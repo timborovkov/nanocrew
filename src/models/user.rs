@@ -1,4 +1,4 @@
-use laravel::auth::{Authenticatable, RememberToken};
+use laravel::auth::{Access, Authenticatable, RememberToken, policy};
 use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
@@ -42,6 +42,28 @@ impl User {
             .as_deref()
             .and_then(|name| TimeZone::get(name).ok())
             .unwrap_or(TimeZone::UTC)
+    }
+
+    /// Whether they run this install, which the first person to sign up does.
+    pub async fn runs_install(user_id: u64) -> laravel::Result<bool> {
+        let earlier = Self::query().filter(Self::id.lt(user_id)).exists().await?;
+
+        Ok(!earlier)
+    }
+}
+
+/// What belongs to the whole install, like where computers run. The only place that says who may
+/// see or change it.
+pub struct InstallPolicy;
+
+#[policy]
+impl InstallPolicy {
+    pub async fn manage(user: &User) -> laravel::Result<Access> {
+        Ok(if User::runs_install(user.id).await? {
+            Access::allow()
+        } else {
+            Access::deny_as_not_found()
+        })
     }
 }
 

@@ -13,12 +13,14 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Nanos ask before they run a command, change a file or use the web. You can let a model check instead, turn asking off, and always allow, always ask about or block a tool or a site
 - Once a nano has read something from outside, such as a web page or a file, what it saves to memory, and the routines and skills it writes, are checked first
 - Nanos remember facts between chats, on their own or shared by the whole crew, and you can edit what they remember
+- Put up to ten nanos in a group chat, and mention the ones you want an answer from
+- Nanos ask each other for help, and split off short-lived helpers for work that can go side by side
 - Archive a nano you don't need now, and restore it later with everything it had
 - A nano keeps working if you close the tab, and picks up again if the server restarts
 - Send more messages while it works and it reads them at its next step, or stop it. You can go on chatting while it waits for your OK
 - Reply to an earlier message, yours or a nano's
 - See what a nano did in one line, and open it for every step
-- Give a nano routines: work it does on a schedule, or when another app calls a webhook. Set them up yourself or ask in the chat
+- Give a nano routines: work it does on schedules, up to five each, [when another app calls a webhook, or when something happens on GitHub](#start-routines-from-other-apps). Set them up yourself or ask in the chat
 - Nanos make pages: reports, dashboards and status boards that they keep up to date, also from a routine. Go back to an older version, print one, or share it with a link that you can turn off
 - Write skills: steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`. Start with one of the five that come along, ask a nano to save what it just did, or add one from a public GitHub repository after reading all of it
 - Send files. They go into the nano's workspace, and the model sees images
@@ -28,8 +30,6 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Write to your nanos from [Telegram](#telegram), with files, and answer what they ask there
 - Get notified in your browser or in Telegram when a nano needs you, finishes something long, or a routine reports. Each nano has its own setting
 - See which models your nanos used, how many tokens, and about what it cost, and what's left on an OpenRouter key
-
-Not built yet: chats with several nanos.
 
 ## Install it
 
@@ -90,9 +90,20 @@ This needs a copy of this repository. Then set `SANDBOX_IMAGE=nanocrew-computer`
 
 ### Telegram
 
-Whoever has the first account sets it up in Settings, under Messaging, with a token from Telegram's @BotFather. Everyone on the install then links their own Telegram account there with a code. Start a message there with `/` and a skill's name to use that skill, as in the app.
+Whoever has the first account sets it up in Settings, under Messaging, with a token from Telegram's @BotFather. Everyone on the install then links their own Telegram account there with a code. You can't write in a group from there, but you do get its notifications and can answer its questions. In your own chats, start a message with `/` and a skill's name to use that skill, as in the app.
 
 The server asks Telegram for messages, so it needs no public address. If it has one, and `APP_URL` starts with `https://`, Telegram can call it instead. Use a bot for one install only.
+
+### Start routines from other apps
+
+Open a routine from its nano's chat. Both of these can sit beside its schedules, and what they send reaches the nano marked as from outside. `APP_URL` has to be an address the other side can reach.
+
+- **Webhook:** anything that can send a `POST` request with the header it shows you, or one signed as on [standardwebhooks.com](https://www.standardwebhooks.com). A request that comes while the routine is still busy is refused with a 409, so the sender can try again.
+- **GitHub:** choose **Add GitHub**, and paste the address and secret in the repository's settings on GitHub, under Webhooks. Choose `application/json` there. It can start for pushes, issues and pull requests. GitHub doesn't send an event again by itself, so up to 10 wait while the routine is busy. Pausing or stopping the routine drops them, and so does a change after which they no longer fit. A run that already has its place in the queue keeps it. If a run failed, or never got its turn, send its event again from GitHub.
+
+With words under **Only when an event contains**, an event starts the routine only if it holds one of them. Upper and lower case are the same. Other events are listed as skipped, without what they said, and don't use your model. Words after the first 16 KB count too, but a nano only gets to see those 16 KB.
+
+A nano can set this up too, but it never sees an address or a key. You make the key in the routine and paste it yourself.
 
 ### Notifications
 
@@ -124,6 +135,26 @@ Memories saved before this version aren't marked as unchecked, even if a nano sa
 
 Known limit: a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
 
+### Choose where computers run
+
+Settings, under Computers, says where every nano on the install has its computer: in Docker on this machine, which is the default and costs nothing extra, or at a provider. Only the first account sees that page. Until something is chosen there, the server's configuration decides.
+
+After a switch, nanos start with empty computers, and the old ones are stopped but kept, so you can switch back. "Bring files over" copies each workspace to the new computer, up to 5 GB each. It waits for nanos that are working, and never replaces a file: what would be in the way goes in a folder like `files-from-railway`. What was installed outside `/workspace` stays behind, and so does what the browser is signed in to. Remove the old computers on the same page when you don't need them. A provider may charge for them until then.
+
+Another engine works if it comes with a `docker` command, like Podman with its `podman-docker` package. That was tried with Podman 4.9 as root, but not with rootless Podman.
+
+#### E2B
+
+[E2B](https://e2b.dev) gives each nano a virtual machine of its own, with its usual container inside, also when the server can't run Docker. Enter an API key in Settings, under Computers. Connecting makes a template called `nanocrew-docker-1` in your E2B account, which takes a few minutes the first time. It stays there when you disconnect, and you can delete it once no nano has a computer at E2B.
+
+E2B charges while a machine is awake. It's paused after 10 idle minutes, which keeps its files but stops the programs in it, and wakes when the nano needs it. E2B also pauses a machine that has been awake for an hour on the free plan, or a day on others, even in the middle of a command.
+
+#### Daytona
+
+[Daytona](https://www.daytona.io) gives each nano a virtual machine of its own too. Make an API key there that may write and delete sandboxes and snapshots, and enter it in Settings, under Computers. Connecting makes a snapshot called `nanocrew-docker-1` in your Daytona account, which can take a few minutes. It stays there when you disconnect, and you can delete it once no nano has a computer at Daytona.
+
+Each machine has 2 processors, 4 GB of memory and a 10 GB disk. It's stopped after 10 idle minutes, which keeps its files, and wakes when the nano needs it. Daytona charges for the whole machine while it's awake, and for its disk while it's stopped. The tier of your account limits how many can be awake at once. Below tier 3, machines only reach the sites on [Daytona's list](https://www.daytona.io/docs/en/network-limits), also when `SANDBOX_NETWORK` gives nanos the internet.
+
 ### Run it on Railway
 
 [Railway](https://railway.com) services can't run Docker, so there each nano gets a [Railway Sandbox](https://docs.railway.com/sandboxes): a virtual machine of its own, with its usual container inside. The sandbox sleeps after 5 idle minutes, which costs nothing, and wakes when the nano needs it. This needs the Hobby or Pro plan, because on others Railway deletes idle sandboxes.
@@ -144,7 +175,7 @@ SANDBOX_NETWORK=bridge
 SANDBOX_MEMORY=1g
 ```
 
-4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`. Nanos can chat without it, but have no computer.
+4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`, or enter it in Settings, under Computers, once you've signed up. Nanos can chat without it, but have no computer.
 5. Give the service a domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
 
 [Back it up](docs/backups.md#on-railway) before you deploy a new version.
@@ -168,15 +199,15 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Sites can see that a nano's browser is one, and some may turn it away.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
 - A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.
-- Connected services can read what a nano sends them, and what they send back is written by others. It's marked as untrusted, like web pages. A tool that's new or that changed asks you again, whatever you allowed before. What tools say about themselves is written by others too, so read it on the connection's page. Until you've looked at a tool as it is now, a nano that has it also asks before it saves to memory or writes a routine or skill on Ask, and the checking model looks at it on Auto.
+- Connected services can read what a nano sends them, and what they send back is written by others. It's marked as untrusted, like web pages. A tool that's new or that changed asks you again, whatever you allowed before. A nano that can't use a service can ask one that can. You're asked then, in every mode, unless the tool is set to Always allow. So Always allow also counts when other nanos ask through that one. What tools say about themselves is written by others too, so read it on the connection's page. Until you've looked at a tool as it is now, a nano that has it also asks before it saves to memory or writes a routine or skill on Ask, and the checking model looks at it on Auto.
 - Only you can share a page. Its link shows the version you shared, until you share another one or choose to keep it up to date. Then whatever the nano saves is public at once, before you see it. Anyone who gets the link can read the page, so turn it off when you’re done.
 - Connections only go to addresses on the internet. To let the first account use a server on your own network, set `CONNECTIONS_ON_OWN_NETWORK=true` in `.env`.
 - Signing in to a service sends you back to `APP_URL`, so set that to the address you open Nanocrew at.
 - What you and your nanos write in Telegram goes through Telegram's servers, where it isn't end-to-end encrypted. Whoever can open your Telegram can write to your nanos and answer their questions, so lock it and unlink it if you lose a device. What you forward there counts as a stranger's words. Files you send yourself count as yours, so say so or forward them if they aren't.
 - Notifications in a browser go through its maker's push service, encrypted so only your browser can read them.
-- On Railway, `RAILWAY_SANDBOX_TOKEN` can change everything in its environment, so give Nanocrew a project of its own. Nanos never get the token, and their sandboxes are kept off the project's private network.
+- On Railway, the project token can change everything in its environment, so give Nanocrew a project of its own. Nanos never get the token, and their sandboxes are kept off the project's private network.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
-- Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again, and turn on notifications again. A [backup](docs/backups.md) holds that key and everything else, so guard it like a password.
+- Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again and turn on notifications again, and the owner has to enter the key for the place computers run. A [backup](docs/backups.md) holds that key and everything else, so guard it like a password.
 - A ChatGPT sign-in is saved the same way, and only ever used for its owner's nanos. Remove it in Settings, under Models, or disconnect Nanocrew in ChatGPT's settings.
 - Only the first account can connect a model server on Nanocrew's own network, such as Ollama on localhost. Others need a public `https://` address.
 - Nanocrew controls Docker, which is effectively root on the machine it runs on. Don't expose it to the internet without HTTPS in front.

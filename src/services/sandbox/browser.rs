@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::sync::PoisonError;
 use std::time::Duration;
 
@@ -260,7 +261,11 @@ impl Answer {
 
 impl Sandbox {
     pub async fn browser(&self) -> Browser {
-        match &self.mode {
+        let Ok(mode) = self.here() else {
+            return Browser::Offline;
+        };
+
+        match &*mode {
             Mode::Docker(docker) if docker.config.network == "none" => Browser::Offline,
             // If Docker doesn't say, using it does, and that explains why it can't be used...
             Mode::Docker(docker) if docker.has_browser().await.unwrap_or(true) => Browser::Ready,
@@ -287,7 +292,7 @@ impl Sandbox {
     pub async fn open_page(&self, name: &str, address: &str) -> laravel::Result<Page> {
         parse_address(address)?;
 
-        if let Mode::Docker(_) = &self.mode {
+        if let Mode::Docker(_) = &*self.here()? {
             self.act(name, &[json!(["open", address])]).await?;
         }
 
@@ -296,7 +301,7 @@ impl Sandbox {
 
     /// Read the page that's open.
     pub async fn read_page(&self, name: &str) -> laravel::Result<Page> {
-        if let Mode::Fake(fake) = &self.mode {
+        if let Mode::Fake(fake) = &*self.here()? {
             return Ok(fake.page());
         }
 
@@ -366,18 +371,22 @@ impl Sandbox {
     /// What's open now. Nothing if there's no page, or it can't be told. It never starts a
     /// computer that's off, because then no page is open.
     pub async fn page_now(&self, name: &str) -> laravel::Result<Option<OpenPage>> {
-        if let Mode::Fake(fake) = &self.mode {
-            let page = fake.page();
+        match &*self.here()? {
+            Mode::Docker(docker) => {
+                // Not `Sandbox::is_running`, which says no once someone looked for long enough...
+                if !docker.is_running(name).await? {
+                    return Ok(None);
+                }
+            }
+            Mode::Fake(fake) => {
+                let page = fake.page();
 
-            return Ok(Some(OpenPage {
-                address: page.address,
-                title: page.title,
-                controls: page.controls,
-            }));
-        }
-
-        if !self.is_running(name).await? {
-            return Ok(None);
+                return Ok(Some(OpenPage {
+                    address: page.address,
+                    title: page.title,
+                    controls: page.controls,
+                }));
+            }
         }
 
         let look = [
@@ -420,7 +429,7 @@ impl Sandbox {
         let origin = parse_address(target.site)?.origin().ascii_serialization();
         let reference = target.reference.trim_start_matches('@');
 
-        if let Mode::Fake(fake) = &self.mode {
+        if let Mode::Fake(fake) = &*self.here()? {
             return if fake.page().address.starts_with(&origin) {
                 Ok(fake.page())
             } else {
@@ -507,7 +516,8 @@ impl Sandbox {
 
     /// A picture of the page that's open, as a JPEG, with the page's address.
     pub async fn screenshot(&self, name: &str) -> laravel::Result<(String, Vec<u8>)> {
-        let docker = match &self.mode {
+        let mode = self.here()?;
+        let docker = match &*mode {
             Mode::Docker(docker) => docker,
             Mode::Fake(fake) => return Ok((fake.page().address, JPEG.to_vec())),
         };
@@ -596,7 +606,7 @@ impl Sandbox {
     /// Whether the nano's commands are kept away from its browser, on a computer that was started. With an
     /// older image they can see and use it, whatever its owner types there included.
     pub async fn keeps_browser_apart(&self, name: &str) -> laravel::Result<bool> {
-        match &self.mode {
+        match &*self.here()? {
             Mode::Docker(docker) => docker.is_apart(name).await,
             Mode::Fake(fake) => Ok(!fake.is_exposed()),
         }
@@ -604,14 +614,15 @@ impl Sandbox {
 
     /// When the browser of a computer that's on left its old sign-ins behind, if it did.
     pub async fn browser_moved_at(&self, name: &str) -> laravel::Result<Option<Timestamp>> {
-        match &self.mode {
-            Mode::Docker(docker) => docker.browser_moved_at(name).await,
+        match &*self.here()? {
+            Mode::Docker(docker) => docker.for_looking().browser_moved_at(name).await,
             Mode::Fake(fake) => Ok(fake.browser_moved_at()),
         }
     }
 
-    pub(super) async fn with_browser(&self) -> laravel::Result<&Docker> {
-        let Mode::Docker(docker) = &self.mode else {
+    pub(super) async fn with_browser(&self) -> laravel::Result<Arc<Docker>> {
+        let mode = self.here()?;
+        let Mode::Docker(docker) = &*mode else {
             return Err(unavailable("a fake has no browser to ask"));
         };
 
@@ -619,7 +630,7 @@ impl Sandbox {
             return Err(laravel::abort_with(422, "This computer's image has no web browser."));
         }
 
-        Ok(docker)
+        Ok(Arc::clone(docker))
     }
 
     /// The variable that tells the browser which hosts it may not reach.

@@ -7,6 +7,8 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::actions::deliveries::CUT_SHORT;
+use crate::actions::groups;
 use crate::actions::replies::{self, Quote};
 use crate::actions::uploads::Sent;
 use crate::ai::skills::sent_with;
@@ -40,6 +42,8 @@ pub enum Entry {
         text: String,
         /// What started this, for messages nobody typed.
         trigger: Trigger,
+        /// The exchange with another nano that this is part of.
+        exchange_id: Option<u64>,
         /// The routine it belongs to.
         routine: Option<String>,
         /// The skill its owner picked for it.
@@ -124,6 +128,7 @@ pub struct Hidden {
 struct Meta {
     trigger: Option<Trigger>,
     run_id: Option<u64>,
+    exchange_id: Option<u64>,
     routine: Option<String>,
     forwarded: Option<bool>,
 }
@@ -135,9 +140,12 @@ struct Saved {
     said: String,
     trigger: Trigger,
     run_id: Option<u64>,
+    exchange_id: Option<u64>,
     /// Its results only say that the calls still wait.
     set_aside: bool,
     awaiting_approval: bool,
+    /// Whether it broke off before it was finished.
+    cut_short: bool,
     routine: Option<String>,
     forwarded: bool,
     at: Timestamp,
@@ -148,6 +156,66 @@ impl Saved {
     fn asked_by(&self) -> Option<u64> {
         self.run_id
             .filter(|_| self.message.role == Role::User && self.trigger != Trigger::Recovery)
+    }
+
+    fn brings_outside(&self) -> bool {
+        self.trigger.brings_outside()
+            || self.message.content.iter().any(|part| match part {
+                ContentPart::ToolResult(result) => !result.denied && Declared::of(&result.name).brings_outside,
+                ContentPart::Attachment(_) => true,
+                _ => false,
+            })
+    }
+
+    /// The skill its owner picked for it.
+    fn skill(&self) -> Option<String> {
+        sent_with(&self.said, &self.message.text()).map(str::to_owned)
+    }
+
+    fn show(&self, files: &HashMap<u64, Vec<Sent>>, quotes: &HashMap<u64, Quote>, entries: &mut Vec<Entry>) {
+        if self.message.role == Role::User {
+            let run_id = self.asked_by();
+
+            entries.push(Entry::Said {
+                key: self.key(),
+                by: Role::User,
+                text: self.said.clone(),
+                trigger: self.trigger,
+                exchange_id: self.exchange_id,
+                routine: self.routine.clone(),
+                skill: self.skill(),
+                forwarded: self.forwarded,
+                files: run_id.and_then(|id| files.get(&id).cloned()).unwrap_or_default(),
+                reply_to: run_id.and_then(|id| quotes.get(&id).cloned()),
+                at: self.at,
+            });
+
+            return;
+        }
+
+        for (key, part) in self.shown() {
+            match part {
+                ContentPart::Text { text } => entries.push(Entry::Said {
+                    key,
+                    by: self.message.role,
+                    text: text.clone(),
+                    trigger: self.trigger,
+                    exchange_id: None,
+                    routine: self.routine.clone(),
+                    skill: None,
+                    forwarded: false,
+                    files: Vec::new(),
+                    reply_to: None,
+                    at: self.at,
+                }),
+                ContentPart::ToolCall(call) => {
+                    // Its own ID may come back in a later message...
+                    entries.push(Entry::Used(ToolUse::new(key, self.run_id, call.clone())));
+                }
+                ContentPart::ToolResult(result) => record_result(entries, result),
+                _ => {}
+            }
+        }
     }
 
     /// The key of the first thing it shows in the chat.
@@ -203,6 +271,8 @@ pub struct Part {
 
 pub struct Transcript {
     messages: Vec<Saved>,
+    /// The group this is a nano's part in, or None for its own chat.
+    group_id: Option<u64>,
     awaiting_approval: bool,
 }
 
@@ -324,7 +394,7 @@ impl Transcript {
         .select_as()
         .await?;
 
-        Ok(Self::of(saved(rows)?))
+        Self::of(nano, saved(rows)?).await
     }
 
     /// The chat as it was right after this message, without what routines did.
@@ -333,7 +403,7 @@ impl Transcript {
             .filter(db::col("id").le(message_id))
             .filter(db::raw!("json_extract(meta, '$.routine') IS NULL"));
 
-        Ok(Self::of(saved(newest(rows, MAX_ROWS).await?)?))
+        Self::of(nano, saved(newest(rows, MAX_ROWS).await?)?).await
     }
 
     /// The run that wrote a message, if that's known.
@@ -389,21 +459,22 @@ impl Transcript {
         rows.extend(after);
 
         Ok(Some(Part {
-            transcript: Self::of(saved(rows)?),
+            transcript: Self::of(nano, saved(rows)?).await?,
             before: self.messages[place..].iter().find_map(Saved::first_key),
             gap_before,
             gap_after: end < all,
         }))
     }
 
-    fn of(messages: Vec<Saved>) -> Self {
-        Self {
+    async fn of(nano: &Nano, messages: Vec<Saved>) -> laravel::Result<Self> {
+        Ok(Self {
+            group_id: groups::chat_of(nano).await?,
             awaiting_approval: messages
                 .iter()
                 .rfind(|saved| saved.message.role == Role::Assistant)
                 .is_some_and(|saved| saved.awaiting_approval),
             messages,
-        }
+        })
     }
 
     /// Leave out what routines did.
@@ -504,6 +575,18 @@ impl Transcript {
             })
     }
 
+    pub fn group_id(&self) -> Option<u64> {
+        self.group_id
+    }
+
+    /// The skills their owner picked, each with the run it was for.
+    pub fn picked_skills(&self) -> Vec<(u64, String)> {
+        self.messages
+            .iter()
+            .filter_map(|saved| Some((saved.asked_by()?, saved.skill()?)))
+            .collect()
+    }
+
     /// The runs whose message is in this part of the conversation.
     pub fn run_ids(&self) -> Vec<u64> {
         self.messages.iter().filter_map(Saved::asked_by).collect()
@@ -512,14 +595,14 @@ impl Transcript {
     /// Whether anything here was written by someone other than the owner and the nano. A call that was
     /// turned down never ran, so it brought nothing in.
     pub fn brings_outside(&self) -> bool {
-        self.messages.iter().any(|saved| {
-            saved.trigger.brings_outside()
-                || saved.message.content.iter().any(|part| match part {
-                    ContentPart::ToolResult(result) => !result.denied && Declared::of(&result.name).brings_outside,
-                    ContentPart::Attachment(_) => true,
-                    _ => false,
-                })
-        })
+        self.messages.iter().any(Saved::brings_outside)
+    }
+
+    /// When the last of that was read.
+    pub fn outside_since(&self) -> Option<Timestamp> {
+        let brought = self.messages.iter().filter(|saved| saved.brings_outside());
+
+        brought.map(|saved| saved.at).max()
     }
 
     /// Every run that wrote something here, or whose message is here.
@@ -552,52 +635,71 @@ impl Transcript {
                 entries.push(runs.entry());
             }
 
-            if saved.message.role == Role::User {
-                let run_id = saved.asked_by();
-
-                entries.push(Entry::Said {
-                    key: saved.key(),
-                    by: Role::User,
-                    text: saved.said.clone(),
-                    trigger: saved.trigger,
-                    routine: saved.routine.clone(),
-                    skill: sent_with(&saved.said, &saved.message.text()).map(str::to_owned),
-                    forwarded: saved.forwarded,
-                    files: run_id.and_then(|id| files.get(&id).cloned()).unwrap_or_default(),
-                    reply_to: run_id.and_then(|id| quotes.get(&id).cloned()),
-                    at: saved.at,
-                });
-
-                continue;
-            }
-
-            for (key, part) in saved.shown() {
-                match part {
-                    ContentPart::Text { text } => entries.push(Entry::Said {
-                        key,
-                        by: saved.message.role,
-                        text: text.clone(),
-                        trigger: saved.trigger,
-                        routine: saved.routine.clone(),
-                        skill: None,
-                        forwarded: false,
-                        files: Vec::new(),
-                        reply_to: None,
-                        at: saved.at,
-                    }),
-                    ContentPart::ToolCall(call) => {
-                        // Its own ID may come back in a later message...
-                        entries.push(Entry::Used(ToolUse::new(key, saved.run_id, call.clone())));
-                    }
-                    ContentPart::ToolResult(result) => record_result(&mut entries, result),
-                    _ => {}
-                }
-            }
+            saved.show(files, quotes, &mut entries);
         }
 
         entries.extend(hidden.map(Hidden::entry));
 
         entries
+    }
+
+    /// What a nano did in a group on its way to each answer. The answers themselves, and what the
+    /// owner wrote, are the group's own messages. One that broke off never became a message, so it's
+    /// here, unless the nano was staying out of it in one of the runs that `may_pass`.
+    pub fn steps(&self, may_pass: &HashSet<u64>) -> Vec<(Timestamp, Entry)> {
+        let mut entries = Vec::new();
+        let mut times = Vec::new();
+        // What it said along with a call stays behind when the call moves, and isn't the answer...
+        let last_of_run: HashMap<_, _> = self.messages.iter().map(|saved| (saved.run_id, saved.id)).collect();
+        let is_answer = |saved: &Saved| {
+            saved.message.role == Role::Assistant
+                && !saved.cut_short
+                && saved.message.tool_calls().next().is_none()
+                && last_of_run.get(&saved.run_id) == Some(&saved.id)
+        };
+        let is_pass = |saved: &Saved| {
+            saved.cut_short
+                && saved.run_id.is_some_and(|id| may_pass.contains(&id))
+                && saved.message.tool_calls().next().is_none()
+                && groups::may_be_a_pass(&saved.message.text())
+        };
+        let is_from_group = |saved: &Saved| saved.message.role == Role::User && saved.trigger != Trigger::Answer;
+
+        for saved in &self.messages {
+            if saved.set_aside || is_from_group(saved) || is_answer(saved) || is_pass(saved) {
+                continue;
+            }
+
+            saved.show(&HashMap::new(), &HashMap::new(), &mut entries);
+            times.resize(entries.len(), saved.at);
+        }
+
+        times.into_iter().zip(entries).collect()
+    }
+
+    /// The exchanges with other nanos that this part of the conversation mentions.
+    pub fn exchange_ids(&self) -> Vec<u64> {
+        let brought = self.messages.iter().filter_map(|saved| saved.exchange_id);
+        let results = self.messages.iter().flat_map(|saved| &saved.message.content);
+
+        brought
+            .chain(results.filter_map(|part| match part {
+                ContentPart::ToolResult(result) => exchange_in(result),
+                _ => None,
+            }))
+            .collect()
+    }
+
+    /// The calls that split off helpers.
+    pub fn helper_calls(&self) -> Vec<String> {
+        let parts = self.messages.iter().flat_map(|saved| &saved.message.content);
+
+        parts
+            .filter_map(|part| match part {
+                ContentPart::ToolCall(call) if call.name == "split_off" => Some(call.id.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The ID of the nano's latest message, which is the one its waiting calls are in.
@@ -726,8 +828,10 @@ fn saved(rows: Vec<Row>) -> laravel::Result<Vec<Saved>> {
                 latest_run
             },
             set_aside: row.status == SET_ASIDE,
+            cut_short: row.status == CUT_SHORT,
             awaiting_approval: row.status == "awaiting_approval",
             trigger: meta.trigger.unwrap_or(Trigger::Message),
+            exchange_id: meta.exchange_id,
             routine: meta.routine,
             forwarded: meta.forwarded.unwrap_or(false),
             at: row.created_at,
@@ -810,6 +914,18 @@ fn record_result(entries: &mut [Entry], result: &ToolResult) {
 
     if let Some(tool) = tool {
         tool.finish(result);
+    }
+}
+
+/// The exchange a nano started with `ask_nano`.
+fn exchange_in(result: &ToolResult) -> Option<u64> {
+    if result.name != "ask_nano" {
+        return None;
+    }
+
+    match &result.output {
+        ToolOutput::Json(value) => value["exchange"].as_u64(),
+        _ => None,
     }
 }
 

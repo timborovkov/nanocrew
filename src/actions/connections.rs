@@ -6,7 +6,6 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::actions::{connection_names, sign_ins, tool_places, unread_tools};
-use crate::ai::chosen_model::is_install_owner;
 use crate::config::services::Connections as Settings;
 use crate::models::{McpServer, McpTool, Nano, Person, Review, SignIn, ToolRule, User};
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
@@ -281,6 +280,19 @@ pub async fn usable_tools(server: &McpServer) -> laravel::Result<Vec<McpTool>> {
     Ok(tools_of(server).await?.into_iter().filter(McpTool::is_usable).collect())
 }
 
+/// The servers a nano may use when it works for this person.
+pub async fn usable_servers(nano: &Nano, person: Person) -> laravel::Result<HashSet<u64>> {
+    let mut usable = HashSet::new();
+
+    for server in servers(person).await? {
+        if may_use(nano, person, &server).await? {
+            usable.insert(server.id);
+        }
+    }
+
+    Ok(usable)
+}
+
 /// What this person's connections have for a nano now, by the name models use, blocked tools included.
 /// `Standing::decide` says which of them it may use.
 pub async fn connected_tools(nano: &Nano, person: impl Into<Person>) -> laravel::Result<HashMap<String, Connected>> {
@@ -315,12 +327,13 @@ pub fn connected_tool(server: &McpServer, tool: &McpTool) -> Connected {
         rule: tool.rule,
         review: tool.review(),
         is_news: false,
+        lent_to: None,
     }
 }
 
 /// Read an address someone typed, held to where they may go today.
 pub async fn read_address(user_id: u64, address: &str) -> laravel::Result<Result<Address, &'static str>> {
-    let is_owner = is_install_owner(user_id).await?;
+    let is_owner = User::runs_install(user_id).await?;
     let trusted = is_owner && laravel::config().section::<Settings>().own_network;
 
     Ok(Address::parse_exact(address, trusted).map_err(|reason| advise(reason, is_owner, trusted)))
@@ -343,7 +356,7 @@ pub async fn connect(
 ) -> laravel::Result<Result<Session, Failure>> {
     match Session::open(address, credential).await {
         Err(Failure::Address(reason)) => {
-            let is_owner = is_install_owner(user_id).await?;
+            let is_owner = User::runs_install(user_id).await?;
             let trusted = is_owner && laravel::config().section::<Settings>().own_network;
 
             Ok(Err(Failure::Address(advise(reason, is_owner, trusted))))

@@ -1,7 +1,7 @@
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 
-use crate::actions::{crew, models};
+use crate::actions::{crew, groups, models};
 use crate::models::User;
 use crate::services::own_sites;
 
@@ -22,12 +22,21 @@ impl inertia::Middleware for HandleInertiaRequests {
             own_sites::opened(user.id, &request.origin());
         }
 
-        let (crew, archived) = match &user {
-            Some(user) => (crew::load(user).await?, crew::archived(user).await?),
-            None => (Vec::new(), Vec::new()),
+        let (crew, groups, archived) = match &user {
+            Some(user) => (
+                crew::load(user).await?,
+                groups::list(user).await?,
+                crew::archived(user).await?,
+            ),
+            None => (Vec::new(), Vec::new(), Vec::new()),
         };
 
         let main_model = user.as_ref().map(models::main_model);
+
+        let runs_install = match &user {
+            Some(user) => User::runs_install(user.id).await?,
+            None => false,
+        };
 
         let timezone = user.as_ref().and_then(|user| user.timezone.clone());
 
@@ -35,9 +44,11 @@ impl inertia::Middleware for HandleInertiaRequests {
             appName => laravel::config().app.name.clone(),
             userName => user.map(|user| user.name),
             crew => crew,
+            groups => groups,
             archived => archived,
             mainModel => main_model,
             timezone => timezone,
+            runsInstall => runs_install,
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
         })
     }

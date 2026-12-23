@@ -4,7 +4,9 @@ use app::actions::nanos::open_conversation;
 use app::actions::transcripts::Transcript;
 use app::actions::{chats, routine_cards, routine_runs, routines, runs};
 use app::ai::NanoAgent;
-use app::models::{ApprovalRule, Effect, Nano, Routine, RuleKind, Run, RunStatus, Schedule, Trigger, User};
+use app::models::{
+    ApprovalRule, Effect, Nano, Routine, RuleKind, Run, RunStatus, Schedule, Timer, Timers, Trigger, User,
+};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::owner;
@@ -153,7 +155,7 @@ async fn a_routine_runs_when_it_is_due_and_replies_in_the_chat(app: Application)
 
     let cards = cards(&nano).await?;
     assert_eq!(cards[0]["runs"][0]["result"], "All quiet.");
-    assert_eq!(cards[0]["when"]["time"], "08:00");
+    assert_eq!(cards[0]["when"][0]["time"], "08:00");
 
     Ok(())
 }
@@ -479,12 +481,17 @@ async fn a_nano_has_a_limited_number_of_routines(app: Application) -> laravel::R
         at: at("2027-01-01T00:00:00Z"),
     };
 
-    for (schedule, active, count) in [(Schedule::Manual, true, 24), (over, false, 12)] {
+    let over = Timers(vec![Timer {
+        schedule: over,
+        next: None,
+    }]);
+
+    for (timers, active, count) in [(Timers::default(), true, 24), (over, false, 12)] {
         Routine::factory()
             .count(count)
             .for_(Routine::user, &user)
             .for_(Routine::nano, &nano)
-            .state(move |routine, _| routine.schedule(schedule.clone()).active(active))
+            .state(move |routine, _| routine.timers(timers.clone()).active(active))
             .create()
             .await?;
     }
@@ -522,7 +529,11 @@ async fn bad_schedules_are_refused_with_the_field_to_fix(app: Application) -> la
             .await;
 
         response.assert_status(422);
-        assert!(response.json()["errors"][field].is_array(), "{}", response.json());
+        assert!(
+            response.json()["errors"][format!("when.0.{field}")].is_array(),
+            "{}",
+            response.json()
+        );
     }
 
     Ok(())

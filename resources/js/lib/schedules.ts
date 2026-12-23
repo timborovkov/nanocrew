@@ -1,7 +1,9 @@
 import type { When, WhenKind } from '@/lib/types';
 
+/** How many schedules one routine can have. */
+export const MAX_SCHEDULES = 5;
+
 export const KINDS: { value: WhenKind; label: string }[] = [
-    { value: 'manual', label: 'Only when started' },
     { value: 'hourly', label: 'Every hour' },
     { value: 'daily', label: 'Every day' },
     { value: 'weekdays', label: 'Weekdays' },
@@ -114,6 +116,17 @@ export function describeWhen(value: unknown, locale?: string): string {
         default:
             return `When: ${JSON.stringify(value) ?? '?'}`;
     }
+}
+
+/** All schedules of a routine, one per line. A nano may also have written only one. */
+export function describeSchedules(value: unknown, locale?: string): string {
+    if (!Array.isArray(value)) {
+        return describeWhen(value, locale);
+    }
+
+    return value.length === 0
+        ? 'Only when started'
+        : value.map((when) => describeWhen(when, locale)).join('\n');
 }
 
 function span(minutes: number): string {

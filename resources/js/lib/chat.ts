@@ -1,8 +1,12 @@
-import type { Chat, Draft, Entry, ToolUse } from '@/lib/types';
+import { wantsTakeover } from '@/lib/screen';
+import type { Card, Chat, Draft, Entry, ToolUse } from '@/lib/types';
 
 /** Everything to show in a chat: what's saved, then what the nano is writing right now. */
-export function currentEntries(chat: Chat, streamed: Draft | undefined): Entry[] {
-    const draft = streamed && streamed.version > chat.draft.version ? streamed : chat.draft;
+export function currentEntries(
+    chat: Pick<Chat, 'entries' | 'draft'>,
+    streamed: Draft | undefined,
+): Entry[] {
+    const draft = newestDraft(chat.draft, streamed);
     const drafted = matchDrafted(chat.entries, draft.tools);
     const saved = new Set([...drafted.values()].map(({ id }) => id));
 
@@ -40,6 +44,10 @@ export function currentEntries(chat: Chat, streamed: Draft | undefined): Entry[]
     return entries;
 }
 
+export function newestDraft(loaded: Draft, streamed: Draft | undefined): Draft {
+    return streamed && streamed.version > loaded.version ? streamed : loaded;
+}
+
 /**
  * Pair saved calls with the same ones in the draft. Some providers use an ID again in a later
  * message, so only the latest call with that ID counts, and only if it isn't clearly another one.
@@ -67,4 +75,22 @@ function isSameCall(saved: ToolUse, drafted: ToolUse): boolean {
     const isOver = saved.output !== null && drafted.output === null;
 
     return !isOver && JSON.stringify(saved.arguments) === JSON.stringify(drafted.arguments);
+}
+
+/** What a chat needs its owner for. */
+export function cardStatus(cards: Card[]): string {
+    return cards.every(({ questions }) => wantsTakeover(questions)) ? 'Needs you' : 'Needs your OK';
+}
+
+/** How a chat stands, in a word or two. */
+export function chatStatus({ cards, working, teamwork }: Chat): string {
+    if (cards.length > 0) {
+        return cardStatus(cards);
+    }
+
+    if (working) {
+        return 'Working';
+    }
+
+    return teamwork.waiting_for.length > 0 ? 'Waiting' : 'Ready';
 }

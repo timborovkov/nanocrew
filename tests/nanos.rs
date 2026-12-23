@@ -6,7 +6,7 @@ use app::actions::nanos::{Profile, hire, open_conversation, remove_leftover_comp
 use app::actions::runs;
 use app::actions::transcripts::Transcript;
 use app::ai::NanoAgent;
-use app::models::{LeftoverComputer, Nano, Run, RunStatus, Trigger, User};
+use app::models::{Computer, Nano, Run, RunStatus, Trigger, User};
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -584,13 +584,13 @@ async fn a_computer_that_could_not_be_removed_is_removed_later(app: Application)
     remove_leftover_computers(laravel::resolve().await?).await?;
 
     assert!(Nano::find(nano.id).await?.is_none());
-    assert_eq!(LeftoverComputer::query().first_or_fail().await?.sandbox, nano.sandbox);
+    assert_eq!(Computer::query().first_or_fail().await?.sandbox, nano.sandbox);
     assert!(sandbox.is_running(&nano.sandbox).await?);
 
     sandbox.refuse_removals(false);
     remove_leftover_computers(laravel::resolve().await?).await?;
 
-    assert_eq!(LeftoverComputer::query().count().await?, 0);
+    assert_eq!(Computer::query().count().await?, 0);
     assert!(!sandbox.is_running(&nano.sandbox).await?);
 
     Ok(())

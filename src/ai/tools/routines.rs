@@ -3,12 +3,15 @@ use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
 
 use super::super::NanoAgent;
-use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved};
-use crate::models::{Person, Routine, When};
+use crate::actions::delegation;
+use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved, Starts};
+use crate::models::{GithubEvent, OnBehalf, Person, Routine, Whens};
 
 /// Set up a routine: something you do by yourself later, once or again and again. Use it for
-/// requests like "every weekday at 8, summarise the news" and "remind me in 20 minutes".
+/// requests like "every weekday at 8, summarise the news", "remind me in 20 minutes" and "look at each
+/// new issue on GitHub".
 #[ai::tool(sequential)]
+#[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
 pub async fn create_routine(
     agent: &NanoAgent,
     call: ToolContext,
@@ -18,8 +21,16 @@ pub async fn create_routine(
     /// What to do each time, with everything you need to know then.
     #[validate(min_length = 1, max_length = 10_000)]
     instruction: String,
-    /// When it runs, in your owner's timezone.
-    when: When,
+    /// When it runs, in your owner's timezone: up to 5 schedules, or an empty list for only when your
+    /// owner starts it.
+    when: Whens,
+    /// Words or phrases, if events should only start it when they hold one of these. Upper and lower
+    /// case are the same.
+    only_when: Option<Vec<String>>,
+    /// True lets another app start it with a webhook.
+    webhook: Option<bool>,
+    /// What has to happen on GitHub to start it, if anything.
+    github: Option<Vec<GithubEvent>>,
 ) -> laravel::Result<Value> {
     let approved = agent.check(&call, "create_routine", json!({})).await?;
 
@@ -32,8 +43,13 @@ pub async fn create_routine(
             agent.gate.person(),
             name,
             instruction,
-            &when,
-            author(agent, approved),
+            Starts {
+                when,
+                only_when: only_when.unwrap_or_default(),
+                webhook: webhook.unwrap_or_default(),
+                github: github.unwrap_or_default(),
+            },
+            author(agent, approved).await?,
         )
         .await?,
     )
@@ -75,10 +91,19 @@ pub async fn change_routine(
     #[validate(max_length = 80)]
     name: Option<String>,
     #[validate(max_length = 10_000)] instruction: Option<String>,
-    /// The whole new schedule, in your owner's timezone.
-    when: Option<When>,
+    /// All its schedules from now on, in your owner's timezone, also those that stay.
+    when: Option<Whens>,
     /// False pauses it, and true starts it again.
     active: Option<bool>,
+    /// Words or phrases an event has to hold one of to start it, all of them from now on. An empty list
+    /// lets every event start it.
+    only_when: Option<Vec<String>>,
+    /// True lets another app start it with a webhook. False takes that away, and its address and key
+    /// stop working for good.
+    webhook: Option<bool>,
+    /// Everything on GitHub that starts it from now on. An empty list turns that off, and its address
+    /// and secret stop working for good.
+    github: Option<Vec<GithubEvent>>,
 ) -> laravel::Result<Value> {
     let approved = agent.check(&call, "change_routine", json!({})).await?;
 
@@ -92,13 +117,16 @@ pub async fn change_routine(
         name,
         instruction,
         when,
+        only_when,
+        webhook,
+        github,
         active,
         to_telegram: None,
     };
 
     outcome(
         agent,
-        routines::change(&routine, &change, author(agent, approved)).await?,
+        routines::change(&routine, &change, author(agent, approved).await?).await?,
     )
     .await
 }
@@ -151,12 +179,23 @@ fn written(text: &str) -> laravel::Result<&str> {
 
 /// On Auto the checking model may have passed it, but only the owner's own yes makes it clean. Its runs
 /// may act on what it says without asking them.
-fn author(agent: &NanoAgent, approved: bool) -> Author {
-    Author::Nano {
+///
+/// Those runs come later, when nobody can tell any more who asked, so that's saved with it.
+async fn author(agent: &NanoAgent, approved: bool) -> laravel::Result<Author> {
+    let on_behalf = match &agent.team {
+        Some(team) => delegation::on_behalf(&team.run).await?,
+        None => None,
+    };
+
+    Ok(Author::Nano {
         in_routine: agent.in_routine,
         after_outside: agent.gate.has_outside(),
         approved,
-    }
+        on_behalf: on_behalf.map(|on_behalf| OnBehalf {
+            mode: agent.gate.mode(),
+            ..on_behalf
+        }),
+    })
 }
 
 /// A routine that nobody checked brings in whatever it was made from, however clean the chat was.
@@ -181,7 +220,7 @@ async fn outcome(agent: &NanoAgent, saved: Saved) -> laravel::Result<Value> {
         )),
         Saved::Refused(refused) => Err(laravel::abort_with(
             422,
-            format!("Nothing was saved. {} (when.{})", refused.message, refused.field),
+            format!("Nothing was saved. {} ({})", refused.message, refused.field),
         )),
     }
 }
@@ -195,9 +234,26 @@ async fn describe(routine: &Routine) -> laravel::Result<Value> {
         "name": routine.name,
         "instruction": routine.instruction,
         "active": routine.active,
-        "when": routine.schedule.written(&zone),
+        "when": routine.timers.written(&zone),
+        "only_when": routine.only_when,
+        "webhook": door(routine.webhook_id.is_some(), routine.encrypted_webhook_key.is_some()),
+        "github": routine.github_events,
+        "github_address": door(routine.github_id.is_some(), routine.encrypted_github_secret.is_some()),
         "next_run": routine
             .next_run_at
             .map(|next| next.to_zoned_datetime(zone.clone()).strftime("%A %Y-%m-%dT%H:%M, %Q").to_string()),
     }))
+}
+
+/// What a nano gets to know about an address that starts its routine. It never sees the address or the
+/// key, because whoever has those can start it.
+fn door(is_open: bool, has_key: bool) -> &'static str {
+    match (is_open, has_key) {
+        (false, _) => "off",
+        (true, true) => "on",
+        (true, false) => {
+            "not ready: your owner still has to open this routine under Routines, make its key there, and paste \
+             that and the address in the other app"
+        }
+    }
 }

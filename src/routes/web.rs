@@ -5,12 +5,14 @@ use laravel::session::StartSession;
 
 use crate::actions::sign_ins;
 use crate::http::handlers::{
-    approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computers, connection_checks,
-    connection_sign_ins, connection_tests, connection_tools, connections, feed, files, images, memories, messages,
-    model_choices, model_connections, nanos, notifications, page_links, page_versions, pages, push_subscriptions,
-    registrations, routine_runs, routine_webhooks, routines, screens, screenshots, sessions, settings, shared_memories,
-    skill_imports, skill_settings, skill_updates, skill_vouches, skills, starter_skills, stops, telegram_accounts,
-    telegram_bots, telegram_codes, timezones, uploads, usage, vouches, watches,
+    approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computer_places, computers,
+    connection_checks, connection_sign_ins, connection_tests, connection_tools, connections, feed, files,
+    group_messages, group_stops, groups, images, memories, messages, model_choices, model_connections, nanos,
+    notifications, old_files, page_links, page_versions, pages, place_computers, place_files, place_keys, place_tests,
+    push_subscriptions, registrations, routine_github, routine_runs, routine_webhooks, routines, screens, screenshots,
+    sessions, settings, shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
+    starter_skills, stops, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, vouches,
+    watches,
 };
 use crate::http::middleware::{limit_pictures, limit_visits, refuse_nanos_browser};
 use crate::services::chatgpt::CALLBACK_PATH;
@@ -51,6 +53,7 @@ pub fn routes(route: &mut Router) {
         route
             .delete("/nanos/{nano}/computer", computers::destroy)
             .middleware(Timeout::after(2.minutes()));
+        route.post("/nanos/{nano}/computer/files", old_files::store);
         route.get("/nanos/{nano}/files", files::show);
         route
             .post("/nanos/{nano}/files", files::store)
@@ -68,6 +71,14 @@ pub fn routes(route: &mut Router) {
         route.patch("/memories/{memory}", memories::update);
         route.delete("/memories/{memory}", memories::destroy);
 
+        route.get("/groups/new", groups::create);
+        route.post("/groups", groups::store);
+        route.get("/groups/{group}", groups::show);
+        route.patch("/groups/{group}", groups::update);
+        route.delete("/groups/{group}", groups::destroy);
+        route.post("/groups/{group}/messages", group_messages::store);
+        route.post("/groups/{group}/stop", group_stops::store);
+
         route.post("/nanos/{nano}/routines", routines::store);
         route.patch("/routines/{routine}", routines::update);
         route.delete("/routines/{routine}", routines::destroy);
@@ -76,6 +87,8 @@ pub fn routes(route: &mut Router) {
         route.post("/routines/{routine}/vouch", vouches::store);
         route.post("/routines/{routine}/webhook", routine_webhooks::store);
         route.delete("/routines/{routine}/webhook", routine_webhooks::destroy);
+        route.post("/routines/{routine}/github", routine_github::store);
+        route.delete("/routines/{routine}/github", routine_github::destroy);
 
         route.get("/pages/{page}", pages::show);
         route.patch("/pages/{page}", pages::update);
@@ -115,6 +128,21 @@ pub fn routes(route: &mut Router) {
         route.delete("/settings/models/{model_connection}", model_connections::destroy);
         route.post("/settings/models/{model_connection}/test", connection_tests::store);
         route.put("/settings/main-model", model_choices::main);
+        route.get("/settings/computers", computer_places::index);
+        // Every nano's computer is stopped first...
+        route
+            .put("/settings/computers", computer_places::update)
+            .middleware(Timeout::after(2.minutes()));
+        route.put("/settings/computers/{place}/key", place_keys::update);
+        route.delete("/settings/computers/{place}/key", place_keys::destroy);
+        // A new machine may have to download the image...
+        route
+            .post("/settings/computers/{place}/test", place_tests::store)
+            .middleware(Timeout::after(6.minutes()));
+        route
+            .delete("/settings/computers/{place}", place_computers::destroy)
+            .middleware(Timeout::after(5.minutes()));
+        route.post("/settings/computers/{place}/files", place_files::store);
         route.get("/settings/timezone", timezones::show);
         route.put("/settings/timezone", timezones::update);
         route.get("/settings/approvals", approval_settings::index);
@@ -173,7 +201,8 @@ pub fn routes(route: &mut Router) {
 
     // Answers guests itself, so logging in never lands someone on a stream...
     route.get("/feed", feed::show);
-    route.get("/nanos/{nano}/watch", watches::show);
+    route.get("/nanos/{nano}/watch", watches::nano);
+    route.get("/groups/{group}/watch", watches::group);
 
     route.fallback(async || laravel::abort(404));
 }

@@ -12,57 +12,80 @@ import {
 import { pick } from '@/lib/files';
 
 const file = (name: string) => pick(new File(['x'], name));
-const names = (nanoId: number) => readDraft(nanoId).picks.map((picked) => picked.file.name);
+const names = (chat: string) => readDraft(chat).picks.map((picked) => picked.file.name);
 
 test('each nano has its own draft', () => {
-    changeDraft(1, () => ({ text: 'One' }));
-    changeDraft(2, () => ({ text: 'Two' }));
+    changeDraft('/nanos/1', () => ({ text: 'One' }));
+    changeDraft('/nanos/2', () => ({ text: 'Two' }));
 
-    expect(readDraft(1).text).toBe('One');
-    expect(readDraft(2).text).toBe('Two');
+    expect(readDraft('/nanos/1').text).toBe('One');
+    expect(readDraft('/nanos/2').text).toBe('Two');
 });
 
 test('what is added while sending stays', () => {
-    changeDraft(3, () => ({ text: 'Sent', picks: [file('sent.txt')] }));
-    expect(startSending(3).text).toBe('Sent');
-    changeDraft(3, ({ picks }) => ({ text: 'Next', picks: [...picks, file('next.txt')] }));
-    finishSending(3);
+    changeDraft('/nanos/3', () => ({ text: 'Sent', picks: [file('sent.txt')] }));
+    expect(startSending('/nanos/3').text).toBe('Sent');
+    changeDraft('/nanos/3', ({ picks }) => ({ text: 'Next', picks: [...picks, file('next.txt')] }));
+    finishSending('/nanos/3');
 
-    expect(readDraft(3).text).toBe('Next');
-    expect(names(3)).toEqual(['next.txt']);
-    expect(readDraft(3).sending).toBeUndefined();
+    expect(readDraft('/nanos/3').text).toBe('Next');
+    expect(names('/nanos/3')).toEqual(['next.txt']);
+    expect(readDraft('/nanos/3').sending).toBeUndefined();
 });
 
 test('a message that did not arrive comes back first', () => {
-    changeDraft(4, () => ({ text: 'Sent', picks: [file('sent.txt')] }));
-    startSending(4);
-    changeDraft(4, ({ picks }) => ({ text: 'Next', picks: [...picks, file('next.txt')] }));
-    returnSending(4, 'No connection.');
+    changeDraft('/nanos/4', () => ({ text: 'Sent', picks: [file('sent.txt')] }));
+    startSending('/nanos/4');
+    changeDraft('/nanos/4', ({ picks }) => ({ text: 'Next', picks: [...picks, file('next.txt')] }));
+    returnSending('/nanos/4', 'No connection.');
 
-    expect(readDraft(4).text).toBe('Sent\nNext');
-    expect(names(4)).toEqual(['sent.txt', 'next.txt']);
-    expect(readDraft(4).problem).toBe('No connection.');
+    expect(readDraft('/nanos/4').text).toBe('Sent\nNext');
+    expect(names('/nanos/4')).toEqual(['sent.txt', 'next.txt']);
+    expect(readDraft('/nanos/4').problem).toBe('No connection.');
 });
 
 test('leaving keeps the text, and a message on its way', () => {
-    changeDraft(5, () => ({ text: 'Sent', picks: [file('sent.txt')] }));
-    startSending(5);
-    changeDraft(5, () => ({ text: 'Next', picks: [file('next.txt')] }));
-    leaveDraft(5);
+    changeDraft('/nanos/5', () => ({ text: 'Sent', picks: [file('sent.txt')] }));
+    startSending('/nanos/5');
+    changeDraft('/nanos/5', () => ({ text: 'Next', picks: [file('next.txt')] }));
+    leaveDraft('/nanos/5');
 
-    expect(readDraft(5).text).toBe('Next');
-    expect(names(5)).toEqual([]);
+    expect(readDraft('/nanos/5').text).toBe('Next');
+    expect(names('/nanos/5')).toEqual([]);
 
-    returnSending(5, 'No connection.');
-    expect(names(5)).toEqual(['sent.txt']);
+    returnSending('/nanos/5', 'No connection.');
+    expect(names('/nanos/5')).toEqual(['sent.txt']);
+});
+
+test('picked mentions go with their message', () => {
+    changeDraft('/groups/1', () => ({
+        text: '@Scout',
+        mentions: [{ id: 7, name: 'Scout', at: 0 }],
+    }));
+    expect(startSending('/groups/1').mentions).toMatchObject([{ id: 7 }]);
+    expect(readDraft('/groups/1').mentions).toEqual([]);
+    changeDraft('/groups/1', () => ({
+        text: 'Hi @Rex',
+        mentions: [{ id: 8, name: 'Rex', at: 3 }],
+    }));
+
+    returnSending('/groups/1', 'No connection.');
+    // The first message goes in front, so what was picked since moves along...
+    expect(readDraft('/groups/1')).toMatchObject({
+        text: '@Scout\nHi @Rex',
+        mentions: [
+            { id: 7, at: 0 },
+            { id: 8, at: 10 },
+        ],
+    });
 });
 
 describe('a reload of the page', () => {
     const kept = new Map<string, string>();
     const answers = { key: '4-0', by: 'assistant', text: 'The plan' } as const;
     // What the next page would find...
-    const reloaded = (nanoId: number) => {
-        const [text = '{}'] = [kept.get(`draft-${nanoId}`)];
+    const reloaded = (chat: string) => {
+        const [text = '{}'] = [kept.get(`draft-${chat}`)];
 
         return JSON.parse(text) as unknown;
     };
@@ -89,41 +112,51 @@ describe('a reload of the page', () => {
     });
 
     test('brings back the words and what they answer', () => {
-        kept.set('draft-6', JSON.stringify({ text: 'Yes', answers }));
+        kept.set('draft-/nanos/6', JSON.stringify({ text: 'Yes', answers }));
 
-        expect(readDraft(6)).toMatchObject({ text: 'Yes', answers, picks: [] });
-        changeDraft(6, () => ({ answers: undefined }));
-        expect(reloaded(6)).toEqual({ text: 'Yes' });
+        expect(readDraft('/nanos/6')).toMatchObject({ text: 'Yes', answers, picks: [] });
+        changeDraft('/nanos/6', () => ({ answers: undefined }));
+        expect(reloaded('/nanos/6')).toEqual({ text: 'Yes', mentions: [] });
     });
 
     test('keeps a message until the server has it', () => {
-        changeDraft(7, () => ({ text: 'Sent', answers }));
-        expect(startSending(7).answers).toEqual(answers);
-        expect(readDraft(7).answers).toBeUndefined();
-        expect(reloaded(7)).toEqual({ text: 'Sent', answers });
+        changeDraft('/nanos/7', () => ({ text: 'Sent', answers }));
+        expect(startSending('/nanos/7').answers).toEqual(answers);
+        expect(readDraft('/nanos/7').answers).toBeUndefined();
+        expect(reloaded('/nanos/7')).toEqual({ text: 'Sent', mentions: [], answers });
 
-        returnSending(7, 'No connection.');
-        expect(readDraft(7)).toMatchObject({ text: 'Sent', answers });
+        returnSending('/nanos/7', 'No connection.');
+        expect(readDraft('/nanos/7')).toMatchObject({ text: 'Sent', answers });
 
-        startSending(7);
-        finishSending(7);
-        expect(kept.has('draft-7')).toBe(false);
+        startSending('/nanos/7');
+        finishSending('/nanos/7');
+        expect(kept.has('draft-/nanos/7')).toBe(false);
+    });
+
+    test('still knows who was picked after a reload', () => {
+        const mentions = [{ id: 7, name: 'Scout', at: 0 }];
+
+        changeDraft('/groups/2', () => ({ text: '@Scout go', mentions }));
+        const saved = kept.get('draft-/groups/2') ?? '';
+        kept.set('draft-/groups/3', saved);
+
+        expect(readDraft('/groups/3')).toMatchObject({ text: '@Scout go', mentions });
     });
 
     test('leaves nothing after logging out', () => {
-        changeDraft(9, () => ({ text: 'Private' }));
+        changeDraft('/nanos/9', () => ({ text: 'Private' }));
         // From before the page was loaded again, in a chat nobody has opened since...
-        kept.set('draft-10', JSON.stringify({ text: 'Private too' }));
+        kept.set('draft-/nanos/10', JSON.stringify({ text: 'Private too' }));
         kept.set('theme', 'dark');
         forgetDrafts();
 
         expect([...kept.keys()]).toEqual(['theme']);
-        expect(readDraft(9).text).toBe('');
+        expect(readDraft('/nanos/9').text).toBe('');
     });
 
     test('shrugs off something it can’t read', () => {
-        kept.set('draft-8', '{');
+        kept.set('draft-/nanos/8', '{');
 
-        expect(readDraft(8).text).toBe('');
+        expect(readDraft('/nanos/8').text).toBe('');
     });
 });

@@ -92,7 +92,7 @@ impl FileStream {
                 &[],
                 DOWNLOAD_TIME_LIMIT,
                 (SCRIPT, arguments.as_slice()),
-                &[],
+                None,
                 None,
             )
             .await?;
@@ -148,7 +148,7 @@ impl Sandbox {
         self.start(name).await?;
         let path = WorkspacePath::file(path)?;
 
-        match &self.mode {
+        match &*self.here()? {
             Mode::Docker(docker) => {
                 script(docker, name, "clear", &path, "0", &[], 0).await?;
             }
@@ -164,13 +164,14 @@ impl Sandbox {
     pub async fn view_folder(&self, name: &str, folder: &str) -> laravel::Result<Folder> {
         let path = WorkspacePath::folder(folder)?;
 
-        let docker = match &self.mode {
-            Mode::Docker(docker) => docker,
+        let mode = self.here()?;
+        let docker = match &*mode {
+            Mode::Docker(docker) => docker.for_looking(),
             Mode::Fake(fake) => return fake.list(&path.folder).ok_or_else(|| path.explain(None)),
         };
 
         let limit = (MAX_ENTRIES + 1).to_string();
-        let listing = script(docker, name, "list", &path, &limit, &[], MAX_LISTING_BYTES).await?;
+        let listing = script(&docker, name, "list", &path, &limit, &[], MAX_LISTING_BYTES).await?;
 
         Ok(Folder::parse(&listing))
     }
@@ -178,8 +179,9 @@ impl Sandbox {
     pub async fn view_file(&self, name: &str, path: &str, limit: usize) -> laravel::Result<Vec<u8>> {
         let path = WorkspacePath::file(path)?;
 
-        let docker = match &self.mode {
-            Mode::Docker(docker) => docker,
+        let mode = self.here()?;
+        let docker = match &*mode {
+            Mode::Docker(docker) => docker.for_looking(),
             Mode::Fake(fake) => {
                 return fake
                     .read(&path.full())
@@ -189,7 +191,7 @@ impl Sandbox {
         };
 
         // The size and its line break come before the contents...
-        let output = script(docker, name, "read", &path, &limit.to_string(), &[], limit + 32).await?;
+        let output = script(&docker, name, "read", &path, &limit.to_string(), &[], limit + 32).await?;
         let start = output.iter().position(|byte| *byte == b'\n').map_or(0, |end| end + 1);
 
         Ok(output[start..].to_vec())
@@ -199,8 +201,8 @@ impl Sandbox {
     pub async fn stream_file(&self, name: &str, path: &str) -> laravel::Result<FileStream> {
         let path = WorkspacePath::file(path)?;
 
-        match &self.mode {
-            Mode::Docker(docker) => FileStream::open(docker, name, &path, MAX_DOWNLOAD_BYTES).await,
+        match &*self.here()? {
+            Mode::Docker(docker) => FileStream::open(&docker.for_looking(), name, &path, MAX_DOWNLOAD_BYTES).await,
             Mode::Fake(fake) => {
                 let bytes = fake.read(&path.full()).ok_or_else(|| path.explain(Some(40)))?;
 
@@ -222,7 +224,8 @@ impl Sandbox {
     pub async fn delete_file(&self, name: &str, path: &str) -> laravel::Result<()> {
         let path = WorkspacePath::file(path)?;
 
-        let docker = match &self.mode {
+        let mode = self.here()?;
+        let docker = match &*mode {
             Mode::Docker(docker) => docker,
             Mode::Fake(fake) => return fake.delete(&path.full()).ok_or_else(|| path.explain(Some(40))),
         };
@@ -239,7 +242,8 @@ impl Sandbox {
             return Err(path.explain(Some(43)));
         }
 
-        let docker = match &self.mode {
+        let mode = self.here()?;
+        let docker = match &*mode {
             Mode::Docker(docker) => docker,
             Mode::Fake(fake) if fake.write(path.full(), bytes, action != "add") => return Ok(()),
             Mode::Fake(_) => return Err(path.explain(Some(42))),

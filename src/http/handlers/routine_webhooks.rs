@@ -1,7 +1,7 @@
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use crate::actions::routines;
+use crate::actions::routines::{self, Author, Change, Door};
 use crate::models::{Routine, RoutinePolicy, User};
 
 /// Give a routine a webhook, or a new key for the one it has.
@@ -10,7 +10,7 @@ use crate::models::{Routine, RoutinePolicy, User};
 pub async fn store(Authenticated(user): Authenticated<User>, routine: Routine) -> laravel::Result<Json<Value>> {
     user.authorize(RoutinePolicy::manage, &routine).await?;
 
-    let opened = routines::open_webhook(&routine).await?;
+    let opened = routines::make_key(&routine, Door::Webhook).await?;
 
     Ok(Json(json!({ "key": opened.key, "version": opened.version })))
 }
@@ -18,7 +18,11 @@ pub async fn store(Authenticated(user): Authenticated<User>, routine: Routine) -
 pub async fn destroy(Authenticated(user): Authenticated<User>, routine: Routine) -> laravel::Result<Redirect> {
     user.authorize(RoutinePolicy::manage, &routine).await?;
 
-    routines::close_webhook(&routine).await?;
+    let off = Change {
+        webhook: Some(false),
+        ..Change::default()
+    };
+    routines::change(&routine, &off, Author::Owner).await?;
 
     Ok(Redirect::back())
 }

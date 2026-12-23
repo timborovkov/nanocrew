@@ -1,6 +1,7 @@
 /*
  * The parts of a chat. What goes in a `chat-log` says who it's from in `data-from`: `nano`, `owner`,
- * `tool` or `card`. The space around it and the corners of its bubbles follow from that.
+ * `peer` for another nano's words, `tool` or `card`. A `speaker` names whose words follow, and a `note`
+ * belongs to what's above it. The space around it and the corners of its bubbles follow from that.
  */
 @utility chat-column {
     @apply mx-auto w-full max-w-(--chat-column) px-4;
@@ -22,6 +23,11 @@
         > [data-from='nano'] + [data-from='nano'],
         > [data-from='owner'] + [data-from='owner'],
         > [data-from='tool'] + [data-from='tool'] {
+            @apply mt-1;
+        }
+
+        > [data-from='speaker'] + *,
+        > * + [data-from='note'] {
             @apply mt-1;
         }
     }
@@ -54,7 +60,7 @@
             @apply opacity-100;
         }
 
-        [data-from='nano'] & {
+        :is([data-from='nano'], [data-from='peer']) & {
             @apply left-full ml-1;
         }
 
@@ -76,7 +82,7 @@
         .chat-actions {
             position-anchor: --last-bubble;
 
-            [data-from='nano'] & {
+            :is([data-from='nano'], [data-from='peer']) & {
                 left: anchor(right);
             }
 

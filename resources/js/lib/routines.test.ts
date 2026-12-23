@@ -1,10 +1,15 @@
 import { expect, test } from 'bun:test';
 
 import {
+    askedFor,
     asksMore,
     changes,
     currentRun,
+    isUnchecked,
+    listEvents,
     newKey,
+    onGithub,
+    runMode,
     summarise,
     whatIsNext,
     whyRefused,
@@ -20,6 +25,7 @@ const run = (status: RoutineRun['status']): RoutineRun => ({
     reached_limit: false,
     started_at: '2027-01-08T08:00:00Z',
     webhook: false,
+    github_event: null,
 });
 
 const routine: Routine = {
@@ -27,7 +33,9 @@ const routine: Routine = {
     name: 'News',
     instruction: 'Go.',
     unchecked: false,
-    when: switchTo('manual', NEW_WHEN),
+    on_behalf: null,
+    when: [],
+    only_when: [],
     active: true,
     to_telegram: false,
     next_run_at: null,
@@ -35,7 +43,14 @@ const routine: Routine = {
     over: false,
     webhook_id: null,
     webhook_version: 0,
+    webhook_has_key: false,
+    github_id: null,
+    github_version: 0,
+    github_has_key: false,
+    github_events: [],
+    waiting: 0,
     runs: [],
+    skipped: [],
 };
 
 test('a routine is on the run that has not ended', () => {
@@ -47,14 +62,23 @@ test('a routine is on the run that has not ended', () => {
 
 test('the summary says what starts it', () => {
     expect(summarise(routine)).toBe('Only when you start it');
-    expect(summarise({ ...routine, webhook_id: 'a' })).toBe('When its webhook is called');
+    expect(summarise({ ...routine, webhook_id: 'a' })).toBe('Started by webhook');
+    expect(summarise({ ...routine, webhook_id: 'a', github_id: 'b' })).toBe(
+        'Started by webhook or GitHub',
+    );
     expect(
         summarise({
             ...routine,
             webhook_id: 'a',
-            when: { ...routine.when, kind: 'hourly', minute: 0 },
+            when: [switchTo('hourly', NEW_WHEN)],
         }),
     ).toBe('Every hour, or by webhook');
+    expect(
+        summarise({
+            ...routine,
+            when: [switchTo('hourly', NEW_WHEN), switchTo('interval', NEW_WHEN)],
+        }),
+    ).toBe('Every hour; Every hour');
     expect(summarise({ ...routine, gave_up: true })).toStartWith('Paused');
 });
 
@@ -72,14 +96,21 @@ test('what comes next is the run it is on, before anything else', () => {
 
 test('a key is only shown while it works', () => {
     const made = { key: 'secret', version: 2 };
-    const open = { ...routine, webhook_id: 'a' };
+    const open = { id: 'a', version: 1, hasKey: true };
 
     // The answer may come before the page knows about the new key.
-    expect(newKey({ ...open, webhook_version: 1 }, made)).toBe('secret');
-    expect(newKey({ ...open, webhook_version: 2 }, made)).toBe('secret');
-    expect(newKey({ ...open, webhook_version: 3 }, made)).toBeUndefined();
-    expect(newKey({ ...routine, webhook_version: 2 }, made)).toBeUndefined();
+    expect(newKey(open, made)).toBe('secret');
+    expect(newKey({ ...open, version: 2 }, made)).toBe('secret');
+    expect(newKey({ ...open, version: 3 }, made)).toBeUndefined();
+    expect(newKey({ ...open, version: 2, id: null }, made)).toBeUndefined();
     expect(newKey(open, null)).toBeUndefined();
+});
+
+test('what happened on GitHub is said in words', () => {
+    expect(onGithub('pull_request')).toBe('GitHub pull request');
+    expect(onGithub('issues')).toBe('GitHub issue');
+    expect(onGithub('push')).toBe('GitHub push');
+    expect(listEvents(['pull_request', 'push'])).toBe('pushes, pull requests');
 });
 
 test('a webhook says when calls are refused', () => {
@@ -89,13 +120,23 @@ test('a webhook says when calls are refused', () => {
 });
 
 test('only what changed is saved', () => {
-    const before = { name: 'News', instruction: 'Go.', when: NEW_WHEN, to_telegram: false };
+    const before = {
+        name: 'News',
+        instruction: 'Go.',
+        when: [NEW_WHEN],
+        only_when: [],
+        to_telegram: false,
+    };
 
-    expect(changes(before, { ...before, when: { ...NEW_WHEN } })).toEqual({});
+    expect(changes(before, { ...before, when: [{ ...NEW_WHEN }] })).toEqual({});
     expect(changes(before, { ...before, name: 'Weather' })).toEqual({ name: 'Weather' });
+    expect(changes(before, { ...before, only_when: ['', ' '] })).toEqual({});
+    expect(changes(before, { ...before, only_when: ['urgent', ''] })).toEqual({
+        only_when: ['urgent'],
+    });
     expect(changes(before, { ...before, to_telegram: true })).toEqual({ to_telegram: true });
-    expect(changes(before, { ...before, when: { ...NEW_WHEN, time: '10:00' } })).toEqual({
-        when: { ...NEW_WHEN, time: '10:00' },
+    expect(changes(before, { ...before, when: [{ ...NEW_WHEN, time: '10:00' }] })).toEqual({
+        when: [{ ...NEW_WHEN, time: '10:00' }],
     });
 });
 
@@ -109,4 +150,18 @@ test('an unchecked routine explains the questions nobody answered', () => {
     expect(asksMore(asked, 'never')).toBe(false);
     expect(asksMore({ ...routine, unchecked: true, runs: [run('completed')] }, 'auto')).toBe(false);
     expect(asksMore({ ...routine, runs: [expired] }, 'auto')).toBe(false);
+});
+
+test('a routine says whose request it goes by', () => {
+    expect(askedFor({ name: 'Pip', mode: 'ask' })).toContain(
+        'Pip asked for this, so its runs ask you',
+    );
+    expect(askedFor({ name: 'Pip', mode: 'auto' })).toContain('a model checks');
+    expect(runMode('never', { on_behalf: { nano_id: 1, name: 'Pip', mode: 'ask' } })).toBe('ask');
+    expect(runMode('auto', routine)).toBe('auto');
+    expect(isUnchecked(routine)).toBe(false);
+    expect(isUnchecked({ ...routine, on_behalf: { nano_id: 1, name: 'Pip', mode: 'never' } })).toBe(
+        true,
+    );
+    expect(askedFor({ name: 'Pip', mode: 'never' })).toContain('a connection that Pip can’t');
 });

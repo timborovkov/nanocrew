@@ -7,7 +7,10 @@ import { cn } from '@/lib/utils';
 interface Props {
     /** Its key in the chat, so something else can point to it. */
     name: string;
-    from: 'nano' | 'owner';
+    /** A peer is another nano, whose words came into this nano's chat. */
+    from: 'nano' | 'owner' | 'peer';
+    /** What a screen reader calls it, when that isn't plain from the side it's on. */
+    label?: string;
     /** What copying it gives, all of it, however many bubbles it's shown in. */
     text: string;
     /** Above the message, such as what it belongs to. */
@@ -29,6 +32,7 @@ interface Props {
 export default function Message({
     name,
     from,
+    label,
     text,
     heading,
     quote,
@@ -42,14 +46,14 @@ export default function Message({
         <article
             id={messageId(name)}
             tabIndex={-1}
-            aria-label={isOwn ? 'Your message' : 'Nano’s message'}
+            aria-label={label ?? (isOwn ? 'Your message' : 'Nano’s message')}
             data-from={from}
             className={cn('chat-message group/message', isOwn && 'self-end')}
         >
             {heading && (
                 <p
                     className={cn(
-                        'mb-1 flex items-center gap-1.5 px-1 text-label text-muted-foreground',
+                        'mb-1 flex max-w-full items-center gap-1.5 px-1 text-label text-muted-foreground',
                         isOwn && 'justify-end',
                     )}
                 >
@@ -62,7 +66,12 @@ export default function Message({
                 <MessageActions text={text} onReply={onReply} />
             </div>
             {note && (
-                <p className="mt-1 text-right text-label wrap-anywhere text-muted-foreground">
+                <p
+                    className={cn(
+                        'mt-1 px-1 text-label wrap-anywhere text-muted-foreground',
+                        isOwn && 'text-right',
+                    )}
+                >
                     {note}
                 </p>
             )}

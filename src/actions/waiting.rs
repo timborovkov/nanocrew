@@ -9,7 +9,7 @@ use laravel::db::{self, values};
 
 use crate::actions::approvals;
 use crate::actions::transcripts::{SET_ASIDE, Transcript, declined};
-use crate::actions::unread_tools;
+use crate::actions::{groups, unread_tools};
 use crate::models::{Nano, Person, Run, RunStatus};
 use crate::services::approvals::Declared;
 
@@ -176,7 +176,8 @@ async fn insert(nano: &Nano, like: &Row, status: &str, content: &str, payload: &
     Ok(())
 }
 
-/// The runs with a step their owner hasn't answered, or whose answer hasn't been acted on.
+/// The runs with a step their owner hasn't answered, or whose answer hasn't been acted on, in any of
+/// the nano's chats.
 async fn open(nano: &Nano) -> laravel::Result<Vec<Run>> {
     Run::query()
         .filter(Run::nano_id.eq(nano.id))
@@ -185,6 +186,27 @@ async fn open(nano: &Nano) -> laravel::Result<Vec<Run>> {
         .order_by(Run::id.asc())
         .get()
         .await
+}
+
+/// Those in the chat the nano is loaded for.
+async fn open_here(nano: &Nano) -> laravel::Result<Vec<Run>> {
+    let group_id = groups::chat_of(nano).await?;
+    let mut runs = open(nano).await?;
+    runs.retain(|run| run.group_id == group_id);
+
+    Ok(runs)
+}
+
+/// The step a run waits on, if the nano is still in that chat.
+async fn step_of(nano: &Nano, run: &Run) -> laravel::Result<Option<(Nano, Step)>> {
+    let Some(message_id) = run.waits_in else {
+        return Ok(None);
+    };
+    let Some(nano) = groups::present(nano, run.group_id).await? else {
+        return Ok(None);
+    };
+
+    Ok(Step::load(&nano, message_id).await?.map(|step| (nano, step)))
 }
 
 /// Whether a nano's browser may have been used since its owner was asked.
@@ -201,7 +223,7 @@ pub enum Moved {
 ///
 /// Returns what may have used the browser since its owner was asked.
 pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<Moved> {
-    let others: Vec<_> = open(nano)
+    let others: Vec<_> = open_here(nano)
         .await?
         .into_iter()
         .filter(|other| other.id != run.id)
@@ -228,7 +250,7 @@ pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<Moved> {
         let moved =
             if run.browser_taken || hands_over || called_since(nano, message_id, &Declared::MOVE_THE_BROWSER).await? {
                 Moved::Yes
-            } else if called_since(nano, message_id, &[Declared::COMMAND]).await? {
+            } else if called_since(nano, message_id, &Declared::RUN_COMMANDS).await? {
                 Moved::IfCommandsCan
             } else {
                 Moved::No
@@ -246,7 +268,8 @@ pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<Moved> {
 }
 
 /// Remember that a nano's owner takes control of its browser. Call it before they can do anything
-/// there, while nothing else can act on the nano. Every step that waits by then was asked about before.
+/// there, while nothing else can act on the nano. Every step that waits by then was asked about before,
+/// in any chat, because they all share one browser.
 pub async fn browser_taken(nano: &Nano) -> laravel::Result<()> {
     Run::query()
         .filter(Run::nano_id.eq(nano.id))
@@ -259,13 +282,16 @@ pub async fn browser_taken(nano: &Nano) -> laravel::Result<()> {
 }
 
 async fn called_since(nano: &Nano, message_id: u64, tools: &[&str]) -> laravel::Result<bool> {
-    let conversation_id = nano.conversation_id.as_str();
+    let nano_id = nano.id;
     // A call has its tool's name in quotes. Text can't, because the quotes would be escaped there...
     let tools: Vec<_> = tools.iter().map(|tool| format!("\"{tool}\"")).collect();
     let tools = serde_json::to_string(&tools)?;
     let calls = db::query!(
         "SELECT COUNT(*) FROM agent_conversation_messages AS messages, json_each({tools}) AS tools
-        WHERE messages.conversation_id = {conversation_id} AND messages.id > {message_id}
+        WHERE messages.conversation_id IN (
+            SELECT conversation_id FROM nanos WHERE id = {nano_id}
+            UNION ALL SELECT conversation_id FROM seats WHERE nano_id = {nano_id}
+        ) AND messages.id > {message_id}
         AND messages.role = 'assistant' AND instr(messages.payload, tools.value) > 0"
     )
     .scalar::<i64>()
@@ -308,13 +334,14 @@ async fn set_aside(nano: &Nano, run: &Run) -> laravel::Result<()> {
     write_results(nano, &step.row, results, SET_ASIDE).await
 }
 
-/// Settle a run's step because its owner won't answer it any more. It never ran.
+/// Settle a run's step because its owner won't answer it any more. It never ran. `nano` is the one
+/// from its own chat, wherever the run is.
 pub async fn close(nano: &Nano, run: &Run) -> laravel::Result<()> {
-    let Some(message_id) = run.waits_in else {
+    if run.waits_in.is_none() {
         return Ok(());
-    };
+    }
 
-    if let Some(step) = Step::load(nano, message_id).await? {
+    if let Some((nano, step)) = step_of(nano, run).await? {
         let results: Vec<_> = step.open_calls().cloned().map(declined).collect();
 
         if let Some(row) = step.set_aside() {
@@ -326,7 +353,7 @@ pub async fn close(nano: &Nano, run: &Run) -> laravel::Result<()> {
                 })
                 .await?;
         } else if !results.is_empty() {
-            write_results(nano, &step.row, results, "completed").await?;
+            write_results(&nano, &step.row, results, "completed").await?;
         }
     }
 
@@ -364,9 +391,11 @@ pub async fn elsewhere(nano: &Nano, run: &Run) -> laravel::Result<Vec<Elsewhere>
     let mut calls = Vec::new();
 
     let theirs = |other: &Run| other.id != run.id && Person::from(other) == Person::from(run);
+    // Its own chat isn't always the one it's loaded for...
+    let nano = &Nano::find_or_fail(nano.id).await?;
 
     for other in open(nano).await?.into_iter().filter(theirs) {
-        if let Some(step) = Step::load(nano, other.waits_in.unwrap_or_default()).await? {
+        if let Some((_, step)) = step_of(nano, &other).await? {
             let is_marked = other.outside || unread_tools::were_told(&[other.id]).await?;
             let is_owners = other.is_owners_words() && !is_marked;
 
@@ -392,9 +421,9 @@ pub async fn has_takeover(nano: &Nano) -> laravel::Result<bool> {
     Ok(asked.any(|item| item.tool == "request_takeover"))
 }
 
-/// The latest step that waits, or 0. A run read everything before it, and isn't done with it.
+/// The latest step that waits in this chat, or 0. A run read everything before it, and isn't done with it.
 pub async fn latest(nano: &Nano) -> laravel::Result<u64> {
-    let steps = open(nano).await?;
+    let steps = open_here(nano).await?;
 
     Ok(steps.into_iter().filter_map(|run| run.waits_in).max().unwrap_or(0))
 }

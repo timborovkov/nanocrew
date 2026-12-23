@@ -1,10 +1,12 @@
+use std::collections::BTreeSet;
+
 use laravel::db::{self, values};
 use laravel::model::{create, update};
 use laravel::prelude::Inject;
 use laravel::time::Timestamp;
 
-use crate::actions::{routine_runs, routines, runs, steering, uploads, waiting};
-use crate::models::{ApprovalMode, Color, LeftoverComputer, Memory, Nano, Notify, Run, RunStatus, UsageRecord, User};
+use crate::actions::{delegation, groups, helpers, routine_runs, routines, runs, steering, uploads, waiting};
+use crate::models::{ApprovalMode, Color, Computer, Memory, Nano, Notify, Run, RunStatus, UsageRecord, User};
 use crate::services::sandbox::Sandbox;
 
 /// The participant type stored conversations are filed under.
@@ -25,6 +27,7 @@ pub struct Edit {
     pub name: Option<String>,
     pub role: Option<String>,
     pub job: Option<String>,
+    pub introduction: Option<String>,
     pub color: Option<Color>,
     pub glyph: Option<u32>,
     /// `Some(None)` goes back to the account's choice.
@@ -91,6 +94,7 @@ pub async fn edit(nano: &Nano, edit: &Edit) -> laravel::Result<bool> {
             (&edit.name, &nano.name),
             (&edit.role, &nano.role),
             (&edit.job, &nano.job),
+            (&edit.introduction, &nano.introduction),
         ]
         .into_iter()
         .any(|(new, now)| {
@@ -104,12 +108,14 @@ pub async fn edit(nano: &Nano, edit: &Edit) -> laravel::Result<bool> {
 
         let mut nano = nano;
         let (name, role, job) = (nano.name.clone(), nano.role.clone(), nano.job.clone());
+        let introduction = nano.introduction.clone();
         let (color, glyph, approval_mode, notify) = (nano.color, nano.glyph, nano.approval_mode, nano.notify);
 
         update!(nano {
             name: edit.name.clone().unwrap_or(name),
             role: edit.role.clone().unwrap_or(role),
             job: edit.job.clone().unwrap_or(job),
+            introduction: edit.introduction.clone().unwrap_or(introduction),
             color: edit.color.unwrap_or(color),
             glyph: edit.glyph.unwrap_or(glyph),
             approval_mode: edit.approval_mode.unwrap_or(approval_mode),
@@ -127,9 +133,14 @@ pub async fn edit(nano: &Nano, edit: &Edit) -> laravel::Result<bool> {
 ///
 /// The caller holds `Runner::reserve`, so nothing is running.
 pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
-    db::transaction(async |_tx| {
+    let aftermath = db::transaction(async |_tx| {
         // Nobody will answer these now, and they never ran...
         waiting::close_all(nano).await?;
+
+        // After a restart, a run that was cut off may still have some...
+        for run in &runs::unfinished(vec![nano.id]).await? {
+            helpers::end_with(run, RunStatus::Stopped).await?;
+        }
 
         update!(Nano::query().filter(Nano::id.eq(nano.id)) {
             archived_at: laravel::now(),
@@ -148,9 +159,12 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
         .await?;
 
         routines::set_aside(nano).await?;
-        steering::let_go(nano).await
+        steering::let_go(nano).await?;
+        delegation::leave(nano, "archived").await
     })
     .await?;
+
+    aftermath.carry_out().await?;
 
     // Commands can leave programs running in the background. Its files stay...
     if let Err(error) = sandbox.interrupt(&nano.sandbox).await {
@@ -198,21 +212,13 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
         })
         .await?;
 
-        db::table("agent_conversation_messages")
-            .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
-            .delete()
-            .await?;
+        let aftermath = delegation::leave(&nano, "deleted").await?;
 
-        db::table("agent_conversations")
-            .filter(db::col("id").eq(nano.conversation_id.as_str()))
-            .delete()
-            .await?;
+        groups::leave_all(&nano).await?;
+        groups::forget_conversation(&nano.conversation_id).await?;
+        nano.delete().await?;
 
-        if removed.is_err() {
-            create!(LeftoverComputer { sandbox: &nano.sandbox }).await?;
-        }
-
-        nano.delete().await
+        Ok(aftermath)
     })
     .await;
 
@@ -221,20 +227,23 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
         sandbox.unretire(&name).await;
     }
 
-    deleted?;
+    deleted?.carry_out().await?;
 
     // Afterwards, so a file sent meanwhile has no nano to belong to and cleans up after itself...
     uploads::remove_all(nano_id).await
 }
 
-/// Remove what `retire` couldn't. Otherwise the files stay for good, and on Railway a machine does too.
+/// Remove computers that belong to no nano, like what `retire` couldn't. Otherwise the files stay for
+/// good, and elsewhere a machine does too.
 pub async fn remove_leftover_computers(sandbox: Inject<Sandbox>) -> laravel::Result<()> {
-    for leftover in LeftoverComputer::query().get().await? {
-        match sandbox.retire(&leftover.sandbox).await {
-            Ok(()) => leftover.delete().await?,
-            Err(error) => {
-                tracing::warn!(sandbox = leftover.sandbox, %error, "still couldn't remove a deleted nano's computer");
-            }
+    let leftovers = db::query!("SELECT * FROM computers WHERE sandbox NOT IN (SELECT sandbox FROM nanos)")
+        .select_as::<Computer>()
+        .await?;
+    let names: BTreeSet<String> = leftovers.into_iter().map(|computer| computer.sandbox).collect();
+
+    for name in names {
+        if let Err(error) = sandbox.retire(&name).await {
+            tracing::warn!(sandbox = name, %error, "still couldn't remove a deleted nano's computer");
         }
     }
 

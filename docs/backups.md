@@ -11,7 +11,7 @@ This saves one file and prints where it is. Nanocrew can keep running. In the fi
 - the database, as it was at one moment, with your chats and your nanos' pages, their versions and pictures
 - the files you sent to nanos
 - the key that saved API keys are encrypted with
-- each nano's own files, from `/workspace`
+- each nano's own files, from `/workspace`, when nanos have their computers on the same machine. If they're in another place, the command makes you say `--without-workspaces`.
 
 > [!WARNING]
 > Whoever has this file has your key, your API keys and everything you told your nanos. Only its owner can read it, so keep it that way wherever you copy it, and encrypt it before it goes to a service you don't run.
@@ -29,7 +29,7 @@ Not in the file:
 - Your `.env`. Keep a copy of it too.
 - Anything a nano installed outside `/workspace`.
 - What nanos' browsers are signed in to. A nano that gets a new computer from a restore has to sign in again.
-- On Railway, nanos' own files. See [below](#on-railway).
+- Nanos' own files, if their computers are in another place, like [on Railway](#on-railway).
 
 A file that a nano is writing during the backup may be half written in it. If that matters, wait until your nanos are done.
 
@@ -66,7 +66,7 @@ docker compose run --rm nanocrew nanocrew restore --replace storage/backups/nano
 docker compose up --detach --wait
 ```
 
-Nanos you created after the backup are gone then, but their computers aren't. The command lists those, so you can delete them yourself. The replaced computers are deleted, and with them what their browsers were signed in to.
+Nanos you created after the backup are gone then, but their computers aren't. The command lists those, so you can delete them yourself. The replaced computers are deleted, and with them what their browsers were signed in to. Those in another place stay, and the command lists the ones Nanocrew forgets, because you may go on paying for them.
 
 > [!WARNING]
 > Nanocrew only looks for other databases in the same folder. If you copied this install, or keep an old database elsewhere, their nanos lose their files too.
