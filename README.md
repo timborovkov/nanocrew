@@ -19,10 +19,11 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Give a nano routines: work it does on a schedule, or when another app calls a webhook. Set them up yourself or ask in the chat
 - Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
+- Connect other services through MCP servers, such as GitHub, Linear and Notion. Choose which nanos may use them, and when they ask you first
 - Or sign in with ChatGPT and let your nanos use your Go, Plus, Pro or Business plan
 - See which models your nanos used, how many tokens, and about what it cost, and what's left on an OpenRouter key
 
-Not built yet: MCP and chats with several nanos.
+Not built yet: chats with several nanos.
 
 ## Run it
 
@@ -135,9 +136,12 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - On Auto a model decides, and it can be wrong. It asks you when it isn't sure, fails or takes too long.
 - Blocking a site covers the sites under it too. The nano's browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page and signs it out of the sites it was signed in to. A command can still reach it when the container has internet access.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
+- Connected services can read what a nano sends them, and what they send back is written by others. It's marked as untrusted, like web pages. A tool that's new or that changed asks you again, whatever you allowed before. What tools say about themselves is written by others too, so read it on the connection's page. Until you've looked at a tool as it is now, a nano that has it also asks before it saves to memory or sets up a routine on Ask, and the checking model looks at it on Auto.
+- Connections only go to addresses on the internet. To let the first account use a server on your own network, set `CONNECTIONS_ON_OWN_NETWORK=true` in `.env`.
+- Signing in to a service sends you back to `APP_URL`, so set that to the address you open Nanocrew at.
 - On Railway, `RAILWAY_SANDBOX_TOKEN` can change everything in its environment, so give Nanocrew a project of its own. Nanos never get the token, and their sandboxes are kept off the project's private network.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
-- Saved API keys are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again. A [backup](docs/backups.md) holds that key and everything else, so guard it like a password.
+- Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again. A [backup](docs/backups.md) holds that key and everything else, so guard it like a password.
 - A ChatGPT sign-in is saved the same way, and only ever used for its owner's nanos. Remove it in Settings, under Models, or disconnect Nanocrew in ChatGPT's settings.
 - Only the first account can connect a model server on Nanocrew's own network, such as Ollama on localhost. Others need a public `https://` address.
 - Nanocrew controls Docker, which is effectively root on the machine it runs on. Don't expose it to the internet without HTTPS in front.

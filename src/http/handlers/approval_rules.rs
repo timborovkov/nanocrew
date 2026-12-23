@@ -4,7 +4,7 @@ use laravel::validation::invalid;
 use super::approval_settings::index;
 use crate::actions::approvals;
 use crate::models::{ApprovalRule, ApprovalRulePolicy, Effect, RuleKind, User};
-use crate::services::approvals::{Declared, Reach, Site};
+use crate::services::approvals::{Declared, Reach, Site, is_connected};
 use crate::services::feed::Feed;
 
 #[laravel::input]
@@ -76,9 +76,11 @@ pub async fn destroy(
 }
 
 /// Whether a rule would do anything. A tool that only looks never asks, and one that saves for later
-/// keeps its check, so allowing those means nothing.
+/// keeps its check, so allowing those means nothing. A connected tool is allowed with its own rule,
+/// which knows its server.
 fn fits(kind: RuleKind, value: &str, effect: Effect) -> bool {
     match (kind, Declared::of(value).reach, effect) {
+        (RuleKind::Tool, _, Effect::Allow) if is_connected(value) => false,
         (RuleKind::Site, _, _) | (_, Reach::Acts | Reach::Visits(_), _) => true,
         (RuleKind::Tool, Reach::Unknown, _) => false,
         (RuleKind::Tool, _, effect) => effect != Effect::Allow,

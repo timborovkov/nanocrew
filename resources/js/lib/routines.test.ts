@@ -79,7 +79,11 @@ test('only what changed is saved', () => {
 test('an unchecked routine explains the questions nobody answered', () => {
     const expired = { ...run('stopped'), expired: true };
 
-    expect(asksMore({ ...routine, unchecked: true, runs: [run('completed'), expired] })).toBe(true);
-    expect(asksMore({ ...routine, unchecked: true, runs: [run('completed')] })).toBe(false);
-    expect(asksMore({ ...routine, runs: [expired] })).toBe(false);
+    const asked = { ...routine, unchecked: true, runs: [run('completed'), expired] };
+
+    expect(asksMore(asked, 'auto')).toBe(true);
+    expect(asksMore(asked, 'ask')).toBe(false);
+    expect(asksMore(asked, 'never')).toBe(false);
+    expect(asksMore({ ...routine, unchecked: true, runs: [run('completed')] }, 'auto')).toBe(false);
+    expect(asksMore({ ...routine, runs: [expired] }, 'auto')).toBe(false);
 });

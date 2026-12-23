@@ -42,10 +42,10 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
     let held = runs::held(nano).await?;
     let transcript = Transcript::load(nano).await?;
     let read = transcript.run_ids();
-    let questions = unfinished
-        .iter()
-        .find(|run| run.status == RunStatus::Waiting)
-        .map(|run| approvals::questions(run, transcript.pending_approvals()));
+    let questions = match unfinished.iter().find(|run| run.status == RunStatus::Waiting) {
+        Some(run) => Some(approvals::questions(nano, run, transcript.pending_approvals()).await?),
+        None => None,
+    };
 
     let working = questions.is_none() && !unfinished.is_empty();
 
@@ -68,7 +68,7 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
 
     Ok(Chat {
         approvals_in: transcript.latest_reply(),
-        entries: transcript.entries(&files),
+        entries: transcript.entries(nano, &files).await?,
         approval_offer: questions.as_deref().and_then(approvals::offer),
         approvals: questions.unwrap_or_default(),
         working,

@@ -17,9 +17,9 @@ use crate::actions::nanos::PARTICIPANT;
 use crate::actions::routine_runs;
 use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
-use crate::actions::uploads;
+use crate::actions::{connections, uploads};
 use crate::ai::memory::Shown;
-use crate::ai::{ChosenModel, NanoAgent, RunFailure};
+use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
 use crate::models::{Nano, Purpose, Reviewed, Run, RunStatus, Trigger};
 use crate::services::approvals::Declared;
 use crate::services::feed::Feed;
@@ -145,7 +145,7 @@ pub async fn answer(
             return Ok(false);
         };
 
-        let asked = approvals::questions(&run, transcript.pending_approvals());
+        let asked = approvals::questions(nano, &run, transcript.pending_approvals()).await?;
 
         // Some providers reuse the IDs of calls, so the message they're in has to match too...
         let same_calls = transcript.latest_reply() == Some(message_id)
@@ -178,6 +178,11 @@ pub async fn answer(
     .await?;
 
     if answered {
+        // Other pages show the rules too...
+        if answer == Answer::Always {
+            connections::tell(nano.user_id).await?;
+        }
+
         start(nano).await?;
     }
 
@@ -376,11 +381,16 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         .await?;
     }
 
+    let asked_about = reviewed.iter().flat_map(|items| items.iter());
+    let asked_about = asked_about.filter_map(|item| Some((item.tool.clone(), item.version.clone()?)));
+    let connections = Connections::of(&nano, &gate, &asked_about.collect()).await?;
+
     history::note_outside(&nano, run).await?;
 
     let earlier = history::Slot::default();
     let agent = || {
         NanoAgent::new(nano.clone(), browser)
+            .connected_to(connections.clone())
             .taking_in(steering(run, progress))
             .continuing(shown.clone(), gate.clone())
             .working_on(run, earlier.clone())
