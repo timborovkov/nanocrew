@@ -4,6 +4,7 @@ pub mod archive;
 pub mod chatgpt;
 pub mod feed;
 pub mod hidden;
+pub mod prices;
 pub mod providers;
 pub mod runner;
 pub mod sandbox;

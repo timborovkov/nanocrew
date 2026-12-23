@@ -156,6 +156,8 @@ const LIVE_PROPS = [
     'approvalModel',
     'approvalRules',
     'connections',
+    'nanoUsage',
+    'plans',
 ];
 
 function subscribe(listener: () => void): () => void {

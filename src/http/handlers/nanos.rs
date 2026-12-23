@@ -113,6 +113,7 @@ pub async fn show(
             routines => inertia::optional(async move || actions::routine_cards::load(&planned).await),
             memories => memories,
             memoryFitsShared => memory_fits_shared,
+            nanoUsage => actions::usage::of_nano(&nano).await?,
             accountApprovalMode => user.approval_mode,
             modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
         },

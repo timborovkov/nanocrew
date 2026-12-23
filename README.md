@@ -20,6 +20,7 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
 - Or sign in with ChatGPT and let your nanos use your Go, Plus, Pro or Business plan
+- See which models your nanos used, how many tokens, and about what it cost, and what's left on an OpenRouter key
 
 Not built yet: MCP and chats with several nanos.
 
@@ -53,6 +54,14 @@ Nanocrew controls Docker on your machine, to give each nano a container. **That 
 Settings go in a file called `.env` beside `compose.yaml`. After you change it, run `docker compose up --detach --wait` again.
 
 To use a ChatGPT plan, choose ChatGPT plan under Add provider and sign in. This uses OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source), which is a preview. OpenAI only sends you back to `127.0.0.1`, so if Nanocrew runs on another machine, your browser ends up at a page that can't load. Copy that page's address into Nanocrew to finish. A paid or hosted service built on Nanocrew needs OpenAI's approval first.
+
+### What it costs
+
+Settings, under Usage, counts every answer from a model. It starts with this version, so earlier work isn't there. An answer that was stopped or failed halfway may be missing or only partly counted, because the provider often doesn't say what it took.
+
+Costs are estimates. Nanocrew gets the public price list from [models.dev](https://models.dev) at most once a day and keeps the price an answer got. A model that isn't on the list yet is tried again for two weeks. Your provider's bill is what counts. What a ChatGPT plan covers is shown apart from what you spend.
+
+OpenRouter tells Nanocrew what's left on a key. The other providers don't tell a normal API key, and OpenAI doesn't let other apps see what's left of a ChatGPT plan, so for those you see what your nanos used.
 
 ### Give nanos more tools
 
