@@ -35,7 +35,7 @@ export default function ChatHeader({ nano, chat, openPanel, onOpenPanel }: Props
                 <Glyph seed={glyph} color={color} className="size-6" busy={chat.working} />
                 <h1 className="truncate text-body font-medium">{name}</h1>
                 {role && (
-                    <p className="hidden min-w-0 truncate text-body-sm text-muted-foreground md:block">
+                    <p className="hidden min-w-0 shrink-9999 truncate text-body-sm text-muted-foreground @xl/header:block">
                         {role}
                     </p>
                 )}
