@@ -4,12 +4,17 @@ use app::actions::computers;
 use app::actions::transcripts::Transcript;
 use app::ai::NanoAgent;
 use app::config::services::SandboxConfig;
+use app::http::handlers::feed;
 use app::models::{Nano, Screenshot, User};
+use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use futures_util::StreamExt;
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::Attachment;
 use laravel::testing::prelude::*;
+use tokio::sync::broadcast::Receiver;
+use tokio::time::timeout;
 
 async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
@@ -663,6 +668,189 @@ async fn the_panel_is_told_why_a_change_was_refused(app: Application) -> laravel
         "{}",
         refused.text()
     );
+
+    Ok(())
+}
+
+/// What the page says about a nano's computer: in the panel, and whether the chat waits for it.
+async fn shown(app: &Application, user: &User, nano: &Nano) -> (String, bool) {
+    let page = app.get(format!("/nanos/{}", nano.id)).acting_as(user).await;
+    let page = page.assert_inertia().reload_only(&["computer", "chat"]).await;
+    let state = page
+        .prop("computer.state")
+        .and_then(|state| state.as_str())
+        .unwrap_or_default();
+
+    (
+        state.to_owned(),
+        page.prop("chat.starting_computer") == Some(&json!(true)),
+    )
+}
+
+/// Wait until a computer begins to start, or is done with it.
+async fn change(starts: &mut Receiver<String>, nano: &Nano) {
+    let name = timeout(Duration::from_secs(5), starts.recv())
+        .await
+        .expect("a change in time")
+        .expect("a change");
+
+    assert_eq!(name, nano.sandbox);
+}
+
+#[laravel::test]
+async fn a_computer_that_takes_long_to_start_says_so(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(true).await?;
+    let (stranger, _) = self::nano(true).await?;
+    let mut starts = sandbox.starts();
+    let _fake = NanoAgent::fake()
+        .script([
+            Reply::call("run_command", json!({ "command": "ls" })),
+            Reply::call("run_command", json!({ "command": "ls" })),
+            Reply::text("Done."),
+        ])
+        .prevent_stray_prompts();
+    let held = sandbox.hold_starts().await;
+
+    assert_eq!(shown(&app, &user, &nano).await, ("off".to_owned(), false));
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .json(json!({ "message": "Go" }))
+        .await
+        .assert_redirect();
+    change(&mut starts, &nano).await;
+
+    assert_eq!(shown(&app, &user, &nano).await, ("starting".to_owned(), true));
+
+    // Only its owner's pages hear about it...
+    let told = computers::starting_changed(&nano.sandbox, user.id).await?;
+    assert!(matches!(told, Some(FeedEvent::Changed { nano_id }) if nano_id == nano.id));
+    assert!(computers::starting_changed(&nano.sandbox, stranger.id).await?.is_none());
+
+    drop(held);
+    change(&mut starts, &nano).await;
+
+    assert_eq!(shown(&app, &user, &nano).await, ("on".to_owned(), false));
+
+    // The second command finds it on, so there's nothing to say...
+    settle(&nano).await?;
+    assert_eq!(sandbox.commands().len(), 2);
+    assert!(starts.try_recv().is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_start_that_fails_is_over(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(true).await?;
+    let mut starts = sandbox.starts();
+    sandbox.break_down(sandbox.place(), true);
+
+    app.put(format!("/nanos/{}/computer", nano.id))
+        .acting_as(&user)
+        .json(json!({ "on": true }))
+        .await;
+
+    change(&mut starts, &nano).await;
+    change(&mut starts, &nano).await;
+    assert_eq!(shown(&app, &user, &nano).await, ("off".to_owned(), false));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn stop_ends_a_start(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(true).await?;
+    let mut starts = sandbox.starts();
+    let _fake = NanoAgent::fake()
+        .script([Reply::call("run_command", json!({ "command": "ls" }))])
+        .prevent_stray_prompts();
+    let _held = sandbox.hold_starts().await;
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .json(json!({ "message": "Go" }))
+        .await
+        .assert_redirect();
+    change(&mut starts, &nano).await;
+
+    app.post(format!("/nanos/{}/stop", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    assert_eq!(shown(&app, &user, &nano).await, ("off".to_owned(), false));
+    assert!(sandbox.commands().is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_second_start_joins_the_first(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(true).await?;
+    let mut starts = sandbox.starts();
+    let held = sandbox.hold_starts().await;
+    let looks = async {
+        change(&mut starts, &nano).await;
+        assert_eq!(shown(&app, &user, &nano).await.0, "starting");
+        drop(held);
+    };
+
+    let (first, second, ()) = tokio::join!(sandbox.start(&nano.sandbox), sandbox.start(&nano.sandbox), looks);
+    first?;
+    second?;
+
+    assert_eq!(shown(&app, &user, &nano).await.0, "on");
+    change(&mut starts, &nano).await;
+    assert!(starts.try_recv().is_err(), "it only started once");
+
+    Ok(())
+}
+
+/// What an open page of this person's hears once it has connected, until it has been quiet for a moment.
+async fn hears(user: User) -> laravel::Result<impl Future<Output = String>> {
+    let stream = feed::show(
+        Some(Authenticated(user)),
+        laravel::resolve::<Feed>().await?,
+        laravel::resolve::<Sandbox>().await?,
+    )
+    .await?;
+    let mut body = stream.into_response().into_http().into_body().into_data_stream();
+
+    Ok(async move {
+        let mut heard = String::new();
+
+        while let Ok(Some(Ok(part))) = timeout(Duration::from_millis(500), body.next()).await {
+            heard.push_str(&String::from_utf8_lossy(&part));
+        }
+
+        heard
+    })
+}
+
+#[laravel::test]
+async fn only_the_owners_open_pages_hear_about_a_start(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(true).await?;
+    let (stranger, _) = self::nano(true).await?;
+    let (own, other) = (hears(user).await?, hears(stranger).await?);
+
+    sandbox.start(&nano.sandbox).await?;
+
+    let (own, other) = tokio::join!(own, other);
+    let changed = format!(r#"{{"type":"changed","nano_id":{}}}"#, nano.id);
+    assert_eq!(
+        own.matches(&changed).count(),
+        2,
+        "when it begins and when it's done: {own}"
+    );
+    assert!(other.contains("connected"), "{other}");
+    assert!(!other.contains("changed"), "{other}");
 
     Ok(())
 }

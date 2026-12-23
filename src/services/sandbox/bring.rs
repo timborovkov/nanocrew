@@ -263,6 +263,7 @@ mod tests {
     use super::*;
     use crate::config::services::SandboxConfig;
     use crate::services::sandbox::docker::Host;
+    use crate::services::sandbox::starting::Starts;
 
     fn docker() -> Docker {
         let config = SandboxConfig {
@@ -276,12 +277,16 @@ mod tests {
         Docker::new(config, Host::Local)
     }
 
+    async fn start(docker: &Docker, name: &str) -> laravel::Result<()> {
+        docker.ensure_running(name, &Starts::default().begin(name)).await
+    }
+
     /// Two computers, after a command on each.
     async fn computers(docker: &Docker, commands: [&str; 2]) -> laravel::Result<[String; 2]> {
         let names = [(); 2].map(|()| format!("nanocrew-test-{}", laravel::str::uuid7()));
 
         for (name, command) in names.iter().zip(commands) {
-            docker.ensure_running(name).await?;
+            start(docker, name).await?;
             assert_eq!(docker.execute(name, command).await?.exit_code, Some(0), "{command}");
         }
 
@@ -330,7 +335,7 @@ mod tests {
         let brought = bring((&docker, &names[0]), (&docker, &names[1]), MAX_BYTES).await;
         let was_started = docker.is_running(&names[0]).await?;
         let after = docker.execute(&names[1], list).await?;
-        docker.ensure_running(&names[0]).await?;
+        start(&docker, &names[0]).await?;
         // Its owner may write to a folder that was closed...
         docker.execute(&names[0], "rm .nanocrew-left; chmod u+w closed").await?;
         let before = docker.execute(&names[0], list).await?;

@@ -8,7 +8,8 @@ use tokio::time::{Instant, timeout_at};
 
 use super::bringing::Before;
 use crate::models::{Nano, Screenshot};
-use crate::services::sandbox::{Browser, Folder, Sandbox};
+use crate::services::feed::FeedEvent;
+use crate::services::sandbox::{Browser, Folder, Sandbox, Stage};
 
 const MAX_PREVIEW_BYTES: usize = 256 * 1024;
 const KEPT_SCREENSHOTS: u64 = 50;
@@ -37,6 +38,9 @@ pub struct Computer {
 #[serde(rename_all = "snake_case")]
 enum State {
     On,
+    Starting,
+    /// Starting, and getting the nano's software first.
+    Downloading,
     Off,
     /// Docker isn't answering.
     Unavailable,
@@ -61,10 +65,15 @@ pub async fn load(nano: &Nano, sandbox: &Sandbox, folder: String, file: Option<S
     let deadline = Instant::now() + PATIENCE;
     let status = async { tokio::join!(sandbox.is_running(&nano.sandbox), sandbox.browser()) };
 
-    let (state, browser) = match timeout_at(deadline, status).await {
-        Ok((Ok(true), browser)) => (State::On, browser),
-        Ok((Ok(false), browser)) => (State::Off, browser),
-        Ok((Err(_), _)) | Err(_) => (State::Unavailable, Browser::Offline),
+    let (state, browser) = match sandbox.starting(&nano.sandbox) {
+        // It can't answer yet...
+        Some(Stage::Starting) => (State::Starting, Browser::Offline),
+        Some(Stage::Downloading) => (State::Downloading, Browser::Offline),
+        None => match timeout_at(deadline, status).await {
+            Ok((Ok(true), browser)) => (State::On, browser),
+            Ok((Ok(false), browser)) => (State::Off, browser),
+            Ok((Err(_), _)) | Err(_) => (State::Unavailable, Browser::Offline),
+        },
     };
     let screenshot = db::table("screenshots")
         .select(["id", "address", "created_at"])
@@ -115,6 +124,18 @@ pub async fn load(nano: &Nano, sandbox: &Sandbox, folder: String, file: Option<S
     });
 
     Ok(computer)
+}
+
+/// What to tell someone's pages when a computer begins to start, or is done with it. Nothing if it isn't
+/// one of theirs.
+pub async fn starting_changed(name: &str, user_id: u64) -> laravel::Result<Option<FeedEvent>> {
+    let nano = Nano::query()
+        .filter(Nano::sandbox.eq(name))
+        .filter(Nano::user_id.eq(user_id))
+        .first()
+        .await?;
+
+    Ok(nano.map(|nano| FeedEvent::Changed { nano_id: nano.id }))
 }
 
 /// Take a screenshot and keep it, dropping the oldest ones. `refuses` says why the page at an address
