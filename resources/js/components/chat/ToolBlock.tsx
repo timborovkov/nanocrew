@@ -14,7 +14,14 @@ import type { LucideIcon } from 'lucide-react';
 import ToolLine, { ToolText } from '@/components/chat/ToolLine';
 import Screenshot from '@/components/Screenshot';
 import { Spinner } from '@/components/ui/spinner';
-import { describeTool, lineCount, memoryNote, wasStopped, whyNotRun } from '@/lib/tools';
+import {
+    describeTool,
+    lineCount,
+    memoryNote,
+    wasStopped,
+    whileRunning,
+    whyNotRun,
+} from '@/lib/tools';
 import type { ToolView } from '@/lib/tools';
 import type { Question, Service, ToolUse } from '@/lib/types';
 
@@ -49,11 +56,21 @@ interface Props {
     held: boolean;
     /** Whether the nano is still at it. A call left without a result is over once it stops. */
     working: boolean;
+    startingComputer: boolean;
     /** Called when someone looks into it. */
     onOpen: () => void;
 }
 
-export default function ToolBlock({ nanoId, use, services, asked, held, working, onOpen }: Props) {
+export default function ToolBlock({
+    nanoId,
+    use,
+    services,
+    asked,
+    held,
+    working,
+    startingComputer,
+    onOpen,
+}: Props) {
     const view = describeTool(use, services, asked?.entry);
     const icon = view.call ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
     const isWaiting = Boolean(asked) || held;
@@ -83,7 +100,10 @@ export default function ToolBlock({ nanoId, use, services, asked, held, working,
                         'waiting'
                     )
                 ) : (
-                    <Status text={statusOf(use, view, working)} />
+                    <Status
+                        text={statusOf(use, view, working, startingComputer)}
+                        busy={working && !use.output}
+                    />
                 )
             }
         >
@@ -120,21 +140,26 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
     );
 }
 
-function Status({ text }: { text: string }) {
+function Status({ text, busy }: { text: string; busy: boolean }) {
     if (text === 'done') {
         return <span className="sr-only">done</span>;
     }
 
-    return text === 'running' ? (
+    return busy ? (
         <span className="flex items-center gap-1.5">
-            <Spinner className="size-3" /> running
+            <Spinner className="size-3" /> {text}
         </span>
     ) : (
         <span className="text-warning">{text}</span>
     );
 }
 
-function statusOf(use: ToolUse, view: ToolView, working: boolean): string {
+function statusOf(
+    use: ToolUse,
+    view: ToolView,
+    working: boolean,
+    startingComputer: boolean,
+): string {
     const reason = whyNotRun(use);
 
     if (reason) {
@@ -150,7 +175,7 @@ function statusOf(use: ToolUse, view: ToolView, working: boolean): string {
     }
 
     if (!use.output) {
-        return working ? 'running' : 'stopped';
+        return working ? whileRunning(use, startingComputer) : 'stopped';
     }
 
     if (view.exitCode === null) {

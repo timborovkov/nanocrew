@@ -3,6 +3,7 @@ import { Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
+import Choice from '@/components/Choice';
 import Field from '@/components/Field';
 import ModelPicker from '@/components/models/ModelPicker';
 import { Button } from '@/components/ui/button';
@@ -72,10 +73,7 @@ export default function Approvals({
                 <p className="mb-4 text-body text-muted-foreground">
                     These count for all your nanos. A block wins in every mode. Tools of connected
                     services have their rules in{' '}
-                    <Link
-                        href="/settings/connections"
-                        className="underline underline-offset-4 hover:text-foreground"
-                    >
+                    <Link href="/settings/connections" className="text-link hover:underline">
                         Connections
                     </Link>
                     .
@@ -166,7 +164,7 @@ function RuleRow({ rule, canAllow }: { rule: Rule; canAllow: boolean }) {
     const name = ruleName(rule);
 
     return (
-        <li className="flex items-start gap-2 rounded-xl border bg-card p-3">
+        <li className="flex items-start gap-2 rounded-xl border p-3 pl-4">
             <div className="min-w-0 flex-1">
                 <p className="text-body font-medium break-words">{name}</p>
                 <p className="text-body-sm break-words text-muted-foreground">{ruleScope(rule)}</p>
@@ -231,10 +229,10 @@ function AddRule({ tools }: { tools: ListedTool[] }) {
     const allowed = canAllow(tools, { kind, value });
     const effect = allowed || data.effect !== 'allow' ? data.effect : 'block';
     const covered = isSite ? ruleSite(value, effect) : value;
-    const names: Record<string, string> = {
-        [SITE]: 'A site',
-        ...Object.fromEntries(tools.map(({ name }) => [name, toolName(name)])),
-    };
+    const targets = [
+        { value: SITE, label: 'A site' },
+        ...tools.map(({ name }) => ({ value: name, label: toolName(name) })),
+    ];
 
     function add(event: FormEvent) {
         event.preventDefault();
@@ -247,25 +245,16 @@ function AddRule({ tools }: { tools: ListedTool[] }) {
             <div className="flex flex-wrap items-start gap-3">
                 <Field label="Rule for">
                     {(control) => (
-                        <Select
-                            items={names}
+                        <Choice
+                            {...control}
+                            className="w-48"
                             value={target}
-                            onValueChange={(next) => {
+                            options={targets}
+                            onChange={(next) => {
                                 clearErrors();
-                                setTarget(next ?? SITE);
+                                setTarget(next);
                             }}
-                        >
-                            <SelectTrigger {...control} className="w-48">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {Object.entries(names).map(([name, label]) => (
-                                    <SelectItem key={name} value={name}>
-                                        {label}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                        />
                     )}
                 </Field>
                 <Field label="What to do">

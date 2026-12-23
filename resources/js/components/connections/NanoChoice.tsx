@@ -21,7 +21,7 @@ export default function NanoChoice({ access, onChange }: Props) {
 
     return (
         <div className="space-y-3">
-            <div className="flex items-center justify-between gap-4 rounded-xl bg-card px-4 py-3">
+            <div className="flex items-center justify-between gap-4 rounded-xl border px-4 py-3">
                 <Label htmlFor={id}>All your nanos</Label>
                 <Switch
                     id={id}
@@ -29,10 +29,10 @@ export default function NanoChoice({ access, onChange }: Props) {
                     onCheckedChange={(checked) => onChange({ ...access, all_nanos: checked })}
                 />
             </div>
-            <ul className="max-h-60 space-y-3 overflow-y-auto px-4 py-1">
+            <ul className="max-h-60 space-y-3 overflow-y-auto px-4 py-1 pointer-coarse:space-y-0">
                 {crew.map((nano) => (
                     <li key={nano.id}>
-                        <Label className="gap-3 text-body font-normal">
+                        <Label className="gap-3 text-body font-normal pointer-coarse:min-h-10">
                             <Checkbox
                                 checked={isChosen.has(nano.id)}
                                 onCheckedChange={(checked) =>

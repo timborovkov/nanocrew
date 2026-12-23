@@ -85,6 +85,7 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
                         asked={line.asked}
                         held={line.waits}
                         working={line.running}
+                        startingComputer={chat.starting_computer}
                         onOpen={() => setKept((keys) => new Set([...keys, line.key]))}
                     />
                 );

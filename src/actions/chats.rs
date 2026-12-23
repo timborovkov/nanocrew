@@ -10,6 +10,7 @@ use crate::actions::uploads::{self, Sent};
 use crate::actions::waiting::Step;
 use crate::models::{Nano, Run, RunStatus, Trigger};
 use crate::services::runner::Runner;
+use crate::services::sandbox::Sandbox;
 
 /// Everything a chat page shows.
 #[derive(Serialize)]
@@ -23,6 +24,8 @@ pub struct Chat {
     queued: Vec<Queued>,
     draft: Draft,
     working: bool,
+    /// Whether its computer is starting, which can take minutes.
+    starting_computer: bool,
     /// Why the latest run failed, until the next one starts.
     error: Option<String>,
 }
@@ -67,6 +70,7 @@ pub struct Earlier {
 
 pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
     let runner = laravel::resolve::<Runner>().await?;
+    let sandbox = laravel::resolve::<Sandbox>().await?;
 
     // Read before the conversation, so a message that's added to it in between is in both and can
     // be left out here. The other way around, it would be in neither...
@@ -102,6 +106,7 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
         runs,
         cards,
         working,
+        starting_computer: sandbox.starting(&nano.sandbox).is_some(),
         queued: unread
             .into_iter()
             .map(|run| Queued {

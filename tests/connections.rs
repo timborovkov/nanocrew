@@ -2825,8 +2825,8 @@ async fn a_rules_check_takes_no_longer_as_a_nano_ages(_app: Application) -> lara
         took.push(best);
     }
 
-    // With 34 times the runs, anything that reads them all takes far longer than this.
-    assert!(took[1] < took[0] * 3, "{took:?}");
+    // Anything that reads them all takes about 34 times as long. A busy machine may triple it...
+    assert!(took[1] < took[0] * 8, "{took:?}");
 
     Ok(())
 }

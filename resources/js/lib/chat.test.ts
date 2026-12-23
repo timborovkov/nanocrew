@@ -28,6 +28,7 @@ const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
     queued: [],
     draft: saved,
     working: true,
+    starting_computer: false,
     error: null,
 });
 
