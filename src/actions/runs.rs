@@ -20,7 +20,7 @@ use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::{connections, uploads};
 use crate::ai::memory::Shown;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
-use crate::models::{Nano, Reviewed, Run, RunStatus, Trigger};
+use crate::models::{Nano, Purpose, Reviewed, Run, RunStatus, Trigger};
 use crate::services::approvals::Declared;
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
@@ -438,7 +438,16 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             earlier.fill(before);
         }
 
-        match follow(model.apply(prompt), run, &nano, &model, &gate, progress).await {
+        match follow(
+            model.apply(prompt, &nano, Purpose::Work),
+            run,
+            &nano,
+            &model,
+            &gate,
+            progress,
+        )
+        .await
+        {
             // Read from the provider's own error, before that's turned into words for the owner...
             Err(error)
                 if RunFailure::may_be_an_image(&error) && deliveries::forget_unanswered_images(&nano).await? =>

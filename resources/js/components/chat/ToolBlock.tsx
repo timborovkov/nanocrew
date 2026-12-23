@@ -14,7 +14,7 @@ import type { LucideIcon } from 'lucide-react';
 import ToolLine, { ToolText } from '@/components/chat/ToolLine';
 import Screenshot from '@/components/Screenshot';
 import { Spinner } from '@/components/ui/spinner';
-import { describeTool, lineCount, memoryNote, whyNotRun } from '@/lib/tools';
+import { describeTool, lineCount, memoryNote, wasStopped, whyNotRun } from '@/lib/tools';
 import type { ToolView } from '@/lib/tools';
 import type { Question, Service, ToolUse } from '@/lib/types';
 
@@ -136,6 +136,10 @@ function statusOf(use: ToolUse, view: ToolView, working: boolean): string {
 
     if (reason) {
         return reason;
+    }
+
+    if (wasStopped(use)) {
+        return 'stopped';
     }
 
     if (use.failed) {

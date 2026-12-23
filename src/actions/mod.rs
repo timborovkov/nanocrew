@@ -1,4 +1,5 @@
 pub mod approvals;
+pub mod chatgpt;
 pub mod chats;
 pub mod computers;
 pub mod connection_names;
@@ -20,4 +21,5 @@ pub mod tool_places;
 pub mod transcripts;
 pub mod unread_tools;
 pub mod uploads;
+pub mod usage;
 pub mod webhooks;

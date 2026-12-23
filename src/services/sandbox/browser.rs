@@ -5,9 +5,8 @@ use laravel::http::client::reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::docker::{docker, finish_script, spawn_script, unavailable};
+use super::docker::unavailable;
 use super::{Mode, Sandbox};
-use crate::config::services::SandboxConfig;
 
 /// Goes with everything a page may have written, because whoever made the page wrote it.
 pub const UNTRUSTED: &str =
@@ -40,6 +39,10 @@ const MAX_ADDRESS_CHARS: usize = 2_000;
 
 /// How long a page gets to react to a click before it's read again.
 const SETTLE_MS: &str = "500";
+/// How often a page that moves on while it's read gets another chance.
+const READS: usize = 3;
+/// Read in one go, so all of it is from the same page, even if that page is about to move on.
+const WORDS: &str = "({ url: location.href, title: document.title, text: document.body?.innerText ?? '' })";
 const MOVED: &str = "nanocrew: moved";
 const JPEG: &[u8] = b"\xFF\xD8\xFF";
 
@@ -102,7 +105,9 @@ impl Answer {
 impl Sandbox {
     pub async fn browser(&self) -> Browser {
         match &self.mode {
-            Mode::Docker(config) => installed(config).await,
+            Mode::Docker(docker) if docker.config.network == "none" => Browser::Offline,
+            Mode::Docker(docker) if docker.has_browser().await => Browser::Ready,
+            Mode::Docker(_) => Browser::Missing,
             Mode::Fake(fake) if fake.browser => Browser::Ready,
             Mode::Fake(_) => Browser::Offline,
         }
@@ -144,29 +149,42 @@ impl Sandbox {
             json!(["dialog", "dismiss"]),
             json!(["wait", SETTLE_MS]),
             json!(["get", "url"]),
-            json!(["get", "title"]),
             json!(["snapshot", "-i"]),
-            json!(["get", "text", "body"]),
+            json!(["eval", WORDS]),
+            json!(["get", "url"]),
         ];
-        let answers = self.browse(name, &read, &[]).await?;
+        let mut dismissed = None;
 
-        let [dialog, _, _, address, title, controls, text] = answers.as_slice() else {
-            return Err(unavailable("the browser gave half an answer"));
-        };
+        for _ in 0..READS {
+            let answers = self.browse(name, &read, &[]).await?;
 
-        let address = address.text("url");
+            let [dialog, _, _, before, controls, words, after] = answers.as_slice() else {
+                return Err(unavailable("the browser gave half an answer"));
+            };
 
-        if address.is_empty() || address == "about:blank" {
-            return Err(laravel::abort_with(422, "No page is open. Open one first."));
+            let address = before.text("url");
+            let words = words.result.as_ref().map(|result| &result["result"]);
+            let word = |field: &str| words.and_then(|words| words[field].as_str()).unwrap_or_default();
+            let message = shorten(&dialog.text("message"), MAX_LINE_CHARS);
+            dismissed = dismissed.or(Some(message).filter(|message| !message.is_empty()));
+
+            if address.is_empty() || address == "about:blank" {
+                return Err(laravel::abort_with(422, "No page is open. Open one first."));
+            }
+
+            // Otherwise what was read may belong to another site than the address...
+            if word("url") == address && after.text("url") == address {
+                return Ok(Page {
+                    address: shorten(&address, MAX_ADDRESS_CHARS),
+                    title: shorten(word("title"), MAX_LINE_CHARS),
+                    controls: shorten(&controls.text("snapshot"), MAX_CONTROLS_CHARS),
+                    text: shorten(word("text"), MAX_TEXT_CHARS),
+                    dismissed,
+                });
+            }
         }
 
-        Ok(Page {
-            address: shorten(&address, MAX_ADDRESS_CHARS),
-            title: shorten(&title.text("title"), MAX_LINE_CHARS),
-            controls: shorten(&controls.text("snapshot"), MAX_CONTROLS_CHARS),
-            text: shorten(&text.text("text"), MAX_TEXT_CHARS),
-            dismissed: Some(shorten(&dialog.text("message"), MAX_LINE_CHARS)).filter(|message| !message.is_empty()),
-        })
+        Err(restless())
     }
 
     /// Click or type in something on the page, and read what it became.
@@ -265,28 +283,43 @@ impl Sandbox {
 
     /// A picture of the page that's open, as a JPEG, with the page's address.
     pub async fn screenshot(&self, name: &str) -> laravel::Result<(String, Vec<u8>)> {
-        if let Mode::Fake(fake) = &self.mode {
-            return Ok((fake.page().address, JPEG.to_vec()));
-        }
+        let docker = match &self.mode {
+            Mode::Docker(docker) => docker,
+            Mode::Fake(fake) => return Ok((fake.page().address, JPEG.to_vec())),
+        };
 
-        let answers = self
-            .browse(
-                name,
-                &[json!(["screenshot", "/home/browser/page.jpg"]), json!(["get", "url"])],
-                &[],
-            )
+        let address = self.take_screenshot(name).await?;
+
+        let script = ("exec cat page.jpg", [].as_slice());
+        let (code, image) = docker
+            .run_script(name, &AS_BROWSER, TIME_LIMIT, script, &[], MAX_SCREENSHOT_BYTES)
             .await?;
-        first(&answers)?;
-        let address = answers.get(1).map(|answer| answer.text("url")).unwrap_or_default();
-
-        let child = spawn_script(name, &AS_BROWSER, TIME_LIMIT, "exec cat page.jpg", &[])?;
-        let (code, image) = finish_script(child, &[], TIME_LIMIT, MAX_SCREENSHOT_BYTES).await?;
 
         if code != Some(0) || !image.starts_with(JPEG) {
             return Err(laravel::abort_with(422, "The browser couldn't take a screenshot."));
         }
 
         Ok((shorten(&address, MAX_LINE_CHARS), image))
+    }
+
+    /// Leave a picture of the page in the browser's folder, and say which address it's of.
+    async fn take_screenshot(&self, name: &str) -> laravel::Result<String> {
+        let look = [
+            json!(["get", "url"]),
+            json!(["screenshot", "/home/browser/page.jpg"]),
+            json!(["get", "url"]),
+        ];
+
+        for _ in 0..READS {
+            let answers = self.act(name, &look).await?;
+            let address = answers[0].text("url");
+
+            if !address.is_empty() && answers[2].text("url") == address {
+                return Ok(address);
+            }
+        }
+
+        Err(restless())
     }
 
     /// Do these in order. The first that fails ends it.
@@ -307,11 +340,22 @@ impl Sandbox {
     async fn browse(&self, name: &str, commands: &[Value], options: &[&str]) -> laravel::Result<Vec<Answer>> {
         self.start(name).await?;
 
+        let Mode::Docker(docker) = &self.mode else {
+            return Err(unavailable("a fake has no browser to ask"));
+        };
         let commands = serde_json::to_vec(commands)?;
         let blocked = format!("BLOCKED={}", resolver_rules(&self.blocked_hosts(name)));
         let settings = [AS_BROWSER.as_slice(), &["--env", &blocked]].concat();
-        let child = spawn_script(name, &settings, TIME_LIMIT, SCRIPT, options)?;
-        let (_, answer) = finish_script(child, &commands, TIME_LIMIT, MAX_ANSWER_BYTES).await?;
+        let (_, answer) = docker
+            .run_script(
+                name,
+                &settings,
+                TIME_LIMIT,
+                (SCRIPT, options),
+                &commands,
+                MAX_ANSWER_BYTES,
+            )
+            .await?;
 
         serde_json::from_slice(&answer).map_err(|error| {
             tracing::debug!(%error, "the browser's answer made no sense");
@@ -321,6 +365,13 @@ impl Sandbox {
             )
         })
     }
+}
+
+fn restless() -> laravel::Error {
+    laravel::abort_with(
+        422,
+        "The page kept moving on while it was read, so you can't see it. Try again, or open another page.",
+    )
 }
 
 /// Chromium's way of saying that these hosts, and any name under them, don't exist.
@@ -333,19 +384,6 @@ fn resolver_rules(hosts: &[String]) -> String {
         .collect();
 
     rules.join(", ")
-}
-
-async fn installed(config: &SandboxConfig) -> Browser {
-    if config.network == "none" {
-        return Browser::Offline;
-    }
-
-    let format = r#"{{index .Config.Labels "nanocrew.browser"}}"#;
-
-    match docker(&["image", "inspect", "--format", format, &config.image]).await {
-        Ok(label) if label.trim() == "1" => Browser::Ready,
-        _ => Browser::Missing,
-    }
 }
 
 fn first(answers: &[Answer]) -> laravel::Result<&Answer> {

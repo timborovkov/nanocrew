@@ -1,0 +1,75 @@
+name: Computer image
+
+# Railway Sandboxes download a nano's image, so it has to be published.
+on:
+    push:
+        branches: [main]
+        paths: [docker/computer/**, .github/workflows/computer.yml]
+    # For the security updates in Debian's packages.
+    schedule:
+        - cron: '23 4 * * 1'
+    workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+    group: ${{ github.workflow }}
+
+env:
+    IMAGE: ghcr.io/${{ github.repository_owner }}/nanocrew-computer
+
+jobs:
+    build:
+        name: Build for ${{ matrix.arch }}
+        # Run by hand, it could be on any branch.
+        if: github.ref == 'refs/heads/main'
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - { arch: amd64, runner: ubuntu-latest }
+                    - { arch: arm64, runner: ubuntu-24.04-arm }
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 15
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Log in
+              env:
+                  TOKEN: ${{ github.token }}
+              run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+            - name: Build and push
+              env:
+                  SOURCE: ${{ github.server_url }}/${{ github.repository }}
+                  ARCH: ${{ matrix.arch }}
+              run: |
+                  docker build --pull --no-cache --label "org.opencontainers.image.source=$SOURCE" --tag "$IMAGE:$ARCH" docker/computer
+
+                  # The registry sometimes loses part of an upload...
+                  for wait in 5 20 0; do
+                      docker push "$IMAGE:$ARCH" && exit
+                      sleep "$wait"
+                  done
+                  exit 1
+
+    publish:
+        name: Publish
+        needs: build
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            packages: write
+        steps:
+            - name: Log in
+              env:
+                  TOKEN: ${{ github.token }}
+              run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+            - name: Join both into one tag
+              run: docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:amd64" "$IMAGE:arm64"
