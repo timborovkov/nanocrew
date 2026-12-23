@@ -270,10 +270,11 @@ pub async fn stop(routine: &Routine) -> laravel::Result<()> {
 /// Answer for the owner when a routine has waited too long. What it asked for isn't done.
 pub async fn expire_approvals() -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
+    let too_long_ago = laravel::now().timestamp() - PATIENCE;
     let late = Run::query()
         .filter(Run::status.eq(RunStatus::Waiting))
         .filter(Run::trigger.eq(Trigger::Routine))
-        .filter(Run::waiting_since.le(laravel::now().timestamp() - PATIENCE))
+        .filter(Run::waiting_since.le(too_long_ago))
         .get()
         .await?;
 
@@ -283,9 +284,10 @@ pub async fn expire_approvals() -> laravel::Result<()> {
             continue;
         }
 
-        // The owner may have answered a moment ago...
+        // The owner may have answered a moment ago, or let go of the browser...
         let expired = Run::query()
             .filter(Run::id.eq(run.id))
+            .filter(Run::waiting_since.le(too_long_ago))
             .filter(Run::status.eq(RunStatus::Waiting))
             .update()
             .status(RunStatus::Queued)
@@ -298,6 +300,20 @@ pub async fn expire_approvals() -> laravel::Result<()> {
             runs::start(&Nano::find_or_fail(run.nano_id).await?).await?;
         }
     }
+
+    Ok(())
+}
+
+/// Give a nano's owner the whole time again for what its routines ask, now that they let go of its
+/// browser. It may have been about that.
+pub async fn wait_again(nano: &Nano) -> laravel::Result<()> {
+    Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::status.eq(RunStatus::Waiting))
+        .filter(Run::trigger.eq(Trigger::Routine))
+        .update()
+        .waiting_since(Some(laravel::now()))
+        .await?;
 
     Ok(())
 }

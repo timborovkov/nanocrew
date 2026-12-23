@@ -1663,6 +1663,63 @@ async fn a_yes_to_a_click_is_strict_once_its_owner_had_the_browser(app: Applicat
 }
 
 #[laravel::test]
+async fn having_had_the_browser_only_counts_for_what_was_asked_before(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let shows = |title: &str| {
+        sandbox.show_page(Page {
+            address: "https://example.com/cart".to_owned(),
+            title: title.to_owned(),
+            controls: "- button \"Buy\" [ref=e1]".to_owned(),
+            text: String::new(),
+            note: None,
+            dismissed: None,
+        });
+    };
+    let buy = || {
+        let place = json!({ "site": "https://example.com", "target": "e1", "label": "Buy" });
+        answers(&[call("click", &place)], "tool_use")
+    };
+    let (user, nano) = nano().await?;
+    let other = Nano::factory().for_(Nano::user, &user).create().await?;
+    let (_http, _) = provider(vec![buy(), buy(), buy(), says("Done.")]);
+    let card = async || Ok::<_, laravel::Error>(chat(&nano).await?["cards"][0].clone());
+    let refused = async || {
+        let entries = chat(&nano).await?["entries"].to_string();
+        Ok::<_, laravel::Error>(entries.matches("Read the page again before").count())
+    };
+    let runner = laravel::resolve::<Runner>().await?;
+
+    shows("Shop");
+    say(&nano, "Buy it").await?;
+
+    // Another nano's browser is another browser, so a title may change here...
+    waiting::browser_taken(&other).await?;
+    shows("Shop (1)");
+    answer(&app, &user, &nano, &card().await?, true).await.assert_redirect();
+    settle(&nano).await?;
+    assert_eq!(refused().await?, 0);
+
+    // An answer that isn't used yet is as old as its question...
+    let control = runner.reserve(nano.id);
+    answer(&app, &user, &nano, &card().await?, true).await.assert_redirect();
+    waiting::browser_taken(&nano).await?;
+    shows("Shop (2)");
+    drop(control);
+    runner.wake(nano.id)?;
+    settle(&nano).await?;
+    assert_eq!(refused().await?, 1);
+
+    // The same run asks again, after its owner let go...
+    shows("Shop (3)");
+    answer(&app, &user, &nano, &card().await?, true).await.assert_redirect();
+    settle(&nano).await?;
+    assert_eq!(refused().await?, 1);
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed]);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_yes_to_a_click_is_strict_after_a_takeover(app: Application) -> laravel::Result<()> {
     let shop = |title: &str| Page {
         address: "https://example.com/cart".to_owned(),

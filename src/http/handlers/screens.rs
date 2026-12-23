@@ -9,11 +9,11 @@ use laravel::{task, url};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, interval, sleep_until, timeout};
 
-use crate::actions::{approvals, waiting};
+use crate::actions::{approvals, routine_runs, waiting};
 use crate::models::{Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
-use crate::services::sandbox::Sandbox;
+use crate::services::sandbox::{Sandbox, ViewOnly};
 
 /// How long someone can watch in one go. A machine on Railway can't sleep meanwhile.
 const WATCH_FOR: Duration = Duration::from_mins(10);
@@ -108,7 +108,8 @@ fn is_from_here(headers: &HeaderMap) -> bool {
     origin.is_some() && (origin == host(&url::to("/")) || origin == host(&laravel::config().app.url))
 }
 
-async fn attend(
+/// Show someone a screen, or let them use it. Returns what to close the connection with.
+pub async fn attend(
     socket: &mut WebSocket,
     nano: &Nano,
     runner: &Runner,
@@ -130,10 +131,13 @@ async fn attend(
         ));
     };
     let ended = use_screen(socket, nano, sandbox).await;
+    // Before anything can expire. They may still have to say that they're done...
+    let kept = routine_runs::wait_again(nano).await;
 
     // What came in meanwhile is waiting for this...
     drop(worker);
     runner.wake(nano.id)?;
+    kept?;
 
     ended
 }
@@ -159,6 +163,7 @@ async fn pass_on(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, control
     // Proxies cut off a connection that says nothing, and a screen may not change for minutes...
     let mut ping = interval(PING_EVERY);
     let mut heard = Instant::now();
+    let mut viewer = ViewOnly::default();
 
     loop {
         tokio::select! {
@@ -175,11 +180,20 @@ async fn pass_on(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, control
 
                 match received {
                     Some(Ok(Message::Binary(bytes))) => {
-                        if control && is_input(&bytes) {
-                            until = heard + IDLE_FOR;
-                        }
+                        if control {
+                            if is_input(&bytes) {
+                                until = heard + IDLE_FOR;
+                            }
 
-                        input.send(&bytes).await?;
+                            input.send(&bytes).await?;
+                        } else {
+                            // The page leaves these out too, but anyone can write to this address...
+                            let Some(bytes) = viewer.pass(&bytes) else { return Ok(ENDED) };
+
+                            if !bytes.is_empty() {
+                                input.send(&bytes).await?;
+                            }
+                        }
                     }
                     Some(Ok(Message::Close(_)) | Err(_)) | None => return Ok(ENDED),
                     Some(Ok(_)) => {}

@@ -9,7 +9,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use super::browser::{AS_BROWSER, using_browser};
 use super::docker::{Process, unavailable};
@@ -102,6 +102,8 @@ const PART_BYTES: usize = 512 * 1024;
 /// More than the longest line the script writes.
 const MAX_LINE_BYTES: usize = 128 * 1024;
 const STILL_HERE_EVERY: Duration = Duration::from_secs(30);
+/// How long a computer may take to answer, or to take in what someone types.
+const ANSWERS_WITHIN: Duration = Duration::from_mins(1);
 
 /// An open connection to a nano's screen. It speaks RFB, the protocol of VNC.
 pub struct Screen {
@@ -135,9 +137,13 @@ impl Sandbox {
             ("watch", format!("{SCREEN}\n{SHOW}"))
         };
         let (input, typed) = mpsc::channel(64);
-        let process = docker
-            .converse(name, &settings, (&script, &[purpose, BRIDGE]), typed)
-            .await?;
+        let bridge = [purpose, BRIDGE];
+        let process = timeout(
+            ANSWERS_WITHIN,
+            docker.converse(name, &settings, (&script, &bridge), typed),
+        )
+        .await
+        .map_err(|_| unavailable("its screen took too long to start"))??;
 
         let still_here = input.downgrade();
         tokio::spawn(async move {
@@ -212,10 +218,17 @@ impl Screen {
 
 impl ScreenInput {
     pub async fn send(&self, bytes: &[u8]) -> laravel::Result<()> {
+        self.send_within(bytes, ANSWERS_WITHIN).await
+    }
+
+    async fn send_within(&self, bytes: &[u8], limit: Duration) -> laravel::Result<()> {
         let mut line = BASE64.encode(bytes).into_bytes();
         line.push(b'\n');
 
-        self.0.send(line).await.map_err(unavailable)
+        timeout(limit, self.0.send(line))
+            .await
+            .map_err(|_| unavailable("its screen takes nothing in"))?
+            .map_err(unavailable)
     }
 }
 
@@ -225,6 +238,17 @@ mod tests {
 
     use super::*;
     use crate::services::sandbox::docker::Exit;
+
+    #[tokio::test]
+    async fn a_screen_that_takes_nothing_in_is_given_up_on() {
+        let (input, _typed) = mpsc::channel(1);
+        let input = ScreenInput(input);
+        let limit = Duration::from_millis(20);
+
+        assert!(input.send_within(b"a", limit).await.is_ok());
+        let stuck = timeout(Duration::from_secs(5), input.send_within(b"b", limit)).await;
+        assert!(stuck.expect("it gives up").is_err());
+    }
 
     #[tokio::test]
     async fn a_queue_full_of_input_does_not_end_the_connection() -> laravel::Result<()> {

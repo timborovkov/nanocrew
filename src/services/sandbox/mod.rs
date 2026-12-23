@@ -10,6 +10,7 @@ mod files;
 mod railway;
 mod screen;
 mod starting;
+mod view_only;
 mod workspaces;
 
 use std::collections::HashMap;
@@ -26,6 +27,7 @@ pub use browser::{Act, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 pub use screen::{Screen, ScreenInput};
 pub use starting::Stage;
+pub use view_only::ViewOnly;
 pub use workspaces::Workspaces;
 
 use crate::config::services::{RailwayConfig, SandboxConfig};
