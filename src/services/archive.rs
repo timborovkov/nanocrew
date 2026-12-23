@@ -170,7 +170,7 @@ pub fn unpack(source: impl Read, folder: &Path, max_bytes: u64) -> laravel::Resu
 
         let mut file = Hashed::new(create_file(&path)?);
 
-        if io::copy(&mut entry, &mut file).map_err(damaged)? != size {
+        if io::copy(&mut entry, &mut file).map_err(not_unpacked)? != size {
             return Err(damaged("it was cut off"));
         }
 
@@ -180,6 +180,14 @@ pub fn unpack(source: impl Read, folder: &Path, max_bytes: u64) -> laravel::Resu
     }
 
     Err(damaged("it was cut off"))
+}
+
+fn not_unpacked(error: io::Error) -> Error {
+    if error.kind() == io::ErrorKind::StorageFull {
+        return Error::msg("There isn't enough room to unpack this backup, so it wasn't restored. Free some up first.");
+    }
+
+    damaged(error)
 }
 
 /// Whether a backup may have a file with this name.

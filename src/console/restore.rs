@@ -20,6 +20,9 @@ async fn restore(
     /// Leave out the nanos' own files.
     #[arg(long)]
     without_workspaces: bool,
+    /// The old install is gone, so let nanos go on with the computers it had. For Railway.
+    #[arg(long, requires = "without_workspaces")]
+    keep_computers: bool,
     /// Switch every routine off, for when the install you're copying keeps running.
     #[arg(long)]
     pause_routines: bool,
@@ -38,6 +41,7 @@ async fn restore(
     let options = Restore {
         replace,
         without_workspaces,
+        keep_computers,
         pause_routines,
         max_bytes: max_gb.saturating_mul(1_000_000_000),
     };

@@ -55,8 +55,8 @@ jobs:
               run: |
                   docker rm --force nanocrew
                   docker compose up --build --detach --wait
-                  docker compose exec --no-tty nanocrew nanocrew backup
+                  docker compose exec -T nanocrew nanocrew backup
                   docker compose cp nanocrew:/app/storage/backups/. backups
                   docker compose down --volumes
-                  docker compose run --rm --no-tty nanocrew nanocrew restore - < backups/*.tar
+                  docker compose run --rm -T nanocrew nanocrew restore - < backups/*.tar
                   docker compose up --detach --wait

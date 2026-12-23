@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -35,6 +35,8 @@ pub struct Backup {
     pub path: PathBuf,
     pub bytes: u64,
     pub workspaces: usize,
+    /// Every backup in the same folder, this one too.
+    pub all_bytes: u64,
     /// What the owner should know about what isn't in it.
     pub warnings: Vec<String>,
 }
@@ -50,6 +52,8 @@ pub struct Restore {
     pub replace: bool,
     /// Leave the nanos' own files out.
     pub without_workspaces: bool,
+    /// The old install is gone, so nanos go on with the computers it had.
+    pub keep_computers: bool,
     pub max_bytes: u64,
     /// Switch every routine off, for when the old install goes on.
     pub pause_routines: bool,
@@ -78,13 +82,25 @@ pub async fn create(
     archive::create_folder(&folder)?;
     let unfinished = Unfinished::new(&folder)?;
 
+    let uploads = uploads_folder()?;
+    let live = database_file().await?;
+    let needed = {
+        let database = size_of(&live)? + size_of(&beside(&live, "-wal"))?;
+        let sent = files_in(&uploads)?
+            .iter()
+            .try_fold(0, |sum, path| Ok::<_, io::Error>(sum + size_of(path)?))?;
+
+        // The database is copied first, and then goes into the backup too...
+        2 * database + sent
+    };
+    make_sure_of_room(&folder, needed)?;
+
     // Before the files, because a message's files are on disk before its row is saved...
     let copy = unfinished.0.join(DATABASE);
     let target = copy.to_string_lossy().into_owned();
     db::query!("VACUUM INTO {target}").statement().await?;
 
     let contents = Contents::read(&open(database, &copy, "ro")?).await?;
-    let uploads = uploads_folder()?;
     let about = About::new(workspaces.is_some());
     let name = format!(
         "nanocrew-{}-{}.tar",
@@ -94,7 +110,12 @@ pub async fn create(
 
     task::spawn_blocking(move || {
         let part = unfinished.0.join("backup.tar");
-        let mut tar = archive::Writer::new(archive::create_file(&part)?, &about)?;
+        let out = Careful {
+            file: archive::create_file(&part)?,
+            folder: folder.clone(),
+            unchecked: 0,
+        };
+        let mut tar = archive::Writer::new(out, &about)?;
 
         tar.add(KEY, |out| out.write_all(key.as_bytes()))?;
         tar.add(DATABASE, |out| io::copy(&mut File::open(&copy)?, out))?;
@@ -139,7 +160,7 @@ pub async fn create(
             warnings.push("The nanos' own files aren't in this backup.".to_owned());
         }
 
-        let file = tar.finish()?;
+        let file = tar.finish()?.file;
         file.sync_all()?;
 
         let bytes = file.metadata()?.len();
@@ -152,6 +173,7 @@ pub async fn create(
         Ok(Backup {
             path,
             bytes,
+            all_bytes: size_of_backups(&folder)?,
             workspaces: packed,
             warnings,
         })
@@ -227,25 +249,38 @@ pub async fn restore(
 
     if without_workspaces {
         warnings.push("The nanos' own files weren't restored.".to_owned());
+
+        if !options.replace && !options.keep_computers {
+            warnings.push(
+                "The nanos start with empty computers. If the old install is gone and theirs are still there, like in \
+                 the same Railway project, restore once more with --replace --keep-computers."
+                    .to_owned(),
+            );
+        }
     }
 
     // Every nano gets new names for its files, so it never shares them with whatever the backup was made
     // of, which may be on this machine too. Only without the files, a nano that's still here keeps them...
     let keeps_files = options.replace && without_workspaces;
+    let keeps_names = options.keep_computers && without_workspaces;
     let new_names: BTreeMap<String, String> = contents
         .nanos
         .iter()
         .map(|(old, nano)| {
             let current = own.nanos.iter().find(|(_, own)| keeps_files && *own == nano);
-            let new = current.map_or_else(nanos::new_sandbox, |(name, _)| name.clone());
+            let new = match current {
+                _ if keeps_names => old.clone(),
+                Some((name, _)) => name.clone(),
+                None => nanos::new_sandbox(),
+            };
 
             (old.clone(), new)
         })
         .collect();
-    let leftovers = if keeps_files {
-        own.leftovers.clone()
-    } else {
-        BTreeSet::new()
+    let leftovers = match (keeps_names, keeps_files) {
+        (true, _) => contents.leftovers.clone(),
+        (_, true) => own.leftovers.clone(),
+        _ => BTreeSet::new(),
     };
 
     adjust(
@@ -320,6 +355,95 @@ pub async fn restore(
         workspaces: restored,
         warnings,
     })
+}
+
+/// What a backup always leaves free. The server is still writing to the same disk.
+const SPARE: u64 = 50_000_000;
+
+/// How much is written between two looks at the free space.
+const STRIDE: u64 = 8_000_000;
+
+fn make_sure_of_room(folder: &Path, needed: u64) -> laravel::Result<()> {
+    let free = free_space(folder)?;
+
+    if free >= needed.saturating_add(SPARE) {
+        return Ok(());
+    }
+
+    Err(Error::msg(format!(
+        "There isn't enough room for a backup in {}. It needs at least {} MB, and {} MB are free. The backups already \
+         there take up {} MB, so delete the ones you've copied somewhere else.",
+        folder.display(),
+        megabytes(needed.saturating_add(SPARE)),
+        free / 1_000_000,
+        megabytes(size_of_backups(folder)?)
+    )))
+}
+
+fn free_space(folder: &Path) -> io::Result<u64> {
+    let disk = rustix::fs::statvfs(folder)?;
+
+    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+}
+
+pub fn megabytes(bytes: u64) -> u64 {
+    bytes.div_ceil(1_000_000)
+}
+
+/// Nothing for a file that isn't there.
+fn size_of(path: &Path) -> io::Result<u64> {
+    match fs::metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+        found => Ok(found?.len()),
+    }
+}
+
+fn size_of_backups(folder: &Path) -> io::Result<u64> {
+    let mut sum = 0;
+
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+
+        if name.starts_with("nanocrew-") && name.ends_with(".tar") {
+            sum += size_of(&entry.path())?;
+        }
+    }
+
+    Ok(sum)
+}
+
+/// Stops before the disk is full, because nobody knows how big the nanos' files are before they're
+/// packed.
+struct Careful {
+    file: File,
+    folder: PathBuf,
+    unchecked: u64,
+}
+
+impl Write for Careful {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.unchecked >= STRIDE {
+            self.unchecked = 0;
+            make_sure_of_room(&self.folder, STRIDE).map_err(io::Error::other)?;
+        }
+
+        let written = self.file.write(bytes)?;
+        self.unchecked += written as u64;
+
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+impl Seek for Careful {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
 }
 
 fn add_files(from: &Path, to: &Path) -> laravel::Result<()> {

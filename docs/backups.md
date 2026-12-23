@@ -22,7 +22,7 @@ It's saved in the same volume as Nanocrew's data, so copy it off the machine:
 docker compose cp nanocrew:/app/storage/backups/nanocrew-0.1.0-20270101-080000.tar .
 ```
 
-Old backups aren't deleted for you. `docker compose exec nanocrew ls -lh storage/backups` lists them.
+The command says how big it is, and what all of them take up. It refuses when there isn't enough room, and never replaces an older one. Old backups aren't deleted for you. `docker compose exec nanocrew ls -lh storage/backups` lists them, and `docker compose exec nanocrew rm storage/backups/FILE` deletes one.
 
 Not in the file:
 
@@ -37,7 +37,7 @@ A file that a nano is writing during the backup may be half written in it. If th
 On a new machine, put `compose.yaml`, your `.env` and the backup in one folder. Stop the old Nanocrew first if it's still running, or both will do your nanos' work. Then:
 
 ```sh
-docker compose run --rm --no-TTY nanocrew nanocrew restore - < nanocrew-0.1.0-20270101-080000.tar
+docker compose run --rm -T nanocrew nanocrew restore - < nanocrew-0.1.0-20270101-080000.tar
 docker compose up --detach --wait
 ```
 
@@ -77,18 +77,41 @@ If you set `APP_KEY` yourself and it isn't the backup's, nothing is restored. Ta
 
 ## On Railway
 
-You need the [Railway CLI](https://docs.railway.com/cli), linked to your project and Nanocrew's service. Make a backup, and download it from the volume:
+### Railway's own backups
+
+Start here, because it needs no commands. Railway can [back up the volume](https://docs.railway.com/volumes/backups), which holds the database, the files you sent and the key. In the service, open the Backups tab and turn on a schedule. Nothing is scheduled until you do. Daily backups are kept for 6 days, weekly ones for 27 and monthly ones for 89, and you can also make one by hand before you deploy a new version. Railway bills them like volume storage.
+
+To go back, choose Restore on a backup in that tab, and deploy the change Railway prepares.
+
+> [!WARNING]
+> Don't use "Restore into new service" while Nanocrew runs. The copy gets the same variables, so you'd have two that both do your nanos' work, on the same computers.
+
+What they don't cover:
+
+- Nanos' own files, because each nano's are in a sandbox of its own, not on the volume.
+- Losing the project or your Railway account. The backups are in there too, and wiping the volume deletes them.
+- Your variables. Keep a copy of `APP_KEY` if you set it yourself.
+
+### A copy of your own
+
+To have one outside Railway, you need the [Railway CLI](https://docs.railway.com/cli), linked to your project and Nanocrew's service. Make a backup while Nanocrew runs, and download it from the volume:
 
 ```sh
 railway ssh -- /app/start.sh backup --without-workspaces
 railway volume files download /backups/nanocrew-0.1.0-20270101-080000.tar ./nanocrew-0.1.0-20270101-080000.tar
 ```
 
-It has the database, the files you sent and the key. It doesn't have nanos' own files, because each nano's are on a machine of its own, and Nanocrew can't pack those yet. That's why it makes you say `--without-workspaces`. Download what matters from the nano's computer in Nanocrew.
+The command prints the file's name. It makes you say `--without-workspaces`, because it can't pack nanos' own files here. Download what matters from the nano's computer in Nanocrew.
 
-Make one before you deploy a new version, because that updates the database. The volume has to have room for it. Delete old ones there, or they fill it.
+It's saved on the volume Nanocrew works on, so delete it there once you have it:
 
-To restore one, the server has to be off while the service runs:
+```sh
+railway ssh -- rm /app/storage/backups/nanocrew-0.1.0-20270101-080000.tar
+```
+
+### Restore your own copy
+
+The server has to be off while the service runs:
 
 1. In the service's settings, set the custom start command to `sleep infinity`, and deploy.
 2. Upload the backup if it isn't on the volume, and restore it:
@@ -100,7 +123,9 @@ To restore one, the server has to be off while the service runs:
 
 3. Remove the start command, and deploy again. To go back a version, deploy that version's commit instead.
 
-In the same project, nanos keep the sandboxes they had, with the files that are in them now. Elsewhere they start with empty computers.
+Nanos keep the sandboxes they have, with the files that are in them now.
+
+On a new, empty volume, leave `--replace` out. Nanos then start with empty computers, so a copy never touches the original's. If the old Nanocrew is gone for good and this one takes its place in the same Railway project, add `--keep-computers`, and they go on with the sandboxes they had.
 
 ## Without Docker Compose
 

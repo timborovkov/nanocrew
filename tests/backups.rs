@@ -180,6 +180,7 @@ async fn a_backup_comes_back_on_an_empty_machine() -> laravel::Result<()> {
         .await
         .assert_successful()
         .assert_error_output_contains("own files aren't in this backup")
+        .assert_error_output_contains("has the app key")
         .assert_error_output_missing("base64:");
     let backup = old.only_backup();
     assert_eq!((mode(&backup), mode(&old.at("backups"))), (0o600, 0o700));
@@ -271,8 +272,21 @@ async fn without_their_files_nanos_keep_the_ones_they_have() -> laravel::Result<
 
     // On another machine they start empty, and leave these alone...
     let copy = Install::new().await?;
-    copy.app.command_args(["restore", &backup]).await.assert_successful();
+    copy.app
+        .command_args(["restore", &backup, "--without-workspaces"])
+        .await
+        .assert_successful()
+        .assert_error_output_contains("--keep-computers");
     assert_ne!(copy.sandbox().await?, nano.sandbox);
+
+    // Unless that machine takes the place of a lost one...
+    let successor = Install::new().await?;
+    successor
+        .app
+        .command_args(["restore", &backup, "--without-workspaces", "--keep-computers"])
+        .await
+        .assert_successful();
+    assert_eq!(successor.sandbox().await?, nano.sandbox);
 
     Ok(())
 }
@@ -294,6 +308,46 @@ async fn a_key_someone_set_is_never_overruled() -> laravel::Result<()> {
         .assert_error_output_contains("APP_KEY is set to another key")
         .assert_error_output_missing("base64:");
     assert!(!new.at("app/private/uploads").exists());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_damaged_backup_changes_nothing() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    fill(&install).await?;
+    install
+        .app
+        .command("backup --without-workspaces")
+        .await
+        .assert_successful();
+    let whole = fs::read(install.only_backup())?;
+    install.app.scope(async || user("later@example.com").await).await?;
+    let before = fs::read(install.at("app/app.key"))?;
+
+    let mut flipped = whole.clone();
+    flipped[whole.len() / 2] ^= 1;
+    let damaged = [
+        whole[..whole.len() / 2].to_vec(),
+        flipped,
+        Vec::new(),
+        b"something else".to_vec(),
+    ];
+
+    for bytes in damaged {
+        let file = install.at("damaged.tar");
+        fs::write(&file, bytes)?;
+        install
+            .app
+            .command_args(["restore", "--replace", &file.to_string_lossy()])
+            .await
+            .assert_failed();
+
+        assert_eq!(install.emails().await?, ["later@example.com", "owner@example.com"]);
+        assert_eq!(fs::read(install.at("app/app.key"))?, before);
+        assert!(install.at("app/private/uploads/1/0193-ab").exists());
+        assert!(is_tidy(&install));
+    }
 
     Ok(())
 }
