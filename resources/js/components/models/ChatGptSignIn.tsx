@@ -77,8 +77,11 @@ function PasteAddress({ url, returnsHere, onClose }: PasteProps) {
     const input = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
-        // They come back from the other tab with the address copied...
-        const onReturn = () => input.current?.focus();
+        // They come back from the other tab with the address copied, which replaces an older one...
+        const onReturn = () => {
+            input.current?.focus();
+            input.current?.select();
+        };
 
         window.addEventListener('focus', onReturn);
 
@@ -87,7 +90,11 @@ function PasteAddress({ url, returnsHere, onClose }: PasteProps) {
 
     function connect(address: string) {
         transform(() => ({ address }));
-        post('/settings/chatgpt/sign-in', { preserveScroll: true, onSuccess: onClose });
+        post('/settings/chatgpt/sign-in', {
+            preserveScroll: true,
+            onSuccess: onClose,
+            onError: () => input.current?.select(),
+        });
     }
 
     function change({ target, nativeEvent }: ChangeEvent<HTMLInputElement>) {
