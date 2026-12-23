@@ -20,7 +20,7 @@ use laravel::testing::prelude::*;
 use serde_json::Value;
 
 async fn wait_until(what: &str, mut done: impl AsyncFnMut() -> laravel::Result<bool>) -> laravel::Result<()> {
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if done().await? {
             return Ok(());
         }

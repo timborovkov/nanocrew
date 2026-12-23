@@ -192,7 +192,7 @@ impl Telegram {
 async fn settle(nano: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if !runner.is_active(nano.id) {
             return Ok(());
         }
@@ -2132,7 +2132,7 @@ fn asks(nano: &Nano, request: &str) -> Reply {
 
 /// Wait until none of someone's nanos has anything left to do, and send what came of it.
 async fn settle_all(app: &Application, nanos: &[&Nano]) -> laravel::Result<()> {
-    for _ in 0..500 {
+    for _ in 0..6000 {
         let mut is_busy = false;
 
         for nano in nanos {

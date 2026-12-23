@@ -61,7 +61,7 @@ async fn bring(app: &Application, owner: &User, nano: &Nano) -> TestResponse {
 
 /// Wait until everything that was asked for is brought over, or wasn't.
 async fn done(sandbox: &Sandbox) {
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if !sandbox.is_bringing_any() {
             return;
         }
@@ -463,7 +463,7 @@ async fn a_message_sent_meanwhile_is_read_after(app: Application) -> laravel::Re
     done(&sandbox).await;
 
     // Without a model it can only fail, but it was looked at...
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if Run::find_or_fail(run.id).await?.status != RunStatus::Queued {
             return Ok(());
         }

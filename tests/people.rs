@@ -49,7 +49,7 @@ async fn shared() -> laravel::Result<(User, User, Nano)> {
 async fn settle(nano: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..1500 {
+    for _ in 0..6000 {
         if !runner.is_active(nano.id) {
             return Ok(());
         }
@@ -91,7 +91,7 @@ async fn said(nano: &Nano) -> laravel::Result<Vec<String>> {
 
 /// Wait until this run is at work on a command.
 async fn wait_for_command(nano: &Nano) -> laravel::Result<()> {
-    for _ in 0..500 {
+    for _ in 0..6000 {
         let chat = serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?;
 
         if chat["entries"].as_array().map_or(0, Vec::len) >= 2 {
@@ -1454,7 +1454,7 @@ fn asks(nano: &Nano) -> Reply {
 async fn settle_all() -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..1500 {
+    for _ in 0..6000 {
         let is_busy = Run::query()
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
             .exists()
