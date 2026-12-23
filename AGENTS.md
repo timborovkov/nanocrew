@@ -51,6 +51,7 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - `actions::places` decides which place nanos use. The owner's choice wins, and without one the server's environment variables decide. A switch moves nothing: it holds `Runner::reserve` for every nano, and the old computers stay until the owner removes them.
 - `actions::bringing` copies files from an old computer, only when an owner asks. Meanwhile no place changes and no old computer goes away. The archive is only ever unpacked inside the new container.
 - A computer is written down in `computers` before it's made, and crossed out once it's gone. `Sandbox` does both, so removing one always goes through it.
+- A place its provider still has to prepare (`setup` in `computer_places`) is blocked until the `follow-place-setups` tick sees it's done.
 - What counts for the whole install, like where computers run, is behind `InstallPolicy::manage`. Nothing else decides who runs the install.
 - Known limit: a chat reply from a connected server has no size limit, only the run's 15 minutes.
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.

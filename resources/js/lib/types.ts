@@ -12,7 +12,7 @@ export interface SharedProps {
     runsInstall: boolean;
 }
 
-export type Place = 'local' | 'railway';
+export type Place = 'local' | 'railway' | 'e2b';
 
 /** Somewhere nanos' computers can be. */
 export interface PlaceCard {
@@ -29,6 +29,8 @@ export interface PlaceCard {
               /** The server’s own key opens the same account. */
               also_server: boolean;
           };
+    /** Its provider still has work to do before it can be used. */
+    setting_up: boolean;
     /** Why it can't be used, unless it only needs a key. */
     problem: string | null;
     /** How many were made here and not removed. */

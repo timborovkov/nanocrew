@@ -10,15 +10,17 @@ pub enum Place {
     /// Docker on this machine.
     Local,
     Railway,
+    E2b,
 }
 
 impl Place {
-    pub const ALL: [Self; 2] = [Self::Local, Self::Railway];
+    pub const ALL: [Self; 3] = [Self::Local, Self::Railway, Self::E2b];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Local => "This machine",
             Self::Railway => "Railway",
+            Self::E2b => "E2B",
         }
     }
 
@@ -60,6 +62,12 @@ pub struct ComputerPlace {
     /// Whose key it is, as the provider says. Computers can't be reached with another account's.
     #[serde(skip)]
     pub account: Option<String>,
+    /// What the provider calls the work it's doing before computers can be there, while it goes on.
+    pub setup: Option<String>,
+    /// Why that failed.
+    pub setup_problem: Option<String>,
+    /// Who connected it, to show them how it goes.
+    pub set_up_by: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

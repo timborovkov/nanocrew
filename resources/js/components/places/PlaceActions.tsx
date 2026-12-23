@@ -17,7 +17,7 @@ interface Props {
 
 /** The buttons of a place. */
 export default function PlaceActions({ card, current, busy, onStart, onEdit }: Props) {
-    const usable = hasKey(card);
+    const usable = hasKey(card) && !card.setting_up;
     const disabled = busy !== null;
 
     return (
@@ -45,9 +45,9 @@ export default function PlaceActions({ card, current, busy, onStart, onEdit }: P
                     {busy === 'test' ? 'Testing' : 'Test connection'}
                 </Button>
             )}
-            {card.needs_key && (
+            {card.needs_key && !card.setting_up && (
                 <Button variant="outline" size="sm" disabled={disabled} onClick={onEdit}>
-                    {usable ? 'Replace key' : 'Connect'}
+                    {hasKey(card) ? 'Replace key' : 'Connect'}
                 </Button>
             )}
             {!card.chosen && (
@@ -109,7 +109,7 @@ function Cleanup({ card, usable, disabled, onStart }: CleanupProps) {
                         : left && forgetting(card)}
                 </ConfirmButton>
             )}
-            {left && !usable && (
+            {left && !hasKey(card) && (
                 <ConfirmButton
                     label="Forget old computers"
                     title={`Forget ${count}?`}

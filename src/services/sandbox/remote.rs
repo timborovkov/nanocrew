@@ -1,0 +1,126 @@
+//! The places where each nano's container is on a machine of its own, at a provider.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::docker::{Input, Process, unavailable};
+use super::e2b::E2b;
+use super::railway::Railway;
+
+/// Linux takes less than this in one argument.
+const MAX_COMMAND_BYTES: usize = 128 * 1024;
+
+pub enum Remote {
+    Railway(Arc<Railway>),
+    E2b(Arc<E2b>),
+}
+
+impl Remote {
+    /// Whether the provider still takes the key.
+    pub async fn check(&self) -> laravel::Result<()> {
+        match self {
+            Self::Railway(railway) => railway.check().await,
+            Self::E2b(e2b) => e2b.check().await,
+        }
+    }
+
+    /// Whether a nano's machine is on. Asking never wakes it.
+    pub async fn is_awake(&self, name: &str) -> laravel::Result<bool> {
+        match self {
+            Self::Railway(railway) => railway.is_awake(name).await,
+            Self::E2b(e2b) => e2b.is_awake(name).await,
+        }
+    }
+
+    /// Turn the machine on, creating it if there isn't one, and wait until Docker is ready.
+    pub async fn wake(&self, name: &str) -> laravel::Result<()> {
+        match self {
+            Self::Railway(railway) => railway.wake(name).await,
+            Self::E2b(e2b) => e2b.wake(name).await,
+        }
+    }
+
+    /// `wake`, unless there's no machine. Then it returns false and makes none.
+    pub async fn wake_existing(&self, name: &str) -> laravel::Result<bool> {
+        match self {
+            Self::Railway(railway) => railway.wake_existing(name).await,
+            Self::E2b(e2b) => e2b.wake_existing(name).await,
+        }
+    }
+
+    /// Delete the machine with everything on it.
+    pub async fn remove(&self, name: &str) -> laravel::Result<()> {
+        match self {
+            Self::Railway(railway) => railway.remove(name).await,
+            Self::E2b(e2b) => e2b.remove(name).await,
+        }
+    }
+
+    /// Run `docker` on a machine that's awake. With `input`, `max_output` has to be modest.
+    pub async fn docker(
+        &self,
+        name: &str,
+        arguments: &[&str],
+        input: Option<Input>,
+        limit: Option<Duration>,
+        max_output: Option<usize>,
+    ) -> laravel::Result<Process> {
+        match self {
+            Self::Railway(railway) => railway.docker(name, arguments, input, limit, max_output).await,
+            Self::E2b(e2b) => e2b.docker(name, arguments, input, limit, max_output).await,
+        }
+    }
+}
+
+/// `docker` as a line for bash.
+pub fn docker_line(arguments: &[&str], has_input: bool, limit: Option<Duration>, max_output: Option<usize>) -> String {
+    let arguments: Vec<_> = arguments.iter().map(|argument| quote(argument)).collect();
+    let mut docker = format!("docker {}", arguments.join(" "));
+
+    // A detached child can keep `docker exec` open for good. End it, so its output still arrives...
+    if let Some(limit) = limit {
+        docker = format!("timeout -k 1 {} {docker}", limit.as_secs() + 6);
+    }
+
+    if !has_input {
+        docker.push_str(" </dev/null");
+    }
+
+    if let Some(max) = max_output {
+        docker = format!("{docker} | head -c {}", max + 1);
+    }
+
+    docker
+}
+
+pub fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// Refuse a command that a machine couldn't start.
+pub fn fits(command: String) -> laravel::Result<String> {
+    if command.len() >= MAX_COMMAND_BYTES {
+        return Err(unavailable("the command is too long, so put it in a file first"));
+    }
+
+    Ok(command)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::{Command, Stdio};
+
+    use super::*;
+
+    #[test]
+    fn a_quoted_argument_reaches_the_command_as_it_was() {
+        let odd = "it's $HOME `id` \"x\"\n\\ $(id) *";
+        let output = Command::new("bash")
+            .args(["-c", &format!("printf %s {}", quote(odd))])
+            .stdin(Stdio::null())
+            .output()
+            .expect("bash runs");
+
+        assert_eq!(String::from_utf8_lossy(&output.stdout), odd);
+    }
+}

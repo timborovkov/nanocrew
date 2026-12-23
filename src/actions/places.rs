@@ -4,12 +4,13 @@
 //! Changing the place moves nothing: nanos start with empty computers in the new one, and the old ones
 //! stay as they are until the owner removes them or switches back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
 use laravel::http::client::Client;
 use laravel::model::{create, update};
+use laravel::prelude::Inject;
 use laravel::{crypt, db};
 use serde::Serialize;
 use tokio::time::timeout;
@@ -19,7 +20,7 @@ use crate::config::services::RailwayConfig;
 use crate::models::{Computer, ComputerPlace, Nano, Place, User};
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
-use crate::services::sandbox::{Key, Sandbox};
+use crate::services::sandbox::{Build, Key, Sandbox};
 
 /// The shortest key that still keeps most of itself secret when its last characters are shown.
 const MIN_HINTED_KEY: usize = 12;
@@ -27,6 +28,7 @@ const MIN_HINTED_KEY: usize = 12;
 const STOP_LIMIT: Duration = Duration::from_secs(30);
 const CHECK_LIMIT: Duration = Duration::from_secs(20);
 const AT_ONCE: usize = 8;
+const SETTING_UP: &str = "It's still being set up. That takes a few minutes.";
 
 /// A place as the page shows it. Its key never leaves the server.
 #[derive(Serialize)]
@@ -36,6 +38,8 @@ pub struct PlaceCard {
     chosen: bool,
     needs_key: bool,
     key: KeyCard,
+    /// Whether its provider still has work to do before it can be used.
+    setting_up: bool,
     /// Why it can't be used, unless it only needs a key.
     problem: Option<String>,
     /// How many computers were made here and not removed.
@@ -79,7 +83,10 @@ pub async fn open(sandbox: &Sandbox, client: &Client) -> laravel::Result<()> {
 
     for place in &saved {
         match read_key(place) {
-            Some(Ok(key)) => sandbox.connect(key, client.clone()),
+            Some(Ok(key)) => match not_set_up(place) {
+                Some(problem) => sandbox.block(place.place, problem),
+                None => sandbox.connect(key, client.clone()),
+            },
             Some(Err(problem)) => sandbox.block(place.place, problem),
             None => {}
         }
@@ -121,6 +128,14 @@ fn server_reaches(place: Place, account: &str) -> bool {
     matches!(server_key(), Some(Ok(key)) if key.place == place && key.account == account)
 }
 
+/// Why a place can't be used yet, though there's a key.
+fn not_set_up(place: &ComputerPlace) -> Option<&str> {
+    place
+        .setup_problem
+        .as_deref()
+        .or_else(|| place.setup.is_some().then_some(SETTING_UP))
+}
+
 fn read_key(saved: &ComputerPlace) -> Option<Result<Key, &'static str>> {
     let encrypted = saved.encrypted_key.as_ref()?;
 
@@ -153,6 +168,7 @@ pub async fn cards(sandbox: &Sandbox) -> laravel::Result<Vec<PlaceCard>> {
 
     for place in Place::ALL {
         let saved = saved.remove(&place).filter(|place| place.encrypted_key.is_some());
+        let setting_up = saved.as_ref().is_some_and(|saved| saved.setup.is_some());
         let key = match saved {
             Some(saved) => KeyCard::Settings {
                 also_server: saved.account.is_some_and(|account| server_reaches(place, &account)),
@@ -168,7 +184,8 @@ pub async fn cards(sandbox: &Sandbox) -> laravel::Result<Vec<PlaceCard>> {
             name: place.label(),
             chosen: sandbox.place() == place,
             needs_key: place.needs_key(),
-            problem: sandbox.problem(place).filter(|_| has_key),
+            setting_up,
+            problem: sandbox.problem(place).filter(|_| has_key && !setting_up),
             key,
             computers: computers_in(place).await?,
             files: if sandbox.place() == place {
@@ -186,6 +203,14 @@ async fn computers_in(place: Place) -> laravel::Result<u64> {
     Computer::query().filter(Computer::place.eq(place)).count().await
 }
 
+/// Why a key wasn't saved.
+pub enum KeyRefusal {
+    /// The key itself is no good.
+    Key(Refusal),
+    /// It's for another account.
+    Account(Refusal),
+}
+
 /// Keep a key its provider has taken. With `forget`, it may be another account's, which leaves the
 /// computers in the one before behind.
 pub async fn connect(
@@ -196,27 +221,43 @@ pub async fn connect(
     client: &Client,
     runner: &Runner,
     feed: &Feed,
-) -> laravel::Result<Result<(), Refusal>> {
+) -> laravel::Result<Result<(), KeyRefusal>> {
     let place = key.place;
+    let refuse = |reason| Ok(Err(KeyRefusal::Key(Refusal(reason))));
     let _changing = sandbox.changing().await;
     let left = computers_in(place).await?;
 
+    let is_same = match is_same_account(&key, client).await? {
+        Ok(is_same) => is_same,
+        Err(reason) => return refuse(reason),
+    };
+
     // With another account's key, the computers that are there would be lost without a word...
-    if left == 0 || account_of(place).await?.is_none_or(|account| account == key.account) {
-        save_key(key, sandbox, client).await?;
+    if left > 0 && !is_same && !forget {
+        return Ok(Err(KeyRefusal::Account(Refusal(left_behind(place, left)))));
+    }
+
+    if left > 0
+        && !is_same
+        && let Some(refusal) = still_bringing(sandbox)
+    {
+        return Ok(Err(KeyRefusal::Account(refusal)));
+    }
+
+    // Only now, as this can make something in the account...
+    let (key, setup) = match key.prepare(client).await {
+        Ok(prepared) => prepared,
+        Err(reason) => return refuse(reason),
+    };
+    let save = async || save_key(key, setup, owner, sandbox, client).await;
+
+    if left == 0 || is_same {
+        save().await?;
 
         return Ok(Ok(()));
     }
 
-    if !forget {
-        return Ok(Err(Refusal(left_behind(place, left))));
-    }
-
-    if let Some(refusal) = still_bringing(sandbox) {
-        return Ok(Err(refusal));
-    }
-
-    while_nanos_rest(owner, runner, feed, async || {
+    let forgotten = while_nanos_rest(owner, runner, feed, async || {
         stop_all(place, sandbox).await?;
         sandbox.forget_all(place).await?;
 
@@ -227,9 +268,29 @@ pub async fn connect(
             }
         }
 
-        save_key(key, sandbox, client).await
+        save().await
     })
-    .await
+    .await?;
+
+    Ok(forgotten.map_err(KeyRefusal::Account))
+}
+
+/// Whether a key is for the account whose computers are written down.
+async fn is_same_account(key: &Key, client: &Client) -> laravel::Result<Result<bool, String>> {
+    let account = account_of(key.place).await?;
+
+    if account.is_none_or(|account| account == key.account) {
+        return Ok(Ok(true));
+    }
+
+    let computers = Computer::query().filter(Computer::place.eq(key.place)).get().await?;
+    let names: HashSet<String> = computers.into_iter().map(|computer| computer.sandbox).collect();
+
+    if names.is_empty() {
+        return Ok(Ok(false));
+    }
+
+    Ok(key.reaches_any(&names, client).await)
 }
 
 fn left_behind(place: Place, computers: u64) -> String {
@@ -247,7 +308,14 @@ fn left_behind(place: Place, computers: u64) -> String {
     )
 }
 
-async fn save_key(key: Key, sandbox: &Sandbox, client: &Client) -> laravel::Result<()> {
+/// `setup` is what its provider still has to finish.
+async fn save_key(
+    key: Key,
+    setup: Option<String>,
+    owner: &User,
+    sandbox: &Sandbox,
+    client: &Client,
+) -> laravel::Result<()> {
     let encrypted_key = crypt::encrypt_string(&key.secret)?;
     let key_hint = (key.secret.len() >= MIN_HINTED_KEY).then(|| key.secret[key.secret.len() - 4..].to_owned());
 
@@ -257,11 +325,77 @@ async fn save_key(key: Key, sandbox: &Sandbox, client: &Client) -> laravel::Resu
             encrypted_key: Some(encrypted_key),
             key_hint: key_hint,
             account: Some(key.account.clone()),
+            setup: setup.clone(),
+            setup_problem: None,
+            set_up_by: Some(owner.id),
             ..
         }),
     )
     .await?;
-    sandbox.connect(key, client.clone());
+
+    if setup.is_some() {
+        sandbox.block(key.place, SETTING_UP);
+    } else {
+        sandbox.connect(key, client.clone());
+    }
+
+    Ok(())
+}
+
+/// See how far places are that weren't ready when they were connected.
+pub async fn follow_setups(
+    sandbox: Inject<Sandbox>,
+    client: Inject<Client>,
+    feed: Inject<Feed>,
+) -> laravel::Result<()> {
+    let unfinished = ComputerPlace::query()
+        .filter(ComputerPlace::setup.is_not_null())
+        .get()
+        .await?;
+
+    for place in unfinished {
+        let (Some(Ok(key)), Some(setup)) = (read_key(&place), &place.setup) else {
+            continue;
+        };
+
+        let problem = match key.follow(setup, &client).await {
+            Ok(Build::Ready) => None,
+            Ok(Build::Going) => continue,
+            Ok(Build::Failed(reason)) => Some(format!(
+                "{} couldn't set it up. Enter the key again to try once more. It said: {reason}",
+                place.place.label()
+            )),
+            Err(error) => {
+                tracing::warn!(place = place.place.label(), %error, "couldn't see how far a place is");
+                continue;
+            }
+        };
+
+        // Someone may have entered another key meanwhile...
+        let _changing = sandbox.changing().await;
+        let saved = update!(
+            ComputerPlace::query()
+                .filter(ComputerPlace::id.eq(place.id))
+                .filter(ComputerPlace::setup.eq(setup.as_str())) {
+                setup: None,
+                setup_problem: problem.clone(),
+            }
+        )
+        .await?;
+
+        if saved == 0 {
+            continue;
+        }
+
+        match problem {
+            Some(problem) => sandbox.block(place.place, &problem),
+            None => sandbox.connect(key, Client::clone(&client)),
+        }
+
+        if let Some(user_id) = place.set_up_by {
+            feed.shared_changed(user_id);
+        }
+    }
 
     Ok(())
 }
