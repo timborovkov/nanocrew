@@ -8,15 +8,21 @@ import { usePageVisible } from '@/lib/screen';
 import type { Ending } from '@/lib/screen';
 import type { Nano } from '@/lib/types';
 
+interface Props {
+    nano: Nano;
+    /** Whether its owner has control. */
+    using: boolean;
+    onUse: (using: boolean) => void;
+}
+
 /** What a nano's browser shows, with a button to use it. */
-export default function LiveScreen({ nano }: { nano: Nano }) {
+export default function LiveScreen({ nano, using, onUse }: Props) {
     const visible = usePageVisible();
     const [open, setOpen] = useState(false);
     const [ending, setEnding] = useState<Ending | null>(null);
-    const [using, setUsing] = useState(false);
 
-    function use(next: boolean) {
-        setUsing(next);
+    function changeControl(next: boolean) {
+        onUse(next);
         setOpen(false);
         setEnding(null);
     }
@@ -54,7 +60,7 @@ export default function LiveScreen({ nano }: { nano: Nano }) {
                         : 'Live. Take control to use it yourself.'}
                 </span>
                 {!nano.archived_at && (
-                    <TakeControl nano={nano} variant="secondary" onChange={use} />
+                    <TakeControl nano={nano} variant="secondary" onChange={changeControl} />
                 )}
             </figcaption>
         </figure>
