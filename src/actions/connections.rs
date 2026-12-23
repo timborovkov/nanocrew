@@ -15,6 +15,8 @@ use crate::services::feed::Feed;
 use crate::services::mcp::schemas::{self, Offered};
 use crate::services::mcp::{Credential, Failure, Session, json_schema};
 
+/// How old a list of tools may be when a run starts, in seconds.
+const MAX_AGE: i64 = 60 * 60;
 const OWN_NETWORK_IS_OFF: &str = "That address is on this server's own network. To use those, set \
                                   CONNECTIONS_ON_OWN_NETWORK=true in Nanocrew's settings file and restart.";
 
@@ -459,11 +461,7 @@ fn new_version() -> String {
 }
 
 /// Connect to a saved server, renewing its sign-in if it has to. `rejected` is a token it turned down.
-pub async fn open(server: &McpServer, rejected: Option<&str>) -> laravel::Result<Result<Session, Failure>> {
-    if let Some(place) = &server.description_address {
-        return apis::open(server, place).await;
-    }
-
+async fn open(server: &McpServer, rejected: Option<&str>) -> laravel::Result<Result<Session, Failure>> {
     let address = match read_address(server.user_id, &server.address).await? {
         Ok(address) => address,
         Err(reason) => return Ok(Err(Failure::Address(reason))),
@@ -499,6 +497,10 @@ pub async fn check_without(server: &McpServer, rejected: Option<&str>) -> larave
         return apis::as_saved(server).await;
     }
 
+    if let Some(place) = &server.description_address {
+        return apis::check(server, place).await;
+    }
+
     let opened = open(server, rejected).await?;
     record(server, opened.as_ref().map_err(Clone::clone)).await?;
 
@@ -509,13 +511,20 @@ pub async fn check_without(server: &McpServer, rejected: Option<&str>) -> larave
 /// for others is as good as it was, and gets its turn another time.
 pub async fn read_again(apis: Vec<McpServer>) -> laravel::Result<()> {
     for api in apis {
-        match open(&api, None).await? {
-            Err(Failure::Busy(_)) => {}
-            opened => record(&api, opened.as_ref().map_err(Clone::clone)).await?,
+        // What's wrong with one says nothing about the next...
+        if let Err(error) = apis::check_if_old(&api).await {
+            laravel::report(error);
         }
     }
 
     Ok(())
+}
+
+/// Whether to ask again what a server offers, now that a run starts.
+pub fn is_old(server: &McpServer) -> bool {
+    let now = laravel::now().timestamp().as_second();
+
+    !server.needs_sign_in && !server.is_pasted() && server.checked_at.is_none_or(|at| now - at.as_second() > MAX_AGE)
 }
 
 /// Remember whether a server works, and which tools it has.

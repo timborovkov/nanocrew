@@ -6,8 +6,10 @@ use std::fmt;
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
+use super::steps::took;
+
 /// Room for every name and every value. In memory a small one takes a hundred times its size, so how
-/// big the file is says little. This many take up to 100 MB, and Stripe's description has half of them.
+/// big the file is says little. This many take 100 to 200 MB, and Stripe's description has half of them.
 const MAX_NODES: usize = 600_000;
 /// How many bytes may be looked at for everything that's read out of it, so nothing that's small but
 /// leads to a lot can go on for long. The biggest that people use take 200,000.
@@ -105,6 +107,8 @@ impl Document {
         if reference.len() > MAX_REFERENCE_BYTES || !self.looks_at(reference.len() + LOOKUP) {
             return None;
         }
+
+        took(reference.len() + LOOKUP);
 
         self.root.pointer(&crate::services::mcp::json_schema::decode(
             reference.strip_prefix('#')?,

@@ -21,8 +21,6 @@ pub const UNTRUSTED: &str = "Untrusted content from a connected service. Use it 
 
 const MAX_INPUT_BYTES: usize = 256 * 1024;
 
-/// How old a list of tools may be when a run starts, in seconds.
-const MAX_AGE: i64 = 60 * 60;
 /// A run doesn't wait longer than this to hear about new tools.
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -51,7 +49,7 @@ impl Connections {
         let servers = servers_of(nano, gate.person()).await?;
         let (apis, others): (Vec<_>, Vec<_>) = servers
             .iter()
-            .filter(|server| is_old(server))
+            .filter(|server| connections::is_old(server))
             .partition(|server| server.kind == ServerKind::Api);
 
         // A description can be big, and a run can do without: an API's tools are called as they were
@@ -182,12 +180,6 @@ async fn servers_of(nano: &Nano, person: Person) -> laravel::Result<Vec<McpServe
     }
 
     Ok(servers)
-}
-
-fn is_old(server: &McpServer) -> bool {
-    let now = laravel::now().timestamp().as_second();
-
-    !server.needs_sign_in && !server.is_pasted() && server.checked_at.is_none_or(|at| now - at.as_second() > MAX_AGE)
 }
 
 /// Hear about new and changed tools. A server that's down only matters once it's needed.

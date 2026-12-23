@@ -32,7 +32,7 @@ export default function NewSkill() {
     }
 
     return (
-        <form onSubmit={submit} className="space-y-4">
+        <form autoComplete="off" onSubmit={submit} className="space-y-4">
             <Head title="New skill" />
             <BackToSkills />
             <h2 className="text-heading3 font-medium">New skill</h2>

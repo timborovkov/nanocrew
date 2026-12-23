@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use super::document::{Document, Unreadable};
 use super::request::{BODY, Body, Input, Operation, Place, Style, is_path};
 use super::shapes::{Names, Shapes, shorten};
+use super::steps::took;
 use super::{method, plain};
 use crate::models::SignIn;
 use crate::services::mcp::schemas::{self, Offered};
@@ -313,6 +314,8 @@ fn list(document: &Document) -> (Vec<Listed<'_>>, usize) {
     let mut more = 0;
 
     for (path, item) in document.root["paths"].as_object().into_iter().flatten() {
+        took(1);
+
         // One may be nothing but a reference, with no operation in it to count...
         let item = if listed.len() < MAX_LISTED && document.looks_at(path.len()) {
             document.resolve(item)
@@ -464,6 +467,8 @@ impl<'a> Reader<'a> {
             .flat_map(|from| from["parameters"].as_array().into_iter().flatten());
 
         for (index, parameter) in all.enumerate() {
+            took(1);
+
             if index == MAX_PARAMETERS {
                 self.problem = Some(TOO_MUCH);
                 return;
@@ -593,6 +598,7 @@ impl<'a> Reader<'a> {
             content
                 .iter()
                 .take(MAX_CHOICES)
+                .inspect(|_| took(1))
                 .filter(|(kind, _)| kind.len() <= MAX_NAME_BYTES)
                 .find(|(kind, _)| is_kind(&kind.split(';').next().unwrap_or_default().trim().to_ascii_lowercase()))
                 .map(|(_, content)| &content["schema"])
@@ -702,6 +708,7 @@ fn offered(found: Found) -> Vec<Offered> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::api::steps::steps_of;
 
     fn api(paths: Value) -> Value {
         json!({ "openapi": "3.1.0", "info": { "title": "Pets" }, "servers": [{ "url": "https://api.test/v1/" }], "paths": paths })
@@ -973,14 +980,16 @@ mod tests {
         assert_eq!(at("https://api.test/{a}{a}{a}{a}{a}", long), None);
     }
 
-    /// Read something made to take long, which has to be over at once.
-    fn read_large(document: &Value) -> Result<Description, &'static str> {
+    /// What one description may take, and a bit.
+    const MOST: usize = 12_000_000;
+
+    /// Read something made to take long, in no more than this many steps.
+    fn read_large(document: &Value, limit: usize) -> Result<Description, &'static str> {
         let text = document.to_string();
         let start = std::time::Instant::now();
-        let read = read(&text, None);
-        let taken = start.elapsed();
-        println!("{} bytes took {taken:?}", text.len());
-        assert!(taken < std::time::Duration::from_secs(10), "{taken:?}");
+        let (read, taken) = steps_of(|| read(&text, None));
+        println!("{} bytes took {taken} steps and {:?}", text.len(), start.elapsed());
+        assert!(taken <= limit, "{taken} steps");
 
         read
     }
@@ -1007,7 +1016,7 @@ mod tests {
                 (format!("/p{index}"), json!({ "post": { "requestBody": body } }))
             })
             .collect();
-        let read = read_large(&api(Value::Object(paths))).expect("a description");
+        let read = read_large(&api(Value::Object(paths)), 100_000).expect("a description");
 
         assert!(read.tools.iter().all(|tool| tool.problem.is_none()));
         assert_eq!((read.tools.len(), read.left_out), (200, 2_300));
@@ -1038,7 +1047,7 @@ mod tests {
         let mut document = api(Value::Object(paths));
         parts.insert("0".to_owned(), first.clone());
         document["parts"] = Value::Object(parts);
-        let read = read_large(&document);
+        let read = read_large(&document, MOST);
         assert!(matches!(read, Err(TOO_BIG)), "{read:?}");
 
         // The same for what an operation takes, and for what's in that...
@@ -1050,7 +1059,7 @@ mod tests {
             .map(|index| (format!("/p{index}"), json!({ "$ref": "#/parts/operation" })))
             .collect();
         document["paths"] = Value::Object(paths);
-        let read = read_large(&document).expect("a description");
+        let read = read_large(&document, MOST).expect("a description");
         assert_eq!(read.tools.len() + read.left_out, 600);
 
         // And for the smallest things there are, in as many places as fit...
@@ -1065,7 +1074,7 @@ mod tests {
             document["parts"]["operation"] = json!({ "post": { "requestBody": { "content": {
                 "application/json": { "schema": { "anyOf": wanted } },
             } } } });
-            let read = read_large(&document).expect("a description");
+            let read = read_large(&document, MOST).expect("a description");
 
             assert!(!read.tools.is_empty() && read.tools.len() + read.left_out == 600);
         }
@@ -1077,12 +1086,15 @@ mod tests {
             .map(|index| json!({ "name": format!("p{index}"), "in": "query", "schema": {} }))
             .collect();
         let same: Vec<_> = (0..10_000).map(|_| json!({ "name": "a b", "in": "query" })).collect();
-        let read = read_large(&api(json!({
-            "/a": { "parameters": parameters, "get": {}, "post": {}, "put": {}, "delete": {}, "patch": {} },
-            "/b": { "get": { "parameters": same } },
-            "/c": { "get": { "parameters": [{ "name": "x".repeat(1_000_000), "in": "query" }] } },
-            "/d": { "get": {} },
-        })))
+        let read = read_large(
+            &api(json!({
+                "/a": { "parameters": parameters, "get": {}, "post": {}, "put": {}, "delete": {}, "patch": {} },
+                "/b": { "get": { "parameters": same } },
+                "/c": { "get": { "parameters": [{ "name": "x".repeat(1_000_000), "in": "query" }] } },
+                "/d": { "get": {} },
+            })),
+            5_000,
+        )
         .expect("a description");
         let usable: Vec<_> = read.tools.iter().filter(|tool| tool.problem.is_none()).collect();
 
@@ -1099,7 +1111,7 @@ mod tests {
             paths.insert(format!("/p{index}"), json!({ "get": { "operationId": "list" } }));
         }
 
-        let read = read_large(&api(Value::Object(paths))).expect("a description");
+        let read = read_large(&api(Value::Object(paths)), 20_000).expect("a description");
         let names: HashSet<_> = read.tools.iter().map(|tool| tool.name.as_str()).collect();
 
         assert_eq!(names.len(), 200);
@@ -1114,7 +1126,7 @@ mod tests {
             "/a": { "get": { "parameters": [{ "name": "a", "in": "query", "schema": { "enum": values } }] } },
             "/b": { "get": { "parameters": [{ "name": "a", "in": "query", "schema": { "required": values } }] } },
             "/c": { "get": { "parameters": [{ "name": "a", "in": "query", "schema": { "enum": ["a", "b", "a"] } }] } },
-        })))
+        })), 200_000)
         .expect("a description");
         let usable: Vec<_> = read.tools.iter().filter(|tool| tool.problem.is_none()).collect();
 
@@ -1150,7 +1162,7 @@ mod tests {
                 "Named": body(json!({ "$ref": "#/components/schemas/Big" })),
             },
         });
-        let read = read_large(&document).expect("a description");
+        let read = read_large(&document, 4_000_000).expect("a description");
         let usable: Vec<_> = read.tools.iter().filter(|tool| tool.problem.is_none()).collect();
 
         assert_eq!((read.tools.len(), usable.len()), (100, 50));
@@ -1171,7 +1183,7 @@ mod tests {
             "description": " ".repeat(1_000_000),
             "parameters": [{ "name": "a", "in": "query", "description": long, "schema": { "default": long } }],
         } });
-        let read = read_large(&document).expect("a description");
+        let read = read_large(&document, MOST).expect("a description");
 
         assert_eq!(read.tools.len(), 200);
         assert_eq!(read.left_out, 600);

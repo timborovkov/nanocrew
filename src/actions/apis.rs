@@ -112,33 +112,48 @@ pub async fn reading(user_id: u64) -> OwnedMutexGuard<()> {
     own.lock_owned().await
 }
 
+/// The same as [`reading`], for someone who doesn't want to wait forever.
+async fn turn(user_id: u64) -> Result<OwnedMutexGuard<()>, Failure> {
+    tokio::time::timeout(WAIT_TIMEOUT, reading(user_id))
+        .await
+        .map_err(|_| Failure::Busy(BUSY))
+}
+
 pub async fn read(user_id: u64, source: &Source) -> laravel::Result<Result<Description, Failure>> {
-    let Ok(reading) = tokio::time::timeout(WAIT_TIMEOUT, reading(user_id)).await else {
-        return Ok(Err(Failure::Busy(BUSY)));
-    };
+    Ok(match turn(user_id).await {
+        Ok(turn) => read_in(turn, source).await?.1,
+        Err(failure) => Err(failure),
+    })
+}
+
+/// Read a description in someone's turn, and give the turn back.
+async fn read_in(
+    turn: OwnedMutexGuard<()>,
+    source: &Source,
+) -> laravel::Result<(OwnedMutexGuard<()>, Result<Description, Failure>)> {
     let (text, place) = match source {
         Source::Text(text) => (text.clone(), None),
         Source::At(address) => match api::fetch(address).await {
             Ok(text) => (text, Some(address.url.clone())),
-            Err(failure) => return Ok(Err(failure)),
+            Err(failure) => return Ok((turn, Err(failure))),
         },
     };
 
     let Ok(room) = tokio::time::timeout(WAIT_TIMEOUT, ROOM.acquire()).await else {
-        return Ok(Err(Failure::Busy(BUSY_FOR_OTHERS)));
+        return Ok((turn, Err(Failure::Busy(BUSY_FOR_OTHERS))));
     };
     let room = room.map_err(laravel::Error::from)?;
 
     // A few megabytes take a while. Nothing stops this once it has started, so it keeps the next one
     // waiting even if whoever asked is gone...
-    let read = task::spawn_blocking(move || {
-        let _reading = (reading, room);
+    let (turn, read) = task::spawn_blocking(move || {
+        let _room = room;
 
-        description::read(&text, place.as_deref())
+        (turn, description::read(&text, place.as_deref()))
     })
     .await?;
 
-    Ok(read.map_err(Failure::Description))
+    Ok((turn, read.map_err(Failure::Description)))
 }
 
 impl Preview {
@@ -172,18 +187,50 @@ impl Preview {
     }
 }
 
-/// Read an API's description again, for what changed in it. Where the API is stays as its owner
-/// confirmed it, whatever the description says now.
-pub async fn open(server: &McpServer, place: &str) -> laravel::Result<Result<Session, Failure>> {
-    let place = match read_place(server.user_id, place).await? {
-        Ok(place) => place,
-        Err(reason) => return Ok(Err(Failure::Address(reason))),
-    };
-
-    match read(server.user_id, &Source::At(place)).await? {
-        Ok(description) => with(server, description.tools).await,
+/// Read an API's description again, and remember what changed in it. Where the API is stays as its
+/// owner confirmed it, whatever the description says now.
+pub async fn check(server: &McpServer, place: &str) -> laravel::Result<Result<Session, Failure>> {
+    match turn(server.user_id).await {
+        Ok(turn) => check_in(turn, server, place).await,
         Err(failure) => Ok(Err(failure)),
     }
+}
+
+/// The same as [`check`], unless someone else did it while this waited for its turn.
+pub async fn check_if_old(server: &McpServer) -> laravel::Result<()> {
+    let Ok(turn) = turn(server.user_id).await else {
+        return Ok(());
+    };
+
+    if let Some(server) = McpServer::find(server.id).await?
+        && connections::is_old(&server)
+        && let Some(place) = &server.description_address
+    {
+        let _ = check_in(turn, &server, place).await?;
+    }
+
+    Ok(())
+}
+
+/// The turn lasts until everything is remembered, or an older description could replace a newer one.
+async fn check_in(
+    turn: OwnedMutexGuard<()>,
+    server: &McpServer,
+    place: &str,
+) -> laravel::Result<Result<Session, Failure>> {
+    let (_turn, read) = match read_place(server.user_id, place).await? {
+        Ok(place) => read_in(turn, &Source::At(place)).await?,
+        Err(reason) => (turn, Err(Failure::Address(reason))),
+    };
+    let opened = match read {
+        Ok(description) => with(server, description.tools).await?,
+        // That's about us, and not about the API...
+        Err(failure @ Failure::Busy(_)) => return Ok(Err(failure)),
+        Err(failure) => Err(failure),
+    };
+    connections::record(server, opened.as_ref().map_err(Clone::clone)).await?;
+
+    Ok(opened)
 }
 
 /// Use an API as its description was the last time.

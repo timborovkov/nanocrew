@@ -50,6 +50,7 @@ export default function Composer({
 
     return (
         <form
+            autoComplete="off"
             className="chat-column pb-3 md:pb-4"
             onSubmit={(event) => {
                 event.preventDefault();

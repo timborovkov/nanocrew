@@ -7,12 +7,15 @@ use app::ai::NanoAgent;
 use app::models::{McpServer, McpTool, Nano, Review, Run, RunStatus, ServerKind, Space, SpaceMember, ToolRule, User};
 use app::services::runner::Runner;
 use app::testing::{join, owner};
+use futures_util::future::join_all;
 use laravel::ai::{Agent, Reply};
+use laravel::db;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::Value;
-use std::time::{Duration, Instant};
+use std::cell::Cell;
+use std::time::Duration;
 use support::{FakeServer, json_answer, redirect};
 
 const KEY: &str = "key-that-stays-secret";
@@ -519,7 +522,7 @@ async fn a_key_in_the_address_of_a_description_is_refused(app: Application) -> l
 
 #[laravel::test(app = at_home)]
 async fn one_description_is_read_at_a_time(app: Application) -> laravel::Result<()> {
-    let (user, other) = (User::factory().create().await?, User::factory().create().await?);
+    let (user, other) = (numbered(7_003).await?, numbered(7_004).await?);
     let server = pet_shop().await;
     let place = json!({ "place": described_at(&server) });
 
@@ -560,6 +563,130 @@ async fn everyones_descriptions_are_read_in_turn(app: Application) -> laravel::R
     Ok(())
 }
 
+#[laravel::test(app = at_home)]
+async fn a_description_that_has_to_wait_says_nothing_about_its_api(app: Application) -> laravel::Result<()> {
+    let user = numbered(7_005).await?;
+    let server = pet_shop().await;
+    let api = connect(&app, &user, new_api(&server)).await?;
+    not_read_lately(&api).await?;
+
+    let _reading = apis::reading(user.id).await;
+    app.post(format!("/settings/connections/{}/check", api.id))
+        .acting_as(&user)
+        .json(json!({}))
+        .await
+        .assert_invalid(&["check"])
+        .assert_see("Another description of yours is still being read");
+    let after = McpServer::find_or_fail(api.id).await?;
+    assert_eq!((after.checked_at, after.problem), (None, None));
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn runs_that_start_together_read_a_description_once(app: Application) -> laravel::Result<()> {
+    let user = numbered(7_006).await?;
+    let server = pet_shop().await;
+    let api = connect(&app, &user, new_api(&server)).await?;
+    not_read_lately(&api).await?;
+    let api = McpServer::find_or_fail(api.id).await?;
+    let before = server.requests("/openapi.json").len();
+
+    for read in join_all((0..8).map(|_| connections::read_again(vec![api.clone()]))).await {
+        read?;
+    }
+
+    assert_eq!(server.requests("/openapi.json").len(), before + 1);
+    assert!(McpServer::find_or_fail(api.id).await?.checked_at.is_some());
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn one_api_that_fails_does_not_keep_the_others_from_being_read(app: Application) -> laravel::Result<()> {
+    let user = numbered(7_007).await?;
+    let server = pet_shop().await;
+    let broken = connect(&app, &user, new_api(&server)).await?;
+    let mut new = new_api(&server);
+    new["name"] = json!("Other pets");
+    let other = connect(&app, &user, new).await?;
+    let mut both = Vec::new();
+
+    for api in [&broken, &other] {
+        not_read_lately(api).await?;
+        both.push(McpServer::find_or_fail(api.id).await?);
+    }
+
+    db::query!(
+        "CREATE TRIGGER keep BEFORE UPDATE ON mcp_servers WHEN OLD.name = 'Pets' BEGIN SELECT RAISE(ABORT, 'no'); END"
+    )
+    .statement()
+    .await?;
+    connections::read_again(both).await?;
+
+    assert!(McpServer::find_or_fail(broken.id).await?.checked_at.is_none());
+    assert!(McpServer::find_or_fail(other.id).await?.checked_at.is_some());
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn the_next_description_waits_until_this_one_is_saved(app: Application) -> laravel::Result<()> {
+    let user = numbered(7_008).await?;
+    let server = pet_shop().await;
+    let api = connect(&app, &user, new_api(&server)).await?;
+    not_read_lately(&api).await?;
+    let api = McpServer::find_or_fail(api.id).await?;
+    let before = server.requests("/openapi.json").len();
+    let is_saved = Cell::new(false);
+    let (writing, is_writing) = tokio::sync::oneshot::channel();
+
+    // Saving has to wait for something else that's being saved...
+    let other = db::transaction(async |_tx| {
+        User::query()
+            .filter(User::id.eq(user.id))
+            .update()
+            .name("Someone")
+            .await?;
+        let _ = writing.send(());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+
+        Ok(())
+    });
+    let next = async {
+        while server.requests("/openapi.json").len() == before {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        let _reading = apis::reading(user.id).await;
+
+        is_saved.get()
+    };
+    let check = async {
+        let _ = is_writing.await;
+        let checked = connections::check(&api).await;
+        is_saved.set(true);
+
+        checked
+    };
+    let (other, checked, was_saved) = tokio::join!(other, check, next);
+    other?;
+    assert!(checked?.is_ok());
+    assert!(was_saved);
+
+    Ok(())
+}
+
+async fn not_read_lately(api: &McpServer) -> laravel::Result<()> {
+    McpServer::query()
+        .filter(McpServer::id.eq(api.id))
+        .update()
+        .checked_at(None::<Timestamp>)
+        .await?;
+
+    Ok(())
+}
+
 /// Someone no other test holds up, since those run next to this one.
 async fn numbered(id: u64) -> laravel::Result<User> {
     User::factory().state(move |user, _| user.id(id)).create().await
@@ -572,13 +699,6 @@ async fn a_run_does_not_wait_for_a_description(app: Application) -> laravel::Res
     let api = connect(&app, &user, new_api(&server)).await?;
     look_at_all(&api).await?;
     let nano = nano_of(&user, true).await?;
-    let long_ago = async || {
-        McpServer::query()
-            .filter(McpServer::id.eq(api.id))
-            .update()
-            .checked_at(None::<Timestamp>)
-            .await
-    };
     let checked = async || Ok::<_, laravel::Error>(McpServer::find_or_fail(api.id).await?.checked_at.is_some());
 
     // The site puts something else there, and reading that takes long...
@@ -586,28 +706,31 @@ async fn a_run_does_not_wait_for_a_description(app: Application) -> laravel::Res
         "delete": { "operationId": "getPet" },
     } } }));
     let reading = apis::reading(user.id).await;
-    long_ago().await?;
-    let start = Instant::now();
+    not_read_lately(&api).await?;
     use_tool(&app, &user, &nano, "pets__getPet", json!({ "id": 7 })).await?;
-    assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
     assert_eq!(server.requests("/v1/pets/7").len(), 1);
 
-    // One that never got its turn says nothing about the API...
-    tokio::time::sleep(Duration::from_secs(11)).await;
-    assert!(!checked().await? && McpServer::find_or_fail(api.id).await?.problem.is_none());
+    // It still waits for its turn now that the run is over. Had the run waited too, it would have given
+    // up by now, and nobody would find out what changed...
+    assert!(!checked().await?);
     drop(reading);
-
-    // The next run reads it after all, and what changed asks again...
-    let _ = use_tool(&app, &user, &nano, "pets__addPet", json!({ "body": {} })).await?;
-    for _ in 0..500 {
-        if checked().await? {
-            break;
+    tokio::time::timeout(Duration::from_mins(1), async {
+        while !checked().await? {
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
 
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+        Ok::<_, laravel::Error>(())
+    })
+    .await
+    .expect("nobody read it again")?;
     let tool = &connections::tools_of(&api).await?[0];
     assert_eq!((tool.name.as_str(), tool.review()), ("getPet", Review::Changed));
+
+    // One that never gets its turn says nothing about the API...
+    let _reading = apis::reading(user.id).await;
+    not_read_lately(&api).await?;
+    connections::read_again(vec![McpServer::find_or_fail(api.id).await?]).await?;
+    assert!(!checked().await? && McpServer::find_or_fail(api.id).await?.problem.is_none());
 
     Ok(())
 }

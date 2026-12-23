@@ -1,13 +1,14 @@
 //! Keeps a key out of what an API answers. Some repeat what they were sent, and a nano never gets to
 //! see a key.
 
-use std::ops::Range;
+use std::collections::BTreeSet;
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use serde_json::json;
 
 use super::request::encode;
+use super::steps::took;
 use crate::services::mcp::Credential;
 
 /// Something to take out of an answer has to be long enough not to take out ordinary words.
@@ -22,12 +23,15 @@ pub fn without_secret(text: String, credential: &Credential) -> String {
         Credential::None => return text,
         Credential::Bearer(secret) | Credential::Header(_, secret) => secret,
     };
-    let written: Vec<String> = parts(secret).iter().flat_map(|part| ways_to_write(part)).collect();
+    // Most ways to write a plain one are the same...
+    let written: BTreeSet<String> = parts(secret).iter().flat_map(|part| ways_to_write(part)).collect();
     let mut plain = Plain {
         text: text.clone(),
         starts: Vec::new(),
     };
-    let mut found = plain.places_of(&written);
+    // An answer can be nothing but keys, so each byte is only marked, however often it's found...
+    let mut hidden = vec![false; text.len()];
+    plain.mark(&written, &mut hidden);
 
     for _ in 0..MAX_LEVELS {
         if !plain.text.contains('\\') {
@@ -35,29 +39,19 @@ pub fn without_secret(text: String, credential: &Credential) -> String {
         }
 
         plain = plain.unescaped();
-        found.extend(plain.places_of(&written));
+        plain.mark(&written, &mut hidden);
     }
-
-    if found.is_empty() {
-        return text;
-    }
-
-    found.sort_by_key(|place| place.start);
 
     let mut clean = String::with_capacity(text.len());
-    let mut end = 0;
+    let mut at = 0;
 
-    for place in found {
-        // Those that overlap are one...
-        if place.start >= end {
-            clean.push_str(&text[end..place.start]);
-            clean.push_str(HIDDEN);
-        }
-
-        end = end.max(place.end);
+    for part in hidden.chunk_by(|one, next| one == next) {
+        let end = at + part.len();
+        clean.push_str(if part[0] { HIDDEN } else { &text[at..end] });
+        at = end;
     }
 
-    clean + &text[end..]
+    clean
 }
 
 /// What an answer says, whichever way its letters are written.
@@ -68,18 +62,17 @@ struct Plain {
 }
 
 impl Plain {
-    /// Where any of these is in the answer.
-    fn places_of(&self, written: &[String]) -> Vec<Range<usize>> {
+    /// Mark where any of these is in the answer.
+    fn mark(&self, written: &BTreeSet<String>, hidden: &mut [bool]) {
         let start = |at: usize| self.starts.get(at).copied().unwrap_or(at);
 
-        written
-            .iter()
-            .flat_map(|written| {
-                self.text
-                    .match_indices(written)
-                    .map(|(at, _)| start(at)..start(at + written.len()))
-            })
-            .collect()
+        for written in written {
+            took(self.text.len());
+
+            for (at, _) in self.text.match_indices(written) {
+                hidden[start(at)..start(at + written.len())].fill(true);
+            }
+        }
     }
 
     /// JSON can write any letter as `\u002b`, also in a name, and JSON in a text of that as `\\u002b`.
@@ -88,6 +81,7 @@ impl Plain {
         let mut text = String::with_capacity(self.text.len());
         let mut starts = Vec::with_capacity(self.text.len() + 1);
         let mut at = 0;
+        took(self.text.len());
 
         while let Some(c) = self.text[at..].chars().next() {
             let (c, bytes) = escaped(&self.text[at..]).unwrap_or((c, c.len_utf8()));
@@ -211,6 +205,7 @@ mod tests {
     use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE};
 
     use super::*;
+    use crate::services::api::steps::steps_of;
 
     fn cleaned(credential: &Credential, text: &str) -> String {
         without_secret(text.to_owned(), credential)
@@ -266,11 +261,21 @@ mod tests {
     #[test]
     fn countless_keys_are_taken_out_at_once() {
         let answer = r#""s3cret\u002Bkey","#.repeat(200_000);
-        let start = std::time::Instant::now();
-        let read = cleaned(&Credential::Bearer("s3cret+key".to_owned()), &answer);
+        let (read, taken) = steps_of(|| cleaned(&Credential::Bearer("s3cret+key".to_owned()), &answer));
 
+        // Once for each way to write it and each level, however many there are...
+        assert!(taken < 20 * answer.len(), "{taken} steps");
         assert_eq!(read, format!("\"{HIDDEN}\",").repeat(200_000));
-        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn an_answer_full_of_a_short_key_takes_little() {
+        let answer = "abcdef".repeat(700_000) + &"\\".repeat(16);
+        let (read, taken) = steps_of(|| cleaned(&Credential::Bearer("abcdef".to_owned()), &answer));
+
+        // Read for each of the two ways to write it and once to go a level deeper, on four levels...
+        assert!(taken <= 12 * answer.len(), "{taken} steps");
+        assert_eq!(read, format!("{HIDDEN}{}", "\\".repeat(16)));
     }
 
     #[test]

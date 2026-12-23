@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Map, Value, json};
 
 use super::document::Document;
+use super::steps::took;
 
 /// Room for the shapes a tool's inputs refer to. A tool may take 32 KB in all.
 const MAX_BYTES: usize = 20 * 1024;
@@ -17,7 +18,7 @@ const SMALLEST: usize = 5;
 const MAX_DEPTH: usize = 20;
 const MAX_TEXT_CHARS: usize = 400;
 
-/// What's kept of a schema. The rest is for documentation, or for other kinds of clients.
+/// What's kept of a schema, by name. The rest is for documentation, or for other kinds of clients.
 const KEPT: [&str; 32] = [
     "$ref",
     "additionalProperties",
@@ -152,8 +153,15 @@ impl<'a> Shapes<'a> {
     }
 
     fn has_room_for(&mut self, value: &Value) -> bool {
+        took(1);
+
         match value {
-            Value::String(text) => self.takes(text.len()),
+            Value::String(text) => {
+                let fits = self.takes(text.len());
+                took(if fits { text.len() } else { 0 });
+
+                fits
+            }
             Value::Array(values) => values.iter().all(|value| self.takes(1) && self.has_room_for(value)),
             Value::Object(fields) => fields
                 .iter()
@@ -187,7 +195,7 @@ impl<'a> Shapes<'a> {
 
         let mut read = Map::new();
 
-        for keyword in KEPT {
+        for keyword in kept_of(fields) {
             if let Some(value) = fields.get(keyword)
                 && let Some(value) = self.read_keyword(keyword, value, depth, fields)
             {
@@ -322,6 +330,7 @@ impl Names {
         let mut numbered = format!("{name}_{number}");
 
         while self.0.contains_key(&numbered) {
+            took(1);
             number += 1;
             numbered = format!("{name}_{number}");
         }
@@ -332,6 +341,25 @@ impl Names {
 
         numbered
     }
+}
+
+/// What a schema has of [`KEPT`], in that order.
+fn kept_of(fields: &Map<String, Value>) -> Vec<&'static str> {
+    // Most have a few, and countless ones have none...
+    let looked_for = fields.len().min(KEPT.len());
+    took(1 + looked_for);
+
+    if looked_for == KEPT.len() {
+        return KEPT.to_vec();
+    }
+
+    let mut kept: Vec<_> = fields
+        .keys()
+        .filter_map(|name| Some(KEPT[KEPT.binary_search(&name.as_str()).ok()?]))
+        .collect();
+    kept.sort_unstable();
+
+    kept
 }
 
 /// Write what OpenAPI 3.0 has words of its own for the way newer ones do.
@@ -366,6 +394,7 @@ fn is_type(name: &str) -> bool {
 /// The start of a text. What's behind it isn't even looked at, however long it is.
 pub fn shorten(text: &str, limit: usize) -> String {
     let start = text.char_indices().nth(limit * 2).map_or(text, |(end, _)| &text[..end]);
+    took(start.len());
     let text = start.trim();
 
     match text.char_indices().nth(limit) {
@@ -386,6 +415,14 @@ mod tests {
         let defs = shapes.finish();
 
         json!({ "type": "object", "properties": { "body": body }, "$defs": defs })
+    }
+
+    #[test]
+    fn whats_kept_can_be_found() {
+        assert!(KEPT.is_sorted());
+
+        let few = json!({ "type": 1, "x-a": 1, "$ref": 1 });
+        assert_eq!(kept_of(few.as_object().expect("fields")), ["$ref", "type"]);
     }
 
     #[test]

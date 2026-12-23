@@ -90,16 +90,17 @@ function Name({ server }: { server: Server }) {
 }
 
 function Actions({ server, redirectAddress }: { server: Server; redirectAddress: string }) {
-    const test = useForm({});
+    const test = useForm<{ check?: string }>({});
     const isApi = server.kind === 'api';
+    const problem = test.errors.check ?? server.problem;
 
     return (
         <div className="space-y-3">
             <p
                 role="status"
-                className={`text-body ${server.problem ? 'text-destructive' : 'text-muted-foreground'}`}
+                className={`text-body ${problem ? 'text-destructive' : 'text-muted-foreground'}`}
             >
-                {server.problem ??
+                {problem ??
                     (test.wasSuccessful
                         ? testedText(server)
                         : `Connected, with ${toolCount(server.tools)}.`)}

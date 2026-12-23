@@ -299,6 +299,7 @@ function Introduction({ nano }: { nano: Nano }) {
         <div className="space-y-1.5">
             <Label htmlFor={id}>How other nanos see it</Label>
             <Input
+                autoComplete="off"
                 id={id}
                 value={value}
                 maxLength={200}
@@ -327,6 +328,7 @@ function Instructions({ nano }: { nano: Nano }) {
         <div className="space-y-1.5">
             <Label htmlFor={id}>Instructions</Label>
             <Textarea
+                autoComplete="off"
                 id={id}
                 value={value}
                 maxLength={20000}

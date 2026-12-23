@@ -8,11 +8,13 @@ mod document;
 mod request;
 mod secrets;
 mod shapes;
+mod steps;
 
 use std::time::Duration;
 
 use laravel::http::client::reqwest::header::{ACCEPT, CONTENT_TYPE, USER_AGENT};
 use laravel::http::client::reqwest::{Client, Method, Response, Url};
+use laravel::task;
 use serde_json::{Map, Value};
 
 pub use request::Operation;
@@ -129,17 +131,28 @@ impl Api {
             .to_ascii_lowercase();
         let body = read_body(response, MAX_ANSWER_BYTES).await?;
 
-        Ok(self.read(status, &kind, body))
+        self.read(status, &kind, body).await
     }
 
-    fn read(&self, status: u16, kind: &str, body: Vec<u8>) -> Returned {
+    async fn read(&self, status: u16, kind: &str, body: Vec<u8>) -> Result<Returned, Failure> {
         let size = body.len();
         let text = match String::from_utf8(body) {
-            Ok(text) if !is_binary(kind) => cut(&without_secret(text, &self.credential)),
+            Ok(text) if !is_binary(kind) => {
+                let credential = self.credential.clone();
+
+                // A few megabytes take a while, and would hold up others...
+                task::spawn_blocking(move || cut(&without_secret(text, &credential)))
+                    .await
+                    .map_err(|error| {
+                        laravel::report(error);
+
+                        Failure::BrokeOff
+                    })?
+            }
             _ => format!("[It sent back a file of {size} bytes, which you can't see.]"),
         };
 
-        match status {
+        Ok(match status {
             200..=299 if text.trim().is_empty() => Returned {
                 text: format!("Done. It answered with status {status} and nothing else."),
                 failed: false,
@@ -153,7 +166,7 @@ impl Api {
                 text: format!("Status {status}\n{text}"),
                 failed: true,
             },
-        }
+        })
     }
 }
 
