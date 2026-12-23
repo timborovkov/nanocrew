@@ -22,7 +22,11 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens.
 - When the owner says stop, call `runs::stop`, not `Runner::stop`. In a group, call `runs::stop_group`. Both also stop every message that person sent before in that chat, and everything in its chain, wherever that runs. What runs in that chat ends whoever it is for, with its whole chain. Other runs, and what waits for someone else, keep their place.
 - Start a routine with `routine_runs::start`, never `runs::enqueue`. It skips a routine that's still busy, also when another nano still works for it. Nobody may be watching what a routine started, so what that asks expires after 30 minutes, whichever nano asks, unless the owner is using that nano's browser just then, and anything else it asks after that is turned down at once. Other questions keep waiting.
-- What a webhook sent is only there while its run lasts. Whatever ends a run calls `routine_runs::forget_webhook`, as `finish` does.
+- A routine has one `next_run_at`, the first of its `timers`. One run counts for all that are due, so change them through `Timers`, never `next_run_at` alone.
+- Something new that can start a routine is a `Cause`, and what it brings goes through `Sent` and marks the run as `outside`. Check its signature over the raw body first, then whether it's for this routine, and only then the limit. What starts nothing goes to `skipped_events`, without what it said.
+- An event from GitHub waits in `github_deliveries` while its routine is busy, because it won't come again. Whatever pauses or stops a routine calls `github_deliveries::forget`, as `delegation::stop` does for every chain. What changes which events fit calls `sort_out`.
+- Only an owner makes the key for a webhook or GitHub (`routines::make_key`). A nano can turn one on, and never gets to see its address or key.
+- What a webhook or GitHub sent is only there while its run lasts. Whatever ends a run calls `routine_runs::forget_webhook`, as `finish` does.
 - Save a routine with its `Author`. Text a nano wrote reaches the model as its own note, never as its owner's message.
 - Routine runs get a small, separate share of the chat page and of what the model sees, in `actions::transcripts` and `actions::history`.
 - A message whose run ended before the nano read it stays in the chat, whether the run was stopped, archived or failed. The nano reads it when the owner writes again.

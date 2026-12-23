@@ -1,6 +1,6 @@
 import { languageOf } from '@/lib/highlight';
 import { reveal } from '@/lib/reveal';
-import { describeWhen } from '@/lib/schedules';
+import { describeSchedules } from '@/lib/schedules';
 import { changedLines, skillNote, whoElse } from '@/lib/skills';
 import type { Entry, MemoryEntry, Service, SkillBefore, ToolUse } from '@/lib/types';
 
@@ -139,7 +139,11 @@ export function describeTool(
             return { title: 'Ask you to use its browser', input: text('reason'), output: plain };
         case 'create_routine':
             return {
-                title: `Set up a routine: ${text('name')}\n${reveal(describeWhen(use.arguments.when))}`,
+                title: [
+                    `Set up a routine: ${text('name')}`,
+                    reveal(describeSchedules(use.arguments.when)),
+                    ...eventChanges(use.arguments),
+                ].join('\n'),
                 input: text('instruction'),
                 output: nextRun(result) || plain,
             };
@@ -438,7 +442,8 @@ function listing(entries: unknown): string {
               .join('\n');
 }
 
-function routineChanges({ name, when, active }: Record<string, unknown>): string[] {
+function routineChanges(change: Record<string, unknown>): string[] {
+    const { name, when, active } = change;
     const changes = [];
 
     if (typeof name === 'string') {
@@ -446,14 +451,54 @@ function routineChanges({ name, when, active }: Record<string, unknown>): string
     }
 
     if (when !== undefined && when !== null) {
-        changes.push(reveal(describeWhen(when)));
+        changes.push(reveal(describeSchedules(when)));
     }
+
+    changes.push(...eventChanges(change));
 
     if (typeof active === 'boolean') {
         changes.push(active ? 'Start it again' : 'Pause it');
     }
 
     return changes;
+}
+
+/** What a nano says about the events that start a routine. */
+function eventChanges({ only_when: words, webhook, github }: Record<string, unknown>): string[] {
+    const changes = [];
+
+    if (webhook !== undefined && webhook !== null) {
+        changes.push(
+            webhook === false
+                ? 'Remove its webhook, so its address and key stop working'
+                : 'A webhook starts it, with a key that you make',
+        );
+    }
+
+    if (Array.isArray(github) && github.length === 0) {
+        changes.push('Remove GitHub, so its address and secret stop working');
+    } else if (github !== undefined && github !== null) {
+        changes.push(
+            `On GitHub, these start it, with a secret that you make: ${listed(github, ', ')}`,
+        );
+    }
+
+    if (Array.isArray(words) && words.length === 0) {
+        changes.push('Every event starts it, whatever it says');
+    } else if (words !== undefined && words !== null) {
+        changes.push(`Events only start it with ${listed(words, ' or ')}`);
+    }
+
+    return changes;
+}
+
+/** What should be a list of words, with nothing hidden when a model got it wrong. */
+function listed(words: unknown, between: string): string {
+    const quoted = (Array.isArray(words) ? words : [words]).map(
+        (word) => `“${typeof word === 'string' ? word : JSON.stringify(word)}”`,
+    );
+
+    return reveal(quoted.join(between));
 }
 
 function nextRun({ active, next_run: next }: Record<string, unknown>): string {
@@ -473,7 +518,10 @@ function routineNames(routines: unknown): string {
         ? 'None yet.'
         : routines
               .map(asRecord)
-              .map(({ name, when }) => `${asText(name)}: ${describeWhen(when)}`)
+              .map(
+                  ({ name, when }) =>
+                      `${asText(name)}: ${describeSchedules(when).replaceAll('\n', ', ')}`,
+              )
               .join('\n');
 }
 

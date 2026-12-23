@@ -2,7 +2,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use crate::actions::routines;
-use crate::models::{Routine, RoutinePolicy};
+use crate::models::{GithubEvent, Routine, RoutinePolicy};
 
 /// What the owner saw when they said it looks right.
 #[laravel::input]
@@ -12,10 +12,16 @@ pub struct Vouch {
     pub name: String,
     #[validate(required)]
     pub instruction: String,
+    #[serde(default)]
+    pub only_when: Vec<String>,
+    #[serde(default)]
+    pub github: Vec<GithubEvent>,
 }
 
 pub async fn store(routine: Routine, Valid(seen): Valid<Vouch>) -> laravel::Result<Redirect> {
-    if !routines::vouch(&routine, &seen.name, &seen.instruction).await? {
+    let vouched = routines::vouch(&routine, &seen.name, &seen.instruction, &seen.only_when, &seen.github).await?;
+
+    if !vouched {
         invalid!(instruction => "This changed in the meantime. Read it again first.");
     }
 

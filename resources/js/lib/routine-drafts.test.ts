@@ -3,7 +3,13 @@ import { expect, test } from 'bun:test';
 import { dropRoutineDraft, keepRoutineDraft, readRoutineDraft } from '@/lib/routine-drafts';
 import { NEW_WHEN } from '@/lib/schedules';
 
-const before = { name: 'News', instruction: 'Read it.', when: NEW_WHEN, to_telegram: false };
+const before = {
+    name: 'News',
+    instruction: 'Read it.',
+    when: [NEW_WHEN],
+    only_when: [],
+    to_telegram: false,
+};
 const draft = { open: 7, before, form: { ...before, name: 'Morning news' } };
 
 test('each nano keeps its own draft until it is dropped', () => {

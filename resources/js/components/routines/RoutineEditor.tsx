@@ -4,10 +4,12 @@ import { useState } from 'react';
 import ConfirmButton from '@/components/ConfirmButton';
 import Problem from '@/components/Problem';
 import ActiveSwitch from '@/components/routines/ActiveSwitch';
+import GithubCard from '@/components/routines/GithubCard';
 import LeaveButton from '@/components/routines/LeaveButton';
 import RoutineFields from '@/components/routines/RoutineFields';
 import RunButton from '@/components/routines/RunButton';
 import RunHistory from '@/components/routines/RunHistory';
+import SkippedEvents from '@/components/routines/SkippedEvents';
 import UncheckedRoutine from '@/components/routines/UncheckedRoutine';
 import WebhookCard from '@/components/routines/WebhookCard';
 import { Label } from '@/components/ui/label';
@@ -57,7 +59,9 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
             {routine && (
                 <>
                     <WebhookCard routine={routine} archived={isArchived} />
+                    <GithubCard routine={routine} archived={isArchived} />
                     <RunHistory routine={routine} mode={mode} />
+                    <SkippedEvents events={routine.skipped} />
                     <DeleteRoutine routine={routine} onDeleted={leave} />
                 </>
             )}

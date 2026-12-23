@@ -4,7 +4,7 @@ use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{ApprovalMode, Nano, Schedule, User};
+use super::{ApprovalMode, GithubEvents, Nano, Timers, User, Words};
 
 /// The nano that work is really for. That goes by what this one may do too, or a nano could get
 /// around its own limits by asking another.
@@ -35,9 +35,16 @@ pub struct Routine {
     pub named_after_outside: bool,
     /// Set when a request from another nano led to it.
     pub on_behalf: Option<Json<OnBehalf>>,
-    pub schedule: Schedule,
+    /// What an event has to hold to start it.
+    #[default]
+    pub only_when: Words,
+    /// Whether the nano wrote those, or took them away, after it had read words from outside.
+    #[default]
+    pub words_after_outside: bool,
+    #[default]
+    pub timers: Timers,
     pub active: bool,
-    /// Empty when nothing is planned, such as while it's paused or its nano is archived.
+    /// The first time one of those is due. Empty when nothing is planned, such as while it's paused or its nano is archived.
     pub next_run_at: Option<Timestamp>,
     /// Whether a run of a routine set that time, instead of the owner or a chat with them.
     #[default]
@@ -47,12 +54,25 @@ pub struct Routine {
     pub failures: u32,
     /// The part of its webhook's address that can't be guessed.
     pub webhook_id: Option<String>,
-    /// Encrypted instead of hashed, because checking a signature takes the key itself.
+    /// Encrypted instead of hashed, because checking a signature takes the key itself. A nano can turn a
+    /// webhook on, and then there's none until its owner makes one.
     #[serde(skip)]
     pub encrypted_webhook_key: Option<String>,
     /// Goes up with every new key, so a page can tell that the one it shows is old.
     #[default]
     pub webhook_version: u32,
+    /// The same three for the address where GitHub says what happened.
+    pub github_id: Option<String>,
+    #[serde(skip)]
+    pub encrypted_github_secret: Option<String>,
+    #[default]
+    pub github_version: u32,
+    /// What has to happen there to start it.
+    #[default]
+    pub github_events: GithubEvents,
+    /// Whether the nano let more of those in after it had read words from outside.
+    #[default]
+    pub events_after_outside: bool,
     /// Whether what it comes to also goes to its owner's Telegram.
     #[default]
     pub to_telegram: bool,
@@ -65,10 +85,20 @@ pub struct Routine {
 }
 
 impl Routine {
-    /// Whether a stranger may have shaped its words. The nano reads both of these, and nothing else
-    /// about a routine is text.
+    /// Whether a stranger may have shaped its words, or what may start it. The nano reads the words, and
+    /// what starts it brings more from outside.
     pub fn is_marked(&self) -> bool {
-        self.written_after_outside || self.named_after_outside
+        self.written_after_outside || self.named_after_outside || self.words_after_outside || self.events_after_outside
+    }
+
+    /// Whether something outside Nanocrew can start it.
+    pub fn takes_events(&self) -> bool {
+        self.webhook_id.is_some() || self.github_id.is_some()
+    }
+
+    /// Whether all its times have passed, and nothing else starts it either.
+    pub fn is_over(&self, now: Timestamp) -> bool {
+        !self.active && !self.takes_events() && self.timers.are_over(now)
     }
 }
 
@@ -95,7 +125,6 @@ impl RoutineFactory {
             nano: Nano::factory(),
             name: "Morning summary",
             instruction: "Summarise what happened.",
-            schedule: Schedule::Manual,
             active: true,
         })
     }

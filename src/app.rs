@@ -6,7 +6,7 @@ use laravel::{Application, inertia, model};
 use serde_json::json;
 
 use crate::actions::telegram::{inbox, outbox};
-use crate::actions::{bringing, nanos, places, push, routine_runs, uploads, usage};
+use crate::actions::{bringing, github_deliveries, nanos, places, push, routine_runs, uploads, usage};
 use crate::config::services::{Proxies, TrustedProxies};
 use crate::http::middleware::{HandleInertiaRequests, guard_shared_pages, refuse_nanos_browser};
 use crate::models::User;
@@ -51,6 +51,11 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(15.seconds(), routine_runs::start_due)
                 .name("start-due-routines")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(15.seconds(), github_deliveries::start_waiting)
+                .name("start-waiting-events")
                 .immediately()
                 .when(|host| host.is_server());
             ticks
