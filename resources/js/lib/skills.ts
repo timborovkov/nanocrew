@@ -19,6 +19,11 @@ export function slashQuery(text: string): string | undefined {
     return /^\/(\S*)$/.exec(text)?.[1];
 }
 
+/** The text a list was closed at, until something else is typed. Then the same text opens it again. */
+export function stillClosedAt(closedAt: string | undefined, text: string): string | undefined {
+    return closedAt === text ? closedAt : undefined;
+}
+
 /** The names Telegram keeps for itself, as `Command::read` in `src/actions/telegram/commands.rs` has them. */
 const TELEGRAM_COMMANDS = ['start', 'switch', 'stop', 'unlink', 'help'];
 
