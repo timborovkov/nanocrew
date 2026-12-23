@@ -1,4 +1,3 @@
-// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
 const SAFE_LINK = /^(?:https?|mailto|tel):/i;
 
 /** A link a model may offer. Anything else, such as `javascript:`, loses its address. */
@@ -28,30 +27,23 @@ export function imageHost(src: string): string | undefined {
     }
 }
 
-interface Fence {
-    marker: string;
-    length: number;
-}
+/** The marks that end the code block this text stops in, if it does. */
+function missingFence(markdown: string): string | undefined {
+    let open: string | undefined;
 
-/** The code fence that's still open at the end of the text. */
-function openFence(markdown: string): Fence | undefined {
-    let open: Fence | undefined;
+    for (const line of markdown.split(/[\r\n\u2028\u2029]/)) {
+        const text = line.trim();
+        // Counted, and never turned into a pattern, because a model can write any number of them...
+        const marks = text.match(/^(?:`+|~+)/)?.[0] ?? '';
+        const rest = text.slice(marks.length);
 
-    for (const line of markdown.split(/\r\n|\r|\n/)) {
-        const [, run, rest = ''] = line.match(/^\s*(`{3,}|~{3,})(.*)$/) ?? [];
-
-        if (!run) {
-            continue;
-        }
-
-        const marker = run.charAt(0);
-
-        if (!open) {
-            // A backtick fence can't have backticks after it. That's inline code.
-            open =
-                marker === '`' && rest.includes('`') ? undefined : { marker, length: run.length };
-        } else if (marker === open.marker && run.length >= open.length && rest.trim() === '') {
-            open = undefined;
+        if (open) {
+            if (rest === '' && marks.length >= open.length && marks[0] === open[0]) {
+                open = undefined;
+            }
+        } else if (marks.length >= 3 && !(marks[0] === '`' && rest.includes('`'))) {
+            // Backticks after backticks are code inside a line instead...
+            open = marks;
         }
     }
 
@@ -63,10 +55,10 @@ function openFence(markdown: string): Fence | undefined {
  * table that has only just begun would otherwise be drawn as one thing and then as another.
  */
 export function settleStreaming(markdown: string): string {
-    const fence = openFence(markdown);
+    const fence = missingFence(markdown);
 
     if (fence) {
-        return `${markdown}\n${fence.marker.repeat(fence.length)}`;
+        return `${markdown}\n${fence}`;
     }
 
     const gap = markdown.lastIndexOf('\n\n');
@@ -105,8 +97,15 @@ function withoutHalfLink(block: string): string {
         .replace(/!$/, '');
 }
 
+const LONG_RUN = '`'.repeat(100);
+
 /** Close inline code, bold and strikethrough that are still open. */
 function closeInline(block: string): string {
+    // Pairing up a run this long takes the browser seconds, and nobody means one as code...
+    if (block.includes(LONG_RUN)) {
+        return block;
+    }
+
     const withoutCode = block.replace(/(`+)(?:(?!\1)[\s\S])*?\1/g, '');
     const tick = withoutCode.match(/`+/)?.[0];
 

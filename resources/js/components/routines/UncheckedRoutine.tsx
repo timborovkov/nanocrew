@@ -1,6 +1,7 @@
 import { useForm } from '@inertiajs/react';
 import type { MouseEvent } from 'react';
 
+import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { reveal } from '@/lib/reveal';
 import { UNTIL_CHECKED } from '@/lib/routines';
@@ -30,10 +31,7 @@ export default function UncheckedRoutine({ routine, mode }: Props) {
     }
 
     return (
-        <section
-            aria-label="Not checked"
-            className="space-y-3 rounded-lg bg-muted px-3 py-3 text-body-sm"
-        >
+        <section aria-label="Not checked" className="space-y-3 rounded-xl border p-3 text-body-sm">
             <p className="text-muted-foreground">
                 Nobody checked this. The nano wrote it after reading something from outside, such as
                 a web page. {UNTIL_CHECKED[mode]}
@@ -42,11 +40,7 @@ export default function UncheckedRoutine({ routine, mode }: Props) {
                 <p className="font-medium">{reveal(name)}</p>
                 <p className="whitespace-pre-wrap">{reveal(instruction)}</p>
             </div>
-            {errors.instruction && (
-                <p role="alert" className="text-destructive">
-                    {errors.instruction}
-                </p>
-            )}
+            <Problem text={errors.instruction} />
             <Button variant="secondary" size="sm" disabled={processing} onClick={vouch}>
                 Looks right
             </Button>

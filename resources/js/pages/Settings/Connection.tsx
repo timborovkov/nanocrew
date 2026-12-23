@@ -1,23 +1,14 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { ChevronLeftIcon } from 'lucide-react';
+import { ArrowLeftIcon } from 'lucide-react';
 import type { FormEvent } from 'react';
 
 import ServerAccess from '@/components/connections/ServerAccess';
 import ServerTools from '@/components/connections/ServerTools';
 import SignInAgain from '@/components/connections/SignInAgain';
+import ConfirmButton from '@/components/ConfirmButton';
 import Field from '@/components/Field';
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogTrigger,
-} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button-variants';
 import { Input } from '@/components/ui/input';
 import { toolCount } from '@/lib/connections';
 import type { Server, ServerTool } from '@/lib/types';
@@ -35,9 +26,13 @@ export default function Connection({ server, tools, redirectAddress }: Props) {
             <section aria-label={server.name} className="space-y-4">
                 <Link
                     href="/settings/connections"
-                    className="inline-flex items-center gap-1 text-body-sm text-muted-foreground hover:text-foreground"
+                    className={buttonVariants({
+                        variant: 'ghost',
+                        size: 'sm',
+                        className: '-ml-2.5',
+                    })}
                 >
-                    <ChevronLeftIcon className="size-4" /> Connections
+                    <ArrowLeftIcon /> Connections
                 </Link>
                 <Name key={server.name} server={server} />
                 <p className="text-body-sm break-all text-muted-foreground">{server.address}</p>
@@ -120,29 +115,15 @@ function Actions({ server, redirectAddress }: { server: Server; redirectAddress:
 
 function Remove({ server }: { server: Server }) {
     return (
-        <AlertDialog>
-            <AlertDialogTrigger render={<Button variant="destructive-ghost" />}>
-                Remove
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-                <AlertDialogHeader>
-                    <AlertDialogTitle>Remove {server.name}?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                        Your nanos lose its tools, and what you signed in with is deleted here.
-                        {(server.sign_in === 'token' || server.sign_in === 'header') &&
-                            ' To stop it from working anywhere, also delete it at the service.'}
-                    </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction
-                        variant="destructive"
-                        onClick={() => router.delete(`/settings/connections/${server.id}`)}
-                    >
-                        Remove
-                    </AlertDialogAction>
-                </AlertDialogFooter>
-            </AlertDialogContent>
-        </AlertDialog>
+        <ConfirmButton
+            label="Remove"
+            title={`Remove ${server.name}?`}
+            action="Remove"
+            onConfirm={() => router.delete(`/settings/connections/${server.id}`)}
+        >
+            Your nanos lose its tools, and what you signed in with is deleted here.
+            {(server.sign_in === 'token' || server.sign_in === 'header') &&
+                ' To stop it from working anywhere, also delete it at the service.'}
+        </ConfirmButton>
     );
 }

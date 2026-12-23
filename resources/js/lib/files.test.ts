@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { choose, fileSize, isAnimatedPng } from '@/lib/files';
+import { choose, fileSize, fit, isAnimatedPng } from '@/lib/files';
 
 const file = (name: string, bytes = 1) => new File([new Uint8Array(bytes)], name);
 
@@ -37,4 +37,10 @@ test('fileSize is short', () => {
 test('isAnimatedPng looks before the picture', async () => {
     expect(await isAnimatedPng(new File(['PNG IHDR acTL IDAT'], 'a.png'))).toBe(true);
     expect(await isAnimatedPng(new File(['PNG IHDR IDAT acTL'], 'a.png'))).toBe(false);
+});
+
+test('fit keeps the shape and never draws nothing', () => {
+    expect(fit({ width: 1600, height: 900 })).toEqual({ width: 1600, height: 900 });
+    expect(fit({ width: 3000, height: 4000 })).toEqual({ width: 1200, height: 1600 });
+    expect(fit({ width: 40_000, height: 2 })).toEqual({ width: 1600, height: 1 });
 });

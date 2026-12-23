@@ -3,6 +3,7 @@ import { ChevronRightIcon, PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import ServerForm from '@/components/connections/ServerForm';
+import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import {
     DropdownMenu,
@@ -35,11 +36,7 @@ export default function Connections({ servers, redirectAddress }: Props) {
                 Give your nanos tools from other services, through MCP servers. Only connect ones
                 you trust: they see what your nanos send them.
             </p>
-            {typeof problem === 'string' && (
-                <p role="alert" className="mb-4 text-body text-destructive">
-                    {problem}
-                </p>
-            )}
+            {typeof problem === 'string' && <Problem text={problem} className="mb-4" />}
             {!adding && servers.length > 0 && (
                 <ul className="mb-3 space-y-3">
                     {servers.map((server) => (
@@ -80,7 +77,7 @@ function ServerRow({ server }: { server: Server }) {
         <li>
             <Link
                 href={`/settings/connections/${id}`}
-                className="flex items-center gap-4 rounded-xl border p-3 pl-4 hover:bg-accent"
+                className="flex items-center gap-4 rounded-xl border p-3 pl-4 outline-none hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
             >
                 <span className="min-w-0 flex-1">
                     <span className="block truncate text-body font-medium">{name}</span>
