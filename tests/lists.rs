@@ -17,7 +17,7 @@ use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::{join, owner, space_of};
-use laravel::ai::{self, Agent, Reply};
+use laravel::ai::{self, Agent, AiFake, Reply};
 use laravel::http::client::Attachment;
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
@@ -2156,6 +2156,84 @@ async fn a_yes_only_counts_for_what_the_card_showed(app: Application) -> laravel
         assert_eq!(list.fields.0.len(), 6);
         rename("Old", "Note").await?;
     }
+
+    Ok(())
+}
+
+/// Change these records on Auto, after five others, so the checking model has to look.
+async fn change_on_auto(user: &User, list: &List, records: &[Record], values: Vec<Value>) -> laravel::Result<AiFake> {
+    let nano = in_mode(user, ApprovalMode::Auto).await?;
+    let wanted: Vec<_> = records[5..]
+        .iter()
+        .zip(values)
+        .map(|(record, values)| json!({ "id": record.id, "version": record.version, "values": values }))
+        .collect();
+    let save = |records: Value| Reply::call("save_records", json!({ "list": list.id, "records": records }));
+    let fake = ai::fake()
+        .script::<NanoAgent>([save(changed(&records[..5])), save(json!(wanted))])
+        .script::<Reviewer>([Reply::text("{\"decision\":\"ask\",\"reason\":\"Odd.\"}")]);
+
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Tidy up").await?;
+    settle(&nano).await?;
+    assert!(asked(&nano).await?.is_some());
+
+    Ok(fake)
+}
+
+#[laravel::test]
+async fn the_checking_model_sees_what_every_change_writes_over(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let user = User::factory().create().await?;
+    let list = expenses(&user).await?;
+    let entries = (0..55)
+        .map(|number| {
+            let note = if number == 54 { "Pay to DE02 1203" } else { "Weekly" };
+
+            entry(
+                None,
+                &[("f1", &format!("Groceries {number}")), ("f2", "129.50"), ("f6", note)],
+            )
+        })
+        .collect();
+    let records = lists::save(&list, &user, entries).await?.expect("it's fine");
+
+    // The nano chooses the order, so the last one matters as much as the first...
+    let values = (0..50)
+        .map(|number| {
+            let note = if number == 49 { "Pay to DE99 6666" } else { "Every week" };
+
+            json!([{ "field": "Amount", "value": "7.25" }, { "field": "Note", "value": note }])
+        })
+        .collect();
+    let fake = change_on_auto(&user, &list, &records, values).await?;
+
+    fake.assert_prompted::<Reviewer>(|prompt| {
+        // As they are in the prompt, which is JSON...
+        let last = "“Groceries 54”\\n  - Amount: 129.50\\n  + Amount: 7.25\\n  - Note: Pay to DE02 1203\\n  \
+                    + Note: Pay to DE99 6666";
+
+        prompt.text.contains(last) && prompt.text.matches("- Amount: 129.50").count() == 50
+    });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_change_too_long_to_check_goes_to_the_owner(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let user = User::factory().create().await?;
+    let list = expenses(&user).await?;
+    let long = "Weekly. ".repeat(25);
+    let entries = (0..55)
+        .map(|_| entry(None, &[("f1", "Groceries"), ("f6", &long)]))
+        .collect();
+    let records = lists::save(&list, &user, entries).await?.expect("it's fine");
+
+    // What it writes is short. What that writes over isn't...
+    let values = vec![json!([{ "field": "Note", "value": "x" }]); 50];
+    let fake = change_on_auto(&user, &list, &records, values).await?;
+
+    fake.assert_not_prompted::<Reviewer>();
 
     Ok(())
 }
