@@ -30,16 +30,18 @@ export default function Invites({ space, invites, canSend }: Props) {
         Made
     >({ email: '' });
     const [failure, setFailure] = useState<string>();
-    const [cancelled, setCancelled] = useState<number>();
+    // Once the new one is in the list, it's gone from there when it's used or cancelled...
+    const [listed, setListed] = useState<number>();
+    const isOpen = response?.id !== listed || invites.some(({ id }) => id === response?.id);
 
     function make(event: FormEvent) {
         event.preventDefault();
         setFailure(undefined);
         transform(({ email }) => ({ email: email || null }));
         post(`/spaces/${space.id}/invites`, {
-            onSuccess: () => {
+            onSuccess: ({ id }) => {
                 reset();
-                router.reload({ only: ['invites'] });
+                router.reload({ only: ['invites'], onSuccess: () => setListed(id) });
             },
             onNetworkError: () => setFailure(NOT_SAVED),
             onHttpException: () => setFailure(NOT_SAVED),
@@ -51,7 +53,6 @@ export default function Invites({ space, invites, canSend }: Props) {
             ...inBackground,
             ...orSay(setFailure),
             onStart: () => setFailure(undefined),
-            onSuccess: () => setCancelled(id),
         });
     }
 
@@ -93,7 +94,7 @@ export default function Invites({ space, invites, canSend }: Props) {
                     </p>
                 )}
             </form>
-            {response && response.id !== cancelled && (
+            {response && isOpen && (
                 <div className="space-y-1.5 rounded-xl border bg-card p-3">
                     <div className="flex items-center gap-1">
                         <code className="min-w-0 flex-1 rounded-md bg-muted px-2 py-1.5 font-mono text-label break-all">

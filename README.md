@@ -23,6 +23,8 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Or sign in with ChatGPT and let your nanos use your Go, Plus, Pro or Business plan
 - See which models your nanos used, how many tokens, and about what it cost, and what's left on an OpenRouter key
 
+- Share a space with others: invite them with a link, and work with the same nanos, chats and memory while everyone keeps their own keys, connected services and approvals
+
 Not built yet: chats with several nanos.
 
 ## Run it
@@ -45,9 +47,17 @@ cargo run -- serve
 
 Open <http://localhost:8000> and sign up. The first account owns the install, and sign-up closes after that.
 
-Connect a model in Settings, under Models. For a default that everyone on the install can use, put a key in `.env` as `ANTHROPIC_API_KEY`, or change `AI_PROVIDER`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
+Connect a model in Settings, under Models. For a default, put a key in `.env` as `ANTHROPIC_API_KEY`, or change `AI_PROVIDER`. Only the first account can use it, unless you set `SHARE_SERVER_MODEL=true`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
 
 To use a ChatGPT plan, choose ChatGPT plan under Add provider and sign in. This uses OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source), which is a preview. OpenAI only sends you back to `127.0.0.1`, so if Nanocrew runs on another machine, your browser ends up at a page that can't load. Copy that page's address into Nanocrew to finish. A paid or hosted service built on Nanocrew needs OpenAI's approval first.
+
+### Share it with others
+
+Everyone has a space of their own, with its nanos, chats and memory. In Settings, under Space, an owner can invite people with a link. A link lets one person in, for seven days, and they can make an account with it while sign-up is closed.
+
+Everyone in a space can use its nanos and see their chats, files and what their browsers are signed in to. What someone writes goes to the AI provider of whoever the nano works for next. A nano works with the key, connected services and rules of the person who wrote to it, and only they can answer what it asks.
+
+Set up [email](https://laravel.com/rust/docs/mail) with `MAIL_MAILER` to send invites from Nanocrew too.
 
 ### What it costs
 

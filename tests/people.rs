@@ -128,6 +128,46 @@ fn anthropic_says(text: &str) -> String {
     .collect()
 }
 
+fn with_a_key_for_one() -> Application {
+    app::testing::configure()
+        .with_env("SHARE_SERVER_MODEL", "false")
+        .create()
+}
+
+#[laravel::test(app = with_a_key_for_one)]
+async fn the_servers_own_model_is_for_whoever_set_it_up(app: Application) -> laravel::Result<()> {
+    let (ann, ben, nano) = shared().await?;
+    let _fake = NanoAgent::fake().reply("For Ann.").prevent_stray_prompts();
+    let model = app::ai::chosen_model::server_model();
+    assert!(model.is_some());
+
+    say(&nano, &ben, "Hi").await?;
+    let why = chat(&nano, &ben).await?.to_string();
+    assert!(why.contains("No model is connected yet"), "{why}");
+    say(&nano, &ann, "Hello").await?;
+
+    assert_eq!(statuses(&nano).await?, [RunStatus::Failed, RunStatus::Completed]);
+
+    for (person, model) in [(&ann, model), (&ben, None)] {
+        assert_eq!(app::ai::chosen_model::server_model_for(person).await?, model);
+        app.get("/settings/models")
+            .acting_as(person)
+            .await
+            .assert_inertia()
+            .equals("mainModel.server", json!(model));
+    }
+
+    // It can't be chosen for the checks either...
+    app.put("/settings/approval-model")
+        .acting_as(&ben)
+        .json(json!({ "connection_id": null, "model": app::ai::chosen_model::server_model() }))
+        .await
+        .assert_status(422);
+    assert!(ChosenModel::for_approvals(&ben).await?.is_none());
+
+    Ok(())
+}
+
 #[laravel::test(app = with_a_server_key)]
 async fn everyone_pays_with_their_own_key(_app: Application) -> laravel::Result<()> {
     let (mut ann, mut ben, nano) = shared().await?;

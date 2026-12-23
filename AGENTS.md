@@ -15,6 +15,9 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 ## Rules to keep
 
 - A nano and its memory belong to a space, and everyone in the space may use them. `actions::spaces::role` is the one place that says who is in a space, and every policy asks it. Every handler that takes a `Nano` must check `NanoPolicy::manage`. Nanos of other spaces are a 404.
+- Only an invite lets someone into a space, through `invites::claim`, in one transaction with the membership. Its token is in the part of the link after the `#` and only its hash is saved, so never put it in a path, a prop, a session or a log. `members::remove` is the one way out, and ends what the person had running there.
+- The model in `.env` is only for whoever set the server up, unless `SHARE_SERVER_MODEL` is on. Ask `chosen_model::server_model_for`.
+- Every route is in the table in `tests/access.rs`, with who may use it.
 - What costs money or opens an account stays with one person, never the space: connections, keys, sign-ins, usage, rules and modes. Routines are one person's too.
 - Work a nano does always goes through `runs::enqueue` (`enqueue_with_files` for a message with files), never straight to `NanoAgent`, so it survives a restart.
 - A run works for one person, `runs.user_id`, who isn't always the nano's owner. The model, key, connections, rules, mode and timezone come from that `Person`, never from the nano, and only they can answer what the run asks. A `Person` is made from someone signed in, or from something that's theirs, such as a run or a routine. What someone sets for one nano, its mode and its model, is in `nano_choices` and only counts for them. A message never joins a run for someone else, and only its writer's next run reads it if it was held.
@@ -79,7 +82,7 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/actions/` — Hiring, archiving and retiring nanos, their memory, connecting servers and signing in to them, doing runs, taking in messages and files, reading chats and transcripts.
+- `src/actions/` — Spaces, their members and invites, hiring, archiving and retiring nanos, their memory, connecting servers and signing in to them, doing runs, taking in messages and files, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
 - `src/services/` — The Docker sandbox, here or on Railway, the runner, the feed, model providers, and MCP servers.
 - `src/config/` — Application configuration structs.

@@ -18,6 +18,19 @@ Leave out: organisations, private chats per member, sharing one nano, locks and 
 
 **Settled:** the five recommendations under "Open questions" stand. The plan below was written before app connections, routines and approval rules were finished, so check it against the code first.
 
+## Where it stands
+
+Steps 0 to 8 are built. Step 9 waits for groups and the other slices. What's different from the plan below, after checking it against the code:
+
+- `Place`, `delegation`, helpers, groups and exchanges aren't in this branch yet, so every line about them is still open.
+- The plan left out some tables: `unread_tools`, `retired_slugs`, `leftover_computers` and `usage_records`. The first two and the last are a person's, the third is the system's. It also left out the ChatGPT sign-in routes and `/settings/usage`, which are personal, and `POST /routines/{routine}/vouch`, which is for the routine's own person.
+- Stopping didn't end a waiting run. It does now, and turns down what the run asked.
+- Editing someone's routine doesn't take it over by surprise. There's a button for that, and its words stay marked until the new person has checked them.
+- When someone leaves, `writer_id` and `name_by`, `role_by` and `job_by` stay theirs. Passing them on would make a leaver's words count as the owner's.
+- An invite's token is after the `#` instead of in the path, because the request path is part of every log line. Cancelling an invite deletes it, so there's no `cancelled_at` or `used_by`.
+- There's no "Wipe computer" when someone leaves. The dialog points to resetting a nano's computer.
+- The server's own model is only for the first person, unless `SHARE_SERVER_MODEL` is on. Say so in the release note, because others lose it on upgrade.
+
 ---
 
 # Plan: spaces and invites (`wave3/spaces`)
@@ -34,12 +47,12 @@ Leave out: organisations, private chats per member, sharing one nano, locks and 
 
 New:
 
-| Table           | Columns                                                                                           |
-| --------------- | ------------------------------------------------------------------------------------------------- |
-| `spaces`        | name, deleted_at                                                                                  |
-| `space_members` | space_id, user_id, role; unique pair                                                              |
-| `space_invites` | space_id, invited_by, token_hash (unique), email null, expires_at, used_at, used_by, cancelled_at |
-| `nano_choices`  | user_id, nano_id (unique pair), approval_mode, model_connection_id, model_name                    |
+| Table           | Columns                                                                        |
+| --------------- | ------------------------------------------------------------------------------ |
+| `spaces`        | name, deleted_at                                                               |
+| `space_members` | space_id, user_id, role; unique pair                                           |
+| `space_invites` | space_id, invited_by, token_hash (unique), email null, expires_at, used_at     |
+| `nano_choices`  | user_id, nano_id (unique pair), approval_mode, model_connection_id, model_name |
 
 `nano_choices` is needed because mode and model sit on `nanos` today. Otherwise one member's "never ask" or model would apply to everybody.
 
@@ -97,7 +110,7 @@ New:
 | PUT nano model or mode **(!)**                                       | owner       | member; writes only their `nano_choices`                                                                    |
 | Memory, per nano or shared                                           | owner       | member                                                                                                      |
 | Routine create                                                       | owner       | member; owner is the creator                                                                                |
-| Routine PATCH **(!)**                                                | owner       | member; the routine becomes the editor's                                                                    |
+| Routine PATCH **(!)**                                                | owner       | member may pause it; its owner may change it; taking over is a route of its own                             |
 | Routine DELETE, stop                                                 | owner       | member                                                                                                      |
 | Routine run, resume **(!)**                                          | owner       | its owner; others take it over first                                                                        |
 | Routine webhook open / close **(!)**                                 | owner       | open: its owner, key shown only to them. Close: member                                                      |
@@ -153,7 +166,7 @@ Check membership when a run is queued, claimed, answered and before each step. A
 | A's approval is waiting                           | B sees "Waiting for Alice" without buttons, arguments or connection details                                                                                                                                                                       |
 | "Always allow"                                    | Saves to the run's person's rules                                                                                                                                                                                                                 |
 | B presses Stop                                    | Stops the current or waiting run and B's own queued ones. A's queued ones stay. A stop isn't a yes                                                                                                                                                |
-| B edits A's routine                               | It becomes B's: clear the webhook, recompute its times in B's timezone                                                                                                                                                                            |
+| B edits A's routine                               | B takes it over first: that clears the webhook, recomputes its times in B's timezone and marks its words until B has checked them                                                                                                                 |
 | Group question answered by B                      | Routed to the asking nano, but as B's run. It doesn't answer A's approval                                                                                                                                                                         |
 | Two connections with the same short name          | Resolve only among the run's person's servers. History shows others just the tool's name                                                                                                                                                          |
 | A run fails on A's key or quota                   | A sees why; others see that it failed                                                                                                                                                                                                             |
@@ -169,7 +182,7 @@ A's provider receives B's messages and files from the shared chat. The join page
 1. In one transaction, refuse if they're the last owner, then delete the membership _first_, so nothing new can be queued.
 2. Their runs in this space: queued → stopped; running → stopping; waiting → calls declined, then stopped. Their exchanges and helpers end through `delegation::stop`.
 3. Their routines go to the owner who removed them, else the longest-standing owner: paused, no next time, webhook closed and key cleared.
-4. `creator_id` on nanos, groups and memories goes to the same owner. Clear `job_by`. `runs.user_id` stays as history.
+4. `creator_id` on nanos, groups and memories goes to the same owner. `job_by` and the other writers stay. `runs.user_id` stays as history.
 5. Delete their `nano_choices` and `mcp_server_nano` rows for these nanos, cancel invites they sent, clear `users.space_id`.
 6. After commit: stop workers, wake the nanos for others' queued messages, send feed events.
 
@@ -189,7 +202,7 @@ A's provider receives B's messages and files from the shared chat. The join page
 ## 5. Invites
 
 - Token: 32 random bytes. Store only its SHA-256. Show the link once. Keep the path out of logs.
-- `GET /invites/{token}`: public, throttled, `no-store`, `noindex`, `no-referrer`. Shows the inviter, the space name, what will be shared and where messages go. Opening it uses nothing up, so link previews are harmless.
+- `GET /invite#{token}`: public. The page posts the token, throttled, and the session keeps its hash. Shows the inviter, the space name, what will be shared and where messages go. Opening it uses nothing up, so link previews are harmless.
 - **Has an account**: sign in, return, press Join (POST).
 - **No account, sign-up closed**: the invite page has its own form. It calls the same account-creation function as sign-up and never changes `registrations::is_open`. The token is claimed in the same transaction, so it allows exactly one account.
 - **Claim**: one conditional `UPDATE` (unused, not cancelled, not expired, space alive, inviter still an owner), then account, private space and membership, all in one transaction. With two people at once, one update changes a row; the other person's whole transaction rolls back, with no stray account.
