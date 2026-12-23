@@ -55,6 +55,62 @@ async fn sign_up_can_be_left_open(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
+fn public_app(code: &str) -> Application {
+    app::testing::configure()
+        .with_env("APP_URL", "HTTPS://nanos.example.com")
+        .with_env("ALLOW_REGISTRATION", "true")
+        .with_env("SIGN_UP_CODE", code)
+        .create()
+}
+
+fn public_app_without_code() -> Application {
+    public_app(" ")
+}
+
+fn public_app_with_code() -> Application {
+    public_app("only-the-owner-knows")
+}
+
+#[laravel::test(app = public_app_without_code)]
+async fn nobody_can_claim_a_public_install_without_a_code(app: Application) -> laravel::Result<()> {
+    app.get("/register")
+        .await
+        .assert_inertia()
+        .component("Auth/Register")
+        .equals("lacks_code", true);
+
+    let mut form = sign_up("stranger@example.com");
+    app.post("/register").json(form.clone()).await.assert_invalid(&["code"]);
+    form["code"] = json!(" ");
+    app.post("/register").json(form).await.assert_invalid(&["code"]);
+    assert_eq!(User::query().count().await?, 0);
+
+    // One that has its owner already goes on as before...
+    User::factory().create().await?;
+    app.get("/register").await.assert_inertia().equals("lacks_code", false);
+    app.post("/register")
+        .json(sign_up("next@example.com"))
+        .await
+        .assert_redirect_to("/");
+
+    Ok(())
+}
+
+#[laravel::test(app = public_app_with_code)]
+async fn a_public_install_with_a_code_can_be_claimed(app: Application) -> laravel::Result<()> {
+    app.get("/register")
+        .await
+        .assert_inertia()
+        .equals("needs_code", true)
+        .equals("lacks_code", false);
+
+    let mut form = sign_up("ferris@example.com");
+    form["code"] = json!("only-the-owner-knows");
+    app.post("/register").json(form).await.assert_redirect_to("/");
+
+    Ok(())
+}
+
 fn app_with_code() -> Application {
     app::testing::configure()
         .with_env("SIGN_UP_CODE", "only-the-owner-knows")
