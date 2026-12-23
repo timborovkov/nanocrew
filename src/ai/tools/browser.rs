@@ -124,6 +124,24 @@ pub async fn take_screenshot(agent: &NanoAgent, call: ToolContext, sandbox: Inje
     }))
 }
 
+/// Ask your owner to use your browser themselves, for something only they can do: signing in, a CAPTCHA,
+/// or a code from their phone. Open the right page first. They see it, do their part and hand it back.
+/// Never ask for a password or a code in the chat.
+#[ai::tool(sequential)]
+pub async fn request_takeover(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// What you need them to do, in a sentence.
+    #[validate(min_length = 1, max_length = 500)]
+    reason: String,
+) -> laravel::Result<&'static str> {
+    agent
+        .check(&call, "request_takeover", json!({ "reason": reason }))
+        .await?;
+
+    Ok("Your owner is done and gave the browser back. Read the page to see where it is now.")
+}
+
 /// The browser, kept away from what the owner blocks. Every tool gets it from here.
 fn browser<'a>(agent: &NanoAgent, sandbox: &'a Sandbox) -> &'a Sandbox {
     sandbox.block_hosts(&agent.nano.sandbox, agent.gate.blocked_hosts());

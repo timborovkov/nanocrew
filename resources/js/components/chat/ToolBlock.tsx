@@ -1,23 +1,30 @@
 import {
     BookmarkIcon,
+    BookOpenIcon,
     CameraIcon,
     ClockIcon,
+    FileChartColumnIcon,
     FileTextIcon,
     FolderIcon,
     GlobeIcon,
+    HandIcon,
+    ImageIcon,
     PlugIcon,
     SquareTerminalIcon,
     WrenchIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
+import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolText } from '@/components/chat/ToolLine';
+import PageCard from '@/components/pages/PageCard';
 import Screenshot from '@/components/Screenshot';
 import { Spinner } from '@/components/ui/spinner';
+import { savedPage } from '@/lib/pages';
 import {
     describeTool,
     lineCount,
-    memoryNote,
+    shortNote,
     wasStopped,
     whileRunning,
     whyNotRun,
@@ -36,6 +43,7 @@ const ICONS: Record<string, LucideIcon> = {
     click: GlobeIcon,
     type_text: GlobeIcon,
     take_screenshot: CameraIcon,
+    request_takeover: HandIcon,
     remember: BookmarkIcon,
     correct_memory: BookmarkIcon,
     forget_memory: BookmarkIcon,
@@ -44,6 +52,14 @@ const ICONS: Record<string, LucideIcon> = {
     change_routine: ClockIcon,
     delete_routine: ClockIcon,
     list_routines: ClockIcon,
+    make_page: FileChartColumnIcon,
+    change_page: FileChartColumnIcon,
+    look_at_page: FileChartColumnIcon,
+    list_pages: FileChartColumnIcon,
+    save_picture: ImageIcon,
+    use_skill: BookOpenIcon,
+    save_skill: BookOpenIcon,
+    change_skill: BookOpenIcon,
 };
 
 interface Props {
@@ -59,19 +75,21 @@ interface Props {
     startingComputer: boolean;
 }
 
-export default function ToolBlock({
-    nanoId,
-    use,
-    services,
-    asked,
-    held,
-    working,
-    startingComputer,
-}: Props) {
-    const view = describeTool(use, services, asked?.entry);
+export default function ToolBlock(props: Props) {
+    const page = savedPage(props.use);
+
+    return page ? (
+        <PageCard id={page} made={props.use.tool === 'make_page'} />
+    ) : (
+        <Call {...props} />
+    );
+}
+
+function Call({ nanoId, use, services, asked, held, working, startingComputer }: Props) {
+    const view = describeTool(use, services, asked?.entry, asked?.skill);
     const icon = view.call ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
     const isWaiting = Boolean(asked) || held;
-    const note = isWaiting ? undefined : memoryNote(use);
+    const note = isWaiting ? undefined : shortNote(use);
 
     if (note) {
         return <ToolLine icon={icon} title={note} />;
@@ -123,7 +141,12 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
     return (
         <>
             {/* What waits for an answer stays plain. A colour can make part of it look harmless. */}
-            {input && <ToolText language={waiting ? undefined : inputLanguage}>{input}</ToolText>}
+            {input &&
+                (waiting ? (
+                    <ToolInput text={input} />
+                ) : (
+                    <ToolText language={inputLanguage}>{input}</ToolText>
+                ))}
             {screenshot && (
                 <Screenshot
                     nanoId={nanoId}

@@ -6,6 +6,7 @@ import ApprovalCard from '@/components/chat/ApprovalCard';
 import { Bubble, HiddenRuns, UserBubble } from '@/components/chat/Bubble';
 import DayHeading from '@/components/chat/DayHeading';
 import SignInCard from '@/components/chat/SignInCard';
+import TakeoverCard from '@/components/chat/TakeoverCard';
 import Timeline from '@/components/chat/Timeline';
 import ToolBlock from '@/components/chat/ToolBlock';
 import Glyph from '@/components/Glyph';
@@ -13,6 +14,7 @@ import { isHeld } from '@/lib/approvals';
 import { currentEntries } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
 import { useDraft } from '@/lib/feed';
+import { wantsTakeover } from '@/lib/screen';
 import { signInsNeeded } from '@/lib/tools';
 import type { Chat, Nano, Service } from '@/lib/types';
 
@@ -59,7 +61,10 @@ export default function Conversation({ nano, chat, services, scroller }: Props) 
                     )}
                 </Fragment>
             ))}
-            {approvals.length > 0 && (
+            {wantsTakeover(approvals) && (
+                <TakeoverCard nano={nano} messageId={chat.approvals_in} asked={approvals} />
+            )}
+            {approvals.length > 0 && !wantsTakeover(approvals) && (
                 <ApprovalCard
                     nano={nano}
                     messageId={chat.approvals_in}
