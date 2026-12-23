@@ -44,6 +44,21 @@ export function countComputers(count: number): string {
     return count === 1 ? '1 computer' : `${count} computers`;
 }
 
+/** Says so when some of the computers aren't the owner's own. */
+export function whose({ computers, others }: PlaceCard): string {
+    if (others === 0) {
+        return '';
+    }
+
+    if (computers === 1) {
+        return ' It belongs to someone else’s nano.';
+    }
+
+    return others === 1
+        ? ' 1 of them belongs to someone else’s nano.'
+        : ` ${others} of them belong to other people’s nanos.`;
+}
+
 function where({ place, name }: PlaceCard): string {
     return place === 'local' ? 'on this machine' : `at ${name}`;
 }
@@ -56,7 +71,7 @@ export function switchWarning(from: PlaceCard, to: PlaceCard): string {
             : 'Every nano starts with an empty computer.';
 
     return from.computers > 0
-        ? `${start} Files aren’t copied by themselves, but you can bring them over after. The computers ${where(from)} are stopped and kept with what’s on them, and you can switch back until you remove them.`
+        ? `${start} Files aren’t copied by themselves, but you can bring them over after. The computers ${where(from)} are stopped and kept with what’s on them, and you can switch back until you remove them.${whose(from)}`
         : start;
 }
 
@@ -84,10 +99,11 @@ export function bringWarning(card: PlaceCard): string {
     return `This copies what’s in each nano’s workspace ${where(card)} to its computer now, which can take a while. A nano can’t work while its files are copied. Nothing is replaced: if there are files already, the old ones go in a folder next to them. The old computers stay as they are.`;
 }
 
-export function removeWarning({ files }: PlaceCard): string {
+export function removeWarning(card: PlaceCard): string {
+    const { files } = card;
     const lost = files?.waiting
         ? ` ${files.waiting === 1 ? 'One nano’s files weren’t' : `The files of ${files.waiting} nanos weren’t`} brought over.`
         : '';
 
-    return `This deletes their files for good.${lost} Nanos keep the computers they have now.`;
+    return `This deletes their files for good.${lost}${whose(card)} Nanos keep the computers they have now.`;
 }

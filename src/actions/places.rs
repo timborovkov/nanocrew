@@ -4,7 +4,7 @@
 //! Changing the place moves nothing: nanos start with empty computers in the new one, and the old ones
 //! stay as they are until the owner removes them or switches back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
@@ -18,7 +18,7 @@ use super::bringing::{self, Progress};
 use crate::config::services::RailwayConfig;
 use crate::models::{Computer, ComputerPlace, Nano, Place, User};
 use crate::services::feed::Feed;
-use crate::services::runner::Runner;
+use crate::services::runner::{Runner, Worker};
 use crate::services::sandbox::{Key, Sandbox};
 
 /// The shortest key that still keeps most of itself secret when its last characters are shown.
@@ -39,7 +39,9 @@ pub struct PlaceCard {
     /// Why it can't be used, unless it only needs a key.
     problem: Option<String>,
     /// How many computers were made here and not removed.
-    computers: u64,
+    computers: usize,
+    /// How many of them belong to other people's nanos.
+    others: usize,
     /// How far their files are, unless nanos use them now.
     files: Option<Progress>,
 }
@@ -142,7 +144,7 @@ pub async fn is_chosen() -> laravel::Result<bool> {
         .await
 }
 
-pub async fn cards(sandbox: &Sandbox) -> laravel::Result<Vec<PlaceCard>> {
+pub async fn cards(owner: &User, sandbox: &Sandbox) -> laravel::Result<Vec<PlaceCard>> {
     let mut saved: HashMap<Place, ComputerPlace> = ComputerPlace::query()
         .get()
         .await?
@@ -162,6 +164,7 @@ pub async fn cards(sandbox: &Sandbox) -> laravel::Result<Vec<PlaceCard>> {
             None => KeyCard::None,
         };
         let has_key = !matches!(key, KeyCard::None);
+        let left = left_in(place, owner, sandbox).await?;
 
         cards.push(PlaceCard {
             place,
@@ -170,20 +173,46 @@ pub async fn cards(sandbox: &Sandbox) -> laravel::Result<Vec<PlaceCard>> {
             needs_key: place.needs_key(),
             problem: sandbox.problem(place).filter(|_| has_key),
             key,
-            computers: computers_in(place).await?,
             files: if sandbox.place() == place {
                 None
             } else {
                 Some(bringing::progress(place, sandbox).await?)
             },
+            computers: left.computers,
+            others: left.others,
         });
     }
 
     Ok(cards)
 }
 
-async fn computers_in(place: Place) -> laravel::Result<u64> {
-    Computer::query().filter(Computer::place.eq(place)).count().await
+/// The computers in a place.
+struct Left {
+    computers: usize,
+    /// Those of other people's nanos.
+    others: usize,
+}
+
+async fn left_in(place: Place, owner: &User, sandbox: &Sandbox) -> laravel::Result<Left> {
+    let mut computers = Computer::query().filter(Computer::place.eq(place)).get().await?;
+    // It removes its computer by itself...
+    computers.retain(|computer| !sandbox.is_trying_out(&computer.sandbox));
+
+    let others: HashSet<String> = Nano::query()
+        .filter(Nano::user_id.ne(owner.id))
+        .get()
+        .await?
+        .into_iter()
+        .map(|nano| nano.sandbox)
+        .collect();
+
+    Ok(Left {
+        others: computers
+            .iter()
+            .filter(|computer| others.contains(&computer.sandbox))
+            .count(),
+        computers: computers.len(),
+    })
 }
 
 /// Keep a key its provider has taken. With `forget`, it may be another account's, which leaves the
@@ -199,24 +228,34 @@ pub async fn connect(
 ) -> laravel::Result<Result<(), Refusal>> {
     let place = key.place;
     let _changing = sandbox.changing().await;
-    let left = computers_in(place).await?;
 
-    // With another account's key, the computers that are there would be lost without a word...
-    if left == 0 || account_of(place).await?.is_none_or(|account| account == key.account) {
+    if account_of(place).await?.is_none_or(|account| account == key.account) {
         save_key(key, sandbox, client).await?;
 
         return Ok(Ok(()));
     }
 
-    if !forget {
-        return Ok(Err(Refusal(left_behind(place, left))));
+    // With another account's key, the computers that are there would be lost without a word...
+    let lost = async || -> laravel::Result<Option<Refusal>> {
+        let left = left_in(place, owner, sandbox).await?;
+
+        Ok((left.computers > 0 && !forget).then(|| Refusal(left_behind(place, &left))))
+    };
+
+    if let Some(refusal) = lost().await? {
+        return Ok(Err(refusal));
     }
 
     if let Some(refusal) = still_bringing(sandbox) {
         return Ok(Err(refusal));
     }
 
-    while_nanos_rest(owner, runner, feed, async || {
+    while_nanos_rest(owner, sandbox, runner, feed, async || {
+        // One may have started since, and nothing starts any more until this is done...
+        if let Some(refusal) = lost().await? {
+            return Ok(Err(refusal));
+        }
+
         stop_all(place, sandbox).await?;
         sandbox.forget_all(place).await?;
 
@@ -227,21 +266,27 @@ pub async fn connect(
             }
         }
 
-        save_key(key, sandbox, client).await
+        save_key(key, sandbox, client).await.map(Ok)
     })
     .await
 }
 
-fn left_behind(place: Place, computers: u64) -> String {
-    let (count, them) = if computers == 1 {
+fn left_behind(place: Place, Left { computers, others }: &Left) -> String {
+    let (count, them) = if *computers == 1 {
         ("1 computer".to_owned(), "it")
     } else {
         (format!("{computers} computers"), "them")
     };
+    let whose = match (others, computers) {
+        (0, _) => String::new(),
+        (_, 1) => " It belongs to someone else's nano.".to_owned(),
+        (1, _) => " 1 of them belongs to someone else's nano.".to_owned(),
+        _ => format!(" {others} of them belong to other people's nanos."),
+    };
     let name = place.label();
 
     format!(
-        "This key is for another account or environment. You still have {count} with files in the one before. To keep \
+        "This key is for another account or environment. You still have {count} with files in the one before.{whose} To keep \
          {them}, use a key for that one. Otherwise Nanocrew forgets {them}: nanos can't get those files back, and \
          you may go on paying for {them} until you delete {them} at {name} yourself."
     )
@@ -364,51 +409,70 @@ pub async fn choose(
         }
     }
 
-    while_nanos_rest(owner, runner, feed, async || switch(before, place, sandbox).await).await
+    while_nanos_rest(owner, sandbox, runner, feed, async || {
+        switch(before, place, sandbox).await.map(Ok)
+    })
+    .await
 }
 
-/// Change something about every nano's computer while none of them can work.
+/// Change something about every nano's computer while none of them can work, and no computer starts.
 async fn while_nanos_rest(
     owner: &User,
+    sandbox: &Sandbox,
     runner: &Runner,
     feed: &Feed,
-    change: impl AsyncFnOnce() -> laravel::Result<()>,
+    change: impl AsyncFnOnce() -> laravel::Result<Result<(), Refusal>>,
 ) -> laravel::Result<Result<(), Refusal>> {
-    let nanos = Nano::query().get().await?;
-    let mut workers = Vec::new();
-    let mut busy = None;
-
-    for nano in &nanos {
-        match runner.reserve(nano.id) {
-            Some(worker) => workers.push(worker),
-            None => {
-                busy = Some(nano);
-                break;
-            }
-        }
-    }
+    let mut held = HashMap::new();
+    let busy = hold_all(&mut held, runner).await;
 
     let result = match busy {
         // Someone else's nano is none of the owner's business...
-        Some(nano) if nano.user_id == owner.id => Ok(Err(Refusal(format!(
+        Ok(Some(nano)) if nano.user_id == owner.id => Ok(Err(Refusal(format!(
             "{} is working. Stop it first, or wait until it's done.",
             nano.name
         )))),
-        Some(_) => Ok(Err(Refusal::new(
+        Ok(Some(_)) => Ok(Err(Refusal::new(
             "Someone else's nano is working. Try again when it's done.",
         ))),
-        None => change().await.map(Ok),
+        Ok(None) => {
+            let _closed = sandbox.close();
+            change().await
+        }
+        Err(error) => Err(error),
     };
 
     // Messages sent meanwhile are waiting for this...
-    drop(workers);
-
-    for nano in &nanos {
-        runner.wake(nano.id)?;
-        feed.changed(nano.user_id, nano.id);
+    for (nano_id, (user_id, worker)) in held {
+        drop(worker);
+        runner.wake(nano_id)?;
+        feed.changed(user_id, nano_id);
     }
 
     result
+}
+
+/// Reserve every nano. Returns one that's working, if there is one.
+async fn hold_all(held: &mut HashMap<u64, (u64, Worker)>, runner: &Runner) -> laravel::Result<Option<Nano>> {
+    loop {
+        let before = held.len();
+
+        for nano in Nano::query().get().await? {
+            if held.contains_key(&nano.id) {
+                continue;
+            }
+
+            let Some(worker) = runner.reserve(nano.id) else {
+                return Ok(Some(nano));
+            };
+            held.insert(nano.id, (nano.user_id, worker));
+        }
+
+        // Someone may have hired another one meanwhile...
+        if held.len() == before {
+            return Ok(None);
+        }
+    }
 }
 
 async fn switch(before: Place, place: Place, sandbox: &Sandbox) -> laravel::Result<()> {

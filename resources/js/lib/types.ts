@@ -35,6 +35,8 @@ export interface PlaceCard {
     computers: number;
     /** How many nanos' files from here were brought over, unless nanos use these computers now. */
     files: { waiting: number; moving: number; done: number; problem: string | null } | null;
+    /** How many of those belong to other people's nanos. */
+    others: number;
 }
 
 export type ApprovalMode = 'ask' | 'auto' | 'never';
@@ -277,6 +279,8 @@ export interface Chat {
     /** Whether its computer is starting, which can take minutes. */
     starting_computer: boolean;
     error: string | null;
+    /** Something to know about the latest run, though it did not fail. */
+    note: string | null;
 }
 
 export type ServerSignIn = 'none' | 'token' | 'header' | 'oauth';
@@ -402,6 +406,8 @@ export interface RoutineRun {
     result: string;
     /** It asked for something, and nobody answered in time. */
     expired: boolean;
+    /** It used all its steps, so there may be work left. */
+    reached_limit: boolean;
     started_at: string;
     webhook: boolean;
 }

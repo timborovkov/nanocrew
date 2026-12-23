@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { filesText, hasKey, keyText, removeWarning, switchWarning } from '@/lib/places';
+import { filesText, hasKey, keyText, removeWarning, switchWarning, whose } from '@/lib/places';
 import type { PlaceCard } from '@/lib/types';
 
 const local: PlaceCard = {
@@ -12,6 +12,7 @@ const local: PlaceCard = {
     problem: null,
     computers: 0,
     files: null,
+    others: 0,
 };
 const railway: PlaceCard = {
     ...local,
@@ -36,6 +37,14 @@ describe('switchWarning', () => {
     test('mentions no files when there are none', () => {
         expect(switchWarning(local, railway)).toBe('Every nano starts with an empty computer.');
     });
+});
+
+test('the owner hears whose computers they are', () => {
+    expect(whose({ ...local, computers: 2 })).toBe('');
+    expect(whose({ ...local, computers: 1, others: 1 })).toContain('It belongs');
+    expect(whose({ ...local, computers: 3, others: 1 })).toContain('1 of them belongs');
+    expect(whose({ ...local, computers: 3, others: 3 })).toContain('3 of them belong');
+    expect(switchWarning({ ...local, computers: 3, others: 2 }, railway)).toContain('2 of them');
 });
 
 test('only a place that needs a key can lack one', () => {

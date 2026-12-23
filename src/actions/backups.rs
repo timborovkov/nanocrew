@@ -11,7 +11,7 @@ use laravel::time::Dates;
 use laravel::{Error, storage, task};
 
 use crate::actions::{nanos, places};
-use crate::models::Place;
+use crate::models::{Computer, Place};
 use crate::services::archive::{self, About, DATABASE, KEY, UPLOADS};
 use crate::services::sandbox::Workspaces;
 use crate::services::server_lock;
@@ -1280,7 +1280,7 @@ fn is_sandbox(name: &str) -> bool {
 
 /// Whether it's from "Test connection", which removes its computer again.
 fn is_trial(name: &str) -> bool {
-    name.strip_prefix("nanocrew-test-")
+    name.strip_prefix(Computer::TRIAL)
         .is_some_and(|id| is_sandbox(&format!("nanocrew-{id}")))
 }
 

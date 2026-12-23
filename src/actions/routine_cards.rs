@@ -46,6 +46,8 @@ pub struct Past {
     result: String,
     /// It wanted to do something, and nobody said yes in time.
     expired: bool,
+    /// It used all its steps, so there may be work left.
+    reached_limit: bool,
     started_at: Timestamp,
     /// Whether a webhook started it.
     webhook: bool,
@@ -58,6 +60,7 @@ struct Row {
     status: String,
     error: Option<String>,
     expired: bool,
+    reached_limit: bool,
     webhook: bool,
     created_at: Timestamp,
 }
@@ -100,7 +103,8 @@ async fn history(nano: &Nano) -> laravel::Result<HashMap<u64, Vec<Past>>> {
     let (nano_id, conversation_id) = (nano.id, nano.conversation_id.as_str());
 
     let rows: Vec<Row> = db::query!(
-        "SELECT runs.id, routine_id, status, error, expired, webhook_bytes IS NOT NULL AS webhook, runs.created_at
+        "SELECT runs.id, routine_id, status, error, expired, reached_limit, webhook_bytes IS NOT NULL AS webhook,
+            runs.created_at
         FROM routines CROSS JOIN runs ON runs.id IN (
             SELECT id FROM runs WHERE routine_id = routines.id ORDER BY id DESC LIMIT {MAX_RUNS}
         ) WHERE routines.nano_id = {nano_id} ORDER BY runs.id DESC"
@@ -128,13 +132,18 @@ async fn history(nano: &Nano) -> laravel::Result<HashMap<u64, Vec<Past>>> {
     let mut history: HashMap<u64, Vec<Past>> = HashMap::new();
 
     for row in rows {
+        let status = serde_json::from_value(row.status.into())?;
         let reply = replies.remove(&row.id).map(|reply| shorten(&reply));
 
         history.entry(row.routine_id).or_default().push(Past {
             id: row.id,
-            status: serde_json::from_value(row.status.into())?,
-            result: row.error.or(reply).unwrap_or_default(),
+            result: match (status, reply, row.error) {
+                (RunStatus::Completed, Some(reply), Some(note)) => format!("{reply} {note}"),
+                (_, reply, error) => error.or(reply).unwrap_or_default(),
+            },
+            status,
             expired: row.expired,
+            reached_limit: row.reached_limit,
             started_at: row.created_at,
             webhook: row.webhook,
         });

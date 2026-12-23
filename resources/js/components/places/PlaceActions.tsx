@@ -1,6 +1,13 @@
 import ConfirmButton from '@/components/ConfirmButton';
 import { Button } from '@/components/ui/button';
-import { bringWarning, countComputers, hasKey, removeWarning, switchWarning } from '@/lib/places';
+import {
+    bringWarning,
+    countComputers,
+    hasKey,
+    removeWarning,
+    switchWarning,
+    whose,
+} from '@/lib/places';
 import type { PlaceCard } from '@/lib/types';
 
 export type Task = 'switch' | 'test' | 'bring' | 'clear' | 'disconnect';
@@ -125,6 +132,6 @@ function Cleanup({ card, usable, disabled, onStart }: CleanupProps) {
     );
 }
 
-function forgetting({ name, computers }: PlaceCard): string {
-    return `Nanocrew forgets ${countComputers(computers)} there without removing them, and they may go on costing money. Delete them at ${name} yourself.`;
+function forgetting(card: PlaceCard): string {
+    return `Nanocrew forgets ${countComputers(card.computers)} there without removing them, and they may go on costing money.${whose(card)} Delete them at ${card.name} yourself.`;
 }
