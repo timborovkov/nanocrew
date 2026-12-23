@@ -53,7 +53,7 @@ export default function ConnectionRow({ connection }: { connection: Connection }
                 <p className="truncate text-body font-medium">{connection.label}</p>
                 <p className="text-body-sm text-muted-foreground">{keyText(connection)}</p>
             </div>
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap gap-1 max-sm:-ml-2.5">
                 {isChatGpt && (
                     <a
                         href={CHATGPT_USAGE}

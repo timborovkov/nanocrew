@@ -1,3 +1,4 @@
+import { languageOf } from '@/lib/highlight';
 import { reveal } from '@/lib/reveal';
 import { describeWhen } from '@/lib/schedules';
 import type { Entry, MemoryEntry, Service, ToolUse } from '@/lib/types';
@@ -13,8 +14,12 @@ export interface ToolView {
     command?: boolean;
     /** What it wants to write, so its owner can check before saying yes. */
     input?: string;
+    /** What that is written in, if it's code. */
+    inputLanguage?: string;
     /** What came back. */
     output?: string;
+    /** What that is written in, if it's code. */
+    outputLanguage?: string;
     /** How the command ended, or `null` if it was cut short. */
     exitCode?: number | null;
     /** The ID of the screenshot it took. */
@@ -84,17 +89,23 @@ export function describeTool(
                 output: listing(result.entries) || plain,
             };
         case 'read_file':
-            return { title: `Read ${workspacePath(text('path'))}`, output: plain };
+            return {
+                title: `Read ${workspacePath(text('path'))}`,
+                output: plain,
+                outputLanguage: use.failed ? undefined : languageOf(text('path')),
+            };
         case 'write_file':
             return {
                 title: `Write ${workspacePath(text('path'))}`,
                 input: text('content'),
+                inputLanguage: languageOf(text('path')),
                 output: use.failed ? plain : '',
             };
         case 'edit_file':
             return {
                 title: `Edit ${workspacePath(text('path'))}`,
                 input: [...marked('- ', text('old')), ...marked('+ ', text('new'))].join('\n'),
+                inputLanguage: 'diff',
                 output: use.failed ? plain : '',
             };
         case 'open_page':
@@ -256,7 +267,7 @@ export function memoryNote(use: ToolUse): string | undefined {
 }
 
 /**
- * Why a call never ran, in a word or two, or nothing if it did. Goes by how the server starts its
+ * Why a call never ran or finished, in a word or two, or nothing if it did. Goes by how the server starts its
  * answer to the nano.
  */
 export function whyNotRun(use: ToolUse): string | undefined {
@@ -265,6 +276,11 @@ export function whyNotRun(use: ToolUse): string | undefined {
     }
 
     const answer = asText(use.output?.value);
+
+    // What was cut off gets an answer once the nano is told to go on...
+    if (answer.startsWith('Interrupted before finishing.')) {
+        return 'stopped';
+    }
 
     if (/^Your owner (already )?said no to /.test(answer)) {
         return 'denied';
