@@ -14,6 +14,7 @@ mod railway;
 mod remote;
 mod screen;
 mod starting;
+mod workspaces;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,6 +36,7 @@ pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 pub use places::{Build, Key};
 pub use screen::{Screen, ScreenInput};
 pub use starting::Stage;
+pub use workspaces::Workspaces;
 
 use crate::config::services::SandboxConfig;
 use crate::models::{Computer, Place};
