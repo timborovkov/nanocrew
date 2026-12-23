@@ -16,7 +16,7 @@ export default function FoldLine({ text, open, onToggle }: Props) {
                 type="button"
                 aria-expanded={open}
                 onClick={onToggle}
-                className="-mx-1.5 flex max-w-[calc(100%+0.75rem)] gap-2 rounded-md px-1.5 text-start outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-2.75"
+                className="-mx-1.5 flex max-w-[calc(100%+0.75rem)] gap-2 rounded-md px-1.5 text-start outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.75"
             >
                 <ListIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
                 <span className="tabular-nums">{text}</span>

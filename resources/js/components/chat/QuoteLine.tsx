@@ -25,7 +25,7 @@ export default function QuoteLine({ quote, nano, onJump }: Props) {
     return quote.original ? (
         <button
             type="button"
-            className="chat-quote relative rounded-sm outline-none after:absolute after:inset-x-0 after:-inset-y-1 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:-inset-y-3"
+            className="chat-quote relative rounded-sm outline-none after:absolute after:inset-x-0 after:-inset-y-1 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:after:-inset-y-3"
             onClick={() => onJump(quote.key)}
         >
             {content}

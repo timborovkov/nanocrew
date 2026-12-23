@@ -25,7 +25,7 @@ export default function ReplyChip({ id, reply, nano, onCancel }: Props) {
             <button
                 type="button"
                 aria-label="Cancel reply"
-                className="relative grid size-6 shrink-0 place-items-center rounded-md outline-none after:absolute after:-inset-2 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="relative grid size-6 shrink-0 place-items-center rounded-md outline-none after:absolute after:-inset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={onCancel}
             >
                 <XIcon className="size-3.5" />

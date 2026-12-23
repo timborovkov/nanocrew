@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { finishedLines, languageOf } from '@/lib/highlight';
-import { prepare, tokenize } from '@/lib/highlighter';
+import { MOST_PIECES, prepare, tokenize } from '@/lib/highlighter';
 import type { Kind, Token } from '@/lib/highlighter';
 
 const joined = (tokens: Token[]) => tokens.map(({ text }) => text).join('');
@@ -109,6 +109,17 @@ describe('tokenize', () => {
         expect(joined(tokenize(code, 'css'))).toBe(code);
         // Reading all of it takes seconds...
         expect(performance.now() - started).toBeLessThan(1_000);
+    });
+
+    test('makes no more pieces than a page can draw quickly', async () => {
+        await prepare('json');
+
+        const code = '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],\n'.repeat(500);
+        const tokens = tokenize(code, 'json');
+
+        expect(tokens).toHaveLength(MOST_PIECES + 1);
+        expect(tokens.at(-1)?.kind).toBeUndefined();
+        expect(joined(tokens)).toBe(code);
     });
 
     test('stops at a line that is too long to read quickly', async () => {

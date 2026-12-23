@@ -1,9 +1,11 @@
 import {
     BookmarkIcon,
     CameraIcon,
+    ClockIcon,
     FileTextIcon,
     FolderIcon,
     GlobeIcon,
+    PlugIcon,
     SquareTerminalIcon,
     WrenchIcon,
 } from 'lucide-react';
@@ -31,6 +33,10 @@ const ICONS: Record<string, LucideIcon> = {
     correct_memory: BookmarkIcon,
     forget_memory: BookmarkIcon,
     recall_memory: BookmarkIcon,
+    create_routine: ClockIcon,
+    change_routine: ClockIcon,
+    delete_routine: ClockIcon,
+    list_routines: ClockIcon,
 };
 
 interface Props {
@@ -48,7 +54,8 @@ interface Props {
 }
 
 export default function ToolBlock({ nanoId, use, services, asked, held, working, onOpen }: Props) {
-    const icon = ICONS[use.tool] ?? WrenchIcon;
+    const view = describeTool(use, services, asked?.entry);
+    const icon = view.call ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
     const isWaiting = Boolean(asked) || held;
     const note = isWaiting ? undefined : memoryNote(use);
 
@@ -56,8 +63,7 @@ export default function ToolBlock({ nanoId, use, services, asked, held, working,
         return <ToolLine icon={icon} title={note} onOpen={onOpen} />;
     }
 
-    const view = describeTool(use, services, asked?.entry);
-    const { title, call, command, input, output, screenshot } = view;
+    const { title, command, input, output, screenshot } = view;
     const lines = lineCount(input ?? '');
 
     return (
@@ -65,6 +71,7 @@ export default function ToolBlock({ nanoId, use, services, asked, held, working,
             icon={icon}
             title={lines ? `${title} (${lines})` : title}
             code={command}
+            detail={isWaiting ? view.call : undefined}
             pinned={isWaiting}
             open={Boolean(screenshot)}
             onOpen={onOpen}
@@ -80,7 +87,6 @@ export default function ToolBlock({ nanoId, use, services, asked, held, working,
                 )
             }
         >
-            {isWaiting && call && <p className="font-mono text-label wrap-anywhere">{call}</p>}
             {(input || output || screenshot) && (
                 <Details nanoId={nanoId} view={view} waiting={isWaiting} />
             )}

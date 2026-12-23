@@ -10,8 +10,8 @@ interface Props {
     from: 'nano' | 'owner';
     /** What copying it gives, all of it, however many bubbles it's shown in. */
     text: string;
-    /** Above the message: what it belongs to, such as a routine. */
-    label?: ReactNode;
+    /** Above the message, such as what it belongs to. */
+    heading?: ReactNode;
     /** Above the message: what it answers. */
     quote?: ReactNode;
     /** Under the message, such as whether it was read. */
@@ -30,7 +30,7 @@ export default function Message({
     name,
     from,
     text,
-    label,
+    heading,
     quote,
     note,
     onReply,
@@ -46,9 +46,9 @@ export default function Message({
             data-from={from}
             className={cn('chat-message group/message', isOwn && 'self-end')}
         >
-            {label && (
-                <p className="mb-1 flex items-center gap-1.5 text-label text-muted-foreground">
-                    {label}
+            {heading && (
+                <p className="mb-1 flex items-center gap-1.5 px-1 text-label text-muted-foreground">
+                    {heading}
                 </p>
             )}
             {quote}

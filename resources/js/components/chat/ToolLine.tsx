@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils';
 interface Props {
     icon: LucideIcon;
     title: string;
+    /** Something more to go by, under a pinned title. */
+    detail?: string;
     /** How it went, unless that's plain. */
     status?: ReactNode;
     /** Whether the title is code. */
@@ -33,6 +35,7 @@ const LONG = 48;
 export default function ToolLine({
     icon: Icon,
     title,
+    detail,
     status,
     code = false,
     pinned = false,
@@ -51,6 +54,7 @@ export default function ToolLine({
                     <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
                     <span className={cn(text, 'flex-1 break-words whitespace-pre-wrap')}>
                         {title}
+                        {detail && <span className="block text-muted-foreground">{detail}</span>}
                     </span>
                     <span className="text-muted-foreground">{aside}</span>
                 </p>
@@ -82,7 +86,7 @@ export default function ToolLine({
                 }
             }}
         >
-            <summary className="-mx-1.5 flex w-fit max-w-[calc(100%+0.75rem)] cursor-pointer list-none gap-2 rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-2.75 [&::-webkit-details-marker]:hidden">
+            <summary className="-mx-1.5 flex w-fit max-w-[calc(100%+0.75rem)] cursor-pointer list-none gap-2 rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.75 [&::-webkit-details-marker]:hidden">
                 <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
                 <span
                     className={cn(

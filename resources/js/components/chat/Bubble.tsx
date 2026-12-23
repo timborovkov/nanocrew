@@ -22,19 +22,12 @@ export function Bubble({ entry, ...actions }: Actions & { entry: Said }) {
 
     if (by === 'assistant') {
         return (
-            // Until it's saved, there's nothing yet to answer...
             <Message
                 name={key}
                 from="nano"
                 text={text}
-                label={
-                    routine && (
-                        <>
-                            <ClockIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                            <span className="min-w-0 wrap-anywhere">{routine}</span>
-                        </>
-                    )
-                }
+                heading={routine && <RoutineName name={routine} />}
+                // Until it's saved, there's nothing yet to answer...
                 onReply={at && onReply ? () => onReply(entry) : undefined}
             >
                 <Markdown inBubbles text={text} streaming={!at} />
@@ -42,27 +35,38 @@ export function Bubble({ entry, ...actions }: Actions & { entry: Said }) {
         );
     }
 
-    if (trigger === 'recovery') {
-        return (
-            <p className="chat-note">The server restarted, so it picked up where it left off.</p>
-        );
+    if (routine) {
+        return <RoutineStart name={routine} instruction={text} />;
     }
 
-    return routine ? (
-        <RoutineStart name={routine} instruction={text} />
+    return trigger === 'recovery' ? (
+        <p className="chat-note">The server restarted, so it picked up where it left off.</p>
     ) : (
         <UserBubble {...actions} name={key} text={text} files={files} quote={quote} />
+    );
+}
+
+/** Says that a reply is from a routine, and not to something its owner wrote. */
+function RoutineName({ name }: { name: string }) {
+    return (
+        <>
+            <ClockIcon aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="min-w-0 wrap-anywhere">{name}</span>
+        </>
     );
 }
 
 /** Nobody typed this, so it doesn't look like a message. */
 function RoutineStart({ name, instruction }: { name: string; instruction: string }) {
     return (
-        <details className="chat-note wrap-anywhere">
-            <summary className="cursor-pointer rounded-md outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+        <details className="chat-note">
+            <summary className="mx-auto w-fit max-w-full cursor-pointer rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.75">
                 Routine started: {name}
             </summary>
-            <p dir="auto" className="pt-2 whitespace-pre-wrap">
+            <p
+                dir="auto"
+                className="mx-auto w-fit max-w-(--chat-measure) pt-1 text-start whitespace-pre-wrap"
+            >
                 {instruction}
             </p>
         </details>
@@ -71,10 +75,12 @@ function RoutineStart({ name, instruction }: { name: string; instruction: string
 
 /** Says that a busy routine did more than the chat shows. */
 export function HiddenRuns({ routine, runs }: Hidden) {
+    const one = runs === 1;
+
     return (
-        <p className="chat-note wrap-anywhere">
-            {runs === 1 ? '1 earlier run' : `${runs} earlier runs`} of {routine}{' '}
-            {runs === 1 ? 'isn’t' : 'aren’t'} shown.
+        <p className="chat-note">
+            {one ? '1 earlier run' : `${runs} earlier runs`} of {routine} {one ? 'isn’t' : 'aren’t'}{' '}
+            shown.
         </p>
     );
 }

@@ -1,7 +1,7 @@
-import { memo } from 'react';
+import { memo, useRef } from 'react';
 
 import { finishedLines, useHighlight } from '@/lib/highlight';
-import type { Kind } from '@/lib/highlighter';
+import type { Kind, Token } from '@/lib/highlighter';
 
 const COLORS: Record<Kind, string> = {
     comment: 'text-code-comment',
@@ -36,19 +36,33 @@ export default function CodeText({ children, language = '', writing = false }: P
 
 /** On its own, so that a growing last line doesn't draw all the others again. */
 const Colored = memo(function Colored({ code, language }: { code: string; language: string }) {
-    const tokens = useHighlight(code, language);
+    const place = useRef<HTMLSpanElement>(null);
+    const read = useHighlight(code, language, place);
 
-    if (!tokens) {
-        return code;
-    }
-
-    return tokens.map(({ at, text, kind }) =>
-        kind ? (
-            <span key={at} className={COLORS[kind]}>
-                {text}
-            </span>
-        ) : (
-            text
-        ),
+    return (
+        <span ref={place}>
+            {read && <Pieces tokens={read.tokens} />}
+            {code.slice(read?.code.length ?? 0)}
+        </span>
     );
 });
+
+/**
+ * Always in one element of their own. React puts thousands of new pieces into an element that's
+ * already on the page one by one, looking past all the others each time, and that takes seconds.
+ */
+export function Pieces({ tokens }: { tokens: Token[] }) {
+    return (
+        <span>
+            {tokens.map(({ at, text, kind }) =>
+                kind ? (
+                    <span key={at} className={COLORS[kind]}>
+                        {text}
+                    </span>
+                ) : (
+                    text
+                ),
+            )}
+        </span>
+    );
+}
