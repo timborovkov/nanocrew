@@ -158,11 +158,15 @@ impl Fake {
             .flatten()
     }
 
-    /// Returns false if it's off, or something is there already and shouldn't be replaced.
+    /// Returns false if it's off, or something is there already and shouldn't or can't be replaced.
     pub fn write(&self, path: String, bytes: &[u8], replace: bool) -> bool {
         let mut files = lock(&self.files);
 
-        if !self.is_running() || (!replace && files.contains_key(&path)) {
+        let is_folder = files
+            .keys()
+            .any(|kept| kept.strip_prefix(&path).is_some_and(|rest| rest.starts_with('/')));
+
+        if !self.is_running() || is_folder || (!replace && files.contains_key(&path)) {
             return false;
         }
 
@@ -172,6 +176,14 @@ impl Fake {
 
     pub fn delete(&self, path: &str) -> Option<()> {
         self.is_running().then(|| lock(&self.files).remove(path))?.map(|_| ())
+    }
+
+    /// Delete a file, or everything in a folder.
+    pub fn clear(&self, path: &str) {
+        lock(&self.files).retain(|kept, _| {
+            kept.strip_prefix(path)
+                .is_none_or(|rest| !rest.is_empty() && !rest.starts_with('/'))
+        });
     }
 
     #[expect(clippy::unused_self, reason = "every fake page is the same")]

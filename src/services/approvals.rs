@@ -35,11 +35,12 @@ pub enum Reach {
 pub enum Lasting {
     Memory,
     Routine,
+    Skill,
     Instructions,
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 18] = [
+const TOOLS: [&str; 21] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -58,6 +59,9 @@ const TOOLS: [&str; 18] = [
     "change_routine",
     "delete_routine",
     "list_routines",
+    "use_skill",
+    "save_skill",
+    "change_skill",
 ];
 
 #[derive(Serialize)]
@@ -92,7 +96,7 @@ impl Declared {
     /// whatever its server says about it.
     pub fn of(tool: &str) -> Self {
         match tool {
-            "recall_memory" | "list_routines" | "take_screenshot" => Self::LOOKS,
+            "recall_memory" | "list_routines" | "take_screenshot" | "use_skill" => Self::LOOKS,
             "list_files" | "read_file" | "read_page" => Self::READS,
             "run_command" => Self::new(Reach::Acts, true),
             "write_file" | "edit_file" => Self::new(Reach::Acts, false),
@@ -100,6 +104,7 @@ impl Declared {
             "click" | "type_text" => Self::new(Reach::Visits("site"), true),
             "remember" | "correct_memory" | "forget_memory" => Self::new(Reach::Lasts(Lasting::Memory), false),
             "create_routine" | "change_routine" | "delete_routine" => Self::new(Reach::Lasts(Lasting::Routine), false),
+            "save_skill" | "change_skill" => Self::new(Reach::Lasts(Lasting::Skill), false),
             _ if is_connected(tool) => Self::EXTERNAL,
             _ => Self::new(Reach::Unknown, true),
         }
@@ -405,8 +410,8 @@ fn lasting(kind: Lasting, outside: bool, mode: ApprovalMode) -> Verdict {
         (_, _, ApprovalMode::Never) => Verdict::Allow,
         // The rest of a nano's work follows from these, so only its owner answers for them...
         (Lasting::Instructions, _, _) | (_, true, ApprovalMode::Ask) => Verdict::Ask,
-        (Lasting::Memory | Lasting::Routine, true, ApprovalMode::Auto) => Verdict::Review,
-        (Lasting::Memory | Lasting::Routine, false, _) => Verdict::Allow,
+        (Lasting::Memory | Lasting::Routine | Lasting::Skill, true, ApprovalMode::Auto) => Verdict::Review,
+        (Lasting::Memory | Lasting::Routine | Lasting::Skill, false, _) => Verdict::Allow,
     }
 }
 
@@ -577,7 +582,13 @@ mod tests {
     fn saving_to_memory_is_free_until_outside_content_comes_in() {
         let allowed = vec![rule(RuleKind::Tool, "remember", Effect::Allow)];
 
-        for tool in ["remember", "correct_memory", "forget_memory"] {
+        for tool in [
+            "remember",
+            "correct_memory",
+            "forget_memory",
+            "save_skill",
+            "change_skill",
+        ] {
             for (mode, outside, verdict) in [
                 (ApprovalMode::Ask, false, Verdict::Allow),
                 (ApprovalMode::Auto, false, Verdict::Allow),
@@ -769,6 +780,8 @@ mod tests {
             (Lasting::Memory, true, [Verdict::Ask, Verdict::Review]),
             (Lasting::Routine, false, [Verdict::Allow, Verdict::Allow]),
             (Lasting::Routine, true, [Verdict::Ask, Verdict::Review]),
+            (Lasting::Skill, false, [Verdict::Allow, Verdict::Allow]),
+            (Lasting::Skill, true, [Verdict::Ask, Verdict::Review]),
             (Lasting::Instructions, false, [Verdict::Ask, Verdict::Ask]),
             (Lasting::Instructions, true, [Verdict::Ask, Verdict::Ask]),
         ] {

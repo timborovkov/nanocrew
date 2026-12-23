@@ -21,7 +21,7 @@ export const MODE_IDS: ApprovalMode[] = ['ask', 'auto', 'never'];
 export const MODES: Record<ApprovalMode, Choice> = {
     ask: {
         label: 'Ask',
-        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to what it saves to memory and to changes in its routines.',
+        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to what it saves to memory and to changes in its routines and skills.',
     },
     auto: {
         label: 'Auto',
@@ -29,7 +29,7 @@ export const MODES: Record<ApprovalMode, Choice> = {
     },
     never: {
         label: 'Never ask',
-        detail: 'Nanos act without asking. What they save to memory and the routines they set up aren’t checked either, even after reading a web page, and shared memory carries it to all your nanos. Blocks still count. A connected tool still asks if you set it to, or if it’s new or changed.',
+        detail: 'Nanos act without asking. What they save to memory and the routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos. Blocks still count. A connected tool still asks if you set it to, or if it’s new or changed.',
     },
 };
 
@@ -52,6 +52,9 @@ const TOOLS: Record<string, string> = {
     change_routine: 'Change its routines',
     delete_routine: 'Delete its routines',
     list_routines: 'Look at its routines',
+    use_skill: 'Load skills',
+    save_skill: 'Save skills',
+    change_skill: 'Change skills',
 };
 
 export function toolName(tool: string): string {
@@ -186,10 +189,13 @@ const QUESTIONS: Record<string, string> = {
     create_routine: 'Set up this routine?',
     change_routine: 'Change this routine?',
     delete_routine: 'Delete this routine?',
+    save_skill: 'Save this skill?',
+    change_skill: 'Change this skill?',
 };
 
 const MEMORY = new Set(['remember', 'correct_memory', 'forget_memory']);
 const ROUTINES = new Set(['create_routine', 'change_routine', 'delete_routine']);
+const SKILLS = new Set(['save_skill', 'change_skill']);
 
 /**
  * Whether a call waits because its step does. Nothing in a step runs until its owner answers. Without
@@ -216,7 +222,11 @@ export function reasons(asked: Question[]): string[] {
 }
 
 function outside(tool: string): string | undefined {
-    const wanted = MEMORY.has(tool) ? 'remembered' : ROUTINES.has(tool) ? 'done' : undefined;
+    const wanted = MEMORY.has(tool)
+        ? 'remembered'
+        : ROUTINES.has(tool) || SKILLS.has(tool)
+          ? 'done'
+          : undefined;
 
     return (
         wanted &&

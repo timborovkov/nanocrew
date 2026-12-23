@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::actions::history;
+use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::Transcript;
 use crate::actions::{connections, unread_tools, uploads};
 use crate::ai::memory::Shown;
@@ -17,7 +18,7 @@ use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
 use crate::models::{
     ApprovalMode, ApprovalRule, Effect, Entry, Finding, McpTool, Memory, Nano, Review, Reviewed, RuleKind, Run,
-    RunStatus, ToolRule, Trigger, User,
+    RunStatus, SkillBefore, ToolRule, Trigger, User,
 };
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected,
@@ -331,7 +332,9 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
 
     for call in pending {
         let entry = entry(shown, &call).await?;
-        let finding = match standing.decide(&call.tool, &call.arguments) {
+        let verdict = standing.decide(&call.tool, &call.arguments);
+        let skill = skill_before(nano, shown, &call, !matches!(verdict, Verdict::Allow)).await?;
+        let finding = match verdict {
             Verdict::Allow => Finding::Allowed,
             Verdict::Refuse(reason) => Finding::Refused(reason),
             _ if transcript.was_refused(&call.tool, &call.arguments, TURNED_DOWN) => {
@@ -346,6 +349,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
                     tool: &call.tool,
                     arguments: &call.arguments,
                     entry: entry.as_ref(),
+                    skill: skill.as_ref(),
                     connected: standing.connected.get(&call.tool),
                 };
 
@@ -360,6 +364,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
             arguments: call.arguments,
             finding,
             entry,
+            skill,
         });
     }
 
@@ -486,6 +491,41 @@ async fn entry(shown: &Shown, call: &PendingApproval) -> laravel::Result<Option<
     Ok(Some(Entry { id, text, shared }))
 }
 
+/// The skill a call would change, as the nano loaded it. When it didn't, or an answer came in between,
+/// someone still looks at the change, so they get the skill as it is and their yes only counts for that.
+async fn skill_before(
+    nano: &Nano,
+    shown: &Shown,
+    call: &PendingApproval,
+    looked_at: bool,
+) -> laravel::Result<Option<SkillBefore>> {
+    if call.tool != "change_skill" {
+        return Ok(None);
+    }
+
+    let Some(name) = call.arguments["name"].as_str().and_then(read_name) else {
+        return Ok(None);
+    };
+
+    let loaded = shown.skill(&name);
+
+    // Who has it now is what counts, not who had it when the nano loaded it...
+    let Some(skill) = skills::find(nano, &name).await? else {
+        return Ok(loaded);
+    };
+    let before = match loaded {
+        Some(loaded) => loaded,
+        None if looked_at => skills::before(&skill, &Contents::of(&skill).await?),
+        None => return Ok(None),
+    };
+
+    Ok(Some(SkillBefore {
+        shared: skill.all_nanos,
+        also: skills::others(&skill, nano),
+        ..before
+    }))
+}
+
 /// Turn the owner's answer into one for each waiting call. It covers only what they were shown, and
 /// a rule they've added since still counts. A no covers the whole step.
 pub async fn resolve(
@@ -570,6 +610,8 @@ pub struct Question {
     pub reason: Option<String>,
     /// The memory entry it changes.
     pub entry: Option<Entry>,
+    /// The skill it changes.
+    pub skill: Option<SkillBefore>,
     /// Whether it can't run any more, even with a yes, because its server's tool changed or went away.
     pub outdated: bool,
     #[serde(skip)]
@@ -604,6 +646,7 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                     _ => None,
                 }),
                 entry: item.and_then(|item| item.entry.clone()),
+                skill: item.and_then(|item| item.skill.clone()),
                 id: call.id,
                 tool: call.tool,
                 arguments: call.arguments,
@@ -790,6 +833,7 @@ mod tests {
             finding: Finding::Allowed,
             entry: None,
             version: None,
+            skill: None,
         }];
 
         for (mode, approves) in [

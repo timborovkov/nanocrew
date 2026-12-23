@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::actions::uploads::Sent;
+use crate::ai::skills::sent_with;
 use crate::models::{Nano, Trigger};
 use crate::services::approvals::Declared;
 
@@ -35,6 +36,8 @@ pub enum Entry {
         trigger: Trigger,
         /// The routine it belongs to.
         routine: Option<String>,
+        /// The skill its owner picked for it.
+        skill: Option<String>,
         /// Someone else wrote it, and the owner passed it on.
         forwarded: bool,
         files: Vec<Sent>,
@@ -399,6 +402,7 @@ impl Transcript {
                     text: saved.said.clone(),
                     trigger: saved.trigger,
                     routine: saved.routine.clone(),
+                    skill: sent_with(&saved.said, &saved.message.text()).map(str::to_owned),
                     forwarded: saved.forwarded,
                     files: saved
                         .asked_by()
@@ -418,6 +422,7 @@ impl Transcript {
                         text: text.clone(),
                         trigger: saved.trigger,
                         routine: saved.routine.clone(),
+                        skill: None,
                         forwarded: false,
                         files: Vec::new(),
                         at: saved.at,
