@@ -558,6 +558,14 @@ async fn an_install_in_use_can_leave_an_account_behind(app: Application) -> lara
         let _http = railway("one");
         save_key(&app, &owner, KEY).await.assert_redirect();
     }
+    // Nobody has anything there yet, so no nano is in the way...
+    {
+        let _http = railway("before");
+        let _working = runner.reserve(nano.id);
+        save_key(&app, &owner, "another-token-1234").await.assert_redirect();
+        let _http = railway("one");
+        save_key(&app, &owner, KEY).await.assert_redirect();
+    }
     choose_next(&app, &owner, "railway").await.assert_redirect();
     sandbox.start(&nano.sandbox).await?;
     idle(&runner, &nano).await;

@@ -229,7 +229,10 @@ pub async fn connect(
     let place = key.place;
     let _changing = sandbox.changing().await;
 
-    if account_of(place).await?.is_none_or(|account| account == key.account) {
+    let is_same = account_of(place).await?.is_none_or(|account| account == key.account);
+    let is_unused = sandbox.place() != place && left_in(place, owner, sandbox).await?.computers == 0;
+
+    if is_same || is_unused {
         save_key(key, sandbox, client).await?;
 
         return Ok(Ok(()));
