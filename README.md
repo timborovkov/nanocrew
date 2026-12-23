@@ -18,7 +18,7 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Send more messages while it works and it reads them at its next step, or stop it
 - Give a nano routines: work it does on a schedule, or when another app calls a webhook. Set them up yourself or ask in the chat
 - Nanos make pages: reports, dashboards and status boards that they keep up to date, also from a routine. Go back to an older version, print one, or share it with a link that you can turn off
-- Write skills: steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`. Ask a nano to save what it just did as a skill, or add one from a public GitHub repository after reading all of it
+- Write skills: steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`. Start with one of the five that come along, ask a nano to save what it just did, or add one from a public GitHub repository after reading all of it
 - Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
 - Connect other services through MCP servers, such as GitHub, Linear and Notion. Choose which nanos may use them, and when they ask you first
@@ -154,6 +154,8 @@ Add `SIGN_UP_CODE` too, with something long and random that only you know.
 4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`, or enter it in Settings, under Computers, once you've signed up. Nanos can chat without it, but have no computer.
 5. Give the service a domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
 
+[Back it up](docs/backups.md#on-railway) before you deploy a new version.
+
 Keep it at one replica, and don't turn on app sleeping: nanos work in the background.
 
 A nano's files only exist in its sandbox. Deleting the sandbox in Railway deletes them. Programs a nano left running stop when its sandbox sleeps.
@@ -179,7 +181,7 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Notifications in a browser go through its maker's push service, encrypted so only your browser can read them.
 - On Railway, the project token can change everything in its environment, so give Nanocrew a project of its own. Nanos never get the token, and their sandboxes are kept off the project's private network.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
-- Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again and turn on notifications again, and the owner has to enter the key for the place computers run.
+- Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again and turn on notifications again, and the owner has to enter the key for the place computers run. A [backup](docs/backups.md) holds that key and everything else, so guard it like a password.
 - A ChatGPT sign-in is saved the same way, and only ever used for its owner's nanos. Remove it in Settings, under Models, or disconnect Nanocrew in ChatGPT's settings.
 - Only the first account can connect a model server on Nanocrew's own network, such as Ollama on localhost. Others need a public `https://` address.
 - Nanocrew controls Docker, which is effectively root on the machine it runs on. Don't expose it to the internet without HTTPS in front.

@@ -1,4 +1,5 @@
 pub mod approvals;
+pub mod backups;
 pub mod bringing;
 pub mod chatgpt;
 pub mod chats;
@@ -25,6 +26,7 @@ pub mod runs;
 pub mod sign_ins;
 pub mod skill_imports;
 pub mod skills;
+pub mod starter_skills;
 pub mod steering;
 pub mod telegram;
 pub mod tool_places;

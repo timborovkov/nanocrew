@@ -1,8 +1,30 @@
 #!/bin/sh
-# Starts Nanocrew in its image. Hosts like Railway give the volume to root, so only this part runs as root.
+# Starts Nanocrew in its image, or runs one of its commands, like `start.sh backup`. Hosts like Railway give the volume to root, so only this part runs as root.
 set -eu
 
+cd /app
+
 mkdir -p storage/app storage/logs
+
+# A restore holds this lock. The database can't be touched meanwhile, so don't even migrate.
+lock=storage/app/database.sqlite.server-lock
+if [ $# -eq 0 ] && grep --quiet restoring "$lock" 2>/dev/null && ! flock --nonblock "$lock" true; then
+    echo "A backup is being restored. Start Nanocrew again once that's done." >&2
+    exit 1
+fi
+
+# A restore puts its key in place right after its database. If it was killed in between, finish that.
+ready=storage/app/.restoring
+if [ -s "$ready/app.key" ] && [ ! -e "$ready/database.sqlite" ]; then
+    # The key that's there may be the only copy, so it's kept...
+    old="storage/app/app.key.old-$(date +%Y%m%d-%H%M%S-%N)"
+
+    if [ -s storage/app/app.key ] && ! cmp --quiet "$ready/app.key" storage/app/app.key; then
+        ln storage/app/app.key "$old" || { echo "The old key can't be kept, so the restored one isn't in place yet. Rename storage/app/app.key yourself, and start again." >&2; exit 1; }
+    fi
+
+    mv "$ready/app.key" storage/app/app.key || { rm --force "$old"; exit 1; }
+fi
 
 # Without an APP_KEY, make one the first time and keep it. Saved provider keys can't be read without it.
 if [ -z "${APP_KEY:-}" ]; then
@@ -19,5 +41,9 @@ fi
 
 chown -R nanocrew: storage
 export SERVER_PORT="${PORT:-8000}"
+
+if [ $# -gt 0 ]; then
+    exec setpriv --reuid nanocrew --regid nanocrew --init-groups ./nanocrew "$@"
+fi
 
 exec setpriv --reuid nanocrew --regid nanocrew --init-groups sh -c './nanocrew migrate --force && exec ./nanocrew serve'
