@@ -27,6 +27,13 @@ export interface ToolView {
     screenshot?: number;
 }
 
+/** What a tool did for someone else, where its name alone wouldn't say much. */
+const FOR_OTHERS: Record<string, string> = {
+    ask_nano: 'Message another nano',
+    request_takeover: 'Ask for help in its browser',
+    split_off: 'Split off helpers',
+};
+
 /** Describe a tool call for the chat. A model writes the arguments, so they can be anything. */
 export function describeTool(
     use: ToolUse,
@@ -35,7 +42,7 @@ export function describeTool(
     skill?: SkillBefore | null,
 ): ToolView {
     if (use.private) {
-        return { title: toolLabel(use.tool) };
+        return { title: FOR_OTHERS[use.tool] ?? toolLabel(use.tool) };
     }
 
     // Its owner decides from this, so nothing in it may stay hidden...

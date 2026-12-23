@@ -624,6 +624,8 @@ pub struct Teamwork {
     exchanges: Vec<Exchange>,
     /// Who a nano in this chat waits for.
     waiting_for: Vec<String>,
+    /// Whether any of that is for whoever is looking, so they can stop it.
+    is_own: bool,
     /// A nano somewhere else that needs the owner's answer before this can go on.
     stuck: Option<Stuck>,
 }
@@ -665,6 +667,7 @@ impl Teamwork {
             }),
             None => None,
         };
+        let is_own = waiting.iter().any(|exchange| Person::from(exchange) == viewer);
         let mut names: Vec<String> = waiting.into_iter().map(|exchange| exchange.asked_name).collect();
         names.dedup();
 
@@ -678,6 +681,7 @@ impl Teamwork {
                 .get()
                 .await?,
             waiting_for: names,
+            is_own,
             stuck,
         })
     }

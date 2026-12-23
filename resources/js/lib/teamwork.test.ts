@@ -101,7 +101,7 @@ test('a card says who it is for and where', () => {
 
 test('a chat says who it waits for', () => {
     const waiting = (names: string[]) =>
-        waitingText({ exchanges: [], waiting_for: names, stuck: null });
+        waitingText({ exchanges: [], waiting_for: names, is_own: true, stuck: null });
 
     expect(waiting([])).toBeUndefined();
     expect(waiting(['Scout', 'Rex'])).toBe('Waiting for Scout and Rex');

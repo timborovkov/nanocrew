@@ -35,6 +35,13 @@ test('says when a call waits for the computer', () => {
 });
 
 describe('describeTool', () => {
+    test('what was for someone else only has a name', () => {
+        const title = (tool: string) => describeTool({ ...use(tool, {}), private: true }).title;
+
+        expect(title('request_takeover')).toBe('Ask for help in its browser');
+        expect(title('run_command')).toBe('Run command');
+    });
+
     test('names the language of what is written and read', () => {
         expect(describeTool(use('write_file', { path: 'a.py', content: 'x' })).inputLanguage).toBe(
             'py',

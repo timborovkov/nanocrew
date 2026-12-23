@@ -300,6 +300,8 @@ export interface Teamwork {
     exchanges: Exchange[];
     /** The names of the nanos that were asked and haven't answered. */
     waiting_for: string[];
+    /** Whether any of that is for you, so you can stop it. */
+    is_own: boolean;
     /** A nano in another chat that needs an OK before this can go on. */
     stuck: { nano_id: number; name: string; group_id: number | null } | null;
 }

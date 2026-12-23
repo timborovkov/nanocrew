@@ -30,7 +30,7 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Write to your nanos from [Telegram](#telegram), with files, and answer what they ask there
 - Get notified in your browser or in Telegram when a nano needs you, finishes something long, or a routine reports. Each nano has its own setting
 - See which models your nanos used, how many tokens, and about what it cost, and what's left on an OpenRouter key
-- Share a space with others: invite them with a link, and work with the same nanos, chats and memory while everyone keeps their own keys, connected services, skills and approvals
+- Share a space with others: invite them with a link, and work with the same nanos, groups, chats and memory while everyone keeps their own keys, connected services, skills and approvals
 
 ## Install it
 
@@ -73,7 +73,7 @@ To use a ChatGPT plan, choose ChatGPT plan under Add provider and sign in. This 
 
 ### Share it with others
 
-Everyone has a space of their own, with its nanos, chats and memory. In Settings, under Space, an owner can invite people with a link. A link lets one person in, for seven days, and they can make an account with it while sign-up is closed.
+Everyone has a space of their own, with its nanos, groups, chats and memory. In Settings, under Space, an owner can invite people with a link. A link lets one person in, for seven days, and they can make an account with it while sign-up is closed.
 
 Everyone in a space can use its nanos and see their chats, files and what their browsers are signed in to. What someone writes goes to the AI provider of whoever the nano works for next. A nano works with the key, connected services and rules of the person who wrote to it, and only they can answer what it asks. Memory is per space: what a nano saves for one person, the others' work there sees too, marked as someone else's.
 

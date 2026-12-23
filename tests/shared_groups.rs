@@ -396,6 +396,16 @@ async fn work_ends_for_whoever_leaves(app: Application) -> laravel::Result<()> {
     home.say(ben, "Look for it", pip).await?;
     assert_eq!(statuses(scout).await?, [RunStatus::Waiting]);
 
+    // Everyone sees what Pip waits for, but only he can stop that, or is told it needs his OK...
+    for (person, is_his) in [(ann, false), (ben, true)] {
+        let teamwork = home.chat(person).await?["teamwork"].clone();
+        assert_eq!(teamwork["waiting_for"], json!(["Scout"]));
+        assert_eq!(
+            (&teamwork["is_own"], !teamwork["stuck"].is_null()),
+            (&json!(is_his), is_his)
+        );
+    }
+
     let membership = SpaceMember::query()
         .filter(SpaceMember::user_id.eq(ben.id) & SpaceMember::space_id.eq(pip.space_id))
         .first_or_fail()

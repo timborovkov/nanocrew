@@ -153,10 +153,10 @@ export function reseat(members: number[], wanted: number[]): Reseating {
     };
 }
 
-/** Whether something is still going on, here or elsewhere for this group. */
+/** Whether something is going on that you can stop, here or elsewhere for this group. */
 export function isBusy({ members, teamwork }: GroupChat): boolean {
     return (
-        teamwork.waiting_for.length > 0 ||
+        teamwork.is_own ||
         members.some(({ working, cards }) => working || ownCards(cards).length > 0)
     );
 }

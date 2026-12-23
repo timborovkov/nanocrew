@@ -53,7 +53,7 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
                     <Composer
                         name={nano.name}
                         chat={`/nanos/${nano.id}`}
-                        working={chat.working || chat.teamwork.waiting_for.length > 0}
+                        working={chat.working || chat.teamwork.is_own}
                         message={message}
                         box={box}
                     />
