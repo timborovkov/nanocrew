@@ -8,6 +8,7 @@ import {
     signInsNeeded,
     toolLabel,
     toolNames,
+    wasStopped,
     whyNotRun,
     workspacePath,
 } from '@/lib/tools';
@@ -191,6 +192,16 @@ test('memoryNote says what happened to its memory', () => {
     expect(memoryNote(use('forget_memory', { id: 1 }, 'Forgot: Likes tea'))).toBe(
         'Forgot: Likes tea',
     );
+    const search = use(
+        'recall_memory',
+        { query: 'tea' },
+        "Your owner blocked this tool. Don't try.",
+    );
+    expect(memoryNote(search)).toBe('Searched its memory for “tea”');
+    expect(memoryNote({ ...search, failed: true })).toBe('Couldn’t search its memory for “tea”');
+    expect(memoryNote({ ...search, failed: true, denied: true })).toBe(
+        'Didn’t search its memory for “tea”',
+    );
     expect(memoryNote(use('run_command', { command: 'ls' }))).toBeUndefined();
 });
 
@@ -280,4 +291,17 @@ test('whyNotRun knows a block that came while the step ran, and leaves real fail
     );
     expect(whyNotRun(failed('You may not use this tool any more.'))).toBe('not run');
     expect(whyNotRun(failed("That isn't a text file."))).toBeUndefined();
+});
+
+test('wasStopped knows a call that was cut off from one that failed', () => {
+    const failed = (answer: string, tool = 'run_command') => ({
+        ...use(tool, {}, answer),
+        failed: true,
+    });
+    const cutOff = 'Interrupted before finishing. It may have partly run.';
+
+    expect(wasStopped(failed(cutOff))).toBe(true);
+    expect(wasStopped(failed(cutOff, 'notes__search'))).toBe(true);
+    expect(wasStopped(failed('Docker isn’t answering.'))).toBe(false);
+    expect(wasStopped(use('run_command', {}))).toBe(false);
 });

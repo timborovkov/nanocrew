@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -20,8 +20,9 @@ use crate::models::{
     RunStatus, ToolRule, Trigger, User,
 };
 use crate::services::approvals::{
-    Connected, Declared, Lasting, Reach, Rule, Site, Standing, Verdict, Versions, is_connected,
+    Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected,
 };
+use crate::services::sandbox::UNTRUSTED;
 
 /// How many of the owner's earlier messages the checking model reads, and how old they may be.
 const EARLIER_MESSAGES: usize = 3;
@@ -35,6 +36,9 @@ pub struct Gate {
     yes: Arc<Mutex<HashMap<String, Yes>>>,
     /// The connected tools the model was told about when the run started.
     told: Arc<OnceLock<Versions>>,
+    /// Where its owner said yes to going. What a rule or the checking model let through doesn't count,
+    /// because the rules may change while it works.
+    visited: Arc<Mutex<HashSet<Site>>>,
     run_id: Option<u64>,
 }
 
@@ -91,9 +95,15 @@ impl Gate {
 
         match (verdict, yes) {
             (Verdict::Refuse(reason), _) => Err(laravel::abort_with(403, reason)),
-            (Verdict::Allow, _) | (_, Some(Yes::Owner)) | (Verdict::Review, Some(Yes::Model)) => {
-                Ok(yes == Some(Yes::Owner))
+            (_, Some(Yes::Owner)) => {
+                self.visited
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .extend(Declared::of(tool).site(arguments));
+
+                Ok(true)
             }
+            (Verdict::Allow, _) | (Verdict::Review, Some(Yes::Model)) => Ok(false),
             (Verdict::Ask | Verdict::Review, _) => Err(laravel::abort_with(403, ASK_AGAIN)),
         }
     }
@@ -130,7 +140,20 @@ impl Gate {
     }
 
     pub fn refuses_page(&self, address: &str) -> Option<String> {
-        self.read(|standing| standing.refuses_page(address)).flatten()
+        if let Some(reason) = self.read(|standing| standing.refuses_page(address)).flatten() {
+            return Some(reason);
+        }
+
+        let site = self.read(|standing| standing.asks_before(address)).flatten()?;
+        let visited = self.visited.lock().unwrap_or_else(PoisonError::into_inner);
+
+        // Nobody was asked about this one, because a page led there...
+        (!visited.contains(&site)).then(|| {
+            format!(
+                "The browser is on {site} now, and your owner wants to be asked before you read that. To ask, \
+                 open it with open_page. Its address follows. {UNTRUSTED}\n\n{address}"
+            )
+        })
     }
 
     pub fn blocked_hosts(&self) -> Vec<String> {
@@ -649,7 +672,8 @@ pub async fn rules(user_id: u64) -> laravel::Result<Vec<ApprovalRule>> {
         .await
 }
 
-/// Always allow something from now on, even if a rule said to ask until now. A block stays.
+/// Always allow something from now on, even if a rule said to ask until now. A block stays, and so
+/// does asking about the sites under this one.
 pub async fn always_allow(user_id: u64, offer: Offer) -> laravel::Result<()> {
     let (kind, value) = match offer {
         Offer::Tool { value } => (RuleKind::Tool, value),
@@ -675,12 +699,17 @@ pub async fn always_allow(user_id: u64, offer: Offer) -> laravel::Result<()> {
     };
     let rule = ApprovalRule::user_id.eq(user_id) & ApprovalRule::kind.eq(kind) & ApprovalRule::value.eq(value.as_str());
 
-    ApprovalRule::query()
+    let asked = ApprovalRule::query()
         .filter(rule.clone())
         .filter(ApprovalRule::effect.eq(Effect::Ask))
         .update()
         .effect(Effect::Allow)
         .await?;
+
+    // Nothing is under an IP address...
+    if asked > 0 && kind == RuleKind::Site && !Site::is_ip_address(&value) {
+        set_rule(user_id, kind, &format!("{UNDER}{value}"), Effect::Ask).await?;
+    }
 
     ApprovalRule::first_or_create(
         rule,
@@ -708,7 +737,7 @@ pub async fn set_rule(user_id: u64, kind: RuleKind, value: &str, effect: Effect)
 /// Change what a rule does. Only an allowed site can have a port.
 pub async fn change_rule(rule: ApprovalRule, effect: Effect) -> laravel::Result<()> {
     let value = match rule.kind {
-        RuleKind::Site => Site::typed(&rule.value, effect).map(|site| site.to_string()),
+        RuleKind::Site => Site::typed(rule.value.trim_start_matches(UNDER), effect).map(|site| site.to_string()),
         RuleKind::Tool => None,
     }
     .unwrap_or_else(|| rule.value.clone());
