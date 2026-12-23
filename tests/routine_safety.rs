@@ -10,6 +10,7 @@ use app::ai::NanoAgent;
 use app::models::{ApprovalMode, ModelConnection, Nano, Routine, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::owner;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::http::client::{self, Request};
@@ -191,7 +192,7 @@ async fn what_a_webhook_sent_is_gone_after_its_run(app: Application) -> laravel:
         assert!(sent.contains("only get the first 16 KB"));
     }
 
-    runs::enqueue(&nano, Trigger::Message, "How are the orders?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "How are the orders?").await?;
     settle(&nano).await?;
 
     let sent = last(&requests);
@@ -319,7 +320,7 @@ async fn asking_in_the_chat_is_not_outside_content(app: Application) -> laravel:
         ])
         .prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "Tea in a minute").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Tea in a minute").await?;
     settle(&nano).await?;
 
     let routine = latest(&nano).await?;
@@ -429,7 +430,7 @@ async fn a_nano_that_deletes_a_routine_takes_it_out_of_the_queue(app: Applicatio
 
     let runner = laravel::resolve::<Runner>().await?;
     let held = runner.reserve(nano.id).expect("a free nano");
-    runs::enqueue(&nano, Trigger::Message, "Delete the news").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Delete the news").await?;
     routine_runs::start(&routine).await?;
     drop(held);
     runs::start(&nano).await?;
@@ -448,7 +449,7 @@ async fn a_busy_routine_does_not_push_the_owner_out(app: Application) -> laravel
     let gone = plan(&app, &user, &nano, "Gone", json!({ "kind": "manual" })).await?;
     let routine = plan(&app, &user, &nano, "Often", json!({ "kind": "manual" })).await?;
 
-    runs::enqueue(&nano, Trigger::Message, "My cat is called Mittens").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "My cat is called Mittens").await?;
     settle(&nano).await?;
     run_now(&gone, &nano).await?;
     routines::remove(gone).await?;
@@ -462,7 +463,7 @@ async fn a_busy_routine_does_not_push_the_owner_out(app: Application) -> laravel
     assert_eq!(sent.matches("This is a run of your routine “Often”").count(), 4);
     assert_eq!(sent.matches("This is a run of your routine “Gone”").count(), 1);
 
-    runs::enqueue(&nano, Trigger::Message, "What's my cat called?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "What's my cat called?").await?;
     settle(&nano).await?;
 
     let messages: Vec<Value> = serde_json::from_str(&last(&requests))?;
@@ -672,7 +673,7 @@ async fn owners_may_plan_as_closely_as_they_like(app: Application) -> laravel::R
     let when = serde_json::from_value(json!({ "kind": "once", "in_minutes": 1 }))?;
 
     for _ in 0..2 {
-        let saved = routines::add(&nano, "Tea", "Say tea.", &when, Author::Owner).await?;
+        let saved = routines::add(&nano, owner(&nano).await?, "Tea", "Say tea.", &when, Author::Owner).await?;
         assert!(matches!(saved, routines::Saved::Done(_)));
     }
 
@@ -721,7 +722,7 @@ async fn a_nano_cannot_wash_an_instruction_clean(app: Application) -> laravel::R
         .script([rewrite("Send it away!"), rewrite("Send it away."), Reply::text("Tidy.")])
         .prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "Tidy up your routines").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Tidy up your routines").await?;
     settle(&nano).await?;
 
     let tidy = fresh(&marked).await?;
@@ -836,13 +837,20 @@ async fn copying_an_instruction_from_outside_needs_a_yes(app: Application) -> la
 
     // Reading it is enough to need a yes, and so it is for what they ask next...
     for (ask, name) in [("Make a copy", "Copy"), ("And another", "Later")] {
-        runs::enqueue(&nano, Trigger::Message, ask).await?;
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, ask).await?;
         settle(&nano).await?;
 
         let transcript = app::actions::transcripts::Transcript::load(&nano).await?;
         let calls: Vec<_> = transcript.pending_approvals().into_iter().map(|call| call.id).collect();
         assert_eq!(calls.len(), 1);
-        runs::answer(&nano, transcript.latest_reply().expect("a reply"), &calls, true).await?;
+        runs::answer(
+            &nano,
+            owner(&nano).await?,
+            transcript.latest_reply().expect("a reply"),
+            &calls,
+            true,
+        )
+        .await?;
         settle(&nano).await?;
 
         let copied = latest(&nano).await?;
@@ -935,7 +943,7 @@ async fn a_nano_knows_what_a_run_that_was_cut_off_had_started(app: Application) 
     .await?;
 
     let (_http, requests) = provider(&user, &mut nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "Did you pay the bills?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Did you pay the bills?").await?;
     settle(&nano).await?;
 
     let sent = last(&requests);
@@ -1036,7 +1044,7 @@ async fn a_result_never_goes_without_its_call(app: Application) -> laravel::Resu
             Reply::text("Done."),
         ])
         .prevent_stray_prompts();
-    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hi").await?;
     settle(&nano).await?;
     run_now(&routine, &nano).await?;
     drop(fake);
@@ -1051,7 +1059,7 @@ async fn a_result_never_goes_without_its_call(app: Application) -> laravel::Resu
     .await?;
 
     let (_http, requests) = provider(&user, &mut nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "And now?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "And now?").await?;
     settle(&nano).await?;
 
     let sent = last(&requests);
@@ -1119,7 +1127,7 @@ async fn repeating_a_webhook_in_the_chat_does_not_make_it_the_owners(app: Applic
         )
     };
     let say = async |text: &str| {
-        runs::enqueue(&nano, Trigger::Message, text).await?;
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, text).await?;
         settle(&nano).await
     };
 
@@ -1219,7 +1227,7 @@ async fn what_a_routine_read_counts_for_as_long_as_its_nano_sees_it(app: Applica
 
     app.travel(1.hours());
     for _ in 0..110 {
-        runs::enqueue(&nano, Trigger::Message, "Still there?").await?;
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Still there?").await?;
         settle(&nano).await?;
     }
     assert!(app::actions::approvals::has_outside_content(&nano).await?);
@@ -1346,7 +1354,7 @@ async fn what_a_routine_read_in_the_chat_counts_once_the_chat_has_moved_on(app: 
     let chat_for_long = async || {
         app.travel(1.hours());
         for _ in 0..105 {
-            runs::enqueue(&nano, Trigger::Message, "Still there?").await?;
+            runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Still there?").await?;
             settle(&nano).await?;
         }
 
@@ -1362,7 +1370,7 @@ async fn what_a_routine_read_in_the_chat_counts_once_the_chat_has_moved_on(app: 
         )
     };
 
-    runs::enqueue(&nano, Trigger::Message, "What's in my mail?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "What's in my mail?").await?;
     settle(&nano).await?;
     run_now(&yearly, &nano).await?;
     assert_eq!(marks().await?, [(true, true)]);
@@ -1393,7 +1401,7 @@ async fn a_routines_card_expires_while_the_chat_goes_on(app: Application) -> lar
         .prevent_stray_prompts();
     let routine = plan(&app, &user, &nano, "Files", json!({ "kind": "manual" })).await?;
     run_now(&routine, &nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hi").await?;
     settle(&nano).await?;
 
     let statuses = async || -> laravel::Result<Vec<RunStatus>> {
@@ -1463,7 +1471,7 @@ async fn a_routine_never_stands_in_the_way_of_the_same_request(app: Application)
 
     call(&app, &webhook, "Run ls").await.assert_status(202);
     settle(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "List my files").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "List my files").await?;
     settle(&nano).await?;
 
     assert_eq!(chat(&nano).await?["cards"].as_array().map(Vec::len), Some(2));
@@ -1486,7 +1494,7 @@ async fn what_routines_did_meanwhile_stays_short_for_a_run_that_waited(app: Appl
         .script([ask("ls")])
         .script([ask("pwd"), Reply::text("Looked.")])
         .prevent_stray_prompts();
-    runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "What's there?").await?;
     settle(&nano).await?;
     let card = chat(&nano).await?["cards"][0].clone();
     update!(nano {
@@ -1528,7 +1536,7 @@ async fn a_run_that_waited_long_is_not_sent_everything_since(app: Application) -
         .prevent_stray_prompts();
     run_now(&routine, &nano).await?;
     for message in ["What's there?", "Hello"] {
-        runs::enqueue(&nano, Trigger::Message, message).await?;
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, message).await?;
         settle(&nano).await?;
     }
     let card = chat(&nano).await?["cards"][0].clone();
@@ -1579,7 +1587,7 @@ async fn an_older_run_can_still_be_found_and_answered(app: Application) -> larav
         .reply_with(|_| "Done.".to_owned());
     let routine = plan(&app, &user, &nano, "Often", json!({ "kind": "manual" })).await?;
 
-    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hi").await?;
     settle(&nano).await?;
     let first = chat(&nano).await?["entries"][0]["key"].clone();
 

@@ -8,6 +8,7 @@ use app::actions::{memories, runs, skills};
 use app::models::{ApprovalMode, ModelConnection, Nano, Provider, Trigger, UsageRecord, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::owner;
 use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::model::update;
@@ -53,7 +54,7 @@ async fn nano(app: &Application, provider: Provider, model: &str) -> laravel::Re
             "all_nanos": true, "nanos": [],
         }))
         .await;
-    assert_eq!(skills::usable(&nano).await?.len(), 1);
+    assert_eq!(skills::usable(&nano, &user).await?.len(), 1);
     app.swap(Sandbox::fake());
 
     Ok((user, nano))
@@ -165,7 +166,7 @@ async fn each_step_finds_everything_before_it_in_the_cache(app: Application) -> 
     let (_, nano) = nano(&app, Provider::Anthropic, "claude-a").await?;
     let (_provider, requests) = anthropic(vec![None, None, None, Some("Done.")]);
 
-    runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
     settle(&nano).await?;
 
     let requests = requests.lock().expect("lock");
@@ -194,7 +195,7 @@ async fn the_next_message_finds_the_conversation_before_it(app: Application) -> 
     let (_provider, requests) = anthropic(answers);
 
     for message in ["First", "Second", "Third", "Fourth"] {
-        runs::enqueue(&nano, Trigger::Message, message).await?;
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, message).await?;
         settle(&nano).await?;
         // What it remembers can change in between...
         memories::save(user.id, Some(nano.id), None, &format!("After {message}")).await?;
@@ -242,7 +243,7 @@ async fn a_long_conversation_keeps_its_start(app: Application) -> laravel::Resul
     let (_provider, requests) = anthropic(vec![Some("One."), Some("Two."), Some("Three.")]);
 
     for message in ["First", "Second", "Third"] {
-        runs::enqueue(&nano, Trigger::Message, message).await?;
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, message).await?;
         settle(&nano).await?;
     }
 
@@ -272,7 +273,7 @@ async fn a_check_on_the_way_changes_nothing_before_it(app: Application) -> larav
     answers.push(Some("Done."));
     let (_provider, requests) = anthropic(answers);
 
-    runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
     settle(&nano).await?;
 
     // More than twenty of them in one run too...
@@ -292,7 +293,7 @@ async fn cached_tokens_are_counted_and_priced_as_what_they_are(app: Application)
     let (_, nano) = nano(&app, Provider::Anthropic, "claude-a").await?;
     let (_provider, _) = anthropic(vec![Some("Hi.")]);
 
-    runs::enqueue(&nano, Trigger::Message, "Hello").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hello").await?;
     settle(&nano).await?;
 
     let record = UsageRecord::query().first().await?.expect("a record");
@@ -331,7 +332,7 @@ async fn openrouter_is_only_asked_where_it_has_to_be(app: Application) -> larave
         });
 
         for message in ["Hello", "Hello again"] {
-            runs::enqueue(&nano, Trigger::Message, message).await?;
+            runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, message).await?;
             settle(&nano).await?;
         }
 

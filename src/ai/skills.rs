@@ -29,7 +29,7 @@ pub fn note(skill: &Skill) -> &'static str {
 
 /// Put the names of the skills a nano can use in front of the latest message, for this step only.
 pub async fn include(agent: &NanoAgent, step: PendingStep) -> laravel::Result<PendingStep> {
-    let skills = skills::usable(&agent.nano).await?;
+    let skills = skills::usable(&agent.nano, agent.gate.person()).await?;
 
     if skills.is_empty() {
         return Ok(step);
@@ -75,7 +75,7 @@ pub async fn picked(nano: &Nano, run: &Run) -> laravel::Result<Option<String>> {
     let Some(name) = name_in(&run.prompt).filter(|_| run.is_owners_words()) else {
         return Ok(None);
     };
-    let Some(skill) = skills::find(nano, name).await? else {
+    let Some(skill) = skills::find(nano, run, name).await? else {
         return Ok(None);
     };
 

@@ -6,6 +6,7 @@ use app::ai::{NanoAgent, Reviewer};
 use app::models::{ApprovalMode, ModelConnection, Nano, Provider, Purpose, Trigger, UsageRecord, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::owner;
 use laravel::ai::{self, Agent, Reply, Usage};
 use laravel::http::client::{self, HttpFake};
 use laravel::model::{create, update};
@@ -74,7 +75,7 @@ fn anthropic_says() -> String {
 }
 
 async fn send(nano: &Nano) -> laravel::Result<()> {
-    runs::enqueue(nano, Trigger::Message, "Hi").await?;
+    runs::enqueue(nano, owner(nano).await?, Trigger::Message, "Hi").await?;
 
     let runner = laravel::resolve::<Runner>().await?;
 

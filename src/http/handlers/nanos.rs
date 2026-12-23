@@ -103,8 +103,8 @@ pub async fn show(
     let (looked_at, scrolled, planned) = (nano.clone(), nano.clone(), nano.clone());
     let memories = actions::memories::own(&nano).await?;
     let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
-    let services = actions::connections::labels(user.id).await?;
-    let skills = actions::skills::choices(&nano).await?;
+    let services = actions::connections::labels(&user).await?;
+    let skills = actions::skills::choices(&nano, &user).await?;
 
     Ok(inertia::render(
         "Nanos/Show",
@@ -124,7 +124,7 @@ pub async fn show(
             memories => memories,
             pages => actions::pages::list(nano.id, &carded).await?,
             memoryFitsShared => memory_fits_shared,
-            nanoUsage => actions::usage::of_nano(&nano).await?,
+            nanoUsage => actions::usage::of_nano(&nano, &user).await?,
             accountApprovalMode => user.approval_mode,
             modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
         },

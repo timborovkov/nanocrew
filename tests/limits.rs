@@ -12,6 +12,7 @@ use app::models::{
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::owner;
 use laravel::ai::{Agent, Reply, Usage};
 use laravel::db;
 use laravel::http::client::{self, Request};
@@ -204,7 +205,7 @@ async fn the_last_turn_is_for_saying_how_far_it_got(app: Application) -> laravel
     answers.push(says("Now the rest is done too."));
     let (_provider, requests) = provider(answers);
 
-    runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
     settle(&nano).await?;
 
     let run = runs_of(&nano).await?.remove(0);
@@ -236,7 +237,7 @@ async fn the_last_turn_is_for_saying_how_far_it_got(app: Application) -> laravel
     }
 
     // Then it carries on, still knows what it was asked, and the note isn't in the conversation...
-    runs::enqueue(&nano, Trigger::Message, "go on").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "go on").await?;
     settle(&nano).await?;
 
     let requests = requests.lock().expect("lock").clone();
@@ -259,7 +260,7 @@ async fn a_last_turn_without_an_answer_is_not_the_end_of_it(app: Application) ->
             .reply("All sorted.")
             .prevent_stray_prompts();
 
-        runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
         settle(&nano).await?;
 
         assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Failed);
@@ -270,7 +271,7 @@ async fn a_last_turn_without_an_answer_is_not_the_end_of_it(app: Application) ->
             "{error}"
         );
 
-        runs::enqueue(&nano, Trigger::Message, "go on").await?;
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "go on").await?;
         settle(&nano).await?;
 
         assert_eq!(runs_of(&nano).await?[1].status, RunStatus::Completed);
@@ -290,7 +291,7 @@ async fn nobody_is_asked_about_a_call_on_the_last_turn(app: Application) -> lara
     replies.push(lists_files());
     let _fake = NanoAgent::fake().script(replies).prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
     settle(&nano).await?;
 
     assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Failed);
@@ -309,7 +310,7 @@ async fn an_answer_from_the_owner_gives_new_steps(app: Application) -> laravel::
     replies.push(lists_files());
     let fake = NanoAgent::fake().script(replies).prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
     settle(&nano).await?;
     assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Waiting);
 
@@ -323,7 +324,7 @@ async fn an_answer_from_the_owner_gives_new_steps(app: Application) -> laravel::
         .expect("a call")
         .to_owned();
     let message = asked["cards"][0]["message_id"].as_u64().expect("a message");
-    assert!(runs::answer(&nano, message, &[call], true).await?);
+    assert!(runs::answer(&nano, owner(&nano).await?, message, &[call], true).await?);
     settle(&nano).await?;
 
     let run = runs_of(&nano).await?.remove(0);
@@ -350,7 +351,7 @@ async fn calls_that_are_refused_on_the_way_share_the_same_steps(app: Application
     rest.push(Reply::text("All sorted."));
     let _fake = NanoAgent::fake().script(first).script(rest).prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
     settle(&nano).await?;
 
     let run = runs_of(&nano).await?.remove(0);
@@ -368,7 +369,7 @@ async fn a_stop_and_a_restart_still_count_at_the_limit(app: Application) -> lara
         .prevent_stray_prompts();
 
     // It was cut off at the end, and its owner had pressed Stop...
-    runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
     settle(&nano).await?;
     db::table("runs")
         .update(db::values! { status: "running", stopping: true })
@@ -402,7 +403,7 @@ async fn a_message_that_comes_too_late_gets_its_own_run(app: Application) -> lar
     }
     let _fake = NanoAgent::fake().script(replies).reply("Hi!").prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
 
     // Written during the last command, so only the last turn is still to come...
     for _ in 0..500 {
@@ -412,7 +413,7 @@ async fn a_message_that_comes_too_late_gets_its_own_run(app: Application) -> lar
 
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    runs::enqueue(&nano, Trigger::Message, "And say hi").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "And say hi").await?;
     sandbox.finish_command();
     settle(&nano).await?;
 
@@ -438,7 +439,7 @@ async fn every_step_up_to_the_limit_is_counted_once(app: Application) -> laravel
         .script(replies.collect::<Vec<_>>())
         .prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
     settle(&nano).await?;
 
     assert_eq!(usize::try_from(UsageRecord::query().count().await?)?, MAX_STEPS);
@@ -459,7 +460,7 @@ async fn a_notification_does_not_call_it_done(app: Application) -> laravel::Resu
     for _ in 0..2 {
         let runner = laravel::resolve::<Runner>().await?;
         let held = runner.reserve(nano.id);
-        runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
         app.travel(2.minutes());
         drop(held);
         runs::start(&nano).await?;
@@ -530,7 +531,7 @@ async fn whoever_wrote_in_telegram_hears_about_the_limit(app: Application) -> la
         .prevent_stray_prompts();
     let runner = laravel::resolve::<Runner>().await?;
     let held = runner.reserve(nano.id);
-    let run = runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+    let run = runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
     create!(TelegramRequest {
         telegram_account_id: account.id,
         run_id: run.id,
@@ -559,7 +560,7 @@ async fn the_model_reads_when_a_message_was_sent(app: Application) -> laravel::R
     connect(&user, &mut nano).await?;
     let (_provider, requests) = provider(vec![says("Hi."), says("Hi again.")]);
 
-    let first = runs::enqueue(&nano, Trigger::Message, "Hello").await?;
+    let first = runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hello").await?;
     settle(&nano).await?;
     let sent = |run: &Run| {
         let zone = laravel::time::tz::TimeZone::get("Asia/Tokyo").expect("a zone");
@@ -568,7 +569,7 @@ async fn the_model_reads_when_a_message_was_sent(app: Application) -> laravel::R
         format!("[Sent {}]", sent.strftime("%A %-d %B %Y at %H:%M, Asia/Tokyo"))
     };
     app.travel(3.days());
-    let second = runs::enqueue(&nano, Trigger::Message, "Hello again").await?;
+    let second = runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hello again").await?;
     settle(&nano).await?;
     assert_ne!(sent(&first), sent(&second));
 
@@ -632,7 +633,7 @@ async fn an_error_on_the_last_turn_is_the_limit_too(app: Application) -> laravel
     let refusal = json!({ "error": { "message": "Expected last role User or Tool", "code": 400 } });
     let (_provider, requests) = compatible(client::response().status(400).json(refusal));
 
-    runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
     settle(&nano).await?;
 
     let run = runs_of(&nano).await?.remove(0);
@@ -668,7 +669,7 @@ async fn words_with_a_call_on_the_last_turn_are_not_called_silence(app: Applicat
     answers.push(last);
     let (_provider, _) = provider(answers);
 
-    runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
     settle(&nano).await?;
 
     let shown = chat(&nano).await?;
@@ -708,7 +709,7 @@ async fn only_what_the_owner_wrote_decides_which_memories_are_shown(app: Applica
 
     let (_provider, requests) = provider(vec![calls_ls(1), says("Done."), says("Yes.")]);
     for message in ["Tidy up please", "紅茶"] {
-        runs::enqueue(&nano, Trigger::Message, message).await?;
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, message).await?;
         settle(&nano).await?;
     }
 
@@ -733,7 +734,7 @@ async fn a_run_gets_one_lot_of_time_and_says_when_it_is_up(app: Application) -> 
     // What it worked before its owner answered counts, however long they took...
     for (worked, status) in [(30 * minute, RunStatus::Failed), (29 * minute, RunStatus::Completed)] {
         let held = laravel::resolve::<Runner>().await?.reserve(nano.id);
-        let run = runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+        let run = runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
         db::table("runs")
             .filter(db::col("id").eq(run.id))
             .update(db::values! { worked_ms: worked })

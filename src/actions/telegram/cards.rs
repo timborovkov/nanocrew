@@ -7,7 +7,7 @@ use super::{chat_address, replies};
 use crate::actions::approvals::{self, Question};
 use crate::actions::runs::{self, Answer};
 use crate::actions::waiting::Step;
-use crate::models::{Nano, Review, Run, RunStatus, TelegramAccount, TelegramCard};
+use crate::models::{Nano, Person, Review, Run, RunStatus, TelegramAccount, TelegramCard};
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::{MOST_UNITS, Rich};
 
@@ -269,7 +269,7 @@ pub async fn press(account: &TelegramAccount, action: &str, token: &str) -> lara
     let run = Run::find_or_fail(card.run_id).await?;
     let nano = Nano::find_or_fail(run.nano_id).await?;
 
-    if nano.user_id != account.user_id || !still_asks(&card, &run) {
+    if Person::from(&run) != Person::from(account) || !still_asks(&card, &run) {
         settle(card, account.telegram_id, "No longer waiting").await?;
 
         return Ok(Pressed::Over);
@@ -292,7 +292,7 @@ pub async fn press(account: &TelegramAccount, action: &str, token: &str) -> lara
         (_, false) => (Answer::No, "Denied"),
     };
 
-    if !runs::record_answer(&nano, card.message_id, &card.calls, answer).await? {
+    if !runs::record_answer(&nano, account.into(), card.message_id, &card.calls, answer).await? {
         settle(card, account.telegram_id, "No longer waiting").await?;
 
         return Ok(Pressed::Over);

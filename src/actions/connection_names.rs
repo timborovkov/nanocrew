@@ -3,25 +3,25 @@
 use laravel::db;
 
 use crate::actions::connections::servers;
-use crate::models::McpServer;
+use crate::models::{McpServer, Person};
 use crate::services::mcp::schemas;
 
 /// Whether someone already has another connection that reads the same.
-pub async fn is_taken(user_id: u64, name: &str, except: Option<u64>) -> laravel::Result<bool> {
+pub async fn is_taken(person: Person, name: &str, except: Option<u64>) -> laravel::Result<bool> {
     let wanted = as_read(name);
 
-    Ok(servers(user_id)
+    Ok(servers(person)
         .await?
         .iter()
         .any(|server| Some(server.id) != except && as_read(&server.name) == wanted))
 }
 
 /// The name itself, or with a number if it's taken.
-pub async fn free_name(user_id: u64, name: String) -> laravel::Result<String> {
+pub async fn free_name(person: Person, name: String) -> laravel::Result<String> {
     let mut free = name.clone();
     let mut number = 2;
 
-    while is_taken(user_id, &free, None).await? {
+    while is_taken(person, &free, None).await? {
         free = format!("{name} {number}");
         number += 1;
     }
@@ -31,13 +31,13 @@ pub async fn free_name(user_id: u64, name: String) -> laravel::Result<String> {
 
 /// What a new server's tools are called after. Never something a removed server had, because its
 /// tools are still in old chats, and a nano may call them again.
-pub async fn free_slug(user_id: u64, name: &str) -> laravel::Result<String> {
+pub async fn free_slug(person: Person, name: &str) -> laravel::Result<String> {
     let wanted = schemas::slug(name);
     let mut taken: Vec<String> = db::table("retired_slugs")
-        .filter(db::col("user_id").eq(user_id))
+        .filter(db::col("user_id").eq(person.id()))
         .pluck("slug")
         .await?;
-    taken.extend(servers(user_id).await?.into_iter().map(|server| server.slug));
+    taken.extend(servers(person).await?.into_iter().map(|server| server.slug));
     let mut slug = wanted.clone();
     let mut number = 2;
 

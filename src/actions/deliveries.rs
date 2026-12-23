@@ -93,14 +93,14 @@ impl Delivery {
         } else {
             run.prompt.clone()
         };
-        let sent = sent_at(nano, run).await?;
+        let sent = sent_at(run).await?;
         let told = format!("{words}{more}\n\n{sent}").trim_start().to_owned();
 
         Ok(Self {
             run_id: run.id,
             forwarded: run.forwarded,
             said: run.prompt.clone(),
-            told: routine_runs::told(nano, run).await?.unwrap_or(told),
+            told: routine_runs::told(run).await?.unwrap_or(told),
             images,
         })
     }
@@ -172,10 +172,10 @@ impl Delivery {
     }
 }
 
-/// When a message was sent, on its owner's clock. It's saved with the message and stays the same, so
+/// When a message was sent, on the clock of whoever sent it. It's saved with the message and stays the same, so
 /// providers can keep using their cache of the conversation.
-async fn sent_at(nano: &Nano, run: &Run) -> laravel::Result<String> {
-    let sent = run.created_at.to_zoned_datetime(routines::zone(nano.user_id).await?);
+async fn sent_at(run: &Run) -> laravel::Result<String> {
+    let sent = run.created_at.to_zoned_datetime(routines::zone(run).await?);
 
     Ok(format!("[Sent {}]", sent.strftime("%A %-d %B %Y at %H:%M, %Q")))
 }

@@ -7,6 +7,7 @@ use app::ai::NanoAgent;
 use app::models::{ApprovalRule, Effect, Nano, Routine, RuleKind, Run, RunStatus, Schedule, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::owner;
 use base64::prelude::{BASE64_STANDARD, Engine};
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::ai::{Agent, Reply};
@@ -377,7 +378,7 @@ async fn an_approval_from_the_chat_does_not_expire(app: Application) -> laravel:
     app.swap(Sandbox::fake());
     let _fake = NanoAgent::fake().script([lists_files()]).prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "What's there?").await?;
     settle(&nano).await?;
     app.travel(2.days());
     app.tick("expire-approvals").await?;
@@ -401,7 +402,7 @@ async fn stopping_a_routine_leaves_other_work_alone(app: Application) -> laravel
     // What the owner asked for waits too, and the routine's own step isn't the latest any more...
     app.post(&url).acting_as(&user).await.assert_redirect();
     settle(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "What's there?").await?;
     settle(&nano).await?;
     assert_eq!(statuses(&nano).await?, [RunStatus::Waiting, RunStatus::Waiting]);
     let cards = chat(&nano).await?["cards"].clone();
@@ -618,7 +619,13 @@ async fn a_nano_manages_its_own_routines(app: Application) -> laravel::Result<()
         ])
         .prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "Remind me to stretch in 20 minutes").await?;
+    runs::enqueue(
+        &nano,
+        owner(&nano).await?,
+        Trigger::Message,
+        "Remind me to stretch in 20 minutes",
+    )
+    .await?;
     settle(&nano).await?;
     drop(fake);
 
@@ -645,7 +652,13 @@ async fn a_nano_manages_its_own_routines(app: Application) -> laravel::Result<()
             Reply::text("Gone."),
         ])
         .prevent_stray_prompts();
-    runs::enqueue(&nano, Trigger::Message, "Every weekday instead. No, forget it").await?;
+    runs::enqueue(
+        &nano,
+        owner(&nano).await?,
+        Trigger::Message,
+        "Every weekday instead. No, forget it",
+    )
+    .await?;
     settle(&nano).await?;
 
     let entries = chat(&nano).await?["entries"].clone();
@@ -674,7 +687,13 @@ async fn setting_up_a_routine_needs_a_yes_once_outside_content_came_in(app: Appl
         .reply("Not done.")
         .prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "Every day at 8, tell me to stretch").await?;
+    runs::enqueue(
+        &nano,
+        owner(&nano).await?,
+        Trigger::Message,
+        "Every day at 8, tell me to stretch",
+    )
+    .await?;
     settle(&nano).await?;
 
     let asked_for = latest(&nano).await?;

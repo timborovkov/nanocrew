@@ -71,7 +71,7 @@ pub async fn save_skill(
     let contents = Contents::read(&name, &description, &steps, Vec::new()).map_err(explain)?;
     let own = [agent.nano.id];
     let nanos = (!shared.unwrap_or(false)).then_some(own.as_slice());
-    let saved = skills::add(agent.nano.user_id, &contents, author(agent, approved), nanos, None).await?;
+    let saved = skills::add(agent.gate.person(), &contents, author(agent, approved), nanos, None).await?;
 
     outcome(agent, saved, "Saved").await
 }
@@ -120,7 +120,7 @@ pub async fn change_skill(
 }
 
 async fn find(agent: &NanoAgent, name: &str) -> laravel::Result<Skill> {
-    skills::find(&agent.nano, name)
+    skills::find(&agent.nano, agent.gate.person(), name)
         .await?
         .ok_or_else(|| laravel::abort_with(404, "You have no skill with that name. Look at your <skills> list."))
 }

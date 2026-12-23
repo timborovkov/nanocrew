@@ -51,12 +51,13 @@ pub struct NanoAgent {
 }
 
 impl NanoAgent {
-    pub fn new(nano: Nano, browser: Browser) -> Self {
+    /// The gate says who it works for.
+    pub fn new(nano: Nano, gate: Gate, browser: Browser) -> Self {
         Self {
             nano,
             browser,
             shown: Shown::default(),
-            gate: Gate::default(),
+            gate,
             steering: None,
             connections: Connections::default(),
             caching: Caching::default(),
@@ -78,9 +79,9 @@ impl NanoAgent {
         Self { caching, ..self }
     }
 
-    /// Carry on with what an earlier part of the same run was shown and decided.
-    pub fn continuing(self, shown: Shown, gate: Gate) -> Self {
-        Self { shown, gate, ..self }
+    /// Carry on with what an earlier part of the same run was shown.
+    pub fn continuing(self, shown: Shown) -> Self {
+        Self { shown, ..self }
     }
 
     /// What the run is, and the slot its conversation will be in.

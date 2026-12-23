@@ -18,12 +18,13 @@ use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
 use crate::models::{
-    ApprovalMode, ApprovalRule, Effect, Entry, Finding, McpTool, Memory, Nano, Review, Reviewed, RuleKind, Run,
+    ApprovalMode, ApprovalRule, Effect, Entry, Finding, McpTool, Memory, Nano, Person, Review, Reviewed, RuleKind, Run,
     RunStatus, SkillBefore, ToolRule, Trigger, User,
 };
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected,
 };
+use crate::services::own_sites;
 use crate::services::sandbox::{OpenPage, PageMark, Sandbox, UNTRUSTED};
 
 /// How many of the owner's earlier messages the checking model reads, and how old they may be.
@@ -31,8 +32,10 @@ const EARLIER_MESSAGES: usize = 3;
 const EARLIER_FOR: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// What a run knows about asking, kept up to date before every step and shared by its agents.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Gate {
+    /// Whose rules and connections count.
+    person: Person,
     standing: Arc<Mutex<Option<Standing>>>,
     /// Who said yes to a call that waited, by its ID, until it runs.
     yes: Arc<Mutex<HashMap<String, Yes>>>,
@@ -54,13 +57,30 @@ impl Gate {
     pub fn of(run: &Run) -> Self {
         Self {
             run_id: Some(run.id),
-            ..Self::default()
+            ..Self::new(run)
         }
+    }
+
+    /// For work that isn't a saved run.
+    pub fn new(person: impl Into<Person>) -> Self {
+        Self {
+            person: person.into(),
+            standing: Arc::default(),
+            yes: Arc::default(),
+            visited: Arc::default(),
+            told: Arc::default(),
+            run_id: None,
+        }
+    }
+
+    /// Who the nano works for.
+    pub fn person(&self) -> Person {
+        self.person
     }
 
     /// Read the rules again, and whether outside content has come in.
     pub async fn refresh(&self, nano: &Nano) -> laravel::Result<Standing> {
-        let mut now = standing(nano).await?;
+        let mut now = standing(nano, self.person).await?;
         let mut kept = self.standing.lock().unwrap_or_else(PoisonError::into_inner);
 
         // Within one run it never goes back, however much comes after it...
@@ -222,22 +242,23 @@ impl Gate {
     }
 }
 
-/// The hosts a nano's browser may not reach, for when its owner uses it.
-pub async fn blocked_hosts(nano: &Nano) -> laravel::Result<Vec<String>> {
-    Ok(standing(nano).await?.blocked_hosts())
+/// The hosts a nano's browser may not reach, for when this person uses it themselves.
+pub async fn blocked_hosts(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Vec<String>> {
+    Ok(standing(nano, person.into()).await?.blocked_hosts())
 }
 
-/// What applies to a nano now. Its settings may have changed since the caller loaded it.
-async fn standing(nano: &Nano) -> laravel::Result<Standing> {
+/// What applies to a nano now, when it works for this person. The settings may have changed since the
+/// caller loaded it.
+async fn standing(nano: &Nano, person: Person) -> laravel::Result<Standing> {
     let nano = Nano::find_or_fail(nano.id).await?;
-    let mode = match nano.approval_mode {
+    let mode = match nano.approval_mode.filter(|_| person.set_up(&nano)) {
         Some(mode) => mode,
-        None => User::find_or_fail(nano.user_id).await?.approval_mode,
+        None => User::find_or_fail(person.id()).await?.approval_mode,
     };
 
     Ok(Standing {
         mode,
-        rules: rules(nano.user_id)
+        rules: rules(person)
             .await?
             .into_iter()
             .map(|rule| Rule {
@@ -247,7 +268,8 @@ async fn standing(nano: &Nano) -> laravel::Result<Standing> {
             })
             .collect(),
         outside: has_outside_content(&nano).await?,
-        connected: connections::connected_tools(&nano).await?,
+        connected: connections::connected_tools(&nano, person).await?,
+        own_sites: own_sites::of(person.id()),
         awaits_takeover: waiting::has_takeover(&nano).await?,
     })
 }
@@ -403,7 +425,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
         let entry = entry(shown, &call).await?;
         let same: Vec<_> = same_call(&elsewhere, &call, version(&standing, &call.tool)).collect();
         let verdict = standing.decide(&call.tool, &call.arguments);
-        let skill = skill_before(nano, shown, &call, !matches!(verdict, Verdict::Allow)).await?;
+        let skill = skill_before(nano, gate.person(), shown, &call, !matches!(verdict, Verdict::Allow)).await?;
         let finding = match verdict {
             Verdict::Allow => Finding::Allowed,
             Verdict::Refuse(reason) => Finding::Refused(reason),
@@ -514,7 +536,7 @@ fn needs_owner(item: &Reviewed) -> bool {
 }
 
 async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhere]) -> laravel::Result<Finding> {
-    let model = match ChosenModel::for_approvals(nano.user_id).await {
+    let model = match ChosenModel::for_approvals(run).await {
         Ok(model) => model,
         Err(error) => {
             let reason = RunFailure::reason(&error).to_owned();
@@ -543,6 +565,8 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhe
 async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
     let recent = Run::query()
         .filter(Run::nano_id.eq(run.nano_id))
+        // What anyone else wrote is no reason to do something for this person...
+        .filter(Run::user_id.eq(run.user_id))
         .filter(Run::prompt_saved.eq(true))
         .order_by(Run::id.desc())
         .limit(50)
@@ -602,6 +626,7 @@ async fn entry(shown: &Shown, call: &PendingApproval) -> laravel::Result<Option<
 /// someone still looks at the change, so they get the skill as it is and their yes only counts for that.
 async fn skill_before(
     nano: &Nano,
+    person: Person,
     shown: &Shown,
     call: &PendingApproval,
     looked_at: bool,
@@ -617,7 +642,7 @@ async fn skill_before(
     let loaded = shown.skill(&name);
 
     // Who has it now is what counts, not who had it when the nano loaded it...
-    let Some(skill) = skills::find(nano, &name).await? else {
+    let Some(skill) = skills::find(nano, person, &name).await? else {
         return Ok(loaded);
     };
     let before = match loaded {
@@ -763,7 +788,7 @@ pub struct Question {
 /// The waiting calls the owner has to answer. The others are settled already.
 pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) -> laravel::Result<Vec<Question>> {
     let mut connected = if pending.iter().any(|call| is_connected(&call.tool)) {
-        connections::connected_tools(nano).await?
+        connections::connected_tools(nano, run).await?
     } else {
         HashMap::new()
     };
@@ -849,9 +874,9 @@ fn lasting_yes(question: &Question) -> Option<Offer> {
 }
 
 /// What someone decided for all their nanos.
-pub async fn rules(user_id: u64) -> laravel::Result<Vec<ApprovalRule>> {
+pub async fn rules(person: impl Into<Person>) -> laravel::Result<Vec<ApprovalRule>> {
     ApprovalRule::query()
-        .filter(ApprovalRule::user_id.eq(user_id))
+        .filter(ApprovalRule::user_id.eq(person.into().id()))
         .order_by(ApprovalRule::id.asc())
         .get()
         .await
@@ -859,7 +884,9 @@ pub async fn rules(user_id: u64) -> laravel::Result<Vec<ApprovalRule>> {
 
 /// Always allow something from now on, even if a rule said to ask until now. A block stays, and so
 /// does asking about the sites under this one.
-pub async fn always_allow(user_id: u64, offer: Offer) -> laravel::Result<()> {
+pub async fn always_allow(person: impl Into<Person>, offer: Offer) -> laravel::Result<()> {
+    let person = person.into();
+    let user_id = person.id();
     let (kind, value) = match offer {
         Offer::Tool { value } => (RuleKind::Tool, value),
         Offer::Site { value } => (RuleKind::Site, value),
@@ -893,7 +920,7 @@ pub async fn always_allow(user_id: u64, offer: Offer) -> laravel::Result<()> {
 
     // Nothing is under an IP address...
     if asked > 0 && kind == RuleKind::Site && !Site::is_ip_address(&value) {
-        set_rule(user_id, kind, &format!("{UNDER}{value}"), Effect::Ask).await?;
+        set_rule(person, kind, &format!("{UNDER}{value}"), Effect::Ask).await?;
     }
 
     ApprovalRule::first_or_create(
@@ -909,7 +936,9 @@ pub async fn always_allow(user_id: u64, offer: Offer) -> laravel::Result<()> {
 }
 
 /// Save what someone decided about a tool or a site, in place of what they decided before.
-pub async fn set_rule(user_id: u64, kind: RuleKind, value: &str, effect: Effect) -> laravel::Result<()> {
+pub async fn set_rule(person: impl Into<Person>, kind: RuleKind, value: &str, effect: Effect) -> laravel::Result<()> {
+    let user_id = person.into().id();
+
     ApprovalRule::update_or_create(
         ApprovalRule::user_id.eq(user_id) & ApprovalRule::kind.eq(kind) & ApprovalRule::value.eq(value),
         create!(ApprovalRule { effect: effect, .. }),
@@ -928,7 +957,7 @@ pub async fn change_rule(rule: ApprovalRule, effect: Effect) -> laravel::Result<
     .unwrap_or_else(|| rule.value.clone());
 
     db::transaction(async |_tx| {
-        set_rule(rule.user_id, rule.kind, &value, effect).await?;
+        set_rule(&rule, rule.kind, &value, effect).await?;
 
         if value != rule.value {
             ApprovalRule::query()
@@ -989,6 +1018,7 @@ mod tests {
                 rules: Vec::new(),
                 outside: false,
                 connected: HashMap::new(),
+                own_sites: HashSet::new(),
                 awaits_takeover: false,
             };
             let decision = answer(&standing, true, Some(&reviewed), &call, true);
