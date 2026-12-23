@@ -477,3 +477,286 @@ async fn a_failure_after_an_answer_is_shown_although_later_work_went_well(app: A
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_late_yes_is_judged_by_the_rules_of_that_moment(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let (_http, _) = provider(vec![runs_command("ls"), says("Hi."), says("It's blocked.")]);
+
+    say(&nano, "What's there?").await?;
+    let card = chat(&nano).await?["cards"][0].clone();
+    say(&nano, "Hello").await?;
+    approvals::set_rule(user.id, RuleKind::Tool, "run_command", Effect::Block).await?;
+
+    answer(&app, &user, &nano, &card, true).await.assert_redirect();
+    settle(&nano).await?;
+
+    assert!(sandbox.commands().is_empty());
+    assert_eq!(
+        lines(&nano).await?,
+        ["What's there?", "Hello", "Hi.", "ls: denied", "It's blocked."]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn answers_at_the_same_moment_count_once_each(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (user, nano) = nano().await?;
+    let (_http, _) = provider(vec![
+        runs_command("ls"),
+        runs_command("rm notes"),
+        says("Done."),
+        says("Done too."),
+    ]);
+
+    say(&nano, "What's there?").await?;
+    say(&nano, "Remove my notes").await?;
+    let cards = chat(&nano).await?["cards"].clone();
+
+    let answers = tokio::join!(
+        answer(&app, &user, &nano, &cards[0], true),
+        answer(&app, &user, &nano, &cards[1], true),
+        answer(&app, &user, &nano, &cards[0], true),
+        answer(&app, &user, &nano, &cards[1], true),
+    );
+    let mut taken: Vec<_> = [answers.0, answers.1, answers.2, answers.3]
+        .iter()
+        .map(|response| response.status().as_u16())
+        .collect();
+    taken.sort_unstable();
+    assert_eq!(taken, [302, 302, 409, 409]);
+
+    // One at a time, however many were answered...
+    let count = async |wanted: RunStatus| -> laravel::Result<usize> {
+        let statuses = statuses(&nano).await?;
+
+        Ok(statuses.into_iter().filter(|status| *status == wanted).count())
+    };
+
+    for finished in 0..2 {
+        wait_until("the next command", async || {
+            Ok(count(RunStatus::Completed).await? == finished && count(RunStatus::Running).await? == 1)
+        })
+        .await?;
+        sandbox.finish_command();
+        wait_until("its end", async || Ok(count(RunStatus::Completed).await? > finished)).await?;
+    }
+
+    settle(&nano).await?;
+    assert_eq!(
+        lines(&nano).await?,
+        [
+            "What's there?",
+            "Remove my notes",
+            "ls: ran",
+            "Done.",
+            "rm notes: ran",
+            "Done too."
+        ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_yes_survives_a_crash_until_it_is_used_and_no_longer(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+
+    for used in [false, true] {
+        let (user, nano) = nano().await?;
+        let (_http, _) = provider(vec![runs_command("ls"), says("Carrying on.")]);
+        say(&nano, "What's there?").await?;
+        let card = chat(&nano).await?["cards"][0].clone();
+        let ran = sandbox.commands().len();
+
+        // The server dies right after the run was claimed, or right after the yes was used up...
+        let worker = laravel::resolve::<Runner>()
+            .await?
+            .reserve(nano.id)
+            .expect("a free nano");
+        answer(&app, &user, &nano, &card, true).await.assert_redirect();
+        db::table("runs")
+            .filter(db::col("nano_id").eq(nano.id))
+            .update(db::values! { status: "running", attempts: 1 })
+            .await?;
+
+        if used {
+            db::table("runs")
+                .filter(db::col("nano_id").eq(nano.id))
+                .update(db::values! { approved: None::<bool>, review: None::<String>, waits_in: None::<u64> })
+                .await?;
+        }
+
+        drop(worker);
+        app.tick("recover-runs").await?;
+        settle(&nano).await?;
+
+        assert_eq!(sandbox.commands().len() - ran, usize::from(!used), "used: {used}");
+        assert_eq!(statuses(&nano).await?, [RunStatus::Completed]);
+        answer(&app, &user, &nano, &card, true).await.assert_status(409);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn calls_that_could_not_be_moved_never_run(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let (_http, requests) = provider(vec![runs_command("ls"), says("Hi.")]);
+
+    say(&nano, "What's there?").await?;
+    let card = chat(&nano).await?["cards"][0].clone();
+    say(&nano, "Hello").await?;
+    // It fails after the calls were taken out of their old place...
+    db::query!(
+        "CREATE TRIGGER halfway BEFORE INSERT ON agent_conversation_messages
+        WHEN NEW.status = 'awaiting_approval' BEGIN SELECT RAISE(ABORT, 'no'); END"
+    )
+    .statement()
+    .await?;
+
+    answer(&app, &user, &nano, &card, true).await.assert_redirect();
+    settle(&nano).await?;
+
+    assert!(sandbox.commands().is_empty());
+    assert_eq!(requests.lock().expect("lock").len(), 2);
+    assert_eq!(statuses(&nano).await?, [RunStatus::Failed, RunStatus::Completed]);
+    // They're back where they were, once, and closed.
+    assert_eq!(lines(&nano).await?, ["What's there?", "ls: denied", "Hello", "Hi."]);
+    assert_eq!(chat(&nano).await?["cards"], json!([]));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_resumed_run_knows_what_came_in_meanwhile(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let lists = || answers(&[call("list_files", &json!({}))], "tool_use");
+    let (_http, _) = provider(vec![
+        runs_command("ls"),
+        says("Hi."),
+        lists(),
+        says("Listed."),
+        says("Done."),
+    ]);
+
+    say(&nano, "What's there?").await?;
+    let card = chat(&nano).await?["cards"][0].clone();
+    say(&nano, "Hello").await?;
+    // What a command returns counts as outside content, but this one hasn't returned anything...
+    assert!(!approvals::has_outside_content(&nano).await?);
+
+    say(&nano, "List them").await?;
+    assert!(approvals::has_outside_content(&nano).await?);
+
+    // Its result counts where it is now, however much came before it.
+    for index in 0..210 {
+        db::table("agent_conversation_messages")
+            .insert(db::values! {
+                conversation_id: nano.conversation_id.as_str(),
+                agent: "NanoAgent",
+                role: "assistant",
+                status: "completed",
+                content: "",
+                payload: serde_json::to_string(&laravel::ai::Message::assistant(format!("Filler {index}")))?,
+                created_at: laravel::now(),
+            })
+            .await?;
+    }
+    assert!(!approvals::has_outside_content(&nano).await?);
+
+    answer(&app, &user, &nano, &card, true).await.assert_redirect();
+    settle(&nano).await?;
+    assert_eq!(lines(&nano).await?.iter().filter(|line| *line == "ls: ran").count(), 1);
+    assert!(approvals::has_outside_content(&nano).await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_waiting_run_remembers_what_it_had_read(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+
+    for outside in [false, true] {
+        let (_, nano) = nano().await?;
+        let (_http, _) = provider(vec![says("Read it."), runs_command("ls"), says("Hi.")]);
+
+        // The mark is on the first run, and the second one only sees what that wrote...
+        runs::enqueue_carrying(&nano, Trigger::Message, "Read this", outside).await?;
+        settle(&nano).await?;
+        say(&nano, "And now?").await?;
+        say(&nano, "Hello").await?;
+
+        let waiting = Run::query()
+            .filter(Run::nano_id.eq(nano.id))
+            .filter(Run::status.eq(RunStatus::Waiting))
+            .first_or_fail()
+            .await?;
+        assert_eq!(waiting.outside, outside);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_strangers_request_never_stands_in_the_owners_way(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let (_http, _) = provider(vec![runs_command("ls"), runs_command("ls"), says("Here you go.")]);
+
+    runs::enqueue_carrying(&nano, Trigger::Message, "A stranger's words", true).await?;
+    settle(&nano).await?;
+    say(&nano, "List my files").await?;
+
+    // The owner is asked for their own request too, and nothing ran because they wrote something...
+    let cards = chat(&nano).await?["cards"].clone();
+    assert_eq!(cards.as_array().map(Vec::len), Some(2));
+    assert!(sandbox.commands().is_empty());
+
+    answer(&app, &user, &nano, &cards[1], true).await.assert_redirect();
+    settle(&nano).await?;
+    assert_eq!(sandbox.commands(), ["ls"]);
+    assert_eq!(chat(&nano).await?["cards"], json!([cards[0]]));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_no_covers_every_call_in_a_step_that_was_set_aside(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let step = |first: &str, second: &str| {
+        let mut calls = vec![
+            call("run_command", &json!({ "command": first })),
+            call("run_command", &json!({ "command": second })),
+        ];
+        calls[1].0["id"] = json!("call_2");
+
+        answers(&calls, "tool_use")
+    };
+    let (_http, _) = provider(vec![step("ls", "pwd"), says("Hi."), says("All right.")]);
+
+    say(&nano, "Look around").await?;
+    let card = chat(&nano).await?["cards"][0].clone();
+    say(&nano, "Hello").await?;
+
+    // An answer to only some of what was shown isn't one...
+    let mut part = card.clone();
+    part["questions"].as_array_mut().expect("questions").pop();
+    answer(&app, &user, &nano, &part, true).await.assert_status(409);
+
+    answer(&app, &user, &nano, &card, false).await.assert_redirect();
+    settle(&nano).await?;
+    assert!(sandbox.commands().is_empty());
+    assert_eq!(
+        lines(&nano).await?,
+        ["Look around", "Hello", "Hi.", "ls: denied", "pwd: denied", "All right."]
+    );
+
+    Ok(())
+}

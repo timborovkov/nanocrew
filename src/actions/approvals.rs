@@ -10,7 +10,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::actions::transcripts::Transcript;
-use crate::actions::{uploads, waiting};
+use crate::actions::uploads;
+use crate::actions::waiting::{self, Elsewhere};
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
@@ -225,6 +226,8 @@ const TURNED_DOWN_BEFORE: &str = "Your owner already said no to this. Don't try 
 const ALREADY_ASKED: &str =
     "Your owner has already been asked for exactly this, and hasn't answered yet. It runs if they say yes.";
 
+const ASKED_TWICE: &str = "This also waits in another request. Each yes runs it once.";
+
 const ASK_AGAIN: &str = "Your owner wants to be asked about this. Try it again.";
 
 /// Said about every call in a step when some have no ID, or share one. An answer to one of those could
@@ -262,12 +265,10 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
             _ if transcript.was_refused(&call.tool, &call.arguments, TURNED_DOWN) => {
                 Finding::Refused(TURNED_DOWN_BEFORE.into())
             }
-            _ if elsewhere
-                .iter()
-                .any(|other| other.tool == call.tool && other.arguments == call.arguments) =>
-            {
-                Finding::Refused(ALREADY_ASKED.into())
-            }
+            _ if same_call(&elsewhere, &call).any(|other| other.is_owners) => Finding::Refused(ALREADY_ASKED.into()),
+            // A stranger may have got the nano to ask first. That can't keep the owner from being asked
+            // for their own request, and it's no reason to let a message count as their yes either...
+            _ if same_call(&elsewhere, &call).next().is_some() => Finding::Asked(Some(ASKED_TWICE.into())),
             Verdict::Ask => Finding::Asked(None),
             Verdict::Review if !may_review => Finding::Asked(Some(
                 "It has done a lot in one go, so have a look before it carries on.".into(),
@@ -316,6 +317,12 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
             decisions.with(item.call, decision)
         },
     )))
+}
+
+fn same_call<'a>(elsewhere: &'a [Elsewhere], call: &'a PendingApproval) -> impl Iterator<Item = &'a Elsewhere> {
+    elsewhere
+        .iter()
+        .filter(|other| other.call.tool == call.tool && other.call.arguments == call.arguments)
 }
 
 /// What still holds of a finding under the rules as they are now.

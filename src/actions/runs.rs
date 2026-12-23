@@ -269,10 +269,12 @@ pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
         return finish(&run, &nano, RunStatus::Stopped, None).await;
     }
 
-    // It only had to be written down that it waits...
-    if run.waits_in.is_some() {
+    // It only had to be written down that it waits. An answer is still there if nothing was done with
+    // it, so that one gets another try below...
+    if run.waits_in.is_some() && !(retry && run.approved.is_some()) {
         return update!(run {
-            status: RunStatus::Waiting
+            status: RunStatus::Waiting,
+            approved: None,
         })
         .await;
     }

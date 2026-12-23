@@ -7,6 +7,7 @@
 use laravel::ai::{ContentPart, Message, PendingApproval, Role, ToolCall, ToolOutput, ToolResult};
 use laravel::db::{self, values};
 
+use crate::actions::approvals;
 use crate::actions::transcripts::{SET_ASIDE, Transcript, declined};
 use crate::models::{Nano, Run, RunStatus};
 
@@ -222,7 +223,10 @@ async fn set_aside(nano: &Nano, run: &Run) -> laravel::Result<()> {
     }
 
     // By the time it's answered, what this run read may be out of sight...
-    if !run.outside && Transcript::load(nano).await?.brings_outside() {
+    if !run.outside
+        && (Transcript::load(nano).await?.brings_outside()
+            || approvals::had_outside_content(nano, message_id, run.updated_at).await?)
+    {
         Run::query().filter(Run::id.eq(run.id)).update().outside(true).await?;
     }
 
@@ -270,13 +274,22 @@ pub async fn close_all(nano: &Nano) -> laravel::Result<()> {
     Ok(())
 }
 
+/// A call that another run of the same nano waits on.
+pub struct Elsewhere {
+    pub call: PendingApproval,
+    /// Whether it came from the owner's own words, with nothing from outside in sight.
+    pub is_owners: bool,
+}
+
 /// The calls other runs of this nano still wait on.
-pub async fn elsewhere(nano: &Nano, run: &Run) -> laravel::Result<Vec<PendingApproval>> {
+pub async fn elsewhere(nano: &Nano, run: &Run) -> laravel::Result<Vec<Elsewhere>> {
     let mut calls = Vec::new();
 
     for other in open(nano).await?.into_iter().filter(|other| other.id != run.id) {
         if let Some(step) = Step::load(nano, other.waits_in.unwrap_or_default()).await? {
-            calls.extend(step.pending());
+            let is_owners = other.trigger.is_owner() && !other.outside;
+
+            calls.extend(step.pending().into_iter().map(|call| Elsewhere { call, is_owners }));
         }
     }
 
