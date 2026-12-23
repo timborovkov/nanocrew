@@ -591,6 +591,12 @@ async fn it_goes_on_after_the_limit(app: Application) -> laravel::Result<()> {
             .to_string()
             .contains("This is an automatic note")
     );
+    // Anthropic takes four marks at most...
+    let requests = seen.requests();
+    let marks = requests
+        .iter()
+        .map(|request| request.to_string().matches("\"cache_control\"").count());
+    assert!(marks.max().is_some_and(|most| most <= 4));
 
     Ok(())
 }
