@@ -19,6 +19,17 @@ pub enum ApprovalMode {
     Never,
 }
 
+impl ApprovalMode {
+    /// Whichever of the two leaves more to the owner.
+    pub fn stricter(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Ask, _) | (_, Self::Ask) => Self::Ask,
+            (Self::Auto, _) | (_, Self::Auto) => Self::Auto,
+            (Self::Never, Self::Never) => Self::Never,
+        }
+    }
+}
+
 /// What all of a person's nanos may always do, always ask about, or never do.
 #[model]
 pub struct ApprovalRule {

@@ -1,7 +1,16 @@
 import { cardOf } from '@/lib/approvals';
 import { savedPage } from '@/lib/pages';
 import { describeTool } from '@/lib/tools';
-import type { Card, Entry, HiddenRuns, Question, Said, ToolUse, Work } from '@/lib/types';
+import type {
+    Card,
+    Entry,
+    HiddenRuns,
+    Line as GroupLine,
+    Question,
+    Said,
+    ToolUse,
+    Work,
+} from '@/lib/types';
 
 type Used = Extract<Entry, { kind: 'used' }>;
 
@@ -202,7 +211,7 @@ function callsOf(entries: Entry[]): { counts: Map<number, number>; keys: Map<Use
     return { counts, keys };
 }
 
-/** The last call of each run, unless something was said after it. */
+/** The last call of each run, unless the same nano said something after it. */
 function latestCalls(entries: Entry[]): Set<Entry> {
     const latest = new Map<number, Entry>();
 
@@ -210,16 +219,34 @@ function latestCalls(entries: Entry[]): Set<Entry> {
         if (entry.kind === 'used' && entry.run_id !== null) {
             latest.set(entry.run_id, entry);
         } else if (entry.kind === 'said' && entry.by === 'assistant') {
-            latest.clear();
+            for (const [runId, call] of latest) {
+                if (nanoOf(call) === nanoOf(entry)) {
+                    latest.delete(runId);
+                }
+            }
         }
     }
 
     return new Set(latest.values());
 }
 
+/** Whose entry it is, in a chat with several nanos. */
+function nanoOf(entry: Entry): number | null | undefined {
+    return 'nano_id' in entry ? (entry as GroupLine).nano_id : undefined;
+}
+
+/** Work that others do. What comes of it is still open when the call itself is done. */
+const HANDS_OVER = new Set(['ask_nano', 'split_off']);
+
 /** Whether a call simply went well. Everything else is something its owner should see. */
 function isPlain(use: ToolUse): boolean {
-    if (!use.output || use.failed || use.denied || savedPage(use) !== undefined) {
+    if (
+        !use.output ||
+        use.failed ||
+        use.denied ||
+        HANDS_OVER.has(use.tool) ||
+        savedPage(use) !== undefined
+    ) {
         return false;
     }
 

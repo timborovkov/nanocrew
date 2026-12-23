@@ -55,7 +55,8 @@ async fn restore(
     }
 
     console.success(format!(
-        "Restored a backup from Nanocrew {}. Nanos whose files are back: {}. Start the server to use it.",
+        "Restored a backup from Nanocrew {}. Nanos whose files are back: {}. Start the server to use it. If you \
+         installed from source, run `cargo run -- migrate` first.",
         restored.version, restored.workspaces
     ));
 

@@ -4,9 +4,8 @@ use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp};
 
 use crate::actions::routines::{self, GAP, zone};
-use crate::actions::runs;
-use crate::actions::waiting;
 use crate::actions::webhooks::{MAX_TEXT_BYTES, Sent};
+use crate::actions::{delegation, runs};
 use crate::models::{Nano, Routine, Run, RunStatus, Trigger};
 use crate::services::runner::Runner;
 
@@ -158,12 +157,14 @@ pub async fn queue(routine: &Routine, nano: &Nano, cause: Cause<'_>) -> laravel:
         status: RunStatus::Queued,
         prompt: &routine.instruction,
         prompt_saved: false,
+        chain: laravel::str::uuid7().to_string(),
         attempts: 0,
         routine_id: Some(routine.id),
         routine_name: Some(routine.name.clone()),
         written_by_nano: routine.written_by_nano,
         written_after_outside: routine.is_marked(),
         outside: sent.is_some() || routine.is_marked(),
+        on_behalf: routine.on_behalf.clone(),
         webhook_body: sent.map(|sent| sent.text.clone()),
         webhook_bytes: sent.map(|sent| sent.bytes),
         webhook_cut: sent.is_some_and(|sent| sent.cut),
@@ -175,11 +176,38 @@ pub async fn queue(routine: &Routine, nano: &Nano, cause: Cause<'_>) -> laravel:
     Ok(Start::Started)
 }
 
+/// Its runs that haven't ended, and what other nanos still do for them.
 async fn unfinished(routine_id: u64) -> laravel::Result<Vec<Run>> {
+    db::query!(
+        "SELECT * FROM runs WHERE status IN ('queued', 'running', 'waiting') AND (
+            routine_id = {routine_id} OR chain != '' AND EXISTS (
+                SELECT 1 FROM runs AS first WHERE first.chain = runs.chain AND first.routine_id = {routine_id}
+            )
+        ) ORDER BY id"
+    )
+    .select_as()
+    .await
+}
+
+/// Whether this work began with a routine whose questions nobody answered in time.
+pub async fn gave_up(chain: &str) -> laravel::Result<bool> {
     Run::query()
-        .filter(Run::routine_id.eq(routine_id))
-        .filter(Run::status.is_in(UNFINISHED))
-        .get()
+        .filter(Run::chain.eq(chain))
+        .filter(Run::expired.eq(true))
+        .exists()
+        .await
+}
+
+/// Whether a run is part of work that began with a routine, whichever nano does it.
+pub async fn is_behind(run: &Run) -> laravel::Result<bool> {
+    if run.trigger == Trigger::Routine || run.chain.is_empty() {
+        return Ok(run.trigger == Trigger::Routine);
+    }
+
+    Run::query()
+        .filter(Run::chain.eq(run.chain.as_str()))
+        .filter(Run::trigger.eq(Trigger::Routine))
+        .exists()
         .await
 }
 
@@ -231,6 +259,8 @@ pub async fn revise(routine: &Routine) -> laravel::Result<()> {
             written_after_outside: routine.is_marked(),
             outside: run.webhook_bytes.is_some() || routine.is_marked(),
             repeats_outside: false,
+            outside_at: None::<Timestamp>,
+            on_behalf: routine.on_behalf.clone(),
         })
         .await?;
     }
@@ -238,43 +268,34 @@ pub async fn revise(routine: &Routine) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Stop what a routine is doing, and leave the nano's other work alone.
+/// Stop what a routine is doing, also through other nanos, and leave their other work alone.
 pub async fn stop(routine: &Routine) -> laravel::Result<()> {
     let nano = Nano::find_or_fail(routine.nano_id).await?;
-    let runner = laravel::resolve::<Runner>().await?;
 
-    db::transaction(async |_tx| {
-        for mut run in unfinished(routine.id).await? {
-            if run.status == RunStatus::Running {
-                update!(run { stopping: true }).await?;
+    let aftermath = db::transaction(async |_tx| {
+        let runs = unfinished(routine.id).await?;
 
-                // The run can't end while this transaction is open, so this never stops the next one...
-                runner.stop(nano.id);
-                continue;
-            }
-
-            // Also one that was answered a moment ago, but hasn't gone on yet...
-            waiting::close(&nano, &run).await?;
-            drop_from_queue(run).await?;
-        }
-
-        Ok(())
+        delegation::stop(runs.into_iter().map(|run| run.chain).collect()).await
     })
     .await?;
+    aftermath.carry_out().await?;
 
     // Other work may have been waiting behind it...
     runs::start(&nano).await
 }
 
-/// Answer for the owner when a routine has waited too long. What it asked for isn't done.
+/// Answer for the owner when work that a routine started has waited too long, whichever nano is
+/// doing it. What it asked for isn't done.
 pub async fn expire_approvals() -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
-    let late = Run::query()
-        .filter(Run::status.eq(RunStatus::Waiting))
-        .filter(Run::trigger.eq(Trigger::Routine))
-        .filter(Run::waiting_since.le(laravel::now().timestamp() - PATIENCE))
-        .get()
-        .await?;
+    let since = laravel::now().timestamp() - PATIENCE;
+    let late: Vec<Run> = db::query!(
+        "SELECT * FROM runs WHERE status = 'waiting' AND waiting_since <= {since} AND (
+            trigger = 'routine' OR chain IN (SELECT chain FROM runs WHERE trigger = 'routine' AND chain != '')
+        ) ORDER BY id"
+    )
+    .select_as()
+    .await?;
 
     for run in late {
         // They may be doing what it asked for right now, in its browser...
@@ -309,16 +330,25 @@ pub async fn expire(run: &Run) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Give a nano's owner the whole time again for what its routines ask, now that they let go of its
-/// browser. It may have been about that.
+/// Give a nano's owner the whole time again for what it asks in work that a routine started, now that
+/// they let go of its browser. It may have been about that.
 pub async fn wait_again(nano: &Nano) -> laravel::Result<()> {
-    Run::query()
+    let waiting = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.eq(RunStatus::Waiting))
-        .filter(Run::trigger.eq(Trigger::Routine))
-        .update()
-        .waiting_since(Some(laravel::now()))
+        .get()
         .await?;
+
+    for run in waiting {
+        if is_behind(&run).await? {
+            Run::query()
+                .filter(Run::id.eq(run.id))
+                .filter(Run::status.eq(RunStatus::Waiting))
+                .update()
+                .waiting_since(Some(laravel::now()))
+                .await?;
+        }
+    }
 
     Ok(())
 }

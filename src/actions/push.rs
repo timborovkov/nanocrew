@@ -5,7 +5,7 @@ use laravel::model::{create, update};
 use laravel::time::SignedDuration;
 use serde_json::json;
 
-use crate::models::{Nano, Person, PushKey, PushMessage, PushSubscription, User};
+use crate::models::{ChatId, Nano, Person, PushKey, PushMessage, PushSubscription, User};
 use crate::services::feed::Feed;
 use crate::services::push::{Keys, MOST_BYTES, Recipient, Sent};
 
@@ -21,7 +21,7 @@ const MAX_ATTEMPTS: u32 = 5;
 pub struct Notice {
     pub title: String,
     pub body: String,
-    /// A new one takes the place of an older one about the same nano with the same tag.
+    /// A new one takes the place of an older one about the same chat with the same tag.
     pub tag: &'static str,
 }
 
@@ -116,16 +116,16 @@ pub async fn unsubscribe(subscription: PushSubscription) -> laravel::Result<()> 
     Ok(())
 }
 
-/// Tell whoever a run is for something, in every browser that asked for it. It can go in a transaction,
-/// because a tick does the sending.
-pub async fn queue(person: impl Into<Person>, nano: &Nano, notice: &Notice) -> laravel::Result<()> {
+/// Tell whoever a run is for something about one of a nano's chats, in every browser that asked for
+/// it. It can go in a transaction, because a tick does the sending.
+pub async fn queue(person: impl Into<Person>, nano: &Nano, chat: ChatId, notice: &Notice) -> laravel::Result<()> {
     let mut body = notice.body.clone();
     let payload = loop {
         let payload = json!({
             "title": notice.title,
             "body": body,
-            "tag": format!("{}-{}", notice.tag, nano.id),
-            "url": format!("/nanos/{}", nano.id),
+            "tag": format!("{}{}", notice.tag, chat.path()),
+            "url": chat.path(),
         })
         .to_string();
 
