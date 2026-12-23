@@ -51,8 +51,8 @@ impl Words {
     }
 }
 
-/// A body as it was sent, and below that what it says without the escapes of JSON or a form. `café`
-/// may be on its way as `caf\u00e9` or `caf%C3%A9`.
+/// A body as it was sent, and below that what it says without the escapes of JSON or a form. `Zoë`
+/// may be on its way as `Zo\u00eb` or `Zo%C3%AB`.
 fn readable(body: &[u8]) -> String {
     let mut text = String::from_utf8_lossy(body).into_owned();
 
@@ -103,11 +103,11 @@ mod tests {
 
     #[test]
     fn escapes_do_not_hide_a_word() {
-        let cafe = words(&["CAFÉ \"Nord\""]);
+        let zoe = words(&["ZOË \"Nord\""]);
 
-        assert!(cafe.fit(br#"{"at":{"names":["caf\u00e9 \"nord\""]}}"#));
-        assert!(cafe.fit(b"name=caf%C3%A9+%22nord%22"));
-        assert!(!cafe.fit(b"\xff\xfe"));
+        assert!(zoe.fit(br#"{"at":{"names":["zo\u00eb \"nord\""]}}"#));
+        assert!(zoe.fit(b"name=zo%C3%AB+%22nord%22"));
+        assert!(!zoe.fit(b"\xff\xfe"));
     }
 
     #[test]
