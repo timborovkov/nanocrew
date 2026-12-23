@@ -1,7 +1,8 @@
 import { languageOf } from '@/lib/highlight';
 import { reveal } from '@/lib/reveal';
 import { describeWhen } from '@/lib/schedules';
-import type { Entry, MemoryEntry, Service, ToolUse } from '@/lib/types';
+import { changedLines, skillNote, whoElse } from '@/lib/skills';
+import type { Entry, MemoryEntry, Service, SkillBefore, ToolUse } from '@/lib/types';
 
 const LINES_ON_SCREEN = 12;
 
@@ -31,6 +32,7 @@ export function describeTool(
     use: ToolUse,
     services: Service[] = [],
     entry?: MemoryEntry | null,
+    skill?: SkillBefore | null,
 ): ToolView {
     // Its owner decides from this, so nothing in it may stay hidden...
     const text = (name: string) => reveal(asText(use.arguments[name]));
@@ -153,6 +155,28 @@ export function describeTool(
                 title: 'Look at its routines',
                 output: routineNames(result.routines) || plain,
             };
+        case 'use_skill':
+            return { title: `Load the skill “${text('name')}”`, output: use.failed ? plain : '' };
+        case 'save_skill':
+            return {
+                title: `Save a skill for ${use.arguments.shared === true ? 'all your nanos' : 'itself'}: ${text('name')}`,
+                input: skillText(text('description'), text('steps')),
+                output: use.failed ? plain : '',
+            };
+        case 'change_skill':
+            return {
+                title: `Change the skill “${text('name')}”${skill ? whoElse(skill) : ''}`,
+                input: skill
+                    ? changedLines(
+                          skillText(skill.description, skill.steps),
+                          skillText(
+                              asText(use.arguments.description ?? skill.description),
+                              asText(use.arguments.steps ?? skill.steps),
+                          ),
+                      )
+                    : skillText(text('description'), text('steps')),
+                output: use.failed ? plain : '',
+            };
         default:
             return {
                 title: reveal(use.tool),
@@ -242,6 +266,15 @@ export function readable(input: Record<string, unknown>): string {
 
 function memoryName(shared: boolean): string {
     return shared ? 'the memory all your nanos share' : 'its own memory';
+}
+
+function skillText(description: string, steps: string): string {
+    return [description && `When to use it: ${description}`, steps].filter(Boolean).join('\n\n');
+}
+
+/** One line for a tool that needs no more than that. Undefined for any other. */
+export function shortNote(use: ToolUse): string | undefined {
+    return memoryNote(use) ?? skillNote(use);
 }
 
 /** One line for a memory tool that needs no answer. Undefined for any other tool. */

@@ -7,8 +7,9 @@ use crate::http::handlers::{
     approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computers, connection_checks,
     connection_sign_ins, connection_tests, connection_tools, connections, feed, files, images, memories, messages,
     model_choices, model_connections, nanos, notifications, push_subscriptions, registrations, routine_runs,
-    routine_webhooks, routines, screens, screenshots, sessions, settings, shared_memories, stops, telegram_accounts,
-    telegram_bots, telegram_codes, timezones, uploads, usage, vouches, watches,
+    routine_webhooks, routines, screens, screenshots, sessions, settings, shared_memories, skill_imports,
+    skill_settings, skill_updates, skill_vouches, skills, stops, telegram_accounts, telegram_bots, telegram_codes,
+    timezones, uploads, usage, vouches, watches,
 };
 use crate::services::chatgpt::CALLBACK_PATH;
 
@@ -78,6 +79,21 @@ pub fn routes(route: &mut Router) {
         route.get("/settings/appearance", settings::appearance);
         route.get("/settings/memory", shared_memories::index);
         route.post("/settings/memory", shared_memories::store);
+        route.get("/settings/skills", skills::index);
+        route.post("/settings/skills", skills::store);
+        route.get("/settings/skills/new", skills::create);
+        route.get("/settings/skills/{skill}", skills::show);
+        route.put("/settings/skills/{skill}", skills::update);
+        route.patch("/settings/skills/{skill}", skill_settings::update);
+        route.delete("/settings/skills/{skill}", skills::destroy);
+        route.post("/settings/skills/{skill}/vouch", skill_vouches::store);
+        // GitHub may take its time...
+        route.middleware(Timeout::after(2.minutes())).group(|route| {
+            route.get("/settings/skills/github", skill_imports::create);
+            route.post("/settings/skills/github", skill_imports::store);
+            route.get("/settings/skills/{skill}/update", skill_updates::show);
+            route.put("/settings/skills/{skill}/update", skill_updates::update);
+        });
         route.get("/settings/usage", usage::index);
         route.get("/settings/models", model_connections::index);
         route.post("/settings/models", model_connections::store);

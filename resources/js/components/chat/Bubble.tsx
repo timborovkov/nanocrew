@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 
 /** Something that was said, by the owner or the nano. */
 export function Bubble({ nanoId, entry }: { nanoId: number; entry: Said }) {
-    const { by, text, files, forwarded, trigger, routine, at } = entry;
+    const { by, text, files, forwarded, trigger, routine, skill, at } = entry;
 
     if (by === 'assistant') {
         return (
@@ -25,7 +25,7 @@ export function Bubble({ nanoId, entry }: { nanoId: number; entry: Said }) {
     return trigger === 'recovery' ? (
         <p className="chat-note">The server restarted, so it picked up where it left off.</p>
     ) : (
-        <UserBubble nanoId={nanoId} text={text} files={files} forwarded={forwarded} />
+        <UserBubble nanoId={nanoId} text={text} files={files} forwarded={forwarded} skill={skill} />
     );
 }
 
@@ -75,6 +75,8 @@ interface UserBubbleProps {
     forwarded?: boolean;
     /** Whether the nano hasn't read it yet. It's an outline until then. */
     queued?: boolean;
+    /** The skill that went along with it. */
+    skill?: string | null;
 }
 
 export function UserBubble({
@@ -83,13 +85,16 @@ export function UserBubble({
     files,
     forwarded = false,
     queued = false,
+    skill,
 }: UserBubbleProps) {
+    const notes = [skill && `With the skill ${skill}`, queued && 'Not read yet'].filter(Boolean);
+
     return (
         <Message
             from="owner"
             text={text}
             heading={forwarded && 'Forwarded'}
-            note={queued ? 'Not read yet' : undefined}
+            note={notes.join(', ')}
         >
             {files.length > 0 && <Files nanoId={nanoId} files={files} />}
             {text && (

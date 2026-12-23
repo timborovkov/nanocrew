@@ -5,6 +5,7 @@ use laravel::db::{self, values};
 use serde_json::json;
 
 use crate::actions::{routine_runs, uploads};
+use crate::ai::skills;
 use crate::models::{Nano, Run, Trigger, Upload};
 use crate::services::sandbox::Sandbox;
 
@@ -26,8 +27,8 @@ pub struct Delivery {
     run_id: u64,
     forwarded: bool,
     said: String,
-    /// What the model reads, if that's more: where the files are, which routine this is, or that
-    /// someone else wrote it.
+    /// What the model reads, if that's more: the skill it asks for, where the files are, which routine
+    /// this is, or that someone else wrote it.
     told: Option<String>,
     images: Vec<Image>,
 }
@@ -73,23 +74,24 @@ impl Delivery {
             }
         }
 
+        let mut more = skills::picked(nano, run).await?.unwrap_or_default();
+
+        if !lines.is_empty() {
+            more.push_str(&format!("\n\nFiles sent with this message:\n{}", lines.join("\n")));
+        }
+
         let words = if run.forwarded {
             as_forwarded(&run.prompt)
         } else {
             run.prompt.clone()
         };
-        let files = (!lines.is_empty()).then(|| {
-            let text = format!("{words}\n\nFiles sent with this message:\n{}", lines.join("\n"));
-
-            text.trim_start().to_owned()
-        });
-        let files = files.or_else(|| run.forwarded.then(|| words.clone()));
+        let told = (run.forwarded || !more.is_empty()).then(|| format!("{words}{more}").trim_start().to_owned());
 
         Ok(Self {
             run_id: run.id,
             forwarded: run.forwarded,
             said: run.prompt.clone(),
-            told: routine_runs::told(nano, run).await?.or(files),
+            told: routine_runs::told(nano, run).await?.or(told),
             images,
         })
     }

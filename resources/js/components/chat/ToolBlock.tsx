@@ -1,5 +1,6 @@
 import {
     BookmarkIcon,
+    BookOpenIcon,
     CameraIcon,
     ClockIcon,
     FileTextIcon,
@@ -12,13 +13,14 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
+import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolText } from '@/components/chat/ToolLine';
 import Screenshot from '@/components/Screenshot';
 import { Spinner } from '@/components/ui/spinner';
 import {
     describeTool,
     lineCount,
-    memoryNote,
+    shortNote,
     wasStopped,
     whileRunning,
     whyNotRun,
@@ -46,6 +48,9 @@ const ICONS: Record<string, LucideIcon> = {
     change_routine: ClockIcon,
     delete_routine: ClockIcon,
     list_routines: ClockIcon,
+    use_skill: BookOpenIcon,
+    save_skill: BookOpenIcon,
+    change_skill: BookOpenIcon,
 };
 
 interface Props {
@@ -70,10 +75,10 @@ export default function ToolBlock({
     working,
     startingComputer,
 }: Props) {
-    const view = describeTool(use, services, asked?.entry);
+    const view = describeTool(use, services, asked?.entry, asked?.skill);
     const icon = view.call ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
     const isWaiting = Boolean(asked) || held;
-    const note = isWaiting ? undefined : memoryNote(use);
+    const note = isWaiting ? undefined : shortNote(use);
 
     if (note) {
         return <ToolLine icon={icon} title={note} />;
@@ -125,7 +130,12 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
     return (
         <>
             {/* What waits for an answer stays plain. A colour can make part of it look harmless. */}
-            {input && <ToolText language={waiting ? undefined : inputLanguage}>{input}</ToolText>}
+            {input &&
+                (waiting ? (
+                    <ToolInput text={input} />
+                ) : (
+                    <ToolText language={inputLanguage}>{input}</ToolText>
+                ))}
             {screenshot && (
                 <Screenshot
                     nanoId={nanoId}

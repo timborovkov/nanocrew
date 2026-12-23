@@ -42,7 +42,7 @@ export default function Timeline({ scroller, children }: Props) {
 
         // What someone unfolds has to stay where they pressed it...
         const onClick = ({ target }: MouseEvent) => {
-            if (!(target instanceof Element && target.closest('summary'))) {
+            if (!(target instanceof Element && target.closest('summary, [data-unfolds]'))) {
                 return;
             }
 
