@@ -1,6 +1,7 @@
 import Glyph from '@/components/Glyph';
 import PageHeader from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
+import { wantsTakeover } from '@/lib/screen';
 import type { Chat, Nano } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { PANELS } from '@/panels';
@@ -31,7 +32,7 @@ export default function ChatHeader({ nano, chat, openPanel, onOpenPanel }: Props
                     className={cn('shrink-0 text-body-sm text-muted-foreground', {
                         'sr-only': status === 'Ready',
                         'text-status-working': status === 'Working',
-                        'text-warning': status === 'Needs your OK',
+                        'text-warning': status.startsWith('Needs'),
                     })}
                 >
                     {status}
@@ -66,7 +67,7 @@ function statusOf(nano: Nano, { approvals, working }: Chat): string {
     }
 
     if (approvals.length > 0) {
-        return 'Needs your OK';
+        return wantsTakeover(approvals) ? 'Needs you' : 'Needs your OK';
     }
 
     return working ? 'Working' : 'Ready';

@@ -1,5 +1,4 @@
-import { Link, router } from '@inertiajs/react';
-import { useState } from 'react';
+import { Link } from '@inertiajs/react';
 import type { MouseEvent } from 'react';
 
 import ChatCard from '@/components/chat/ChatCard';
@@ -16,9 +15,9 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { alsoHeld, offered, question, reasons } from '@/lib/approvals';
-import { MESSAGE_BOX } from '@/lib/message';
 import { serviceCall, toolNames } from '@/lib/tools';
 import type { Nano, Offer, Question, Service } from '@/lib/types';
+import { useAnswer } from '@/lib/use-answer';
 
 interface Props {
     nano: Nano;
@@ -40,28 +39,7 @@ export default function ApprovalCard({ nano, messageId, asked, held, offer, serv
     );
     const nothingLeft = asked.every(({ outdated }) => outdated);
     const unseen = nothingLeft ? [] : uses.filter(({ review }) => review);
-    const [sending, setSending] = useState(false);
-
-    function answer(event: MouseEvent, approve: boolean, always = false) {
-        const byKeyboard = event.detail === 0;
-
-        router.post(
-            `/nanos/${nano.id}/approvals`,
-            { message_id: messageId, calls: asked.map(({ id }) => id), approve, always },
-            {
-                preserveScroll: true,
-                preserveState: true,
-                onStart: () => setSending(true),
-                onSuccess: () => {
-                    // The card takes the focus with it. By touch, this would open the keyboard...
-                    if (byKeyboard) {
-                        document.getElementById(MESSAGE_BOX)?.focus();
-                    }
-                },
-                onFinish: () => setSending(false),
-            },
-        );
-    }
+    const { answer, sending } = useAnswer(nano.id, messageId, asked);
 
     return (
         <ChatCard

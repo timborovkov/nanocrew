@@ -202,6 +202,11 @@ impl Gate {
     }
 }
 
+/// The hosts a nano's browser may not reach, for when its owner uses it.
+pub async fn blocked_hosts(nano: &Nano) -> laravel::Result<Vec<String>> {
+    Ok(standing(nano).await?.blocked_hosts())
+}
+
 /// What applies to a nano now. Its settings may have changed since the caller loaded it.
 async fn standing(nano: &Nano) -> laravel::Result<Standing> {
     let nano = Nano::find_or_fail(nano.id).await?;

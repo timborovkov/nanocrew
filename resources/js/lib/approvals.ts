@@ -44,6 +44,7 @@ const TOOLS: Record<string, string> = {
     read_file: 'Read files',
     read_page: 'Read the open page',
     take_screenshot: 'Take screenshots',
+    request_takeover: 'Ask you to use its browser',
     remember: 'Save to memory',
     correct_memory: 'Correct its memory',
     forget_memory: 'Delete from memory',

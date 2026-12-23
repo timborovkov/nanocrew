@@ -5,6 +5,7 @@ import DropZone from '@/components/chat/DropZone';
 import ConfirmButton from '@/components/ConfirmButton';
 import FileBrowser from '@/components/computer/FileBrowser';
 import type { Place } from '@/components/computer/FileBrowser';
+import LiveScreen from '@/components/computer/LiveScreen';
 import Screenshot from '@/components/Screenshot';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -127,18 +128,7 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
             }}
         >
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
-                {computer.screenshot && (
-                    <figure className="overflow-hidden rounded-xl border bg-muted">
-                        <Screenshot
-                            key={computer.screenshot.id}
-                            nanoId={nano.id}
-                            id={computer.screenshot.id}
-                        />
-                        <figcaption className="truncate border-t bg-card px-3 py-2 text-label text-muted-foreground">
-                            {computer.screenshot.address}
-                        </figcaption>
-                    </figure>
-                )}
+                <Picture nano={nano} computer={computer} />
                 <div className="flex flex-wrap items-center gap-2">
                     <div className="min-w-0 flex-1">
                         <p className="text-body font-medium" role="status">
@@ -180,7 +170,8 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                             }
                         >
                             This deletes every file on it, everything installed on it, and its
-                            screenshots. Its chat and memory stay.
+                            screenshots. Its browser is signed out everywhere. Its chat and memory
+                            stay.
                         </ConfirmButton>
                     )}
                 </div>
@@ -206,6 +197,28 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                 )}
             </div>
         </DropZone>
+    );
+}
+
+/** The screen while the computer is on, and otherwise the last screenshot of it. */
+function Picture({ nano, computer }: { nano: Nano; computer: Computer }) {
+    if (computer.state === 'on' && computer.browser === 'ready') {
+        return <LiveScreen nano={nano} />;
+    }
+
+    return (
+        computer.screenshot && (
+            <figure className="overflow-hidden rounded-xl border bg-muted">
+                <Screenshot
+                    key={computer.screenshot.id}
+                    nanoId={nano.id}
+                    id={computer.screenshot.id}
+                />
+                <figcaption className="truncate border-t bg-card px-3 py-2 text-label text-muted-foreground">
+                    {computer.screenshot.address}
+                </figcaption>
+            </figure>
+        )
     );
 }
 

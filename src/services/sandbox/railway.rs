@@ -21,7 +21,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep};
 
-use super::docker::{Exit, MAX_ERROR_BYTES, Process, unavailable};
+use super::docker::{Exit, Input, MAX_ERROR_BYTES, Process, unavailable};
 use crate::config::services::RailwayConfig;
 
 const API: &str = "https://backboard.railway.com";
@@ -185,7 +185,7 @@ impl Railway {
 
         // The first command wakes a sleeping machine. Docker needs a moment longer...
         let ready = "for _ in $(seq 120); do docker info >/dev/null 2>&1 && exit; sleep 0.5; done; exit 1";
-        let exit = self.execute(name, ready, &[]).await?.end.await?;
+        let exit = self.execute(name, ready, Input::Whole(Vec::new())).await?.end.await?;
 
         if exit.code == Some(0) {
             Ok(())
@@ -212,12 +212,13 @@ impl Railway {
     /// Run `docker` on a machine that's awake.
     ///
     /// Without `input`, output comes in parts, each after the last was read, so it can be any size.
-    /// With it, there's no way to ask for the next part, so `max_output` has to be modest.
+    /// With it, there's no way to ask for the next part, so `max_output` has to be modest. With live
+    /// input, output is passed on as it is and has to be text.
     pub async fn docker(
         self: &Arc<Self>,
         name: &str,
         arguments: &[&str],
-        input: &[u8],
+        input: Input,
         limit: Option<Duration>,
         max_output: Option<usize>,
     ) -> laravel::Result<Process> {
@@ -225,15 +226,15 @@ impl Railway {
             return Err(unavailable("the computer is asleep"));
         }
 
-        self.execute(
-            name,
-            &docker_script(arguments, !input.is_empty(), limit, max_output),
-            input,
-        )
-        .await
+        let script = match &input {
+            Input::Whole(bytes) => docker_script(arguments, !bytes.is_empty(), limit, max_output),
+            Input::Live(_) => docker_command(arguments),
+        };
+
+        self.execute(name, &script, input).await
     }
 
-    async fn execute(self: &Arc<Self>, name: &str, script: &str, input: &[u8]) -> laravel::Result<Process> {
+    async fn execute(self: &Arc<Self>, name: &str, script: &str, input: Input) -> laravel::Result<Process> {
         // The same name again gives the same command, so this can be sent twice...
         let session = format!("n-{}", laravel::str::uuid7());
         let command = json!({
@@ -272,11 +273,10 @@ impl Railway {
             name: name.to_owned(),
             session,
         };
-        let input = input.to_vec();
 
         task::spawn(async move {
             let result = tokio::select! {
-                result = call.follow(&mut writer, &input) => result,
+                result = call.follow(&mut writer, input) => result,
                 // Nobody wants it any more...
                 () = ended.closed() => Err(unavailable("it was cut short")),
             };
@@ -494,11 +494,10 @@ struct Call {
 
 impl Call {
     /// Give the command its input and pass its output on, until it ends.
-    async fn follow(&self, output: &mut (impl AsyncWrite + Unpin), input: &[u8]) -> laravel::Result<Exit> {
+    async fn follow(&self, output: &mut (impl AsyncWrite + Unpin), input: Input) -> laravel::Result<Exit> {
+        let is_live = matches!(input, Input::Live(_));
         let feed = async {
-            if !input.is_empty()
-                && let Err(error) = self.feed(input).await
-            {
+            if let Err(error) = self.feed(input).await {
                 // One that gives up early doesn't take it all, and its exit code says why...
                 sleep(LAST_WORDS).await;
                 return error;
@@ -508,16 +507,32 @@ impl Call {
         };
 
         tokio::select! {
-            exit = self.read(output) => exit,
+            exit = self.read(output, is_live) => exit,
             error = feed => Err(error),
         }
     }
 
-    async fn feed(&self, input: &[u8]) -> laravel::Result<()> {
-        let mut parts = input.chunks(INPUT_PART_BYTES).peekable();
+    async fn feed(&self, input: Input) -> laravel::Result<()> {
+        match input {
+            Input::Whole(bytes) => {
+                let mut parts = bytes.chunks(INPUT_PART_BYTES).peekable();
 
-        while let Some(part) = parts.next() {
-            self.send(part, parts.peek().is_none()).await?;
+                while let Some(part) = parts.next() {
+                    self.send(part, parts.peek().is_none()).await?;
+                }
+            }
+            Input::Live(mut input) => {
+                while let Some(mut bytes) = input.recv().await {
+                    // Each request takes a moment, so what came in during the last one goes together...
+                    while let Ok(more) = input.try_recv() {
+                        bytes.extend(more);
+                    }
+
+                    self.send(&bytes, false).await?;
+                }
+
+                self.send(&[], true).await?;
+            }
         }
 
         Ok(())
@@ -535,7 +550,7 @@ impl Call {
         Ok(())
     }
 
-    async fn read(&self, output: &mut (impl AsyncWrite + Unpin)) -> laravel::Result<Exit> {
+    async fn read(&self, output: &mut (impl AsyncWrite + Unpin), is_live: bool) -> laravel::Result<Exit> {
         let mut decoder = Decoder::default();
         let mut errors = String::new();
         let mut seen = 0;
@@ -568,6 +583,11 @@ impl Call {
                 };
 
                 match serde_json::from_slice(&line).map_err(unavailable)? {
+                    Record::Stdout { seq, data } if is_live => {
+                        output.write_all(data.as_bytes()).await.map_err(unavailable)?;
+                        seen = seq;
+                        reconnects = 0;
+                    }
                     Record::Stdout { seq, data } => {
                         let (bytes, parts) = decoder.take(&data)?;
                         output.write_all(&bytes).await.map_err(unavailable)?;
@@ -697,8 +717,7 @@ impl Decoder {
 
 /// Output goes out as Base64, because the gateway only passes on text.
 fn docker_script(arguments: &[&str], has_input: bool, limit: Option<Duration>, max_output: Option<usize>) -> String {
-    let arguments: Vec<_> = arguments.iter().map(|argument| quote(argument)).collect();
-    let mut docker = format!("docker {}", arguments.join(" "));
+    let mut docker = docker_command(arguments);
 
     // A detached child can keep `docker exec` open for good. End it, so its output still arrives...
     if let Some(limit) = limit {
@@ -721,6 +740,12 @@ fn docker_script(arguments: &[&str], has_input: bool, limit: Option<Duration>, m
              printf %s \"$part\"; [ ${{#part}} = {PART_CHARS} ] || break; echo; read -r _ <&3 || exit 1; done"
         )
     }
+}
+
+fn docker_command(arguments: &[&str]) -> String {
+    let arguments: Vec<_> = arguments.iter().map(|argument| quote(argument)).collect();
+
+    format!("docker {}", arguments.join(" "))
 }
 
 fn quote(text: &str) -> String {

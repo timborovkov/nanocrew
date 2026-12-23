@@ -8,6 +8,7 @@ mod docker;
 mod fake;
 mod files;
 mod railway;
+mod screen;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,6 +21,7 @@ use serde::Serialize;
 
 pub use browser::{Act, Browser, Page, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
+pub use screen::{Screen, ScreenInput};
 
 use crate::config::services::{RailwayConfig, SandboxConfig};
 use docker::{Docker, Host};

@@ -85,6 +85,10 @@ SANDBOX_NETWORK=bridge
 SANDBOX_MEMORY=1g
 ```
 
+While the browser is open, you can watch it live in a nano's Computer panel. Take control to use it yourself, and hand it back when you're done. The nano waits meanwhile. It can also ask you to step in, for example to sign in or to solve a CAPTCHA. Your part isn't seen by its model, but what's on the page afterwards is.
+
+The browser stays signed in, also after the computer slept or stopped. Resetting the computer signs it out everywhere.
+
 This gives every command a nano runs internet access too, not only the browser. `nanocrew-computer` replaces the old `nanocrew-browser` image, which is no longer updated.
 
 A computer is replaced when its image or settings change, and once after upgrading to this version. Files in `/workspace` are kept, but anything a nano installed elsewhere is lost.
@@ -129,7 +133,8 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Containers start with no network, no Linux capabilities, and memory, CPU and process limits. `SANDBOX_NETWORK=bridge` gives them internet access. A nano can then also reach the machine it runs on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. Block those with firewall rules on the host, in Docker's `DOCKER-USER` chain and in `INPUT`, before you turn this on somewhere that matters.
 - Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking. On Never ask, what it saves to memory and the routines it sets up aren't checked either, so a page could plant something there for later chats and, through shared memory, for your other nanos. Such memories are marked on the Memory page, and such routines in their panel, until you keep, edit or delete them.
 - On Auto a model decides, and it can be wrong. It asks you when it isn't sure, fails or takes too long.
-- Blocking a site covers the sites under it too. The nano's browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page and signs it out of the sites it was signed in to. A command can still reach it when the container has internet access.
+- Blocking a site covers the sites under it too. The nano's browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page, and can sign it out of some sites. A command can still reach it when the container has internet access.
+- A nano can use every site its browser is signed in to, and so can the commands it runs. On Never ask, nothing asks you first. Sign in only where you'd let it work, with an account made for it if you can.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
 - Connected services can read what a nano sends them, and what they send back is written by others. It's marked as untrusted, like web pages. A tool that's new or that changed asks you again, whatever you allowed before. What tools say about themselves is written by others too, so read it on the connection's page. Until you've looked at a tool as it is now, a nano that has it also asks before it saves to memory or sets up a routine on Ask, and the checking model looks at it on Auto.
 - Connections only go to addresses on the internet. To let the first account use a server on your own network, set `CONNECTIONS_ON_OWN_NETWORK=true` in `.env`.

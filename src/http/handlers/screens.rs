@@ -1,0 +1,204 @@
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::ws::rejection::WebSocketUpgradeRejection;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::http::HeaderMap;
+use laravel::prelude::*;
+use laravel::{task, url};
+use tokio::sync::oneshot;
+use tokio::time::{Instant, interval, sleep_until};
+
+use crate::actions::approvals;
+use crate::models::{Nano, NanoPolicy, User};
+use crate::services::feed::Feed;
+use crate::services::runner::Runner;
+use crate::services::sandbox::Sandbox;
+
+/// How long someone can watch in one go. A machine on Railway can't sleep meanwhile.
+const WATCH_FOR: Duration = Duration::from_mins(10);
+/// How long someone keeps control without doing anything. Their nano waits meanwhile.
+const IDLE_FOR: Duration = Duration::from_mins(15);
+const PING_EVERY: Duration = Duration::from_secs(20);
+
+/// Why it ended, for `resources/js/lib/screen.ts`.
+const ENDED: u16 = 1000;
+const REFUSED: u16 = 4000;
+const PAUSED: u16 = 4001;
+
+/// Browsers take no more than this in the reason for closing.
+const MAX_REASON_BYTES: usize = 123;
+const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+
+#[laravel::query]
+pub struct Purpose {
+    /// Whether to use the screen, rather than only watch it.
+    #[default]
+    pub control: bool,
+}
+
+/// Connect a page to the screen of a nano's computer. While someone uses it, the nano waits.
+#[expect(clippy::too_many_arguments, reason = "each is something the framework hands over")]
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    nano: Nano,
+    runner: Inject<Runner>,
+    sandbox: Inject<Sandbox>,
+    feed: Inject<Feed>,
+    Query(purpose): Query<Purpose>,
+    headers: HeaderMap,
+    upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> laravel::Result<Response> {
+    user.authorize(NanoPolicy::manage, &nano).await?;
+
+    if !is_from_here(&headers) {
+        return Err(laravel::abort(403));
+    }
+
+    let Ok(upgrade) = upgrade else {
+        return Err(laravel::abort_with(426, "This address is only for the live screen."));
+    };
+    let (opened, socket) = oneshot::channel();
+
+    task::spawn(async move {
+        let Ok(mut socket) = socket.await else { return };
+        let (code, reason) = match attend(&mut socket, &nano, &runner, &sandbox, purpose.control).await {
+            Ok(code) => (code, String::new()),
+            Err(error) => (REFUSED, error.to_string()),
+        };
+
+        // Using it may have turned the computer on...
+        if purpose.control {
+            feed.changed(nano.user_id, nano.id);
+        }
+
+        let end = reason.floor_char_boundary(MAX_REASON_BYTES);
+        let frame = CloseFrame {
+            code,
+            reason: reason[..end].into(),
+        };
+
+        // They may be gone already...
+        let _ = socket.send(Message::Close(Some(frame))).await;
+    });
+
+    Ok(Response::from_http(
+        upgrade
+            .max_message_size(MAX_MESSAGE_BYTES)
+            .on_upgrade(async move |socket| {
+                let _ = opened.send(socket);
+            }),
+    ))
+}
+
+/// Browsers let any site open a WebSocket here, with the cookies of whoever is looking.
+fn is_from_here(headers: &HeaderMap) -> bool {
+    let host = |address: &str| {
+        address
+            .split_once("://")
+            .map(|(_, host)| host.trim_end_matches('/').to_owned())
+    };
+    let origin = headers
+        .get("origin")
+        .and_then(|origin| origin.to_str().ok())
+        .and_then(host);
+
+    origin.is_some() && (origin == host(&url::to("/")) || origin == host(&laravel::config().app.url))
+}
+
+async fn attend(
+    socket: &mut WebSocket,
+    nano: &Nano,
+    runner: &Runner,
+    sandbox: &Sandbox,
+    control: bool,
+) -> laravel::Result<u16> {
+    if !control {
+        if !sandbox.is_running(&nano.sandbox).await? {
+            return Err(laravel::abort_with(409, "The computer is asleep."));
+        }
+
+        return pass_on(socket, nano, sandbox, false).await;
+    }
+
+    let Some(worker) = runner.reserve(nano.id) else {
+        return Err(laravel::abort_with(
+            409,
+            "It’s busy, or its browser is open in another window. Stop it first, or wait until that’s done.",
+        ));
+    };
+    let ended = use_screen(socket, nano, sandbox).await;
+
+    // What came in meanwhile is waiting for this...
+    drop(worker);
+    runner.wake(nano.id)?;
+
+    ended
+}
+
+async fn use_screen(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox) -> laravel::Result<u16> {
+    if Nano::find_or_fail(nano.id).await?.archived_at.is_some() {
+        return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
+    }
+
+    // Otherwise the browser would start again without them, and once more for the nano's next step...
+    sandbox.block_hosts(&nano.sandbox, approvals::blocked_hosts(nano).await?);
+    sandbox.start(&nano.sandbox).await?;
+
+    pass_on(socket, nano, sandbox, true).await
+}
+
+/// Pass on what the screen shows and what the person does, until either is gone or time is up.
+async fn pass_on(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, control: bool) -> laravel::Result<u16> {
+    let mut screen = sandbox.screen(&nano.sandbox, control).await?;
+    let input = screen.input();
+    let mut until = Instant::now() + if control { IDLE_FOR } else { WATCH_FOR };
+    // Proxies cut off a connection that says nothing, and a screen may not change for minutes...
+    let mut ping = interval(PING_EVERY);
+
+    loop {
+        tokio::select! {
+            shown = screen.read() => match shown? {
+                Some(bytes) => {
+                    if socket.send(Message::Binary(bytes.into())).await.is_err() {
+                        return Ok(ENDED);
+                    }
+                }
+                None => return Ok(ENDED),
+            },
+            received = socket.recv() => match received {
+                Some(Ok(Message::Binary(bytes))) => {
+                    if control && is_input(&bytes) {
+                        until = Instant::now() + IDLE_FOR;
+                    }
+
+                    input.send(&bytes).await?;
+                }
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return Ok(ENDED),
+                Some(Ok(_)) => {}
+            },
+            _ = ping.tick() => {
+                if socket.send(Message::Ping(Bytes::new())).await.is_err() {
+                    return Ok(ENDED);
+                }
+            }
+            () = sleep_until(until) => return Ok(PAUSED),
+        }
+    }
+}
+
+/// Whether this is a key, the pointer or text to paste. A page also asks for new pictures all the time.
+fn is_input(message: &[u8]) -> bool {
+    matches!(message.first(), Some(4..=6))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_a_person_does_counts_as_input() {
+        assert!(is_input(&[4, 1, 0, 0, 0, 0, 0, 97]));
+        assert!(!is_input(&[3, 1, 0, 0, 0, 0, 5, 0, 3, 32]));
+    }
+}
