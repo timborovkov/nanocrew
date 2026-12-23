@@ -62,3 +62,4 @@ networks:
                 # The first half is for fixed addresses, like Caddy's.
                 - subnet: 10.213.47.0/24
                   ip_range: 10.213.47.128/25
+                  gateway: 10.213.47.1

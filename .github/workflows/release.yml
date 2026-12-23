@@ -55,7 +55,13 @@ jobs:
             - name: Push
               env:
                   ARCH: ${{ matrix.arch }}
-              run: docker push "$IMAGE:${GITHUB_REF_NAME#v}-$ARCH"
+              run: |
+                  # The registry sometimes loses part of an upload...
+                  for wait in 5 20 0; do
+                      docker push "$IMAGE:${GITHUB_REF_NAME#v}-$ARCH" && exit
+                      sleep "$wait"
+                  done
+                  exit 1
 
     publish:
         name: Publish
