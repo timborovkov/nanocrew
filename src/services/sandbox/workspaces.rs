@@ -24,6 +24,7 @@ impl Sandbox {
             Mode::Docker(Docker {
                 config,
                 host: Host::Local,
+                ..
             }) => Some(Workspaces {
                 image: config.image.clone(),
             }),
