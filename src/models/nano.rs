@@ -26,6 +26,9 @@ pub struct Nano {
     /// The model it thinks with, or its owner's main model if this is empty.
     pub model_connection_id: Option<u64>,
     pub model_name: Option<String>,
+    /// What its owner hears about it while they're not looking.
+    #[default]
+    pub notify: Notify,
     #[serde(skip)]
     pub conversation_id: String,
     #[serde(skip)]
@@ -48,6 +51,17 @@ pub enum Color {
     Amber,
     Pink,
     Green,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Notify {
+    /// Questions, long tasks that are done, and what routines report.
+    #[default]
+    Everything,
+    /// Only questions.
+    Questions,
+    Nothing,
 }
 
 pub struct NanoPolicy;
