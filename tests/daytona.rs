@@ -299,8 +299,14 @@ fn snapshot(state: &str) -> Value {
 }
 
 fn shown(machine: &Machine, proxy: &str) -> Value {
+    // A stop that was just accepted...
+    let (state, desired) = match machine.state {
+        "about to stop" => ("started", "stopped"),
+        state => (state, "started"),
+    };
+
     json!({
-        "id": format!("id-{}", machine.name), "name": machine.name, "state": machine.state, "desiredState": "started",
+        "id": format!("id-{}", machine.name), "name": machine.name, "state": state, "desiredState": desired,
         "recoverable": machine.recoverable, "errorReason": (machine.state == "error").then_some("disk failed"),
         "toolboxProxyUrl": proxy, "sandboxClass": "linux-vm",
     })
@@ -494,7 +500,7 @@ async fn a_screen_is_passed_on_as_it_changes(_app: Application) -> laravel::Resu
 
 #[laravel::test]
 async fn looking_at_a_sleeping_computer_does_not_wake_it(_app: Application) -> laravel::Result<()> {
-    for state in ["stopped", "archived", "paused", "stopping"] {
+    for state in ["stopped", "archived", "paused", "stopping", "about to stop"] {
         let daytona = Daytona::with_machine("nano-1", state);
         let http = daytona.fake();
         let sandbox = sandbox();
@@ -517,6 +523,7 @@ async fn a_machine_is_started_from_wherever_it_is(_app: Application) -> laravel:
         ("archived", &[], 1),
         ("paused", &[], 1),
         ("stopping", &["stopped"], 1),
+        ("about to stop", &["stopping", "stopped"], 1),
         ("restoring", &["starting", "started"], 0),
         ("pulling_snapshot", &["started"], 0),
         ("unknown", &["stopped"], 1),
