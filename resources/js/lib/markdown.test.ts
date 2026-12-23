@@ -216,6 +216,10 @@ describe('withoutMarks', () => {
             ['See [steel cut oats](https://a.te', 'See steel cut oats'],
             ['Then **rolled oats ke', 'Then rolled oats ke'],
             ['> - `cargo add oats`\n---\n```sh\nls', 'cargo add oats\nls'],
+            ['```They keep for a year.', 'keep for a year.'],
+            ['~~~ They keep.\n~~~', 'They keep.'],
+            ['```rolled oats``` keep', 'rolled oats keep'],
+            ['```js\nlet a\n```', 'let a'],
             ['1\\. Oats\\*', '1. Oats*'],
         ];
 
@@ -240,7 +244,9 @@ describe('withoutMarks', () => {
 
     test('takes no time for a hostile page', () => {
         for (const piece of ['[', '](', '[a](', '**a ', '*a', '`', '_a', '| -', '> ', '# ']) {
-            expect(typeof withoutMarks(piece.repeat(50_000))).toBe('string');
+            for (const before of ['', 'Oats ']) {
+                expect(typeof withoutMarks(before + piece.repeat(500_000))).toBe('string');
+            }
         }
     });
 });
