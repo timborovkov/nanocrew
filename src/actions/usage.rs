@@ -15,7 +15,7 @@ use serde::Serialize;
 use tokio::task::JoinHandle;
 
 use crate::ai::chosen_model;
-use crate::models::{ModelConnection, Nano, Provider, Purpose, UsageRecord};
+use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, UsageRecord};
 use crate::services::feed::Feed;
 use crate::services::prices;
 use crate::services::providers::Allowance;
@@ -30,7 +30,8 @@ const KEEP_TRYING_DAYS: i64 = 14;
 /// Who a model works for, and through which connection.
 #[derive(Clone)]
 pub struct Meter {
-    pub user_id: u64,
+    /// Whose use it is, which isn't always the nano's owner.
+    pub person: Person,
     pub nano_id: u64,
     pub nano_name: String,
     pub purpose: Purpose,
@@ -72,7 +73,7 @@ impl Meter {
             }
 
             create!(UsageRecord {
-                user_id: self.user_id,
+                user_id: self.person.id(),
                 nano_id: self.nano_id,
                 nano_name: self.nano_name,
                 connection_id: self.connection.map(|(id, _)| id),
@@ -89,7 +90,9 @@ impl Meter {
             })
             .await?;
 
-            laravel::resolve::<Feed>().await?.changed(self.user_id, self.nano_id);
+            laravel::resolve::<Feed>()
+                .await?
+                .changed(self.person.id(), self.nano_id);
 
             Ok(())
         }
@@ -403,11 +406,11 @@ pub async fn report(user_id: u64, selection: Selection) -> laravel::Result<Repor
     })
 }
 
-/// What one nano used in the last 30 days.
-pub async fn of_nano(nano: &Nano) -> laravel::Result<Figures> {
+/// What one nano used for this person in the last 30 days.
+pub async fn of_nano(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Figures> {
     let mut figures = Figures::default();
 
-    for row in rows(nano.user_id, Some(nano.id), Range::Month.first_day()).await? {
+    for row in rows(person.into().id(), Some(nano.id), Range::Month.first_day()).await? {
         figures.add(&row);
     }
 

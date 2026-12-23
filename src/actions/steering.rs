@@ -3,7 +3,7 @@ use laravel::db;
 
 use crate::actions::deliveries::{self, Delivery};
 use crate::actions::{runs, waiting};
-use crate::models::{Nano, Run, RunStatus, Trigger};
+use crate::models::{Nano, Person, Run, RunStatus, Trigger};
 
 /// Whether a new message may join the work in progress. A run that waits for an answer isn't at work.
 pub async fn allowed(nano: &Nano) -> laravel::Result<bool> {
@@ -17,14 +17,16 @@ pub async fn allowed(nano: &Nano) -> laravel::Result<bool> {
 /// What a run needs to take in messages while it works.
 pub struct Steering {
     run_id: u64,
+    person: Person,
     changed: Box<dyn Fn() + Send + Sync>,
 }
 
 impl Steering {
     /// `changed` is called when the chat has something new to show.
-    pub fn new(run_id: u64, changed: impl Fn() + Send + Sync + 'static) -> Self {
+    pub fn new(run: &Run, changed: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
-            run_id,
+            run_id: run.id,
+            person: run.into(),
             changed: Box::new(changed),
         }
     }
@@ -42,7 +44,7 @@ pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> larave
     }
 
     // Only a new run reads the messages held since a stop, and those come first...
-    if !runs::held(nano).await?.is_empty() {
+    if !runs::held_for(nano, steering.person).await?.is_empty() {
         return Ok(step);
     }
 
@@ -57,8 +59,11 @@ pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> larave
         .await?;
     let mut deliveries = Vec::new();
 
-    // Stop at the first that waits its turn, so messages are never read out of order...
-    for run in waiting.iter().take_while(|run| run.steers) {
+    // Stop at the first that waits its turn, so messages are never read out of order. Someone else's
+    // always does, because this run has the accounts and the yes of one person...
+    let may_join = |run: &&Run| run.steers && Person::from(*run) == steering.person;
+
+    for run in waiting.iter().take_while(may_join) {
         deliveries.push((run.id, Delivery::prepare(nano, run).await?));
     }
 
@@ -131,7 +136,19 @@ pub async fn release(nano: &Nano) -> laravel::Result<()> {
 /// Leave those messages as they are, because the owner stopped the run. The nano sees them in the
 /// conversation, and no later run starts on them. Call it in the transaction that ends the run.
 pub async fn let_go(nano: &Nano) -> laravel::Result<()> {
-    for run in unanswered(nano).await? {
+    leave(unanswered(nano).await?).await
+}
+
+/// The same, but only for what this person wrote.
+pub async fn let_go_of(nano: &Nano, person: Person) -> laravel::Result<()> {
+    let mut theirs = unanswered(nano).await?;
+    theirs.retain(|run| Person::from(run) == person);
+
+    leave(theirs).await
+}
+
+async fn leave(unanswered: Vec<Run>) -> laravel::Result<()> {
+    for run in unanswered {
         Run::query()
             .filter(Run::id.eq(run.id))
             .update()

@@ -150,6 +150,7 @@ async fn fill(install: &Install) -> laravel::Result<Nano> {
                 .await?;
             let run = create!(Run {
                 nano: &nano,
+                user_id: nano.user_id,
                 trigger: Trigger::Message,
                 status: RunStatus::Completed,
                 prompt: "Look",

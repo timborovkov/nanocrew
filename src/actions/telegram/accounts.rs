@@ -43,19 +43,19 @@ pub async fn by_telegram(telegram_id: i64) -> laravel::Result<Option<TelegramAcc
         .await
 }
 
-/// Make a code that links whoever sends it to this nano's owner. Any older one stops working.
-pub async fn offer(nano: &Nano) -> laravel::Result<Offered> {
+/// Make a code that links whoever sends it to this user, with this nano to answer them. Any older one stops working.
+pub async fn offer(user: &User, nano: &Nano) -> laravel::Result<Offered> {
     let code = laravel::str::random(CODE_CHARS).to_uppercase();
     let expires_at = laravel::now().timestamp() + CODE_LASTS;
 
     db::transaction(async |_tx| {
         TelegramCode::query()
-            .filter(TelegramCode::user_id.eq(nano.user_id))
+            .filter(TelegramCode::user_id.eq(user.id))
             .delete()
             .await?;
 
         create!(TelegramCode {
-            user_id: nano.user_id,
+            user_id: user.id,
             nano_id: nano.id,
             hash: hash(&code),
             expires_at: expires_at,

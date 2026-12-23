@@ -4,7 +4,7 @@ use laravel::time::tz::TimeZone;
 use laravel::time::{SignedDuration, Timestamp};
 
 use crate::actions::{routine_runs, webhooks};
-use crate::models::{BadSchedule, MIN_MINUTES, Nano, Routine, Schedule, User, When};
+use crate::models::{BadSchedule, MIN_MINUTES, Nano, Person, Routine, Schedule, User, When};
 use crate::services::feed::Feed;
 
 /// How many routines one nano can have. Reminders that are over don't count.
@@ -85,15 +85,25 @@ pub async fn of(nano_id: u64) -> laravel::Result<Vec<Routine>> {
 }
 
 /// The timezone a person's routines go by.
-pub async fn zone(user_id: u64) -> laravel::Result<TimeZone> {
-    Ok(User::find_or_fail(user_id).await?.zone())
+pub async fn zone(person: impl Into<Person>) -> laravel::Result<TimeZone> {
+    Ok(User::find_or_fail(person.into().id()).await?.zone())
 }
 
-pub async fn add(nano: &Nano, name: &str, instruction: &str, when: &When, by: Author) -> laravel::Result<Saved> {
+/// Save a new routine. It's this person's: its runs use their accounts and rules, and its times are
+/// in their timezone.
+pub async fn add(
+    nano: &Nano,
+    person: impl Into<Person>,
+    name: &str,
+    instruction: &str,
+    when: &When,
+    by: Author,
+) -> laravel::Result<Saved> {
+    let person = person.into();
     let now = laravel::now().timestamp();
 
     let saved = db::transaction(async |_tx| {
-        let zone = zone(nano.user_id).await?;
+        let zone = zone(person).await?;
         let schedule = match when.read(&zone, now) {
             Ok(schedule) => schedule,
             Err(refused) => return Ok(Saved::Refused(refused)),
@@ -109,7 +119,7 @@ pub async fn add(nano: &Nano, name: &str, instruction: &str, when: &When, by: Au
         }
 
         let routine = create!(Routine {
-            user_id: nano.user_id,
+            user_id: person.id(),
             nano_id: nano.id,
             name: name.trim(),
             instruction: instruction.trim(),
@@ -137,7 +147,7 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
 
     let saved = db::transaction(async |_tx| {
         let mut routine = Routine::find_or_fail(routine.id).await?;
-        let zone = zone(routine.user_id).await?;
+        let zone = zone(&routine).await?;
         let archived = Nano::find_or_fail(routine.nano_id).await?.archived_at.is_some();
 
         let schedule = match change.when.as_ref().map(|when| when.read(&zone, now)) {
@@ -385,9 +395,8 @@ pub async fn set_aside(nano: &Nano) -> laravel::Result<()> {
 
 /// Plan a restored nano's routines again, from now. What it missed in the archive is gone.
 pub async fn take_up(nano: &Nano) -> laravel::Result<()> {
-    let zone = zone(nano.user_id).await?;
-
     for routine in of(nano.id).await? {
+        let zone = zone(&routine).await?;
         plan(routine, &zone, laravel::now().timestamp()).await?;
     }
 

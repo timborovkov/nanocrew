@@ -42,7 +42,7 @@ pub async fn store(
         return Err(refuse("seen", "This changed in the meantime. Read it again first."));
     }
 
-    let skill = saved(skills::add(user.id, &contents, Author::Owner, input.nano_ids.as_deref(), None).await?)?;
+    let skill = saved(skills::add(&user, &contents, Author::Owner, input.nano_ids.as_deref(), None).await?)?;
 
     Ok(Redirect::to(format!("/settings/skills/{}", skill.id)))
 }

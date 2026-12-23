@@ -7,7 +7,7 @@ use crate::models::{Nano, NanoPolicy, User};
 pub async fn store(Authenticated(user): Authenticated<User>, nano: Nano) -> laravel::Result<Redirect> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
-    runs::stop(&nano).await?;
+    runs::stop(&nano, &user).await?;
 
     Ok(Redirect::back())
 }

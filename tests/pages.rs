@@ -9,6 +9,7 @@ use app::models::{
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::owner;
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, Request};
@@ -39,7 +40,7 @@ async fn call(nano: &Nano, tool: &str, arguments: Value) -> laravel::Result<Valu
 async fn call_from(nano: &Nano, trigger: Trigger, tool: &str, arguments: Value) -> laravel::Result<Value> {
     let _fake = NanoAgent::fake().script([Reply::call(tool, arguments), Reply::text("OK.")]);
 
-    runs::enqueue(nano, trigger, "Go").await?;
+    runs::enqueue(nano, owner(nano).await?, trigger, "Go").await?;
     settle(nano).await?;
     answer(nano).await
 }
@@ -1153,7 +1154,7 @@ async fn a_picture_only_comes_from_where_the_nano_may_go(app: Application) -> la
         "save_picture",
         json!({ "address": "https://sends.test/a" }),
     )]);
-    runs::enqueue(&careful, Trigger::Message, "Go").await?;
+    runs::enqueue(&careful, owner(&careful).await?, Trigger::Message, "Go").await?;
     settle(&careful).await?;
     let chat = serde_json::to_value(chats::load(&careful).await?)?;
     assert_eq!(chat["cards"][0]["questions"][0]["tool"], "save_picture");

@@ -94,10 +94,12 @@ async fn connection(control: bool) -> (WebSocket, TcpStream) {
 async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake_with_browser());
     let runner = laravel::resolve::<Runner>().await?;
-    let nano = Nano::factory().create().await?;
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
     let asked = (laravel::now() - 1.hours()).timestamp();
     let run = create!(Run {
         nano: &nano,
+        user_id: user.id,
         trigger: Trigger::Routine,
         status: RunStatus::Waiting,
         prompt: "Look.",
@@ -113,7 +115,11 @@ async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Applicat
         let (mut socket, _page) = connection(control).await;
 
         // The fake has no screen, so that's as far as it gets...
-        assert!(attend(&mut socket, &nano, &runner, &sandbox, control).await.is_err());
+        assert!(
+            attend(&mut socket, &user, &nano, &runner, &sandbox, control)
+                .await
+                .is_err()
+        );
         // It let go of the nano, which looks once for something to do...
         for _ in 0..200 {
             if !runner.is_active(nano.id) {
@@ -163,7 +169,8 @@ async fn typed(sandbox: &Sandbox, bytes: usize) -> Vec<u8> {
 #[laravel::test]
 async fn a_watcher_who_sends_a_lot_at_once_is_cut_off(app: Application) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
-    let nano = Nano::factory().create().await?;
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
     let sandbox = app.swap(Sandbox::fake_with_browser());
     sandbox.add_screen();
     sandbox.start(&nano.sandbox).await?;
@@ -172,7 +179,7 @@ async fn a_watcher_who_sends_a_lot_at_once_is_cut_off(app: Application) -> larav
     // Each part of it is harmless...
     page.write_all(&framed(BINARY, START)).await?;
     page.write_all(&framed(BINARY, &ASK.repeat(2_048))).await?;
-    let attended = attend(&mut socket, &nano, &runner, &sandbox, false);
+    let attended = attend(&mut socket, &user, &nano, &runner, &sandbox, false);
     let ended = tokio::time::timeout(std::time::Duration::from_secs(5), attended).await;
 
     assert!(ended.expect("it ends").is_ok());
@@ -184,7 +191,8 @@ async fn a_watcher_who_sends_a_lot_at_once_is_cut_off(app: Application) -> larav
 #[laravel::test]
 async fn only_someone_in_control_can_type(app: Application) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
-    let nano = Nano::factory().create().await?;
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
 
     for (control, expected) in [
         (false, [START, ASK, ASK].concat()),
@@ -199,7 +207,7 @@ async fn only_someone_in_control_can_type(app: Application) -> laravel::Result<(
             page.write_all(&framed(BINARY, message)).await?;
         }
         page.write_all(&framed(CLOSE, &[])).await?;
-        attend(&mut socket, &nano, &runner, &sandbox, control).await?;
+        attend(&mut socket, &user, &nano, &runner, &sandbox, control).await?;
 
         assert_eq!(typed(&sandbox, expected.len()).await, expected);
     }

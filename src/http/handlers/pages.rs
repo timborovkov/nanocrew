@@ -37,7 +37,7 @@ pub async fn show(
     let chat = actions::chats::load(&nano).await?;
     let carded = chat.pages();
     let scrolled = nano.clone();
-    let services = actions::connections::labels(user.id).await?;
+    let services = actions::connections::labels(&user).await?;
     // Only its owner gets to read this page, so they may have the link...
     let link = page.share_key.as_ref().map(|key| {
         json!({
@@ -68,7 +68,7 @@ pub async fn show(
                 actions::chats::around(&scrolled, &version.around.unwrap_or_default()).await
             }),
             services => services,
-            skills => actions::skills::choices(&nano).await?,
+            skills => actions::skills::choices(&nano, &user).await?,
             pages => pages::list(nano.id, &carded).await?,
         },
     ))
