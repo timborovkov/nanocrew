@@ -54,9 +54,12 @@ impl From<&Upload> for Sent {
 
 /// Whether a nano has room for more files.
 pub async fn fit(nano: &Nano, files: &[UploadedFile]) -> laravel::Result<bool> {
+    has_room(nano, files.iter().map(UploadedFile::size).sum()).await
+}
+
+pub async fn has_room(nano: &Nano, new: u64) -> laravel::Result<bool> {
     let kept = Upload::query().filter(Upload::nano_id.eq(nano.id)).get().await?;
     let total: u64 = kept.iter().map(|upload| upload.size).sum();
-    let new: u64 = files.iter().map(UploadedFile::size).sum();
 
     Ok(total + new <= MAX_TOTAL_BYTES)
 }
@@ -102,14 +105,26 @@ pub async fn keep(nano: &Nano, files: &[UploadedFile]) -> laravel::Result<Vec<Ke
 }
 
 async fn keep_one(nano: &Nano, file: &UploadedFile) -> laravel::Result<Kept> {
-    let path = format!("{}/{}", folder(nano.id), laravel::str::uuid7());
+    save(nano, file.client_name(), file.content_type(), file.bytes().await?).await
+}
 
-    disk()?.put(&path, file.bytes().await?).await?;
+/// Save a file that didn't come from a browser. What it is comes from its contents.
+pub async fn keep_bytes(nano: &Nano, name: &str, bytes: Vec<u8>) -> laravel::Result<Kept> {
+    let media_type = infer::get(&bytes).map(|found| found.mime_type());
+
+    save(nano, name, media_type, bytes).await
+}
+
+async fn save(nano: &Nano, name: &str, media_type: Option<&str>, bytes: Vec<u8>) -> laravel::Result<Kept> {
+    let path = format!("{}/{}", folder(nano.id), laravel::str::uuid7());
+    let size = bytes.len() as u64;
+
+    disk()?.put(&path, bytes).await?;
 
     Ok(Kept {
-        name: safe_name(file.client_name()),
-        media_type: file.content_type().unwrap_or(BINARY).to_owned(),
-        size: file.size(),
+        name: safe_name(name),
+        media_type: media_type.unwrap_or(BINARY).to_owned(),
+        size,
         path,
     })
 }

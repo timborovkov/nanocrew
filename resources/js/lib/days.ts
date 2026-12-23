@@ -1,52 +1,46 @@
-// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
 import type { Entry } from '@/lib/types';
 
-/** The heading above each message that is the first of its day, by the message's key. */
+const DAY = 24 * 60 * 60 * 1000;
+
+/** What to put above the first message of each day, by the message's key: “Today 9:41 AM”. */
 export function dayHeadings(entries: Entry[], now = new Date()): Map<string, string> {
-    const headings = new Map<string, string>();
-    let previous: string | undefined;
+    // Tool calls and a reply that's still being written have no time...
+    const timed = entries.flatMap((entry) =>
+        entry.kind === 'said' && entry.at ? [{ key: entry.key, at: new Date(entry.at) }] : [],
+    );
 
-    for (const entry of entries) {
-        // Commands and unfinished replies have no time, and belong to the message before them...
-        if (entry.kind !== 'said' || !entry.at) {
-            continue;
-        }
-
-        const date = new Date(entry.at);
-        const day = date.toDateString();
-
-        if (day !== previous) {
-            headings.set(entry.key, dayName(date, now));
-            previous = day;
-        }
-    }
-
-    return headings;
+    return new Map(
+        timed
+            .filter(({ at }, index) => midnight(at) !== midnight(timed[index - 1]?.at))
+            .map(({ key, at }) => [key, `${nameOf(at, now)} ${clock(at)}`]),
+    );
 }
 
-function dayName(date: Date, now: Date): string {
-    const ago = dayNumber(now) - dayNumber(date);
+function nameOf(date: Date, now: Date): string {
+    // Rounded, because a day the clocks change on isn't 24 hours long...
+    const ago = Math.round(((midnight(now) ?? 0) - (midnight(date) ?? 0)) / DAY);
 
-    if (ago === 0) {
-        return 'Today';
-    }
-
-    if (ago === 1) {
-        return 'Yesterday';
+    if (ago === 0 || ago === 1) {
+        return ago === 0 ? 'Today' : 'Yesterday';
     }
 
     if (ago > 1 && ago < 7) {
         return date.toLocaleDateString([], { weekday: 'long' });
     }
 
+    const isThisYear = date.getFullYear() === now.getFullYear();
+
     return date.toLocaleDateString([], {
         day: 'numeric',
         month: 'long',
-        ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+        year: isThisYear ? undefined : 'numeric',
     });
 }
 
-/** Counts whole days on the local calendar, so a clock change doesn't shift one. */
-function dayNumber(date: Date): number {
-    return Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000);
+function midnight(date: Date | undefined): number | undefined {
+    return date && new Date(date).setHours(0, 0, 0, 0);
+}
+
+function clock(date: Date): string {
+    return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }

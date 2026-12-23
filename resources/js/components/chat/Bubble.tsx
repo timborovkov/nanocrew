@@ -1,53 +1,55 @@
-// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
 import { ClockIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
 
-import CopyButton from '@/components/chat/CopyButton';
 import Files from '@/components/chat/Files';
 import Markdown from '@/components/chat/Markdown';
+import Message from '@/components/chat/Message';
 import type { HiddenRuns as Hidden, Said, SentFile } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
+/** Something that was said, by the owner or the nano. */
 export function Bubble({ nanoId, entry }: { nanoId: number; entry: Said }) {
-    if (entry.trigger === 'recovery' && entry.by === 'user') {
+    const { by, text, files, forwarded, trigger, routine, at } = entry;
+
+    if (by === 'assistant') {
         return (
-            <p className="py-2 text-center text-label text-muted-foreground">
-                The server restarted, so it picked up where it left off.
-            </p>
+            <Message from="nano" text={text} heading={routine && <RoutineName name={routine} />}>
+                <Markdown inBubbles text={text} streaming={!at} />
+            </Message>
         );
     }
 
-    if (entry.routine && entry.by === 'user') {
-        return <RoutineStart name={entry.routine} instruction={entry.text} />;
+    if (routine) {
+        return <RoutineStart name={routine} instruction={text} />;
     }
 
-    if (entry.by === 'user') {
-        return <UserBubble nanoId={nanoId} text={entry.text} files={entry.files} />;
-    }
+    return trigger === 'recovery' ? (
+        <p className="chat-note">The server restarted, so it picked up where it left off.</p>
+    ) : (
+        <UserBubble nanoId={nanoId} text={text} files={files} forwarded={forwarded} />
+    );
+}
 
+/** Says that a reply is from a routine, and not to something its owner wrote. */
+function RoutineName({ name }: { name: string }) {
     return (
-        <Row text={entry.text} className="mr-auto">
-            <div className="max-w-full min-w-0 rounded-2xl bg-muted px-4 py-2.5 text-body-lg">
-                {entry.routine && (
-                    <p className="flex items-center gap-1.5 pb-1 text-label text-muted-foreground">
-                        <ClockIcon aria-hidden className="size-3.5 shrink-0" />
-                        <span className="min-w-0 wrap-anywhere">{entry.routine}</span>
-                    </p>
-                )}
-                <Markdown text={entry.text} streaming={!entry.at} />
-            </div>
-        </Row>
+        <>
+            <ClockIcon aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="min-w-0 wrap-anywhere">{name}</span>
+        </>
     );
 }
 
 /** Nobody typed this, so it doesn't look like a message. */
 function RoutineStart({ name, instruction }: { name: string; instruction: string }) {
     return (
-        <details className="mx-auto max-w-full py-2 text-center text-label text-muted-foreground md:max-w-[36rem]">
-            <summary className="cursor-pointer rounded-md wrap-anywhere outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+        <details className="chat-note">
+            <summary className="mx-auto w-fit max-w-full cursor-pointer rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.75">
                 Routine started: {name}
             </summary>
-            <p dir="auto" className="pt-2 wrap-anywhere whitespace-pre-wrap">
+            <p
+                dir="auto"
+                className="mx-auto w-fit max-w-(--chat-measure) pt-1 text-start whitespace-pre-wrap"
+            >
                 {instruction}
             </p>
         </details>
@@ -56,10 +58,12 @@ function RoutineStart({ name, instruction }: { name: string; instruction: string
 
 /** Says that a busy routine did more than the chat shows. */
 export function HiddenRuns({ routine, runs }: Hidden) {
+    const one = runs === 1;
+
     return (
-        <p className="py-2 text-center text-label wrap-anywhere text-muted-foreground">
-            {runs === 1 ? '1 earlier run' : `${runs} earlier runs`} of {routine}{' '}
-            {runs === 1 ? 'isn’t' : 'aren’t'} shown.
+        <p className="chat-note">
+            {one ? '1 earlier run' : `${runs} earlier runs`} of {routine} {one ? 'isn’t' : 'aren’t'}{' '}
+            shown.
         </p>
     );
 }
@@ -68,51 +72,37 @@ interface UserBubbleProps {
     nanoId: number;
     text: string;
     files: SentFile[];
+    forwarded?: boolean;
+    /** Whether the nano hasn't read it yet. It's an outline until then. */
     queued?: boolean;
 }
 
-export function UserBubble({ nanoId, text, files, queued = false }: UserBubbleProps) {
+export function UserBubble({
+    nanoId,
+    text,
+    files,
+    forwarded = false,
+    queued = false,
+}: UserBubbleProps) {
     return (
-        <div className={cn('flex flex-col items-end gap-2', queued && 'opacity-60')}>
+        <Message
+            from="owner"
+            text={text}
+            heading={forwarded && 'Forwarded'}
+            note={queued ? 'Not read yet' : undefined}
+        >
             {files.length > 0 && <Files nanoId={nanoId} files={files} />}
             {text && (
-                <Row text={text} className="flex-row-reverse">
-                    <p
-                        dir="auto"
-                        className="min-w-0 rounded-2xl bg-chat-user px-4 py-2.5 text-body-lg wrap-anywhere whitespace-pre-wrap text-chat-user-foreground"
-                    >
-                        {text}
-                    </p>
-                </Row>
+                <p
+                    dir="auto"
+                    className={cn(
+                        'bubble whitespace-pre-wrap',
+                        queued && 'bg-transparent text-foreground inset-ring inset-ring-input',
+                    )}
+                >
+                    {text}
+                </p>
             )}
-            {queued && <span className="text-label text-muted-foreground">Not read yet</span>}
-        </div>
-    );
-}
-
-/** A message with its actions beside it. They show on hover, or always where there is none. */
-function Row({
-    text,
-    className,
-    children,
-}: {
-    text: string;
-    className: string;
-    children: ReactNode;
-}) {
-    return (
-        <div
-            className={cn(
-                'group/message flex w-fit max-w-full items-center gap-1 md:max-w-[min(88%,43rem)]',
-                className,
-            )}
-        >
-            {children}
-            <CopyButton
-                label="Copy message"
-                read={() => text}
-                className="shrink-0 self-end pointer-fine:opacity-0 pointer-fine:group-hover/message:opacity-100"
-            />
-        </div>
+        </Message>
     );
 }

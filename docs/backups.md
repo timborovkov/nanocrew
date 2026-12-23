@@ -98,7 +98,7 @@ It has the same key and the same connections, so it goes on where the backup was
 
 To look around first, add `--pause-routines` to `restore`. It switches every routine off, and you turn on the ones you want. Work that wasn't finished still goes on.
 
-Only one Nanocrew can use a ChatGPT sign-in, because it changes whenever it's used. If nanos can't use it after a restore, sign in again in Settings, under Models.
+A Telegram bot should also only be used by one, or each misses some of your messages. Only one Nanocrew can use a ChatGPT sign-in, because it changes whenever it's used. If nanos can't use it after a restore, sign in again in Settings, under Models.
 
 ### If it's cut off
 

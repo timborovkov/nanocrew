@@ -38,6 +38,9 @@ pub struct Routine {
     /// Goes up with every new key, so a page can tell that the one it shows is old.
     #[default]
     pub webhook_version: u32,
+    /// Whether what it comes to also goes to its owner's Telegram.
+    #[default]
+    pub to_telegram: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]
