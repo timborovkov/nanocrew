@@ -2,13 +2,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{routine_runs, routines, runs};
+use app::actions::{nanos, routine_runs, routines, runs};
 use app::ai::NanoAgent;
 use app::models::{
     Nano, Notify, PushKey, PushMessage, PushSubscription, Routine, TelegramAccount, TelegramOutgoing, Trigger, User,
 };
 use app::services::runner::Runner;
+use app::services::sandbox::Sandbox;
 use app::services::watchers::Watchers;
+use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
@@ -233,6 +235,73 @@ async fn a_browser_that_is_gone_is_forgotten(app: Application) -> laravel::Resul
     app.tick("send-notifications").await?;
 
     assert_eq!(PushSubscription::query().count().await?, 0);
+    assert!(queued().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_key_that_cannot_work_holds_up_nobody(app: Application) -> laravel::Result<()> {
+    let (_push, requests) = push_service(&[]);
+    let _model = NanoAgent::fake().reply("Done.").prevent_stray_prompts();
+    let (user, nano) = nano(true).await?;
+    // The right length, but not a point on the curve...
+    let nowhere = BASE64_URL_SAFE_NO_PAD.encode([&[4][..], &[1; 64]].concat());
+
+    let mut wrong = browser("https://push.test/send/wrong");
+    wrong["key"] = json!(nowhere);
+    app.post("/settings/notifications/devices")
+        .acting_as(&user)
+        .json(wrong)
+        .await
+        .assert_invalid(&["endpoint"]);
+
+    // Even if one is there already...
+    let mut broken = subscribe(&app, &user).await?;
+    update!(broken {
+        endpoint: "https://push.test/send/wrong",
+        public_key: nowhere
+    })
+    .await?;
+    subscribe(&app, &user).await?;
+    long_work(&app, &nano).await?;
+    assert_eq!(queued().await?.len(), 2);
+    app.tick("send-notifications").await?;
+
+    assert_eq!(requests.lock().expect("lock").len(), 1);
+    assert!(queued().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_browser_goes_to_the_next_person_who_signs_in(app: Application) -> laravel::Result<()> {
+    let _model = NanoAgent::fake().reply("Done.").prevent_stray_prompts();
+    let (before, nano) = nano(true).await?;
+    let after = User::factory().create().await?;
+    subscribe(&app, &before).await?;
+    let theirs = subscribe(&app, &after).await?;
+
+    assert_eq!(
+        PushSubscription::query().pluck(PushSubscription::id).await?,
+        [theirs.id]
+    );
+    assert_eq!(theirs.user_id, after.id);
+    long_work(&app, &nano).await?;
+    assert!(queued().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nothing_is_sent_about_a_deleted_nano(app: Application) -> laravel::Result<()> {
+    let _model = NanoAgent::fake().reply("Done.").prevent_stray_prompts();
+    let (user, nano) = nano(true).await?;
+    subscribe(&app, &user).await?;
+    long_work(&app, &nano).await?;
+    assert_eq!(queued().await?.len(), 1);
+
+    nanos::retire(nano, &Sandbox::fake(), false).await?;
     assert!(queued().await?.is_empty());
 
     Ok(())

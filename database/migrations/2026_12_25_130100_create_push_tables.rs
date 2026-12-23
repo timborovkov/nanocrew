@@ -26,6 +26,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .create("push_messages", |table| {
             table.id();
             table.foreign_id("push_subscription_id").constrained().cascade_on_delete();
+            table.foreign_id("nano_id").constrained().cascade_on_delete();
             table.text("payload");
             table.integer("attempts").default(0);
             table.timestamp("not_before").nullable();

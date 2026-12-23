@@ -139,6 +139,7 @@ pub async fn queue(nano: &Nano, notice: &Notice) -> laravel::Result<()> {
     for device in devices(nano.user_id).await? {
         create!(PushMessage {
             push_subscription_id: device.id,
+            nano_id: nano.id,
             payload: payload.clone(),
         })
         .await?;
@@ -178,7 +179,7 @@ async fn send(keys: &Keys, mut message: PushMessage) -> laravel::Result<()> {
         .ok()
         .and_then(|auth| Recipient::parse(&device.endpoint, &device.public_key, &auth).ok());
     let sent = match recipient {
-        Some(recipient) => recipient.send(keys, message.payload.as_bytes()).await?,
+        Some(recipient) => recipient.send(keys, message.payload.as_bytes()).await,
         None => Sent::Gone,
     };
 

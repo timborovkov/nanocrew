@@ -71,6 +71,10 @@ pub fn configure() -> ApplicationBuilder {
                 .name("handle-telegram")
                 .when(|host| host.is_server());
             ticks
+                .every(1.second(), inbox::fetch)
+                .name("fetch-telegram")
+                .when(|host| host.is_server());
+            ticks
                 .every(1.second(), outbox::send)
                 .name("send-telegram")
                 .when(|host| host.is_server());

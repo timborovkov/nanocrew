@@ -229,6 +229,14 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
 ///
 /// Messages the nano hasn't read stay in the chat. It reads them when the owner writes again.
 pub async fn stop(nano: &Nano) -> laravel::Result<()> {
+    let is_running = record_stop(nano).await?;
+
+    end_stopped(nano, is_running).await
+}
+
+/// The part of `stop` that belongs in a transaction. Returns whether a run has to end, for
+/// `end_stopped` once that's done.
+pub async fn record_stop(nano: &Nano) -> laravel::Result<bool> {
     let running = db::transaction(async |_tx| {
         // These may have joined a run that a restart put back in the queue...
         steering::let_go(nano).await?;
@@ -251,8 +259,12 @@ pub async fn stop(nano: &Nano) -> laravel::Result<()> {
     })
     .await?;
 
+    Ok(running > 0)
+}
+
+pub async fn end_stopped(nano: &Nano, is_running: bool) -> laravel::Result<()> {
     // Without a run to end, the stop would hit the next one instead...
-    if running > 0 {
+    if is_running {
         laravel::resolve::<Runner>().await?.stop(nano.id);
     }
 

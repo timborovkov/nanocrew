@@ -11,6 +11,9 @@ use crate::models::{Nano, Review, Run, RunStatus, TelegramAccount, TelegramCard}
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::{MOST_UNITS, Rich};
 
+/// What the buttons on a card send, before its token: allow, deny and show.
+pub const ACTIONS: [&str; 3] = ["a", "d", "s"];
+
 /// What a pressed button led to.
 pub enum Pressed {
     Answered(Box<Nano>, &'static str),

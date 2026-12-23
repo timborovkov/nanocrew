@@ -5,7 +5,9 @@ use aws_lc_rs::agreement::{ECDH_P256, PrivateKey, UnparsedPublicKey, agree};
 use aws_lc_rs::error::Unspecified;
 use aws_lc_rs::hkdf::{HKDF_SHA256, KeyType, Salt};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
-use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair, ParsedPublicKey,
+};
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
 use laravel::http::client::reqwest::Url;
 use laravel::http::client::{self, Response};
@@ -113,22 +115,22 @@ impl Recipient {
         let read = |text: &str| BASE64_URL_SAFE_NO_PAD.decode(text.trim_end_matches('=')).ok();
 
         match (read(key), read(auth)) {
-            // A point on the curve, written out in full...
-            (Some(key), Some(auth)) if key.len() == 65 && key[0] == 4 && auth.len() == 16 => {
-                Ok(Self { address, key, auth })
-            }
+            (Some(key), Some(auth)) if is_on_curve(&key) && auth.len() == 16 => Ok(Self { address, key, auth }),
             _ => Err("This browser sent keys that can't be used."),
         }
     }
 
     /// Send a notification that only this browser can read.
-    pub async fn send(&self, keys: &Keys, payload: &[u8]) -> laravel::Result<Sent> {
-        let failed = |_| laravel::abort_with(500, "couldn't encrypt a notification");
-        let body = self.encrypt(payload).map_err(failed)?;
-        let audience = self.address.origin();
-        let token = keys
-            .sign(&audience, &contact(), laravel::now().timestamp())
-            .map_err(failed)?;
+    pub async fn send(&self, keys: &Keys, payload: &[u8]) -> Sent {
+        let sealed = self.encrypt(payload).and_then(|body| {
+            let token = keys.sign(&self.address.origin(), &contact(), laravel::now().timestamp())?;
+
+            Ok((body, token))
+        });
+        // Counts as an attempt, so one that never works can't hold up the others for good...
+        let Ok((body, token)) = sealed else {
+            return Sent::Later(None);
+        };
 
         let request = client::post(&self.address.url)
             // The address is all it takes to reach this browser...
@@ -141,10 +143,10 @@ impl Recipient {
             .body(body, "application/octet-stream");
 
         // The guard allows minutes, but nobody else should wait for an address someone made up...
-        Ok(match tokio::time::timeout(PATIENCE, request.into_future()).await {
+        match tokio::time::timeout(PATIENCE, request.into_future()).await {
             Ok(Ok(response)) => outcome(&response),
             _ => Sent::Later(None),
-        })
+        }
     }
 
     /// Encrypt it as in RFC 8291.
@@ -190,6 +192,11 @@ impl Recipient {
     }
 }
 
+/// Whether a key is a point on the curve, written out in full. Nothing can be encrypted for another.
+fn is_on_curve(key: &[u8]) -> bool {
+    key.len() == 65 && key[0] == 4 && ParsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, key).is_ok()
+}
+
 fn expand<const N: usize>(salt: &[u8], secret: &[u8], info: &[u8]) -> Result<[u8; N], Unspecified> {
     let mut out = [0; N];
     let key = Salt::new(HKDF_SHA256, salt).extract(secret);
@@ -220,7 +227,7 @@ fn contact() -> String {
 
 #[cfg(test)]
 mod tests {
-    use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey as Verifier};
+    use aws_lc_rs::signature::UnparsedPublicKey as Verifier;
 
     use super::*;
 
@@ -283,6 +290,8 @@ mod tests {
         }
 
         assert!(Recipient::parse("https://push.test/x", "AAAA", AUTH).is_err());
+        let nowhere = BASE64_URL_SAFE_NO_PAD.encode([&[4][..], &[1; 64]].concat());
+        assert!(Recipient::parse("https://push.test/x", &nowhere, AUTH).is_err());
         assert!(Recipient::parse("https://push.test/x", THEIR_KEY, "AAAA").is_err());
     }
 }

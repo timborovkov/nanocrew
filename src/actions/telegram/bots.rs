@@ -2,6 +2,7 @@ use laravel::crypt::{decrypt_string, encrypt_string};
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp};
+use tokio::sync::Mutex;
 
 use crate::models::{TelegramBot, TelegramCard, TelegramCode, TelegramOutgoing, User};
 use crate::services::feed::Feed;
@@ -18,9 +19,27 @@ const TAKEN: &str =
 /// How long to leave Telegram alone when something is wrong that only a person can fix.
 const PAUSE: SignedDuration = SignedDuration::from_mins(1);
 
+/// Hold this while telling Telegram whether to call, so that always matches what's saved.
+static ARRANGING: Mutex<()> = Mutex::const_new(());
+
 /// The bot, if someone set one up.
 pub async fn current() -> laravel::Result<Option<TelegramBot>> {
     TelegramBot::query().order_by(TelegramBot::id.asc()).first().await
+}
+
+/// Whether the bot is still set up as it was when this was read. Every save encrypts the token anew.
+pub async fn is_current(bot: &TelegramBot) -> laravel::Result<bool> {
+    Ok(current().await?.is_some_and(|now| {
+        now.id == bot.id && now.telegram_id == bot.telegram_id && now.encrypted_token == bot.encrypted_token
+    }))
+}
+
+/// Telegram may still call an address from before, and then this server can't ask. Returns whether
+/// it's worth asking again.
+pub async fn end_old_calls(bot: &TelegramBot, api: &Api) -> laravel::Result<bool> {
+    let _arranging = ARRANGING.lock().await;
+
+    Ok(is_current(bot).await? && api.stop_calling().await.is_ok())
 }
 
 /// Telegram's side of the bot, unless its token can't be read any more. That happens after `APP_KEY`
@@ -44,6 +63,7 @@ pub fn can_be_called() -> bool {
 ///
 /// Returns what's wrong if Telegram doesn't go along with it.
 pub async fn save(token: Option<&str>, by_webhook: bool) -> laravel::Result<Result<(), &'static str>> {
+    let _arranging = ARRANGING.lock().await;
     let current = current().await?;
     let token = match (token, &current) {
         (Some(token), _) => token.trim().to_owned(),
@@ -67,13 +87,20 @@ pub async fn save(token: Option<&str>, by_webhook: bool) -> laravel::Result<Resu
         return Ok(Err("Telegram didn’t say what this bot is called. Try again."));
     };
 
+    let is_new = current.as_ref().is_none_or(|bot| bot.telegram_id != me.id);
+
+    // It may still hold messages that were handled here before the bot was removed...
+    if is_new && let Err(refusal) = api.forget_waiting().await {
+        return Ok(Err(explain(&refusal)));
+    }
+
     let secret = by_webhook.then(|| laravel::str::random(64));
     let encrypted_token = encrypt_string(&token)?;
     let encrypted_secret = secret.as_deref().map(encrypt_string).transpose()?;
 
     // Save it first, because Telegram may call as soon as it knows the secret...
     db::transaction(async |_tx| {
-        if current.as_ref().is_some_and(|bot| bot.telegram_id != me.id) {
+        if is_new {
             forget_messages().await?;
         }
 
@@ -133,6 +160,7 @@ pub async fn save(token: Option<&str>, by_webhook: bool) -> laravel::Result<Resu
 
 /// Forget the bot. People stay linked, in case it comes back with a new token.
 pub async fn remove(bot: TelegramBot) -> laravel::Result<()> {
+    let _arranging = ARRANGING.lock().await;
     let api = decrypt_string(&bot.encrypted_token).ok().map(|token| Api::new(&token));
 
     db::transaction(async |_tx| {

@@ -133,6 +133,13 @@ impl Api {
         self.call::<Value>("deleteWebhook", &json!({})).await.map(|_| ())
     }
 
+    /// Have Telegram forget what nobody asked for yet.
+    pub async fn forget_waiting(&self) -> Result<(), Refusal> {
+        self.call::<Value>("deleteWebhook", &json!({ "drop_pending_updates": true }))
+            .await
+            .map(|_| ())
+    }
+
     /// Wait for news. Asking from an update on tells Telegram that the ones before it arrived.
     pub async fn news(&self, from: i64) -> Result<Vec<Value>, Refusal> {
         let body = json!({

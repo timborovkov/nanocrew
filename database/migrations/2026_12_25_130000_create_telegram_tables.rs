@@ -51,8 +51,9 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.integer("attempts").default(0);
             table.timestamp("not_before").nullable();
             table.timestamp("received_at");
+            table.boolean("urgent");
             table.boolean("handled").default(false);
-            table.index(["handled", "id"]);
+            table.index(["handled", "urgent", "received_at"]);
         })
         .await?;
 
