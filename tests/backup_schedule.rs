@@ -1311,6 +1311,45 @@ async fn another_timezone_is_no_loss() -> laravel::Result<()> {
 }
 
 #[tokio::test]
+async fn backups_from_before_a_restore_stay() -> laravel::Result<()> {
+    let (mut install, user, [ada]) = with_nanos(["Ada"]).await?;
+    install.turn_on(&user, 1).await;
+    let mut good = String::new();
+
+    for _ in 0..3 {
+        good = made(&install, &[(&ada.sandbox, "monday")]).await?;
+    }
+
+    // Someone whose files are lost restores the newest one, and that's from after it...
+    let empty = made(&install, &[(&ada.sandbox, "friday")]).await?;
+    let path = install.at("backups").join(&empty).to_string_lossy().into_owned();
+    install
+        .app
+        .command_args(["restore", "--replace", "--without-workspaces", &path])
+        .await
+        .assert_successful()
+        .assert_error_output_contains("from before this restore")
+        .assert_error_output_contains(&install.at("backups").to_string_lossy());
+    install.app = app_in(&install.folder);
+
+    let mut newest = String::new();
+
+    for _ in 0..3 {
+        newest = made(&install, &[(&ada.sandbox, "friday")]).await?;
+    }
+    assert_eq!(install.files(), [good.as_str(), &empty, &newest]);
+    let shown = card(&install, &user).await;
+    assert_eq!(shown["saved"][2]["expires"], json!(false), "{shown}");
+    assert!(shown["saved"][2]["kept"].is_null(), "{shown}");
+
+    // Until someone deletes them...
+    delete(&install, &user, &good).await;
+    assert_eq!(install.files(), [empty, newest]);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_restore_loses_nothing() -> laravel::Result<()> {
     let (mut install, user, [ada]) = with_nanos(["Ada"]).await?;
     install.turn_on(&user, 7).await;
@@ -1409,19 +1448,43 @@ async fn old_ones_that_were_away_still_go() -> laravel::Result<()> {
     let files = install.files();
     assert!(files.len() == 1 && files[0] != *old, "{files:?}");
 
-    // One that never comes back is forgotten after a year...
-    fs::remove_file(install.at("backups").join(&files[0]))?;
-    let is_known = async || {
-        let runs = install.runs().await?;
+    Ok(())
+}
 
-        laravel::Result::<_>::Ok(runs.iter().any(|run| run.file.as_ref() == Some(&files[0])))
+#[tokio::test]
+async fn one_that_is_gone_is_forgotten_after_a_year() -> laravel::Result<()> {
+    let (install, user) = Install::new().await?;
+    install.by_hand(&user).await?;
+    install.turn_on(&user, 1).await;
+    install.app.travel(24.hours());
+    install.tick().await?;
+    let [stays, gone] = &install.files()[..] else {
+        panic!("two backups")
     };
+    let known = async || {
+        let files: Vec<_> = install.runs().await?.into_iter().filter_map(|run| run.file).collect();
+
+        laravel::Result::<_>::Ok([stays, gone].map(|file| files.contains(file)))
+    };
+    fs::remove_file(install.at("backups").join(gone))?;
     install.app.travel((360 * 24).hours());
     install.tick().await?;
-    assert!(is_known().await?);
-    install.app.travel((10 * 24).hours());
+    assert_eq!(known().await?, [true, true]);
+
+    // Now it's long enough. But the disk with the backups isn't there, for two nights...
+    let away = install.at("away");
+    fs::rename(install.at("backups"), &away)?;
+    for _ in 0..2 {
+        install.app.travel((5 * 24).hours());
+        install.tick().await?;
+        assert_eq!(known().await?, [true, true]);
+    }
+
+    // It's back, with one that's as old...
+    fs::rename(away.join(stays), install.at("backups").join(stays))?;
+    install.app.travel(24.hours());
     install.tick().await?;
-    assert!(!is_known().await?);
+    assert_eq!(known().await?, [true, false]);
 
     Ok(())
 }
