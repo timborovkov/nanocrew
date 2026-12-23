@@ -248,7 +248,7 @@ pub async fn stop(nano: &Nano, person: impl Into<Person>) -> laravel::Result<()>
         laravel::resolve::<Runner>().await?.stop(nano.id);
     }
 
-    laravel::resolve::<Feed>().await?.changed(nano.user_id, nano.id);
+    laravel::resolve::<Feed>().await?.changed(nano);
 
     Ok(())
 }
@@ -343,7 +343,7 @@ async fn interrupt_command(sandbox: &str) {
 
 /// Get a nano going on what's in its queue. Not in a transaction, because it can't see that yet.
 pub async fn start(nano: &Nano) -> laravel::Result<()> {
-    laravel::resolve::<Feed>().await?.changed(nano.user_id, nano.id);
+    laravel::resolve::<Feed>().await?.changed(nano);
     laravel::resolve::<Runner>().await?.wake(nano.id)
 }
 

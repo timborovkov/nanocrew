@@ -1,0 +1,369 @@
+use std::time::Duration;
+
+use app::actions::nanos::open_conversation;
+use app::actions::{chats, memories, spaces};
+use app::models::{ApprovalMode, Memory, Nano, NanoChoice, Role, Space, SpaceMember, User};
+use app::services::feed::{Feed, FeedEvent, Following};
+use app::testing::join;
+use laravel::db::{self, FromRow, col, values};
+use laravel::model::update;
+use laravel::testing::prelude::*;
+use serde_json::json;
+
+/// Ann with a nano, Ben who's in the same space, and Cat who isn't.
+struct Home {
+    ann: User,
+    ben: User,
+    cat: User,
+    nano: Nano,
+}
+
+async fn home() -> laravel::Result<Home> {
+    let ann = User::factory().create().await?;
+    let ben = User::factory().create().await?;
+    let cat = User::factory().create().await?;
+    let nano = Nano::factory().of(&ann).create().await?;
+    open_conversation(&nano).await?;
+    join(&ben, nano.space_id).await?;
+
+    Ok(Home { ann, ben, cat, nano })
+}
+
+#[laravel::test]
+async fn everyone_starts_with_a_space_of_their_own(app: Application) -> laravel::Result<()> {
+    app.post("/register")
+        .form(json!({ "name": "Ann", "email": "ann@home.test", "password": "a-long-password", "password_confirmation": "a-long-password" }))
+        .await
+        .assert_redirect();
+
+    let ann = User::query().first_or_fail().await?;
+    let spaces = spaces::of(&ann).await?;
+
+    assert_eq!(spaces.len(), 1);
+    assert_eq!((spaces[0].name.as_str(), spaces[0].role), ("Ann's space", Role::Owner));
+    assert_eq!(spaces::current(&ann).await?.id, spaces[0].id);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn members_share_a_nano_and_nobody_else_sees_it(app: Application) -> laravel::Result<()> {
+    let Home { ann, ben, cat, nano } = home().await?;
+    let url = format!("/nanos/{}", nano.id);
+
+    for member in [&ann, &ben] {
+        app.get(&url)
+            .acting_as(member)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .has_count("crew", 1)
+            .equals("space.id", nano.space_id);
+    }
+
+    app.get(&url).acting_as(&cat).await.assert_not_found();
+    app.get("/")
+        .acting_as(&cat)
+        .await
+        .assert_inertia()
+        .has_count("crew", 0)
+        .has_count("spaces", 1);
+
+    // Nor once the space is on its way out...
+    update!(Space::query().filter(Space::id.eq(nano.space_id)) { deleted_at: Some(laravel::now().timestamp()) })
+        .await?;
+    app.get(&url).acting_as(&ben).await.assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_page_shows_one_space_at_a_time(app: Application) -> laravel::Result<()> {
+    let Home { ben, nano, .. } = home().await?;
+    let own = Nano::factory().of(&ben).create().await?;
+    memories::save(nano.space_id, None, &ben, "Lives in Turku.").await?;
+
+    // The one they opened last...
+    app.get("/")
+        .acting_as(&ben)
+        .await
+        .assert_inertia()
+        .equals("crew.0.id", own.id)
+        .has_count("crew", 1);
+    app.get(format!("/nanos/{}", nano.id)).acting_as(&ben).await.assert_ok();
+
+    let ben = User::find_or_fail(ben.id).await?;
+    app.get("/settings/memory")
+        .acting_as(&ben)
+        .await
+        .assert_inertia()
+        .equals("space.id", nano.space_id)
+        .equals("crew.0.id", nano.id)
+        .has_count("crew", 1)
+        .has_count("memories", 1);
+
+    // An older tab still shows its own...
+    app.get(format!("/nanos/{}", own.id))
+        .acting_as(&ben)
+        .await
+        .assert_inertia()
+        .equals("crew.0.id", own.id)
+        .has_count("crew", 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nothing_is_added_to_a_space_from_outside(app: Application) -> laravel::Result<()> {
+    let Home { ben, cat, nano, .. } = home().await?;
+    let space = nano.space_id;
+
+    for (person, works) in [(&cat, false), (&ben, true)] {
+        let nanos = app
+            .post("/nanos")
+            .acting_as(person)
+            .json(json!({ "space_id": space, "name": "Dot" }))
+            .await;
+        let memories = app
+            .post(format!("/spaces/{space}/memories"))
+            .acting_as(person)
+            .json(json!({ "text": "Likes oats." }))
+            .await;
+
+        if works {
+            nanos.assert_redirect();
+            memories.assert_redirect();
+        } else {
+            nanos.assert_not_found();
+            memories.assert_not_found();
+            assert_eq!(Nano::query().count().await?, 1);
+            assert_eq!(Memory::query().count().await?, 0);
+        }
+    }
+
+    let dot = Nano::query().filter(Nano::name.eq("Dot")).first_or_fail().await?;
+    assert_eq!(
+        (dot.space_id, dot.creator_id, dot.job_by),
+        (space, ben.id, Some(ben.id))
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_members_hear_about_a_nano(_app: Application) -> laravel::Result<()> {
+    let Home { ann, ben, cat, nano } = home().await?;
+    let feed = laravel::resolve::<Feed>().await?;
+
+    let mut anns = feed.follow(&ann).await?;
+    let mut bens = feed.follow(&ben).await?;
+    let mut cats = feed.follow(&cat).await?;
+
+    feed.changed(&nano);
+    assert!(next(&mut anns).await?.is_some());
+    assert!(next(&mut bens).await?.is_some());
+    assert!(next(&mut cats).await?.is_none());
+
+    // Someone who leaves hears nothing more, also on a stream that was open before...
+    SpaceMember::query()
+        .filter(SpaceMember::user_id.eq(ben.id) & SpaceMember::space_id.eq(nano.space_id))
+        .delete()
+        .await?;
+    feed.moved(&ben);
+    feed.changed(&nano);
+    assert!(matches!(next(&mut bens).await?, Some(FeedEvent::Moved)));
+    assert!(next(&mut bens).await?.is_none());
+    assert!(next(&mut anns).await?.is_some());
+
+    // What's only one person's stays with them...
+    feed.person_changed(&cat);
+    assert!(next(&mut cats).await?.is_some());
+    assert!(next(&mut anns).await?.is_none());
+
+    Ok(())
+}
+
+#[derive(FromRow)]
+struct OldMemory {
+    id: u64,
+    user_id: u64,
+    nano_id: Option<u64>,
+    author_id: Option<u64>,
+    by_owner: bool,
+    text: String,
+}
+
+/// A database made by the version before spaces, with three people, four nanos and all they had.
+#[laravel::test(app = with_an_old_database)]
+async fn nothing_is_lost_when_nanos_move_into_spaces(app: Application) -> laravel::Result<()> {
+    db::default_connection()?
+        .schema()
+        .without_foreign_key_constraints(async |tx| {
+            tx.query(include_str!("fixtures/before-spaces.sql")).unprepared().await
+        })
+        .await?;
+    let before = counts().await?;
+    let owners: Vec<(u64, u64, String, String)> = db::table("nanos")
+        .select(("id", "user_id", "name", "job"))
+        .order_by(col("id").asc())
+        .get()
+        .await?;
+    let kept: Vec<OldMemory> = db::table("memories")
+        .select(("id", "user_id", "nano_id", "author_id", "by_owner", "text"))
+        .order_by(col("id").asc())
+        .get()
+        .await?;
+
+    app.command("migrate --force").await.assert_successful();
+
+    assert_eq!(counts().await?, before);
+    assert_eq!(broken_references().await?, 0);
+
+    // Everyone has a space, also Kim, who never had a nano...
+    let ann = User::find_or_fail(2).await?;
+    let ben = User::find_or_fail(5).await?;
+    let kim = User::find_or_fail(9).await?;
+    assert_eq!(Space::query().count().await?, 3);
+    for (person, name) in [
+        (&ann, "Ann's space"),
+        (&ben, "Ben O'Neil's space"),
+        (&kim, "Kim's space"),
+    ] {
+        let spaces = spaces::of(person).await?;
+        assert_eq!(spaces.len(), 1);
+        assert_eq!((spaces[0].name.as_str(), spaces[0].role), (name, Role::Owner));
+    }
+
+    // Each nano and memory is where its person is, and says what it said...
+    for (id, user_id, name, job) in owners {
+        let nano = Nano::find_or_fail(id).await?;
+        assert_eq!((nano.creator_id, nano.job_by), (user_id, Some(user_id)));
+        assert_eq!((nano.name, nano.job), (name, job));
+        assert_eq!(
+            nano.space_id,
+            spaces::of(&User::find_or_fail(user_id).await?).await?[0].id
+        );
+    }
+    for old in kept {
+        let memory = Memory::find_or_fail(old.id).await?;
+        assert_eq!(memory.writer_id, old.user_id);
+        assert_eq!(
+            memory.space_id,
+            spaces::of(&User::find_or_fail(old.user_id).await?).await?[0].id
+        );
+        assert_eq!(
+            (memory.nano_id, memory.author_id, memory.by_owner, memory.text),
+            (old.nano_id, old.author_id, old.by_owner, old.text)
+        );
+    }
+
+    // What someone set for a nano is now their own choice...
+    let mut choices = Vec::new();
+    for choice in NanoChoice::query().order_by(NanoChoice::nano_id.asc()).get().await? {
+        choices.push((
+            choice.user_id,
+            choice.nano_id,
+            choice.approval_mode,
+            choice.model_connection_id,
+        ));
+    }
+    assert_eq!(
+        choices,
+        [
+            (2, 3, Some(ApprovalMode::Never), Some(1)),
+            (5, 4, None, Some(2)),
+            (5, 8, Some(ApprovalMode::Auto), None),
+        ]
+    );
+
+    // Every run is its owner's, and every old chat still opens, for its owner alone...
+    let strays = db::query!(
+        "SELECT COUNT(*) FROM runs JOIN nanos ON nanos.id = runs.nano_id WHERE runs.user_id != nanos.creator_id"
+    )
+    .scalar::<i64>()
+    .await?;
+    assert_eq!(strays, Some(0));
+    assert!(
+        db::table("runs")
+            .update(values! { user_id: None::<u64> })
+            .await
+            .is_err()
+    );
+
+    for nano in Nano::query().get().await? {
+        let chat = serde_json::to_value(chats::load(&nano).await?)?.to_string();
+        assert!(
+            chat.contains("What's here?") && chat.contains("note.txt") && chat.contains("Done."),
+            "{chat}"
+        );
+
+        for person in [&ann, &ben, &kim] {
+            let page = app.get(format!("/nanos/{}", nano.id)).acting_as(person).await;
+
+            if person.id == nano.creator_id {
+                page.assert_ok();
+            } else {
+                page.assert_not_found();
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn with_an_old_database() -> Application {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("before-spaces.sqlite");
+    std::fs::File::create(&path).expect("an empty file");
+
+    app::testing::configure_without_database()
+        .with_env("DATABASE_URL", format!("sqlite:{}", path.display()))
+        .create()
+}
+
+async fn counts() -> laravel::Result<Vec<(&'static str, u64)>> {
+    let mut counts = Vec::new();
+
+    for table in [
+        "agent_conversation_messages",
+        "agent_conversations",
+        "approval_rules",
+        "leftover_computers",
+        "mcp_server_nano",
+        "mcp_servers",
+        "mcp_tools",
+        "memories",
+        "model_connections",
+        "nanos",
+        "retired_slugs",
+        "routines",
+        "runs",
+        "screenshots",
+        "unread_tools",
+        "uploads",
+        "usage_records",
+        "users",
+        "webhook_deliveries",
+    ] {
+        let count = db::table(table).count().await?;
+        assert!(count > 0, "the old database has something in {table}");
+        counts.push((table, count));
+    }
+
+    Ok(counts)
+}
+
+async fn broken_references() -> laravel::Result<i64> {
+    let broken = db::query!("SELECT COUNT(*) FROM pragma_foreign_key_check")
+        .scalar::<i64>()
+        .await?;
+
+    Ok(broken.unwrap_or_default())
+}
+
+/// What a page hears next, or nothing if it stays quiet.
+async fn next(events: &mut Following) -> laravel::Result<Option<FeedEvent>> {
+    match tokio::time::timeout(Duration::from_millis(100), events.next()).await {
+        Ok(event) => event,
+        Err(_) => Ok(None),
+    }
+}

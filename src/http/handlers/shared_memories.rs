@@ -2,29 +2,32 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
 use super::memories::reply;
-use crate::actions::memories;
-use crate::models::User;
+use crate::actions::{memories, spaces};
+use crate::models::{Space, SpacePolicy, User};
 
 #[laravel::input]
-#[validate(authenticated)]
+#[validate(authorize(SpacePolicy::view, route))]
 pub struct NewSharedMemory {
     #[validate(required, max_length(1000))]
     pub text: String,
 }
 
-/// What all of a person's nanos remember together.
+/// What all the nanos in the space someone is looking at remember together.
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let space = spaces::current(&user).await?;
+
     Ok(inertia::render(
         "Settings/Memory",
         props! {
-            memories => memories::shared(user.id).await?,
+            memories => memories::shared(space.id).await?,
         },
     ))
 }
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    space: Space,
     Valid(input): Valid<NewSharedMemory>,
 ) -> laravel::Result<Redirect> {
-    reply(memories::save(user.id, None, None, &input.text).await?)
+    reply(memories::save(space.id, None, &user, &input.text).await?)
 }

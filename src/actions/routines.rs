@@ -136,7 +136,7 @@ pub async fn add(
     })
     .await?;
 
-    announce(nano.user_id, nano.id).await?;
+    announce(nano.id).await?;
 
     Ok(saved)
 }
@@ -235,7 +235,7 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
     })
     .await?;
 
-    announce(routine.user_id, routine.nano_id).await?;
+    announce(routine.nano_id).await?;
 
     Ok(saved)
 }
@@ -261,7 +261,7 @@ pub async fn vouch(routine: &Routine, name: &str, instruction: &str) -> laravel:
     })
     .await?;
 
-    announce(routine.user_id, routine.nano_id).await?;
+    announce(routine.nano_id).await?;
 
     Ok(vouched)
 }
@@ -319,7 +319,7 @@ async fn first_time(
 
 /// Delete a routine. A run that's going carries on, unless it's stopped first.
 pub async fn remove(routine: Routine) -> laravel::Result<()> {
-    let (user_id, nano_id) = (routine.user_id, routine.nano_id);
+    let nano_id = routine.nano_id;
 
     db::transaction(async |_tx| {
         routine_runs::call_off(routine.id).await?;
@@ -327,7 +327,7 @@ pub async fn remove(routine: Routine) -> laravel::Result<()> {
     })
     .await?;
 
-    announce(user_id, nano_id).await
+    announce(nano_id).await
 }
 
 /// Give a routine a webhook, or give the one it has a new key. The key is never shown again.
@@ -355,7 +355,7 @@ pub async fn open_webhook(routine: &Routine) -> laravel::Result<webhooks::Opened
     })
     .await?;
 
-    announce(routine.user_id, routine.nano_id).await?;
+    announce(routine.nano_id).await?;
 
     Ok(opened)
 }
@@ -377,7 +377,7 @@ pub async fn close_webhook(routine: &Routine) -> laravel::Result<()> {
     })
     .await?;
 
-    announce(routine.user_id, routine.nano_id).await
+    announce(routine.nano_id).await
 }
 
 /// Forget when an archived nano's routines are due. Call it in the transaction that archives it.
@@ -432,7 +432,7 @@ pub async fn move_to(user: &User, timezone: &str, detected: bool) -> laravel::Re
     })
     .await?;
 
-    laravel::resolve::<Feed>().await?.shared_changed(user.id);
+    laravel::resolve::<Feed>().await?.person_changed(user);
 
     Ok(())
 }
@@ -467,8 +467,10 @@ async fn make_room(nano_id: u64, now: Timestamp) -> laravel::Result<bool> {
     Ok(current.len() < MAX_ROUTINES)
 }
 
-pub async fn announce(user_id: u64, nano_id: u64) -> laravel::Result<()> {
-    laravel::resolve::<Feed>().await?.changed(user_id, nano_id);
+pub async fn announce(nano_id: u64) -> laravel::Result<()> {
+    if let Some(nano) = Nano::find(nano_id).await? {
+        laravel::resolve::<Feed>().await?.changed(&nano);
+    }
 
     Ok(())
 }

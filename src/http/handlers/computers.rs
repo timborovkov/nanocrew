@@ -52,7 +52,7 @@ pub async fn update(
     };
 
     done.map_err(computer_error)?;
-    feed.changed(nano.user_id, nano.id);
+    feed.changed(&nano);
 
     Ok(Redirect::back())
 }
@@ -78,7 +78,7 @@ pub async fn destroy(
     runner.wake(nano.id)?;
 
     reset.map_err(computer_error)?;
-    feed.changed(nano.user_id, nano.id);
+    feed.changed(&nano);
 
     Ok(Redirect::back())
 }

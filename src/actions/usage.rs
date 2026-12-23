@@ -1,6 +1,6 @@
 //! What nanos used, and what that costs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
 use laravel::ai::{BoxedMiddleware, StepResponse, middleware_fn};
@@ -14,8 +14,9 @@ use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 use tokio::task::JoinHandle;
 
+use crate::actions::spaces;
 use crate::ai::chosen_model;
-use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, UsageRecord};
+use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, UsageRecord, User};
 use crate::services::feed::Feed;
 use crate::services::prices;
 use crate::services::providers::Allowance;
@@ -90,9 +91,7 @@ impl Meter {
             })
             .await?;
 
-            laravel::resolve::<Feed>()
-                .await?
-                .changed(self.person.id(), self.nano_id);
+            laravel::resolve::<Feed>().await?.person_changed(self.person);
 
             Ok(())
         }
@@ -143,7 +142,7 @@ pub async fn price_new() -> laravel::Result<()> {
 
     let gave_up = Timestamp::from(&now - KEEP_TRYING_DAYS.days());
     let next_list = Timestamp::from(&now + 1.day());
-    let mut priced = BTreeSet::new();
+    let mut priced = BTreeMap::new();
 
     for record in records {
         let cost = prices.cost(&record);
@@ -157,14 +156,14 @@ pub async fn price_new() -> laravel::Result<()> {
             .await?;
 
         if cost.is_some() {
-            priced.insert((record.user_id, record.nano_id));
+            priced.insert(record.user_id, Person::from(&record));
         }
     }
 
     let feed = laravel::resolve::<Feed>().await?;
 
-    for (user_id, nano_id) in priced {
-        feed.changed(user_id, nano_id);
+    for person in priced.into_values() {
+        feed.person_changed(person);
     }
 
     Ok(())
@@ -321,13 +320,11 @@ impl Figures {
     }
 }
 
-pub async fn report(user_id: u64, selection: Selection) -> laravel::Result<Report> {
+pub async fn report(user: &User, selection: Selection) -> laravel::Result<Report> {
     let from = selection.range.first_day();
-    let rows = rows(user_id, None, from).await?;
+    let rows = rows(user.id, None, from).await?;
     // A renamed nano goes by its latest name...
-    let names: BTreeMap<u64, String> = Nano::query()
-        .filter(Nano::user_id.eq(user_id))
-        .get()
+    let names: BTreeMap<u64, String> = spaces::nanos_of(user)
         .await?
         .into_iter()
         .map(|nano| (nano.id, nano.name))

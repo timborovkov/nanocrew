@@ -11,10 +11,10 @@ use app::actions::webhooks::Sent;
 use app::actions::{approvals, chats, connections, runs, tool_places, unread_tools};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, Effect, McpServer, McpTool, Nano, Review, Routine, RuleKind, Run, RunStatus, SignIn,
-    ToolRule, Trigger, User, When,
+    ApprovalMode, ApprovalRule, Effect, McpServer, McpTool, Nano, Person, Review, Routine, RuleKind, Run, RunStatus,
+    SignIn, ToolRule, Trigger, User, When,
 };
-use app::services::feed::{Feed, FeedEvent};
+use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::mcp::MAX_TOOLS;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -75,7 +75,7 @@ async fn only_tool() -> laravel::Result<McpTool> {
 }
 
 async fn crew_of(user: &User, trusted: bool) -> laravel::Result<Nano> {
-    let factory = Nano::factory().for_(Nano::user, user);
+    let factory = Nano::factory().of(user);
     let nano = if trusted { factory.trusted() } else { factory }.create().await?;
     open_conversation(&nano).await?;
 
@@ -1241,7 +1241,7 @@ async fn an_open_chat_hears_that_a_tool_changed(app: Application) -> laravel::Re
     server.change().tools = vec![tool("search", "Something else.")];
     let _ = connections::check(&connected).await?;
     let heard = feed.try_recv().expect("news");
-    assert_eq!(heard.user_id, user.id);
+    assert_eq!(heard.audience, Audience::Person(Person::from(&user)));
     assert!(matches!(heard.event, FeedEvent::SharedChanged));
 
     // A tool that was blocked or taken away can't be used either...
@@ -1901,7 +1901,7 @@ async fn on(mode: ApprovalMode) -> laravel::Result<(User, Nano)> {
     ApprovalRule::query().delete().await?;
     McpTool::query().delete().await?;
     McpServer::query().delete().await?;
-    let mut user = match User::query().first().await? {
+    let mut user = match User::query().with(User::memberships).first().await? {
         Some(user) => user,
         None => User::factory().create().await?,
     };

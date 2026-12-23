@@ -9,7 +9,7 @@ use app::ai::NanoAgent;
 use app::models::{ModelConnection, Nano, Run, RunStatus, Trigger, Upload, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{owner, space_of};
 use futures_util::StreamExt;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
@@ -34,7 +34,7 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
 
 async fn nano() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).trusted().create().await?;
+    let nano = Nano::factory().of(&user).trusted().create().await?;
 
     open_conversation(&nano).await?;
 
@@ -324,7 +324,7 @@ async fn giving_up_on_a_run_releases_its_unanswered_messages(app: Application) -
 #[laravel::test]
 async fn messages_wait_their_turn_after_one_sent_during_an_approval(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
     open_conversation(&nano).await?;
     app.swap(Sandbox::fake());
     let fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
@@ -691,7 +691,7 @@ async fn memory_goes_with_a_message_that_just_joined(app: Application) -> larave
         let subject = if number == 30 { "Zebras are named Zoe" } else { "Note" };
         let text = format!("{subject} {number}: {}", "something else ".repeat(12));
 
-        memories::save(nano.user_id, Some(nano.id), None, &text).await?;
+        memories::save(nano.space_id, Some(nano.id), owner(&nano).await?, &text).await?;
     }
 
     start_command(&nano).await?;
@@ -992,7 +992,7 @@ async fn a_run_that_fails_during_a_stop_counts_as_stopped(app: Application) -> l
 #[laravel::test]
 async fn a_stopped_run_does_not_ask_for_approval(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
     open_conversation(&nano).await?;
     let sandbox = app.swap(Sandbox::fake());
     let _fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
@@ -1016,7 +1016,7 @@ async fn a_stopped_run_does_not_ask_for_approval(app: Application) -> laravel::R
 #[laravel::test]
 async fn held_messages_are_read_before_newer_ones(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
     open_conversation(&nano).await?;
     let sandbox = app.swap(Sandbox::fake_that_never_finishes());
     let fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
@@ -1205,8 +1205,8 @@ async fn files_have_limits(app: Application) -> laravel::Result<()> {
 #[laravel::test]
 async fn only_the_owner_gets_files_and_never_as_a_page(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let nano = hire(&user, called("Pip")).await?;
-    let other = hire(&user, called("Dot")).await?;
+    let nano = hire(&user, space_of(&user), called("Pip")).await?;
+    let other = hire(&user, space_of(&user), called("Dot")).await?;
     let stranger = User::factory().create().await?;
     let _disk = storage::fake("local")?;
     app.swap(Sandbox::fake());

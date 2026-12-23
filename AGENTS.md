@@ -14,7 +14,8 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 
 ## Rules to keep
 
-- Every handler that takes a `Nano` must check `NanoPolicy::manage`. Other people's nanos are a 404.
+- A nano and its memory belong to a space, and everyone in the space may use them. `actions::spaces::role` is the one place that says who is in a space, and every policy asks it. Every handler that takes a `Nano` must check `NanoPolicy::manage`. Nanos of other spaces are a 404.
+- What costs money or opens an account stays with one person, never the space: connections, keys, sign-ins, usage, rules and modes. Routines are one person's too.
 - Work a nano does always goes through `runs::enqueue` (`enqueue_with_files` for a message with files), never straight to `NanoAgent`, so it survives a restart.
 - A run works for one person, `runs.user_id`, who isn't always the nano's owner. The model, key, connections, rules, mode and timezone come from that `Person`, never from the nano, and only they can answer what the run asks. A `Person` is made from someone signed in, or from something that's theirs, such as a run or a routine. What someone sets for one nano, its mode and its model, is in `nano_choices` and only counts for them. A message never joins a run for someone else, and only its writer's next run reads it if it was held.
 - Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens.
@@ -34,7 +35,7 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - Known limit: a nano, or a routine in run after run, can repeat outside content each time. Once the original is out of sight, the repeats count as clean.
 - A step's calls are answered together: a no covers all of them, and calls with an empty or repeated ID never run. Calls that need no check have already run by then.
 - What counts as a hidden character is written down twice, in `services/hidden.rs` and `resources/js/lib/reveal.ts`. Change both, and add the case to `tests/fixtures/hidden-characters.json`.
-- After saving something a page shows, call `Feed::changed`. Add the prop's name to `LIVE_PROPS` in `resources/js/lib/feed.ts`.
+- After saving something a page shows, call `Feed::changed`, or `space_changed` or `person_changed` for what isn't one nano's. Only that space's members, or that person, hear it. Whatever changes who is in a space calls `Feed::moved`, so open pages stop hearing about it. Add the prop's name to `LIVE_PROPS` in `resources/js/lib/feed.ts`.
 - A provider key never leaves the server. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
 - Requests to an address someone typed in must carry `Address::guard` or use the client from `Address::transport`, so they stay where that person may go. An address a server points to goes through `Address::follow` first.
 - Tools from connected servers are named `slug__tool`. Never name one of ours with two underscores in a row.

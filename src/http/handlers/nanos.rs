@@ -3,8 +3,8 @@ use laravel::prelude::*;
 use laravel::task;
 use laravel::validation::{Sometimes, invalid};
 
-use crate::actions;
 use crate::actions::nanos::{Edit, Profile};
+use crate::actions::{self, spaces};
 use crate::models::{ApprovalMode, Color, Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
@@ -13,6 +13,8 @@ use crate::services::sandbox::Sandbox;
 #[laravel::input]
 #[validate(authenticated)]
 pub struct NewNano {
+    /// The space the page was showing, which may not be the one they opened last.
+    pub space_id: u64,
     #[validate(required, max_length(60))]
     pub name: String,
     #[validate(max_length(80))]
@@ -63,8 +65,11 @@ pub async fn store(
     feed: Inject<Feed>,
     Valid(input): Valid<NewNano>,
 ) -> laravel::Result<Redirect> {
+    laravel::abort_unless(spaces::role(&user, input.space_id).await?.is_some(), 404)?;
+
     let nano = actions::nanos::hire(
         &user,
+        input.space_id,
         Profile {
             name: input.name,
             role: input.role.unwrap_or_default(),
@@ -74,7 +79,7 @@ pub async fn store(
         },
     )
     .await?;
-    feed.changed(user.id, nano.id);
+    feed.changed(&nano);
 
     Ok(redirect!(show, &nano))
 }
@@ -94,6 +99,8 @@ pub async fn show(
     Query(place): Query<Place>,
 ) -> laravel::Result<Page> {
     user.authorize(NanoPolicy::manage, &nano).await?;
+
+    spaces::open(&user, nano.space_id).await?;
 
     let chat = actions::chats::load(&nano).await?;
     let looked_at = nano.clone();
@@ -143,7 +150,7 @@ pub async fn update(
         seen: input.seen.unwrap_or_default(),
     };
 
-    if !actions::nanos::edit(&nano, &edit).await? {
+    if !actions::nanos::edit(&nano, &user, &edit).await? {
         invalid!(field.to_owned() => "This changed while you were editing.");
     }
 
@@ -151,7 +158,7 @@ pub async fn update(
         actions::nano_choices::set_mode(&nano, &user, *mode).await?;
     }
 
-    feed.changed(nano.user_id, nano.id);
+    feed.changed(&nano);
 
     Ok(Redirect::back())
 }
@@ -166,7 +173,7 @@ pub async fn destroy(
     let Some(worker) = runner.reserve(nano.id) else {
         return Err(laravel::abort_with(409, "Stop this nano before you delete it."));
     };
-    let (user_id, nano_id) = (nano.user_id, nano.id);
+    let gone = nano.clone();
 
     // Its own task, because closing the page would otherwise leave the nano half deleted...
     task::spawn(async move {
@@ -174,7 +181,7 @@ pub async fn destroy(
         let _worker = worker;
 
         actions::nanos::retire(nano, &sandbox, input.keep_memory.unwrap_or(false)).await?;
-        feed.changed(user_id, nano_id);
+        feed.changed(&gone);
 
         Ok::<_, laravel::Error>(())
     })

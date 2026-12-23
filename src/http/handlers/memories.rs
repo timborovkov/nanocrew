@@ -21,12 +21,20 @@ pub struct EditMemory {
     pub seen: String,
 }
 
-pub async fn store(nano: Nano, Valid(input): Valid<NewMemory>) -> laravel::Result<Redirect> {
-    reply(memories::save(nano.user_id, Some(nano.id), None, &input.text).await?)
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    nano: Nano,
+    Valid(input): Valid<NewMemory>,
+) -> laravel::Result<Redirect> {
+    reply(memories::save(nano.space_id, Some(nano.id), &user, &input.text).await?)
 }
 
-pub async fn update(memory: Memory, Valid(input): Valid<EditMemory>) -> laravel::Result<Redirect> {
-    reply(memories::correct(&memory, None, Some(&input.seen), &input.text).await?)
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    memory: Memory,
+    Valid(input): Valid<EditMemory>,
+) -> laravel::Result<Redirect> {
+    reply(memories::correct(&memory, &user, Some(&input.seen), &input.text).await?)
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, memory: Memory) -> laravel::Result<Redirect> {

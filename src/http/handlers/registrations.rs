@@ -1,11 +1,11 @@
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
-use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use subtle::ConstantTimeEq;
 
+use crate::actions::spaces::{self, NewAccount};
 use crate::config::services::Registration;
 use crate::http::handlers::nanos;
 use crate::models::User;
@@ -53,7 +53,7 @@ pub async fn store(auth: Auth<User>, Valid(form): Valid<SignUp>) -> laravel::Res
             invalid!(code => "That isn't the code.");
         }
 
-        create!(User {
+        spaces::create_account(NewAccount {
             name: &form.name,
             email: &form.email,
             password: &form.password,

@@ -1,7 +1,8 @@
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
+use laravel::model::create;
 
-use crate::models::{Nano, Person, User};
+use crate::models::{Nano, Person, Role, SpaceMember, User};
 
 /// Create a fresh application for tests, reading `.env.testing` or `.env` with the overrides below.
 pub fn create() -> Application {
@@ -9,34 +10,53 @@ pub fn create() -> Application {
 }
 
 pub fn configure() -> ApplicationBuilder {
-    crate::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_envs([
-            ("AI_PROVIDER", "anthropic"),
-            ("ANTHROPIC_API_KEY", "not-a-key"),
-            ("APP_ENV", "testing"),
-            ("APP_DEBUG", "true"),
-            ("ALLOW_REGISTRATION", "false"),
-            ("SIGN_UP_CODE", ""),
-            ("BCRYPT_ROUNDS", "4"),
-            ("BROADCAST_CONNECTION", "discard"),
-            ("CACHE_STORE", "memory"),
-            ("DB_CONNECTION", "sqlite"),
-            ("DATABASE_URL", "sqlite::memory:"),
-            ("FEATURE_STORE", "memory"),
-            ("INERTIA_SSR", "false"),
-            ("MAIL_MAILER", "log"),
-            ("OTEL_SDK_DISABLED", "true"),
-            ("QUEUE_CONNECTION", "sync"),
-            ("SEARCH_ENGINE", "database"),
-            ("SESSION_DRIVER", "memory"),
-            ("SMS_SENDER", "log"),
-            ("WORKFLOW_STORE", "memory"),
-        ])
-        .refresh_database()
+    configure_without_database().refresh_database()
+}
+
+/// For a test that brings a database of its own.
+pub fn configure_without_database() -> ApplicationBuilder {
+    crate::configure().for_testing(env!("CARGO_MANIFEST_DIR")).with_envs([
+        ("AI_PROVIDER", "anthropic"),
+        ("ANTHROPIC_API_KEY", "not-a-key"),
+        ("APP_ENV", "testing"),
+        ("APP_DEBUG", "true"),
+        ("ALLOW_REGISTRATION", "false"),
+        ("SIGN_UP_CODE", ""),
+        ("BCRYPT_ROUNDS", "4"),
+        ("BROADCAST_CONNECTION", "discard"),
+        ("CACHE_STORE", "memory"),
+        ("DB_CONNECTION", "sqlite"),
+        ("DATABASE_URL", "sqlite::memory:"),
+        ("FEATURE_STORE", "memory"),
+        ("INERTIA_SSR", "false"),
+        ("MAIL_MAILER", "log"),
+        ("OTEL_SDK_DISABLED", "true"),
+        ("QUEUE_CONNECTION", "sync"),
+        ("SEARCH_ENGINE", "database"),
+        ("SESSION_DRIVER", "memory"),
+        ("SMS_SENDER", "log"),
+        ("WORKFLOW_STORE", "memory"),
+    ])
 }
 
 /// Who hired a nano, for a test about someone who works alone.
 pub async fn owner(nano: &Nano) -> laravel::Result<Person> {
-    Ok(Person::from(&User::find_or_fail(nano.user_id).await?))
+    Ok(Person::from(&User::find_or_fail(nano.creator_id).await?))
+}
+
+/// The space a person made with a factory starts out in.
+pub fn space_of(user: &User) -> u64 {
+    user.memberships[0].space_id
+}
+
+/// Let someone into a space, without an invite.
+pub async fn join(user: &User, space_id: u64) -> laravel::Result<()> {
+    create!(SpaceMember {
+        space_id: space_id,
+        user: user,
+        role: Role::Member,
+    })
+    .await?;
+
+    Ok(())
 }

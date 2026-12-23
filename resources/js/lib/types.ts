@@ -3,11 +3,29 @@ export interface SharedProps {
     [key: string]: unknown;
     appName: string;
     userName: string | null;
+    /** The one on screen. */
+    space: Space;
+    /** All the ones they're in. */
+    spaces: Space[];
     crew: Member[];
     archived: Archived[];
     mainModel: MainModel | null;
     /** Empty until the browser has said where they are. */
     timezone: string | null;
+}
+
+/** A space, and what someone is in it. */
+export interface Space {
+    id: number;
+    name: string;
+    role: 'owner' | 'member';
+}
+
+/** A nano to choose, from any of someone's spaces. */
+export interface Pickable {
+    id: number;
+    name: string;
+    space_id: number;
 }
 
 export type ApprovalMode = 'ask' | 'auto' | 'never';
@@ -326,6 +344,7 @@ export type FeedEvent =
     | { type: 'connected' }
     | { type: 'changed'; nano_id: number }
     | { type: 'shared_changed' }
+    | { type: 'moved' }
     | { type: 'draft'; nano_id: number; draft: Draft };
 
 /** What some calls to models took. */

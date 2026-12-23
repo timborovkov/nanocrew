@@ -37,7 +37,7 @@ pub async fn update(
         approval_mode: input.mode
     })
     .await?;
-    feed.shared_changed(user.id);
+    feed.person_changed(&user);
 
     Ok(redirect!(index))
 }

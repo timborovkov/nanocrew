@@ -13,7 +13,7 @@ use laravel::testing::prelude::*;
 
 async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let factory = Nano::factory().for_(Nano::user, &user);
+    let factory = Nano::factory().of(&user);
     let nano = if trusted { factory.trusted() } else { factory }.create().await?;
 
     app::actions::nanos::open_conversation(&nano).await?;

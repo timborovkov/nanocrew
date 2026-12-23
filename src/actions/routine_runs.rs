@@ -100,7 +100,7 @@ async fn start_if_due(routine_id: u64) -> laravel::Result<()> {
 
     match started {
         Some((nano, Start::Started)) => runs::start(&nano).await,
-        Some((nano, _)) => routines::announce(nano.user_id, nano.id).await,
+        Some((nano, _)) => routines::announce(nano.id).await,
         None => Ok(()),
     }
 }

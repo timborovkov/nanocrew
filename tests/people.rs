@@ -14,16 +14,12 @@ use app::models::{
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{join, owner, space_of};
 use laravel::ai::{self, Agent, Reply};
-use laravel::db::{self, values};
+use laravel::db::{self};
 use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
-use serde_json::Value;
-
-#[path = "../database/migrations/2026_12_25_120000_say_whose_runs_they_are.rs"]
-mod say_whose_runs_they_are;
 
 fn with_a_server_key() -> Application {
     app::testing::configure()
@@ -35,7 +31,8 @@ fn with_a_server_key() -> Application {
 async fn shared() -> laravel::Result<(User, User, Nano)> {
     let ann = User::factory().create().await?;
     let ben = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &ann).create().await?;
+    join(&ben, space_of(&ann)).await?;
+    let nano = Nano::factory().of(&ann).create().await?;
     open_conversation(&nano).await?;
 
     Ok((ann, ben, nano))
@@ -361,78 +358,6 @@ async fn a_routine_works_for_whoever_set_it_up(_app: Application) -> laravel::Re
 
     let next = routine.next_run_at.expect("a time").to_zoned_datetime(ben.zone());
     assert_eq!(next.strftime("%H:%M").to_string(), "08:00");
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn earlier_runs_belong_to_who_hired_the_nano(_app: Application) -> laravel::Result<()> {
-    let (ann, ben, nano) = shared().await?;
-    let other = Nano::factory().for_(Nano::user, &ben).create().await?;
-
-    for (nano, prompt) in [(&nano, "one"), (&other, "two"), (&nano, "three")] {
-        create!(Run {
-            nano: nano,
-            user_id: nano.user_id,
-            trigger: Trigger::Message,
-            status: RunStatus::Waiting,
-            prompt: prompt,
-            prompt_saved: true,
-            steers: false,
-            outside: true,
-            attempts: 2,
-        })
-        .await?;
-    }
-    let first = all_runs(&nano).await?.remove(0);
-    db::table("uploads")
-        .insert(
-            values! { nano_id: nano.id, run_id: first.id, name: "a.txt", media_type: "text/plain", size: 1, path: "a" },
-        )
-        .await?;
-    db::table("unread_tools")
-        .insert(values! { nano_id: nano.id, run_id: first.id, mcp_tool_id: 1, fingerprint: "f" })
-        .await?;
-    let rows = async || -> laravel::Result<Value> {
-        let mut rows = serde_json::to_value(Run::query().order_by(Run::id.asc()).get().await?)?;
-        for row in rows.as_array_mut().expect("rows") {
-            row.as_object_mut().expect("a row").remove("user_id");
-        }
-        Ok(rows)
-    };
-    let before = rows().await?;
-
-    db::default_connection()?
-        .schema()
-        .without_foreign_key_constraints(async |tx| {
-            tx.schema()
-                .alter("runs", |table| {
-                    table.rename_column("user_id", "before");
-                })
-                .await?;
-
-            say_whose_runs_they_are::migrate(tx).await
-        })
-        .await?;
-
-    assert_eq!(rows().await?, before);
-    assert_eq!(
-        Run::query().order_by(Run::id.asc()).pluck(Run::user_id).await?,
-        [ann.id, ben.id, ann.id]
-    );
-    assert_eq!(db::table("uploads").count().await?, 1);
-    assert_eq!(db::table("unread_tools").count().await?, 1);
-    assert!(
-        db::table("runs")
-            .update(values! { user_id: None::<u64> })
-            .await
-            .is_err(),
-        "every run is someone's"
-    );
-    assert!(
-        db::table("runs").update(values! { user_id: 999 }).await.is_err(),
-        "and that person exists"
-    );
 
     Ok(())
 }

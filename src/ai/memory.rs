@@ -69,7 +69,7 @@ pub async fn remember(
     let nano = &agent.nano;
     let keeper = (!shared.unwrap_or(false)).then_some(nano.id);
 
-    match memories::save(nano.user_id, keeper, author(agent), written(&fact)?).await? {
+    match memories::save(nano.space_id, keeper, author(agent), written(&fact)?).await? {
         Saved::Known => Ok("You already had this one.".to_owned()),
         saved => outcome(saved, "Remembered."),
     }
@@ -128,7 +128,7 @@ pub async fn recall_memory(
     agent.check(&call, "recall_memory", json!({})).await?;
 
     let mut all = memories::own(&agent.nano).await?;
-    all.extend(memories::shared(agent.nano.user_id).await?);
+    all.extend(memories::shared(agent.nano.space_id).await?);
 
     let found: Vec<_> = ranked(all.iter().collect(), &query)
         .into_iter()
@@ -167,6 +167,7 @@ async fn show(agent: &NanoAgent, memories: &[&Memory]) -> laravel::Result<()> {
 
 fn author(agent: &NanoAgent) -> Author {
     Author {
+        person: agent.gate.person(),
         nano_id: Some(agent.nano.id),
         unchecked: agent.gate.saves_unchecked(),
     }
@@ -201,7 +202,7 @@ fn outcome(saved: Saved, done: &str) -> laravel::Result<String> {
 async fn find(nano: &Nano, id: u64) -> laravel::Result<Memory> {
     Memory::find(id)
         .await?
-        .filter(|memory| memory.user_id == nano.user_id && memory.nano_id.is_none_or(|owner| owner == nano.id))
+        .filter(|memory| memory.space_id == nano.space_id && memory.nano_id.is_none_or(|owner| owner == nano.id))
         .ok_or_else(|| laravel::abort_with(404, "There's no entry with that id."))
 }
 
@@ -209,7 +210,7 @@ async fn find(nano: &Nano, id: u64) -> laravel::Result<Memory> {
 pub async fn include(agent: &NanoAgent, step: PendingStep) -> laravel::Result<PendingStep> {
     let nano = &agent.nano;
     let own = memories::own(nano).await?;
-    let shared = memories::shared(nano.user_id).await?;
+    let shared = memories::shared(nano.space_id).await?;
 
     if own.is_empty() && shared.is_empty() {
         return Ok(step);

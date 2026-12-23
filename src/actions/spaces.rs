@@ -1,0 +1,127 @@
+//! Who is in which space, and so who may see and change what's there.
+
+use laravel::db::{self, FromRow};
+use laravel::hash::Password;
+use laravel::model::{create, update};
+use serde::Serialize;
+
+use crate::models::{Nano, Person, Role, Space, SpaceMember, User};
+
+/// What someone is in a space, or nothing if it's not theirs to see. Every check of whether someone
+/// belongs somewhere ends up here.
+pub async fn role(person: impl Into<Person>, space_id: u64) -> laravel::Result<Option<Role>> {
+    let person_id = person.into().id();
+
+    db::query!(
+        "SELECT space_members.role FROM space_members
+        JOIN spaces ON spaces.id = space_members.space_id
+        WHERE space_members.user_id = {person_id} AND space_members.space_id = {space_id}
+            AND spaces.deleted_at IS NULL"
+    )
+    .scalar()
+    .await
+}
+
+/// A space, as one of its members sees it.
+#[derive(Clone, Debug, Serialize, FromRow)]
+pub struct SpaceCard {
+    pub id: u64,
+    pub name: String,
+    pub role: Role,
+}
+
+/// The spaces someone is in, oldest first.
+pub async fn of(person: impl Into<Person>) -> laravel::Result<Vec<SpaceCard>> {
+    let person_id = person.into().id();
+
+    db::query!(
+        "SELECT spaces.id, spaces.name, space_members.role FROM space_members
+        JOIN spaces ON spaces.id = space_members.space_id
+        WHERE space_members.user_id = {person_id} AND spaces.deleted_at IS NULL
+        ORDER BY space_members.id"
+    )
+    .select_as()
+    .await
+}
+
+/// A nano to pick, from any of someone's spaces.
+#[derive(Serialize)]
+pub struct Choice {
+    id: u64,
+    name: String,
+    space_id: u64,
+}
+
+/// The nanos someone may choose from for something that's only theirs, like a connection.
+pub async fn choices(person: impl Into<Person>) -> laravel::Result<Vec<Choice>> {
+    Ok(nanos_of(person)
+        .await?
+        .into_iter()
+        .filter(|nano| nano.archived_at.is_none())
+        .map(|nano| Choice {
+            id: nano.id,
+            name: nano.name,
+            space_id: nano.space_id,
+        })
+        .collect())
+}
+
+/// All the nanos someone may use, in any of their spaces, oldest first.
+pub async fn nanos_of(person: impl Into<Person>) -> laravel::Result<Vec<Nano>> {
+    let spaces: Vec<u64> = of(person).await?.into_iter().map(|space| space.id).collect();
+
+    Nano::query()
+        .filter(Nano::space_id.is_in(spaces))
+        .order_by(Nano::id.asc())
+        .get()
+        .await
+}
+
+/// The space someone is looking at: the one they opened last, or else their first.
+pub async fn current(user: &User) -> laravel::Result<SpaceCard> {
+    let mut spaces = of(user).await?;
+    let opened = spaces.iter().position(|space| Some(space.id) == user.space_id);
+
+    if spaces.is_empty() {
+        return Err(laravel::abort_with(500, "This account has no space."));
+    }
+
+    Ok(spaces.swap_remove(opened.unwrap_or_default()))
+}
+
+/// Remember which space someone is looking at.
+pub async fn open(user: &User, space_id: u64) -> laravel::Result<()> {
+    if user.space_id != Some(space_id) {
+        update!(User::query().filter(User::id.eq(user.id)) {
+            space_id: Some(space_id),
+        })
+        .await?;
+    }
+
+    Ok(())
+}
+
+/// Someone new.
+pub struct NewAccount<'a> {
+    pub name: &'a str,
+    pub email: &'a str,
+    pub password: &'a Password,
+}
+
+/// Create an account, and the space that's only that person's. Every account is made here.
+pub async fn create_account(account: NewAccount<'_>) -> laravel::Result<User> {
+    let start: String = account.name.chars().take(50).collect();
+
+    create!(User {
+        name: account.name,
+        email: account.email,
+        password: account.password,
+        memberships: [SpaceMember {
+            space: Space {
+                name: format!("{start}'s space")
+            },
+            role: Role::Owner,
+        }],
+    })
+    .await
+}

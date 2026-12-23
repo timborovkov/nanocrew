@@ -17,7 +17,7 @@ const PRICES: &str = "https://models.dev/*";
 
 async fn nano() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
 
     open_conversation(&nano).await?;
 
@@ -26,7 +26,7 @@ async fn nano() -> laravel::Result<(User, Nano)> {
 
 async fn used(nano: &Nano, provider: Provider, model: &str, input: u64) -> laravel::Result<UsageRecord> {
     create!(UsageRecord {
-        user_id: nano.user_id,
+        user_id: nano.creator_id,
         nano_id: nano.id,
         nano_name: nano.name.clone(),
         connection_id: None::<u64>,
@@ -310,7 +310,7 @@ async fn prices_wait_until_the_list_can_be_reached(app: Application) -> laravel:
 #[laravel::test]
 async fn the_page_adds_up_only_your_own_usage(app: Application) -> laravel::Result<()> {
     let (user, pip) = nano().await?;
-    let other = Nano::factory().for_(Nano::user, &user).create().await?;
+    let other = Nano::factory().of(&user).create().await?;
     let (_, stranger) = nano().await?;
     let _http = fake_prices();
 

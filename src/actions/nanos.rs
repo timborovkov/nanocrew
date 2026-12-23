@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 
 use crate::actions::transcripts::Transcript;
 use crate::actions::{routine_runs, routines, runs, steering, uploads};
-use crate::models::{Color, LeftoverComputer, Memory, Nano, Run, RunStatus, UsageRecord, User};
+use crate::models::{Color, LeftoverComputer, Memory, Nano, Person, Run, RunStatus, UsageRecord, User};
 use crate::services::sandbox::Sandbox;
 
 /// The participant type stored conversations are filed under.
@@ -32,13 +32,16 @@ pub struct Edit {
     pub seen: String,
 }
 
-pub async fn hire(user: &User, profile: Profile) -> laravel::Result<Nano> {
+/// Hire a nano into a space. The caller makes sure it's one of theirs.
+pub async fn hire(user: &User, space_id: u64, profile: Profile) -> laravel::Result<Nano> {
     let conversation_id = laravel::str::uuid7().to_string();
     let sandbox = format!("nanocrew-{}", laravel::str::uuid7());
 
     db::transaction(async |_tx| {
         let nano = create!(Nano {
-            user: user,
+            space_id: space_id,
+            creator: user,
+            job_by: Some(user.id),
             name: &profile.name,
             role: &profile.role,
             job: &profile.job,
@@ -76,7 +79,9 @@ pub async fn open_conversation(nano: &Nano) -> laravel::Result<()> {
 /// Change parts of a profile.
 ///
 /// Returns false, and changes nothing, if a text has moved on from what the owner saw.
-pub async fn edit(nano: &Nano, edit: &Edit) -> laravel::Result<bool> {
+pub async fn edit(nano: &Nano, person: impl Into<Person>, edit: &Edit) -> laravel::Result<bool> {
+    let person = person.into();
+
     db::transaction(async |_tx| {
         let nano = Nano::find_or_fail(nano.id).await?;
 
@@ -98,11 +103,14 @@ pub async fn edit(nano: &Nano, edit: &Edit) -> laravel::Result<bool> {
         let mut nano = nano;
         let (name, role, job) = (nano.name.clone(), nano.role.clone(), nano.job.clone());
         let (color, glyph) = (nano.color, nano.glyph);
+        let rewritten = edit.job.as_ref().is_some_and(|new| *new != job);
+        let job_by = if rewritten { Some(person.id()) } else { nano.job_by };
 
         update!(nano {
             name: edit.name.clone().unwrap_or(name),
             role: edit.role.clone().unwrap_or(role),
             job: edit.job.clone().unwrap_or(job),
+            job_by: job_by,
             color: edit.color.unwrap_or(color),
             glyph: edit.glyph.unwrap_or(glyph),
         })

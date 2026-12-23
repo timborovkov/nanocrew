@@ -9,7 +9,7 @@ use tokio::sync::Notify;
 use crate::actions::transcripts::Draft;
 use crate::actions::{runs, usage};
 use crate::models::{Nano, Run, RunStatus};
-use crate::services::feed::{Feed, FeedEvent};
+use crate::services::feed::{Audience, Feed, FeedEvent};
 
 const MAX_ATTEMPTS: u32 = 3;
 
@@ -44,8 +44,7 @@ impl Default for Active {
 pub struct Progress {
     runner: Runner,
     feed: Inject<Feed>,
-    user_id: u64,
-    nano_id: u64,
+    nano: Nano,
 }
 
 /// The only one allowed to act on a nano. Dropping it frees the nano, even after a panic.
@@ -154,8 +153,7 @@ impl Worker {
                 let progress = Progress {
                     runner: self.runner.clone(),
                     feed: laravel::resolve::<Feed>().await?,
-                    user_id: nano.user_id,
-                    nano_id: nano.id,
+                    nano: nano.clone(),
                 };
 
                 let done = runs::execute(run, nano, &progress).await;
@@ -201,22 +199,22 @@ impl Drop for Worker {
 
 impl Progress {
     pub fn changed(&self) {
-        self.feed.changed(self.user_id, self.nano_id);
+        self.feed.changed(&self.nano);
     }
 
     /// `changed`, for a callback that outlives this borrow.
     pub fn announcer(&self) -> impl Fn() + Clone + Send + Sync + 'static {
-        let (feed, user_id, nano_id) = (self.feed.clone(), self.user_id, self.nano_id);
+        let (feed, nano) = (self.feed.clone(), self.nano.clone());
 
-        move || feed.changed(user_id, nano_id)
+        move || feed.changed(&nano)
     }
 
     pub fn publish_draft(&self, draft: Draft) {
         self.save_draft(draft.clone());
         self.feed.publish(
-            self.user_id,
+            Audience::Space(self.nano.space_id),
             FeedEvent::Draft {
-                nano_id: self.nano_id,
+                nano_id: self.nano.id,
                 draft,
             },
         );
@@ -225,7 +223,7 @@ impl Progress {
     /// Update the draft without sending it, for when saved messages have replaced it.
     pub fn save_draft(&self, draft: Draft) {
         self.runner.with_active(|active| {
-            if let Some(worker) = active.get_mut(&self.nano_id) {
+            if let Some(worker) = active.get_mut(&self.nano.id) {
                 worker.draft = draft;
             }
         });
@@ -235,7 +233,7 @@ impl Progress {
     pub async fn stopped(&self) {
         let stop = self
             .runner
-            .with_active(|active| active.get(&self.nano_id).map(|worker| Arc::clone(&worker.stop)));
+            .with_active(|active| active.get(&self.nano.id).map(|worker| Arc::clone(&worker.stop)));
 
         match stop {
             Some(stop) => stop.notified().await,

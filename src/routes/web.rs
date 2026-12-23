@@ -75,7 +75,7 @@ pub fn routes(route: &mut Router) {
         route.get("/settings", settings::index);
         route.get("/settings/appearance", settings::appearance);
         route.get("/settings/memory", shared_memories::index);
-        route.post("/settings/memory", shared_memories::store);
+        route.post("/spaces/{space}/memories", shared_memories::store);
         route.get("/settings/usage", usage::index);
         route.get("/settings/models", model_connections::index);
         route.post("/settings/models", model_connections::store);

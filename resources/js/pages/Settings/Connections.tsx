@@ -12,15 +12,16 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { PRESETS, firstChoice, toolCount } from '@/lib/connections';
 import type { Preset } from '@/lib/connections';
-import type { Server, SharedProps } from '@/lib/types';
+import type { Pickable, Server, SharedProps } from '@/lib/types';
 
 interface Props {
     servers: Server[];
+    nanos: Pickable[];
     redirectAddress: string;
 }
 
-export default function Connections({ servers, redirectAddress }: Props) {
-    const { flash, props, url } = usePage<SharedProps>();
+export default function Connections({ servers, nanos, redirectAddress }: Props) {
+    const { flash, url } = usePage<SharedProps>();
     const [adding, setAdding] = useState<Preset | null>(null);
     // Kept, because the page reads its props again soon after it opens, and these are gone then...
     const [{ problem, nano_ids: picked }] = useState(flash);
@@ -52,7 +53,7 @@ export default function Connections({ servers, redirectAddress }: Props) {
                     key={adding.id}
                     preset={adding}
                     redirectAddress={redirectAddress}
-                    access={firstChoice(props.crew, url, picked)}
+                    access={firstChoice(nanos, url, picked)}
                     onClose={() => setAdding(null)}
                 />
             ) : (

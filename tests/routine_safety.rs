@@ -10,7 +10,7 @@ use app::ai::NanoAgent;
 use app::models::{ApprovalMode, ModelConnection, Nano, Routine, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{owner, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::http::client::{self, Request};
@@ -44,7 +44,7 @@ async fn nano(app: &Application, trusted: bool) -> laravel::Result<(User, Nano)>
     app.travel_to(at(FRIDAY));
 
     let user = User::factory().create().await?;
-    let factory = Nano::factory().for_(Nano::user, &user);
+    let factory = Nano::factory().of(&user);
     let nano = if trusted { factory.trusted() } else { factory }.create().await?;
     open_conversation(&nano).await?;
 
@@ -647,7 +647,7 @@ async fn the_sidebar_does_not_show_an_instruction_as_a_message(app: Application)
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    let crew = serde_json::to_value(crew::load(&user).await?)?;
+    let crew = serde_json::to_value(crew::load(space_of(&user)).await?)?;
     assert_eq!(crew[0]["preview"], "Routine started: News");
 
     routine_runs::stop(&routine).await?;

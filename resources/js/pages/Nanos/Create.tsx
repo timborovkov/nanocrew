@@ -1,4 +1,4 @@
-import { Head, useForm } from '@inertiajs/react';
+import { Head, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
@@ -12,10 +12,12 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Textarea } from '@/components/ui/textarea';
 import { STARTERS, switchStarter } from '@/lib/starters';
 import type { Profile } from '@/lib/starters';
+import type { SharedProps } from '@/lib/types';
 
 export default function Create() {
     const [starter, setStarter] = useState<Profile>(STARTERS[0]);
-    const { data, setData, post, processing, errors } = useForm<Profile>(STARTERS[0]);
+    const { space } = usePage<SharedProps>().props;
+    const { data, setData, post, transform, processing, errors } = useForm<Profile>(STARTERS[0]);
 
     function pick(next: Profile) {
         setData(switchStarter(data, starter, next));
@@ -24,6 +26,7 @@ export default function Create() {
 
     function create(event: FormEvent) {
         event.preventDefault();
+        transform((profile) => ({ ...profile, space_id: space.id }));
         post('/nanos');
     }
 

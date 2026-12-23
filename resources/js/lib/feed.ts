@@ -146,6 +146,9 @@ function notify(): void {
 }
 
 const LIVE_PROPS = [
+    'space',
+    'spaces',
+    'nanos',
     'crew',
     'archived',
     'chat',

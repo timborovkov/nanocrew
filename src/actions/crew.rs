@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::{previews, runs};
-use crate::models::{Color, Nano, Run, RunStatus, User};
+use crate::models::{Color, Nano, Run, RunStatus};
 
 const PREVIEW_CHARS: usize = 120;
 
@@ -86,11 +86,9 @@ impl Latest {
     }
 }
 
-pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
-    let user_id = user.id;
-
+pub async fn load(space_id: u64) -> laravel::Result<Vec<Member>> {
     let nanos = Nano::query()
-        .filter(Nano::user_id.eq(user_id))
+        .filter(Nano::space_id.eq(space_id))
         .filter(Nano::archived_at.is_null())
         .order_by(Nano::id.asc())
         .get()
@@ -104,7 +102,7 @@ pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
         FROM agent_conversation_messages WHERE id IN (
             SELECT MAX(messages.id) FROM agent_conversation_messages AS messages
             JOIN nanos ON nanos.conversation_id = messages.conversation_id
-            WHERE nanos.user_id = {user_id} AND messages.role IN ('user', 'assistant') AND messages.content != ''
+            WHERE nanos.space_id = {space_id} AND messages.role IN ('user', 'assistant') AND messages.content != ''
             GROUP BY messages.conversation_id
         )"
     )
@@ -134,9 +132,9 @@ pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
         .collect())
 }
 
-pub async fn archived(user: &User) -> laravel::Result<Vec<Archived>> {
+pub async fn archived(space_id: u64) -> laravel::Result<Vec<Archived>> {
     let nanos = Nano::query()
-        .filter(Nano::user_id.eq(user.id))
+        .filter(Nano::space_id.eq(space_id))
         .filter(!Nano::archived_at.is_null())
         .order_by(Nano::archived_at.desc())
         .get()

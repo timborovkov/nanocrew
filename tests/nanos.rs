@@ -7,10 +7,10 @@ use app::actions::runs;
 use app::actions::transcripts::Transcript;
 use app::ai::NanoAgent;
 use app::models::{LeftoverComputer, Nano, Run, RunStatus, Trigger, User};
-use app::services::feed::{Feed, FeedEvent};
+use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{owner, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::model::create;
@@ -81,7 +81,7 @@ async fn statuses(nano: &Nano) -> laravel::Result<Vec<RunStatus>> {
 
 async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let factory = Nano::factory().for_(Nano::user, &user);
+    let factory = Nano::factory().of(&user);
     let nano = if trusted { factory.trusted() } else { factory }.create().await?;
 
     open_conversation(&nano).await?;
@@ -105,13 +105,13 @@ async fn a_user_hires_a_nano(app: Application) -> laravel::Result<()> {
 
     app.post("/nanos")
         .acting_as(&user)
-        .json(json!({ "name": "Pip", "job": "Sort my notes." }))
+        .json(json!({ "space_id": space_of(&user), "name": "Pip", "job": "Sort my notes." }))
         .await
         .assert_redirect();
 
     let nano = Nano::query().first_or_fail().await?;
 
-    assert_eq!((nano.user_id, nano.name.as_str()), (user.id, "Pip"));
+    assert_eq!((nano.creator_id, nano.name.as_str()), (user.id, "Pip"));
 
     Ok(())
 }
@@ -196,7 +196,7 @@ async fn only_the_owner_hears_about_changes(app: Application) -> laravel::Result
 
     let first = events.try_recv().expect("an event");
 
-    assert_eq!(first.user_id, user.id);
+    assert_eq!(first.audience, Audience::Space(space_of(&user)));
     assert!(matches!(first.event, FeedEvent::Changed { nano_id } if nano_id == nano.id));
 
     Ok(())
@@ -383,7 +383,7 @@ async fn a_run_that_keeps_getting_cut_off_is_given_up_on(app: Application) -> la
 
     create!(Run {
         nano: &nano,
-        user_id: nano.user_id,
+        user_id: nano.creator_id,
         trigger: Trigger::Message,
         status: RunStatus::Running,
         prompt: "Hi",
@@ -541,6 +541,7 @@ async fn deleting_a_nano_removes_its_conversation(app: Application) -> laravel::
     let user = User::factory().create().await?;
     let nano = hire(
         &user,
+        space_of(&user),
         Profile {
             name: "Pip".to_owned(),
             ..Profile::default()

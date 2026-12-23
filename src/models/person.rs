@@ -1,4 +1,4 @@
-use super::{ApprovalRule, McpServer, Routine, Run, User};
+use super::{ApprovalRule, McpServer, ModelConnection, Routine, Run, UsageRecord, User};
 
 /// Whose models, keys, connections, rules and timezone count, and whose yes.
 ///
@@ -41,5 +41,17 @@ impl From<&McpServer> for Person {
 impl From<&ApprovalRule> for Person {
     fn from(rule: &ApprovalRule) -> Self {
         Self(rule.user_id)
+    }
+}
+
+impl From<&UsageRecord> for Person {
+    fn from(record: &UsageRecord) -> Self {
+        Self(record.user_id)
+    }
+}
+
+impl From<&ModelConnection> for Person {
+    fn from(connection: &ModelConnection) -> Self {
+        Self(connection.user_id)
     }
 }

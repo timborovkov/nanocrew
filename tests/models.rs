@@ -48,7 +48,7 @@ fn anthropic_says(text: &str) -> String {
 }
 
 async fn crew_of(user: &User) -> laravel::Result<Nano> {
-    let nano = Nano::factory().for_(Nano::user, user).create().await?;
+    let nano = Nano::factory().of(user).create().await?;
     open_conversation(&nano).await?;
 
     Ok(nano)

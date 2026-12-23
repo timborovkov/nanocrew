@@ -51,7 +51,7 @@ pub async fn approvals(
         approval_model_name: model,
     })
     .await?;
-    feed.shared_changed(user.id);
+    feed.person_changed(&user);
 
     Ok(redirect!(approval_settings::index))
 }
@@ -67,7 +67,7 @@ pub async fn nano(
 
     let model = read(&user, input).await?;
     nano_choices::set_model(&nano, &user, model).await?;
-    feed.changed(nano.user_id, nano.id);
+    feed.changed(&nano);
 
     Ok(redirect!(nanos::show, &nano))
 }

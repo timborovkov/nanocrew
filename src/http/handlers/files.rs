@@ -59,7 +59,7 @@ pub async fn store(
         .add_file(&nano.sandbox, path.trim_start_matches('/'), &bytes)
         .await
         .map_err(computer_error)?;
-    feed.changed(nano.user_id, nano.id);
+    feed.changed(&nano);
 
     Ok(Redirect::back())
 }
@@ -78,7 +78,7 @@ pub async fn destroy(
         .delete_file(&nano.sandbox, &path)
         .await
         .map_err(computer_error)?;
-    feed.changed(nano.user_id, nano.id);
+    feed.changed(&nano);
 
     Ok(Redirect::back())
 }
