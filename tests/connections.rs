@@ -501,6 +501,7 @@ async fn a_question_is_about_the_connection_of_who_was_asked(app: Application) -
     runs::enqueue(&nano, &ben, Trigger::Message, "What do I need?").await?;
     settle(&nano).await?;
     assert_eq!(status(&nano).await?, RunStatus::Waiting);
+    assert_eq!(outdated(&nano).await?, 0);
     drop(fake);
 
     // Ann, who hired the nano, has no such tool...
