@@ -24,8 +24,17 @@ const UNFINISHED: &str = ".unfinished-";
 /// Where a restore's database and key wait to be moved. `docker/start.sh` knows this name.
 const READY: &str = ".restoring";
 
-/// The names of the volumes a restore makes, and of those it replaces.
-const VOLUMES: &str = "volumes";
+/// What's left of a restore once its backup is in place, until the computers it replaced are gone.
+const REPLACED: &str = ".replaced-";
+
+/// Where a backup is unpacked in such a folder.
+const STAGED: &str = "backup";
+
+/// The names of the computers a restore made. They're in the way unless its backup got in place.
+const MADE: &str = "volumes";
+
+/// The names of the computers a restore replaces. They're in use until its backup is in place.
+const OLD: &str = "replaced";
 
 pub struct Backup {
     pub path: PathBuf,
@@ -235,14 +244,14 @@ pub async fn restore(
     // Nothing else restores here now, so any that are left were killed. What can't be removed is tried
     // again at the end, and the owner hears of it then...
     if !is_damaged {
-        let _ = clear_leftovers(&home, sandbox.workspaces(), own.sandboxes()).await;
+        let _ = clear_leftovers(database, &live, sandbox.workspaces(), &own.sandboxes()).await;
     } else {
         // Some of the volumes they list may be in use, and nothing says which. So those stay...
-        clear_leftovers(&home, None, BTreeSet::new()).await?;
+        clear_leftovers(database, &live, None, &BTreeSet::new()).await?;
     }
 
     let unfinished = Unfinished::new(&home)?;
-    let staged = unfinished.0.join("backup");
+    let staged = unfinished.0.join(STAGED);
     let max_bytes = options.max_bytes;
 
     let (about, staged) = task::spawn_blocking(move || -> laravel::Result<_> {
@@ -333,8 +342,9 @@ pub async fn restore(
     if workspaces.is_some() {
         // Only this install's own. Names in the backup could be those of another install...
         let replaced = own.sandboxes().into_iter().filter(|name| !strangers.contains(name));
-        let volumes: Vec<String> = new_names.values().cloned().chain(replaced).collect();
-        fs::write(unfinished.0.join(VOLUMES), volumes.join("\n"))?;
+        let made: Vec<String> = new_names.values().cloned().collect();
+        fs::write(unfinished.0.join(OLD), replaced.collect::<Vec<_>>().join("\n"))?;
+        fs::write(unfinished.0.join(MADE), made.join("\n"))?;
     }
 
     if !strangers.is_empty() {
@@ -372,18 +382,18 @@ pub async fn restore(
             empty_log(&live).await?;
         }
 
-        switch(&live, &new_database, new_key.as_deref(), &key_file, aside.as_deref())
+        switch(&live, &unfinished.0, new_key.as_deref(), &key_file, aside.as_deref())
     }
     .await;
 
-    // From here on `clear_leftovers` removes it, because it lists the new volumes...
+    // From here on `clear_leftovers` removes it, because it knows which computers can go...
     unfinished.keep();
     let used = if switched.is_ok() { used } else { own.sandboxes() };
     let mut left = Vec::new();
 
-    if let Err(error) = clear_leftovers(&home, sandbox.workspaces(), used.clone()).await {
-        left.push(format!("Cleaning up didn't work: {error}"));
-        left.extend(left_behind(&home, &used));
+    match clear_leftovers(database, &live, sandbox.workspaces(), &used).await {
+        Ok(kept) => left.extend(kept),
+        Err(error) => left.push(format!("Cleaning up didn't work: {error}")),
     }
 
     let key_moved = match switched {
@@ -402,13 +412,13 @@ pub async fn restore(
         ));
     }
 
-    if let Some(aside) = &aside {
+    if aside.is_some() {
         warnings.push(format!(
-            "The database here was damaged, so Nanocrew can't tell which computers its nanos had. Those are still there. \
-             `docker volume ls --filter name=nanocrew-` lists every nano's on this machine, with the ones that are in \
-             use. The damaged database is now {}. It has private data, so once you don't need it, delete it and any file \
-             beside it that starts the same.",
-            aside.display()
+            "The database here was damaged, so Nanocrew can't tell which computers its nanos had. Those are still \
+             there. `docker volume ls --filter name=nanocrew-` lists every nano's on this machine, with the ones that \
+             are in use. Every damaged database is kept, with private data in it: {}. Once you don't need them, delete \
+             them and any file beside them that starts the same.",
+            damaged_ones(&live)?.join(" and ")
         ));
     }
 
@@ -432,7 +442,8 @@ pub async fn restore(
 
         return Err(Error::msg(format!(
             "The backup is in place, but its key isn't, so saved keys can't be read yet: {error}. Starting Nanocrew's \
-             image tries again, or move {} to {} yourself. Don't delete it, because it may be the only copy.\n{}",
+             image tries again. To do it yourself, first rename the app.key that's there, if any, and then move {} to \
+             {}. Don't delete either, because each may be the only copy.\n{}",
             waiting.display(),
             key_file.display(),
             [warnings, left].concat().join("\n")
@@ -554,23 +565,50 @@ fn add_files(from: &Path, to: &Path) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Remove what restores left beside the database, with the volumes they made or replaced. The ones
-/// in `used` stay.
-async fn clear_leftovers(home: &Path, workspaces: Option<Workspaces>, used: BTreeSet<String>) -> laravel::Result<()> {
-    let home = home.to_path_buf();
+/// Remove what restores left beside the database, with the computers that nobody uses anymore. Says what
+/// has to stay, and why.
+///
+/// A computer is only deleted when a restore made it and never got in place, or replaced it and did.
+/// Those in `used` stay whatever a list says, and so do any that another database there may name.
+async fn clear_leftovers(
+    database: &DatabaseManager,
+    live: &Path,
+    workspaces: Option<Workspaces>,
+    used: &BTreeSet<String>,
+) -> laravel::Result<Vec<String>> {
+    let home = live.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let ready = home.join(READY);
+
+    if ready.is_dir() && !is_held(&ready) && !has_only_a_key(&ready) {
+        retire(&home)?;
+    }
+
+    let lists_any = workspaces.is_some() && !lists_in(&home)?.is_empty();
+    let others = if lists_any {
+        Others::beside(database, live).await?
+    } else {
+        Others::default()
+    };
+    let used = used.clone();
 
     task::spawn_blocking(move || {
-        let mut failed = None;
+        let mut said = Vec::new();
+        let mut kept = used.clone();
 
-        for mut folder in leftovers_in(&home)? {
-            if folder == home.join(READY) {
-                folder = retire(&home)?;
-            }
-
-            let removed = || -> laravel::Result<()> {
+        for folder in leftovers_in(&home)? {
+            let mut removed = || -> laravel::Result<()> {
                 if let Some(workspaces) = &workspaces {
                     for volume in volumes_of(&folder, &used)? {
-                        workspaces.remove(&volume)?;
+                        if let Some(reason) = others.may_use(&volume, list_in(&folder)) {
+                            said.push(format!("{volume} and its files stay, because {reason}."));
+                            kept.insert(volume);
+                        } else {
+                            workspaces.remove(&volume)?;
+                        }
+                    }
+
+                    if volumes_of(&folder, &used)?.iter().any(|volume| kept.contains(volume)) {
+                        return Ok(empty_but_for_list(&folder)?);
                     }
                 }
 
@@ -579,24 +617,135 @@ async fn clear_leftovers(home: &Path, workspaces: Option<Workspaces>, used: BTre
 
             // Its list is needed to try again, but not the copy of the backup...
             if let Err(error) = removed() {
-                empty_but_for_volumes(&folder)?;
-                failed = Some(error);
+                empty_but_for_list(&folder)?;
+                said.push(format!("Cleaning up didn't work: {error}"));
             }
         }
 
-        failed.map_or(Ok(()), Err)
+        said.extend(left_behind(&home, &kept));
+
+        Ok(said)
     })
     .await?
 }
 
-/// Take `READY` away in one step, before anything in it is deleted. If it were killed in between, a key
-/// without its database would say that the backup is in place.
-fn retire(home: &Path) -> io::Result<PathBuf> {
-    let folder = home.join(format!("{UNFINISHED}{}", laravel::str::uuid7()));
-    fs::rename(home.join(READY), &folder)?;
-    File::open(home)?.sync_all()?;
+/// Other databases in the same folder, whose nanos may use what a list calls replaced.
+#[derive(Default)]
+struct Others {
+    named: BTreeMap<String, PathBuf>,
+    unreadable: Vec<PathBuf>,
+}
 
-    Ok(folder)
+impl Others {
+    async fn beside(database: &DatabaseManager, live: &Path) -> laravel::Result<Self> {
+        let mut others = Self::default();
+
+        for path in databases_beside(live)? {
+            let found = if is_kept_damaged(&path) {
+                None
+            } else {
+                match read_only(database, &path) {
+                    Ok(other) => Contents::read(&other).await.ok(),
+                    Err(_) => None,
+                }
+            };
+
+            match found {
+                Some(contents) => {
+                    others
+                        .named
+                        .extend(contents.sandboxes().into_iter().map(|name| (name, path.clone())));
+                }
+                None => others.unreadable.push(path),
+            }
+        }
+
+        Ok(others)
+    }
+
+    fn may_use(&self, volume: &str, list: &str) -> Option<String> {
+        if let Some(path) = self.named.get(volume) {
+            return Some(format!("{} names it", path.display()));
+        }
+
+        // What a restore made and never put in place was in no database but its own...
+        let path = self.unreadable.first().filter(|_| list == OLD)?;
+
+        Some(format!("{} may name it, and can't be read", path.display()))
+    }
+}
+
+/// Every other database in the folder of this one, also damaged ones.
+fn databases_beside(live: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+
+    for entry in fs::read_dir(live.parent().unwrap_or(Path::new(".")))? {
+        let entry = entry?;
+        let path = entry.path();
+
+        if !entry.file_type()?.is_file() || path == live {
+            continue;
+        }
+
+        let mut start = Vec::new();
+        File::open(&path)?.take(16).read_to_end(&mut start)?;
+
+        if start == b"SQLite format 3\0" || is_kept_damaged(&path) || beside(&path, ".server-lock").exists() {
+            found.push(path);
+        }
+    }
+
+    found.sort();
+
+    Ok(found)
+}
+
+/// Whether a restore moved this damaged database aside. Its logs don't count.
+fn is_kept_damaged(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+
+    name.contains(".damaged-") && !name.ends_with("-wal") && !name.ends_with("-journal") && !name.ends_with("-shm")
+}
+
+fn damaged_ones(live: &Path) -> io::Result<Vec<String>> {
+    let found = databases_beside(live)?;
+
+    Ok(found
+        .iter()
+        .filter(|path| is_kept_damaged(path))
+        .map(|path| path.display().to_string())
+        .collect())
+}
+
+/// Take `READY` away in one step, before anything in it is deleted. If it were killed in between, a key
+/// without its database would say that the backup is in place. The new name keeps what is known now:
+/// whether it is.
+fn retire(home: &Path) -> io::Result<()> {
+    let ready = home.join(READY);
+    let kind = if ready.join(DATABASE).exists() {
+        UNFINISHED
+    } else {
+        REPLACED
+    };
+
+    fs::rename(&ready, home.join(format!("{kind}{}", laravel::str::uuid7())))?;
+    File::open(home)?.sync_all()
+}
+
+/// The file in a folder that lists the computers to delete with it.
+fn list_in(folder: &Path) -> &'static str {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+
+    if name.starts_with(REPLACED) { OLD } else { MADE }
+}
+
+fn lists_in(home: &Path) -> io::Result<Vec<PathBuf>> {
+    let folders = leftovers_in(home)?.into_iter();
+
+    Ok(folders
+        .map(|folder| folder.join(list_in(&folder)))
+        .filter(|list| size_of(list).is_ok_and(|bytes| bytes > 0))
+        .collect())
 }
 
 /// Delete copies of the database that a killed restore left beside it. The list of its volumes
@@ -609,7 +758,7 @@ pub async fn sweep_after_restores() -> laravel::Result<()> {
 
 /// Remove what backups and restores left in a folder when they were killed.
 fn sweep(folder: &Path) -> io::Result<()> {
-    let left = unfinished_in(folder)?;
+    let left = folders_in(folder, UNFINISHED)?;
 
     if left.is_empty() {
         return Ok(());
@@ -621,20 +770,20 @@ fn sweep(folder: &Path) -> io::Result<()> {
 
     for path in left {
         if !is_held(&path) {
-            empty_but_for_volumes(&path)?;
+            empty_but_for_list(&path)?;
         }
     }
 
     Ok(())
 }
 
-fn unfinished_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
+fn folders_in(folder: &Path, start: &str) -> io::Result<Vec<PathBuf>> {
     let mut found = Vec::new();
 
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
 
-        if entry.file_type()?.is_dir() && entry.file_name().to_string_lossy().starts_with(UNFINISHED) {
+        if entry.file_type()?.is_dir() && entry.file_name().to_string_lossy().starts_with(start) {
             found.push(entry.path());
         }
     }
@@ -650,9 +799,10 @@ fn is_held(folder: &Path) -> bool {
     }
 }
 
-/// Delete everything in a folder except its list of volumes, and the folder too if it lists none.
-fn empty_but_for_volumes(folder: &Path) -> io::Result<()> {
-    let lists_some = match fs::read(folder.join(VOLUMES)) {
+/// Delete everything in a folder except its list of computers, and the folder too if it lists none.
+fn empty_but_for_list(folder: &Path) -> io::Result<()> {
+    let list = list_in(folder);
+    let lists_some = match fs::read(folder.join(list)) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(_) => true,
         Ok(list) => !list.trim_ascii().is_empty(),
@@ -668,7 +818,7 @@ fn empty_but_for_volumes(folder: &Path) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
 
-        if entry.file_name() == VOLUMES {
+        if entry.file_name() == list {
             continue;
         }
 
@@ -682,16 +832,12 @@ fn empty_but_for_volumes(folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The folders restores left beside the database, but not one with a key that isn't in place yet.
+/// The folders restores left beside the database, without `READY`, which may hold a key that isn't in
+/// place yet.
 fn leftovers_in(home: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut folders = unfinished_in(home)?;
+    let mut folders = folders_in(home, UNFINISHED)?;
+    folders.extend(folders_in(home, REPLACED)?);
     folders.retain(|folder| !is_held(folder));
-
-    let ready = home.join(READY);
-
-    if ready.is_dir() && !has_only_a_key(&ready) {
-        folders.push(ready);
-    }
 
     Ok(folders)
 }
@@ -702,9 +848,9 @@ fn has_only_a_key(ready: &Path) -> bool {
     ready.join(KEY).exists() && !ready.join(DATABASE).exists()
 }
 
-/// The volumes a restore made or replaced, without those in `used`.
+/// The computers to delete with a folder, without those in `used`.
 fn volumes_of(folder: &Path, used: &BTreeSet<String>) -> io::Result<Vec<String>> {
-    let list = match fs::read_to_string(folder.join(VOLUMES)) {
+    let list = match fs::read_to_string(folder.join(list_in(folder))) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         list => list?,
     };
@@ -716,9 +862,20 @@ fn volumes_of(folder: &Path, used: &BTreeSet<String>) -> io::Result<Vec<String>>
         .collect())
 }
 
-/// What to tell the owner when those couldn't all be removed.
+/// What to tell the owner when those couldn't all be removed. Those in `used` are to stay.
 fn left_behind(home: &Path, used: &BTreeSet<String>) -> Option<String> {
-    let folders = leftovers_in(home).ok().filter(|folders| !folders.is_empty())?;
+    let mut folders = leftovers_in(home).ok()?;
+    let nobody = BTreeSet::new();
+    // One that only lists computers which stay is no problem...
+    folders.retain(|folder| {
+        let (all, unused) = (volumes_of(folder, &nobody), volumes_of(folder, used));
+        !matches!((all, unused), (Ok(all), Ok(unused)) if !all.is_empty() && unused.is_empty())
+    });
+
+    if folders.is_empty() {
+        return None;
+    }
+
     let volumes: Vec<String> = folders
         .iter()
         .flat_map(|folder| volumes_of(folder, used).unwrap_or_default())
@@ -867,11 +1024,16 @@ async fn read_own(database: &DatabaseManager, live: &Path) -> laravel::Result<Co
         return Ok(Contents::default());
     }
 
-    let own = database.connect(ConnectionConfig::new(format!(
-        "{}?mode=ro&busy_timeout=5000",
-        url(live)
-    )))?;
-    let health: Option<String> = db::query!(own, "PRAGMA quick_check(1)").scalar().await?;
+    let own = read_only(database, live)?;
+    let health = db::query!(own, "PRAGMA quick_check(1)").scalar::<String>().await;
+    let health = health.map_err(|error| match code_of(&error) {
+        // Only a connection that writes can undo what's half done...
+        Some(READONLY_ROLLBACK) => Error::msg(
+            "The database here was cut off in the middle of a change. Nothing was changed. Start Nanocrew once, so \
+             it can clean that up, stop it, and try again.",
+        ),
+        _ => error,
+    })?;
 
     match health.as_deref() {
         Some("ok") => Contents::read(&own).await,
@@ -879,21 +1041,45 @@ async fn read_own(database: &DatabaseManager, live: &Path) -> laravel::Result<Co
     }
 }
 
+fn read_only(database: &DatabaseManager, path: &Path) -> laravel::Result<Connection> {
+    database.connect(ConnectionConfig::new(format!(
+        "{}?mode=ro&busy_timeout=5000",
+        url(path)
+    )))
+}
+
+/// SQLite's codes, with their details in the higher bits.
+const READONLY_ROLLBACK: u32 = 8 | 3 << 8;
+const IOERR_READ: u32 = 10 | 1 << 8;
+const IOERR_SHORT_READ: u32 = 10 | 2 << 8;
+const IOERR_DATA: u32 = 10 | 32 << 8;
+const IOERR_CORRUPTFS: u32 = 10 | 33 << 8;
+const CORRUPT: u32 = 11;
+const NOTADB: u32 = 26;
+
 /// Whether the database file itself is the problem, and not someone who's using it.
 fn is_damage(error: &Error) -> bool {
     if error.downcast_ref::<Damaged>().is_some() {
         return true;
     }
 
-    match error.downcast_ref::<DatabaseError>() {
-        Some(DatabaseError::ColumnDecode { .. }) => true,
-        Some(DatabaseError::Database(error)) => {
-            let code = error.code.as_deref().and_then(|code| code.parse::<u32>().ok());
+    if let Some(DatabaseError::ColumnDecode { .. }) = error.downcast_ref() {
+        return true;
+    }
 
-            // SQLITE_IOERR, SQLITE_CORRUPT and SQLITE_NOTADB, whatever the details in the higher bits...
-            code.is_some_and(|code| matches!(code & 0xff, 10 | 11 | 26))
-        }
-        _ => false,
+    code_of(error).is_some_and(means_damage)
+}
+
+/// A disk that's full or a file that can't be locked says nothing about the database.
+fn means_damage(code: u32) -> bool {
+    matches!(code, IOERR_READ | IOERR_SHORT_READ | IOERR_DATA | IOERR_CORRUPTFS)
+        || matches!(code & 0xff, CORRUPT | NOTADB)
+}
+
+fn code_of(error: &Error) -> Option<u32> {
+    match error.downcast_ref()? {
+        DatabaseError::Database(error) => error.code.as_deref()?.parse().ok(),
+        _ => None,
     }
 }
 
@@ -956,7 +1142,8 @@ fn finish_key(home: &Path, key_file: &Path) -> laravel::Result<String> {
 
     place_key(&waiting, key_file).map_err(|error| {
         Error::msg(format!(
-            "The key of the last restore isn't in place yet. Move {} to {} first. Nothing was changed: {error}",
+            "The key of the last restore isn't in place yet. First rename the app.key that's there, if any, and then \
+             move {} to {}. Nothing was changed: {error}",
             waiting.display(),
             key_file.display()
         ))
@@ -1040,33 +1227,33 @@ async fn empty_log(live: &Path) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Replace the database in one step, and the key right after. `docker/start.sh` puts the key in place
+/// Replace the database with the one staged in `work`, in one step, and the key right after. `docker/start.sh` puts the key in place
 /// if this is killed in between.
 ///
 /// An error means the old database is still there. If only the key didn't get where it belongs, that's
 /// the inner one, which otherwise says where the old key is. With `aside`, the old database is kept there.
 fn switch(
     live: &Path,
-    database: &Path,
+    work: &Path,
     key: Option<&str>,
     key_file: &Path,
     aside: Option<&Path>,
 ) -> laravel::Result<io::Result<Option<PathBuf>>> {
     let home = live.parent().unwrap_or(Path::new("."));
     let ready = home.join(READY);
-    let next = Unfinished::new(home)?;
-    fs::rename(database, next.0.join(DATABASE))?;
+    fs::rename(work.join(STAGED).join(DATABASE), work.join(DATABASE))?;
+    // The rest is where it belongs by now. Nothing else would delete it if this were killed later...
+    fs::remove_dir_all(work.join(STAGED))?;
 
     if let Some(key) = key {
-        let mut file = archive::create_file(&next.0.join(KEY))?;
+        let mut file = archive::create_file(&work.join(KEY))?;
         file.write_all(key.as_bytes())?;
         file.sync_all()?;
     }
 
-    File::open(&next.0)?.sync_all()?;
+    File::open(work)?.sync_all()?;
     // Never with only one of the two...
-    fs::rename(&next.0, &ready)?;
-    next.keep();
+    fs::rename(work, &ready)?;
     File::open(home)?.sync_all()?;
 
     if let Some(aside) = aside {
@@ -1271,7 +1458,7 @@ mod tests {
         let gone = "nanocrew-01a2a084-0378-7392-bbb9-8b0d3b36f29a";
         let used = "nanocrew-01a2a084-0b40-72da-b88b-79935ac48928";
         fs::create_dir_all(&folder).expect("a folder to try it in");
-        fs::write(folder.join(VOLUMES), format!("{gone}\n{used}\nsomeone-elses\n")).expect("a folder to try it in");
+        fs::write(folder.join(MADE), format!("{gone}\n{used}\nsomeone-elses\n")).expect("a folder to try it in");
 
         let said = left_behind(&home, &BTreeSet::from([used.to_owned()])).expect("a folder is left");
 
@@ -1309,14 +1496,15 @@ mod tests {
     fn a_new_database_never_meets_the_old_ones_logs() -> laravel::Result<()> {
         let home = Folder::new()?;
         let live = home.0.join("database.sqlite");
-        let new = home.0.join("new");
+        let work = home.0.join("work");
         fs::write(&live, "old")?;
-        fs::write(&new, "new")?;
+        fs::create_dir_all(work.join(STAGED))?;
+        fs::write(work.join(STAGED).join(DATABASE), "new")?;
         for ending in ["-wal", "-shm", "-journal"] {
             fs::write(beside(&live, ending), "old")?;
         }
 
-        switch(&live, &new, None, &home.0.join("app.key"), None)??;
+        switch(&live, &work, None, &home.0.join("app.key"), None)??;
 
         assert_eq!(fs::read(&live)?, b"new");
         for ending in ["-wal", "-shm", "-journal"] {
@@ -1330,21 +1518,36 @@ mod tests {
     fn a_key_that_cannot_be_put_in_place_is_kept() -> laravel::Result<()> {
         let home = Folder::new()?;
         let live = home.0.join("database.sqlite");
-        let new = home.0.join("new");
+        let work = home.0.join("work");
         let key_file = home.0.join("app.key");
         fs::write(&live, "old")?;
-        fs::write(&new, "new")?;
+        fs::create_dir_all(work.join(STAGED))?;
+        fs::write(work.join(STAGED).join(DATABASE), "new")?;
         // No file can take the place of a folder...
         fs::create_dir(&key_file)?;
 
-        assert!(switch(&live, &new, Some("key"), &key_file, None)?.is_err());
+        assert!(switch(&live, &work, Some("key"), &key_file, None)?.is_err());
         fs::remove_dir(&key_file)?;
+        fs::write(home.0.join(READY).join(OLD), "")?;
 
         assert_eq!(fs::read(&live)?, b"new");
         assert!(leftovers_in(&home.0)?.is_empty());
         assert_eq!(fs::read(home.0.join(READY).join(KEY))?, b"key");
 
         Ok(())
+    }
+
+    #[test]
+    fn only_a_bad_file_counts_as_damaged() {
+        // SQLITE_CORRUPT, one with details, SQLITE_NOTADB, and reads that failed or came up short...
+        for code in [11, 779, 26, 266, 522] {
+            assert!(means_damage(code), "{code}");
+        }
+
+        // Busy, full, read-only, can't open, and no room or lock for the shared memory beside it...
+        for code in [5, 13, 8, 776, 14, 10, 778, 3850, 4618, 4874, 5130, 5386] {
+            assert!(!means_damage(code), "{code}");
+        }
     }
 
     #[tokio::test]

@@ -468,8 +468,20 @@ impl FakeDocker {
 
     /// Whether it worked, and what it said.
     fn restore(&self, install: &Install, arguments: &[&str]) -> (bool, String) {
+        self.restore_into(install, "database.sqlite", arguments)
+    }
+
+    /// With the settings pointing at another database in the same folder.
+    fn restore_into(&self, install: &Install, database: &str, arguments: &[&str]) -> (bool, String) {
         let arguments = [&["restore"], arguments].concat();
-        let output = self.nanocrew(install, &arguments).output().expect("nanocrew");
+        let output = self
+            .nanocrew(install, &arguments)
+            .env(
+                "DATABASE_URL",
+                format!("sqlite://storage/app/{database}?mode=rwc&journal_mode=wal&busy_timeout=5000"),
+            )
+            .output()
+            .expect("nanocrew");
 
         (
             output.status.success(),
@@ -568,6 +580,12 @@ async fn a_damaged_database_can_be_replaced() -> laravel::Result<()> {
             .filter(|path| !path.to_string_lossy().ends_with("-wal"))
             .collect();
         assert_eq!(aside.len(), count + 1, "{damage}: {aside:?}");
+        for path in &aside {
+            assert!(
+                said.contains(&*path.file_name().expect("a name").to_string_lossy()),
+                "{said}"
+            );
+        }
         assert!(
             aside.iter().any(|path| fs::read(path).is_ok_and(|kept| kept == broken)),
             "{damage}"
@@ -797,6 +815,164 @@ async fn computers_of_nanos_that_are_not_in_the_backup_stay() -> laravel::Result
         "{}",
         docker.calls()
     );
+
+    Ok(())
+}
+
+/// The computers a restore unpacked into, and the ones that were deleted.
+fn made_and_deleted(docker: &FakeDocker) -> (Vec<String>, String) {
+    let calls = docker.calls();
+    let made = calls
+        .lines()
+        .filter(|call| call.starts_with("run"))
+        .filter_map(|call| Some(call.split("--volume ").nth(1)?.split(':').next()?.to_owned()))
+        .collect();
+    let deleted = calls.lines().filter(|call| call.starts_with("volume rm")).collect();
+
+    (made, deleted)
+}
+
+/// Move the database out of the way, as someone may do who starts over.
+fn lose_database(install: &Install) -> std::io::Result<()> {
+    for ending in ["", "-wal", "-shm"] {
+        let _ = fs::rename(
+            install.at(&format!("app/database.sqlite{ending}")),
+            install.at(&format!("elsewhere.sqlite{ending}")),
+        );
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn computers_are_only_replaced_once_the_backup_is_in_place() -> laravel::Result<()> {
+    for is_lost in [true, false] {
+        let install = Install::new().await?;
+        let nano = fill(&install).await?;
+        let backup = pack(&install, &changed(&install, "SELECT 1").await?, &[&nano.sandbox])?;
+
+        let killer = FakeDocker::new(&install, r#"case "$*" in run*) kill -9 $PPID;; esac"#)?;
+        assert!(!killer.restore(&install, &["--replace", &backup]).0);
+        let (made, _) = made_and_deleted(&killer);
+        assert_eq!(made.len(), 1);
+
+        // Either way nothing says anymore that the nano is still there...
+        let database = if is_lost { "database.sqlite" } else { "second.sqlite" };
+        if is_lost {
+            lose_database(&install)?;
+        }
+        let docker = FakeDocker::new(&install, "")?;
+        let (worked, said) = docker.restore_into(&install, database, &[&backup]);
+
+        assert!(worked, "{said}");
+        let (_, deleted) = made_and_deleted(&docker);
+        assert!(!deleted.contains(&nano.sandbox), "{deleted}");
+        assert!(deleted.contains(&made[0]), "{deleted}");
+        assert!(is_tidy(&install));
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn computers_a_backup_brought_stay_once_it_is_in_place() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    let nano = fill(&install).await?;
+    let backup = pack(&install, &changed(&install, "SELECT 1").await?, &[&nano.sandbox])?;
+
+    // The first thing it deletes is after the switch...
+    let killer = FakeDocker::new(&install, r#"case "$*" in *rm\ --force*) kill -9 $PPID;; esac"#)?;
+    assert!(!killer.restore(&install, &["--replace", &backup]).0);
+    let (made, _) = made_and_deleted(&killer);
+    assert_eq!(install.sandbox().await?, made[0]);
+    lose_database(&install)?;
+
+    let docker = FakeDocker::new(&install, "")?;
+    let (worked, said) = docker.restore(&install, &[&backup]);
+
+    assert!(worked, "{said}");
+    let (_, deleted) = made_and_deleted(&docker);
+    assert!(!deleted.contains(&made[0]), "{deleted}");
+    assert!(deleted.contains(&nano.sandbox), "{deleted}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn computers_another_database_may_name_stay() -> laravel::Result<()> {
+    for (name, reason) in [
+        ("copy.sqlite", "names it"),
+        ("database.sqlite.damaged-1", "can't be read"),
+    ] {
+        let install = Install::new().await?;
+        let nano = fill(&install).await?;
+        let copy = changed(&install, "SELECT 1").await?;
+        let backup = pack(&install, &copy, &[&nano.sandbox])?;
+        if name == "copy.sqlite" {
+            fs::rename(&copy, install.at("app/copy.sqlite"))?;
+        } else {
+            fs::write(install.at("app").join(name), "garbage")?;
+        }
+
+        let docker = FakeDocker::new(&install, "")?;
+        let (worked, said) = docker.restore(&install, &["--replace", &backup]);
+
+        assert!(worked, "{said}");
+        assert!(
+            said.contains(&nano.sandbox) && said.contains(name) && said.contains(reason),
+            "{said}"
+        );
+        assert!(!said.contains("docker volume rm"), "{said}");
+        assert_eq!(made_and_deleted(&docker).1, "");
+
+        // The list stays, so it's done once that file is gone...
+        fs::remove_file(install.at("app").join(name))?;
+        let (worked, said) = docker.restore(&install, &["--replace", &backup]);
+        assert!(worked, "{said}");
+        assert!(made_and_deleted(&docker).1.contains(&nano.sandbox));
+        assert!(is_tidy(&install));
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_that_was_cut_off_is_not_damage() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    fill(&install).await?;
+    let copy = changed(&install, "SELECT 1").await?;
+    let backup = pack(&install, &copy, &[])?;
+    let cut_off = Install::new().await?;
+    let url = format!("sqlite://{}?journal_mode=delete", copy.display());
+
+    // More than fits in memory, so some of it is in the file already...
+    install
+        .app
+        .scope(async || {
+            let database = laravel::resolve::<DatabaseManager>()
+                .await?
+                .connect(ConnectionConfig::new(url))?;
+            let mut change = database.begin().await?;
+            db::query!(change, "PRAGMA cache_size = 1").statement().await?;
+            db::query!(change, "CREATE TABLE big AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 9000) SELECT hex(randomblob(500)) FROM n")
+                .statement()
+                .await?;
+            for ending in ["", "-journal"] {
+                fs::copy(format!("{}{ending}", copy.display()), cut_off.at(&format!("app/database.sqlite{ending}")))?;
+            }
+
+            laravel::Result::<()>::Ok(())
+        })
+        .await?;
+
+    let docker = FakeDocker::new(&cut_off, "")?;
+    let (worked, said) = docker.restore(&cut_off, &["--replace", &backup]);
+    assert!(!worked && said.contains("Start Nanocrew once"), "{said}");
+
+    // Anything that writes helps, like the migrations when it starts...
+    cut_off.migrate().await;
+    let (worked, said) = docker.restore(&cut_off, &["--replace", &backup]);
+    assert!(worked, "{said}");
 
     Ok(())
 }
