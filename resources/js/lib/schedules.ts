@@ -73,6 +73,10 @@ export function splitMinutes(minutes: number): { amount: number; unit: Unit } {
     return { amount: minutes / unit.minutes, unit: unit.value };
 }
 
+export function inMinutes(amount: number, unit: Unit): number {
+    return amount * (UNITS.find(({ value }) => value === unit)?.minutes ?? 1);
+}
+
 /** A schedule in words. A model may have written it, so it can be anything. */
 export function describeWhen(value: unknown, locale?: string): string {
     const when = (typeof value === 'object' && value !== null ? value : {}) as Record<

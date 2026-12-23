@@ -42,6 +42,13 @@ describe('settleStreaming', () => {
     test.each([
         ['closes a code block', 'Look:\n```js\nlet a', 'Look:\n```js\nlet a\n```'],
         ['closes a tilde block with backticks in it', '~~~\n```', '~~~\n```\n~~~'],
+        [
+            'closes a block with as many marks as it began with',
+            '````\n```\na',
+            '````\n```\na\n````',
+        ],
+        ['closes the last of two blocks', '```\na\n```\n~~~ b\nc', '```\na\n```\n~~~ b\nc\n~~~'],
+        ['reads Windows line endings', '```js\r\na\r\n``` b\r\n', '```js\r\na\r\n``` b\r\n\n```'],
         ['leaves markers in code alone', '```\na\n-', '```\na\n-\n```'],
         ['holds back a heading underline', 'Title\n-', 'Title\n'],
         ['holds back a list marker', '- one\n- ', '- one\n'],
@@ -59,12 +66,50 @@ describe('settleStreaming', () => {
         expect(settleStreaming(written)).toBe(shown);
     });
 
+    test('never makes a pattern out of what was written', () => {
+        const Real = globalThis.RegExp;
+
+        // Some browsers refuse a long one, and then the page is gone...
+        globalThis.RegExp = class extends Real {
+            constructor(pattern: string | RegExp, flags?: string) {
+                if (String(pattern).length > 1_000) {
+                    throw new SyntaxError('Regular expression too large');
+                }
+
+                super(pattern, flags);
+            }
+        } as typeof RegExp;
+
+        try {
+            for (const mark of ['`', '~']) {
+                const marks = mark.repeat(40_000);
+
+                expect(settleStreaming(marks)).toBe(`${marks}\n${marks}`);
+                expect(settleStreaming(`${marks}\na\n${marks}${mark}\nAfter`)).toBe(
+                    `${marks}\na\n${marks}${mark}\nAfter`,
+                );
+            }
+        } finally {
+            globalThis.RegExp = Real;
+        }
+    });
+
+    test('leaves a very long run of backticks as it is, without freezing the page', () => {
+        const text = `Look: ${'`'.repeat(190_000)}b`;
+        const start = performance.now();
+
+        expect(settleStreaming(text)).toBe(text);
+        expect(performance.now() - start).toBeLessThan(500);
+    });
+
     test('leaves finished text alone', () => {
         for (const text of [
             'Plain text.',
             '**Bold** and `code` and [a link](https://a.test).',
             '| a | b |\n| --- | --- |\n| 1 | 2 |',
             '```\ncode\n```\n\nAfter',
+            '```\ncode\n`````  \nAfter',
+            'Not a block: ```a```',
             '- one\n- two',
         ]) {
             expect(settleStreaming(text)).toBe(text);

@@ -13,7 +13,7 @@ export default function NanoUsage({ nano }: { nano: Nano }) {
                 <h3 className="text-body-sm font-medium">Usage</h3>
                 <Link
                     href={`/settings/usage?nano=${nano.id}`}
-                    className="text-body-sm text-link hover:underline"
+                    className="text-body-sm text-link hover:underline pointer-coarse:-my-3 pointer-coarse:py-3"
                 >
                     See all
                 </Link>

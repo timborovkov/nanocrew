@@ -250,9 +250,9 @@ async fn standing(nano: &Nano, person: Person) -> laravel::Result<Standing> {
 /// Whether a stranger may have written anything the model is about to read.
 ///
 /// This is worked out from the saved conversation each time, so a restart can't lose it. It clears
-/// only once outside content is out of the model's sight. The transcript covers twice
-/// as many messages as the model gets, so by then the replies that were written while the model
-/// could still see it are gone too.
+/// only once outside content is out of the model's sight. The transcript covers twice as many
+/// messages as the model gets, so by then the replies that were written while the model could
+/// still see it are gone too.
 pub async fn has_outside_content(nano: &Nano) -> laravel::Result<bool> {
     let transcript = Transcript::load(nano).await?;
 

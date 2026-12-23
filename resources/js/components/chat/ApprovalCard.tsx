@@ -124,7 +124,7 @@ function Unseen({ unseen, uses }: { unseen: Use[]; uses: Use[] }) {
                 <Link
                     key={id}
                     href={`/settings/connections/${id}`}
-                    className="ml-1 underline underline-offset-4 hover:text-foreground"
+                    className="ml-1 text-link hover:underline"
                 >
                     Look at {name}
                 </Link>

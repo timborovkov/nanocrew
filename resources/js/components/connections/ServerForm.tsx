@@ -4,19 +4,14 @@ import type { FormEvent } from 'react';
 
 import NanoChoice from '@/components/connections/NanoChoice';
 import { ClientFields, SecretField } from '@/components/connections/SecretFields';
+import Choice from '@/components/Choice';
 import Field from '@/components/Field';
+import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@/components/ui/select';
-import { SIGN_INS } from '@/lib/connections';
+import { SIGN_IN_OPTIONS } from '@/lib/connections';
 import type { Access, Preset } from '@/lib/connections';
 
 interface Props {
@@ -72,10 +67,8 @@ export default function ServerForm({ preset, redirectAddress, access, onClose }:
                     </span>
                 </Label>
             )}
-            <fieldset className="space-y-2">
-                <legend className="text-body font-medium text-muted-foreground">
-                    Who may use it
-                </legend>
+            <fieldset>
+                <legend className="mb-2 text-body font-medium">Who may use it</legend>
                 <NanoChoice
                     access={form.data}
                     onChange={(chosen) => form.setData((fields) => ({ ...fields, ...chosen }))}
@@ -158,22 +151,12 @@ function CustomFields({ form: { data, setData, errors } }: { form: ServerFormSta
             </Field>
             <Field label="How to sign in" error={errors.sign_in}>
                 {(control) => (
-                    <Select
+                    <Choice
+                        {...control}
                         value={data.sign_in}
-                        items={SIGN_INS}
-                        onValueChange={(value) => value && setData('sign_in', value)}
-                    >
-                        <SelectTrigger {...control} className="w-full">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {Object.entries(SIGN_INS).map(([value, label]) => (
-                                <SelectItem key={value} value={value}>
-                                    {label}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
+                        options={SIGN_IN_OPTIONS}
+                        onChange={(value) => setData('sign_in', value)}
+                    />
                 )}
             </Field>
         </>
@@ -251,16 +234,6 @@ function OwnPage({ form: { data, setData, errors }, name, redirectAddress }: Own
     );
 }
 
-function Problem({ text }: { text: string | undefined }) {
-    return (
-        text && (
-            <p role="alert" className="text-body-sm text-destructive">
-                {text}
-            </p>
-        )
-    );
-}
-
 function TokenPage({ page }: { page: string }) {
     return (
         <p className="text-body-sm text-muted-foreground">
@@ -269,7 +242,7 @@ function TokenPage({ page }: { page: string }) {
                 href={`https://${page}`}
                 target="_blank"
                 rel="noreferrer"
-                className="underline underline-offset-4 break-words hover:text-foreground"
+                className="break-words text-link hover:underline"
             >
                 {page}
             </a>

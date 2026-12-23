@@ -58,10 +58,18 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - Known limit: a chat reply from a connected server has no size limit, only the run's 15 minutes.
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
 
+## Adapted files
+
+A file that still starts with this line stays under Apache 2.0, and keeps the line until it's rewritten. Write new files ourselves.
+
+```
+// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
+```
+
 ## Frontend
 
 - Pages get their data as Inertia props and change it with Inertia visits. Don't add a client-side data store or `fetch` calls.
-- Use `components/ui/` for controls and `Field` for labelled ones. Start a missing one from shadcn/ui's Base UI version (`https://ui.shadcn.com/r/styles/base-nova/<name>.json`), with the first line the others have.
+- Use `components/ui/` for controls, `Field` for labelled ones, `Choice` to pick one of a few and `Problem` for what went wrong. Start a missing one from shadcn/ui's Base UI version (`https://ui.shadcn.com/r/styles/base-nova/<name>.json`), with the first line the others have.
 - Use the colours and text sizes from `resources/css/tokens.css`, never raw values, so both themes work. Text keeps a contrast of 4.5:1. A new text size also goes in `SIZES` in `lib/utils.ts`.
 - What a chat shows is built from a few parts in `components/chat/`: `Message` (one message, its bubbles and its copy button), `ToolLine` (one line for something done), `ChatCard` (something that waits for its owner) and `Timeline` (the scrolling part). Anything new in a chat uses them, or says in `data-from` what it is. `chat.css` sets the space and corners from that. `lib/activity.ts` decides which lines show and which calls fold: whatever failed or needs the owner never folds. No shadows, and no colour beyond the faces, links, the main button, a status and code.
 - Code goes through `CodeText`, which gets the highlighter and the language only when they're needed. A new language is a line in `lib/highlighter.ts`. Code that waits for its owner's OK stays plain.
