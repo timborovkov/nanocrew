@@ -35,10 +35,15 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - Outside content is worked out from the saved conversation, so a restart can't lose it. It counts for the last 200 messages, twice what the model gets, so it only clears once the content and the replies written while it was in sight are gone. What the messages don't show, a run remembers in `outside`. A nano can still see a routine's run after that, so such a run marks everything it read, and it counts for as long as the nano sees it. So does a run that could see one, and a routine's run that could see outside content in the chat, but that mark (`repeats_outside`) isn't passed on to a routine's next run, or it would never end.
 - Known limit: a nano, or a routine in run after run, can repeat outside content each time. Once the original is out of sight, the repeats count as clean.
 - A step's calls are answered together: a no covers all of them, and calls with an empty or repeated ID never run. Calls that need no check have already run by then.
+- A page is data that our components draw (`models::Block`), never HTML. No part of one may hold markup, a style or an address that loads something. A new kind of block needs its limits in `NewBlock::check`.
+- Only `page_links::share`, from its owner's own request, makes a page public. Never call it from a tool, and never tell a nano the link. What the public gets is what `page_links::show` puts in its props, so add nothing there that isn't on the page. `guard_shared_pages` covers everything under `/p`, and a visit there has no session.
+- Showing a nano a page or a title that's marked `outside` brings in outside content, so its tool calls `Gate::saw_outside`.
+- A picture on a page always goes through `pictures::redraw`.
 - What counts as a hidden character is written down twice, in `services/hidden.rs` and `resources/js/lib/reveal.ts`. Change both, and add the case to `tests/fixtures/hidden-characters.json`.
 - Everything from Telegram goes through `actions::telegram::inbox`. The transaction that acts on an update also marks it as handled, and `telegram::accounts` alone decides who a sender is. Files are fetched in a tick of their own, so `is_urgent` updates, a stop or an answer to a card, never wait for one. Messages leave through `telegram::replies`, which queues them, never straight through `Api`. Only a whole message counts as one of Telegram's commands. Any other `/name` is a message, so it picks a skill as in the app. An address of Telegram's API holds the bot's token, so it's never logged.
 - A forwarded message is a stranger's words: its run is `outside` and `forwarded`, so ask `Run::is_owners_words`, not only for the trigger. It never picks a skill. A file someone sends without forwarding it counts as their own, as in the app.
 - A Telegram card shows all of a call, with hidden characters spelled out, or it has no buttons. Pressing one goes through `runs::record_answer`, like an answer in the app.
+- A page in Telegram is a link to it in the app (`telegram::page_address`), never the shared one.
 - `actions::notices` is the one place that decides who hears about a run, and what the text gives away.
 - After saving something a page shows, call `Feed::changed`. Add the prop's name to `LIVE_PROPS` in `resources/js/lib/feed.ts`.
 - A provider key never leaves the server. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
@@ -69,7 +74,7 @@ A file that still starts with this line stays under Apache 2.0, and keeps the li
 - Pages get their data as Inertia props and change it with Inertia visits. Don't add a client-side data store or `fetch` calls.
 - Use `components/ui/` for controls, `Field` for labelled ones, `Choice` to pick one of a few and `Problem` for what went wrong. Start a missing one from shadcn/ui's Base UI version (`https://ui.shadcn.com/r/styles/base-nova/<name>.json`), with the first line the others have.
 - Use the colours and text sizes from `resources/css/tokens.css`, never raw values, so both themes work. Text keeps a contrast of 4.5:1. A new text size also goes in `SIZES` in `lib/utils.ts`.
-- What a chat shows is built from a few parts in `components/chat/`: `Message` (one message, its bubbles and its copy button), `ToolLine` (one line for something done), `ChatCard` (something that waits for its owner) and `Timeline` (the scrolling part). Anything new in a chat uses them, or says in `data-from` what it is. `chat.css` sets the space and corners from that. No shadows, and no colour beyond the faces, links, the main button, a status and code.
+- What a chat shows is built from a few parts in `components/chat/`: `Message` (one message, its bubbles and its copy button), `ToolLine` (one line for something done), `ChatCard` (something that waits for its owner, or a page that was made) and `Timeline` (the scrolling part). Anything new in a chat uses them, or says in `data-from` what it is. `chat.css` sets the space and corners from that. No shadows, and no colour beyond the faces, links, the main button, a status and code.
 - Code goes through `CodeText`, which gets the highlighter and the language only when they're needed. A new language is a line in `lib/highlighter.ts`. Code that waits for its owner's OK stays plain.
 - Something that opens beside a chat is a panel: add it to `resources/js/panels/index.ts`. A settings page goes in `layouts/SettingsLayout.tsx`. `Settings/Appearance` is a small example.
 - React Doctor must report nothing. Never disable a rule, inline or in config. Fix the code.
@@ -83,7 +88,7 @@ A file that still starts with this line stays under Apache 2.0, and keeps the li
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/actions/` — Hiring, archiving and retiring nanos, their memory, connecting servers and signing in to them, doing runs, Telegram, notifications, taking in messages and files, reading chats and transcripts.
+- `src/actions/` — Hiring, archiving and retiring nanos, their memory, connecting servers and signing in to them, making and sharing pages, doing runs, Telegram, notifications, taking in messages and files, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
 - `src/services/` — The Docker sandbox, here or on Railway, the runner, the feed, model providers, and MCP servers.
 - `src/config/` — Application configuration structs.

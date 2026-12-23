@@ -1,0 +1,119 @@
+use laravel::inertia::{self, Page as View, props};
+use laravel::prelude::*;
+use laravel::validation::Sometimes;
+use serde_json::json;
+
+use super::images::inline;
+use crate::actions::{self, page_links, pages};
+use crate::models::{Nano, Page, PagePicture, PagePolicy, User};
+
+#[laravel::input]
+#[validate(authorize(PagePolicy::manage, route))]
+pub struct EditPage {
+    #[validate(required, max_length(120))]
+    pub title: Sometimes<String>,
+    pub pinned: Sometimes<bool>,
+}
+
+#[laravel::query]
+pub struct Version {
+    /// Which revision to show. The newest one if it's left out.
+    pub revision: Option<u32>,
+}
+
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    Query(version): Query<Version>,
+) -> laravel::Result<View> {
+    user.authorize(PagePolicy::manage, &page).await?;
+
+    let shown = pages::revision(&page, version.revision.unwrap_or(page.revision))
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let nano = Nano::find_or_fail(page.nano_id).await?;
+    let chat = actions::chats::load(&nano).await?;
+    let carded = chat.pages();
+    let services = actions::connections::labels(user.id).await?;
+    // Only its owner gets to read this page, so they may have the link...
+    let link = page.share_key.as_ref().map(|key| {
+        json!({
+            "path": format!("{}/{key}", page_links::PATH),
+            "revision": page.shared_revision,
+        })
+    });
+
+    Ok(inertia::render(
+        "Pages/Show",
+        props! {
+            page => json!({
+                "id": page.id,
+                "title": page.title,
+                "pinned": page.pinned,
+                "revision": page.revision,
+                "link": link,
+            }),
+            shown => json!({
+                "number": shown.number,
+                "saved_at": shown.created_at,
+                "blocks": shown.blocks.0,
+            }),
+            versions => pages::versions(&page).await?,
+            nano => &nano,
+            chat => chat,
+            services => services,
+            skills => actions::skills::choices(&nano).await?,
+            pages => pages::list(nano.id, &carded).await?,
+        },
+    ))
+}
+
+pub async fn update(page: Page, Valid(input): Valid<EditPage>) -> laravel::Result<Redirect> {
+    if let Some(title) = input.title.present() {
+        pages::rename(&page, title).await?;
+    }
+
+    if let Some(pinned) = input.pinned.present() {
+        pages::pin(&page, *pinned).await?;
+    }
+
+    Ok(Redirect::back())
+}
+
+pub async fn destroy(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Redirect> {
+    user.authorize(PagePolicy::manage, &page).await?;
+
+    let nano_id = page.nano_id;
+    pages::delete(page).await?;
+
+    Ok(Redirect::to(format!("/nanos/{nano_id}")))
+}
+
+/// A picture on any version that's kept.
+pub async fn picture(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    Params((_, key)): Params<(u64, String)>,
+) -> laravel::Result<Response> {
+    user.authorize(PagePolicy::manage, &page).await?;
+
+    let picture = PagePicture::query()
+        .filter(PagePicture::page_id.eq(page.id))
+        .filter(PagePicture::key.eq(key))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+
+    Ok(serve(picture))
+}
+
+pub fn serve(picture: PagePicture) -> Response {
+    // Only `pictures::redraw` makes these, and it knows two kinds...
+    let kind = if picture.media_type == "image/png" {
+        "image/png"
+    } else {
+        "image/jpeg"
+    };
+
+    inline(picture.image, kind)
+}

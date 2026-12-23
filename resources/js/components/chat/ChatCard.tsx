@@ -3,13 +3,13 @@ import type { ReactNode } from 'react';
 interface Props {
     label: string;
     title: ReactNode;
-    /** The buttons under it. */
+    /** The buttons or links under it. */
     actions: ReactNode;
     /** What to know before pressing one. */
     children?: ReactNode;
 }
 
-/** Something in a chat that waits for its owner. */
+/** Something in a chat that waits for its owner, or that they can open. */
 export default function ChatCard({ label, title, actions, children }: Props) {
     return (
         <section aria-label={label} data-from="card" className="chat-card">
