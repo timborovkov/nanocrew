@@ -31,6 +31,8 @@ const PAUSED: u16 = 4001;
 /// Browsers take no more than this in the reason for closing.
 const MAX_REASON_BYTES: usize = 123;
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// Someone who only watches has nothing to paste.
+const MAX_WATCHERS_MESSAGE_BYTES: usize = 16 * 1024;
 
 #[laravel::query]
 pub struct Purpose {
@@ -61,6 +63,11 @@ pub async fn show(
         return Err(laravel::abort_with(426, "This address is only for the live screen."));
     };
     let (opened, socket) = oneshot::channel();
+    let limit = if purpose.control {
+        MAX_MESSAGE_BYTES
+    } else {
+        MAX_WATCHERS_MESSAGE_BYTES
+    };
 
     task::spawn(async move {
         let Ok(mut socket) = socket.await else { return };
@@ -86,7 +93,8 @@ pub async fn show(
 
     Ok(Response::from_http(
         upgrade
-            .max_message_size(MAX_MESSAGE_BYTES)
+            .max_message_size(limit)
+            .max_frame_size(limit)
             .on_upgrade(async move |socket| {
                 let _ = opened.send(socket);
             }),

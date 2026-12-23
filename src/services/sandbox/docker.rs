@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::mpsc;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 
 use super::railway::Railway;
 use super::starting::{Stage, Start};
@@ -25,12 +26,18 @@ const NOTHING: &[u8] = &[];
 /// How long to keep waiting after `timeout` should have ended a command inside the container.
 const GRACE: Duration = Duration::from_secs(10);
 
+/// How long Docker here may take for something small, like starting a container. Otherwise one that hangs
+/// would keep a nano from ever doing anything again.
+const ANSWERS_WITHIN: Duration = Duration::from_mins(2);
+
 /// Keeps a container for each nano.
 pub struct Docker {
     pub config: SandboxConfig,
     pub host: Host,
     /// Whether the image turned out to have no browser, the last time a computer started.
     lacks_browser: AtomicBool,
+    program: PathBuf,
+    answers_within: Duration,
 }
 
 /// Where the containers are.
@@ -76,6 +83,8 @@ impl Docker {
             config,
             host,
             lacks_browser: AtomicBool::new(false),
+            program: "docker".into(),
+            answers_within: ANSWERS_WITHIN,
         }
     }
 
@@ -112,8 +121,8 @@ impl Docker {
         let format = r#"{{.State.Running}} {{index .Config.Labels "nanocrew.settings"}}"#;
 
         if let Ok(found) = self
-            .docker(name, &["container", "inspect", "--format", format, name])
-            .await
+            .ask(name, &["container", "inspect", "--format", format, name])
+            .await?
         {
             match found.trim().split_once(' ') {
                 Some(("true", made_with)) if made_with == settings => return Ok(()),
@@ -184,11 +193,15 @@ impl Docker {
         let format = "{{.Id}} {{json .Config}}";
         let inspect = ["image", "inspect", "--format", format, image];
 
-        let found = if let Ok(id) = self.docker(name, &inspect).await {
+        let found = if let Ok(id) = self.ask(name, &inspect).await? {
             id
         } else {
             start.is(Stage::Downloading);
-            self.docker(name, &["pull", "--quiet", image]).await?;
+            // However long that takes...
+            self.start(name, &["pull", "--quiet", image], NOTHING, None, Some(MAX_ANSWER_BYTES))
+                .await?
+                .answer()
+                .await?;
             self.docker(name, &inspect).await?
         };
 
@@ -235,7 +248,8 @@ impl Docker {
         let format = r#"{{index .Config.Labels "nanocrew.browser"}}"#;
 
         match &self.host {
-            Host::Local => local(&["image", "inspect", "--format", format, &self.config.image])
+            Host::Local => self
+                .docker("", &["image", "inspect", "--format", format, &self.config.image])
                 .await
                 .is_ok_and(|label| label.trim() == "1"),
             Host::Railway(_) => !self.lacks_browser.load(Ordering::Relaxed),
@@ -312,10 +326,25 @@ impl Docker {
     }
 
     async fn docker(&self, name: &str, arguments: &[&str]) -> laravel::Result<String> {
-        self.start(name, arguments, NOTHING, None, Some(MAX_ANSWER_BYTES))
-            .await?
-            .answer()
-            .await
+        self.ask(name, arguments).await?
+    }
+
+    /// What Docker says, which may be that something isn't there. That's not the same as no answer.
+    async fn ask(&self, name: &str, arguments: &[&str]) -> laravel::Result<laravel::Result<String>> {
+        let answer = async {
+            self.start(name, arguments, NOTHING, None, Some(MAX_ANSWER_BYTES))
+                .await?
+                .answer()
+                .await
+        };
+
+        match &self.host {
+            Host::Local => timeout(self.answers_within, answer)
+                .await
+                .map_err(|_| unavailable("Docker took too long to answer")),
+            // Its requests have limits of their own...
+            Host::Railway(_) => Ok(answer.await),
+        }
     }
 
     async fn start(
@@ -329,7 +358,7 @@ impl Docker {
         let input = input.into();
 
         match &self.host {
-            Host::Local => start_here(arguments, input),
+            Host::Local => start_here(&self.program, arguments, input),
             Host::Railway(railway) => railway.docker(name, arguments, input, limit, max_output).await,
         }
     }
@@ -371,12 +400,8 @@ pub(super) fn browser_volume(name: &str) -> String {
     format!("{name}-browser")
 }
 
-async fn local(arguments: &[&str]) -> laravel::Result<String> {
-    start_here(arguments, NOTHING.into())?.answer().await
-}
-
-fn start_here(arguments: &[&str], input: Input) -> laravel::Result<Process> {
-    let mut child = Command::new("docker")
+fn start_here(program: &Path, arguments: &[&str], input: Input) -> laravel::Result<Process> {
+    let mut child = Command::new(program)
         .args(arguments)
         .stdin(match &input {
             Input::Whole(bytes) if bytes.is_empty() => Stdio::null(),
@@ -477,6 +502,7 @@ pub fn unavailable(reason: impl std::fmt::Display) -> laravel::Error {
 
 #[cfg(test)]
 mod tests {
+    use super::super::starting::Starts;
     use super::*;
 
     #[test]
@@ -484,6 +510,82 @@ mod tests {
         let error = did_not_start(std::io::ErrorKind::NotFound.into()).to_string();
 
         assert!(error.contains("RAILWAY_SANDBOX_TOKEN"), "{error}");
+    }
+
+    /// Docker, except that `answers` is a shell script which decides what it does. Returns what it was
+    /// asked, and how that ended.
+    async fn start_with(answers: &str) -> (Vec<String>, laravel::Result<()>) {
+        let folder = std::env::temp_dir().join(laravel::str::uuid7().to_string());
+        std::fs::create_dir(&folder).expect("a folder");
+        let (program, asked) = (folder.join("docker"), folder.join("asked"));
+        let script = format!("#!/bin/sh\necho \"$1 $2\" >>'{}'\n{answers}\n", asked.display());
+        // Written by another process, because one that's open for writing here can't be started...
+        let written = std::process::Command::new("sh")
+            .args(["-c", "printf %s \"$1\" >\"$2\" && chmod +x \"$2\"", "sh", &script])
+            .arg(&program)
+            .status();
+        assert!(written.is_ok_and(|status| status.success()));
+
+        let config = SandboxConfig {
+            image: "computer".to_owned(),
+            network: "none".to_owned(),
+            memory: "1g".to_owned(),
+            cpus: "1".to_owned(),
+            command_timeout: 5,
+        };
+        let docker = Docker {
+            program,
+            answers_within: Duration::from_secs(1),
+            ..Docker::new(config, Host::Local)
+        };
+        let starts = Starts::default();
+        let start = starts.begin("nano-1");
+        let started = timeout(Duration::from_secs(20), docker.ensure_running("nano-1", &start)).await;
+        let asked = std::fs::read_to_string(&asked).expect("what it was asked");
+        std::fs::remove_dir_all(&folder).expect("it goes");
+
+        (
+            asked.lines().map(str::to_owned).collect(),
+            started.expect("it never waits for good"),
+        )
+    }
+
+    #[tokio::test]
+    async fn docker_that_hangs_is_given_up_on() {
+        let stages = [
+            ("image inspect", vec!["image inspect"]),
+            ("container inspect", vec!["image inspect", "container inspect"]),
+            (
+                "run --detach",
+                vec!["image inspect", "container inspect", "run --detach"],
+            ),
+        ];
+
+        for (hangs, expected) in stages {
+            let (asked, started) = start_with(&format!(
+                "case \"$1 $2\" in '{hangs}') exec sleep 60 ;; 'image inspect') echo 'id {{}}' ;; *) exit 1 ;; esac"
+            ))
+            .await;
+
+            // No answer doesn't mean that the image or the computer isn't there...
+            assert_eq!(asked, expected);
+            assert!(started.is_err_and(|error| error.to_string().contains("too long")));
+        }
+    }
+
+    #[tokio::test]
+    async fn downloading_an_image_may_take_long() {
+        let (asked, started) = start_with(
+            "case \"$1 $2\" in
+                'pull --quiet') sleep 2 ;;
+                'image inspect') [ \"$(grep -c image \"$(dirname \"$0\")/asked\")\" = 2 ] && echo 'id {}' ;;
+                'container inspect') exit 1 ;;
+            esac",
+        )
+        .await;
+
+        assert!(started.is_ok());
+        assert_eq!(asked[1..3], ["pull --quiet", "image inspect"]);
     }
 
     #[tokio::test]

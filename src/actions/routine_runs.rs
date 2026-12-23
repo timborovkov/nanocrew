@@ -270,11 +270,10 @@ pub async fn stop(routine: &Routine) -> laravel::Result<()> {
 /// Answer for the owner when a routine has waited too long. What it asked for isn't done.
 pub async fn expire_approvals() -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
-    let too_long_ago = laravel::now().timestamp() - PATIENCE;
     let late = Run::query()
         .filter(Run::status.eq(RunStatus::Waiting))
         .filter(Run::trigger.eq(Trigger::Routine))
-        .filter(Run::waiting_since.le(too_long_ago))
+        .filter(Run::waiting_since.le(laravel::now().timestamp() - PATIENCE))
         .get()
         .await?;
 
@@ -284,21 +283,28 @@ pub async fn expire_approvals() -> laravel::Result<()> {
             continue;
         }
 
-        // The owner may have answered a moment ago, or let go of the browser...
-        let expired = Run::query()
-            .filter(Run::id.eq(run.id))
-            .filter(Run::waiting_since.le(too_long_ago))
-            .filter(Run::status.eq(RunStatus::Waiting))
-            .update()
-            .status(RunStatus::Queued)
-            .approved(Some(false))
-            .expired(true)
-            .attempts(0_u32)
-            .await?;
+        expire(&run).await?;
+    }
 
-        if expired > 0 {
-            runs::start(&Nano::find_or_fail(run.nano_id).await?).await?;
-        }
+    Ok(())
+}
+
+/// Expire one that was waiting for too long when it was read. The owner may have answered a moment ago,
+/// or let go of the browser.
+pub async fn expire(run: &Run) -> laravel::Result<()> {
+    let expired = Run::query()
+        .filter(Run::id.eq(run.id))
+        .filter(Run::waiting_since.le(laravel::now().timestamp() - PATIENCE))
+        .filter(Run::status.eq(RunStatus::Waiting))
+        .update()
+        .status(RunStatus::Queued)
+        .approved(Some(false))
+        .expired(true)
+        .attempts(0_u32)
+        .await?;
+
+    if expired > 0 {
+        runs::start(&Nano::find_or_fail(run.nano_id).await?).await?;
     }
 
     Ok(())

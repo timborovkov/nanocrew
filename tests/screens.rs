@@ -133,3 +133,50 @@ async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Applicat
 
     Ok(())
 }
+
+/// A message from a browser. The mask that each one needs is zeros here, which changes nothing.
+fn framed(kind: u8, bytes: &[u8]) -> Vec<u8> {
+    let length = u8::try_from(bytes.len()).expect("a short message");
+    assert!(length < 126);
+
+    [&[0x80 | kind, 0x80 | length, 0, 0, 0, 0], bytes].concat()
+}
+
+#[laravel::test]
+async fn only_someone_in_control_can_type(app: Application) -> laravel::Result<()> {
+    const BINARY: u8 = 2;
+    const CLOSE: u8 = 8;
+    const START: &[u8] = b"RFB 003.008\n\x01\x01";
+    const KEY: &[u8] = &[4, 1, 0, 0, 0, 0, 0, 97];
+    const ASK: &[u8] = &[3, 1, 0, 0, 0, 0, 5, 0, 3, 32];
+
+    let runner = laravel::resolve::<Runner>().await?;
+    let nano = Nano::factory().create().await?;
+
+    for (control, expected) in [
+        (false, [START, ASK, ASK].concat()),
+        (true, [START, KEY, ASK, KEY, ASK].concat()),
+    ] {
+        let sandbox = app.swap(Sandbox::fake_with_browser());
+        sandbox.add_screen();
+        sandbox.start(&nano.sandbox).await?;
+        let (mut socket, mut page) = connection().await;
+
+        for message in [START, KEY, &[ASK, KEY].concat(), ASK] {
+            page.write_all(&framed(BINARY, message)).await?;
+        }
+        page.write_all(&framed(CLOSE, &[])).await?;
+        attend(&mut socket, &nano, &runner, &sandbox, control).await?;
+
+        for _ in 0..200 {
+            if sandbox.typed().len() >= expected.len() {
+                break;
+            }
+
+            laravel::task::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(sandbox.typed(), expected);
+    }
+
+    Ok(())
+}

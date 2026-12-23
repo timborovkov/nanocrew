@@ -206,6 +206,21 @@ impl Sandbox {
         }
     }
 
+    /// Give the fake a screen, which `typed` belongs to.
+    pub fn add_screen(&self) {
+        if let Mode::Fake(fake) = &self.mode {
+            fake.add_screen();
+        }
+    }
+
+    /// Every byte that was sent to the fake's screen.
+    pub fn typed(&self) -> Vec<u8> {
+        match &self.mode {
+            Mode::Docker(_) => Vec::new(),
+            Mode::Fake(fake) => fake.typed(),
+        }
+    }
+
     /// Let one command of a sandbox made with `fake_that_never_finishes` finish after all.
     pub fn finish_command(&self) {
         if let Mode::Fake(fake) = &self.mode {

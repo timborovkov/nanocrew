@@ -4,8 +4,9 @@
 const VERSION: &[u8] = b"RFB 003.008\n";
 /// The way in without a password, which is the only one the screen has.
 const NO_PASSWORD: u8 = 1;
-/// The longest a message can say that it is, for one with a list of what a page can show.
-const MAX_WAITING_BYTES: usize = 4 + 4 * 65_535;
+/// How much of a message to wait for. The longest lists the ways to send a picture, of which there are
+/// far fewer than this.
+const MAX_WAITING_BYTES: usize = 4 * 1024;
 
 /// What a watcher's page sends, taken apart message by message. Their bytes come in pieces of any size,
 /// so looking at how one starts wouldn't do.
@@ -42,11 +43,15 @@ impl ViewOnly {
         self.waiting.extend_from_slice(&bytes[skipped..]);
 
         let mut passed = Vec::new();
+        let mut done = 0;
 
-        while !self.waiting.is_empty() {
-            match self.next()? {
-                Next::Pass(length) if length <= self.waiting.len() => {
-                    passed.extend(self.waiting.drain(..length));
+        while done < self.waiting.len() {
+            let rest = &self.waiting[done..];
+
+            match self.stage.next(rest)? {
+                Next::Pass(length) if length <= rest.len() => {
+                    passed.extend_from_slice(&rest[..length]);
+                    done += length;
                     self.stage = match self.stage {
                         Stage::Version => Stage::WayIn,
                         Stage::WayIn => Stage::Sharing,
@@ -54,30 +59,33 @@ impl ViewOnly {
                     };
                 }
                 Next::Skip(length) => {
-                    let here = length.min(self.waiting.len());
-                    self.waiting.drain(..here);
+                    let here = length.min(rest.len());
+                    done += here;
                     self.skip = length - here;
                 }
-                Next::Pass(_) | Next::Unclear if self.waiting.len() <= MAX_WAITING_BYTES => break,
+                Next::Pass(_) | Next::Unclear if rest.len() <= MAX_WAITING_BYTES => break,
                 Next::Pass(_) | Next::Unclear => return None,
             }
         }
 
+        self.waiting.drain(..done);
+
         Some(passed)
     }
+}
 
-    fn next(&self) -> Option<Next> {
-        let bytes = &self.waiting;
-
-        match self.stage {
-            Stage::Version => {
+impl Stage {
+    /// What to do with the message these bytes start with. There's at least one.
+    fn next(self, bytes: &[u8]) -> Option<Next> {
+        match self {
+            Self::Version => {
                 let here = bytes.len().min(VERSION.len());
 
                 return (bytes[..here] == VERSION[..here]).then_some(Next::Pass(VERSION.len()));
             }
-            Stage::WayIn => return (bytes[0] == NO_PASSWORD).then_some(Next::Pass(1)),
-            Stage::Sharing => return Some(Next::Pass(1)),
-            Stage::Open => {}
+            Self::WayIn => return (bytes[0] == NO_PASSWORD).then_some(Next::Pass(1)),
+            Self::Sharing => return Some(Next::Pass(1)),
+            Self::Open => {}
         }
 
         Some(match bytes[0] {
@@ -173,6 +181,17 @@ mod tests {
     }
 
     #[test]
+    fn a_lot_of_clicks_takes_no_time() {
+        let mut viewer = ViewOnly::default();
+        assert!(viewer.pass(START).is_some());
+        let clicks = [5, 1, 0, 9, 0, 9].repeat(200_000);
+        let began = std::time::Instant::now();
+
+        assert_eq!(viewer.pass(&clicks), Some(Vec::new()));
+        assert!(began.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
     fn what_no_page_of_ours_sends_ends_it() {
         for start in [&b"RFB 003.003\n"[..], b"RFB 003.008\n\x02", b"\x04"] {
             assert!(ViewOnly::default().pass(start).is_none(), "{start:?}");
@@ -181,5 +200,10 @@ mod tests {
         let mut viewer = ViewOnly::default();
         assert!(viewer.pass(START).is_some());
         assert!(viewer.pass(&[99]).is_none());
+
+        // A list that never ends...
+        let mut viewer = ViewOnly::default();
+        assert!(viewer.pass(&[START, &[2, 0, 255, 255]].concat()).is_some());
+        assert!(viewer.pass(&[0; MAX_WAITING_BYTES]).is_none());
     }
 }

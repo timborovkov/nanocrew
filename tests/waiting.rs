@@ -1574,6 +1574,13 @@ async fn a_routines_takeover_expires_unless_its_owner_is_at_it(app: Application)
     app.tick("expire-approvals").await?;
     assert_eq!(statuses(&nano).await?, [RunStatus::Waiting]);
 
+    // Its owner lets go just after it was found to be late...
+    let late = Run::query().filter(Run::nano_id.eq(nano.id)).first_or_fail().await?;
+    routine_runs::wait_again(&nano).await?;
+    routine_runs::expire(&late).await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting]);
+    app.travel(31.minutes());
+
     // After a restart, a run that was cut off still says that it's running...
     runs::enqueue(&nano, Trigger::Message, "Sleep").await?;
     db::query!("UPDATE runs SET status = 'running' WHERE nano_id = {nano.id} AND prompt = 'Sleep'")
