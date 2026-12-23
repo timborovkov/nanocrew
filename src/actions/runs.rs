@@ -770,6 +770,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     let mut transcript = Transcript::load(&nano).await?;
     let pending = transcript.pending_approvals();
+    // What the nano is told about its tools goes by it...
+    gate.refresh(&nano).await?;
 
     let asked_about = reviewed.iter().flat_map(|items| items.iter());
     let asked_about = asked_about.filter_map(|item| Some((item.tool.clone(), item.version.clone()?)));

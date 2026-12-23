@@ -7,7 +7,7 @@ use crate::services::apps::{self, App};
 
 /// Offer your owner to connect one of their apps, such as a calendar, mail, files, tasks, a chat or a
 /// code host. Use it when they ask for that, or when a task needs an app you have no tools for. They get
-/// a card in the chat with a button. Only they can connect it: never ask them for a password or a key.
+/// a card in the chat with a button. Looking something up on the web needs no app: use web_search. Only they can connect it: never ask them for a password or a key.
 #[ai::tool]
 pub async fn offer_app(
     agent: &NanoAgent,

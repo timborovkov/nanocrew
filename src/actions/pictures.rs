@@ -5,12 +5,10 @@ use std::time::Duration;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits};
-use laravel::http::client;
-use laravel::stream::StreamExt;
 use laravel::task;
 use tokio::sync::Semaphore;
 
-use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
+use crate::services::public_web::{self, Wanted};
 
 /// The largest file a picture is read from.
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
@@ -27,7 +25,6 @@ const MAX_KEPT_BYTES: usize = 2 * 1024 * 1024;
 
 const JPEG_QUALITY: u8 = 86;
 
-const MAX_REDIRECTS: usize = 5;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Drawing takes a lot of memory, so one picture is drawn at a time.
@@ -155,82 +152,15 @@ fn encode(picture: &DynamicImage) -> Result<Redrawn, ImageError> {
 /// Get a picture from the public internet. `refuses` says why an address may not be visited, and is
 /// asked again about everywhere a site sends us on to.
 pub async fn download(address: &str, refuses: impl Fn(&str) -> Option<String>) -> laravel::Result<Redrawn> {
-    let bytes = tokio::time::timeout(TIMEOUT, fetch(address, refuses))
+    let wanted = Wanted {
+        accept: "image/png, image/jpeg, image/webp, image/gif",
+        user_agent: None,
+        max_bytes: MAX_BYTES,
+        too_large: "That picture's file is over 10 MB.",
+    };
+    let picture = tokio::time::timeout(TIMEOUT, public_web::download(address, &wanted, refuses))
         .await
         .map_err(|_| laravel::abort_with(422, "That site took too long to answer."))??;
 
-    redraw(bytes).await
-}
-
-async fn fetch(address: &str, refuses: impl Fn(&str) -> Option<String>) -> laravel::Result<Vec<u8>> {
-    let refused = |reason: &str| laravel::abort_with(422, reason.to_owned());
-    // Even the person who set this up doesn't get their own network here, because a nano chose the
-    // address...
-    let mut address = Address::parse_endpoint(without_fragment(address), false).map_err(refused)?;
-
-    for _ in 0..=MAX_REDIRECTS {
-        if let Some(reason) = refuses(&address.url) {
-            return Err(laravel::abort_with(403, reason));
-        }
-
-        let (name, value) = address.guard();
-        let response = client::get(&address.url)
-            .header(name, value)
-            .header("accept", "image/png, image/jpeg, image/webp, image/gif")
-            .stream()
-            .await
-            .map_err(|error| refused(why_unreachable(&error)))?;
-
-        match response.status().as_u16() {
-            200 => {
-                let mut chunks = response.chunks();
-                let mut bytes = Vec::new();
-
-                while let Some(chunk) = chunks.next().await {
-                    bytes.extend_from_slice(&chunk.map_err(|error| refused(why_unreachable(&error)))?);
-
-                    if bytes.len() > MAX_BYTES {
-                        return Err(refused("That picture's file is over 10 MB."));
-                    }
-                }
-
-                return Ok(bytes);
-            }
-            301 | 302 | 303 | 307 | 308 => {
-                let next = response
-                    .header("location")
-                    .and_then(|next| resolve(&address.url, next))
-                    .ok_or_else(|| refused("That site didn't say where the picture went."))?;
-
-                address = address.follow(&next).map_err(refused)?;
-            }
-            status => return Err(refused(&format!("That site answered with error {status}."))),
-        }
-    }
-
-    Err(refused("That address keeps sending us on to another one."))
-}
-
-/// Where a redirect leads, which may be written as only a path.
-fn resolve(from: &str, to: &str) -> Option<String> {
-    let base = client::reqwest::Url::parse(from).ok()?;
-
-    base.join(without_fragment(to)).ok().map(Into::into)
-}
-
-fn without_fragment(address: &str) -> &str {
-    address.split('#').next().unwrap_or(address)
-}
-
-fn why_unreachable(error: &client::Error) -> &'static str {
-    let reason = error.to_string();
-
-    // The usual words are about a model server on the owner's own network...
-    if reason.contains(NOT_YOURS) {
-        "That address isn't on the public internet."
-    } else if reason.contains(NEEDS_HTTPS) {
-        NEEDS_HTTPS
-    } else {
-        "Nanocrew couldn't reach that address."
-    }
+    redraw(picture.bytes).await
 }

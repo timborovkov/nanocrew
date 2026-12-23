@@ -10,12 +10,14 @@ import {
     HandIcon,
     ImageIcon,
     PlugIcon,
+    SearchIcon,
     SquareTerminalIcon,
     WrenchIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 import OfferCard from '@/components/chat/OfferCard';
+import Sources from '@/components/chat/Sources';
 import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolStatus, ToolText } from '@/components/chat/ToolLine';
 import PageCard from '@/components/pages/PageCard';
@@ -39,6 +41,8 @@ const ICONS: Record<string, LucideIcon> = {
     read_file: FileTextIcon,
     write_file: FileTextIcon,
     edit_file: FileTextIcon,
+    web_search: SearchIcon,
+    fetch_page: GlobeIcon,
     open_page: GlobeIcon,
     read_page: GlobeIcon,
     click: GlobeIcon,
@@ -104,8 +108,9 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
         return <ToolLine icon={icon} title={note} onOpen={onOpen} />;
     }
 
-    const { title, command, input, output, screenshot } = view;
+    const { title, command, input, output, screenshot, sources } = view;
     const lines = lineCount(input ?? '');
+    const hasDetails = [input, output, screenshot, sources].some(Boolean);
 
     return (
         <ToolLine
@@ -131,9 +136,7 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
                 )
             }
         >
-            {(input || output || screenshot) && (
-                <Details nanoId={nanoId} view={view} waiting={isWaiting} />
-            )}
+            {hasDetails && <Details nanoId={nanoId} view={view} waiting={isWaiting} />}
         </ToolLine>
     );
 }
@@ -146,7 +149,7 @@ interface DetailsProps {
 
 /** What went in and what came out. */
 function Details({ nanoId, view, waiting }: DetailsProps) {
-    const { input, inputLanguage, output, outputLanguage, screenshot } = view;
+    const { input, inputLanguage, output, outputLanguage, screenshot, sources } = view;
 
     return (
         <>
@@ -164,6 +167,7 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
                     className="max-h-96 rounded-lg border bg-chat-nano"
                 />
             )}
+            {sources && <Sources sources={sources} />}
             {output && <ToolText language={outputLanguage}>{output}</ToolText>}
         </>
     );

@@ -1,0 +1,126 @@
+use laravel::http::client;
+use laravel::stream::StreamExt;
+
+use super::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
+
+const MAX_REDIRECTS: usize = 5;
+
+/// Something a nano asked for from the public internet.
+pub struct Download {
+    /// Where it was in the end.
+    pub address: String,
+    pub media_type: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
+/// What to ask a site for, and as whom.
+pub struct Wanted {
+    pub accept: &'static str,
+    pub user_agent: Option<String>,
+    pub max_bytes: usize,
+    pub too_large: &'static str,
+}
+
+pub enum Failure {
+    /// The nano may not go there.
+    NotAllowed(String),
+    /// The site answered with this status.
+    Status(u16),
+    Other(&'static str),
+}
+
+impl From<Failure> for laravel::Error {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::NotAllowed(reason) => laravel::abort_with(403, reason),
+            Failure::Status(status) => laravel::abort_with(422, format!("That site answered with error {status}.")),
+            Failure::Other(reason) => laravel::abort_with(422, reason),
+        }
+    }
+}
+
+/// Get something from the public internet. `refuses` says why an address may not be visited, and is
+/// asked again about everywhere a site sends us on to. Give it a time limit.
+pub async fn download(
+    address: &str,
+    wanted: &Wanted,
+    refuses: impl Fn(&str) -> Option<String>,
+) -> Result<Download, Failure> {
+    // Even the person who set this up doesn't get their own network here, because a nano chose the
+    // address...
+    let mut address = Address::parse_endpoint(without_fragment(address), false).map_err(Failure::Other)?;
+
+    for _ in 0..=MAX_REDIRECTS {
+        if let Some(reason) = refuses(&address.url) {
+            return Err(Failure::NotAllowed(reason));
+        }
+
+        let (name, value) = address.guard();
+        let mut request = client::get(&address.url)
+            .header(name, value)
+            .header("accept", wanted.accept);
+
+        if let Some(agent) = &wanted.user_agent {
+            request = request.header("user-agent", agent.as_str());
+        }
+
+        let response = request.stream().await.map_err(|error| unreachable(&error))?;
+
+        match response.status().as_u16() {
+            200 => {
+                let media_type = response.header("content-type").map(str::to_owned);
+                let mut chunks = response.chunks();
+                let mut bytes = Vec::new();
+
+                while let Some(chunk) = chunks.next().await {
+                    bytes.extend_from_slice(&chunk.map_err(|error| unreachable(&error))?);
+
+                    if bytes.len() > wanted.max_bytes {
+                        return Err(Failure::Other(wanted.too_large));
+                    }
+                }
+
+                return Ok(Download {
+                    address: address.url,
+                    media_type,
+                    bytes,
+                });
+            }
+            301 | 302 | 303 | 307 | 308 => {
+                let next = response
+                    .header("location")
+                    .and_then(|next| resolve(&address.url, next))
+                    .ok_or(Failure::Other("That site didn't say where this went."))?;
+
+                address = address.follow(&next).map_err(Failure::Other)?;
+            }
+            status => return Err(Failure::Status(status)),
+        }
+    }
+
+    Err(Failure::Other("That address keeps sending us on to another one."))
+}
+
+/// Where a redirect leads, which may be written as only a path.
+fn resolve(from: &str, to: &str) -> Option<String> {
+    let base = client::reqwest::Url::parse(from).ok()?;
+
+    base.join(without_fragment(to)).ok().map(Into::into)
+}
+
+fn without_fragment(address: &str) -> &str {
+    address.split('#').next().unwrap_or(address)
+}
+
+fn unreachable(error: &client::Error) -> Failure {
+    let reason = error.to_string();
+
+    // The usual words are about a model server on the owner's own network...
+    Failure::Other(if reason.contains(NOT_YOURS) {
+        "That address isn't on the public internet."
+    } else if reason.contains(NEEDS_HTTPS) {
+        NEEDS_HTTPS
+    } else {
+        "Nanocrew couldn't reach that address."
+    })
+}

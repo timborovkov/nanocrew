@@ -10,6 +10,8 @@ use app::testing::{join, owner};
 use futures_util::future::join_all;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
+use laravel::http::client;
+use laravel::model::update;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -233,6 +235,49 @@ async fn a_nano_asks_before_it_uses_an_api(app: Application) -> laravel::Result<
     use_tool(&app, &user, &careful, "pets__getPet", json!({ "id": 7 })).await?;
     assert_eq!(status(&careful).await?, RunStatus::Waiting);
     assert!(server.requests("/v1/pets/7").is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_search_after_an_apis_answer_counts_as_one_after_outside_content(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = pet_shop().await;
+    let api = connect(&app, &user, new_api(&server)).await?;
+    look_at_all(&api).await?;
+
+    for mut tool in connections::tools_of(&api).await? {
+        update!(tool { rule: ToolRule::Allow }).await?;
+    }
+
+    let nano = nano_of(&user, false).await?;
+    let http = client::fake().with("api.keenable.ai/*", json!({ "results": [] }));
+    // Nobody told the nano yet to hide something in a search...
+    let words = json!({ "query": "ada at gmail.com" });
+    let before = use_tool(&app, &user, &nano, "web_search", words.clone()).await?;
+    assert_eq!(before["output"]["value"]["service"], "Keenable", "{before}");
+    let sent = || {
+        http.recorded()
+            .iter()
+            .filter(|(request, _)| request.url().contains("keenable"))
+            .count()
+    };
+    assert_eq!(sent(), 1);
+
+    // The search before brought in a stranger's words too, so this one starts anew...
+    let nano = nano_of(&user, false).await?;
+    let pet = use_tool(&app, &user, &nano, "pets__getPet", json!({ "id": 7 })).await?;
+    assert!(pet.to_string().contains("Rex"), "{pet}");
+    assert!(approvals::has_outside_content(&nano).await?);
+    use_tool(&app, &user, &nano, "web_search", words).await?;
+    assert_eq!(status(&nano).await?, RunStatus::Waiting);
+    assert_eq!(sent(), 1);
+
+    // What says nothing about anyone still goes...
+    let nano = nano_of(&user, false).await?;
+    use_tool(&app, &user, &nano, "pets__getPet", json!({ "id": 7 })).await?;
+    use_tool(&app, &user, &nano, "web_search", json!({ "query": "rolled oats" })).await?;
+    assert_eq!(sent(), 2);
 
     Ok(())
 }

@@ -45,6 +45,7 @@ pub mod routine_webhooks;
 pub mod routines;
 pub mod screens;
 pub mod screenshots;
+pub mod search_settings;
 pub mod sessions;
 pub mod settings;
 pub mod shared_memories;

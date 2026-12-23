@@ -1,4 +1,5 @@
 import { languageOf } from '@/lib/highlight';
+import { withoutMarks } from '@/lib/markdown';
 import { reveal } from '@/lib/reveal';
 import { describeSchedules } from '@/lib/schedules';
 import { changedLines, skillNote, whoElse } from '@/lib/skills';
@@ -25,6 +26,17 @@ export interface ToolView {
     exitCode?: number | null;
     /** The ID of the screenshot it took. */
     screenshot?: number;
+    /** The pages on the web that this came from. */
+    sources?: Source[];
+}
+
+/** A page on the web, in the words of whoever wrote it. */
+export interface Source {
+    title: string;
+    address: string;
+    /** The site it's on, which is what a title can lie about. */
+    site: string;
+    text: string;
 }
 
 /** What's known about a call that waits for an answer. */
@@ -127,6 +139,35 @@ export function describeTool(
                 inputLanguage: 'diff',
                 output: use.failed ? plain : '',
             };
+        case 'web_search':
+            return {
+                title: `Search the web for “${text('query')}”`,
+                output: Array.isArray(result.results)
+                    ? [
+                          result.results.length === 0 ? 'Nothing found.' : '',
+                          result.service ? `Searched with ${by(result)}.` : '',
+                      ]
+                          .filter(Boolean)
+                          .join(' ')
+                    : plain,
+                sources: sources(result.results),
+            };
+        case 'fetch_page': {
+            const { next, ...read } = asRecord(result.page);
+
+            return {
+                title: `Read ${text('address')}`,
+                output:
+                    [
+                        read.service ? `Read by ${by(read)}.` : '',
+                        reveal(asText(read.text)),
+                        typeof next === 'number' ? '…' : '',
+                    ]
+                        .filter(Boolean)
+                        .join('\n') || plain,
+                sources: sources([{ ...read, text: '' }]),
+            };
+        }
         case 'open_page':
             return { title: `Open ${text('address')}`, output: page(result.page) || plain };
         case 'read_page':
@@ -466,6 +507,33 @@ function page(value: unknown): string {
     ]
         .filter(Boolean)
         .join('\n');
+}
+
+/** Which service did it, and for how much if that has a price. */
+function by({ service, cost }: Record<string, unknown>): string {
+    const name = reveal(asText(service));
+
+    return asText(cost) ? `${name}, for ${reveal(asText(cost))}` : name;
+}
+
+/** Each page once, and only what's surely one on the web gets a link. */
+function sources(found: unknown): Source[] | undefined {
+    const pages = new Map<string, Source>();
+
+    for (const one of (Array.isArray(found) ? found : []).map(asRecord)) {
+        const address = asText(one.address);
+
+        if (/^https?:\/\//i.test(address) && URL.canParse(address) && !pages.has(address)) {
+            pages.set(address, {
+                title: reveal(asText(one.title)) || address,
+                address,
+                site: new URL(address).host,
+                text: reveal(withoutMarks(asText(one.text))),
+            });
+        }
+    }
+
+    return pages.size > 0 ? [...pages.values()] : undefined;
 }
 
 function listing(entries: unknown): string {

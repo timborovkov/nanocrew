@@ -10,9 +10,10 @@ use crate::http::handlers::{
     group_messages, group_stops, groups, images, invited_accounts, invites, joins, memories, messages, model_choices,
     model_connections, nanos, notifications, old_files, open_spaces, page_links, page_versions, pages, place_computers,
     place_files, place_keys, place_tests, push_subscriptions, registrations, routine_github, routine_owners,
-    routine_runs, routine_webhooks, routines, screens, screenshots, sessions, settings, shared_memories, skill_imports,
-    skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces, starter_skills, stops,
-    telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, vouches, watches,
+    routine_runs, routine_webhooks, routines, screens, screenshots, search_settings, sessions, settings,
+    shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members,
+    spaces, starter_skills, stops, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage,
+    vouches, watches,
 };
 use crate::http::middleware::{limit_pictures, limit_visits, refuse_nanos_browser};
 use crate::services::chatgpt::CALLBACK_PATH;
@@ -173,6 +174,9 @@ pub fn routes(route: &mut Router) {
         route.patch("/settings/approval-rules/{approval_rule}", approval_rules::update);
         route.delete("/settings/approval-rules/{approval_rule}", approval_rules::destroy);
 
+        route.get("/settings/search", search_settings::show);
+        route.put("/settings/search", search_settings::update);
+        route.delete("/settings/search/key", search_settings::forget_key);
         route.get("/settings/messaging", telegram_accounts::index);
         route.patch("/settings/messaging/account", telegram_accounts::update);
         route.delete("/settings/messaging/account", telegram_accounts::destroy);

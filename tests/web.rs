@@ -1,0 +1,1275 @@
+//! Searching the web and reading pages without a nano's computer.
+
+use std::time::Duration;
+
+use app::actions::nanos::open_conversation;
+use app::actions::{approvals, chats, nano_choices, runs};
+use app::ai::NanoAgent;
+use app::models::{
+    ApprovalMode, Effect, McpServer, McpTool, Nano, RuleKind, Run, SearchService, SearchSetting, ToolRule, Trigger,
+    User,
+};
+use app::services::apps::APPS;
+use app::services::runner::Runner;
+use app::services::sandbox::Sandbox;
+use app::testing::{join, owner, space_of};
+use laravel::ai::{Agent, Reply};
+use laravel::crypt::{decrypt_string, encrypt_string};
+use laravel::http::client::{self, Request};
+use laravel::model::{create, update};
+use laravel::testing::prelude::*;
+use serde_json::{Value, json};
+
+const KEENABLE: &str = "api.keenable.ai/v1/search/public";
+
+async fn nano(mode: ApprovalMode) -> laravel::Result<(User, Nano)> {
+    let mut user = User::factory().create().await?;
+    update!(user {
+        approval_mode: mode,
+        approval_model_name: app::ai::chosen_model::server_model(),
+    })
+    .await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    open_conversation(&nano).await?;
+
+    Ok((user, nano))
+}
+
+async fn settle(nano: &Nano) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+
+    // Far longer than it takes, because the machine may be busy...
+    for _ in 0..6000 {
+        if !runner.is_active(nano.id) {
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("the nano never finished");
+}
+
+/// Have the nano call these tools, one after the other, and return the chat.
+async fn work(nano: &Nano, calls: Vec<Reply>) -> laravel::Result<Value> {
+    let fake = NanoAgent::fake().script(calls.into_iter().chain([Reply::text("OK.")]));
+
+    runs::enqueue(nano, owner(nano).await?, Trigger::Message, "Go").await?;
+    settle(nano).await?;
+    drop(fake);
+
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
+}
+
+/// What each call of the chat answered.
+fn answers(chat: &Value) -> Vec<Value> {
+    let entries = chat["entries"].as_array().expect("entries");
+
+    entries
+        .iter()
+        .filter(|entry| entry["kind"] == "used")
+        .map(|entry| entry["output"]["value"].clone())
+        .collect()
+}
+
+fn search(query: &str) -> Reply {
+    Reply::call("web_search", json!({ "query": query }))
+}
+
+fn fetch(address: &str) -> Reply {
+    Reply::call("fetch_page", json!({ "address": address }))
+}
+
+fn html(body: &str) -> client::FakeResponse {
+    client::response()
+        .header("content-type", "text/html; charset=utf-8")
+        .body(body.to_owned())
+}
+
+fn redirect(to: &str) -> client::FakeResponse {
+    client::response().status(302).header("location", to)
+}
+
+fn found() -> Value {
+    json!({ "results": [
+        { "title": "Oats", "url": "https://oats.test/a", "snippet": "They keep.", "published_at": "2026-01-02" },
+        { "title": "Trick", "url": "javascript:alert(1)", "snippet": "" },
+        { "title": "Ads", "url": "https://www.blocked.test/", "snippet": "Buy" },
+    ] })
+}
+
+#[laravel::test]
+async fn a_nano_searches_and_reads_without_its_computer(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(ApprovalMode::Never).await?;
+    approvals::set_rule(&user, RuleKind::Site, "blocked.test", Effect::Block).await?;
+    let http = client::fake()
+        .with(KEENABLE, found())
+        .with("oats.test/a", |_: &Request| redirect("/b#top"))
+        .with("oats.test/b", html("<title>Oats</title><p>They keep for a year."));
+
+    let chat = work(
+        &nano,
+        vec![search(" how long do oats keep "), fetch("http://oats.test/a")],
+    )
+    .await?;
+    let [results, page] = &answers(&chat)[..] else {
+        panic!("{chat}")
+    };
+
+    assert!(
+        results["warning"]
+            .as_str()
+            .is_some_and(|text| text.contains("ntrusted"))
+    );
+    assert_eq!(results["service"], "Keenable");
+    assert_eq!(
+        results["results"],
+        json!([{ "title": "Oats", "address": "https://oats.test/a", "text": "They keep.", "date": "2026-01-02" }])
+    );
+    assert!(page["warning"].as_str().is_some_and(|text| text.contains("ntrusted")));
+    assert_eq!(
+        page["page"],
+        json!({ "address": "https://oats.test/b", "title": "Oats", "text": "They keep for a year." })
+    );
+
+    http.assert_sent(|request: &Request| {
+        request.url().contains(KEENABLE)
+            && request.json::<Value>().is_ok_and(|body| {
+                body == json!({ "query": "how long do oats keep", "max_results": 8, "snippet_max_length": 500 })
+            })
+            && request.has_header("x-keenable-title", "Nanocrew")
+    });
+    // Page addresses are the nano's choice, so they never lead into someone's own network...
+    http.assert_not_sent(|request| {
+        request.url().contains("oats.test") && !request.has_header("x-nanocrew-reach", "internet")
+    });
+    http.assert_not_sent(|request| request.url().starts_with("http://"));
+    http.assert_sent_count(3);
+    assert!(sandbox.commands().is_empty());
+
+    // What came back is a stranger's words...
+    assert!(approvals::has_outside_content(&nano).await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_search_that_fails_says_so_and_is_not_repeated(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+
+    for (answer, reason) in [
+        (
+            client::response()
+                .status(429)
+                .header("retry-after", "1800")
+                .json(json!({ "error": "secret words" })),
+            "Keenable takes no more requests from here for now, so this wasn't done. It may work again in 30 minutes.",
+        ),
+        (
+            client::response().status(500),
+            "Keenable answered with error 500, so this wasn't done.",
+        ),
+        (
+            client::response().body("<html>"),
+            "Keenable sent an answer Nanocrew can't read, so there are no results.",
+        ),
+    ] {
+        let (_, nano) = nano(ApprovalMode::Never).await?;
+        let http = client::fake().with("*", answer);
+
+        let chat = work(&nano, vec![search("oats")]).await?;
+
+        assert_eq!(answers(&chat), [json!(reason)]);
+        http.assert_sent_count(1);
+    }
+
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let http = client::fake().with("*", client::failed_connection());
+    let chat = work(&nano, vec![search("oats")]).await?;
+    assert_eq!(answers(&chat), ["Keenable couldn't be reached, so this wasn't done."]);
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_a_search_that_carries_something_asks(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Ask).await?;
+    let http = client::fake().with(KEENABLE, found());
+
+    let chat = work(&nano, vec![search("how long do oats keep"), search("oats")]).await?;
+    assert_eq!(chat["cards"], json!([]));
+    http.assert_sent_count(2);
+
+    let chat = work(&nano, vec![search("ada@example.com")]).await?;
+    assert_eq!(chat["cards"][0]["questions"][0]["tool"], "web_search");
+    http.assert_sent_count(2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn reading_a_page_follows_the_rules_for_opening_one(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(ApprovalMode::Never).await?;
+    approvals::set_rule(&user, RuleKind::Site, "blocked.test", Effect::Block).await?;
+    let http = client::fake()
+        .with("sends.test/blocked", redirect("https://www.blocked.test/"))
+        .with("sends.test/inside", redirect("http://127.0.0.1/"))
+        .with("sends.test/own", redirect("https://10.0.0.1/"))
+        .with("sends.test/round", redirect("https://sends.test/round"))
+        .with(
+            "sends.test/file",
+            client::response()
+                .header("content-type", "application/pdf")
+                .body("%PDF-1.7"),
+        )
+        .with("sends.test/binary", html("a\0b"))
+        .with("sends.test/empty", html("<div id=app></div><script>go()</script>"))
+        .with("sends.test/large", html(&"a".repeat(6 * 1024 * 1024)))
+        .with("sends.test/no", 403)
+        .with("sends.test/gone", 404);
+
+    for (address, reason) in [
+        ("https://blocked.test/", "Your owner blocked blocked.test"),
+        ("https://sends.test/blocked", "Your owner blocked www.blocked.test"),
+        ("https://sends.test/inside", ""),
+        ("https://sends.test/own", ""),
+        ("https://sends.test/round", "keeps sending us on"),
+        ("https://sends.test/file", "such as a PDF"),
+        ("https://sends.test/binary", "such as a PDF"),
+        ("https://sends.test/empty", "no text without running its scripts"),
+        ("https://sends.test/large", "over 5 MB"),
+        ("https://sends.test/no", "may not let programs read it"),
+        ("https://sends.test/gone", "error 404"),
+        ("http://127.0.0.1/", ""),
+        ("https://192.168.0.1/", ""),
+        ("https://169.254.169.254/latest/meta-data", ""),
+        ("https://[::1]/", ""),
+        ("file:///etc/passwd", ""),
+    ] {
+        let chat = work(&nano, vec![fetch(address)]).await?;
+        let answer = answers(&chat).pop().expect("an answer");
+        let answer = answer.as_str().unwrap_or_else(|| panic!("{address}: {answer}"));
+
+        assert!(answer.contains(reason), "{address}: {answer}");
+    }
+
+    http.assert_not_sent(|request| !request.url().contains("sends.test"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_page_that_leads_to_a_site_to_ask_about_is_not_read(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(ApprovalMode::Ask).await?;
+    approvals::set_rule(&user, RuleKind::Site, "sends.test", Effect::Allow).await?;
+    approvals::set_rule(&user, RuleKind::Site, "careful.test", Effect::Ask).await?;
+    let http = client::fake()
+        .with("sends.test/a", redirect("https://careful.test/a"))
+        .with("careful.test", html("Secret"));
+
+    let chat = work(&nano, vec![fetch("https://sends.test/a")]).await?;
+    let answer = answers(&chat)[0].to_string();
+    assert!(
+        answer.contains("wants to be asked") && answer.contains("https://careful.test/a"),
+        "{answer}"
+    );
+    http.assert_sent_count(1);
+
+    let chat = work(&nano, vec![fetch("https://careful.test/a")]).await?;
+    assert_eq!(chat["cards"][0]["questions"][0]["tool"], "fetch_page");
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_long_page_is_read_in_parts(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let long = "ü".repeat(16_000);
+    let http = client::fake().with(
+        "long.test",
+        client::response()
+            .header("content-type", "text/plain; charset=iso-8859-1")
+            .body([vec![0xfc; 16_000], b"The end".to_vec()].concat()),
+    );
+    let from = |from: u32| Reply::call("fetch_page", json!({ "address": "https://long.test/", "from": from }));
+
+    let chat = work(&nano, vec![from(0), from(16_000), from(90_000)]).await?;
+    let read = answers(&chat);
+
+    assert_eq!(read[0]["page"]["text"], long);
+    assert_eq!(read[0]["page"]["next"], 16_000);
+    assert_eq!(read[1]["page"]["text"], "The end");
+    assert_eq!(read[1]["page"]["next"], Value::Null);
+    assert_eq!(read[2], "The page ends before that.");
+    http.assert_sent_count(1);
+
+    // Another run looks again...
+    work(&nano, vec![from(16_000)]).await?;
+    http.assert_sent_count(2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn helpers_use_the_web_only_where_nothing_asks(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+
+    for (mode, sent) in [
+        (ApprovalMode::Ask, 0),
+        (ApprovalMode::Auto, 0),
+        (ApprovalMode::Never, 1),
+    ] {
+        let (_, nano) = nano(mode).await?;
+        let http = client::fake().with(KEENABLE, found());
+        let _fake = NanoAgent::fake()
+            .script([
+                Reply::call("split_off", json!({ "parts": [{ "name": "One", "task": "Search" }] })),
+                Reply::text("Done."),
+            ])
+            .script([search("oats"), Reply::text("Tried.")]);
+
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Go").await?;
+        settle(&nano).await?;
+        http.assert_sent_count(sent);
+    }
+
+    // A rule lets it search where it would otherwise have to ask, but a site to ask about stays shut...
+    let (user, nano) = nano(ApprovalMode::Ask).await?;
+    approvals::set_rule(&user, RuleKind::Tool, "fetch_page", Effect::Allow).await?;
+    approvals::set_rule(&user, RuleKind::Site, "careful.test", Effect::Ask).await?;
+    let http = client::fake().with("*", html("Hello"));
+    let _fake = NanoAgent::fake()
+        .script([
+            Reply::call("split_off", json!({ "parts": [{ "name": "One", "task": "Read" }] })),
+            Reply::text("Done."),
+        ])
+        .script([
+            fetch("https://oats.test"),
+            fetch("https://careful.test"),
+            Reply::text("Tried."),
+        ]);
+
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Go").await?;
+    settle(&nano).await?;
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+const SEARXNG: &str = "http://127.0.0.1:18080";
+
+#[laravel::test]
+async fn searches_go_where_the_installs_owner_says(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (owner, nano) = nano(ApprovalMode::Never).await?;
+    let other = User::factory().create().await?;
+    let http = client::fake()
+        .with("127.0.0.1:18080/other/*", client::response().status(403))
+        .with(
+            "127.0.0.1:18080/*",
+            json!({
+                "results": [{ "title": "Oats", "url": "https://oats.test/", "content": "Theirs." }],
+                "unresponsive_engines": [],
+            }),
+        )
+        .with(KEENABLE, found());
+
+    app.get("/settings/search")
+        .acting_as(&other)
+        .await
+        .assert_ok()
+        .assert_see("keenable");
+    app.put("/settings/search")
+        .acting_as(&other)
+        .json(json!({ "service": "off" }))
+        .await
+        .assert_not_found();
+
+    // One that can't work isn't saved...
+    for address in [
+        "",
+        "searxng",
+        "http://169.254.169.254",
+        "http://127.0.0.1:18080/other",
+        "http://127.0.0.1:18080/?q=1",
+    ] {
+        app.put("/settings/search")
+            .acting_as(&owner)
+            .json(json!({ "service": "searxng", "address": address }))
+            .await
+            .assert_invalid(&["address"]);
+    }
+
+    app.put("/settings/search")
+        .acting_as(&owner)
+        .json(json!({ "service": "searxng", "address": format!("{SEARXNG}/") }))
+        .await
+        .assert_redirect();
+    app.get("/settings/search")
+        .acting_as(&other)
+        .await
+        .assert_see("searxng")
+        .assert_dont_see("18080");
+    app.get("/settings/search").acting_as(&owner).await.assert_see("18080");
+
+    let chat = work(&nano, vec![search("oats & tea")]).await?;
+    let answer = &answers(&chat)[0];
+    assert_eq!(
+        (&answer["service"], &answer["results"][0]["text"]),
+        (&json!("SearXNG"), &json!("Theirs."))
+    );
+    http.assert_sent(|request| {
+        request.url().starts_with(&format!("{SEARXNG}/search?q=oats"))
+            && request.has_header("x-nanocrew-reach", "own-network")
+    });
+    http.assert_not_sent(|request| request.url().contains("keenable"));
+
+    app.put("/settings/search")
+        .acting_as(&owner)
+        .json(json!({ "service": "off" }))
+        .await
+        .assert_redirect();
+    let chat = work(&nano, vec![search("oats")]).await?;
+    let answer = answers(&chat).pop().expect("an answer").to_string();
+    assert!(answer.contains("Web search is turned off"), "{answer}");
+    http.assert_not_sent(|request| request.url().contains("keenable"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nothing_takes_over_for_someones_own_search(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    create!(SearchSetting {
+        service: SearchService::Searxng,
+        address: Some(SEARXNG.to_owned()),
+    })
+    .await?;
+
+    for (answer, reason) in [
+        (
+            client::response().status(500),
+            "SearXNG answered with error 500, so this wasn't done.",
+        ),
+        (
+            client::response().json(json!({ "results": [], "unresponsive_engines": [["bing", "timeout"]] })),
+            "None of the search engines that SearXNG asks answered, so this wasn't done.",
+        ),
+    ] {
+        let http = client::fake().with("*", answer);
+        let chat = work(&nano, vec![search("oats")]).await?;
+        assert_eq!(*answers(&chat).last().expect("an answer"), reason);
+        http.assert_sent_count(1);
+        http.assert_not_sent(|request| !request.url().starts_with(SEARXNG));
+    }
+
+    Ok(())
+}
+
+const FIRECRAWL_KEY: &str = "fc-not-a-real-key";
+
+async fn use_firecrawl(key: Option<&str>) -> laravel::Result<()> {
+    create!(SearchSetting {
+        service: SearchService::Firecrawl,
+        encrypted_key: key.map(encrypt_string).transpose()?,
+    })
+    .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_key_is_kept_to_the_server_and_to_its_service(app: Application) -> laravel::Result<()> {
+    let (owner, _) = nano(ApprovalMode::Never).await?;
+    let http = client::fake();
+    let choose = async |input: Value| app.put("/settings/search").acting_as(&owner).json(input).await;
+    let saved = async || SearchSetting::query().first_or_fail().await;
+
+    choose(json!({ "service": "firecrawl", "key": "two words" }))
+        .await
+        .assert_invalid(&["key"]);
+    choose(json!({ "service": "firecrawl", "key": FIRECRAWL_KEY }))
+        .await
+        .assert_redirect();
+    let key = saved().await?.encrypted_key.expect("a key");
+    assert_eq!(decrypt_string(&key)?, FIRECRAWL_KEY);
+    app.get("/settings/search")
+        .acting_as(&owner)
+        .await
+        .assert_see("hasKey")
+        .assert_dont_see(FIRECRAWL_KEY)
+        .assert_dont_see(&key);
+
+    // Without a new one it stays, but it never goes to another service...
+    choose(json!({ "service": "firecrawl" })).await.assert_redirect();
+    assert_eq!(saved().await?.encrypted_key, Some(key));
+    choose(json!({ "service": "keenable" })).await.assert_redirect();
+    assert_eq!(saved().await?.encrypted_key, None);
+    http.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn firecrawl_searches_and_reads_what_only_lets_browsers_in(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(ApprovalMode::Never).await?;
+    approvals::set_rule(&user, RuleKind::Site, "blocked.test", Effect::Block).await?;
+    use_firecrawl(Some(FIRECRAWL_KEY)).await?;
+    let read = |address: &str| {
+        json!({ "success": true, "data": {
+            "markdown": "# Oats",
+            "metadata": { "title": "Oats", "url": address, "statusCode": 200, "creditsUsed": 1 },
+        } })
+    };
+    let http = client::fake()
+        .with(
+            "api.firecrawl.dev/v2/search",
+            json!({ "success": true, "creditsUsed": 2, "data": { "web": [
+                { "title": "Oats", "url": "https://oats.test/", "description": "They keep." },
+            ] } }),
+        )
+        .with(
+            "api.firecrawl.dev/v2/scrape",
+            client::sequence()
+                .push(read("https://shut.test/b"))
+                .push(read("https://blocked.test/")),
+        )
+        .with("open.test", html("Hello"))
+        .with("in.test/*", 401)
+        .with("shut.test/*", 403);
+
+    let chat = work(
+        &nano,
+        vec![
+            search("oats"),
+            fetch("https://open.test/"),
+            fetch("https://shut.test/a#secret"),
+            // It's already paid for...
+            fetch("https://shut.test/a"),
+            fetch("https://shut.test/c"),
+        ],
+    )
+    .await?;
+    let answers = answers(&chat);
+
+    assert_eq!(
+        (
+            &answers[0]["service"],
+            &answers[0]["cost"],
+            &answers[0]["results"][0]["text"]
+        ),
+        (&json!("Firecrawl"), &json!("2 credits"), &json!("They keep."))
+    );
+    assert_eq!(answers[1]["page"]["service"], Value::Null);
+    let page = json!({
+        "address": "https://shut.test/b", "title": "Oats", "text": "# Oats", "service": "Firecrawl", "cost": "1 credit",
+    });
+    assert_eq!(answers[2]["page"], page);
+    assert_eq!(answers[3]["page"]["text"], "# Oats");
+    assert_eq!(answers[3]["page"]["cost"], Value::Null);
+    assert!(answers[4].to_string().contains("Your owner blocked blocked.test"));
+
+    http.assert_not_sent(|request| {
+        request.url().contains("firecrawl.dev")
+            && !request.has_header("authorization", &format!("Bearer {FIRECRAWL_KEY}"))
+    });
+    http.assert_not_sent(|request| {
+        !request.url().contains("firecrawl.dev") && request.header("authorization").is_some()
+    });
+    assert_eq!(Run::query().first_or_fail().await?.paid_lookups, 3);
+
+    // Where someone has to sign in, the address may be what lets them in...
+    let chat = work(&nano, vec![fetch("https://in.test/?key=1")]).await?;
+    assert!(
+        crate::answers(&chat)
+            .last()
+            .expect("an answer")
+            .to_string()
+            .contains("error 401")
+    );
+
+    // An address of someone's own network never goes to it either...
+    let chat = work(&nano, vec![fetch("https://192.168.0.1/")]).await?;
+    assert!(chat.to_string().contains("192.168.0.1"));
+    http.assert_not_sent(|request| {
+        request.json::<Value>().is_ok_and(|body| {
+            ["192.168", "in.test", "secret"]
+                .iter()
+                .any(|text| body.to_string().contains(text))
+        })
+    });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_run_only_pays_for_so_much_and_never_twice(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    use_firecrawl(Some(FIRECRAWL_KEY)).await?;
+
+    for (status, reason) in [
+        (402, "no credit left at Firecrawl"),
+        (401, "key may be wrong"),
+        (429, "takes no more requests"),
+        (500, "answered with error 500"),
+    ] {
+        let http = client::fake().with("*", status);
+        let chat = work(&nano, vec![search("oats")]).await?;
+        let answer = answers(&chat).pop().expect("an answer").to_string();
+        assert!(answer.contains(reason), "{answer}");
+        http.assert_sent_count(1);
+        http.assert_not_sent(|request| !request.url().contains("firecrawl.dev"));
+    }
+
+    let http = client::fake().with("*", json!({ "data": { "web": [] } }));
+    let chat = work(&nano, (0..12).map(|n| search(&format!("oats {n}"))).collect()).await?;
+    http.assert_sent_count(10);
+    let answers = answers(&chat);
+    let last = answers.last().expect("an answer").to_string();
+    assert!(last.contains("All 10 paid searches"), "{last}");
+    assert_eq!(app::actions::web_search::paid_lately().await?, 14);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn everything_a_request_leads_to_pays_from_one_share(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    use_firecrawl(Some(FIRECRAWL_KEY)).await?;
+    let http = client::fake().with("*", json!({ "data": { "web": [] } }));
+
+    // Another nano already paid for eight of them for the same request...
+    let _fake = NanoAgent::fake()
+        .script([Reply::text("OK.")])
+        .script((0..4).map(|n| search(&format!("oats {n}"))).chain([Reply::text("OK.")]));
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Go").await?;
+    settle(&nano).await?;
+    let first = Run::query().first_or_fail().await?;
+    Run::query().update().paid_lookups(8).await?;
+    runs::add(
+        &nano,
+        owner(&nano).await?,
+        Trigger::Message,
+        "Go on",
+        runs::Place {
+            chain: first.chain.clone(),
+            ..runs::Place::default()
+        },
+    )
+    .await?;
+    runs::start(&nano).await?;
+    settle(&nano).await?;
+
+    http.assert_sent_count(2);
+    let chat = serde_json::to_value(chats::load(&nano, owner(&nano).await?).await?)?;
+    assert!(answers(&chat)[2].to_string().contains("All 10 paid searches"), "{chat}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn others_only_search_at_the_owners_cost_if_they_may(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (owner, nano) = nano(ApprovalMode::Never).await?;
+    let member = User::factory().create().await?;
+    join(&member, space_of(&owner)).await?;
+    User::query().update().approval_mode(ApprovalMode::Never).await?;
+    let choose = async |input: Value| {
+        app.put("/settings/search")
+            .acting_as(&owner)
+            .json(input)
+            .await
+            .assert_redirect();
+    };
+    let http = client::fake()
+        .with(KEENABLE, found())
+        .with("treg.to/call/treg.web.search", json!({ "output": { "results": [] } }))
+        .with("api.firecrawl.dev/*", json!({ "data": { "web": [] } }))
+        .with("shut.test/*", 403);
+    let asked = async |calls: Vec<Reply>| {
+        let _fake = NanoAgent::fake().script(calls.into_iter().chain([Reply::text("OK.")]));
+        runs::enqueue(&nano, &member, Trigger::Message, "Go").await?;
+        settle(&nano).await?;
+
+        laravel::Result::<_>::Ok(())
+    };
+    let sent = |to: &str| {
+        http.recorded()
+            .iter()
+            .filter(|(request, _)| request.url().contains(to))
+            .count()
+    };
+
+    choose(json!({ "service": "treg", "key": "treg-not-a-real-key" })).await;
+    asked(vec![search("oats"), fetch("https://shut.test/a")]).await?;
+    assert_eq!((sent("treg.to"), sent(KEENABLE)), (0, 1));
+    app.get("/settings/search")
+        .acting_as(&member)
+        .await
+        .assert_see("keenable")
+        .assert_dont_see("treg");
+
+    // The owner's own work goes on as they chose...
+    work(&nano, vec![search("oats")]).await?;
+    assert_eq!((sent("treg.to"), sent(KEENABLE)), (1, 1));
+
+    choose(json!({ "service": "treg", "shared": true })).await;
+    asked(vec![search("oats")]).await?;
+    assert_eq!((sent("treg.to"), sent(KEENABLE)), (2, 1));
+    app.get("/settings/search").acting_as(&member).await.assert_see("treg");
+
+    // What costs nothing is for everyone, and a yes doesn't outlast the service it was about...
+    choose(json!({ "service": "firecrawl" })).await;
+    asked(vec![search("oats")]).await?;
+    assert_eq!((sent("firecrawl.dev"), sent(KEENABLE)), (1, 1));
+    choose(json!({ "service": "firecrawl", "key": FIRECRAWL_KEY })).await;
+    asked(vec![search("oats")]).await?;
+    assert_eq!((sent("firecrawl.dev"), sent(KEENABLE)), (1, 2));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_key_can_be_removed(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (owner, nano) = nano(ApprovalMode::Never).await?;
+    let member = User::factory().create().await?;
+    join(&member, space_of(&owner)).await?;
+    let http = client::fake()
+        .with(KEENABLE, found())
+        .with("api.firecrawl.dev/*", json!({ "data": { "web": [] } }))
+        .with("shut.test/*", 403);
+    let saved = async || SearchSetting::query().first_or_fail().await;
+
+    for (service, label) in [
+        (SearchService::Firecrawl, "Firecrawl"),
+        (SearchService::Treg, "Treg needs a key"),
+    ] {
+        app.put("/settings/search")
+            .acting_as(&owner)
+            .json(json!({ "service": service, "key": "not-a-real-key", "shared": true }))
+            .await
+            .assert_redirect();
+        app.delete("/settings/search/key")
+            .acting_as(&member)
+            .await
+            .assert_not_found();
+        assert!(saved().await?.encrypted_key.is_some());
+        app.delete("/settings/search/key")
+            .acting_as(&owner)
+            .await
+            .assert_redirect();
+
+        let saved = saved().await?;
+        assert_eq!(
+            (saved.service, saved.encrypted_key, saved.shared),
+            (service, None, false)
+        );
+        let chat = work(&nano, vec![search("oats"), fetch("https://shut.test/a")]).await?;
+        assert!(chat.to_string().contains(label), "{chat}");
+    }
+
+    // Without a key, one that needs it gets nothing, and nobody else's searches stop...
+    http.assert_not_sent(|request| request.url().contains("treg.to"));
+    http.assert_not_sent(|request| request.header("authorization").is_some());
+    let _fake = NanoAgent::fake().script([search("oats"), Reply::text("OK.")]);
+    runs::enqueue(&nano, &member, Trigger::Message, "Go").await?;
+    settle(&nano).await?;
+    http.assert_sent(|request: &Request| request.url().contains(KEENABLE));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_address_that_lets_someone_in_stays_here(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(ApprovalMode::Never).await?;
+    use_firecrawl(None).await?;
+    let page = json!({ "success": true, "data": { "markdown": "# Oats", "metadata": {} } });
+    let http = client::fake()
+        .with("api.firecrawl.dev/*", page)
+        .with("empty.test/*", html(""))
+        .with("shut.test/*", 403);
+    let passed_on = || {
+        http.recorded()
+            .iter()
+            .filter(|(request, _)| request.url().contains("firecrawl.dev"))
+            .count()
+    };
+
+    for query in [
+        "sig=1",
+        "X-Amz-Signature=1",
+        "a=1&access_token=2",
+        "a=1;access_token=2",
+        "authorization=1",
+        "PHPSESSID=1",
+        "sessid=1",
+        "secret_key=1",
+        "privateKey=1",
+        "resource-key=1",
+        "passcode=1",
+        "oauth_verifier=1",
+        "code=1",
+        "token1=1",
+        "accessTokenId=1",
+        "a=eyJhbGciOiJIUzI1NiJ9.e30.abc",
+        "a=aB3dE6gH9jkL2mN5pQ8rS1tU",
+        "a=aB3dE6g-H9jkL2m_N5pQ8rS",
+        "a=550e8400-e29b-41d4-a716-446655440000",
+        "aB3dE6gH9jkL2mN5pQ8rS1tU",
+        "accessToken=2",
+        "apikey=1",
+        "API-Key=1",
+        "Key-Pair-Id=1",
+        "%74oken=1",
+        "auth[token]=1",
+        "jwt=1",
+        "password=1",
+        "sessionid=1",
+    ] {
+        for host in ["shut.test", "empty.test"] {
+            work(&nano, vec![fetch(&format!("https://{host}/a?{query}"))]).await?;
+            assert_eq!(passed_on(), 0, "{host} {query}");
+        }
+    }
+
+    for path in ["aB3dE6gH9jkL2mN5pQ8rS1tU/a", "eyJhbGciOiJIUzI1NiJ9", "a;jsessionid=1"] {
+        work(&nano, vec![fetch(&format!("https://shut.test/{path}"))]).await?;
+        assert_eq!(passed_on(), 0, "{path}");
+    }
+
+    // Nor does the question say that it would...
+    nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Ask)).await?;
+    let chat = work(&nano, vec![fetch("https://shut.test/a?sig=1")]).await?;
+    assert_eq!(chat["cards"][0]["questions"][0]["reason"], Value::Null, "{chat}");
+    runs::stop(&nano, &user).await?;
+    nano_choices::set_mode(&nano, &user, None).await?;
+
+    let harmless = [
+        "a?design=1",
+        "a?keywords=oats",
+        "a?monkey=1",
+        "a?q=token",
+        "a?page=2",
+        "a?country_code=de",
+        "code/ticket/key",
+        "how-long-do-rolled-oats-keep-in-2026",
+        "10-best-oats-for-5-people-in-2026-and-3-more",
+        "%E7%87%95%E9%BA%A6%E7%87%95%E9%BA%A6%E7%87%95%E9%BA%A6",
+    ];
+    for (done, address) in harmless.iter().enumerate() {
+        work(&nano, vec![fetch(&format!("https://shut.test/{address}"))]).await?;
+        assert_eq!(passed_on(), done + 1, "{address}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_page_can_be_in_two_bytes_a_letter(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    let page = "<title>Hafer</title><p>Hält Jahre. 燕麦";
+    let little = || page.encode_utf16().flat_map(u16::to_le_bytes);
+    let big = || page.encode_utf16().flat_map(u16::to_be_bytes);
+    let answer = |kind: Option<&str>, bytes: Vec<u8>| {
+        let answer = client::response().body(bytes);
+
+        match kind {
+            Some(kind) => answer.header("content-type", kind),
+            None => answer,
+        }
+    };
+    let _http = client::fake()
+        .with(
+            "wide.test/marked",
+            answer(Some("text/html"), [0xff, 0xfe].into_iter().chain(little()).collect()),
+        )
+        .with(
+            "wide.test/big",
+            answer(Some("text/html"), [0xfe, 0xff].into_iter().chain(big()).collect()),
+        )
+        .with(
+            "wide.test/named",
+            answer(Some("text/html; charset=utf-16le"), little().collect()),
+        )
+        .with(
+            "wide.test/unnamed",
+            answer(None, [0xff, 0xfe].into_iter().chain(little()).collect()),
+        )
+        // One that can be read to here isn't what it says...
+        .with(
+            "wide.test/wrong",
+            answer(Some("text/html"), format!("<meta charset=utf-16>{page}").into_bytes()),
+        )
+        .with(
+            "wide.test/file",
+            answer(Some("text/html; charset=utf-16"), vec![0, 0, 1, 0, 0, 0]),
+        );
+
+    let pages = ["marked", "big", "named", "unnamed", "wrong"];
+    let chat = work(
+        &nano,
+        pages
+            .iter()
+            .map(|page| fetch(&format!("https://wide.test/{page}")))
+            .chain([fetch("https://wide.test/file")])
+            .collect(),
+    )
+    .await?;
+    let answers = answers(&chat);
+
+    for (answer, page) in answers.iter().zip(pages) {
+        assert_eq!(answer["page"]["text"], "Hält Jahre. 燕麦", "{page}");
+        assert_eq!(answer["page"]["title"], "Hafer", "{page}");
+    }
+    assert!(answers[5].to_string().contains("such as a PDF"), "{chat}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_address_without_encryption_gets_it(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+
+    for (asked, sent) in [
+        ("http://good.test:80/a", "https://good.test/a"),
+        ("HTTP://good.test/a", "https://good.test/a"),
+        ("HTTPS://GOOD.test/a", "https://good.test/a"),
+        ("http://good.test/a?b=http://c", "https://good.test/a?b=http://c"),
+    ] {
+        let http = client::fake().with("good.test/*", html("Hello"));
+        let chat = work(&nano, vec![fetch(asked)]).await?;
+
+        http.assert_sent(|request: &Request| request.url() == sent);
+        assert_eq!(answers(&chat).last().expect("an answer")["page"]["text"], "Hello");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_paid_search_and_a_paid_app_each_go_by_their_own_rule(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, trusted) = nano(ApprovalMode::Never).await?;
+    use_firecrawl(Some(FIRECRAWL_KEY)).await?;
+    let paid = APPS
+        .iter()
+        .find(|app| app.is_costly(app.address, "call"))
+        .expect("an app that costs money");
+    let server = McpServer::factory()
+        .for_(McpServer::user, &user)
+        .state(|server, _| {
+            server
+                .slug("paid")
+                .address(paid.address)
+                .checked_at(Some(laravel::now().timestamp()))
+        })
+        .create()
+        .await?;
+    let mut tool = McpTool::factory()
+        .for_(McpTool::mcp_server, &server)
+        .state(|tool, _| tool.name("call"))
+        .create()
+        .await?;
+    let http = client::fake()
+        .with("api.firecrawl.dev/*", json!({ "data": { "web": [] } }))
+        .prevent_stray_requests();
+    let asked = |chat: &Value| {
+        let questions = chat["cards"][0]["questions"].as_array().cloned().unwrap_or_default();
+        questions.iter().map(|one| one["tool"].clone()).collect::<Vec<_>>()
+    };
+
+    // Whoever saved the key for searches said yes to those, up to the limit, and not to the app...
+    let calls = vec![search("oats"), Reply::call("paid__call", json!({}))];
+    let chat = work(&trusted, calls).await?;
+    assert_eq!(asked(&chat), ["paid__call"]);
+    http.assert_sent_count(1);
+    assert_eq!(Run::query().first_or_fail().await?.paid_lookups, 1);
+
+    // And always allowing the app says nothing about what a search may tell...
+    update!(tool { rule: ToolRule::Allow }).await?;
+    let careful = Nano::factory().of(&user).create().await?;
+    open_conversation(&careful).await?;
+    nano_choices::set_mode(&careful, &user, Some(ApprovalMode::Ask)).await?;
+    let chat = work(&careful, vec![search("+49 151 2345 6789")]).await?;
+    assert_eq!(asked(&chat), ["web_search"]);
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_question_says_who_else_may_get_the_address(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Ask).await?;
+    let _http = client::fake();
+    let reason = async || {
+        let chat = work(&nano, vec![fetch("https://oats.test/")]).await?;
+        runs::stop(&nano, owner(&nano).await?).await?;
+
+        laravel::Result::<_>::Ok(chat["cards"][0]["questions"][0]["reason"].clone())
+    };
+
+    assert_eq!(reason().await?, Value::Null);
+    use_firecrawl(None).await?;
+    assert_eq!(
+        reason().await?,
+        "If Nanocrew can't read the page itself, Firecrawl gets this address."
+    );
+
+    Ok(())
+}
+
+/// Said to a nano that may not read pages, so its owner can hear what to change.
+const HELD_BACK: &str = "choose another mode";
+
+/// Have a helper of the nano try to read a page.
+async fn help(nano: &Nano) -> laravel::Result<()> {
+    let _fake = NanoAgent::fake()
+        .script([
+            Reply::call("split_off", json!({ "parts": [{ "name": "One", "task": "Read" }] })),
+            Reply::text("Done."),
+        ])
+        .script([fetch("https://oats.test/helped"), Reply::text("Tried.")]);
+    runs::enqueue(nano, owner(nano).await?, Trigger::Message, "Go").await?;
+
+    settle(nano).await
+}
+
+#[laravel::test]
+async fn an_offline_nano_that_never_asks_searches_and_reads_no_pages(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(ApprovalMode::Never).await?;
+    let http = client::fake().with(KEENABLE, found());
+
+    // What they always allow is for the modes in which someone is asked...
+    for tool in [None, Some("open_page"), Some("fetch_page")] {
+        if let Some(tool) = tool {
+            approvals::set_rule(&user, RuleKind::Tool, tool, Effect::Allow).await?;
+            approvals::set_rule(&user, RuleKind::Site, "oats.test", Effect::Allow).await?;
+        }
+
+        let chat = work(&nano, vec![fetch("https://oats.test/?words=secret")]).await?;
+        assert!(chat.to_string().contains(HELD_BACK), "{chat}");
+        help(&nano).await?;
+    }
+    http.assert_sent_count(0);
+
+    let chat = work(&nano, vec![search("oats")]).await?;
+    assert!(
+        answers(&chat).last().expect("an answer")["results"].is_array(),
+        "{chat}"
+    );
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_offline_nano_reads_a_page_its_owner_says_yes_to(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(ApprovalMode::Ask).await?;
+    let http = client::fake().with("oats.test/*", html("They keep for a year."));
+    let answer = async |chat: &Value| {
+        let card = &chat["cards"][0];
+        let calls = [card["questions"][0]["id"].clone()];
+        app.post(format!("/nanos/{}/approvals", nano.id))
+            .acting_as(&user)
+            .json(json!({ "message_id": card["message_id"], "calls": calls, "approve": true, "always": false }))
+            .await
+            .assert_redirect();
+        settle(&nano).await?;
+
+        laravel::Result::<_>::Ok(serde_json::to_value(chats::load(&nano, &user).await?)?.to_string())
+    };
+
+    let waiting = work(&nano, vec![fetch("https://oats.test/a")]).await?;
+    assert_eq!(waiting["cards"][0]["questions"][0]["tool"], "fetch_page", "{waiting}");
+    http.assert_sent_count(0);
+    // Nobody can ask for a helper, so it doesn't get to...
+    let _fake = NanoAgent::fake().script([Reply::text("OK.")]);
+    assert!(answer(&waiting).await?.contains("They keep for a year."));
+    http.assert_sent_count(1);
+    help(&nano).await?;
+    http.assert_sent_count(1);
+
+    // A yes from before they chose never to be asked doesn't open it...
+    let waiting = work(&nano, vec![fetch("https://oats.test/b")]).await?;
+    nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Never)).await?;
+    let _fake = NanoAgent::fake().script([Reply::text("OK.")]);
+    assert!(answer(&waiting).await?.contains(HELD_BACK));
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_offline_nano_reads_pages_its_owner_always_allowed(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+
+    for (kind, value, sent) in [
+        // Its browser went nowhere while it was offline, so a yes to that says nothing about this...
+        (RuleKind::Tool, "open_page", 0),
+        (RuleKind::Site, "oats.test", 1),
+        (RuleKind::Tool, "fetch_page", 2),
+    ] {
+        let (user, nano) = nano(ApprovalMode::Ask).await?;
+        let http = client::fake().with("oats.test/*", html("They keep for a year."));
+        approvals::set_rule(&user, kind, value, Effect::Allow).await?;
+
+        work(&nano, vec![fetch("https://oats.test/a")]).await?;
+        runs::stop(&nano, &user).await?;
+        help(&nano).await?;
+        http.assert_sent_count(sent);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_offline_nano_goes_by_the_mode_of_whoever_it_works_for(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (owner, nano) = nano(ApprovalMode::Never).await?;
+    let member = User::factory().create().await?;
+    join(&member, space_of(&owner)).await?;
+    approvals::set_rule(&member, RuleKind::Tool, "fetch_page", Effect::Allow).await?;
+    let http = client::fake().with("oats.test/*", html("They keep for a year."));
+
+    for (person, sent) in [(&owner, 0), (&member, 1)] {
+        let _fake = NanoAgent::fake().script([fetch("https://oats.test/a"), Reply::text("OK.")]);
+        runs::enqueue(&nano, person, Trigger::Message, "Go").await?;
+        settle(&nano).await?;
+        http.assert_sent_count(sent);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_search_can_always_be_allowed(app: Application) -> laravel::Result<()> {
+    let (owner, _) = nano(ApprovalMode::Ask).await?;
+
+    app.post("/settings/approval-rules")
+        .acting_as(&owner)
+        .json(json!({ "kind": "tool", "value": "web_search", "effect": "allow" }))
+        .await
+        .assert_redirect();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn firecrawl_works_without_a_key_too(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (_, nano) = nano(ApprovalMode::Never).await?;
+    use_firecrawl(None).await?;
+    let http = client::fake().with("*", json!({ "data": { "web": [] } }));
+
+    let chat = work(&nano, vec![search("oats")]).await?;
+
+    assert_eq!(answers(&chat)[0]["results"], json!([]));
+    http.assert_not_sent(|request| request.header("authorization").is_some());
+    assert_eq!(Run::query().first_or_fail().await?.paid_lookups, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn treg_searches_and_reads_and_says_what_it_cost(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (owner, nano) = nano(ApprovalMode::Never).await?;
+    let choose = async |input: Value| app.put("/settings/search").acting_as(&owner).json(input).await;
+    choose(json!({ "service": "treg" })).await.assert_invalid(&["key"]);
+    choose(json!({ "service": "treg", "key": "treg-not-a-real-key" }))
+        .await
+        .assert_redirect();
+    // Every service behind it names things its own way...
+    let http = client::fake()
+        .with(
+            "treg.to/call/treg.web.search",
+            client::sequence()
+                .push(
+                    client::response()
+                        .header("x-treg-cost-micro", "890")
+                        .json(json!({ "output": { "results": [
+                    { "title": "Oats", "url": "https://oats.test/a", "snippet": "One." },
+                    { "name": "Oats", "link": "https://oats.test/b", "excerpts": ["Two.", "Three."], "date": "2026" },
+                    { "title": "Nowhere" },
+                ] } })),
+                )
+                .push(
+                    client::response()
+                        .status(402)
+                        .json(json!({ "error": "route_max_cost" })),
+                )
+                .push(
+                    client::response()
+                        .status(402)
+                        .json(json!({ "error": "insufficient_balance" })),
+                )
+                .push(client::response().status(502).json(json!({ "error": "route_failed" }))),
+        )
+        .with(
+            "treg.to/call/treg.web.extract",
+            json!({ "output": { "pages": [{ "url": "https://closed.test/a", "raw_content": "They keep." }] } }),
+        )
+        .with("closed.test/*", 403);
+
+    let chat = work(
+        &nano,
+        vec![
+            search("oats"),
+            search("a"),
+            search("b"),
+            search("c"),
+            fetch("https://closed.test/a"),
+        ],
+    )
+    .await?;
+    let answers = answers(&chat);
+
+    assert_eq!(
+        (&answers[0]["service"], &answers[0]["cost"]),
+        (&json!("Treg"), &json!("$0.00089"))
+    );
+    assert_eq!(
+        answers[0]["results"],
+        json!([
+            { "title": "Oats", "address": "https://oats.test/a", "text": "One." },
+            { "title": "Oats", "address": "https://oats.test/b", "text": "Two.\nThree.", "date": "2026" },
+        ])
+    );
+    assert!(answers[1].to_string().contains("more than $0.01"));
+    assert!(answers[2].to_string().contains("no credit left at Treg"));
+    assert!(answers[3].to_string().contains("error 502"));
+    assert_eq!(
+        (&answers[4]["page"]["service"], &answers[4]["page"]["text"]),
+        (&json!("Treg"), &json!("They keep."))
+    );
+    assert_eq!(Run::query().first_or_fail().await?.paid_lookups, 5);
+
+    // Nothing else of what it offers, and always with a limit...
+    http.assert_sent_count(6);
+    http.assert_not_sent(|request| {
+        request.url().contains("treg.to")
+            && !(request.has_header("x-treg-token", "treg-not-a-real-key")
+                && request.has_header("x-treg-route-max-cost", "0.01")
+                && request.header("idempotency-key").is_some())
+    });
+
+    Ok(())
+}

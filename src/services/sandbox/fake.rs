@@ -47,6 +47,13 @@ impl Fake {
         }
     }
 
+    pub fn endless_offline() -> Self {
+        Self {
+            endless: true,
+            ..Self::default()
+        }
+    }
+
     pub fn with_browser() -> Self {
         Self {
             browser: true,
