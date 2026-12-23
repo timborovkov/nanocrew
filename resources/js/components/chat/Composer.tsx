@@ -7,7 +7,7 @@ import type { ClipboardEvent, FormEvent, KeyboardEvent } from 'react';
 import Picks from '@/components/chat/Picks';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { MAX_TEXT } from '@/lib/message';
+import { MAX_TEXT, MESSAGE_BOX } from '@/lib/message';
 import type { MessageForm } from '@/lib/message';
 import type { Nano } from '@/lib/types';
 
@@ -87,6 +87,7 @@ export default function Composer({ nano, working, message }: Props) {
                     <PlusIcon />
                 </Button>
                 <textarea
+                    id={MESSAGE_BOX}
                     aria-label={`Message ${nano.name}`}
                     placeholder={`Message ${nano.name}`}
                     value={message.text}

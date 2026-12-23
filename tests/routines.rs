@@ -4,13 +4,14 @@ use app::actions::nanos::open_conversation;
 use app::actions::transcripts::Transcript;
 use app::actions::{chats, routine_cards, routine_runs, routines, runs};
 use app::ai::NanoAgent;
-use app::models::{Nano, Routine, Run, RunStatus, Schedule, Trigger, User};
+use app::models::{ApprovalRule, Effect, Nano, Routine, RuleKind, Run, RunStatus, Schedule, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use base64::prelude::{BASE64_STANDARD, Engine};
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
+use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::Value;
@@ -683,6 +684,69 @@ async fn setting_up_a_routine_needs_a_yes_once_outside_content_came_in(app: Appl
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Completed, RunStatus::Completed]);
     assert_eq!(latest(&nano).await?.id, asked_for.id);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_routine_only_reads_a_site_its_owner_said_yes_to(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, false).await?;
+    app.swap(Sandbox::fake_with_browser());
+    let rule = async |kind: RuleKind, value: &str, effect: Effect| {
+        let value = value.to_owned();
+        create!(ApprovalRule {
+            user_id: user.id,
+            kind,
+            value,
+            effect
+        })
+        .await
+    };
+    let open = |address: &str| Reply::call("open_page", json!({ "address": address }));
+    let read = || Reply::call("read_page", json!({}));
+    let _fake = NanoAgent::fake()
+        .script([open("https://example.com/")])
+        .script([read(), Reply::text("Nobody was there.")])
+        .script([open("https://example.com/")])
+        .script([read(), Reply::text("Read it.")])
+        .script([open("https://example.com/"), open("https://pay.example.com/")])
+        .prevent_stray_prompts();
+    let seen =
+        async || -> laravel::Result<usize> { Ok(chat(&nano).await?.to_string().matches("An example page.").count()) };
+    let asked = rule(RuleKind::Site, "example.com", Effect::Ask).await?;
+    plan(&app, &user, &nano, daily()).await?;
+
+    // A card that expires is no yes, though the browser may still have the page...
+    app.travel_to(at("2027-01-09T07:00:05Z"));
+    tick(&app, &nano).await?;
+    app.travel(31.minutes());
+    app.tick("expire-approvals").await?;
+    settle(&nano).await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed]);
+    assert_eq!(seen().await?, 0);
+    assert!(chat(&nano).await?.to_string().contains("wants to be asked"));
+
+    app.travel_to(at("2027-01-10T07:00:05Z"));
+    tick(&app, &nano).await?;
+    let transcript = Transcript::load(&nano).await?;
+    let calls: Vec<_> = transcript.pending_approvals().into_iter().map(|call| call.id).collect();
+    app.post(format!("/nanos/{}/approvals", nano.id))
+        .acting_as(&user)
+        .json(json!({ "message_id": transcript.latest_reply(), "calls": calls, "approve": true }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+    assert_eq!(seen().await?, 2);
+
+    // With only the sites under it to ask about, the site itself needs no answer...
+    asked.delete().await?;
+    rule(RuleKind::Site, "*.example.com", Effect::Ask).await?;
+    rule(RuleKind::Tool, "open_page", Effect::Allow).await?;
+    app.travel_to(at("2027-01-11T07:00:05Z"));
+    tick(&app, &nano).await?;
+    assert_eq!(seen().await?, 3);
+    let waiting = Transcript::load(&nano).await?.pending_approvals();
+    assert_eq!(waiting[0].arguments["address"], "https://pay.example.com/");
 
     Ok(())
 }
