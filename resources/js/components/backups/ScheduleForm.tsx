@@ -77,7 +77,7 @@ export default function ScheduleForm({ backups, timezone }: Props) {
                             </Field>
                             <Field
                                 label="How many to keep"
-                                hint="Older automatic ones are deleted after a new one worked. Those you made stay, and so does the last one with files that newer ones don’t have."
+                                hint="Older automatic ones are deleted after a new one worked. Those you made stay. So do, for each nano, the newest with its files and those from right before its latest and its first loss."
                                 error={errors.keep}
                             >
                                 {(control) => (

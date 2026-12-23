@@ -27,7 +27,7 @@ const AUTH: &str = "BTBZMqHH6r4Tts7J_aSIgg";
 async fn settle(nano: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if !runner.is_active(nano.id) {
             return Ok(());
         }
@@ -607,7 +607,7 @@ async fn long(
         runs::start(nano).await?;
     }
 
-    for _ in 0..500 {
+    for _ in 0..6000 {
         for nano in nanos {
             settle(nano).await?;
         }

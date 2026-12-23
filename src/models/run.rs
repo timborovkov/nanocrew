@@ -114,6 +114,9 @@ pub struct Run {
     /// It used all the steps a run gets, so there may be work left.
     #[default]
     pub reached_limit: bool,
+    /// How many searches and pages this run asked a service for that costs money.
+    #[default]
+    pub paid_lookups: u32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]

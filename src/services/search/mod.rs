@@ -1,0 +1,235 @@
+//! Where web searches go. Each service has a file of its own, with what it's asked and how its answer
+//! is read. None of them is ever asked twice for one search, and none stands in for another.
+
+pub mod firecrawl;
+pub mod keenable;
+pub mod searxng;
+pub mod treg;
+
+use std::time::Duration;
+
+use laravel::http::client::PendingRequest;
+use laravel::http::client::reqwest::header::HeaderMap;
+use laravel::http::client::reqwest::redirect::Policy;
+use laravel::stream::StreamExt;
+use laravel::time::ToSpan;
+use serde::Serialize;
+use serde_json::Value;
+
+/// How many results a search gets.
+pub const RESULTS: usize = 8;
+
+const MAX_TITLE_CHARS: usize = 200;
+const MAX_TEXT_CHARS: usize = 600;
+const MAX_ADDRESS_CHARS: usize = 2000;
+
+const MAX_ANSWER_BYTES: usize = 2 * 1024 * 1024;
+/// Reading a page takes a service longer than finding some.
+const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// A page a search found, in the words of whoever wrote it.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Found {
+    pub title: String,
+    pub address: String,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+}
+
+impl Found {
+    /// Nothing without a normal web address.
+    fn new(title: &str, address: &str, text: &str, date: Option<&str>) -> Option<Self> {
+        let address = address.trim();
+        let is_usual = address.starts_with("https://") || address.starts_with("http://");
+        let short = |text: &str, chars| text.trim().chars().take(chars).collect::<String>();
+
+        (is_usual && address.len() <= MAX_ADDRESS_CHARS).then(|| Self {
+            title: short(title, MAX_TITLE_CHARS),
+            address: address.to_owned(),
+            text: short(text, MAX_TEXT_CHARS),
+            date: date.map(|date| short(date, 40)).filter(|date| !date.is_empty()),
+        })
+    }
+}
+
+/// A list in an answer, or why it isn't one.
+fn found(service: &str, list: &Value, read: impl Fn(&Value) -> Option<Found>) -> Result<Vec<Found>, String> {
+    let list = list.as_array().ok_or_else(|| unreadable(service))?;
+
+    Ok(list.iter().filter_map(read).take(RESULTS).collect())
+}
+
+/// What a service that may charge for it gave back.
+pub struct Lookup<T> {
+    pub found: T,
+    /// What it cost, if the service said so.
+    pub cost: Option<String>,
+}
+
+/// A page that a service read.
+pub struct ServicePage {
+    /// Where it was in the end, if the service said so.
+    pub address: Option<String>,
+    pub title: String,
+    pub text: String,
+}
+
+struct Answer {
+    service: &'static str,
+    status: u16,
+    headers: HeaderMap,
+    /// How long it wants to be left alone, in seconds.
+    retry_after: Option<u64>,
+    body: Value,
+}
+
+/// Send one request. Its answer may be no, but something came back.
+async fn ask(service: &'static str, request: PendingRequest) -> Result<Answer, String> {
+    let failed = |why: &str| format!("{service} {why}, so this wasn't done.");
+
+    let asked = async {
+        let response = request
+            .header("accept", "application/json")
+            .timeout(60.seconds())
+            // A key or someone's words would go along to wherever it leads...
+            .configure_transport(|transport| transport.redirect(Policy::none()))
+            .stream()
+            .await
+            .map_err(|_| failed("couldn't be reached"))?;
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        let retry_after = response
+            .header("retry-after")
+            .and_then(|after| after.trim().parse().ok());
+        let mut chunks = response.chunks();
+        let mut bytes = Vec::new();
+
+        while let Some(chunk) = chunks.next().await {
+            bytes.extend_from_slice(&chunk.map_err(|_| failed("broke off its answer"))?);
+
+            if bytes.len() > MAX_ANSWER_BYTES {
+                return Err(failed("sent too much"));
+            }
+        }
+
+        Ok(Answer {
+            service,
+            status,
+            headers,
+            retry_after,
+            body: serde_json::from_slice(&bytes).unwrap_or_default(),
+        })
+    };
+
+    tokio::time::timeout(TIMEOUT, asked)
+        .await
+        .map_err(|_| failed("took too long to answer"))?
+}
+
+impl Answer {
+    /// What came back, or what to tell the nano. A service's own words stay out of it, because they
+    /// may say more than a nano should know.
+    fn accepted(self) -> Result<Value, String> {
+        let service = self.service;
+
+        match self.status {
+            200..=299 => Ok(self.body),
+            429 => Err(format!(
+                "{service} takes no more requests from here for now, so this wasn't done.{}",
+                self.retry_after.map(wait).unwrap_or_default()
+            )),
+            status => Err(format!("{service} answered with error {status}, so this wasn't done.")),
+        }
+    }
+
+    /// The same, from a service that wants a key and money.
+    fn paid(self) -> Result<Value, String> {
+        let service = self.service;
+
+        match self.status {
+            401 | 403 => Err(format!(
+                "{service} refused, so this wasn't done. Its key may be wrong or missing. Whoever installed Nanocrew \
+                 can enter one in Settings, under Web search."
+            )),
+            402 => Err(format!(
+                "There's no credit left at {service}, so this wasn't done. Tell your owner."
+            )),
+            _ => self.accepted(),
+        }
+    }
+}
+
+fn wait(seconds: u64) -> String {
+    match seconds.div_ceil(60) {
+        0 | 1 => " Try again in a minute.".to_owned(),
+        minutes => format!(" It may work again in {minutes} minutes."),
+    }
+}
+
+fn unreadable(service: &str) -> String {
+    format!("{service} sent an answer Nanocrew can't read, so there are no results.")
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::http::client;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    /// A server on this machine that answers everything the same, and what it heard.
+    async fn server(answer: String) -> (String, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let address = format!("http://{}", listener.local_addr().expect("its address"));
+        let (heard, hears) = tokio::sync::mpsc::unbounded_channel();
+
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = vec![0; 8192];
+                let length = stream.read(&mut request).await.unwrap_or_default();
+                let _ = heard.send(String::from_utf8_lossy(&request[..length]).into_owned());
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        });
+
+        (address, hears)
+    }
+
+    #[test]
+    fn a_key_never_follows_a_redirect() {
+        let app = crate::testing::create();
+
+        tokio::runtime::Runtime::new()
+            .expect("a runtime")
+            .block_on(app.scope(follow_redirects));
+    }
+
+    async fn follow_redirects() {
+        let body = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+
+        for status in [
+            "301 Moved",
+            "302 Found",
+            "307 Temporary Redirect",
+            "308 Permanent Redirect",
+        ] {
+            let (elsewhere, mut others) = server(body.to_owned()).await;
+            let (service, mut own) = server(format!(
+                "HTTP/1.1 {status}\r\nlocation: {elsewhere}/\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            ))
+            .await;
+            let request = client::post(&service)
+                .configure_transport(client::reqwest::ClientBuilder::no_proxy)
+                .header("x-treg-token", "not-a-key")
+                .json(serde_json::json!({ "q": "oats" }));
+
+            let answer = ask("Treg", request).await.and_then(Answer::paid);
+
+            assert!(own.try_recv().is_ok_and(|heard| heard.contains("not-a-key")));
+            assert!(others.try_recv().is_err(), "{status}");
+            assert!(answer.is_err_and(|reason| reason.contains("answered with error 30")));
+        }
+    }
+}

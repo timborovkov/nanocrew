@@ -133,7 +133,7 @@ async fn nano_done(
                     text.push(&format!("\n\n{note}"));
                 }
                 replies::send(account, nano, run.chat(), &text).await?;
-                replies::send_pages(account, nano, run.id, 0).await?;
+                replies::send_cards(account, nano, run.id, 0).await?;
 
                 true
             }

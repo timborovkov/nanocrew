@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use laravel::Error;
+use laravel::time::Timestamp;
 
 use super::docker::{browser_volume, open_browser_volume};
 use crate::config::services::SandboxConfig;
@@ -100,8 +101,13 @@ impl Workspaces {
             return Ok(None);
         }
 
-        self.ask(&["volume", "inspect", "--format", "{{.CreatedAt}}", name])
-            .map(Some)
+        let made_at = self.ask(&["volume", "inspect", "--format", "{{.CreatedAt}}", name])?;
+
+        // Docker says it in the machine's timezone, and that can change...
+        Ok(Some(match made_at.parse::<Timestamp>() {
+            Ok(moment) => moment.to_string(),
+            Err(_) => made_at,
+        }))
     }
 
     fn ask(&self, arguments: &[&str]) -> laravel::Result<String> {

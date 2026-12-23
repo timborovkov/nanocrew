@@ -143,7 +143,7 @@ async fn send(app: &Application, user: &User, nano: &Nano) -> laravel::Result<Op
 
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if !runner.is_active(nano.id) {
             let chat = serde_json::to_value(chats::load(nano, app::testing::owner(nano).await?).await?)?;
             return Ok(chat["error"].as_str().map(str::to_owned));

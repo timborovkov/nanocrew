@@ -163,6 +163,8 @@ export interface Question {
     tool: string;
     arguments: Record<string, unknown>;
     reason: string | null;
+    /** What it asks of an API, as in `DELETE /pets/7`. */
+    request?: string | null;
     /** The memory entry it changes, as the nano saw it. */
     entry: MemoryEntry | null;
     /** The skill it changes, as the nano loaded it. */
@@ -338,6 +340,8 @@ export interface ToolUse {
     denied: boolean;
     /** Whether it was for someone else, so what it says isn't here. */
     private?: boolean;
+    /** An app that this other person can connect. */
+    offered?: { name: string; person: string };
 }
 
 export interface ToolOutput {
@@ -509,6 +513,10 @@ export type ServerSignIn = 'none' | 'token' | 'header' | 'oauth';
 /** An MCP server someone connected. Its secrets stay on the server. */
 export interface Server {
     id: number;
+    /** An `api` has a description that its tools come from. */
+    kind: 'mcp' | 'api';
+    /** Where an API is described, if that wasn't pasted. */
+    description_address: string | null;
     name: string;
     address: string;
     host: string;
@@ -562,6 +570,8 @@ export interface Service {
     id: number;
     slug: string;
     name: string;
+    /** The app from our list that it is, if it is one. */
+    app: string | null;
     needs_sign_in: boolean;
     /** The tools nobody looked at since they appeared or changed, by the name in the call. */
     to_review: Record<string, Review>;

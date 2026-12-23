@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Nano, User};
 
-/// A remote MCP server someone connected, so their nanos can use its tools.
+/// A remote MCP server or API someone connected, so their nanos can use its tools.
 #[model]
 pub struct McpServer {
     pub id: u64,
@@ -14,7 +14,11 @@ pub struct McpServer {
     pub name: String,
     /// What its tools are called after. It never changes, so old chats still make sense.
     pub slug: String,
+    pub kind: ServerKind,
+    /// Where it is, and the only place its secret is sent.
     pub address: String,
+    /// Where an API is described, if that wasn't pasted.
+    pub description_address: Option<String>,
     pub sign_in: SignIn,
     /// Which header carries the secret, for [`SignIn::Header`].
     pub header_name: Option<String>,
@@ -41,6 +45,15 @@ pub struct McpServer {
     pub nanos: BelongsToMany<Nano>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerKind {
+    #[default]
+    Mcp,
+    /// Its tools come from an OpenAPI description.
+    Api,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum SignIn {
@@ -52,6 +65,13 @@ pub enum SignIn {
 }
 
 pub struct McpServerPolicy;
+
+impl McpServer {
+    /// Whether it's an API whose description was pasted, so there's nowhere to read it again.
+    pub fn is_pasted(&self) -> bool {
+        self.kind == ServerKind::Api && self.description_address.is_none()
+    }
+}
 
 #[policy]
 impl McpServerPolicy {
@@ -73,6 +93,7 @@ impl McpServerFactory {
             user: User::factory(),
             name: "Notes",
             slug: "notes",
+            kind: ServerKind::Mcp,
             address: "https://notes.example.com/mcp",
             sign_in: SignIn::None,
             all_nanos: true,

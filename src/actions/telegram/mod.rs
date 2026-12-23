@@ -1,5 +1,6 @@
 use crate::actions::backup_schedules::PAGE as BACKUPS;
-use crate::models::{ChatId, Page};
+use crate::models::{ChatId, Nano, Page};
+use crate::services::apps::App;
 
 pub mod accounts;
 pub mod bots;
@@ -23,6 +24,11 @@ pub fn backups_address() -> String {
 /// was shared.
 pub fn page_address(page: &Page) -> String {
     address(&format!("/pages/{}", page.id))
+}
+
+/// Where the owner connects an app for a nano.
+pub fn connect_address(app: &App, nano: &Nano) -> String {
+    address(&format!("/settings/connections?add={}&nano={}", app.id, nano.id))
 }
 
 fn address(path: &str) -> String {

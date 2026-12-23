@@ -14,7 +14,7 @@ use laravel::time::{Dates, Timestamp};
 use laravel::{Error, storage, task};
 
 use crate::actions::{nanos, places};
-use crate::models::{Computer, Place};
+use crate::models::{Computer, NanoFiles, Place};
 use crate::services::archive::{self, About, DATABASE, KEY, UPLOADS};
 use crate::services::backing_up::{Reporter, Step};
 use crate::services::sandbox::{Unavailable, Workspaces};
@@ -52,10 +52,10 @@ pub struct Backup {
     pub all_bytes: u64,
     /// What the owner should know about what isn't in it.
     pub warnings: Vec<String>,
-    /// The nanos whose files are in it, each with when those got their place on this machine.
-    pub nanos: BTreeMap<String, String>,
-    /// Those that should have files here, and don't.
-    pub missing: Vec<String>,
+    /// The nanos whose files are in it.
+    pub nanos: BTreeMap<String, NanoFiles>,
+    /// Those with a computer here that has no files, each with which computer that is.
+    pub missing: BTreeMap<String, String>,
     /// Of the whole file. Only the server takes the time for it.
     pub checksum: Option<String>,
 }
@@ -280,7 +280,7 @@ async fn make(
         }
 
         let mut nanos = BTreeMap::new();
-        let mut missing = Vec::new();
+        let mut missing = BTreeMap::new();
 
         if let Some(workspaces) = workspaces {
             for (index, (sandbox, nano)) in contents.nanos.iter().enumerate() {
@@ -289,17 +289,18 @@ async fn make(
                     of: contents.nanos.len(),
                 });
 
+                let computer = contents.made_here.get(sandbox).cloned();
+
                 if let Some(made_at) = workspaces.made_at(sandbox)? {
                     tar.add(&archive::workspace(sandbox), |out| workspaces.pack(sandbox, out))?;
-                    nanos.insert(nano.clone(), made_at);
-                } else if contents.knows_places && contents.computers.contains(&(sandbox.clone(), stored(Place::Local)))
-                {
+                    nanos.insert(nano.clone(), NanoFiles { made_at, computer });
+                } else if let Some(computer) = computer {
                     // One that never had a computer here has no files to miss...
-                    missing.push(nano.clone());
+                    missing.insert(nano.clone(), computer);
 
                     if report.is_none() {
                         warnings.push(format!(
-                            "{sandbox} had a computer here, but its files are gone, so they aren't in this backup."
+                            "{sandbox} had a computer here, but no files of it were found, so none are in this backup."
                         ));
                     }
                 }
@@ -1328,6 +1329,14 @@ async fn adjust(
             .query("DELETE FROM backup_runs WHERE status = 'running'")
             .delete()
             .await?;
+        // What's on the computers now needn't be what these had from them, and that's no loss...
+        database
+            .query(
+                "UPDATE backup_runs SET nanos = (SELECT json_group_object(key, json_set(value, '$.computer', NULL)) \
+                 FROM json_each(nanos))",
+            )
+            .update()
+            .await?;
         database
             .query("UPDATE backup_schedules SET next_run_at = NULL, told = 0")
             .update()
@@ -1352,6 +1361,8 @@ struct Contents {
     nanos: BTreeMap<String, String>,
     /// The computers that were made and not removed, each with its place. Trials are among them.
     computers: BTreeSet<(String, String)>,
+    /// Those on this machine, each with which one it is. After a reset it's another one.
+    made_here: BTreeMap<String, String>,
     /// Whether the database says where they are. Before it did, the server's configuration decided.
     knows_places: bool,
     /// The place the owner chose.
@@ -1425,6 +1436,17 @@ impl Contents {
         if has("computers") {
             contents.knows_places = true;
             contents.computers = computers_in(database).await?;
+            let here = stored(Place::Local);
+            let rows = db::query!(
+                database,
+                "SELECT sandbox, id || ' ' || COALESCE(created_at, '') FROM computers WHERE place = {here}"
+            )
+            .select()
+            .await?;
+
+            for row in rows {
+                contents.made_here.insert(row.try_get(0)?, row.try_get(1)?);
+            }
         } else {
             let mut made: Vec<String> = contents.nanos.keys().cloned().collect();
 

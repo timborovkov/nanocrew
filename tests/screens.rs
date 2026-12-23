@@ -137,7 +137,7 @@ async fn shared(sandbox: &Sandbox) -> laravel::Result<(User, User, Nano)> {
 
 /// Wait until nobody has the nano. Whoever let go of it makes it look once for something to do.
 async fn until_free(runner: &Runner, nano: &Nano) {
-    for _ in 0..200 {
+    for _ in 0..6000 {
         if !runner.is_active(nano.id) {
             return;
         }

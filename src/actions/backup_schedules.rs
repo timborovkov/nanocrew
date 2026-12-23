@@ -3,25 +3,28 @@
 //! `backups` makes the file. This decides when, writes down how it went, deletes old ones and says when they
 //! stop working.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use laravel::db::{self, DatabaseManager, Json};
 use laravel::model::{create, update};
 use laravel::task;
-use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
+use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 
 use super::backups::{self, Backup, FromServer, Making, Saved};
 use super::{notices, places, spaces};
-use crate::models::{BackupRun, BackupSchedule, BackupStatus, BadSchedule, Nano, Place, User};
+use crate::models::{BackupRun, BackupSchedule, BackupStatus, BadSchedule, Nano, NanoFiles, Place, User};
 use crate::services::backing_up::{BackingUp, Progress, Turn};
 use crate::services::feed::Feed;
 use crate::services::sandbox::{NotPacked, Unread};
 
 /// The page about them.
 pub const PAGE: &str = "/settings/backups";
+
+/// How long to remember a backup whose file is gone. It may be on a disk that comes back.
+const REMEMBER_DAYS: i64 = 365;
 
 const EVERY_DAY: [i8; 7] = [1, 2, 3, 4, 5, 6, 7];
 const USUAL_TIME: &str = "03:00";
@@ -85,7 +88,6 @@ pub async fn card() -> laravel::Result<BackupsCard> {
     let schedule = BackupSchedule::query().first().await?;
     let last = BackupRun::query()
         .filter(BackupRun::status.ne(BackupStatus::Running))
-        .order_by(BackupRun::updated_at.desc())
         .order_by(BackupRun::id.desc())
         .first()
         .await?;
@@ -431,29 +433,106 @@ async fn likely_bytes() -> u64 {
 }
 
 async fn write_down(run: &mut BackupRun, made: &Backup) -> laravel::Result<()> {
-    let mut notes = made.warnings.clone();
+    let known = known(run).await?;
+    // Someone may have deleted a nano or reset its computer since the backup began...
+    let computers = computers_here().await?;
+    let has_that = |nano: &String, computer: &String| computers.get(nano) == Some(computer);
+    let mut lost = BTreeMap::new();
 
-    if !made.missing.is_empty() {
-        notes.insert(0, missing(&made.missing).await?);
+    for (nano, computer) in &made.missing {
+        if has_that(nano, computer) && loss_since(&known, nano, computer, None).is_some() {
+            lost.insert(nano.clone(), computer.clone());
+        }
     }
+
+    for (nano, NanoFiles { made_at, computer }) in &made.nanos {
+        if let Some(computer) = computer
+            && has_that(nano, computer)
+            && loss_since(&known, nano, computer, Some(made_at)) == Some(false)
+        {
+            lost.insert(nano.clone(), computer.clone());
+        }
+    }
+
+    let mut notes = missed(&lost, &made.nanos).await?;
+    notes.extend(made.warnings.iter().cloned());
 
     update!(run {
         file: made.path.file_name().map(|name| name.to_string_lossy().into_owned()),
         bytes: Some(made.bytes),
         checksum: made.checksum.clone(),
         nanos: Json(made.nanos.clone()),
-        missing: Json(made.missing.clone()),
+        lost: Json(lost),
         notes: Json(notes),
     })
     .await
 }
 
-/// What to say about nanos that should have files here, and don't.
-async fn missing(nanos: &[String]) -> laravel::Result<String> {
-    Ok(format!(
-        "It doesn’t have the files of {}, because they’re gone from this machine. Older backups may still have them.",
-        named(nanos, User::installer().await?.as_ref()).await?
-    ))
+/// The backups the server knew before this one, the newest first.
+async fn known(run: &BackupRun) -> laravel::Result<Vec<BackupRun>> {
+    BackupRun::query()
+        .filter(BackupRun::status.eq(BackupStatus::Done))
+        .filter(BackupRun::id.lt(run.id))
+        .order_by(BackupRun::id.desc())
+        .get()
+        .await
+}
+
+/// Which computer each nano has on this machine, both like in `BackupRun::lost`.
+async fn computers_here() -> laravel::Result<BTreeMap<String, String>> {
+    let here = Place::Local;
+    let rows = db::query!(
+        "SELECT nanos.id || ' ' || nanos.created_at, computers.id || ' ' || COALESCE(computers.created_at, '') FROM nanos \
+         JOIN computers ON computers.sandbox = nanos.sandbox AND computers.place = {here}"
+    )
+    .select()
+    .await?;
+
+    rows.iter().map(|row| Ok((row.try_get(0)?, row.try_get(1)?))).collect()
+}
+
+/// Look in these backups, the newest first, for files that were on a nano's computer and aren't any more.
+/// `made_at` is for those that are there now, if any. Returns whether the owner heard of the loss with an
+/// automatic backup since, or nothing if there was none.
+fn loss_since(known: &[BackupRun], nano: &str, computer: &str, made_at: Option<&str>) -> Option<bool> {
+    let mut is_told = false;
+
+    for run in known {
+        let files = run.nanos.0.get(nano).filter(|files| files.is_on(computer));
+
+        if files.is_some_and(|files| Some(files.made_at.as_str()) != made_at) {
+            return Some(is_told);
+        }
+
+        is_told |= run.automatic && (files.is_some() || run.lost.0.contains_key(nano));
+    }
+
+    None
+}
+
+/// What to say about files that were lost. A nano that's in the backup already has new ones.
+async fn missed(lost: &BTreeMap<String, String>, nanos: &BTreeMap<String, NanoFiles>) -> laravel::Result<Vec<String>> {
+    let reader = User::installer().await?;
+    let (renewed, missing): (Vec<_>, Vec<_>) = lost.keys().cloned().partition(|nano| nanos.contains_key(nano));
+    let mut said = Vec::new();
+
+    if !missing.is_empty() {
+        said.push(format!(
+            "It doesn’t have the files of {}, because they’re gone from this machine. Older backups may still have \
+             them.",
+            named(&missing, reader.as_ref()).await?
+        ));
+    }
+
+    if !renewed.is_empty() {
+        said.push(format!(
+            "It has new files of {}, because the old ones are gone from this machine. Older backups may still have \
+             those.",
+            named(&renewed, reader.as_ref()).await?
+        ));
+    }
+
+    Ok(said)
 }
 
 async fn finish(mut run: BackupRun, made: laravel::Result<()>) -> laravel::Result<()> {
@@ -461,14 +540,13 @@ async fn finish(mut run: BackupRun, made: laravel::Result<()>) -> laravel::Resul
         return failed(run, &error).await;
     }
 
-    // Those the last one missed too are no news...
-    let known = if run.automatic {
-        ours().await?.into_iter().next().map(|last| last.missing.0)
-    } else {
-        None
-    };
-    let known = known.unwrap_or_default();
-    let is_news = run.automatic && run.missing.0.iter().any(|nano| !known.contains(nano));
+    let known = known(&run).await?;
+    let is_news = run.automatic
+        && run.lost.0.iter().any(|(nano, computer)| {
+            let made_at = run.nanos.0.get(nano).map(|files| files.made_at.as_str());
+
+            loss_since(&known, nano, computer, made_at) == Some(false)
+        });
 
     db::transaction(async |_tx| {
         update!(run {
@@ -477,7 +555,8 @@ async fn finish(mut run: BackupRun, made: laravel::Result<()>) -> laravel::Resul
         .await?;
 
         if is_news && let Some(user) = User::installer().await? {
-            notices::backup_misses_files(&user, &missing(&run.missing.0).await?).await?;
+            let missed = missed(&run.lost.0, &run.nanos.0).await?.join(" ");
+            notices::backup_misses_files(&user, &missed).await?;
         }
 
         if let Some(mut schedule) = BackupSchedule::query().first().await?
@@ -626,50 +705,62 @@ fn is_of(run: &BackupRun, saved: &Saved) -> bool {
 enum Fate {
     /// It's one of the newest.
     Stays,
-    /// It isn't, but it's the newest with the files these nanos had.
+    /// It isn't, but these nanos may need it.
     Kept(Vec<String>),
     Goes,
 }
 
-/// Decide about these backups, the newest first, each with the nanos whose files it has. A nano counts for as
-/// long as it's there. When its files are gone or somewhere else, or it had to start with new ones, the last
-/// backup with the old ones is all that's left of them.
-fn sort_out<'a>(
-    backups: impl Iterator<Item = &'a BTreeMap<String, String>>,
+/// Decide about these backups, the newest first, by the nanos whose files each has. `nanos` are those there are
+/// now, each with the computer it has here, if any.
+///
+/// For each nano three stay, however old: the newest with its files, the newest from before the latest loss, and
+/// the newest from before the first loss on the computer it has now. It lost its files between two backups if
+/// both have files from that computer, but not the same.
+fn sort_out(
+    backups: &[&BTreeMap<String, NanoFiles>],
     keep: usize,
-    is_living: impl Fn(&str) -> bool,
+    nanos: &BTreeMap<String, Option<String>>,
 ) -> Vec<Fate> {
-    // The newest files of each nano, and whether some from before those are in one that stays...
-    let mut seen: BTreeMap<&str, (&str, bool)> = BTreeMap::new();
-    let mut fates = Vec::new();
+    let mut needed = vec![Vec::new(); backups.len()];
 
-    for (index, nanos) in backups.enumerate() {
-        let mut needed = Vec::new();
+    for (nano, computer) in nanos {
+        let newest = backups.iter().position(|files| files.contains_key(nano));
+        let on_it: Vec<(usize, &str)> = backups
+            .iter()
+            .enumerate()
+            .filter_map(|(index, files)| {
+                let files = files.get(nano)?;
 
-        for (nano, made_at) in nanos.iter().filter(|(nano, _)| is_living(nano)) {
-            match seen.get(nano.as_str()) {
-                None => {
-                    seen.insert(nano, (made_at, false));
-                }
-                Some((newest, false)) if newest != made_at => {
-                    seen.insert(nano, (newest, true));
-                }
-                Some(_) => continue,
-            }
+                files
+                    .is_on(computer.as_deref()?)
+                    .then_some((index, files.made_at.as_str()))
+            })
+            .collect();
+        let mut before_losses = on_it
+            .windows(2)
+            .filter(|pair| pair[0].1 != pair[1].1)
+            .map(|pair| pair[1].0);
+        let latest = before_losses.next();
+        let first = before_losses.next_back();
 
-            needed.push(nano.clone());
+        for index in BTreeSet::from([newest, latest, first]).into_iter().flatten() {
+            needed[index].push(nano.clone());
         }
-
-        fates.push(if index < keep {
-            Fate::Stays
-        } else if needed.is_empty() {
-            Fate::Goes
-        } else {
-            Fate::Kept(needed)
-        });
     }
 
-    fates
+    needed
+        .into_iter()
+        .enumerate()
+        .map(|(index, nanos)| {
+            if index < keep {
+                Fate::Stays
+            } else if nanos.is_empty() {
+                Fate::Goes
+            } else {
+                Fate::Kept(nanos)
+            }
+        })
+        .collect()
 }
 
 /// The automatic backups that are still there, the newest first, with what becomes of each.
@@ -677,11 +768,18 @@ async fn fates(saved: &[Saved], keep: u32) -> laravel::Result<Vec<(BackupRun, Fa
     let mut runs = ours().await?;
     runs.retain(|run| saved.iter().any(|saved| is_of(run, saved)));
 
-    let living = living().await?;
-    let keep = usize::try_from(keep)?.max(1);
-    let fates = sort_out(runs.iter().map(|run| &run.nanos.0), keep, |nano| {
-        living.contains_key(nano)
-    });
+    let mut computers = computers_here().await?;
+    let nanos = living()
+        .await?
+        .into_keys()
+        .map(|nano| {
+            let computer = computers.remove(&nano);
+
+            (nano, computer)
+        })
+        .collect();
+    let backups: Vec<_> = runs.iter().map(|run| &run.nanos.0).collect();
+    let fates = sort_out(&backups, usize::try_from(keep)?.max(1), &nanos);
 
     Ok(runs.into_iter().zip(fates).collect())
 }
@@ -694,9 +792,21 @@ async fn delete_old() -> laravel::Result<()> {
     };
     let saved = task::spawn_blocking(backups::saved).await??;
 
-    // The page shows how the last one went, also once someone has moved it...
-    for run in ours().await?.into_iter().skip(1) {
-        if !saved.iter().any(|saved| is_of(&run, saved)) {
+    // Those someone deleted...
+    BackupRun::query()
+        .filter(BackupRun::status.eq(BackupStatus::Done))
+        .filter(BackupRun::file.is_null())
+        .delete()
+        .await?;
+
+    let long_ago = Timestamp::from(laravel::now() - REMEMBER_DAYS.days());
+
+    for run in BackupRun::query()
+        .filter(BackupRun::created_at.lt(long_ago))
+        .get()
+        .await?
+    {
+        if !saved.iter().any(|saved| run.file.as_deref() == Some(&saved.name)) {
             run.delete().await?;
         }
     }
@@ -732,6 +842,11 @@ pub async fn remove(name: &str) -> laravel::Result<Result<(), String>> {
         return Ok(Err(backups::explain(&error.into())));
     }
 
+    // The page still shows how the last one went, and when, so this goes once there's a newer one...
+    db::query!("UPDATE backup_runs SET file = NULL, checksum = NULL, nanos = '{{}}' WHERE file = {name}")
+        .update()
+        .await?;
+
     announce().await?;
 
     Ok(Ok(()))
@@ -749,19 +864,21 @@ async fn announce() -> laravel::Result<()> {
 mod tests {
     use super::*;
 
-    /// `a1` is the first place nano `a` had for its files, and `a2` one that was made after that was gone.
+    /// Say what becomes of these backups of nanos `a` and `b`, which are on computer 2 now. `a13` is a backup
+    /// with files of `a` from computer 1, of which these are the third.
     fn fates(keep: usize, backups: &[&str]) -> String {
-        let backups: Vec<BTreeMap<String, String>> = backups
+        let backups: Vec<BTreeMap<String, NanoFiles>> = backups
             .iter()
             .map(|nanos| {
                 nanos
                     .split_whitespace()
-                    .map(|nano| (nano[..1].to_owned(), nano[1..].to_owned()))
+                    .map(|nano| (nano[..1].to_owned(), files(&nano[1..2], &nano[2..])))
                     .collect()
             })
             .collect();
+        let nanos = ["a", "b"].map(|nano| (nano.to_owned(), Some("2".to_owned()))).into();
 
-        sort_out(backups.iter(), keep, |nano| nano != "x")
+        sort_out(&backups.iter().collect::<Vec<_>>(), keep, &nanos)
             .iter()
             .map(|fate| match fate {
                 Fate::Stays => "stays".to_owned(),
@@ -772,16 +889,191 @@ mod tests {
             .join(" ")
     }
 
+    fn files(computer: &str, made_at: &str) -> NanoFiles {
+        NanoFiles {
+            made_at: made_at.to_owned(),
+            computer: Some(computer.to_owned()),
+        }
+    }
+
     #[test]
     fn the_last_files_of_a_nano_are_never_deleted() {
-        assert_eq!(fates(1, &["a1 b1", "a1 b1", "a1"]), "stays goes goes");
+        assert_eq!(fates(1, &["a21 b21", "a21 b21", "a21"]), "stays goes goes");
         // They're gone, or somewhere else...
-        assert_eq!(fates(2, &["a1", "a1", "a1 b1", "a1 b1"]), "stays stays b goes");
-        assert_eq!(fates(1, &["", "", "a1", "a1 b1", "b1"]), "stays goes a b goes");
-        // It works again, with nothing in its new place...
-        assert_eq!(fates(1, &["a2", "a2", "a1", "a1"]), "stays goes a goes");
-        assert_eq!(fates(1, &["a3", "a2", "a1"]), "stays a goes");
+        assert_eq!(fates(2, &["a21", "a21", "a21 b21", "a21 b21"]), "stays stays b goes");
+        assert_eq!(fates(1, &["", "", "a21", "a21 b21", "b21"]), "stays goes a b goes");
+        // They were lost once, twice and more often...
+        assert_eq!(fates(1, &["a22", "a22", "a21", "a21"]), "stays goes a goes");
+        assert_eq!(fates(1, &["a23", "a22", "a22", "a21", "a21"]), "stays a goes a goes");
+        assert_eq!(fates(1, &["a24", "a23", "a22", "a21"]), "stays a goes a");
+        // What was lost before a reset doesn't matter any more...
+        assert_eq!(fates(1, &["a23", "a12", "a11"]), "stays goes goes");
+        assert_eq!(fates(1, &["", "a12", "a11"]), "stays a goes");
         // Someone deleted it...
-        assert_eq!(fates(1, &["a1", "a1 x1"]), "stays goes");
+        assert_eq!(fates(1, &["a21", "a21 x21"]), "stays goes");
+    }
+
+    /// Numbers that look like chance, and are the same every time.
+    struct Dice(u64);
+
+    impl Dice {
+        fn roll(&mut self, sides: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % sides
+        }
+    }
+
+    /// A made-up nano, with what must still be there written down as it happens.
+    #[derive(Default)]
+    struct Lived {
+        computer: u64,
+        /// The volume its files are in, unless they're gone.
+        volume: Option<u64>,
+        is_elsewhere: bool,
+        is_deleted: bool,
+        /// The backup with the files it lost last, and the one with those it lost first.
+        latest: Option<u64>,
+        first: Option<u64>,
+        /// Someone deleted the first one, and the oldest that's left counts instead, whichever that is.
+        first_was_deleted: bool,
+    }
+
+    #[test]
+    fn whatever_happens_the_newest_with_lost_files_is_there() {
+        const NAMES: [&str; 2] = ["a", "b"];
+        let mut losses_with_backup = 0;
+
+        for seed in 1..=600_u64 {
+            let mut dice = Dice(seed * 0x9E37_79B9);
+            let keep = usize::try_from(1 + seed % 5).expect("a few");
+            let mut nanos = NAMES.map(|_| Lived::default());
+            // The newest first...
+            let mut backups: Vec<(u64, BTreeMap<String, NanoFiles>)> = Vec::new();
+            let mut last_made = 0;
+
+            for step in 1..=150_u64 {
+                let which = usize::from(dice.roll(2) == 1);
+                let (name, nano) = (NAMES[which], &mut nanos[which]);
+
+                match dice.roll(24) {
+                    // It starts, with new files if it has none...
+                    0..5 => nano.volume = Some(nano.volume.unwrap_or(step)),
+                    // A loss, or Docker's folder that was moved. Often it goes on before the next backup...
+                    5..8 => {
+                        let lost = nano.volume.take().and_then(|volume| {
+                            let lost = files(&nano.computer.to_string(), &volume.to_string());
+
+                            backups.iter().find(|(_, had)| had.get(name) == Some(&lost))
+                        });
+
+                        if let Some((id, _)) = lost {
+                            losses_with_backup += 1;
+                            nano.latest = Some(*id);
+                            nano.first = nano.first.or(nano.latest.filter(|_| !nano.first_was_deleted));
+                        }
+
+                        nano.volume = (dice.roll(3) > 0).then_some(step);
+                    }
+                    // A reset...
+                    8 => {
+                        *nano = Lived {
+                            computer: step,
+                            is_elsewhere: nano.is_elsewhere,
+                            is_deleted: nano.is_deleted,
+                            ..Lived::default()
+                        };
+                    }
+                    // A restore, which can leave them the files they have...
+                    9 if dice.roll(3) == 0 => {
+                        for files in backups.iter_mut().flat_map(|(_, had)| had.values_mut()) {
+                            files.computer = None;
+                        }
+
+                        for nano in &mut nanos {
+                            (nano.latest, nano.first, nano.first_was_deleted) = (None, None, false);
+
+                            if dice.roll(2) == 0 {
+                                nano.volume = Some(step);
+                            }
+                        }
+                    }
+                    10 => nano.is_elsewhere = !nano.is_elsewhere,
+                    // Someone deletes a backup...
+                    11 if !backups.is_empty() => {
+                        let count = u64::try_from(backups.len()).expect("a few");
+                        let index = usize::try_from(dice.roll(count)).expect("one of them");
+                        let (id, _) = backups.remove(index);
+
+                        for nano in &mut nanos {
+                            if nano.first == Some(id) {
+                                (nano.first, nano.first_was_deleted) = (None, true);
+                            }
+
+                            nano.latest = nano.latest.filter(|latest| *latest != id);
+                        }
+                    }
+                    12 if dice.roll(10) == 0 => nano.is_deleted = true,
+                    12.. => {
+                        let had = NAMES.iter().zip(&nanos).filter_map(|(name, nano)| {
+                            let volume = nano.volume.filter(|_| !nano.is_elsewhere && !nano.is_deleted)?;
+
+                            Some((
+                                (*name).to_owned(),
+                                files(&nano.computer.to_string(), &volume.to_string()),
+                            ))
+                        });
+                        backups.insert(0, (step, had.collect()));
+                        last_made = step;
+                    }
+                    _ => {}
+                }
+
+                if last_made != step {
+                    continue;
+                }
+
+                let there_are: BTreeMap<_, _> = NAMES
+                    .iter()
+                    .zip(&nanos)
+                    .filter(|(_, nano)| !nano.is_deleted)
+                    .map(|(name, nano)| ((*name).to_owned(), Some(nano.computer.to_string())))
+                    .collect();
+                let had: Vec<_> = backups.iter().map(|(_, had)| had).collect();
+                let fates = sort_out(&had, keep, &there_are);
+                let at = format!("seed {seed}, step {step}: {backups:?} {fates:?}");
+                let newest = NAMES.map(|name| {
+                    let newest = backups.iter().find(|(_, had)| had.contains_key(name));
+
+                    newest.map(|(id, _)| *id)
+                });
+                assert!(fates.iter().take(keep).all(|fate| *fate == Fate::Stays), "{at}");
+
+                let mut fates = fates.into_iter();
+                let mut kept = [0; 2];
+                backups.retain(|_| match fates.next() {
+                    Some(Fate::Kept(needed)) => {
+                        for (count, name) in kept.iter_mut().zip(NAMES) {
+                            *count += usize::from(needed.iter().any(|nano| nano == name));
+                        }
+
+                        true
+                    }
+                    fate => fate == Some(Fate::Stays),
+                });
+
+                assert!(kept.iter().all(|kept| *kept <= 3), "{at}");
+                assert!(backups.len() <= keep + kept.iter().sum::<usize>(), "{at}");
+
+                for (nano, newest) in nanos.iter().zip(newest).filter(|(nano, _)| !nano.is_deleted) {
+                    for needed in [newest, nano.latest, nano.first].into_iter().flatten() {
+                        assert!(backups.iter().any(|(id, _)| *id == needed), "{needed} of {at}");
+                    }
+                }
+            }
+        }
+
+        assert!(losses_with_backup > 1000, "{losses_with_backup}");
     }
 }

@@ -55,6 +55,7 @@ Put them in `.env`, and run `docker compose up --detach --wait` again.
 | `ALLOW_REGISTRATION`                                 | `true` lets anyone who finds the page sign up. You don't need it to [invite people](../README.md#share-it-with-others). |
 | `TRUSTED_PROXIES`                                    | The proxies in front, if you use your own instead of the Caddy that comes with it.                                      |
 | `NANOCREW_VERSION`                                   | The version to run, like `0.1.0`. Without it you get the newest one.                                                    |
+| `COMPOSE_PROFILES`                                   | What else to start: `https` for Caddy, `search` for [your own web search](#your-own-web-search), or `https,search`.     |
 | `NANOCREW_PORT`                                      | The port on `127.0.0.1`, if 8000 is taken.                                                                              |
 | `DOCKER_SOCKET`                                      | Where Docker's socket is, if not at `/var/run/docker.sock`. Rootless Docker has it elsewhere.                           |
 | `SANDBOX_IMAGE`, `SANDBOX_NETWORK`, `SANDBOX_MEMORY` | What nanos' computers are like. See [the README](../README.md#give-nanos-more-tools).                                   |
@@ -65,7 +66,7 @@ Put them in `.env`, and run `docker compose up --detach --wait` again.
 
 ### Your own proxy
 
-Leave `COMPOSE_PROFILES` out, and let your proxy pass requests on to `127.0.0.1:8000`, WebSockets too. The live view of a nano's browser needs those. To Nanocrew they come from Docker's gateway, so set:
+Leave `https` out of `COMPOSE_PROFILES`, and let your proxy pass requests on to `127.0.0.1:8000`, WebSockets too. The live view of a nano's browser needs those. To Nanocrew they come from Docker's gateway, so set:
 
 ```sh
 TRUSTED_PROXIES=10.213.47.1
@@ -75,9 +76,35 @@ Without it, everyone seems to have the same address, and one person guessing web
 
 If something on your network already uses `10.213.47.0/24`, change the addresses at the end of `compose.yaml`, and Caddy's.
 
+## Your own web search
+
+Nanos search the web with [Keenable](https://keenable.ai), which is free and needs no key. It gets the words of every search and this server's address, keeps them without a fixed limit, and may use them to improve its service.
+
+To keep searches to yourself, run [SearXNG](https://docs.searxng.org) next to Nanocrew. It asks search engines without saying who wants to know, though they still see your server's address. Add `search` to the profiles in `.env`, and run `docker compose up --detach --wait` again:
+
+```sh
+COMPOSE_PROFILES=https,search
+```
+
+Then choose "Your own SearXNG" in Settings, under Web search, with the address `http://searxng:8080`. Only Nanocrew can reach it there. A SearXNG somewhere else works too, once `json` is in the `formats` under `search` in its `settings.yml`.
+
+If it fails, nanos hear that the search failed. Their words never go to another service instead.
+
+[Firecrawl](https://www.firecrawl.dev) is another choice there. With your own key it charges your account. Each request gets up to 10 paid searches and pages, together with everything it leads to, such as work for other nanos. It also reads pages that only let browsers in, and gets the address of those, unless they want someone to sign in or the address seems to have a key in it: a name such as `token`, `sig` or `code` in its query, or a long random part in its query or path. Without a key it's free, up to a limit a day that Firecrawl doesn't name. [Treg](https://treg.to) works the same with a key, and hands each request on to one of many services. Nanocrew never lets a single one cost more than one cent there.
+
+If others use your install, their searches don't cost you anything unless you say so in Settings. Until then they go to Keenable, also when you pay for Firecrawl or Treg yourself.
+
 ## Nanos with internet access
 
-Nanos start out offline. If you connect them to the internet, they can also reach the server, everything on its private network, and on a cloud server addresses like `169.254.169.254`, which can hand out the server's credentials. So give them a network of their own first, and block those.
+A nano's computer starts out offline. It can still search the web and read pages, because Nanocrew does that itself, without going anywhere on your network. But the address of a page can carry anything along to whoever it leads to. So what happens then goes by the mode in Settings, under Approvals:
+
+- **Ask:** you're asked before it reads a page, unless you chose Always allow for reading pages or for that site.
+- **Auto:** a model checks the address first, and asks you if it isn't sure.
+- **Never ask:** it can't read pages, because nobody would look. It can still search, and the words of a search only go to the search service. To let it read, choose another mode or give nanos internet access.
+
+It can't save pictures from the web while it's offline, in any mode.
+
+With internet access, nanos also read pages on Never ask. If you connect their computers to the internet, they can also reach the server, everything on its private network, and on a cloud server addresses like `169.254.169.254`, which can hand out the server's credentials. So give them a network of their own first, and block those.
 
 1. Make the network. Nanos on it can't reach each other:
 

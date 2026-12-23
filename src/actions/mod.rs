@@ -1,3 +1,5 @@
+pub mod apis;
+pub mod app_offers;
 pub mod approvals;
 pub mod backup_schedules;
 pub mod backups;
@@ -50,4 +52,6 @@ pub mod unread_tools;
 pub mod uploads;
 pub mod usage;
 pub mod waiting;
+pub mod web_pages;
+pub mod web_search;
 pub mod webhooks;

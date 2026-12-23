@@ -23,6 +23,8 @@ const MAX_SECRET_BYTES: usize = 32 * 1024;
 /// Refresh a token this many seconds before it runs out, so it lasts for the call it's for.
 const EARLY: i64 = 60;
 
+const GOOGLE: &str = "https://accounts.google.com";
+
 /// Where to sign in to a server, and for what.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Found {
@@ -116,7 +118,7 @@ pub async fn discover(server: &Address) -> Result<Found, Problem> {
         None => (server.origin(), server.url.clone(), None),
     };
 
-    let metadata = find_issuer(server, &issuer).await?;
+    let (issuer, metadata) = find_issuer(server, &issuer).await?;
     let text = |name: &str| metadata.get(name).and_then(Value::as_str).map(str::to_owned);
     let has = |name: &str, value: &str| list(&metadata, name).iter().any(|item| item == value);
 
@@ -274,6 +276,14 @@ impl Found {
 
         if let Some(scope) = &self.scope {
             address.query_pairs_mut().append_pair("scope", scope);
+        }
+
+        // Google only gives a token that can be renewed if it's asked like this...
+        if self.issuer == GOOGLE {
+            address
+                .query_pairs_mut()
+                .append_pair("access_type", "offline")
+                .append_pair("prompt", "consent");
         }
 
         Ok(address.into())
@@ -557,7 +567,8 @@ fn covers(resource: &str, server: &str) -> bool {
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-async fn find_issuer(server: &Address, issuer: &str) -> Result<Value, Problem> {
+/// What an issuer says about itself, with its name as it writes it.
+async fn find_issuer(server: &Address, issuer: &str) -> Result<(String, Value), Problem> {
     let names = ["oauth-authorization-server", "openid-configuration"];
 
     for address in well_known(issuer, &names, true) {
@@ -565,14 +576,16 @@ async fn find_issuer(server: &Address, issuer: &str) -> Result<Value, Problem> {
             continue;
         };
 
-        // Otherwise one site could answer for another...
-        if metadata.get("issuer").and_then(Value::as_str) != Some(issuer) {
+        // Otherwise one site could answer for another. Google's servers add a `/` to its name...
+        let named = metadata.get("issuer").and_then(Value::as_str).unwrap_or_default();
+
+        if named.strip_suffix('/').unwrap_or(named) != issuer.strip_suffix('/').unwrap_or(issuer) {
             return Err(Problem::other(
                 "This server's sign-in service gives a different name for itself, so it can't be trusted.",
             ));
         }
 
-        return Ok(metadata);
+        return Ok((named.to_owned(), metadata));
     }
 
     Err(Problem::other(
@@ -818,5 +831,30 @@ mod tests {
     #[test]
     fn secrets_are_encoded_before_they_are_joined() {
         assert_eq!(form_encoded("a:b c&d"), "a%3Ab+c%26d");
+    }
+
+    #[test]
+    fn a_sign_in_that_would_end_soon_asks_for_one_that_lasts() {
+        let asks = |issuer: &str| {
+            let found = Found {
+                issuer: issuer.to_owned(),
+                resource: "https://a.test/mcp".to_owned(),
+                scope: Some("events".to_owned()),
+                authorize: "https://accounts.a.test/auth".to_owned(),
+                token: "https://accounts.a.test/token".to_owned(),
+                register: None,
+                revoke: None,
+                methods: Vec::new(),
+                names_itself: true,
+                reads_documents: false,
+            };
+            let client = found.typed_client("my-app".to_owned(), None, "https://b.test/back");
+            let page = found.sign_in_address(&client, "https://b.test/back", "state", "verifier");
+
+            page.expect("a page").contains("access_type=offline&prompt=consent")
+        };
+
+        assert!(asks(GOOGLE));
+        assert!(!asks("https://accounts.a.test"));
     }
 }

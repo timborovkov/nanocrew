@@ -1,3 +1,4 @@
+use laravel::db::Json;
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -5,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::McpServer;
+use crate::services::api::Operation;
 
 /// One tool of an [`McpServer`], as the server last described it.
 #[model]
@@ -14,6 +16,9 @@ pub struct McpTool {
     pub name: String,
     pub description: String,
     pub input_schema: Value,
+    /// How to use it, for a tool of an API.
+    #[serde(skip)]
+    pub operation: Option<Json<Operation>>,
     /// Only the server's own word for it, so nothing may depend on it.
     pub read_only: bool,
     /// Why nanos can't use it, if they can't.

@@ -1,9 +1,10 @@
-use laravel::ai::{ContentPart, Message};
+use laravel::ai::{ContentPart, Message, ToolResult};
 use laravel::db;
 use laravel::model::{create, update};
 use serde_json::{Value, json};
 
-use super::{chat_address, page_address};
+use super::{chat_address, connect_address, page_address};
+use crate::actions::app_offers::offered_app;
 use crate::actions::delegation;
 use crate::actions::pages::in_one_line;
 use crate::actions::transcripts::page_in;
@@ -42,9 +43,8 @@ pub async fn said(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Vec<S
     .await
 }
 
-/// Say where to read the pages a run made or changed after a message, because they can't be shown in
-/// Telegram.
-pub async fn send_pages(account: &TelegramAccount, nano: &Nano, run_id: u64, after: u64) -> laravel::Result<()> {
+/// What a run's tools returned after a message.
+async fn returned(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Vec<ToolResult>> {
     let conversation_id = nano.conversation_id.as_str();
     let steps: Vec<Step> = db::query!(
         "SELECT payload FROM agent_conversation_messages
@@ -53,19 +53,60 @@ pub async fn send_pages(account: &TelegramAccount, nano: &Nano, run_id: u64, aft
     )
     .select_as()
     .await?;
-    let mut ids = Vec::new();
+    let mut results = Vec::new();
 
     for step in steps {
         let step: Message = serde_json::from_str(&step.payload)?;
 
-        ids.extend(step.content.iter().filter_map(|part| match part {
-            ContentPart::ToolResult(result) if matches!(result.name.as_str(), "make_page" | "change_page") => {
-                page_in(&result.output)
-            }
+        results.extend(step.content.into_iter().filter_map(|part| match part {
+            ContentPart::ToolResult(result) => Some(result),
             _ => None,
         }));
     }
 
+    Ok(results)
+}
+
+/// Say where to find the cards a run left in the app after a message, because Telegram can't show them.
+pub async fn send_cards(account: &TelegramAccount, nano: &Nano, run_id: u64, after: u64) -> laravel::Result<()> {
+    let results = returned(nano, run_id, after).await?;
+
+    send_pages(account, nano, &results).await?;
+    send_offers(account, nano, &results).await
+}
+
+/// Say where to connect the apps it offered.
+async fn send_offers(account: &TelegramAccount, nano: &Nano, results: &[ToolResult]) -> laravel::Result<()> {
+    let mut lines: Vec<String> = Vec::new();
+
+    let offered = results
+        .iter()
+        .filter_map(|result| offered_app(&result.name, &result.output));
+
+    for app in offered {
+        let line = format!("Connect {}:\n{}", app.name, connect_address(app, nano));
+
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+
+    if lines.is_empty() {
+        return Ok(());
+    }
+
+    let text = Rich::plain(&lines.join("\n\n"));
+
+    send(account, nano, ChatId::Nano(nano.id), &headed(account, nano, text)).await
+}
+
+/// Say where to read the pages it made or changed.
+async fn send_pages(account: &TelegramAccount, nano: &Nano, results: &[ToolResult]) -> laravel::Result<()> {
+    let ids: Vec<_> = results
+        .iter()
+        .filter(|result| matches!(result.name.as_str(), "make_page" | "change_page"))
+        .filter_map(|result| page_in(&result.output))
+        .collect();
     let pages = Page::query()
         .filter(Page::nano_id.eq(nano.id))
         .filter(Page::id.is_in(ids))
@@ -197,7 +238,7 @@ pub async fn answer(
         any = pass_on(run, nano, account, answered).await?;
 
         if let Some(asked) = asked {
-            send_pages(account, nano, run.id, asked).await?;
+            send_cards(account, nano, run.id, asked).await?;
         }
 
         if let Some(error) = error.filter(|_| any) {

@@ -19,8 +19,12 @@ aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc
 axum = { version = "0.8", default-features = false, features = ["ws"] }
 base64 = "=0.23.1"
 cronexpr = "=2.0.0"
+# Reads pages in old encodings.
+encoding_rs = "0.8"
 futures-util = { version = "0.3", default-features = false }
 hmac = "=0.13.0"
+# Takes a web page apart, to keep only its text.
+html5gum = { version = "=0.9.2", default-features = false }
 # Pictures on pages are redrawn, so only their pixels are kept.
 image = { version = "=0.25.10", default-features = false, features = [
     "gif",
@@ -46,6 +50,8 @@ rmcp = { version = "=3.17.0", default-features = false, features = [
 rustix = { version = "=1.1.7", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Reads API descriptions in YAML. It has limits of its own on aliases and on how much they make.
+serde-saphyr = { version = "=3.1.0", default-features = false, features = ["deserialize"] }
 sha2 = "=0.11.3"
 # rmcp's own stream type, which limiting a whole stream needs by name. Keep it at the version rmcp uses.
 sse-stream = "=0.2.6"

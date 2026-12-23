@@ -10,15 +10,19 @@ import {
     HandIcon,
     ImageIcon,
     PlugIcon,
+    SearchIcon,
     SquareTerminalIcon,
     WrenchIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
+import OfferCard from '@/components/chat/OfferCard';
+import Sources from '@/components/chat/Sources';
 import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolStatus, ToolText } from '@/components/chat/ToolLine';
 import PageCard from '@/components/pages/PageCard';
 import Screenshot from '@/components/Screenshot';
+import { offeredApp } from '@/lib/offers';
 import { savedPage } from '@/lib/pages';
 import {
     describeTool,
@@ -37,6 +41,8 @@ const ICONS: Record<string, LucideIcon> = {
     read_file: FileTextIcon,
     write_file: FileTextIcon,
     edit_file: FileTextIcon,
+    web_search: SearchIcon,
+    fetch_page: GlobeIcon,
     open_page: GlobeIcon,
     read_page: GlobeIcon,
     click: GlobeIcon,
@@ -59,6 +65,7 @@ const ICONS: Record<string, LucideIcon> = {
     use_skill: BookOpenIcon,
     save_skill: BookOpenIcon,
     change_skill: BookOpenIcon,
+    offer_app: PlugIcon,
 };
 
 interface Props {
@@ -78,6 +85,11 @@ interface Props {
 
 export default function ToolBlock(props: Props) {
     const page = savedPage(props.use);
+    const offer = offeredApp(props.use);
+
+    if (offer) {
+        return <OfferCard nanoId={props.nanoId} offer={offer} services={props.services} />;
+    }
 
     return page ? (
         <PageCard id={page} made={props.use.tool === 'make_page'} />
@@ -87,7 +99,7 @@ export default function ToolBlock(props: Props) {
 }
 
 function Call({ nanoId, use, services, asked, held, working, startingComputer, onOpen }: Props) {
-    const view = describeTool(use, services, asked?.entry, asked?.skill);
+    const view = describeTool(use, services, asked);
     const icon = view.call ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
     const isWaiting = Boolean(asked) || held;
     const note = isWaiting ? undefined : shortNote(use);
@@ -96,8 +108,9 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
         return <ToolLine icon={icon} title={note} onOpen={onOpen} />;
     }
 
-    const { title, command, input, output, screenshot } = view;
+    const { title, command, input, output, screenshot, sources } = view;
     const lines = lineCount(input ?? '');
+    const hasDetails = [input, output, screenshot, sources].some(Boolean);
 
     return (
         <ToolLine
@@ -123,9 +136,7 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
                 )
             }
         >
-            {(input || output || screenshot) && (
-                <Details nanoId={nanoId} view={view} waiting={isWaiting} />
-            )}
+            {hasDetails && <Details nanoId={nanoId} view={view} waiting={isWaiting} />}
         </ToolLine>
     );
 }
@@ -138,7 +149,7 @@ interface DetailsProps {
 
 /** What went in and what came out. */
 function Details({ nanoId, view, waiting }: DetailsProps) {
-    const { input, inputLanguage, output, outputLanguage, screenshot } = view;
+    const { input, inputLanguage, output, outputLanguage, screenshot, sources } = view;
 
     return (
         <>
@@ -156,6 +167,7 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
                     className="max-h-96 rounded-lg border bg-chat-nano"
                 />
             )}
+            {sources && <Sources sources={sources} />}
             {output && <ToolText language={outputLanguage}>{output}</ToolText>}
         </>
     );

@@ -1,8 +1,9 @@
 import { languageOf } from '@/lib/highlight';
+import { withoutMarks } from '@/lib/markdown';
 import { reveal } from '@/lib/reveal';
 import { describeSchedules } from '@/lib/schedules';
 import { changedLines, skillNote, whoElse } from '@/lib/skills';
-import type { Entry, MemoryEntry, Service, SkillBefore, ToolUse } from '@/lib/types';
+import type { Entry, Question, Service, ToolUse } from '@/lib/types';
 
 const LINES_ON_SCREEN = 12;
 
@@ -25,7 +26,21 @@ export interface ToolView {
     exitCode?: number | null;
     /** The ID of the screenshot it took. */
     screenshot?: number;
+    /** The pages on the web that this came from. */
+    sources?: Source[];
 }
+
+/** A page on the web, in the words of whoever wrote it. */
+export interface Source {
+    title: string;
+    address: string;
+    /** The site it's on, which is what a title can lie about. */
+    site: string;
+    text: string;
+}
+
+/** What's known about a call that waits for an answer. */
+type Asked = Partial<Pick<Question, 'entry' | 'skill' | 'request'>>;
 
 /** What a tool did for someone else, where its name alone wouldn't say much. */
 const FOR_OTHERS: Record<string, string> = {
@@ -38,9 +53,12 @@ const FOR_OTHERS: Record<string, string> = {
 export function describeTool(
     use: ToolUse,
     services: Service[] = [],
-    entry?: MemoryEntry | null,
-    skill?: SkillBefore | null,
+    { entry, skill, request }: Asked = {},
 ): ToolView {
+    if (use.offered) {
+        return { title: `Asked ${use.offered.person} to connect ${use.offered.name}` };
+    }
+
     if (use.private) {
         return { title: FOR_OTHERS[use.tool] ?? toolLabel(use.tool) };
     }
@@ -60,7 +78,7 @@ export function describeTool(
         return {
             title: `${service.name}: ${service.tool}`,
             call: service.call,
-            input: readable(use.arguments),
+            input: [request ?? requestOf(use), readable(use.arguments)].filter(Boolean).join('\n'),
             output: reveal(returned || plain),
         };
     }
@@ -121,6 +139,35 @@ export function describeTool(
                 inputLanguage: 'diff',
                 output: use.failed ? plain : '',
             };
+        case 'web_search':
+            return {
+                title: `Search the web for “${text('query')}”`,
+                output: Array.isArray(result.results)
+                    ? [
+                          result.results.length === 0 ? 'Nothing found.' : '',
+                          result.service ? `Searched with ${by(result)}.` : '',
+                      ]
+                          .filter(Boolean)
+                          .join(' ')
+                    : plain,
+                sources: sources(result.results),
+            };
+        case 'fetch_page': {
+            const { next, ...read } = asRecord(result.page);
+
+            return {
+                title: `Read ${text('address')}`,
+                output:
+                    [
+                        read.service ? `Read by ${by(read)}.` : '',
+                        reveal(asText(read.text)),
+                        typeof next === 'number' ? '…' : '',
+                    ]
+                        .filter(Boolean)
+                        .join('\n') || plain,
+                sources: sources([{ ...read, text: '' }]),
+            };
+        }
         case 'open_page':
             return { title: `Open ${text('address')}`, output: page(result.page) || plain };
         case 'read_page':
@@ -198,6 +245,11 @@ export function describeTool(
             return {
                 title: `Save the picture at ${text('address')}`,
                 output: result.path ? workspacePath(reveal(asText(result.path))) : plain,
+            };
+        case 'offer_app':
+            return {
+                title: `Offer to connect ${text('app')}`,
+                output: asText(result.note) || plain,
             };
         case 'use_skill':
             return { title: `Load the skill “${text('name')}”`, output: use.failed ? plain : '' };
@@ -277,6 +329,19 @@ export function serviceCall(name: string, services: Service[]) {
         tool: toolLabel(name.slice(at + 2)),
         review: service?.to_review[name],
     };
+}
+
+/**
+ * What a call asked of an API, as it was kept with the answer. One that failed has it in its output, and
+ * the words for one that was denied are in `src/actions/approvals.rs`.
+ */
+function requestOf({ output, denied }: ToolUse): string | null {
+    const value = output?.value;
+    const [, request = ''] = denied
+        ? (/^Your owner said no to this\. It was: (.+)$/.exec(asText(value)) ?? [])
+        : ['', asText(asRecord(value).request)];
+
+    return request && reveal(request);
 }
 
 interface NamedCall {
@@ -442,6 +507,33 @@ function page(value: unknown): string {
     ]
         .filter(Boolean)
         .join('\n');
+}
+
+/** Which service did it, and for how much if that has a price. */
+function by({ service, cost }: Record<string, unknown>): string {
+    const name = reveal(asText(service));
+
+    return asText(cost) ? `${name}, for ${reveal(asText(cost))}` : name;
+}
+
+/** Each page once, and only what's surely one on the web gets a link. */
+function sources(found: unknown): Source[] | undefined {
+    const pages = new Map<string, Source>();
+
+    for (const one of (Array.isArray(found) ? found : []).map(asRecord)) {
+        const address = asText(one.address);
+
+        if (/^https?:\/\//i.test(address) && URL.canParse(address) && !pages.has(address)) {
+            pages.set(address, {
+                title: reveal(asText(one.title) || address),
+                address,
+                site: new URL(address).host,
+                text: reveal(withoutMarks(asText(one.text))),
+            });
+        }
+    }
+
+    return pages.size > 0 ? [...pages.values()] : undefined;
 }
 
 function listing(entries: unknown): string {

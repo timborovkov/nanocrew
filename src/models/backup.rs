@@ -62,6 +62,23 @@ pub enum BackupStatus {
     Failed,
 }
 
+/// Which files of a nano are in a backup.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NanoFiles {
+    /// When they got their place on this machine.
+    pub made_at: String,
+    /// Which `Computer` they were on, by its number and when it was written down. After a reset it's another
+    /// one, and a restore forgets it. So with the same one, files from another time are there because the old
+    /// ones were lost.
+    pub computer: Option<String>,
+}
+
+impl NanoFiles {
+    pub fn is_on(&self, computer: &str) -> bool {
+        self.computer.as_deref() == Some(computer)
+    }
+}
+
 /// A backup the server made, or tried to. What the command makes isn't here.
 #[model]
 pub struct BackupRun {
@@ -75,12 +92,13 @@ pub struct BackupRun {
     pub bytes: Option<u64>,
     /// Of the whole file. The three of these are saved just before it gets its name.
     pub checksum: Option<String>,
-    /// The nanos whose files are in it, each with when those got their place on this machine.
+    /// The nanos whose files are in it.
     #[default]
-    pub nanos: Json<BTreeMap<String, String>>,
-    /// Those that should have had files.
+    pub nanos: Json<BTreeMap<String, NanoFiles>>,
+    /// Those whose files were gone, though nobody asked for that, each with its computer. They can have new
+    /// ones in it.
     #[default]
-    pub missing: Json<Vec<String>>,
+    pub lost: Json<BTreeMap<String, String>>,
     /// Why it failed.
     pub problem: Option<String>,
     /// What isn't in it that someone may expect.

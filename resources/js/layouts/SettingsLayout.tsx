@@ -18,6 +18,7 @@ const PAGES: { href: string; label: string; forOwner?: boolean }[] = [
     { href: '/settings/backups', label: 'Backups', forOwner: true },
     { href: '/settings/usage', label: 'Usage' },
     { href: '/settings/approvals', label: 'Approvals' },
+    { href: '/settings/search', label: 'Web search' },
     { href: '/settings/messaging', label: 'Messaging' },
     { href: '/settings/notifications', label: 'Notifications' },
     { href: '/settings/timezone', label: 'Timezone' },
@@ -51,7 +52,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
                             key={href}
                             href={href}
                             aria-current={url.startsWith(href) ? 'page' : undefined}
-                            className="rounded-lg px-3 py-1.5 text-body text-muted-foreground hover:text-foreground pointer-coarse:py-2.5 aria-[current=page]:bg-accent aria-[current=page]:text-foreground"
+                            className="rounded-lg px-3 py-1.5 text-body whitespace-nowrap text-muted-foreground hover:text-foreground pointer-coarse:py-2.5 aria-[current=page]:bg-accent aria-[current=page]:text-foreground"
                         >
                             {label}
                         </Link>

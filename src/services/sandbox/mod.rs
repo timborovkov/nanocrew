@@ -203,6 +203,11 @@ impl Sandbox {
         Self::new_fake(Fake::endless)
     }
 
+    /// The same without a network, so without a browser too.
+    pub fn fake_offline_that_never_finishes() -> Self {
+        Self::new_fake(Fake::endless_offline)
+    }
+
     /// A fake sandbox with a web browser that shows the same page whatever it's asked.
     pub fn fake_with_browser() -> Self {
         Self::new_fake(Fake::with_browser)

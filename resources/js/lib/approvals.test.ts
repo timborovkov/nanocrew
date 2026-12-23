@@ -33,7 +33,14 @@ describe('question', () => {
 });
 
 describe('for a connected tool', () => {
-    const notes = { id: 3, slug: 'notes', name: 'My notes', needs_sign_in: false, to_review: {} };
+    const notes = {
+        id: 3,
+        slug: 'notes',
+        name: 'My notes',
+        app: null,
+        needs_sign_in: false,
+        to_review: {},
+    };
 
     test('the question names the tool and its server', () => {
         expect(question([asked('notes__find_page')], [notes])).toBe('Use “Find page” on My notes?');

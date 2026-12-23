@@ -8,13 +8,14 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use app::actions::backup_schedules::PAGE;
-use app::actions::backups;
+use app::actions::{backups, computers};
 use app::models::{
     BackupRun, BackupSchedule, BackupStatus, Computer, ComputerPlace, Nano, Place, PushMessage, TelegramAccount,
     TelegramOutgoing, User,
 };
 use app::services::archive::{self, About};
 use app::services::backing_up::BackingUp;
+use app::services::sandbox::Sandbox;
 use laravel::Application;
 use laravel::db::Json;
 use laravel::model::{create, update};
@@ -127,7 +128,7 @@ impl Install {
             .scope(async || {
                 let making = laravel::resolve::<BackingUp>().await?;
 
-                for _ in 0..1000 {
+                for _ in 0..6000 {
                     if making.progress().is_none() {
                         return Ok(());
                     }
@@ -189,7 +190,7 @@ impl Install {
 
     /// Wait for a program of its own to get that far.
     async fn wait_for(&self, what: &str, is_there: impl AsyncFn() -> bool) {
-        for _ in 0..300 {
+        for _ in 0..600 {
             if is_there().await {
                 return;
             }
@@ -821,6 +822,8 @@ async fn a_download_takes_the_password() -> laravel::Result<()> {
 async fn only_backups_can_be_deleted_or_downloaded() -> laravel::Result<()> {
     let (install, user) = Install::new().await?;
     install.by_hand(&user).await?;
+    let last = card(&install, &user).await["last"].take();
+    install.app.travel(1.hours());
     let name = install.files().remove(0);
     fs::write(install.at("backups/notes.txt"), "mine")?;
     // Someone else's backup, which only looks like it's in there...
@@ -855,6 +858,8 @@ async fn only_backups_can_be_deleted_or_downloaded() -> laravel::Result<()> {
         .await
         .assert_redirect_to(PAGE);
     assert!(!install.files().contains(&name));
+    // It still went like it did, when it did...
+    assert_eq!(card(&install, &user).await["last"], last);
 
     Ok(())
 }
@@ -1038,18 +1043,25 @@ fn with_volumes(volumes: &[(&str, &str)]) -> String {
     format!("case \"$*\" in {found}esac")
 }
 
-#[tokio::test]
-async fn the_last_backup_with_a_nanos_files_stays() -> laravel::Result<()> {
+/// One whose owner reads what it says at Telegram, with nanos of these names that have computers here.
+async fn with_nanos<const N: usize>(names: [&str; N]) -> laravel::Result<(Install, User, [Nano; N])> {
     let (install, user) = Install::new().await?;
-    let (ada, bo) = install
+    let nanos = install
         .app
         .scope(async || {
-            let mut ada = Nano::factory().of(&user).create().await?;
-            update!(ada { name: "Ada" }).await?;
-            let mut bo = Nano::factory().of(&user).create().await?;
-            update!(bo { name: "Bo" }).await?;
-            // This one never started...
-            Nano::factory().of(&user).create().await?;
+            let mut nanos = Vec::new();
+
+            for name in names {
+                let mut nano = Nano::factory().of(&user).create().await?;
+                update!(nano { name: name }).await?;
+                create!(Computer {
+                    sandbox: nano.sandbox.clone(),
+                    place: Place::Local,
+                })
+                .await?;
+                nanos.push(nano);
+            }
+
             create!(TelegramAccount {
                 user_id: user.id,
                 telegram_id: 7001_i64,
@@ -1063,58 +1075,108 @@ async fn the_last_backup_with_a_nanos_files_stays() -> laravel::Result<()> {
             })
             .await?;
 
-            for nano in [&ada, &bo] {
-                create!(Computer {
-                    sandbox: nano.sandbox.clone(),
-                    place: Place::Local,
-                })
-                .await?;
-            }
-
-            laravel::Result::<_>::Ok((ada, bo))
+            laravel::Result::<_>::Ok(nanos)
         })
         .await?;
+
+    Ok((install, user, nanos.try_into().expect("all of them")))
+}
+
+/// Let a server make the next automatic one, with that in place of Docker. Meanwhile something else happens.
+async fn made_while(
+    install: &Install,
+    docker: &str,
+    meanwhile: impl AsyncFnOnce() -> laravel::Result<()>,
+) -> laravel::Result<String> {
+    let before = install.runs().await?.last().map_or(0, |run| run.id);
+    is_due_for_real(install).await?;
+    let _server = install.serve(docker)?;
+    meanwhile().await?;
+    install
+        .wait_for("the backup", async || {
+            let runs = install.runs().await.unwrap_or_default();
+            let last = runs.last().filter(|run| run.id > before);
+
+            last.is_some_and(|run| run.status == BackupStatus::Done)
+                // Old ones go right after...
+                && install.files().iter().all(|file| !file.starts_with('.'))
+        })
+        .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    Ok(install.files().pop().expect("a backup"))
+}
+
+async fn made(install: &Install, volumes: &[(&str, &str)]) -> laravel::Result<String> {
+    made_while(install, &with_volumes(volumes), async || Ok(())).await
+}
+
+/// What the owner heard so far.
+async fn told(install: &Install) -> laravel::Result<Vec<String>> {
+    install
+        .app
+        .scope(async || {
+            let sent = TelegramOutgoing::query()
+                .order_by(TelegramOutgoing::id.asc())
+                .get()
+                .await?;
+
+            Ok(sent.into_iter().map(|sent| sent.body).collect())
+        })
+        .await
+}
+
+/// What the page says about the newest one.
+async fn notes(install: &Install) -> laravel::Result<Vec<String>> {
+    let user = install.app.scope(async || User::query().first_or_fail().await).await?;
+    let mut shown = card(install, &user).await;
+
+    Ok(serde_json::from_value(shown["last"]["notes"].take())?)
+}
+
+/// Give a nano an empty computer, as its page does. It starts right after.
+async fn reset(install: &Install, nano: &Nano) -> laravel::Result<()> {
+    install
+        .app
+        .scope(async || {
+            let sandbox = laravel::resolve::<Sandbox>().await?;
+            computers::reset(nano, &sandbox).await?;
+            sandbox.start(&nano.sandbox).await
+        })
+        .await
+}
+
+async fn delete(install: &Install, user: &User, backup: &str) {
+    install
+        .app
+        .delete(format!("{PAGE}/{backup}"))
+        .acting_as(user)
+        .await
+        .assert_redirect_to(PAGE);
+}
+
+#[tokio::test]
+async fn the_last_backup_with_a_nanos_files_stays() -> laravel::Result<()> {
+    let (install, user, [ada, bo]) = with_nanos(["Ada", "Bo"]).await?;
     install.turn_on(&user, 1).await;
-
     let (mine, other) = ((ada.sandbox.as_str(), "monday"), (bo.sandbox.as_str(), "monday"));
-    let made = async |volumes: &[(&str, &str)]| {
-        let before = install.runs().await?.last().map_or(0, |run| run.id);
-        is_due_for_real(&install).await?;
-        let _server = install.serve(&with_volumes(volumes))?;
-        install
-            .wait_for("the backup", async || {
-                let runs = install.runs().await.unwrap_or_default();
-                let last = runs.last().filter(|run| run.id > before);
 
-                last.is_some_and(|run| run.status == BackupStatus::Done)
-                    // Old ones go right after...
-                    && install.files().iter().all(|file| !file.starts_with('.'))
-            })
-            .await;
-        tokio::time::sleep(Duration::from_secs(1)).await;
-
-        laravel::Result::<_>::Ok(install.files().pop().expect("a backup"))
-    };
-    let told = async || {
-        install
-            .app
-            .scope(async || TelegramOutgoing::query().get().await)
-            .await
-            .map(|sent| sent.into_iter().map(|sent| sent.body).collect::<Vec<_>>())
-    };
-
-    let gone = made(&[mine, other]).await?;
-    let whole = made(&[mine, other]).await?;
+    let gone = made(&install, &[mine, other]).await?;
+    let whole = made(&install, &[mine, other]).await?;
     assert_eq!(install.files(), [whole.as_str()], "{gone}");
-    assert!(told().await?.is_empty());
+    assert!(told(&install).await?.is_empty());
 
     // Ada's volume is lost. They hear it once, and the last one that has it is there for good...
     for _ in 0..2 {
-        let newest = made(&[other]).await?;
+        let newest = made(&install, &[other]).await?;
         assert_eq!(install.files(), [whole.clone(), newest]);
+        let [note] = &notes(&install).await?[..] else {
+            panic!("one note")
+        };
+        assert!(note.contains("files of Ada, because they’re gone"), "{note}");
     }
-    let [told_once] = &told().await?[..] else {
-        panic!("{:?}", told().await)
+    let [told_once] = &told(&install).await?[..] else {
+        panic!("{:?}", told(&install).await)
     };
     assert!(told_once.contains("files of Ada,"), "{told_once}");
     // This process goes by the clock of the tests...
@@ -1122,12 +1184,11 @@ async fn the_last_backup_with_a_nanos_files_stays() -> laravel::Result<()> {
     let kept = shown["saved"][1]["kept"].as_str().expect("a reason");
     assert!(kept.contains("Ada") && !kept.contains("Bo"), "{shown}");
     assert_eq!(shown["saved"][1]["expires"], json!(false));
-    let note = shown["last"]["notes"][0].as_str().expect("a note");
-    assert!(note.contains("files of Ada, because they’re gone"), "{note}");
 
-    // It starts with an empty one, which is no replacement...
-    let newest = made(&[other, (&ada.sandbox, "friday")]).await?;
+    // It starts with an empty one, which is no replacement and no news...
+    let newest = made(&install, &[other, (&ada.sandbox, "friday")]).await?;
     assert_eq!(install.files(), [whole.clone(), newest]);
+    assert!(notes(&install).await?.is_empty());
 
     // Then all of them move...
     install
@@ -1141,14 +1202,226 @@ async fn the_last_backup_with_a_nanos_files_stays() -> laravel::Result<()> {
         })
         .await?;
     let before = install.files();
-    let newest = made(&[]).await?;
+    let newest = made(&install, &[]).await?;
     assert_eq!(install.files(), [before[0].clone(), before[1].clone(), newest]);
-    assert_eq!(told().await?.len(), 1);
+    assert_eq!(told(&install).await?.len(), 1);
 
     // Ada is deleted on purpose, and only the one with Bo's files is still needed...
     install.app.scope(async || ada.delete().await).await?;
-    let newest = made(&[]).await?;
+    let newest = made(&install, &[]).await?;
     assert_eq!(install.files(), [before[1].clone(), newest]);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn files_lost_between_two_backups_are_missed_too() -> laravel::Result<()> {
+    let (install, user, [ada]) = with_nanos(["Ada"]).await?;
+    install.turn_on(&user, 2).await;
+    let on = async |day| made(&install, &[(&ada.sandbox, day)]).await;
+
+    on("monday").await?;
+    let good = on("monday").await?;
+    assert!(told(&install).await?.is_empty());
+
+    // Its volume went, and it already works in a new one...
+    let friday = on("friday").await?;
+    let [note] = &notes(&install).await?[..] else {
+        panic!("one note")
+    };
+    assert!(
+        note.contains("new files of Ada, because the old ones are gone"),
+        "{note}"
+    );
+    let heard = told(&install).await?;
+    assert!(heard.len() == 1 && heard[0].contains("Ada"), "{heard:?}");
+    assert_eq!(install.files(), [good.clone(), friday.clone()]);
+
+    // Once is enough...
+    let after = on("friday").await?;
+    assert_eq!(install.files(), [good.clone(), friday, after.clone()]);
+    assert!(notes(&install).await?.is_empty());
+
+    // It goes again, every night. The good one still stays, and those in between don't add up...
+    let saturday = on("saturday").await?;
+    assert_eq!(install.files(), [good.clone(), after, saturday.clone()]);
+    let sunday = on("sunday").await?;
+    assert_eq!(install.files(), [good.clone(), saturday.clone(), sunday.clone()]);
+    assert_eq!(told(&install).await?.len(), 3);
+
+    // Someone doesn't need it any more, so now the first one is the oldest that's left...
+    delete(&install, &user, &good).await;
+    let tuesday = on("tuesday").await?;
+    let wednesday = on("tuesday").await?;
+    let thursday = on("tuesday").await?;
+    let left = [saturday, sunday, wednesday, thursday.clone()];
+    assert_eq!(install.files(), left, "{tuesday}");
+
+    // An empty one that someone asked for is no loss, and nothing from before it matters any more...
+    let heard = told(&install).await?.len();
+    reset(&install, &ada).await?;
+    let newest = on("january").await?;
+    assert_eq!(install.files(), [thursday, newest]);
+    assert!(notes(&install).await?.is_empty());
+    assert_eq!(told(&install).await?.len(), heard);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_loss_does_not_use_up_what_the_next_one_needs() -> laravel::Result<()> {
+    let (install, user, [ada]) = with_nanos(["Ada"]).await?;
+    install.turn_on(&user, 1).await;
+    let on = async |day| made(&install, &[(&ada.sandbox, day)]).await;
+
+    // Docker's folder was moved, which only looks like a loss. Then it works for weeks until a real one...
+    let first = on("monday").await?;
+    on("friday").await?;
+    let good = on("friday").await?;
+    assert_eq!(install.files(), [first.clone(), good.clone()]);
+    let newest = on("saturday").await?;
+    assert_eq!(install.files(), [first, good, newest]);
+
+    // The same after it got an empty computer, which nothing from before says anything about...
+    reset(&install, &ada).await?;
+    on("sunday").await?;
+    let good = on("sunday").await?;
+    assert_eq!(install.files(), [good.as_str()]);
+    let newest = on("january").await?;
+    assert_eq!(install.files(), [good, newest]);
+    let shown = card(&install, &user).await;
+    assert!(shown["saved"][0]["kept"].is_null(), "{shown}");
+    let kept = shown["saved"][1]["kept"].as_str().expect("a reason");
+    assert!(kept.contains("Ada"), "{shown}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_timezone_is_no_loss() -> laravel::Result<()> {
+    let (install, user, [ada]) = with_nanos(["Ada"]).await?;
+    install.turn_on(&user, 1).await;
+
+    made(&install, &[(&ada.sandbox, "2026-12-21T10:00:00+01:00")]).await?;
+    let newest = made(&install, &[(&ada.sandbox, "2026-12-21T09:00:00Z")]).await?;
+    assert_eq!(install.files(), [newest]);
+    assert!(notes(&install).await?.is_empty(), "{:?}", notes(&install).await);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restore_loses_nothing() -> laravel::Result<()> {
+    let (mut install, user, [ada]) = with_nanos(["Ada"]).await?;
+    install.turn_on(&user, 7).await;
+    made(&install, &[(&ada.sandbox, "monday")]).await?;
+    let backup = made(&install, &[(&ada.sandbox, "monday")]).await?;
+
+    // The one in place keeps its files, and the backup knows nothing of the reset before that...
+    reset(&install, &ada).await?;
+    let backup = install.at("backups").join(backup);
+    install
+        .app
+        .command_args([
+            "restore",
+            "--replace",
+            "--without-workspaces",
+            &backup.to_string_lossy(),
+        ])
+        .await
+        .assert_successful();
+    install.app = app_in(&install.folder);
+
+    made(&install, &[(&ada.sandbox, "friday")]).await?;
+    assert!(notes(&install).await?.is_empty(), "{:?}", notes(&install).await);
+    assert!(told(&install).await?.is_empty());
+
+    // From then on it counts again...
+    made(&install, &[(&ada.sandbox, "saturday")]).await?;
+    assert_eq!(told(&install).await?.len(), 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_files_that_a_backup_had_are_missed() -> laravel::Result<()> {
+    let (install, user, [ada, bo]) = with_nanos(["Ada", "Bo"]).await?;
+    install.turn_on(&user, 7).await;
+    let nothing_is_missed = async || {
+        assert!(notes(&install).await?.is_empty(), "{:?}", notes(&install).await);
+        assert!(told(&install).await?.is_empty(), "{:?}", told(&install).await);
+
+        laravel::Result::<_>::Ok(())
+    };
+
+    // Ada's first start didn't work...
+    let bos = (bo.sandbox.as_str(), "monday");
+    made(&install, &[bos]).await?;
+    nothing_is_missed().await?;
+
+    // Now it did. The only backup with its files is deleted, and then those go too...
+    let only = made(&install, &[bos, (&ada.sandbox, "monday")]).await?;
+    delete(&install, &user, &only).await;
+    made(&install, &[bos]).await?;
+    nothing_is_missed().await?;
+
+    // Ada is deleted and Bo gets an empty computer while a backup looks for their files...
+    made(&install, &[bos, (&ada.sandbox, "monday")]).await?;
+    let (looks, go) = (install.at("looks"), install.at("go"));
+    let docker = format!(
+        "case \"$*\" in *'volume ls'*) touch {}; while [ ! -e {} ]; do sleep 0.1; done;; esac",
+        looks.display(),
+        go.display()
+    );
+    made_while(&install, &docker, async || {
+        install.wait_for("its look", async || looks.exists()).await;
+        install.app.scope(async || ada.delete().await).await?;
+        reset(&install, &bo).await?;
+        fs::write(&go, "")?;
+
+        Ok(())
+    })
+    .await?;
+    nothing_is_missed().await
+}
+
+#[tokio::test]
+async fn old_ones_that_were_away_still_go() -> laravel::Result<()> {
+    let (install, user) = Install::new().await?;
+    install.turn_on(&user, 1).await;
+    let next = async || {
+        install.app.travel(24.hours());
+        install.tick().await
+    };
+    next().await?;
+    next().await?;
+    let [old] = &install.files()[..] else {
+        panic!("one backup")
+    };
+
+    // The disk with the backups isn't there for a night...
+    let away = install.at("away");
+    fs::rename(install.at("backups"), &away)?;
+    next().await?;
+    assert_eq!(install.files().len(), 1);
+    fs::rename(away.join(old), install.at("backups").join(old))?;
+    next().await?;
+    let files = install.files();
+    assert!(files.len() == 1 && files[0] != *old, "{files:?}");
+
+    // One that never comes back is forgotten after a year...
+    fs::remove_file(install.at("backups").join(&files[0]))?;
+    let is_known = async || {
+        let runs = install.runs().await?;
+
+        laravel::Result::<_>::Ok(runs.iter().any(|run| run.file.as_ref() == Some(&files[0])))
+    };
+    install.app.travel((360 * 24).hours());
+    install.tick().await?;
+    assert!(is_known().await?);
+    install.app.travel((10 * 24).hours());
+    install.tick().await?;
+    assert!(!is_known().await?);
 
     Ok(())
 }

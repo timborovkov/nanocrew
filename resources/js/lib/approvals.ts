@@ -21,7 +21,7 @@ export const MODE_IDS: ApprovalMode[] = ['ask', 'auto', 'never'];
 export const MODES: Record<ApprovalMode, Choice> = {
     ask: {
         label: 'Ask',
-        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to what it saves to memory and to changes in its routines and skills.',
+        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Plain searches go ahead without asking. Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to what it saves to memory and to changes in its routines and skills.',
     },
     auto: {
         label: 'Auto',
@@ -42,7 +42,9 @@ const TOOLS: Record<string, string> = {
     run_command: 'Run commands',
     write_file: 'Write files',
     edit_file: 'Edit files',
+    web_search: 'Search the web',
     open_page: 'Open web pages',
+    fetch_page: 'Read web pages without its browser',
     click: 'Click on web pages',
     type_text: 'Type on web pages',
     list_files: 'List files',
@@ -68,6 +70,7 @@ const TOOLS: Record<string, string> = {
     use_skill: 'Load skills',
     save_skill: 'Save skills',
     change_skill: 'Change skills',
+    offer_app: 'Offer apps to connect',
 };
 
 export function toolName(tool: string): string {
@@ -120,7 +123,7 @@ function plainAddress(host: string): string {
 export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effect'>): string {
     if (effect === 'block') {
         return kind === 'site'
-            ? `No nano can open ${value} or sites under it in its browser. A command could still reach it.`
+            ? `No nano can open or read ${value} or sites under it. A command could still reach it.`
             : 'No nano can do this, in any mode.';
     }
 
@@ -135,7 +138,7 @@ export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effe
     }
 
     if (kind === 'site') {
-        return `Every nano can open pages on ${value}, and click, type and send forms there, without asking.`;
+        return `Every nano can open and read pages on ${value}, and click, type and send forms there, without asking.`;
     }
 
     switch (value) {
@@ -144,6 +147,8 @@ export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effe
         case 'write_file':
         case 'edit_file':
             return 'Every nano can change any file on its computer without asking.';
+        case 'web_search':
+            return 'Every nano can search for anything without asking, also when the words look private.';
         default:
             return 'Every nano can do this on any site without asking.';
     }
@@ -196,7 +201,9 @@ const QUESTIONS: Record<string, string> = {
     write_file: 'Write this file?',
     edit_file: 'Change this file?',
     read_file: 'Read this file?',
+    web_search: 'Search for this?',
     open_page: 'Open this page?',
+    fetch_page: 'Read this page?',
     click: 'Click this?',
     type_text: 'Type this?',
     create_routine: 'Set up this routine?',

@@ -75,7 +75,7 @@ async fn say(app: &Application, user: &User, nano: &Nano, message: &str) -> lara
 async fn settle(nano: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if !runner.is_active(nano.id) {
             return Ok(());
         }

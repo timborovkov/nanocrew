@@ -186,7 +186,11 @@ fn describe(nano: &Nano, asked: &[Question], reason: Option<String>) -> Rich {
             text.push("\nIt would change to:");
         }
 
-        let inputs = readable(&question.arguments);
+        let inputs = [
+            question.request.clone().unwrap_or_default(),
+            readable(&question.arguments),
+        ];
+        let inputs = inputs.join("\n").trim_start().to_owned();
 
         if !inputs.is_empty() {
             text.push("\n");
@@ -221,7 +225,9 @@ pub fn name(question: &Question) -> String {
         "run_command" => "Run a command",
         "write_file" => "Write a file",
         "edit_file" => "Edit a file",
+        "web_search" => "Search the web",
         "open_page" => "Open a web page",
+        "fetch_page" => "Read a web page",
         "click" => "Click on a web page",
         "type_text" => "Type on a web page",
         "request_takeover" => "Needs you in its browser",
@@ -231,6 +237,7 @@ pub fn name(question: &Question) -> String {
         "create_routine" => "Set up a routine",
         "change_routine" => "Change a routine",
         "delete_routine" => "Delete a routine",
+        "offer_app" => "Offer to connect an app",
         "use_skill" => "Load a skill",
         "save_skill" if question.arguments["shared"] == true => "Save a skill for all your nanos",
         "save_skill" => "Save a skill for itself",

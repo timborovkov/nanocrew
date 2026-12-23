@@ -25,7 +25,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.big_integer("bytes").nullable();
             table.string("checksum").nullable();
             table.json("nanos").default("{}");
-            table.json("missing").default("[]");
+            table.json("lost").default("{}");
             table.text("problem").nullable();
             table.json("notes");
             table.timestamps();

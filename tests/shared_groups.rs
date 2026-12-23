@@ -90,7 +90,7 @@ fn anthropic_says(text: &str) -> String {
 async fn settle() -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..1000 {
+    for _ in 0..6000 {
         let busy = Run::query()
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
             .exists()

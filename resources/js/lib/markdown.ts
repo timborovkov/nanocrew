@@ -244,3 +244,60 @@ export function codeIn(pre?: { children: object[] }): { text: string; language: 
         language: named?.slice('language-'.length) ?? '',
     };
 }
+
+/** Markdown as plain text, for a few lines out of a page that may stop in the middle of anything. */
+export function withoutMarks(markdown: string): string {
+    const lines = markdown
+        .split(/\r?\n/)
+        .map(withoutLineMarks)
+        .filter((line) => line !== '');
+
+    return (
+        withoutLinks(withoutLinks(lines.join('\n')))
+            // Only from the first of several marks, or many of them would take forever...
+            .replace(/(?<!`)`+([^`\n]+)`+/g, '$1')
+            .replace(/(?<![\w*])\*\*([^*\n]+)\*\*(?![\w*])/g, '$1')
+            .replace(/(?<![\w*])\*([^*\s][^*\n]*)\*(?![\w*])/g, '$1')
+            .replace(/(?<![\w_])_([^_\s][^_\n]*)_(?![\w_])/g, '$1')
+            .replace(/(?<![\w~])~~([^~\n]+)~~(?![\w~])/g, '$1')
+            .replace(/(?<!\S)(?:\*\*|~~)(?=\w)/g, '')
+            .replace(/\\([\\`*_{}[\]()#+.!|>~-])/g, '$1')
+    );
+}
+
+function withoutLineMarks(line: string): string {
+    const text = withoutFence(line.trim())
+        .replace(/^(?:>\s*)+/, '')
+        .replace(/^[-*+]\s+/, '')
+        .replace(/^#{1,6}\s+/, '')
+        // Some services put a whole page on one line...
+        .replace(/(\s)#{2,6}\s+/g, '$1');
+    const isTable = text.startsWith('|') || /\|\s*:?-{3,}/.test(text);
+
+    if (!isTable) {
+        return /^(?:[-*_]\s*){3,}$/.test(text) ? '' : text;
+    }
+
+    return text
+        .split('|')
+        .map((cell) => cell.trim())
+        .filter((cell) => cell !== '' && !/^:?-{2,}:?$/.test(cell))
+        .join(' · ');
+}
+
+/** What's on the line where a code block begins or ends, without the language it names. */
+function withoutFence(line: string): string {
+    const [, marks, language = '', rest = ''] = /^(`{3,}|~{3,})([\w+#.-]*)(.*)$/.exec(line) ?? [];
+
+    if (!marks) {
+        return line;
+    }
+
+    // Marks that end on the same line are around a few words instead...
+    return rest.includes(marks) ? language + rest.replace(marks, '') : rest.trim();
+}
+
+/** The words of links and pictures, without where they lead. The last one may have been cut off. */
+function withoutLinks(text: string): string {
+    return text.replace(/!?\[([^[\]]*)\]\((?:[^()\n]|\([^()\n]*\))*(?:\)|$)/g, '$1');
+}

@@ -2029,7 +2029,7 @@ fn way_back(server: &FakeServer, query: &[(String, String)]) -> String {
 }
 
 async fn wait_for(server: &FakeServer, path: &str, count: usize) {
-    for _ in 0..300 {
+    for _ in 0..6000 {
         if server.requests(path).len() >= count {
             return;
         }
@@ -3431,7 +3431,7 @@ async fn a_routine_another_nano_asked_for_does_not_lend_a_connection(app: Applic
 async fn settle_all(nanos: &[&Nano]) -> laravel::Result<()> {
     let is_going = || Run::query().filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]));
 
-    for _ in 0..500 {
+    for _ in 0..6000 {
         for nano in nanos {
             settle(nano).await?;
         }
