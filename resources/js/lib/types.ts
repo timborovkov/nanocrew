@@ -8,6 +8,24 @@ export interface SharedProps {
     mainModel: MainModel | null;
     /** Empty until the browser has said where they are. */
     timezone: string | null;
+    /** Whether they may change what counts for everyone, like where computers run. */
+    runsInstall: boolean;
+}
+
+export type Place = 'local' | 'railway';
+
+/** Somewhere nanos' computers can be. */
+export interface PlaceCard {
+    place: Place;
+    name: string;
+    /** Nanos have their computers here now. */
+    chosen: boolean;
+    needs_key: boolean;
+    key: { from: 'none' | 'server' } | { from: 'settings'; hint: string | null };
+    /** Why it can't be used, unless it only needs a key. */
+    problem: string | null;
+    /** How many were made here and not removed. */
+    computers: number;
 }
 
 export type ApprovalMode = 'ask' | 'auto' | 'never';

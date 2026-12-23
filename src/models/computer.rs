@@ -1,0 +1,59 @@
+use laravel::model::model;
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+/// Where nanos' computers can be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    /// Docker on this machine.
+    Local,
+    Railway,
+}
+
+impl Place {
+    pub const ALL: [Self; 2] = [Self::Local, Self::Railway];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Local => "This machine",
+            Self::Railway => "Railway",
+        }
+    }
+
+    pub fn needs_key(self) -> bool {
+        self != Self::Local
+    }
+}
+
+/// A computer that was made, and where. It's written down before the computer is made and crossed
+/// out once it's gone, so none is forgotten: not after a switch, a crash or a failed removal.
+#[model]
+pub struct Computer {
+    pub id: u64,
+    /// What `Nano::sandbox` is, or was if the nano is gone.
+    pub sandbox: String,
+    pub place: Place,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+/// What the install's owner set up for a place.
+#[model]
+pub struct ComputerPlace {
+    pub id: u64,
+    pub place: Place,
+    /// Whether nanos' computers are here. Without any, the server's configuration decides.
+    #[default]
+    pub chosen: bool,
+    /// Decrypted only to reach the place, so a changed `APP_KEY` doesn't break the settings page.
+    #[serde(skip)]
+    pub encrypted_key: Option<String>,
+    pub key_hint: Option<String>,
+    /// Whose key it is, as the provider says. Computers can't be reached with another account's.
+    #[serde(skip)]
+    pub account: Option<String>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}

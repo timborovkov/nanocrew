@@ -98,6 +98,14 @@ Memories saved before this version aren't marked as unchecked, even if a nano sa
 
 Known limit: a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
 
+### Choose where computers run
+
+Settings, under Computers, says where every nano on the install has its computer: in Docker on this machine, which is the default and costs nothing extra, or at a provider. Only the first account sees that page. Until something is chosen there, the server's configuration decides.
+
+Files don't move along. After a switch, nanos start with empty computers, and the old ones are stopped but kept, so you can switch back. Remove them on the same page when you don't need them. A provider may charge for them until then.
+
+Another engine works if it comes with a `docker` command, like Podman with its `podman-docker` package.
+
 ### Run it on Railway
 
 [Railway](https://railway.com) services can't run Docker, so there each nano gets a [Railway Sandbox](https://docs.railway.com/sandboxes): a virtual machine of its own, with its usual container inside. The sandbox sleeps after 5 idle minutes, which costs nothing, and wakes when the nano needs it. This needs the Hobby or Pro plan, because on others Railway deletes idle sandboxes.
@@ -115,7 +123,7 @@ SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
 
 Add `SIGN_UP_CODE` too, with something long and random that only you know.
 
-4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`. Nanos can chat without it, but have no computer.
+4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`, or enter it in Settings, under Computers, once you've signed up. Nanos can chat without it, but have no computer.
 5. Give the service a domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
 
 Keep it at one replica, and don't turn on app sleeping: nanos work in the background.
@@ -133,9 +141,9 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - On Auto a model decides, and it can be wrong. It asks you when it isn't sure, fails or takes too long.
 - Blocking a site covers the sites under it too. The nano's browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page and signs it out of the sites it was signed in to. A command can still reach it when the container has internet access.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
-- On Railway, `RAILWAY_SANDBOX_TOKEN` can change everything in its environment, so give Nanocrew a project of its own. Nanos never get the token, and their sandboxes are kept off the project's private network.
+- On Railway, the project token can change everything in its environment, so give Nanocrew a project of its own. Nanos never get the token, and their sandboxes are kept off the project's private network.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
-- Saved API keys are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again.
+- Saved API keys are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again, and so does the owner for the place computers run.
 - A ChatGPT sign-in is saved the same way, and only ever used for its owner's nanos. Remove it in Settings, under Models, or disconnect Nanocrew in ChatGPT's settings.
 - Only the first account can connect a model server on Nanocrew's own network, such as Ollama on localhost. Others need a public `https://` address.
 - Nanocrew controls Docker, which is effectively root on the machine it runs on. Don't expose it to the internet without HTTPS in front.

@@ -1,27 +1,31 @@
 //! How nanos' computers behave as Railway Sandboxes, with Railway faked.
 
-use app::config::services::{RailwayConfig, SandboxConfig};
-use app::services::sandbox::Sandbox;
+use app::config::services::SandboxConfig;
+use app::models::Place;
+use app::services::sandbox::{Key, Sandbox};
 use laravel::http::client::{self, Client, Request};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
 const TOKEN: &str = "the-project-token";
 
-fn railway(token: Option<&str>) -> Option<Sandbox> {
-    let config = SandboxConfig {
+fn railway() -> Sandbox {
+    let sandbox = Sandbox::docker(SandboxConfig {
         image: "debian:trixie-slim".to_owned(),
         network: "none".to_owned(),
         memory: "512m".to_owned(),
         cpus: "1".to_owned(),
         command_timeout: 5,
-    };
-    let railway = RailwayConfig {
-        token: token.map(str::to_owned),
-        environment: Some("the-environment".to_owned()),
+    });
+    let key = Key {
+        place: Place::Railway,
+        secret: TOKEN.to_owned(),
+        account: "the-environment".to_owned(),
     };
 
-    Sandbox::railway(config, &railway, Client::new()).expect("valid settings")
+    sandbox.connect(key, Client::new());
+    sandbox.choose(Place::Railway);
+    sandbox
 }
 
 fn machine(status: &str) -> Value {
@@ -54,15 +58,9 @@ fn fake(status: &'static str, logs: client::Sequence) -> client::HttpFake {
 }
 
 #[laravel::test]
-async fn without_a_token_nothing_changes(_app: Application) {
-    assert!(railway(None).is_none());
-    assert!(railway(Some("")).is_none());
-}
-
-#[laravel::test]
 async fn looking_at_a_sleeping_computer_does_not_wake_it(_app: Application) -> laravel::Result<()> {
     let http = fake("SLEEPING", client::sequence());
-    let sandbox = railway(Some(TOKEN)).expect("on");
+    let sandbox = railway();
 
     assert!(!sandbox.is_running("nano-1").await?);
     assert!(sandbox.view_folder("nano-1", "").await.is_err());
@@ -84,7 +82,7 @@ async fn output_carries_on_after_a_lost_connection(_app: Application) -> laravel
                 .body("{\"type\":\"stdout\",\"seq\":2,\"data\":\"FpbmVy\"}\n{\"type\":\"exit\",\"exitCode\":0}\n"),
         );
     let http = fake("RUNNING", logs);
-    let sandbox = railway(Some(TOKEN)).expect("on");
+    let sandbox = railway();
 
     assert!(sandbox.is_running("nano-1").await?);
 
@@ -101,13 +99,13 @@ async fn a_new_machine_is_isolated_and_keeps_its_files(_app: Application) {
             let query = body["query"].as_str().unwrap_or_default();
 
             client::response().json(if query.contains("sandboxCreate") {
-                json!({ "errors": [{ "message": "Too many sandboxes" }] })
+                json!({ "errors": [{ "message": format!("Too many sandboxes for {TOKEN}") }] })
             } else {
                 json!({ "data": { "sandboxes": { "edges": [], "pageInfo": { "hasNextPage": false } } } })
             })
         })
         .prevent_stray_requests();
-    let sandbox = railway(Some(TOKEN)).expect("on");
+    let sandbox = railway();
 
     let error = sandbox.start("nano-1").await.expect_err("it was refused").to_string();
 
@@ -137,7 +135,7 @@ async fn an_answer_that_makes_no_sense_is_never_quoted(_app: Application) -> lar
             json!({ "token": "a-short-lived-token", "url": "https://gateway.test" }),
         )
         .prevent_stray_requests();
-    let sandbox = railway(Some(TOKEN)).expect("on");
+    let sandbox = railway();
 
     let error = sandbox.start("nano-1").await.expect_err("it can't connect").to_string();
 

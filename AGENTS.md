@@ -38,7 +38,10 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - A ChatGPT plan only takes requests shaped as in `ai/chatgpt.rs`, and only through OpenAI's sign-in for open-source apps. Never use the Codex client ID or ChatGPT's own endpoints. Its tokens change on every refresh, so get one with `actions::chatgpt::token` for each request, and hold `changing` when you save an account.
 - Ask a model only through `ChosenModel::apply`, which writes down what it took in `usage_records`. Prices come later, in the `price-usage` tick, so a run never waits for them. A record keeps its price, and outlives its nano. Use on a ChatGPT plan is never added to what someone spent.
 - Requests to an address someone typed in must carry `Address::guard`, so they stay where that person may go.
-- `Host` in `services::sandbox::docker` decides where a nano's container is: on this machine, or in a Railway Sandbox of its own. Everything else about a computer is the same for both, so keep it that way. Looking at a computer must never wake its machine.
+- `Host` in `services::sandbox::docker` is one place a nano's container can be: on this machine, or in a machine of its own at a provider. Everything else about a computer is the same for all, so keep it that way. Looking at a computer must never wake its machine.
+- `actions::places` decides which place nanos use. The owner's choice wins, and without one the server's environment variables decide. A switch moves nothing: it holds `Runner::reserve` for every nano, and the old computers stay until the owner removes them.
+- A computer is written down in `computers` before it's made, and crossed out once it's gone. `Sandbox` does both, so removing one always goes through it.
+- What counts for the whole install, like where computers run, is behind `InstallPolicy::manage`. Nothing else decides who runs the install.
 - Known limit: a chat reply from a connected server has no size limit, only the run's 15 minutes.
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
 
@@ -71,7 +74,7 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - `src/models/` — Database models and factories.
 - `src/actions/` — Hiring, archiving and retiring nanos, their memory, doing runs, taking in messages and files, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
-- `src/services/` — The Docker sandbox, here or on Railway, the runner, the feed, and model providers.
+- `src/services/` — The Docker sandbox and the places it can be, the runner, the feed, and model providers.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
 - `src/events/` & `src/listeners/` — Application events and listeners.

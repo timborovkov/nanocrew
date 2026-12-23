@@ -100,7 +100,11 @@ impl Answer {
 
 impl Sandbox {
     pub async fn browser(&self) -> Browser {
-        match &self.mode {
+        let Ok(mode) = self.here() else {
+            return Browser::Offline;
+        };
+
+        match &*mode {
             Mode::Docker(docker) if docker.config.network == "none" => Browser::Offline,
             Mode::Docker(docker) if docker.has_browser().await => Browser::Ready,
             Mode::Docker(_) => Browser::Missing,
@@ -126,7 +130,7 @@ impl Sandbox {
     pub async fn open_page(&self, name: &str, address: &str) -> laravel::Result<Page> {
         parse_address(address)?;
 
-        if let Mode::Docker(_) = &self.mode {
+        if let Mode::Docker(_) = &*self.here()? {
             self.act(name, &[json!(["open", address])]).await?;
         }
 
@@ -135,7 +139,7 @@ impl Sandbox {
 
     /// Read the page that's open.
     pub async fn read_page(&self, name: &str) -> laravel::Result<Page> {
-        if let Mode::Fake(fake) = &self.mode {
+        if let Mode::Fake(fake) = &*self.here()? {
             return Ok(fake.page());
         }
 
@@ -179,7 +183,7 @@ impl Sandbox {
         let origin = parse_address(target.site)?.origin().ascii_serialization();
         let reference = target.reference.trim_start_matches('@');
 
-        if let Mode::Fake(fake) = &self.mode {
+        if let Mode::Fake(fake) = &*self.here()? {
             return if fake.page().address.starts_with(&origin) {
                 Ok(fake.page())
             } else {
@@ -266,7 +270,8 @@ impl Sandbox {
 
     /// A picture of the page that's open, as a JPEG, with the page's address.
     pub async fn screenshot(&self, name: &str) -> laravel::Result<(String, Vec<u8>)> {
-        let docker = match &self.mode {
+        let mode = self.here()?;
+        let docker = match &*mode {
             Mode::Docker(docker) => docker,
             Mode::Fake(fake) => return Ok((fake.page().address, JPEG.to_vec())),
         };
@@ -311,7 +316,8 @@ impl Sandbox {
     async fn browse(&self, name: &str, commands: &[Value], options: &[&str]) -> laravel::Result<Vec<Answer>> {
         self.start(name).await?;
 
-        let Mode::Docker(docker) = &self.mode else {
+        let mode = self.here()?;
+        let Mode::Docker(docker) = &*mode else {
             return Err(unavailable("a fake has no browser to ask"));
         };
         let commands = serde_json::to_vec(commands)?;

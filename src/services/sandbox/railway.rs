@@ -22,9 +22,9 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep};
 
 use super::docker::{Exit, MAX_ERROR_BYTES, Process, unavailable};
-use crate::config::services::RailwayConfig;
 
 const API: &str = "https://backboard.railway.com";
+const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
 const SLEEP_AFTER_MINUTES: u32 = 5;
 /// How long after a command a machine is still awake for sure. Less than `SLEEP_AFTER_MINUTES`.
@@ -112,20 +112,57 @@ enum Record {
 }
 
 impl Railway {
-    pub fn new(config: &RailwayConfig, client: Client) -> laravel::Result<Option<Self>> {
-        let Some(token) = config.token.clone().filter(|token| !token.is_empty()) else {
-            return Ok(None);
-        };
-        let environment = config.environment.clone().ok_or_else(|| {
-            laravel::Error::msg("RAILWAY_SANDBOX_TOKEN needs RAILWAY_ENVIRONMENT_ID, which Railway sets by itself.")
-        })?;
-
-        Ok(Some(Self {
+    pub fn new(token: String, environment: String, client: Client) -> Self {
+        Self {
             token,
             environment,
             client,
             machines: Mutex::default(),
-        }))
+        }
+    }
+
+    /// Which environment a project token is for. The error is for whoever typed it in.
+    pub async fn environment_of(token: &str, client: &Client) -> Result<String, String> {
+        let query = "query { projectToken { environmentId } }";
+        let answer = client
+            .base_url(API)
+            .post("graphql/v2")
+            .header("Project-Access-Token", token)
+            .timeout(CHECK_TIMEOUT)
+            .json(json!({ "query": query }))
+            .await
+            .map_err(|_| "Couldn't reach Railway. Try again.".to_owned())?;
+
+        if answer.status() == 429 || answer.status().is_server_error() {
+            return Err("Railway can't answer now. Try again in a minute.".to_owned());
+        }
+
+        answer
+            .json::<Value>()
+            .ok()
+            .and_then(|answer| {
+                answer["data"]["projectToken"]["environmentId"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .ok_or_else(|| {
+                "Railway doesn't know this token. It has to be a project token, from the project's settings under \
+                 Tokens."
+                    .to_owned()
+            })
+    }
+
+    /// Whether Railway still takes the token.
+    pub async fn check(&self) -> laravel::Result<()> {
+        let environment = Self::environment_of(&self.token, &self.client)
+            .await
+            .map_err(unavailable)?;
+
+        if environment == self.environment {
+            Ok(())
+        } else {
+            Err(unavailable("the token is for another environment on Railway"))
+        }
     }
 
     /// Whether the machine is on. Asking never wakes it.
@@ -402,6 +439,8 @@ impl Railway {
             .map_err(|_| unreadable())?;
 
         if let Some(error) = answer["errors"][0]["message"].as_str() {
+            // Nothing says it can't repeat the token...
+            let error = error.replace(&self.token, "[token]");
             return Err(unavailable(format!("Railway said: {error}")));
         }
 

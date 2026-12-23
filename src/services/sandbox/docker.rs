@@ -11,6 +11,9 @@ use super::CommandOutput;
 use super::railway::Railway;
 use crate::config::services::SandboxConfig;
 
+/// Starts what Docker itself said when it refused to do something.
+const REFUSED: &str = "Docker said";
+
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;
 /// For what Docker itself says, like the ID of an image.
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
@@ -51,6 +54,14 @@ pub struct Exit {
 impl Docker {
     pub fn new(config: SandboxConfig, host: Host) -> Self {
         Self { config, host }
+    }
+
+    /// Whether the place answers, without starting anything.
+    pub async fn check(&self) -> laravel::Result<()> {
+        match &self.host {
+            Host::Local => local(&["ps", "--quiet", "--latest"]).await.map(drop),
+            Host::Railway(railway) => railway.check().await,
+        }
     }
 
     pub async fn is_running(&self, name: &str) -> laravel::Result<bool> {
@@ -150,7 +161,9 @@ impl Docker {
         let id = if let Ok(id) = self.docker(name, &inspect).await {
             id
         } else {
-            self.docker(name, &["pull", "--quiet", image]).await?;
+            self.docker(name, &["pull", "--quiet", image])
+                .await
+                .map_err(|error| self.no_image(error))?;
             self.docker(name, &inspect).await?
         };
 
@@ -245,11 +258,37 @@ impl Docker {
         self.start(name, &arguments, input, Some(limit), max_output).await
     }
 
+    /// Say how to get an image that isn't on this machine and can't be downloaded.
+    fn no_image(&self, error: laravel::Error) -> laravel::Error {
+        let image = &self.config.image;
+
+        // Whatever is wrong with Docker itself comes first...
+        if !matches!(self.host, Host::Local) || !error.to_string().contains(REFUSED) {
+            return error;
+        }
+
+        let command = match image.strip_prefix("nanocrew-") {
+            Some(ours @ ("browser" | "computer")) => format!("docker build --tag {image} docker/{ours}"),
+            _ => format!("docker pull {image}"),
+        };
+
+        tracing::warn!(%error, image, "couldn't download the image");
+        unavailable(format!(
+            "The image {image} isn't on this machine and couldn't be downloaded. To get it, run: {command}"
+        ))
+    }
+
     async fn docker(&self, name: &str, arguments: &[&str]) -> laravel::Result<String> {
-        self.start(name, arguments, &[], None, Some(MAX_ANSWER_BYTES))
+        let answer = self
+            .start(name, arguments, &[], None, Some(MAX_ANSWER_BYTES))
             .await?
             .answer()
-            .await
+            .await;
+
+        match self.host {
+            Host::Local => answer.map_err(how_to_fix),
+            Host::Railway(_) => answer,
+        }
     }
 
     async fn start(
@@ -292,7 +331,7 @@ impl Process {
         let exit = self.end.await?;
 
         if exit.code != Some(0) {
-            return Err(unavailable(exit.errors.trim()));
+            return Err(unavailable(format!("{REFUSED}: {}", exit.errors.trim())));
         }
 
         Ok(String::from_utf8_lossy(&bytes).into_owned())
@@ -300,7 +339,25 @@ impl Process {
 }
 
 async fn local(arguments: &[&str]) -> laravel::Result<String> {
-    start_here(arguments, &[])?.answer().await
+    start_here(arguments, &[])?.answer().await.map_err(how_to_fix)
+}
+
+/// Say how to fix what's wrong with Docker on this machine, if it's one of the usual things.
+fn how_to_fix(error: laravel::Error) -> laravel::Error {
+    let reason = error.to_string().to_lowercase();
+
+    if reason.contains("permission denied") && reason.contains("connect") {
+        unavailable(
+            "The user Nanocrew runs as may not use Docker. Run: sudo usermod -aG docker <that user>. Then log in \
+             again and restart Nanocrew.",
+        )
+    } else if reason.contains("cannot connect to the docker daemon")
+        || reason.contains("failed to connect to the docker")
+    {
+        unavailable("Docker isn't running on this machine. Run: sudo systemctl start docker, or open Docker Desktop.")
+    } else {
+        error
+    }
 }
 
 fn start_here(arguments: &[&str], input: &[u8]) -> laravel::Result<Process> {
@@ -383,7 +440,10 @@ async fn read_capped(
 /// Log why Docker failed, and give the model a message it can pass on.
 fn did_not_start(error: std::io::Error) -> laravel::Error {
     if error.kind() == std::io::ErrorKind::NotFound {
-        return unavailable("Docker isn't installed here. On Railway, set RAILWAY_SANDBOX_TOKEN instead.");
+        return unavailable(
+            "Docker isn't installed on this machine. Install it as https://docs.docker.com/engine/install says, or \
+             choose another place in Settings, under Computers.",
+        );
     }
 
     unavailable(error)
@@ -403,7 +463,54 @@ mod tests {
     fn without_docker_it_says_what_is_missing() {
         let error = did_not_start(std::io::ErrorKind::NotFound.into()).to_string();
 
-        assert!(error.contains("RAILWAY_SANDBOX_TOKEN"), "{error}");
+        assert!(error.contains("docs.docker.com/engine/install"), "{error}");
+    }
+
+    #[test]
+    fn the_usual_problems_come_with_a_command_that_fixes_them() {
+        // As Docker 29 and Podman's remote client say it...
+        for (said, fix) in [
+            (
+                "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+                "systemctl start docker",
+            ),
+            (
+                "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct",
+                "systemctl start docker",
+            ),
+            (
+                "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock",
+                "usermod -aG docker",
+            ),
+            ("no space left on device", "no space left"),
+        ] {
+            let told = how_to_fix(unavailable(format!("{REFUSED}: {said}"))).to_string();
+
+            assert!(told.contains(fix), "{told}");
+        }
+    }
+
+    #[test]
+    fn a_missing_image_comes_with_the_command_that_gets_it() {
+        for (image, command) in [
+            ("nanocrew-browser", "docker build --tag nanocrew-browser docker/browser"),
+            ("debian:trixie-slim", "docker pull debian:trixie-slim"),
+        ] {
+            let config = SandboxConfig {
+                image: image.to_owned(),
+                network: "none".to_owned(),
+                memory: "128m".to_owned(),
+                cpus: "1".to_owned(),
+                command_timeout: 5,
+            };
+            let docker = Docker::new(config, Host::Local);
+
+            let refused = docker.no_image(unavailable(format!("{REFUSED}: pull access denied")));
+            assert!(refused.to_string().contains(command), "{refused}");
+
+            let down = docker.no_image(unavailable("Docker isn't running")).to_string();
+            assert!(!down.contains(command), "{down}");
+        }
     }
 
     #[tokio::test]

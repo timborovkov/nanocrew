@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::Notify;
 
+use super::docker::unavailable;
 use super::{CommandOutput, Entry, Folder, Kind, Page};
 
 /// Stands in for Docker in tests.
@@ -16,7 +17,8 @@ pub struct Fake {
     running: AtomicBool,
     interrupted: AtomicBool,
     finished: Notify,
-    removals: tokio::sync::Mutex<()>,
+    removals: Arc<tokio::sync::Mutex<()>>,
+    broken: AtomicBool,
     refuses_removals: AtomicBool,
 }
 
@@ -56,7 +58,26 @@ impl Fake {
         self.finished.notify_one();
     }
 
-    pub fn set_running(&self, running: bool) {
+    pub fn check(&self) -> laravel::Result<()> {
+        if self.broken.load(Ordering::Relaxed) {
+            return Err(unavailable("nobody answers"));
+        }
+
+        Ok(())
+    }
+
+    pub fn start(&self) -> laravel::Result<()> {
+        self.check()?;
+        self.set_running(true);
+
+        Ok(())
+    }
+
+    pub fn break_down(&self, broken: bool) {
+        self.broken.store(broken, Ordering::Relaxed);
+    }
+
+    fn set_running(&self, running: bool) {
         self.running.store(running, Ordering::Relaxed);
     }
 
@@ -73,8 +94,8 @@ impl Fake {
         self.interrupted.load(Ordering::Relaxed)
     }
 
-    pub async fn hold_removals(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.removals.lock().await
+    pub fn removals(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.removals)
     }
 
     pub fn refuse_removals(&self, refuse: bool) {

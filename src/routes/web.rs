@@ -3,9 +3,10 @@ use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computers, connection_tests, feed, files,
-    images, memories, messages, model_choices, model_connections, nanos, registrations, routine_runs, routine_webhooks,
-    routines, screenshots, sessions, settings, shared_memories, stops, timezones, uploads, usage, vouches,
+    approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computer_places, computers,
+    connection_tests, feed, files, images, memories, messages, model_choices, model_connections, nanos,
+    place_computers, place_keys, place_tests, registrations, routine_runs, routine_webhooks, routines, screenshots,
+    sessions, settings, shared_memories, stops, timezones, uploads, usage, vouches,
 };
 use crate::services::chatgpt::CALLBACK_PATH;
 
@@ -83,6 +84,20 @@ pub fn routes(route: &mut Router) {
         route.delete("/settings/models/{model_connection}", model_connections::destroy);
         route.post("/settings/models/{model_connection}/test", connection_tests::store);
         route.put("/settings/main-model", model_choices::main);
+        route.get("/settings/computers", computer_places::index);
+        // Every nano's computer is stopped first...
+        route
+            .put("/settings/computers", computer_places::update)
+            .middleware(Timeout::after(2.minutes()));
+        route.put("/settings/computers/{place}/key", place_keys::update);
+        route.delete("/settings/computers/{place}/key", place_keys::destroy);
+        // A new machine may have to download the image...
+        route
+            .post("/settings/computers/{place}/test", place_tests::store)
+            .middleware(Timeout::after(6.minutes()));
+        route
+            .delete("/settings/computers/{place}", place_computers::destroy)
+            .middleware(Timeout::after(5.minutes()));
         route.get("/settings/timezone", timezones::show);
         route.put("/settings/timezone", timezones::update);
         route.get("/settings/approvals", approval_settings::index);

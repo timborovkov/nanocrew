@@ -8,6 +8,7 @@ pub mod history;
 pub mod memories;
 pub mod models;
 pub mod nanos;
+pub mod places;
 pub mod previews;
 pub mod routine_cards;
 pub mod routine_runs;

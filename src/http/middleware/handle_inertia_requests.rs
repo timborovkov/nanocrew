@@ -16,6 +16,11 @@ impl inertia::Middleware for HandleInertiaRequests {
 
         let main_model = user.as_ref().map(models::main_model);
 
+        let runs_install = match &user {
+            Some(user) => User::runs_install(user.id).await?,
+            None => false,
+        };
+
         let timezone = user.as_ref().and_then(|user| user.timezone.clone());
 
         Ok(props! {
@@ -25,6 +30,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             archived => archived,
             mainModel => main_model,
             timezone => timezone,
+            runsInstall => runs_install,
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
         })
     }

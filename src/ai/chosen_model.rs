@@ -149,7 +149,7 @@ impl ChosenModel {
 pub async fn access(connection: &ModelConnection) -> laravel::Result<Result<Access, Refusal>> {
     let address = match &connection.address {
         Some(address) => {
-            let trusted = is_install_owner(connection.user_id).await?;
+            let trusted = User::runs_install(connection.user_id).await?;
 
             match Address::parse(address, trusted) {
                 Ok(address) => Some(address),
@@ -187,13 +187,6 @@ pub async fn access(connection: &ModelConnection) -> laravel::Result<Result<Acce
         key,
         account: None,
     }))
-}
-
-/// Whether this person set up the install. They signed up first.
-pub async fn is_install_owner(user_id: u64) -> laravel::Result<bool> {
-    let first = User::query().order_by(User::id.asc()).first().await?;
-
-    Ok(first.is_some_and(|first| first.id == user_id))
 }
 
 /// The model in `.env`, if it's ready to use.
