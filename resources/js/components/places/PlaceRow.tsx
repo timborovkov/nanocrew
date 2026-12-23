@@ -79,7 +79,7 @@ export default function PlaceRow({ card, current }: Props) {
                         role="status"
                         className="mt-1 flex items-center gap-2 text-body-sm text-muted-foreground"
                     >
-                        {card.setting_up && <Spinner aria-hidden />}
+                        {card.setting_up && <Spinner aria-hidden className="shrink-0" />}
                         {keyText(card)}
                     </p>
                 )}
