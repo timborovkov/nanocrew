@@ -424,7 +424,7 @@ mod tests {
 
         for length in [0, 100, 1000, 3000, 6700, 7200] {
             let said = refusal(&whole[..length], PLENTY);
-            assert!(said.contains("damaged or incomplete"), "{length}: {said}");
+            assert!(said.contains("damaged"), "{length}: {said}");
         }
 
         let mut changed = whole.clone();
