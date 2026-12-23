@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::telegram::accounts;
-use app::actions::{chats, runs};
+use app::actions::{chats, routine_runs, routines, runs};
 use app::ai::NanoAgent;
 use app::models::{Nano, Run, RunStatus, TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User};
 use app::services::runner::Runner;
@@ -1025,6 +1025,48 @@ async fn a_question_from_the_app_arrives_covered(app: Application) -> laravel::R
 
     hear(&app, &nano, telegram.press(ADA, &telegram.button("Allow once"))).await?;
     assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Completed);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_routines_card_stops_working_when_time_is_up(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([command("ls")])
+        .reply("Nobody answered in time.")
+        .prevent_stray_prompts();
+    let (user, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+
+    app.post(format!("/nanos/{}/routines", nano.id))
+        .acting_as(&user)
+        .json(json!({
+            "name": "News", "instruction": "Look around.", "when": { "kind": "manual" }, "to_telegram": false,
+        }))
+        .await
+        .assert_redirect();
+    routine_runs::start(&routines::of(nano.id).await?.pop().expect("a routine")).await?;
+    settle(&nano).await?;
+    send_all(&app).await?;
+    hear(&app, &nano, telegram.press(ADA, &telegram.button("Show"))).await?;
+    let allow = telegram.button("Allow once");
+
+    app.travel(31.minutes());
+    app.tick("expire-approvals").await?;
+    settle(&nano).await?;
+    hear(&app, &nano, telegram.press(ADA, &allow)).await?;
+
+    assert_eq!(
+        telegram.calls("answerCallbackQuery").pop().expect("an answer")["text"],
+        json!("This isn’t waiting any more.")
+    );
+    assert_eq!(telegram.buttons()[0].0, "No longer waiting");
+    assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Completed);
+    let entries = chat(&nano).await?["entries"].to_string();
+    assert!(entries.contains("Nobody answered within 30 minutes"), "{entries}");
+    drop(sandbox);
 
     Ok(())
 }
