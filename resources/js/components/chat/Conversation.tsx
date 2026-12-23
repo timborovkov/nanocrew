@@ -54,6 +54,7 @@ export default function Conversation({ nano, chat, services, scroller }: Props) 
                             asked={entry.output ? undefined : questions.get(entry.id)}
                             held={held.has(entry)}
                             working={working}
+                            startingComputer={chat.starting_computer}
                         />
                     )}
                 </Fragment>
