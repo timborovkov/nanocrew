@@ -75,16 +75,12 @@ pub struct Sent {
 
 impl Sent {
     /// `bytes` is how much there was before anything was left out.
-    pub fn new(text: &str, bytes: usize) -> Self {
+    pub fn new(text: &str, bytes: u64) -> Self {
         let mut text = text.replace('<', "&lt;");
         let cut = text.len() > MAX_TEXT_BYTES;
         text.truncate(text.floor_char_boundary(MAX_TEXT_BYTES));
 
-        Self {
-            text,
-            bytes: bytes as u64,
-            cut,
-        }
+        Self { text, bytes, cut }
     }
 }
 
@@ -144,7 +140,7 @@ pub async fn receive(webhook_id: &str, proof: Option<Proof<'_>>, body: &[u8]) ->
     // Only counts callers with the key, so nobody else can use it up...
     rate_limit::attempt(&format!("webhook:{}", routine.id), Limit::per_minute(20)).await??;
 
-    let sent = Sent::new(&String::from_utf8_lossy(body), body.len());
+    let sent = Sent::new(&String::from_utf8_lossy(body), body.len() as u64);
 
     let answer = db::transaction(async |_tx| {
         let routine = Routine::find_or_fail(routine.id).await?;

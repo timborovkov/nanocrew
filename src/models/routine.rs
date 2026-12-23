@@ -38,7 +38,7 @@ pub struct Routine {
     /// What an event has to hold to start it.
     #[default]
     pub only_when: Words,
-    /// Whether the nano wrote those after it had read words from outside.
+    /// Whether the nano wrote those, or took them away, after it had read words from outside.
     #[default]
     pub words_after_outside: bool,
     #[default]
@@ -70,6 +70,9 @@ pub struct Routine {
     /// What has to happen there to start it.
     #[default]
     pub github_events: GithubEvents,
+    /// Whether the nano let more of those in after it had read words from outside.
+    #[default]
+    pub events_after_outside: bool,
     /// Whether what it comes to also goes to its owner's Telegram.
     #[default]
     pub to_telegram: bool,
@@ -82,10 +85,10 @@ pub struct Routine {
 }
 
 impl Routine {
-    /// Whether a stranger may have shaped its words. The nano reads all of these, and nothing else
-    /// about a routine is text.
+    /// Whether a stranger may have shaped its words, or what may start it. The nano reads the words, and
+    /// what starts it brings more from outside.
     pub fn is_marked(&self) -> bool {
-        self.written_after_outside || self.named_after_outside || self.words_after_outside
+        self.written_after_outside || self.named_after_outside || self.words_after_outside || self.events_after_outside
     }
 
     /// Whether something outside Nanocrew can start it.

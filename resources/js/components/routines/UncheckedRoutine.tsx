@@ -4,7 +4,7 @@ import type { MouseEvent } from 'react';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { reveal } from '@/lib/reveal';
-import { askedFor, UNTIL_CHECKED } from '@/lib/routines';
+import { askedFor, listEvents, takesEvents, UNTIL_CHECKED } from '@/lib/routines';
 import { ifOffline, inBackground } from '@/lib/saves';
 import type { ApprovalMode, Routine } from '@/lib/types';
 
@@ -15,14 +15,14 @@ interface Props {
 
 /** What a nano wrote that may be a stranger's idea or another nano's, for its owner to read and vouch for. */
 export default function UncheckedRoutine({ routine, mode }: Props) {
-    const { id, name, instruction, only_when } = routine;
+    const { id, name, instruction, only_when, github_events: github } = routine;
     const { transform, post, processing, errors, setError } = useForm({ instruction: '' });
 
     function vouch(event: MouseEvent<HTMLButtonElement>) {
         const editor = event.currentTarget.closest<HTMLElement>('[data-routine-editor]');
 
         // The saved words shown here, and not what's being typed below...
-        transform(() => ({ name, instruction, only_when }));
+        transform(() => ({ name, instruction, only_when, github }));
         post(`/routines/${id}/vouch`, {
             ...inBackground,
             ...ifOffline((reason) => setError('instruction', reason)),
@@ -47,10 +47,14 @@ export default function UncheckedRoutine({ routine, mode }: Props) {
             <div className="space-y-1 wrap-anywhere">
                 <p className="font-medium">{reveal(name)}</p>
                 <p className="whitespace-pre-wrap">{reveal(instruction)}</p>
+                {github.length > 0 && <p>On GitHub, these start it: {listEvents(github)}</p>}
                 {only_when.length > 0 && (
                     <p className="whitespace-pre-wrap">
                         Only when an event contains: {reveal(only_when.join(', '))}
                     </p>
+                )}
+                {only_when.length === 0 && takesEvents(routine) && (
+                    <p>Every event starts it, whatever it says.</p>
                 )}
             </div>
             <Problem text={errors.instruction} />

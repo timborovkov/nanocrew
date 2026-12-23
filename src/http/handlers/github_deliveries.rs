@@ -52,6 +52,10 @@ pub async fn store(Params(github): Params<String>, request: Request) -> laravel:
             StatusCode::TOO_MANY_REQUESTS,
             "Skipped, because too many others wait for this routine.",
         ),
+        Answer::Skipped(Reason::Often) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            "Skipped, because too many came within a minute.",
+        ),
     };
 
     Ok(say(status, message))

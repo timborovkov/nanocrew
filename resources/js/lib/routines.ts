@@ -173,6 +173,7 @@ export const SKIPPED: Record<SkippedEvent['reason'], string> = {
     words: 'Has none of its words',
     event: 'Not an event it uses',
     full: 'Too many were waiting',
+    often: 'Too many in a minute',
 };
 
 export const GITHUB_EVENTS: { event: GithubEvent; label: string }[] = [
@@ -184,4 +185,13 @@ export const GITHUB_EVENTS: { event: GithubEvent; label: string }[] = [
 /** GitHub's name for something that happened there, as words. */
 export function onGithub(event: string): string {
     return `GitHub ${event.replaceAll('_', ' ').replace(/s$/, '')}`;
+}
+
+/** The chosen ones, as someone reads them. */
+export function listEvents(chosen: GithubEvent[]): string {
+    const events = new Set(chosen);
+
+    return GITHUB_EVENTS.filter(({ event }) => events.has(event))
+        .map(({ label }) => label.toLowerCase())
+        .join(', ');
 }

@@ -28,6 +28,8 @@ pub enum Reason {
     Event,
     /// Too many others were waiting.
     Full,
+    /// Too many came within a minute.
+    Often,
 }
 
 /// One of them, as the routine's panel shows it.
@@ -40,9 +42,16 @@ pub struct Skipped {
     created_at: Timestamp,
 }
 
-/// Write one down. A flood of them only counts once in a while, because each is a write.
+/// Write one down. A flood of them only counts once in a while, because each is a write. Only the last
+/// of those that came too often is kept, so there's room for others.
 pub async fn record(routine: &Routine, reason: Reason, github_event: Option<&str>) -> laravel::Result<()> {
-    let allowed = rate_limit::attempt(&format!("skipped-events:{}", routine.id), Limit::per_minute(30)).await?;
+    let is_flood = reason == Reason::Often;
+    let (counted, limit) = if is_flood {
+        (format!("skipped-floods:{}", routine.id), Limit::per_minute(1))
+    } else {
+        (format!("skipped-events:{}", routine.id), Limit::per_minute(30))
+    };
+    let allowed = rate_limit::attempt(&counted, limit).await?;
 
     if allowed.is_err() {
         return Ok(());
@@ -51,6 +60,14 @@ pub async fn record(routine: &Routine, reason: Reason, github_event: Option<&str
     let routine_id = routine.id;
 
     db::transaction(async |tx| {
+        if is_flood {
+            db::table(TABLE)
+                .filter(db::col("routine_id").eq(routine_id))
+                .filter(db::col("reason").eq(reason))
+                .delete()
+                .await?;
+        }
+
         db::table(TABLE)
             .insert(values! {
                 routine_id: routine_id,

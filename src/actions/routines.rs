@@ -213,6 +213,7 @@ pub async fn add(
             webhook_id: starts.webhook.then(webhooks::address),
             github_id: (!starts.github.is_empty()).then(webhooks::address),
             github_events: GithubEvents::from(&*starts.github),
+            events_after_outside: by.is_marked() && !starts.github.is_empty(),
             next_run_at: timers.first().filter(|_| !archived),
             planned_by_run: by.in_routine(),
             on_behalf: by.keeps(None, true),
@@ -330,7 +331,19 @@ async fn apply(routine_id: u64, change: &Change, by: Author) -> laravel::Result<
         let words_after_outside = if only_when == routine.only_when {
             routine.words_after_outside
         } else {
-            !only_when.is_empty() && by.marks(routine.words_after_outside)
+            // Without any, everything gets in, so taking them away counts too...
+            by.marks(routine.words_after_outside)
+        };
+        let lets_in_more = github_events
+            .0
+            .iter()
+            .any(|event| !routine.github_events.0.contains(event));
+        let events_after_outside = if github_events.0.is_empty() {
+            false
+        } else if github_events == routine.github_events || by.is_nano() && !lets_in_more {
+            routine.events_after_outside
+        } else {
+            by.marks(routine.events_after_outside)
         };
         let by_run = if planned {
             by.in_routine()
@@ -345,8 +358,8 @@ async fn apply(routine_id: u64, change: &Change, by: Author) -> laravel::Result<
         // Its key goes with the address...
         let webhook_key = routine.encrypted_webhook_key.clone().filter(|_| webhook_id.is_some());
         let github_secret = routine.encrypted_github_secret.clone().filter(|_| github_id.is_some());
-        let left_github = routine.github_id.is_some() && github_id.is_none();
-        let moved = routine.timers.lose_reminder(&timers);
+        let filtered = github_events != routine.github_events || only_when != routine.only_when;
+        let moved = routine.timers.lost_reminder(&timers, now);
 
         update!(routine {
             name: name,
@@ -365,6 +378,7 @@ async fn apply(routine_id: u64, change: &Change, by: Author) -> laravel::Result<
             encrypted_github_secret: github_secret,
             github_id: github_id,
             github_events: github_events,
+            events_after_outside: events_after_outside,
             on_behalf: on_behalf,
             failures: failures,
             to_telegram: to_telegram,
@@ -374,12 +388,12 @@ async fn apply(routine_id: u64, change: &Change, by: Author) -> laravel::Result<
         if paused {
             routine_runs::call_off(routine.id).await?;
         } else {
-            if left_github {
-                github_deliveries::forget(routine.id).await?;
+            if filtered {
+                github_deliveries::sort_out(&routine).await?;
             }
 
-            if moved {
-                routine_runs::forget_due(routine.id).await?;
+            if let Some(due) = moved {
+                routine_runs::forget_due(routine.id, due).await?;
             }
 
             routine_runs::revise(&routine).await?;
@@ -392,7 +406,13 @@ async fn apply(routine_id: u64, change: &Change, by: Author) -> laravel::Result<
 
 /// Take a routine's marks away, now that its owner says it looks right. That only counts for what they
 /// saw, so it returns false if it says something else by now.
-pub async fn vouch(routine: &Routine, name: &str, instruction: &str, only_when: &[String]) -> laravel::Result<bool> {
+pub async fn vouch(
+    routine: &Routine,
+    name: &str,
+    instruction: &str,
+    only_when: &[String],
+    github_events: &[GithubEvent],
+) -> laravel::Result<bool> {
     let vouched = db::transaction(async |_tx| {
         let mut routine = Routine::find_or_fail(routine.id).await?;
 
@@ -400,9 +420,10 @@ pub async fn vouch(routine: &Routine, name: &str, instruction: &str, only_when: 
             routine.name.as_str(),
             routine.instruction.as_str(),
             &*routine.only_when.0,
+            &*routine.github_events.0,
         );
 
-        if says != (name, instruction, only_when) {
+        if says != (name, instruction, only_when, github_events) {
             return Ok(false);
         }
 
@@ -410,6 +431,7 @@ pub async fn vouch(routine: &Routine, name: &str, instruction: &str, only_when: 
             written_after_outside: false,
             named_after_outside: false,
             words_after_outside: false,
+            events_after_outside: false,
             on_behalf: None::<Json<OnBehalf>>,
         })
         .await?;

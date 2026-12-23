@@ -1,6 +1,8 @@
 //! What GitHub sends to start a routine. GitHub sends each delivery once and never again by itself, so
 //! one that comes while the routine is busy waits here for its turn.
 
+use std::collections::BTreeSet;
+
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::crypt;
 use laravel::db::{self, values};
@@ -14,7 +16,7 @@ use crate::actions::routine_runs::{self, Cause, Start};
 use crate::actions::runs;
 use crate::actions::skipped_events::{self, Reason};
 use crate::actions::webhooks::Sent;
-use crate::models::{GithubEvent, Nano, Routine};
+use crate::models::{GithubEvent, Nano, Routine, Run};
 use crate::services::github_payload;
 
 /// How many can wait for one routine.
@@ -56,9 +58,9 @@ pub enum Answer {
 struct Waiting {
     id: u64,
     event: String,
+    /// All of it. It's only cut once it starts a run, so new words can still be found in it.
     body: String,
     bytes: u64,
-    cut: bool,
 }
 
 /// Start the routine this belongs to, or let it wait, if the signature is right.
@@ -94,6 +96,11 @@ pub async fn receive(github_id: &str, delivery: Delivery<'_>) -> laravel::Result
         return Ok(Answer::Paused);
     }
 
+    // Before anything else, so a copy that's sent over and over doesn't count for the limit...
+    if is_known(routine.id, id, signature).await? {
+        return Ok(Answer::Repeated);
+    }
+
     let Some(event) = GithubEvent::named(name).filter(|event| routine.github_events.0.contains(event)) else {
         return skip(routine, Reason::Event, name).await;
     };
@@ -106,12 +113,15 @@ pub async fn receive(github_id: &str, delivery: Delivery<'_>) -> laravel::Result
         return skip(routine, Reason::Words, name).await;
     }
 
-    rate_limit::attempt(&format!("github:{}", routine.id), Limit::per_minute(60)).await??;
+    let allowed = rate_limit::attempt(&format!("github:{}", routine.id), Limit::per_minute(60)).await?;
 
-    let sent = Sent::new(&text, delivery.body.len());
+    if allowed.is_err() {
+        return skip(routine, Reason::Often, name).await;
+    }
 
-    match keep(routine.id, event, id, signature, &sent).await? {
+    match keep(routine.id, event, id, signature, &text, delivery.body.len() as u64).await? {
         Kept::Known => Ok(Answer::Repeated),
+        Kept::Unfit => skip(routine, Reason::Words, name).await,
         Kept::Full => skip(routine, Reason::Full, name).await,
         Kept::As(waiting) => Ok(if start_next(routine.id).await? == Some(waiting) {
             Answer::Started
@@ -148,12 +158,74 @@ pub async fn forget(routine_id: u64) -> laravel::Result<()> {
     Ok(())
 }
 
+/// The same for every routine that began one of these chains. Call it in the transaction that stops them.
+pub async fn forget_behind(chains: &[String]) -> laravel::Result<()> {
+    let runs = Run::query()
+        .filter(Run::chain.is_in(chains.to_vec()))
+        .filter(!Run::routine_id.is_null())
+        .get()
+        .await?;
+    let routines: BTreeSet<u64> = runs.into_iter().filter_map(|run| run.routine_id).collect();
+
+    for routine_id in routines {
+        forget(routine_id).await?;
+    }
+
+    Ok(())
+}
+
+/// Drop what waits for a routine and couldn't start it any more. Call it in the transaction that changes
+/// what can.
+pub async fn sort_out(routine: &Routine) -> laravel::Result<()> {
+    let routine_id = routine.id;
+    let waiting: Vec<Waiting> = db::query!(
+        "SELECT id, event, body, bytes FROM github_deliveries WHERE routine_id = {routine_id} AND body IS NOT NULL"
+    )
+    .select_as()
+    .await?;
+
+    for Waiting { id, event, body, .. } in waiting {
+        if !GithubEvent::named(&event).is_some_and(|event| fits(routine, event, &body)) {
+            db::query!("DELETE FROM github_deliveries WHERE id = {id}")
+                .delete()
+                .await?;
+        }
+    }
+
+    Ok(())
+}
+
+/// Forget what started a run that failed, so someone can send it again from GitHub. Call it in the
+/// transaction that ends the run.
+pub async fn allow_again(run: &Run) -> laravel::Result<()> {
+    let run_id = run.id;
+
+    db::query!("DELETE FROM github_deliveries WHERE run_id = {run_id}")
+        .delete()
+        .await?;
+
+    Ok(())
+}
+
 /// How many wait for a routine.
 pub async fn count_waiting(routine_id: u64) -> laravel::Result<u64> {
     db::table("github_deliveries")
         .filter(db::col("routine_id").eq(routine_id))
         .filter(db::col("body").is_not_null())
         .count()
+        .await
+}
+
+fn fits(routine: &Routine, event: GithubEvent, text: &str) -> bool {
+    routine.github_events.0.contains(&event) && routine.only_when.fit(text.as_bytes())
+}
+
+/// The id isn't part of what's signed, so a copy with another one is known by its signature.
+async fn is_known(routine_id: u64, delivery_id: &str, signature: &str) -> laravel::Result<bool> {
+    db::table("github_deliveries")
+        .filter(db::col("routine_id").eq(routine_id))
+        .filter(db::col("delivery_id").eq(delivery_id) | db::col("signature").eq(signature))
+        .exists()
         .await
 }
 
@@ -166,6 +238,8 @@ async fn skip(routine: &Routine, reason: Reason, event: &str) -> laravel::Result
 enum Kept {
     As(u64),
     Known,
+    /// The routine changed in the meantime.
+    Unfit,
     Full,
 }
 
@@ -175,7 +249,8 @@ async fn keep(
     event: GithubEvent,
     delivery_id: &str,
     signature: &str,
-    sent: &Sent,
+    text: &str,
+    bytes: u64,
 ) -> laravel::Result<Kept> {
     let now = laravel::now().timestamp();
     let long_ago = now - REMEMBERED;
@@ -188,15 +263,13 @@ async fn keep(
         .delete()
         .await?;
 
-        // The id isn't part of what's signed, so a copy with another one is known by its signature...
-        let is_known = db::table("github_deliveries")
-            .filter(db::col("routine_id").eq(routine_id))
-            .filter(db::col("delivery_id").eq(delivery_id) | db::col("signature").eq(signature))
-            .exists()
-            .await?;
-
-        if is_known {
+        // Again, because another copy may have come in at the same moment...
+        if is_known(routine_id, delivery_id, signature).await? {
             return Ok(Kept::Known);
+        }
+
+        if !fits(&Routine::find_or_fail(routine_id).await?, event, text) {
+            return Ok(Kept::Unfit);
         }
 
         if count_waiting(routine_id).await? >= MAX_WAITING {
@@ -210,9 +283,8 @@ async fn keep(
                     event: event,
                     delivery_id: delivery_id,
                     signature: signature,
-                    body: sent.text.as_str(),
-                    bytes: sent.bytes,
-                    cut: sent.cut,
+                    body: text,
+                    bytes: bytes,
                     created_at: now,
                 },
                 "id",
@@ -229,7 +301,7 @@ async fn start_next(routine_id: u64) -> laravel::Result<Option<u64>> {
     let started = db::transaction(async |tx| {
         let waiting: Option<Waiting> = db::query!(
             tx,
-            "SELECT id, event, body, bytes, cut FROM github_deliveries
+            "SELECT id, event, body, bytes FROM github_deliveries
             WHERE routine_id = {routine_id} AND body IS NOT NULL ORDER BY id LIMIT 1"
         )
         .select_as()
@@ -247,19 +319,25 @@ async fn start_next(routine_id: u64) -> laravel::Result<Option<u64>> {
         }
 
         let nano = Nano::find_or_fail(routine.nano_id).await?;
-        let sent = Sent {
-            text: waiting.body,
-            bytes: waiting.bytes,
-            cut: waiting.cut,
-        };
+        let sent = Sent::new(&waiting.body, waiting.bytes);
         let id = waiting.id;
         let event: GithubEvent = serde_json::from_value(waiting.event.into())?;
 
         match routine_runs::queue(&routine, &nano, Cause::Github(event, &sent)).await? {
             Start::Started => {
-                db::query!(tx, "UPDATE github_deliveries SET body = NULL WHERE id = {id}")
-                    .update()
-                    .await?;
+                let run_id = Run::query()
+                    .filter(Run::routine_id.eq(routine_id))
+                    .order_by(Run::id.desc())
+                    .first()
+                    .await?
+                    .map(|run| run.id);
+
+                db::query!(
+                    tx,
+                    "UPDATE github_deliveries SET body = NULL, run_id = {run_id} WHERE id = {id}"
+                )
+                .update()
+                .await?;
 
                 Ok(Some((nano, id)))
             }
@@ -292,7 +370,8 @@ fn read(delivery: &Delivery<'_>) -> Option<Value> {
     serde_json::from_str(&payload).ok()
 }
 
-/// Whether this is the signature of exactly these bytes, checked in constant time.
+/// Whether this is the signature of exactly these bytes, checked in constant time. There's only one way
+/// to write it down, because it also tells whether an event came before.
 fn is_signed(secret: &str, body: &[u8], signature: &str) -> bool {
     let signature = signature.strip_prefix("sha256=").and_then(from_hex);
     let mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).ok();
@@ -310,9 +389,9 @@ fn from_hex(digits: &str) -> Option<Vec<u8>> {
         .as_bytes()
         .chunks(2)
         .map(|pair| {
-            let digits = str::from_utf8(pair)
-                .ok()
-                .filter(|pair| pair.len() == 2 && pair.bytes().all(|digit| digit.is_ascii_hexdigit()))?;
+            let digits = str::from_utf8(pair).ok().filter(|pair| {
+                pair.len() == 2 && pair.bytes().all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'))
+            })?;
 
             u8::from_str_radix(digits, 16).ok()
         })
@@ -337,6 +416,7 @@ mod tests {
         for wrong in [
             "",
             "sha256=",
+            &SIGNATURE.to_uppercase().replace("SHA", "sha"),
             &SIGNATURE[7..],
             &SIGNATURE[..SIGNATURE.len() - 1],
             &SIGNATURE[..SIGNATURE.len() - 2],

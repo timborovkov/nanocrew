@@ -241,9 +241,12 @@ pub async fn call_off(routine_id: u64) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Take only what was due out of the queue, for a reminder that moves to another time.
-pub async fn forget_due(routine_id: u64) -> laravel::Result<()> {
-    for run in queued(routine_id).await?.into_iter().filter(|run| run.on_schedule) {
+/// Take what a reminder put in the queue out of it, because that moves to another time. What was there
+/// before `due` is another schedule's.
+pub async fn forget_due(routine_id: u64, due: Timestamp) -> laravel::Result<()> {
+    let runs = queued(routine_id).await?;
+
+    for run in runs.into_iter().filter(|run| run.on_schedule && run.created_at >= due) {
         drop_from_queue(run).await?;
     }
 
@@ -382,6 +385,10 @@ pub async fn ended(run: &Run, status: RunStatus) -> laravel::Result<()> {
         _ => routine.failures,
     };
     let active = routine.active && failures < MAX_FAILURES;
+
+    if status == RunStatus::Failed {
+        github_deliveries::allow_again(run).await?;
+    }
     let next = routine.next_run_at.filter(|_| active);
 
     if !active {

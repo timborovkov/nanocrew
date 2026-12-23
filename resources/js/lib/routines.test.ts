@@ -6,6 +6,7 @@ import {
     changes,
     currentRun,
     isUnchecked,
+    listEvents,
     newKey,
     onGithub,
     runMode,
@@ -109,6 +110,7 @@ test('what happened on GitHub is said in words', () => {
     expect(onGithub('pull_request')).toBe('GitHub pull request');
     expect(onGithub('issues')).toBe('GitHub issue');
     expect(onGithub('push')).toBe('GitHub push');
+    expect(listEvents(['pull_request', 'push'])).toBe('pushes, pull requests');
 });
 
 test('a webhook says when calls are refused', () => {
