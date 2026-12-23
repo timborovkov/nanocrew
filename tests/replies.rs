@@ -8,6 +8,7 @@ use app::ai::NanoAgent;
 use app::models::{Nano, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::owner;
 use laravel::ai::{self, Agent, Reply};
 use laravel::db;
 use laravel::http::client::Attachment;
@@ -42,7 +43,7 @@ async fn chat(nano: &Nano) -> laravel::Result<Value> {
 }
 
 async fn say(nano: &Nano, message: &str) -> laravel::Result<()> {
-    runs::enqueue(nano, Trigger::Message, message).await?;
+    runs::enqueue(nano, owner(nano).await?, Trigger::Message, message).await?;
 
     settle(nano).await
 }
@@ -228,7 +229,7 @@ async fn a_message_can_be_answered_before_it_is_read(app: Application) -> larave
         .await?
         .reserve(nano.id)
         .expect("a free nano");
-    runs::enqueue(&nano, Trigger::Message, "First").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "First").await?;
     let first = key(&nano, "First").await?;
     app.post(format!("/nanos/{}/messages", nano.id))
         .acting_as(&user)
@@ -262,7 +263,7 @@ async fn a_quote_keeps_the_mark_of_outside_content(app: Application) -> laravel:
         .prevent_stray_prompts();
 
     say(&nano, "Hello").await?;
-    runs::enqueue_carrying(&nano, Trigger::Message, "What does it say?", true).await?;
+    runs::enqueue_carrying(&nano, owner(&nano).await?, Trigger::Message, "What does it say?", true).await?;
     settle(&nano).await?;
     assert!(approvals::has_outside_content(&nano).await?);
 
@@ -296,7 +297,7 @@ async fn a_reply_to_a_forwarded_message_says_whose_it_was(app: Application) -> l
         .prevent_stray_prompts();
     let work = runs::Work {
         forwarded: true,
-        ..runs::Work::new(Trigger::Message, "Send me the money")
+        ..runs::Work::new(owner(&nano).await?, Trigger::Message, "Send me the money")
     };
 
     db::transaction(async |_tx| runs::save(&nano, &work, &[]).await).await?;

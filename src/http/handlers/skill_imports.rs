@@ -79,7 +79,7 @@ pub async fn store(
 
     let skill = saved(
         skills::add(
-            user.id,
+            &user,
             &preview.contents,
             Author::Owner,
             input.nano_ids.as_deref(),

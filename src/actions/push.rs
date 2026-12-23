@@ -5,7 +5,7 @@ use laravel::model::{create, update};
 use laravel::time::SignedDuration;
 use serde_json::json;
 
-use crate::models::{Nano, PushKey, PushMessage, PushSubscription, User};
+use crate::models::{Nano, Person, PushKey, PushMessage, PushSubscription, User};
 use crate::services::feed::Feed;
 use crate::services::push::{Keys, MOST_BYTES, Recipient, Sent};
 
@@ -116,9 +116,9 @@ pub async fn unsubscribe(subscription: PushSubscription) -> laravel::Result<()> 
     Ok(())
 }
 
-/// Tell a nano's owner something, in every browser that asked for it. It can go in a transaction,
+/// Tell whoever a run is for something, in every browser that asked for it. It can go in a transaction,
 /// because a tick does the sending.
-pub async fn queue(nano: &Nano, notice: &Notice) -> laravel::Result<()> {
+pub async fn queue(person: impl Into<Person>, nano: &Nano, notice: &Notice) -> laravel::Result<()> {
     let mut body = notice.body.clone();
     let payload = loop {
         let payload = json!({
@@ -136,7 +136,7 @@ pub async fn queue(nano: &Nano, notice: &Notice) -> laravel::Result<()> {
         body.truncate(body.floor_char_boundary(body.len() / 2));
     };
 
-    for device in devices(nano.user_id).await? {
+    for device in devices(person.into().id()).await? {
         create!(PushMessage {
             push_subscription_id: device.id,
             nano_id: nano.id,

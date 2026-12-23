@@ -12,6 +12,7 @@ use app::models::{
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::owner;
 use laravel::ai::{self, Agent, Reply};
 use laravel::http::client::{self, HttpFake, Request};
 use laravel::model::{create, update};
@@ -96,7 +97,7 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
 }
 
 async fn say(nano: &Nano, message: &str) -> laravel::Result<()> {
-    runs::enqueue(nano, Trigger::Message, message).await?;
+    runs::enqueue(nano, owner(nano).await?, Trigger::Message, message).await?;
 
     settle(nano).await
 }
@@ -114,7 +115,7 @@ async fn latest_run(nano: &Nano) -> laravel::Result<Run> {
 }
 
 async fn the_skill(user: &User) -> laravel::Result<Option<Skill>> {
-    Ok(skills::of(user.id).await?.pop())
+    Ok(skills::of(user).await?.pop())
 }
 
 async fn send(app: &Application, user: &User, nano: &Nano, approve: bool) -> laravel::Result<TestResponse> {
@@ -166,7 +167,7 @@ fn done() -> Reply {
 }
 
 async fn allow_commands(user: &User) -> laravel::Result<()> {
-    approvals::set_rule(user.id, RuleKind::Tool, "run_command", Effect::Allow).await
+    approvals::set_rule(user, RuleKind::Tool, "run_command", Effect::Allow).await
 }
 
 #[laravel::test]
@@ -304,7 +305,7 @@ async fn a_starter_skill_is_only_added_by_hand(app: Application) -> laravel::Res
     assert_eq!(skill.name, "weekly-report");
     assert!(skill.active && !skill.all_nanos && !skill.unchecked);
     assert!(skill.repository.is_none() && skill.author_id.is_none());
-    assert_eq!(skills::usable(&nano).await?.len(), 1);
+    assert_eq!(skills::usable(&nano, owner(&nano).await?).await?.len(), 1);
     rewrite(&skill, "Go.", &[]).await?;
 
     // Once is enough, and what they changed stays...
@@ -318,7 +319,7 @@ async fn a_starter_skill_is_only_added_by_hand(app: Application) -> laravel::Res
     app.delete(&theirs).acting_as(&stranger).await.assert_not_found();
     add(&stranger, url, &seen).await.assert_redirect();
     let copy = the_skill(&stranger).await?.expect("a skill");
-    assert!(copy.steps != "Go." && skills::usable(&nano).await?.len() == 1);
+    assert!(copy.steps != "Go." && skills::usable(&nano, owner(&nano).await?).await?.len() == 1);
 
     // A deleted one is offered again, and nothing more...
     app.delete(&theirs).acting_as(&user).await.assert_redirect();
@@ -348,11 +349,11 @@ async fn a_starter_skill_counts_towards_the_most_someone_can_have(app: Applicati
     }
 
     add().await.assert_invalid(&["name"]);
-    assert_eq!(skills::of(user.id).await?.len(), 100);
+    assert_eq!(skills::of(&user).await?.len(), 100);
 
     skills::remove(the_skill(&user).await?.expect("a skill")).await?;
     add().await.assert_redirect();
-    assert_eq!(skills::of(user.id).await?.len(), 100);
+    assert_eq!(skills::of(&user).await?.len(), 100);
 
     Ok(())
 }
@@ -378,7 +379,7 @@ async fn two_presses_at_once_add_one_starter_skill(app: Application) -> laravel:
     };
     added.assert_redirect();
     refused.assert_invalid(&["name"]);
-    assert_eq!(skills::of(user.id).await?.len(), 1);
+    assert_eq!(skills::of(&user).await?.len(), 1);
 
     Ok(())
 }
@@ -413,7 +414,7 @@ async fn a_skill_has_to_be_right(app: Application) -> laravel::Result<()> {
             .assert_invalid(&[error]);
     }
 
-    assert_eq!(skills::of(user.id).await?.len(), 1);
+    assert_eq!(skills::of(&user).await?.len(), 1);
 
     Ok(())
 }
@@ -827,7 +828,8 @@ async fn a_routine_does_not_pick_a_skill_by_hand(app: Application) -> laravel::R
     let (user, nano) = nano_in(ApprovalMode::Ask).await?;
     skill_of(&user).await?;
     let when: When = serde_json::from_value(json!({ "kind": "manual" }))?;
-    let Saved::Done(routine) = routines::add(&nano, "Report", "/weekly-report", &when, routines::Author::Owner).await?
+    let Saved::Done(routine) =
+        routines::add(&nano, &user, "Report", "/weekly-report", &when, routines::Author::Owner).await?
     else {
         panic!("it wasn't saved");
     };
@@ -856,8 +858,8 @@ async fn saving_what_it_just_did_needs_no_question_in_a_clean_chat(app: Applicat
         let skill = the_skill(&user).await?.expect("a skill");
         assert!(!skill.unchecked && !skill.all_nanos);
         assert_eq!(skill.author_id, Some(nano.id));
-        assert_eq!(skills::usable(&nano).await?.len(), 1);
-        assert!(skills::usable(&nano_of(&user).await?).await?.is_empty());
+        assert_eq!(skills::usable(&nano, &user).await?.len(), 1);
+        assert!(skills::usable(&nano_of(&user).await?, &user).await?.is_empty());
     }
 
     Ok(())
@@ -877,7 +879,7 @@ async fn saving_after_outside_content_goes_through_the_owner(app: Application) -
         let (user, nano) = nano_in(mode).await?;
         allow_commands(&user).await?;
         // A rule for the tool doesn't get anyone past the check...
-        approvals::set_rule(user.id, RuleKind::Tool, "save_skill", Effect::Allow).await?;
+        approvals::set_rule(&user, RuleKind::Tool, "save_skill", Effect::Allow).await?;
         let fake = ai::fake()
             .script::<NanoAgent>([command("cat mail"), save(order)])
             .script::<Reviewer>([Reply::text(r#"{"decision":"ask","reason":"Nobody asked for this."}"#)])
@@ -1510,6 +1512,47 @@ async fn requests_to_github_stay_on_the_internet(app: Application) -> laravel::R
             request.url()
         );
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_uses_and_saves_the_skills_of_who_it_works_for(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (ann, nano) = nano_in(ApprovalMode::Never).await?;
+    let ben = User::factory().create().await?;
+    let anns = with_script(&ann).await?;
+    Skill::factory()
+        .for_(Skill::user, &ben)
+        .state(|skill, _| skill.steps("Write it Ben's way."))
+        .create()
+        .await?;
+    skills::unpack(&nano, &anns).await?;
+    let new = json!({ "name": "new", "description": "When asked.", "steps": "Do it.", "shared": true });
+    let _fake = ai::fake()
+        .script::<NanoAgent>([Reply::call("save_skill", new), done()])
+        .prevent_stray_prompts();
+
+    runs::enqueue(&nano, &ben, Trigger::Message, "/weekly-report and keep this").await?;
+    settle(&nano).await?;
+
+    let sent = serde_json::to_string(
+        &laravel::db::table("agent_conversation_messages")
+            .pluck::<String>("payload")
+            .await?,
+    )?;
+    assert!(sent.contains("Write it Ben's way."), "{sent}");
+    assert!(!sent.contains("Write five lines."), "{sent}");
+
+    let names = async |person: &User| -> laravel::Result<Vec<String>> {
+        Ok(skills::of(person).await?.into_iter().map(|skill| skill.name).collect())
+    };
+    assert_eq!(names(&ben).await?, ["new", "weekly-report"]);
+    assert_eq!(names(&ann).await?, ["weekly-report"]);
+
+    // Ann's work may go on with the files it was told about...
+    let script = format!("{}/scripts/report.sh", folder_of(&anns));
+    assert!(sandbox.read_file(&nano.sandbox, &script, 100).await.is_ok());
 
     Ok(())
 }

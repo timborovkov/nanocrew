@@ -96,7 +96,7 @@ impl Delivery {
             run_id: run.id,
             forwarded: run.forwarded,
             said: run.prompt.clone(),
-            told: routine_runs::told(nano, run).await?.or(told),
+            told: routine_runs::told(run).await?.or(told),
             images,
         })
     }

@@ -10,6 +10,7 @@ use app::models::{
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::services::watchers::Watchers;
+use app::testing::owner;
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, Request};
@@ -68,7 +69,7 @@ async fn subscribe(app: &Application, user: &User) -> laravel::Result<PushSubscr
 async fn long_work(app: &Application, nano: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
     let held = runner.reserve(nano.id);
-    runs::enqueue(nano, Trigger::Message, "Take your time").await?;
+    runs::enqueue(nano, owner(nano).await?, Trigger::Message, "Take your time").await?;
     app.travel(2.minutes());
     drop(held);
     runs::start(nano).await?;
@@ -113,7 +114,7 @@ async fn a_long_task_that_is_done_reaches_the_browser(app: Application) -> larav
     let (user, nano) = nano(true).await?;
     subscribe(&app, &user).await?;
 
-    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hi").await?;
     settle(&nano).await?;
     assert!(queued().await?.is_empty());
 
@@ -184,7 +185,7 @@ async fn each_nano_has_its_own_choice(app: Application) -> laravel::Result<()> {
     assert_eq!(queued().await?[0]["body"], json!("A nano needs your answer."));
 
     PushMessage::query().delete().await?;
-    runs::stop(&nano).await?;
+    runs::stop(&nano, owner(&nano).await?).await?;
     choose("nothing").await.assert_redirect();
     let quiet = Nano::find_or_fail(nano.id).await?;
     assert_eq!(quiet.notify, Notify::Nothing);

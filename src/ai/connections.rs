@@ -9,7 +9,7 @@ use tokio::sync::Mutex;
 use crate::actions::approvals::Gate;
 use crate::actions::{connections, tool_places};
 use crate::ai::NanoAgent;
-use crate::models::{McpServer, McpTool, Nano, Review, SignIn};
+use crate::models::{McpServer, McpTool, Nano, Person, Review, SignIn};
 use crate::services::approvals::{CHANGED, GONE, Versions};
 use crate::services::mcp::schemas::model_name;
 use crate::services::mcp::{Failure, Returned, Session, SharedSession};
@@ -42,11 +42,11 @@ struct Line {
 }
 
 impl Connections {
-    /// What a nano may use now, after asking servers it hasn't heard from in a while. The tools it
+    /// What a nano may use now for the gate's person, after asking servers it hasn't heard from in a while. The tools it
     /// `asked_about` always get a place, so a yes to them still means something. The gate holds the
     /// run to the tools as they are now.
     pub async fn of(nano: &Nano, gate: &Gate, asked_about: &Versions) -> laravel::Result<Self> {
-        let servers = servers_of(nano).await?;
+        let servers = servers_of(nano, gate.person()).await?;
         join_all(servers.iter().filter(|server| is_old(server)).map(refresh)).await;
 
         let connections = Self::offered_by(nano, gate, servers, asked_about).await?;
@@ -159,11 +159,11 @@ fn version(server: &McpServer, tool: &McpTool) -> (String, String) {
     )
 }
 
-async fn servers_of(nano: &Nano) -> laravel::Result<Vec<McpServer>> {
+async fn servers_of(nano: &Nano, person: Person) -> laravel::Result<Vec<McpServer>> {
     let mut servers = Vec::new();
 
-    for server in connections::servers(nano.user_id).await? {
-        if connections::may_use(nano, &server).await? {
+    for server in connections::servers(person).await? {
+        if connections::may_use(nano, person, &server).await? {
             servers.push(server);
         }
     }
