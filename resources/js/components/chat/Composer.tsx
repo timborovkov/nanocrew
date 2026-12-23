@@ -1,8 +1,7 @@
-// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
 import { router } from '@inertiajs/react';
 import { ArrowUpIcon, PlusIcon, SquareIcon } from 'lucide-react';
 import { useRef } from 'react';
-import type { ClipboardEvent, FormEvent, KeyboardEvent } from 'react';
+import type { ClipboardEvent, KeyboardEvent } from 'react';
 
 import Picks from '@/components/chat/Picks';
 import { Button } from '@/components/ui/button';
@@ -17,115 +16,127 @@ interface Props {
     message: MessageForm;
 }
 
+/** Where a message is written, with its files and what's going on with the last one. */
 export default function Composer({ nano, working, message }: Props) {
-    const chooser = useRef<HTMLInputElement>(null);
-
-    function submit(event: FormEvent) {
-        event.preventDefault();
-        message.send();
-    }
-
-    function sendOnEnter(event: KeyboardEvent) {
-        if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            message.send();
-        }
-    }
-
-    function pasteFiles(event: ClipboardEvent) {
-        const files = [...event.clipboardData.files];
-
-        // Copying from a document can put a picture of the text next to the text. Take the text...
-        if (files.length > 0 && !event.clipboardData.types.includes('text/plain')) {
-            event.preventDefault();
-            message.add(files);
-        }
-    }
+    const { text, picks, sending, problem, canSend, write, add, remove, send } = message;
+    const label = `Message ${nano.name}`;
 
     return (
         <form
-            onSubmit={submit}
-            className="pointer-events-none relative z-10 -mt-7 px-3 pb-4 *:pointer-events-auto md:px-[max(1.5rem,calc((100%-60.5rem)/2))] md:pb-6"
+            className="chat-column pb-3 md:pb-4"
+            onSubmit={(event) => {
+                event.preventDefault();
+                send();
+            }}
         >
-            {message.problem && (
-                <p
-                    role="alert"
-                    className="mb-3 rounded-xl border border-destructive/40 bg-dialog px-4 py-2 text-body-sm text-destructive"
-                >
-                    {message.problem}
+            {problem && (
+                <p role="alert" className="mb-2 text-body-sm text-destructive">
+                    {problem}
                 </p>
             )}
-            {message.sending && (
+            {sending && (
                 <p
                     role="status"
-                    className="mb-3 w-fit max-w-full animate-in truncate rounded-xl border bg-dialog px-4 py-2 text-body-sm text-muted-foreground delay-500 fill-mode-backwards fade-in"
+                    className="mb-2 animate-in truncate text-body-sm text-muted-foreground delay-500 fill-mode-backwards fade-in"
                 >
-                    Sending {message.sending}
+                    Sending {sending}
                 </p>
             )}
-            {message.picks.length > 0 && <Picks picks={message.picks} onRemove={message.remove} />}
-            <div className="flex items-end gap-2 rounded-[26px] border bg-background p-2 focus-within:border-ring dark:bg-card">
-                <input
-                    ref={chooser}
-                    type="file"
-                    multiple
-                    hidden
-                    aria-label="Files"
-                    onChange={(event) => {
-                        message.add([...(event.target.files ?? [])]);
-                        // So choosing the same file again still counts as a change...
-                        event.target.value = '';
-                    }}
-                />
-                <Button
-                    variant="outline"
-                    size="icon-lg"
-                    aria-label="Add files"
-                    className="rounded-full text-muted-foreground"
-                    onClick={() => chooser.current?.click()}
-                >
-                    <PlusIcon />
-                </Button>
-                <textarea
-                    id={MESSAGE_BOX}
-                    aria-label={`Message ${nano.name}`}
-                    placeholder={`Message ${nano.name}`}
-                    value={message.text}
-                    rows={1}
-                    maxLength={MAX_TEXT}
-                    onChange={(event) => message.write(event.target.value)}
-                    onKeyDown={sendOnEnter}
-                    onPaste={pasteFiles}
-                    className="field-sizing-content max-h-52 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-[16px]/6 outline-none placeholder:text-muted-foreground md:text-body-lg/6"
-                />
-                {working && (
+            <div className="chat-box focus-within:border-muted-foreground">
+                {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
+                <div className="flex items-end gap-1">
+                    <FileButton onFiles={add} />
+                    <textarea
+                        id={MESSAGE_BOX}
+                        rows={1}
+                        aria-label={label}
+                        placeholder={label}
+                        maxLength={MAX_TEXT}
+                        value={text}
+                        onChange={({ target }) => write(target.value)}
+                        onKeyDown={(event) => {
+                            if (isSend(event)) {
+                                event.preventDefault();
+                                send();
+                            }
+                        }}
+                        onPaste={(event) => {
+                            const files = filesIn(event);
+
+                            if (files.length > 0) {
+                                event.preventDefault();
+                                add(files);
+                            }
+                        }}
+                        className="field-sizing-content max-h-52 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base/5 outline-none placeholder:text-muted-foreground md:text-body pointer-coarse:min-h-10 pointer-coarse:py-2.5"
+                    />
+                    {working && <StopButton nano={nano} />}
                     <Button
-                        variant="secondary"
-                        size="icon-lg"
-                        aria-label={`Stop ${nano.name}`}
-                        className="rounded-full"
-                        onClick={() =>
-                            router.post(
-                                `/nanos/${nano.id}/stop`,
-                                {},
-                                // A second visit that isn't async would cancel the first...
-                                { async: true, preserveScroll: true, preserveState: true },
-                            )
-                        }
+                        type="submit"
+                        size="icon"
+                        aria-label="Send"
+                        disabled={!canSend}
+                        className="disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                     >
-                        <SquareIcon className="fill-current" />
+                        {sending ? <Spinner /> : <ArrowUpIcon />}
                     </Button>
-                )}
-                <Button
-                    type="submit"
-                    size="icon-lg"
-                    aria-label="Send"
-                    className="rounded-full"
-                    disabled={!message.canSend}
-                >
-                    {message.sending ? <Spinner /> : <ArrowUpIcon />}
-                </Button>
+                </div>
             </div>
         </form>
     );
+}
+
+function FileButton({ onFiles }: { onFiles: (files: File[]) => void }) {
+    const input = useRef<HTMLInputElement>(null);
+
+    return (
+        <>
+            <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Add files"
+                className="text-muted-foreground"
+                onClick={() => input.current?.click()}
+            >
+                <PlusIcon />
+            </Button>
+            <input
+                ref={input}
+                hidden
+                multiple
+                type="file"
+                aria-label="Files"
+                onChange={({ target }) => {
+                    onFiles(Array.from(target.files ?? []));
+                    // Forget them here, so the same file can be chosen twice in a row...
+                    target.value = '';
+                }}
+            />
+        </>
+    );
+}
+
+function StopButton({ nano }: { nano: Nano }) {
+    function stop() {
+        // Async, or it would cancel a message that's on its way...
+        const options = { async: true, preserveScroll: true, preserveState: true };
+
+        router.post(`/nanos/${nano.id}/stop`, {}, options);
+    }
+
+    return (
+        <Button variant="secondary" size="icon" aria-label={`Stop ${nano.name}`} onClick={stop}>
+            <SquareIcon className="size-3 fill-current" />
+        </Button>
+    );
+}
+
+/** Enter sends, unless it starts a new line or picks a word in an input method. */
+function isSend({ key, shiftKey, nativeEvent }: KeyboardEvent): boolean {
+    return key === 'Enter' && !shiftKey && !nativeEvent.isComposing;
+}
+
+/** The files in what's pasted. Text copied from a document can bring a picture of itself along. */
+function filesIn({ clipboardData }: ClipboardEvent): File[] {
+    return clipboardData.types.includes('text/plain') ? [] : Array.from(clipboardData.files);
 }

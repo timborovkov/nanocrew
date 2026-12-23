@@ -1,8 +1,10 @@
 import { useState } from 'react';
 
+import CodeText from '@/components/CodeText';
 import ConfirmButton from '@/components/ConfirmButton';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { Spinner } from '@/components/ui/spinner';
+import { languageOf } from '@/lib/highlight';
 import { fileUrl, looksLikeImage } from '@/lib/workspace';
 import type { Computer, Nano } from '@/lib/types';
 
@@ -28,7 +30,7 @@ export default function FilePreview({ nano, path, preview, disabled, onRemove }:
                     onError={() => setImage(false)}
                 />
             ) : (
-                <Text preview={preview} />
+                <Text path={path} preview={preview} />
             )}
             <div className="flex gap-2">
                 <a
@@ -55,7 +57,7 @@ export default function FilePreview({ nano, path, preview, disabled, onRemove }:
     );
 }
 
-function Text({ preview }: { preview: Computer['preview'] }) {
+function Text({ path, preview }: Pick<Props, 'path' | 'preview'>) {
     if (!preview) {
         return (
             <div className="flex justify-center p-8">
@@ -74,7 +76,11 @@ function Text({ preview }: { preview: Computer['preview'] }) {
 
     return (
         <pre className="max-h-96 overflow-auto rounded-xl border bg-card p-3 font-mono text-body-sm break-words whitespace-pre-wrap">
-            {preview.text || 'This file is empty.'}
+            {preview.text ? (
+                <CodeText language={languageOf(path)}>{preview.text}</CodeText>
+            ) : (
+                'This file is empty.'
+            )}
         </pre>
     );
 }

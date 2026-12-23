@@ -90,7 +90,7 @@ export default function ModelPicker({ label, url, connectionId, model, fallback,
                 autoHighlight
             >
                 <Combobox.Label className="text-body-sm font-medium">{label}</Combobox.Label>
-                <Combobox.Trigger className="mt-1.5 flex h-9 w-full items-center gap-2 rounded-lg border border-input px-3 text-left text-body outline-none hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50">
+                <Combobox.Trigger className="mt-1.5 flex h-8 w-full items-center gap-2 rounded-lg border border-input px-3 text-left text-body outline-none hover:bg-accent focus-visible:border-ring pointer-coarse:min-h-10 dark:bg-input/30 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50">
                     <span className="min-w-0 flex-1 truncate">{value.label}</span>
                     {saving ? (
                         <Spinner />
@@ -150,7 +150,7 @@ function ModelSection({ section }: { section: Section }) {
                     <Combobox.Item
                         key={option.key}
                         value={option}
-                        className="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-body outline-none select-none data-highlighted:bg-accent"
+                        className="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-body outline-none select-none data-highlighted:bg-accent pointer-coarse:min-h-10"
                     >
                         <span className="min-w-0 flex-1">
                             <span className="block truncate">{option.label}</span>
