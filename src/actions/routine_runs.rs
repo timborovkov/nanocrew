@@ -255,6 +255,8 @@ pub async fn forget_due(routine_id: u64, due: Timestamp) -> laravel::Result<()> 
 
 async fn drop_from_queue(mut run: Run) -> laravel::Result<()> {
     forget_webhook(&run).await?;
+    // No nano has read it...
+    github_deliveries::allow_again(&run).await?;
 
     update!(run {
         status: RunStatus::Stopped

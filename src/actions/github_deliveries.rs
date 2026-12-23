@@ -121,6 +121,7 @@ pub async fn receive(github_id: &str, delivery: Delivery<'_>) -> laravel::Result
 
     match keep(routine.id, event, id, signature, &text, delivery.body.len() as u64).await? {
         Kept::Known => Ok(Answer::Repeated),
+        Kept::Off => Ok(Answer::Paused),
         Kept::Unfit => skip(routine, Reason::Words, name).await,
         Kept::Full => skip(routine, Reason::Full, name).await,
         Kept::As(waiting) => Ok(if start_next(routine.id).await? == Some(waiting) {
@@ -195,8 +196,8 @@ pub async fn sort_out(routine: &Routine) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Forget what started a run that failed, so someone can send it again from GitHub. Call it in the
-/// transaction that ends the run.
+/// Forget what started a run that failed or never got its turn, so someone can send it again from GitHub.
+/// Call it in the transaction that ends the run.
 pub async fn allow_again(run: &Run) -> laravel::Result<()> {
     let run_id = run.id;
 
@@ -238,7 +239,9 @@ async fn skip(routine: &Routine, reason: Reason, event: &str) -> laravel::Result
 enum Kept {
     As(u64),
     Known,
-    /// The routine changed in the meantime.
+    /// The routine was paused in the meantime.
+    Off,
+    /// The same, but it only wants other events now.
     Unfit,
     Full,
 }
@@ -268,7 +271,13 @@ async fn keep(
             return Ok(Kept::Known);
         }
 
-        if !fits(&Routine::find_or_fail(routine_id).await?, event, text) {
+        let routine = Routine::find_or_fail(routine_id).await?;
+
+        if !routine.active {
+            return Ok(Kept::Off);
+        }
+
+        if !fits(&routine, event, text) {
             return Ok(Kept::Unfit);
         }
 

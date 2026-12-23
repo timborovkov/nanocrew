@@ -1080,6 +1080,37 @@ async fn an_event_whose_run_failed_may_come_again(app: Application) -> laravel::
 }
 
 #[laravel::test]
+async fn an_event_that_never_got_its_turn_may_come_again(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app).await?;
+    app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake()
+        .script([Reply::call("run_command", json!({ "command": "ls" }))])
+        .prevent_stray_prompts();
+    let routine = plan(&app, &user, &nano, json!([])).await?;
+    let github = Github::open(&app, &user, &routine).await?;
+    occupy(&nano).await?;
+
+    // The first has its run in the queue, and the second waits for that...
+    for id in ["1", "2"] {
+        let body = issue(1, id);
+        github.send(&app, "issues", id, &body).await.assert_status(202);
+    }
+    assert_eq!(all_runs(&nano).await?[1].status, RunStatus::Queued);
+
+    change(&app, &user, &routine, json!({ "active": false })).await?;
+    assert_eq!(all_runs(&nano).await?[1].status, RunStatus::Stopped);
+    change(&app, &user, &routine, json!({ "active": true })).await?;
+
+    for id in ["1", "2"] {
+        let body = issue(1, id);
+        github.send(&app, "issues", id, &body).await.assert_status(202);
+    }
+    assert_eq!(all_runs(&nano).await?.len(), 3);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn letting_more_in_after_reading_outside_is_marked(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(&app).await?;
     let by = |after_outside| Author::Nano {
