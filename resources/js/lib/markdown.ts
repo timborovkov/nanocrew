@@ -184,3 +184,23 @@ export function refuseHuge() {
         }
     };
 }
+
+interface Element {
+    properties?: Record<string, unknown>;
+    children?: { type: string; value?: string }[];
+}
+
+/** The code in a block, and what its fence says it's written in. */
+export function codeIn(pre?: { children: object[] }): { text: string; language: string } {
+    const { properties, children = [] }: Element = pre?.children[0] ?? {};
+    const classes = Array.isArray(properties?.className) ? properties.className : [];
+    const named = classes.map(String).find((name) => name.startsWith('language-'));
+
+    return {
+        text: children
+            .map(({ value = '' }) => value)
+            .join('')
+            .replace(/\n$/, ''),
+        language: named?.slice('language-'.length) ?? '',
+    };
+}

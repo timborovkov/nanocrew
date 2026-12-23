@@ -94,10 +94,7 @@ function Devices({ pushKey, pushDevices, thisDevice }: Props) {
                 Hear when a nano needs an answer, finishes something that took a minute or more, or
                 a routine reports. Each nano’s profile says how much you hear from it. For Telegram,
                 look in{' '}
-                <Link
-                    href="/settings/messaging"
-                    className="underline underline-offset-4 hover:text-foreground"
-                >
+                <Link href="/settings/messaging" className="text-link hover:underline">
                     Messaging
                 </Link>
                 .

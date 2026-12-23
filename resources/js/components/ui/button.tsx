@@ -1,8 +1,9 @@
-// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
-import { buttonVariants } from '@/components/ui/button-variants';
+// From shadcn/ui (https://github.com/shadcn-ui/ui), MIT. Changed for Nanocrew.
 import { Button as ButtonPrimitive } from '@base-ui/react/button';
-import { stateClassName } from '@/lib/utils';
 import type { VariantProps } from 'class-variance-authority';
+
+import { buttonVariants } from '@/components/ui/button-variants';
+import { cn } from '@/lib/utils';
 
 function Button({
     className,
@@ -13,7 +14,7 @@ function Button({
     return (
         <ButtonPrimitive
             data-slot="button"
-            className={stateClassName(buttonVariants({ variant, size }), className)}
+            className={cn(buttonVariants({ variant, size, className }))}
             {...props}
         />
     );

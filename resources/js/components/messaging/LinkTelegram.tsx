@@ -54,7 +54,7 @@ export default function LinkTelegram({ bot }: { bot: Bot }) {
                             href={response.link}
                             target="_blank"
                             rel="noreferrer"
-                            className="font-medium underline underline-offset-4"
+                            className="font-medium text-link hover:underline"
                         >
                             Open Telegram
                         </a>{' '}

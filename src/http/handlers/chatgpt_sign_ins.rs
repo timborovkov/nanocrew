@@ -97,11 +97,14 @@ pub async fn store(
         )));
     };
 
-    if chatgpt::claim(&user, &attempt).await? {
-        chatgpt::finish(user, attempt, callback)
-            .await?
-            .map_err(model_connections::refused)?;
+    // Each sign-in works once, also when OpenAI couldn't be reached...
+    if !chatgpt::claim(&user, &attempt).await? {
+        return Err(model_connections::refused(Refusal::address(openai::START_AGAIN)));
     }
+
+    chatgpt::finish(user, attempt, callback)
+        .await?
+        .map_err(model_connections::refused)?;
 
     Ok(redirect!(model_connections::index))
 }

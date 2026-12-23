@@ -34,7 +34,7 @@ export default function LinkedAccount({ bot, account }: { bot: Bot; account: Acc
                     href={`https://t.me/${bot.username}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="underline underline-offset-4"
+                    className="text-link hover:underline"
                 >
                     @{bot.username}
                 </a>
