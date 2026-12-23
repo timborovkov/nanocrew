@@ -6,9 +6,9 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.id();
             table.big_integer("telegram_id");
             table.string("username");
-            table.text("token");
+            table.text("encrypted_token");
             // Only while Telegram calls this server, instead of being asked...
-            table.text("webhook_secret").nullable();
+            table.text("encrypted_secret").nullable();
             table.string("problem").nullable();
             // Telegram said to slow down, or something is wrong...
             table.timestamp("send_after").nullable();

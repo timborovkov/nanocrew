@@ -13,7 +13,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     let bot = bots::current().await?.map(|bot| {
         json!({
             "username": bot.username,
-            "webhook": bot.webhook_secret.is_some(),
+            "webhook": bot.encrypted_secret.is_some(),
             "problem": bot.problem.filter(|_| manages_bot),
         })
     });

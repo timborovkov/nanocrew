@@ -21,6 +21,10 @@ futures-util = { version = "0.3", default-features = false }
 hmac = "=0.13.0"
 # Recognises files by their contents. Keep it at the version laravel-rust uses.
 infer = { version = "=0.19.0", default-features = false }
+jsonwebtoken = { version = "=12.0.0", default-features = false, features = [
+    "aws_lc_rs",
+    "use_pem",
+] }
 laravel-rust = { version = "0.5", features = ["ai", "database-sqlite"] }
 mimalloc = "0.1"
 # Reads the Markdown of a reply, to send it with Telegram's own formatting.
@@ -37,7 +41,7 @@ sha2 = "=0.11.3"
 sse-stream = "=0.2.6"
 subtle = "=2.6.1"
 thiserror = "2"
-tokio = { version = "1", features = ["io-util", "macros", "net", "process", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tracing = "0.1"
 
 [lints.rust]

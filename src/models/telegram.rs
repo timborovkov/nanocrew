@@ -1,5 +1,4 @@
 use laravel::auth::{Access, policy};
-use laravel::crypt::Encrypted;
 use laravel::db::Json;
 use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
@@ -14,12 +13,13 @@ pub struct TelegramBot {
     /// Its own account at Telegram, which stays the same when it gets a new token.
     pub telegram_id: i64,
     pub username: String,
+    /// Decrypted only when it's used, so a changed `APP_KEY` doesn't break the settings page.
     #[serde(skip)]
-    pub token: Encrypted<String>,
+    pub encrypted_token: String,
     /// What Telegram has to send along when it calls this server. Without one, the server asks
     /// Telegram for news instead.
     #[serde(skip)]
-    pub webhook_secret: Option<Encrypted<String>>,
+    pub encrypted_secret: Option<String>,
     /// Why it doesn't work right now, for the person who set it up.
     pub problem: Option<String>,
     /// When to send again, after Telegram said to slow down.

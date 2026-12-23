@@ -11,7 +11,9 @@ pub const MAX_BODY_BYTES: usize = 256 * 1024;
 /// when an answer takes long.
 pub async fn store(request: Request) -> laravel::Result<(StatusCode, Json<Value>)> {
     let secret = match bots::current().await? {
-        Some(bot) => bot.webhook_secret,
+        Some(bot) => bot
+            .encrypted_secret
+            .and_then(|secret| laravel::crypt::decrypt_string(&secret).ok()),
         None => None,
     };
     let sent = request.header("x-telegram-bot-api-secret-token").unwrap_or_default();

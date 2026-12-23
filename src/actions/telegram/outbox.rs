@@ -29,7 +29,9 @@ pub async fn send() -> laravel::Result<()> {
 
     cards::close_settled().await?;
 
-    let api = Api::new(&bot.token);
+    let Some(api) = bots::api(&bot).await? else {
+        return Ok(());
+    };
 
     for message in next().await?.into_iter().take(BATCH) {
         if message.not_before.is_some_and(|after| after > now) {

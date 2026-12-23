@@ -10,6 +10,7 @@ use app::models::{Nano, Run, RunStatus, TelegramAccount, TelegramBot, TelegramOu
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use laravel::ai::{Agent, Reply};
+use laravel::crypt::encrypt_string;
 use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
@@ -23,18 +24,20 @@ const SECRET: &str = "only-telegram-knows";
 const ADA: i64 = 7001;
 const STRANGER: i64 = 7002;
 
+type Answers = HashMap<String, VecDeque<(u16, Value)>>;
+
 /// Pretends to be Telegram. It takes everything, unless it was told to answer something else.
 struct Telegram {
     _http: client::HttpFake,
     calls: Arc<Mutex<Vec<(String, Value)>>>,
-    answers: Arc<Mutex<HashMap<String, VecDeque<(u16, Value)>>>>,
+    answers: Arc<Mutex<Answers>>,
     updates: Mutex<i64>,
 }
 
 impl Telegram {
     fn start() -> Self {
         let calls = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
-        let answers = Arc::new(Mutex::new(HashMap::<String, VecDeque<(u16, Value)>>::new()));
+        let answers = Arc::new(Mutex::new(Answers::new()));
         let (seen, planned) = (calls.clone(), answers.clone());
 
         let http = client::fake()
@@ -197,8 +200,8 @@ async fn install(trusted: bool) -> laravel::Result<(User, Nano)> {
     create!(TelegramBot {
         telegram_id: 123_456,
         username: "crew_bot",
-        token: TOKEN.to_owned(),
-        webhook_secret: Some(SECRET.to_owned()),
+        encrypted_token: encrypt_string(TOKEN)?,
+        encrypted_secret: Some(encrypt_string(SECRET)?),
     })
     .await?;
 
@@ -410,7 +413,7 @@ async fn only_telegram_can_call_the_webhook(app: Application) -> laravel::Result
     // A server that asks Telegram itself has no secret, so there's nothing to guess...
     let mut bot = TelegramBot::query().first_or_fail().await?;
     update!(bot {
-        webhook_secret: None::<String>
+        encrypted_secret: None::<String>
     })
     .await?;
     app.post("/api/telegram")
@@ -457,7 +460,7 @@ async fn the_server_asks_telegram_when_it_has_no_public_address(app: Application
     link(&nano, ADA).await?;
     let mut bot = TelegramBot::query().first_or_fail().await?;
     update!(bot {
-        webhook_secret: None::<String>
+        encrypted_secret: None::<String>
     })
     .await?;
 
@@ -485,7 +488,7 @@ async fn a_token_that_stopped_working_is_shown_to_its_owner(app: Application) ->
     let (user, _) = install(true).await?;
     let mut bot = TelegramBot::query().first_or_fail().await?;
     update!(bot {
-        webhook_secret: None::<String>
+        encrypted_secret: None::<String>
     })
     .await?;
     telegram.answer("getUpdates", 401, json!({ "ok": false, "description": "Unauthorized" }));
@@ -508,6 +511,34 @@ async fn a_token_that_stopped_working_is_shown_to_its_owner(app: Application) ->
 
     app.travel(61.seconds());
     app.tick("ask-telegram").await?;
+    assert_eq!(TelegramBot::query().first_or_fail().await?.problem, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_token_from_another_app_key_is_asked_for_again(app: Application) -> laravel::Result<()> {
+    let _telegram = Telegram::start();
+    let (user, _) = install(true).await?;
+    let mut bot = TelegramBot::query().first_or_fail().await?;
+    update!(bot {
+        encrypted_token: "from another APP_KEY"
+    })
+    .await?;
+
+    app.tick("handle-telegram").await?;
+    app.tick("send-telegram").await?;
+    app.get("/settings/messaging")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_see("Paste it again.");
+
+    app.put("/settings/messaging/bot")
+        .acting_as(&user)
+        .json(json!({ "token": TOKEN, "webhook": false }))
+        .await
+        .assert_redirect();
     assert_eq!(TelegramBot::query().first_or_fail().await?.problem, None);
 
     Ok(())
@@ -1023,7 +1054,7 @@ async fn only_the_installs_owner_sets_up_the_bot(app: Application) -> laravel::R
         .assert_redirect();
     assert_eq!(telegram.calls("deleteWebhook").len(), 1);
 
-    let saved: Option<String> = db::table("telegram_bots").value("token").await?;
+    let saved: Option<String> = db::table("telegram_bots").value("encrypted_token").await?;
     assert!(!saved.expect("a token").contains(TOKEN));
 
     app.put("/settings/messaging/bot")

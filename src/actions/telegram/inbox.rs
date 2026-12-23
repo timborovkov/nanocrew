@@ -65,13 +65,16 @@ pub async fn ask() -> laravel::Result<()> {
     };
     let now = laravel::now().timestamp();
 
-    if bot.webhook_secret.is_some() || bot.ask_after.is_some_and(|after| after > now) {
+    if bot.encrypted_secret.is_some() || bot.ask_after.is_some_and(|after| after > now) {
         return Ok(());
     }
 
+    let Some(api) = bots::api(&bot).await? else {
+        return Ok(());
+    };
     let last: Option<i64> = db::table(UPDATES).max("id").await?;
 
-    match Api::new(&bot.token).news(last.map_or(0, |last| last + 1)).await {
+    match api.news(last.map_or(0, |last| last + 1)).await {
         Ok(updates) => {
             // Telegram hears that they arrived when it's asked for the ones after them...
             db::transaction(async |_tx| {
@@ -131,7 +134,9 @@ pub async fn handle() -> laravel::Result<()> {
     let Some(bot) = bots::current().await? else {
         return Ok(());
     };
-    let api = Api::new(&bot.token);
+    let Some(api) = bots::api(&bot).await? else {
+        return Ok(());
+    };
     let rows: Vec<Row> = db::query!(
         "SELECT id, sender_id, album, payload, attempts, received_at, not_before FROM telegram_updates
         WHERE NOT handled ORDER BY received_at, id LIMIT {BATCH}"

@@ -4,12 +4,13 @@ use laravel::prelude::*;
 
 use crate::actions::sign_ins;
 use crate::http::handlers::{
-    approval_rules, approval_settings, approvals, archives, computers, connection_checks, connection_sign_ins,
-    connection_tests, connection_tools, connections, feed, files, images, memories, messages, model_choices,
-    model_connections, nanos, notifications, push_subscriptions, registrations, routine_runs, routine_webhooks,
-    routines, screenshots, sessions, settings, shared_memories, stops, telegram_accounts, telegram_bots,
-    telegram_codes, timezones, uploads, vouches, watches,
+    approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computers, connection_checks,
+    connection_sign_ins, connection_tests, connection_tools, connections, feed, files, images, memories, messages,
+    model_choices, model_connections, nanos, notifications, push_subscriptions, registrations, routine_runs,
+    routine_webhooks, routines, screenshots, sessions, settings, shared_memories, stops, telegram_accounts,
+    telegram_bots, telegram_codes, timezones, uploads, vouches, watches,
 };
+use crate::services::chatgpt::CALLBACK_PATH;
 
 pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -78,6 +79,8 @@ pub fn routes(route: &mut Router) {
         route.post("/settings/memory", shared_memories::store);
         route.get("/settings/models", model_connections::index);
         route.post("/settings/models", model_connections::store);
+        route.get("/settings/chatgpt/sign-in", chatgpt_sign_ins::create);
+        route.post("/settings/chatgpt/sign-in", chatgpt_sign_ins::store);
         route.put("/settings/models/{model_connection}", model_connections::update);
         route.delete("/settings/models/{model_connection}", model_connections::destroy);
         route.post("/settings/models/{model_connection}/test", connection_tests::store);
@@ -121,6 +124,9 @@ pub fn routes(route: &mut Router) {
 
     // Read by the servers people sign in to, which have no account here...
     route.get(sign_ins::DOCUMENT_PATH, connection_sign_ins::document);
+
+    // OpenAI comes back to 127.0.0.1, where someone who uses localhost isn't logged in...
+    route.get(CALLBACK_PATH, chatgpt_sign_ins::show);
 
     // Answers guests itself, so logging in never lands someone on a stream...
     route.get("/feed", feed::show);

@@ -5,8 +5,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("push_keys", |table| {
             table.id();
-            table.string("public_key");
-            table.text("private_key");
+            table.text("encrypted_private_key");
             table.timestamps();
         })
         .await?;
@@ -17,7 +16,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.foreign_id("user_id").constrained().cascade_on_delete();
             table.string("endpoint").length(2048).unique();
             table.string("public_key");
-            table.text("auth");
+            table.text("encrypted_auth");
             table.string("device");
             table.timestamps();
         })

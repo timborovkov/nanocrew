@@ -1,4 +1,5 @@
 use futures_util::future::join_all;
+use laravel::crypt::{decrypt_string, encrypt_string};
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::SignedDuration;
@@ -34,22 +35,29 @@ pub struct Subscriber<'a> {
 
 /// The key browsers subscribe with. It's made the first time someone asks for it.
 pub async fn public_key() -> laravel::Result<String> {
-    Ok(key().await?.public_key)
+    Ok(keys().await?.public())
 }
 
-async fn key() -> laravel::Result<PushKey> {
+async fn keys() -> laravel::Result<Keys> {
     db::transaction(async |_tx| {
-        if let Some(key) = PushKey::query().order_by(PushKey::id.asc()).first().await? {
-            return Ok(key);
+        if let Some(saved) = PushKey::query().order_by(PushKey::id.asc()).first().await? {
+            if let Ok(private) = decrypt_string(&saved.encrypted_private_key) {
+                return Keys::read(&private);
+            }
+
+            // Lost when `APP_KEY` changed. Browsers that knew it have to be turned on again...
+            PushSubscription::query().delete().await?;
+            saved.delete().await?;
         }
 
         let new = Keys::generate()?;
 
         create!(PushKey {
-            public_key: new.public,
-            private_key: new.private,
+            encrypted_private_key: encrypt_string(&new.private)?,
         })
-        .await
+        .await?;
+
+        Keys::read(&new.private)
     })
     .await
 }
@@ -86,7 +94,7 @@ pub async fn subscribe(user: &User, from: &Subscriber<'_>) -> laravel::Result<Re
             user_id: user.id,
             endpoint: from.endpoint,
             public_key: from.key,
-            auth: from.auth.to_owned(),
+            encrypted_auth: encrypt_string(from.auth)?,
             device: from.device,
         })
         .await?;
@@ -153,7 +161,7 @@ pub async fn deliver() -> laravel::Result<()> {
         return Ok(());
     }
 
-    let keys = Keys::read(&key().await?.private_key)?;
+    let keys = keys().await?;
 
     // Side by side, so a push service that takes its time holds up nobody else...
     let sent = join_all(due.into_iter().map(|message| send(&keys, message))).await;
@@ -166,9 +174,12 @@ async fn send(keys: &Keys, mut message: PushMessage) -> laravel::Result<()> {
     let Some(device) = PushSubscription::find(message.push_subscription_id).await? else {
         return Ok(());
     };
-    let sent = match Recipient::parse(&device.endpoint, &device.public_key, &device.auth) {
-        Ok(recipient) => recipient.send(keys, message.payload.as_bytes()).await?,
-        Err(_) => Sent::Gone,
+    let recipient = decrypt_string(&device.encrypted_auth)
+        .ok()
+        .and_then(|auth| Recipient::parse(&device.endpoint, &device.public_key, &auth).ok());
+    let sent = match recipient {
+        Some(recipient) => recipient.send(keys, message.payload.as_bytes()).await?,
+        None => Sent::Gone,
     };
 
     match sent {

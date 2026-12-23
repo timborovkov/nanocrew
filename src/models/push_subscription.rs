@@ -1,5 +1,4 @@
 use laravel::auth::{Access, policy};
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
@@ -16,7 +15,7 @@ pub struct PushSubscription {
     #[serde(skip)]
     pub public_key: String,
     #[serde(skip)]
-    pub auth: Encrypted<String>,
+    pub encrypted_auth: String,
     /// What to call it, such as “Firefox on Linux”.
     pub device: String,
     pub created_at: Timestamp,
@@ -41,9 +40,8 @@ impl PushSubscriptionPolicy {
 #[model]
 pub struct PushKey {
     pub id: u64,
-    pub public_key: String,
     #[serde(skip)]
-    pub private_key: Encrypted<String>,
+    pub encrypted_private_key: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

@@ -5,7 +5,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::{routine_runs, routines, runs};
 use app::ai::NanoAgent;
 use app::models::{
-    Nano, Notify, PushMessage, PushSubscription, Routine, TelegramAccount, TelegramOutgoing, Trigger, User,
+    Nano, Notify, PushKey, PushMessage, PushSubscription, Routine, TelegramAccount, TelegramOutgoing, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::watchers::Watchers;
@@ -87,7 +87,7 @@ async fn queued() -> laravel::Result<Vec<Value>> {
 fn push_service(answers: &[u16]) -> (client::HttpFake, Arc<Mutex<Vec<Request>>>) {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&requests);
-    let answers = Mutex::new(answers.to_vec().into_iter());
+    let answers = Mutex::new(Vec::from(answers).into_iter());
 
     let fake = client::fake()
         .with("push.test/*", move |request: &Request| {
@@ -234,6 +234,27 @@ async fn a_browser_that_is_gone_is_forgotten(app: Application) -> laravel::Resul
 
     assert_eq!(PushSubscription::query().count().await?, 0);
     assert!(queued().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn keys_from_another_app_key_are_replaced(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    app.get("/settings/notifications").acting_as(&user).await.assert_ok();
+    subscribe(&app, &user).await?;
+    let mut key = PushKey::query().first_or_fail().await?;
+    update!(key {
+        encrypted_private_key: "from another APP_KEY"
+    })
+    .await?;
+
+    app.get("/settings/notifications")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_dont_see("Firefox on Linux");
+    assert_eq!(PushSubscription::query().count().await?, 0);
 
     Ok(())
 }

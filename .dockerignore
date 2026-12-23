@@ -1,0 +1,9 @@
+.env*
+.git
+.github
+/node_modules
+/public/build
+/public/hot
+/storage
+/target
+/rust-toolchain.toml

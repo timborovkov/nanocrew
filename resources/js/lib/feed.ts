@@ -161,6 +161,7 @@ const LIVE_PROPS = [
     'pushDevices',
     'thisDevice',
     'privateNotifications',
+    'connections',
 ];
 
 function subscribe(listener: () => void): () => void {
