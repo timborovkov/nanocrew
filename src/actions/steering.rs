@@ -9,9 +9,17 @@ use crate::models::{Nano, Person, Run, RunStatus, Trigger};
 pub async fn allowed(nano: &Nano) -> laravel::Result<bool> {
     Run::query()
         .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::group_id.is_null())
         .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
         .exists()
         .await
+}
+
+/// Whether the owner's messages can join a run. Only work they asked for in the nano's own chat
+/// takes them in. Anything else, such as a group, keeps to its task, and leaves the messages that
+/// joined other work alone when it ends.
+pub fn takes_in(run: &Run) -> bool {
+    run.trigger == Trigger::Message
 }
 
 /// What a run needs to take in messages while it works.
@@ -112,7 +120,7 @@ pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> larave
 }
 
 /// Give messages a run took in but never replied to a turn of their own. Call it in the
-/// transaction that ends the run, so a message is always either answered or queued.
+/// transaction that ends the run that took them in, so a message is always either answered or queued.
 pub async fn release(nano: &Nano) -> laravel::Result<()> {
     for run in unanswered(nano).await? {
         db::table("agent_conversation_messages")
@@ -134,7 +142,8 @@ pub async fn release(nano: &Nano) -> laravel::Result<()> {
 }
 
 /// Leave those messages as they are, because the owner stopped the run. The nano sees them in the
-/// conversation, and no later run starts on them. Call it in the transaction that ends the run.
+/// conversation, and no later run starts on them. Call it in the transaction that ends the run
+/// that took them in.
 pub async fn let_go(nano: &Nano) -> laravel::Result<()> {
     leave(unanswered(nano).await?).await
 }

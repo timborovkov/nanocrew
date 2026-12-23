@@ -42,9 +42,9 @@ struct Line {
 }
 
 impl Connections {
-    /// What a nano may use now for the gate's person, after asking servers it hasn't heard from in a while. The tools it
-    /// `asked_about` always get a place, so a yes to them still means something. The gate holds the
-    /// run to the tools as they are now.
+    /// What a nano may use now for the gate's person, after asking servers it hasn't heard from in a
+    /// while. The tools it `asked_about` always get a place, so a yes to them still means something.
+    /// The gate holds the run to the tools as they are now.
     pub async fn of(nano: &Nano, gate: &Gate, asked_about: &Versions) -> laravel::Result<Self> {
         let servers = servers_of(nano, gate.person()).await?;
         join_all(servers.iter().filter(|server| is_old(server)).map(refresh)).await;

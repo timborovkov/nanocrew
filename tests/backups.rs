@@ -6,11 +6,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use app::actions::{page_links, pages};
-use app::models::{Block, Nano, Page, PagePicture, PageRevision, Routine, Run, RunStatus, Trigger, Upload, User};
+use app::actions::nanos::open_conversation;
+use app::actions::{group_chats, groups, page_links, pages};
+use app::ai::NanoAgent;
+use app::models::{
+    Block, Exchange, ExchangeStatus, Group, Nano, Page, PagePicture, PageRevision, Routine, Run, RunStatus, Trigger,
+    Upload, User,
+};
 use app::services::archive::{self, About, Writer};
+use app::services::runner::Runner;
 use app::services::server_lock;
 use laravel::Application;
+use laravel::ai::{Agent, Message, Reply};
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, Connection, DatabaseManager, Json};
 use laravel::model::create;
@@ -1831,4 +1838,95 @@ async fn a_copy_can_start_with_its_routines_paused() -> laravel::Result<()> {
     assert_eq!(active, Some(0));
 
     Ok(())
+}
+
+/// Wait until nothing is left to do, except for the nano that's held.
+async fn settle(held: Option<u64>) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+
+    for _ in 0..500 {
+        let nanos = Nano::query().get().await?;
+
+        if nanos
+            .iter()
+            .all(|nano| Some(nano.id) == held || !runner.is_active(nano.id))
+        {
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("the nanos never finished");
+}
+
+#[tokio::test]
+async fn a_group_goes_on_where_it_was() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    let pip = fill(&old).await?;
+
+    let group_id = old
+        .app
+        .scope(async || {
+            let user = User::find_or_fail(pip.user_id).await?;
+            let scout = Nano::factory().for_(Nano::user, &user).create().await?;
+            open_conversation(&pip).await?;
+            open_conversation(&scout).await?;
+            let group = groups::start(&user, "Launch", &[pip.id, scout.id])
+                .await?
+                .expect("a group");
+            let request = json!({ "id": scout.id, "request": "Is the site up?" });
+            let _model = NanoAgent::fake()
+                .script([Reply::call("ask_nano", request), Reply::text("I'll ask.")])
+                .prevent_stray_prompts();
+
+            // The other one hasn't started on it when the backup is made...
+            let held = laravel::resolve::<Runner>().await?.reserve(scout.id);
+            groups::post(&group, &user, &format!("@{} are we ready?", pip.name), &[pip.id])
+                .await?
+                .expect("sent");
+            settle(Some(scout.id)).await?;
+            assert_eq!(Exchange::query().first_or_fail().await?.status, ExchangeStatus::Open);
+            drop(held);
+
+            laravel::Result::<u64>::Ok(group.id)
+        })
+        .await?;
+
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let new = Install::new().await?;
+    new.app
+        .command_args(["restore", &old.only_backup().to_string_lossy()])
+        .await
+        .assert_successful();
+
+    // Like the server that starts after a restore...
+    let app = app_in(&new.folder);
+    app.scope(async || {
+        let model = NanoAgent::fake()
+            .reply("It's up.")
+            .reply("We're ready.")
+            .prevent_stray_prompts();
+        app.tick("recover-runs").await?;
+        settle(None).await?;
+
+        let group = Group::find_or_fail(group_id).await?;
+        let chat = serde_json::to_value(group_chats::load(&group).await?)?;
+        let lines = chat["lines"].as_array().expect("lines");
+        assert_eq!(group.name, "Launch");
+        assert_eq!(chat["members"].as_array().map(Vec::len), Some(2));
+        assert_eq!(lines[0]["text"], format!("@{} are we ready?", pip.name));
+        assert_eq!(lines.last().expect("a line")["text"], "We're ready.");
+        assert_eq!(
+            Exchange::query().first_or_fail().await?.status,
+            ExchangeStatus::Answered
+        );
+
+        // It still knows what was said there before...
+        let knew = |message: &Message| message.text() == "I'll ask.";
+        assert!(model.recorded()[1].messages.iter().any(knew));
+
+        laravel::Result::Ok(())
+    })
+    .await
 }

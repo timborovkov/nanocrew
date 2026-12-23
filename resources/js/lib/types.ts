@@ -4,6 +4,7 @@ export interface SharedProps {
     appName: string;
     userName: string | null;
     crew: Member[];
+    groups: ListedGroup[];
     archived: Archived[];
     mainModel: MainModel | null;
     /** Empty until the browser has said where they are. */
@@ -67,6 +68,8 @@ export interface Question {
     skill?: SkillBefore | null;
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
     outdated: boolean;
+    /** Whether it uses a service for another nano that can't use it itself. */
+    lent: boolean;
 }
 
 export interface MemoryEntry {
@@ -85,7 +88,7 @@ export interface SkillBefore {
     also?: string[];
 }
 
-export type Status = 'ready' | 'working' | 'waiting';
+export type Status = 'ready' | 'working' | 'waiting' | 'takeover';
 
 export type Color = 'orange' | 'teal' | 'blue' | 'amber' | 'pink' | 'green';
 
@@ -101,8 +104,23 @@ export interface Member {
     at: string | null;
 }
 
+/** The parts of a nano that say who it is. */
+export type Face = Pick<Member, 'id' | 'name' | 'color' | 'glyph'>;
+
+/** One group in the sidebar. */
+export interface ListedGroup {
+    id: number;
+    name: string;
+    members: Face[];
+    /** Whether anyone is at work, also while someone else waits for you. */
+    working: boolean;
+    status: Status;
+    preview: string;
+    at: string | null;
+}
+
 /** One nano set aside. */
-export type Archived = Pick<Member, 'id' | 'name' | 'color' | 'glyph'>;
+export type Archived = Face;
 
 export interface Nano {
     id: number;
@@ -110,6 +128,8 @@ export interface Nano {
     role: string;
     /** Its instructions. */
     job: string;
+    /** How other nanos see it, in one line. */
+    introduction: string;
     color: Color;
     glyph: number;
     /** When it asks first, or null to follow the account. */
@@ -183,7 +203,9 @@ export interface Said {
     key: string;
     by: 'user' | 'assistant';
     text: string;
-    trigger: 'message' | 'recovery' | 'routine';
+    trigger: 'message' | 'recovery' | 'group' | 'request' | 'answer' | 'routine';
+    /** The exchange with another nano that this is part of. */
+    exchange_id?: number | null;
     /** The routine it belongs to. */
     routine?: string | null;
     /** The skill its owner picked for it. */
@@ -232,6 +254,46 @@ export interface Draft {
     tools: ToolUse[];
 }
 
+/** One nano asking another for something, and what came back. */
+export interface Exchange {
+    id: number;
+    asker_id: number | null;
+    asker_name: string;
+    asked_id: number | null;
+    asked_name: string;
+    status: 'open' | 'answered' | 'failed' | 'stopped';
+    request: string;
+    answer: string | null;
+}
+
+/** A short-lived copy of a nano that does one part of a job. */
+export interface Helper {
+    id: number;
+    run_id: number;
+    call_id: string;
+    name: string;
+    task: string;
+    status: 'running' | 'done' | 'unfinished' | 'failed' | 'stopped';
+    result: string | null;
+}
+
+export interface Teamwork {
+    exchanges: Exchange[];
+    /** The names of the nanos that were asked and haven't answered. */
+    waiting_for: string[];
+    /** A nano in another chat that needs an OK before this can go on. */
+    stuck: { nano_id: number; name: string; group_id: number | null } | null;
+}
+
+/** Who a nano works for, when another one asked it. */
+export interface Errand {
+    /** The nano that asked first. */
+    from: string;
+    /** The nano that passed it on, if that's another one. */
+    through: string | null;
+    group: string | null;
+}
+
 /** The calls of one step that wait for one answer. */
 export interface Card {
     /** The message they're in. */
@@ -239,6 +301,8 @@ export interface Card {
     questions: Question[];
     /** What “Always allow” would save. Null when these can only be allowed once. */
     offer: Offer | null;
+    /** Who the work is for, when that's another nano. */
+    errand: Errand | null;
 }
 
 /** How one piece of work went. */
@@ -265,6 +329,8 @@ export interface Chat {
     runs: Record<string, Work>;
     /** What waits for an answer, oldest first. The nano may have moved on to something else. */
     cards: Card[];
+    teamwork: Teamwork;
+    helpers: Helper[];
     queued: {
         id: number;
         key: string;
@@ -279,6 +345,44 @@ export interface Chat {
     error: string | null;
     /** Something to know about the latest run, though it did not fail. */
     note: string | null;
+}
+
+export interface Group {
+    id: number;
+    name: string;
+}
+
+/** One thing in a group's chat, and whose it is. */
+export type Line = Entry & {
+    nano_id: number | null;
+    /** Empty for the owner. */
+    author: string | null;
+    /** Who the owner's message went to. */
+    recipients: number[];
+};
+
+/** One nano in a group, and what it's doing there. */
+export interface Seated extends Face {
+    archived: boolean;
+    working: boolean;
+    starting_computer: boolean;
+    draft: Draft;
+    cards: Card[];
+    error: string | null;
+    /** Something to know about its latest run here, though it did not fail. */
+    note: string | null;
+}
+
+export interface GroupChat {
+    lines: Line[];
+    runs: Record<string, Work>;
+    members: Seated[];
+    teamwork: Teamwork;
+    helpers: Helper[];
+    /** The nano whose question the next message answers. */
+    asking: number | null;
+    quiet: boolean;
+    pass: string;
 }
 
 export type ServerSignIn = 'none' | 'token' | 'header' | 'oauth';
@@ -409,6 +513,8 @@ export interface Routine {
     instruction: string;
     /** Its nano wrote some of that after reading something from outside, and nobody checked it. */
     unchecked: boolean;
+    /** The nano that asked for it. Its runs ask at least as often as that one's do. */
+    on_behalf: { nano_id: number | null; name: string; mode: ApprovalMode } | null;
     when: When;
     active: boolean;
     /** Whether what it comes to also goes to Telegram. */
@@ -483,7 +589,7 @@ export type FeedEvent =
     | { type: 'connected' }
     | { type: 'changed'; nano_id: number }
     | { type: 'shared_changed' }
-    | { type: 'draft'; nano_id: number; draft: Draft };
+    | { type: 'draft'; nano_id: number; group_id: number | null; draft: Draft };
 
 /** What some calls to models took. */
 export interface Figures {

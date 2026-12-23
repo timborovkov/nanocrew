@@ -7,12 +7,14 @@ import type { Card, Nano } from '@/lib/types';
 import { useAnswer } from '@/lib/use-answer';
 
 interface Props {
-    nano: Nano;
+    nano: Pick<Nano, 'id' | 'name'>;
     card: Card;
+    /** Who the nano needs this for, if it isn't for itself. */
+    note: string | null;
 }
 
 /** A nano that needs its owner to do something in its browser. */
-export default function TakeoverCard({ nano, card }: Props) {
+export default function TakeoverCard({ nano, card, note }: Props) {
     const { message_id: messageId, questions: asked } = card;
     const { answer, sending } = useAnswer(nano.id, messageId, asked);
     const request = asked.map((question) => reveal(String(question.arguments.reason))).join('\n');
@@ -39,6 +41,7 @@ export default function TakeoverCard({ nano, card }: Props) {
                 </>
             }
         >
+            {note && <p>{note}</p>}
             <p>
                 Take control, do your part, then press “I’m done”. {nano.name} can use whatever you
                 sign in to, so never sign in to Nanocrew there.

@@ -29,9 +29,14 @@ export const MODES: Record<ApprovalMode, Choice> = {
     },
     never: {
         label: 'Never ask',
-        detail: 'Nanos act without asking. What they save to memory and the routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos. Blocks still count. A connected tool still asks if you set it to, or if it’s new or changed.',
+        detail: 'Nanos act without asking. What they save to memory and the routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos. Blocks still count. A connected tool still asks if you set it to, if it’s new or changed, or if it’s for a nano that can’t use it itself.',
     },
 };
+
+/** Whichever of the two leaves more to the owner. */
+export function stricter(one: ApprovalMode, other: ApprovalMode): ApprovalMode {
+    return MODE_IDS[Math.min(MODE_IDS.indexOf(one), MODE_IDS.indexOf(other))] ?? 'ask';
+}
 
 const TOOLS: Record<string, string> = {
     run_command: 'Run commands',
@@ -53,6 +58,8 @@ const TOOLS: Record<string, string> = {
     change_routine: 'Change its routines',
     delete_routine: 'Delete its routines',
     list_routines: 'Look at its routines',
+    ask_nano: 'Ask other nanos',
+    split_off: 'Split off helpers',
     make_page: 'Make pages',
     change_page: 'Change its pages',
     list_pages: 'List pages',
@@ -156,7 +163,7 @@ export function offered(offer: Offer, services: Service[]): { name: string; scop
 
     return {
         name: `${tool} on ${name}`,
-        scope: `Every nano that can use ${name} can use this tool (${call}) without asking, with any inputs. It asks again if the tool changes. You can undo this in Settings, under Connections.`,
+        scope: `Every nano that can use ${name} can use this tool (${call}) without asking, with any inputs. That also counts when a nano that can’t use it asks one that can. It asks again if the tool changes. You can undo this in Settings, under Connections.`,
     };
 }
 

@@ -85,8 +85,10 @@ export default function ServerTools({ serverId, tools }: Props) {
                 )}
             </div>
             <p className="text-body-sm text-muted-foreground">
-                Default follows the nano’s approval setting. Allow counts until the tool changes.
-                The names and descriptions come from the server.
+                Default follows the nano’s approval setting, and asks you when a nano that can’t use
+                this connection wants something from it through one that can. Always allow covers
+                that too, and counts until the tool changes. The names and descriptions come from
+                the server.
             </p>
             {unseen.length > 0 && (
                 <div className="flex flex-wrap items-center gap-3 rounded-xl bg-muted px-4 py-3">

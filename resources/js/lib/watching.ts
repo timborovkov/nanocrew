@@ -2,10 +2,10 @@ import { useEffect } from 'react';
 
 /**
  * Tell the server that a chat is in front of its owner, so nothing notifies them about it. The
- * connection says so for as long as it's open.
+ * connection says so for as long as it's open. The address is the chat's, such as `/nanos/1`.
  */
-export function useWatching(nanoId: number): void {
-    useEffect(() => watch(`/nanos/${nanoId}/watch`), [nanoId]);
+export function useWatching(address: string): void {
+    useEffect(() => watch(`${address}/watch`), [address]);
 }
 
 function watch(url: string): () => void {

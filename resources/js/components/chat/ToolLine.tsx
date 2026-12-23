@@ -4,6 +4,7 @@ import { createContext, use, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import CodeText from '@/components/CodeText';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
 interface Props {
@@ -109,6 +110,30 @@ export default function ToolLine({
                 </Folded>
             )}
         </details>
+    );
+}
+
+interface ToolStatusProps {
+    text: string;
+    busy?: boolean;
+}
+
+/** How it went, for a line's `status`. */
+export function ToolStatus({ text, busy = text === 'running' }: ToolStatusProps) {
+    if (text === 'done') {
+        return <span className="sr-only">done</span>;
+    }
+
+    if (text === 'waiting') {
+        return text;
+    }
+
+    return busy ? (
+        <span className="flex items-center gap-1.5">
+            <Spinner className="size-3" /> {text}
+        </span>
+    ) : (
+        <span className="text-warning">{text}</span>
     );
 }
 

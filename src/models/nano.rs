@@ -16,6 +16,9 @@ pub struct Nano {
     pub role: String,
     /// What this nano is for, in its owner's words.
     pub job: String,
+    /// One line that tells other nanos what to ask it for.
+    #[default]
+    pub introduction: String,
     #[default]
     pub color: Color,
     /// Which pattern its face is drawn from.
