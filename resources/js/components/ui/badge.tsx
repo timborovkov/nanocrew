@@ -1,9 +1,10 @@
-// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
-import { badgeVariants } from '@/components/ui/badge-variants';
+// From shadcn/ui (https://github.com/shadcn-ui/ui), MIT. Changed for Nanocrew.
 import { mergeProps } from '@base-ui/react/merge-props';
 import { useRender } from '@base-ui/react/use-render';
-import { cn } from '@/lib/utils';
 import type { VariantProps } from 'class-variance-authority';
+
+import { badgeVariants } from '@/components/ui/badge-variants';
+import { cn } from '@/lib/utils';
 
 function Badge({
     className,

@@ -1,10 +1,13 @@
 import { useForm, usePage } from '@inertiajs/react';
-import { type FormEvent, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ChangeEvent } from 'react';
+import { flushSync } from 'react-dom';
 
 import Field from '@/components/Field';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { Input } from '@/components/ui/input';
+import { isReturnAddress } from '@/lib/chatgpt';
 import { CHATGPT_USAGE } from '@/lib/providers';
 import type { Connection } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -35,14 +38,14 @@ export default function ChatGptSignIn({ connection, onClose }: Props) {
                     href={CHATGPT_USAGE}
                     target="_blank"
                     rel="noreferrer"
-                    className="underline underline-offset-4 hover:text-foreground"
+                    className="text-link hover:underline"
                 >
                     ChatGPT’s settings
                 </a>
                 .
             </p>
             {pasting ? (
-                <PasteAddress url={url} onClose={onClose} />
+                <PasteAddress url={url} returnsHere={chatGptReturnsHere} onClose={onClose} />
             ) : (
                 <div className="flex flex-wrap gap-2">
                     <a href={url} className={buttonVariants()}>
@@ -60,51 +63,124 @@ export default function ChatGptSignIn({ connection, onClose }: Props) {
     );
 }
 
-/** For when ChatGPT can't send people back, such as to a Nanocrew on another machine. */
-function PasteAddress({ url, onClose }: { url: string; onClose: () => void }) {
-    const { data, setData, post, processing, errors } = useForm({ address: '' });
+interface PasteProps {
+    url: string;
+    /** Whether ChatGPT could have come back by itself, and they've been there already. */
+    returnsHere: boolean;
+    onClose: () => void;
+}
 
-    function submit(event: FormEvent) {
-        event.preventDefault();
-        post('/settings/chatgpt/sign-in', { preserveScroll: true, onSuccess: onClose });
+/** For when ChatGPT can't send people back, such as to a Nanocrew on another machine. */
+function PasteAddress({ url, returnsHere, onClose }: PasteProps) {
+    const { data, setData, post, processing, errors, transform } = useForm({ address: '' });
+    const [asking, setAsking] = useState(returnsHere);
+    const input = useRef<HTMLInputElement>(null);
+
+    useEffect(() => {
+        // They come back from the other tab with the address copied, which replaces an older one...
+        const onReturn = () => {
+            input.current?.focus();
+            input.current?.select();
+        };
+
+        window.addEventListener('focus', onReturn);
+
+        return () => window.removeEventListener('focus', onReturn);
+    }, []);
+
+    function connect(address: string) {
+        transform(() => ({ address }));
+        post('/settings/chatgpt/sign-in', {
+            preserveScroll: true,
+            onSuccess: onClose,
+            onError: () => input.current?.select(),
+        });
+    }
+
+    function change({ target, nativeEvent }: ChangeEvent<HTMLInputElement>) {
+        const isPasted =
+            nativeEvent instanceof InputEvent && nativeEvent.inputType === 'insertFromPaste';
+
+        setData('address', target.value);
+
+        if (isPasted && !processing && isReturnAddress(target.value)) {
+            connect(target.value);
+        }
     }
 
     return (
-        <form onSubmit={submit} className="space-y-4">
-            <a
-                href={url}
-                target="_blank"
-                rel="noreferrer"
-                className={cn(buttonVariants({ variant: 'outline' }))}
-            >
-                Continue with ChatGPT
-            </a>
-            <Field
-                label="Address you ended up at"
-                hint="After you sign in, your browser opens a page that can’t load. That’s expected. Copy its whole address and paste it here."
-                error={errors.address}
-            >
-                {(control) => (
-                    <Input
-                        {...control}
-                        value={data.address}
-                        autoComplete="off"
-                        spellCheck={false}
-                        placeholder="http://127.0.0.1:1455/auth/callback?…"
-                        maxLength={4000}
-                        required
-                        onChange={(event) => setData('address', event.target.value)}
-                    />
+        <form
+            className="space-y-4"
+            onSubmit={(event) => {
+                event.preventDefault();
+                connect(data.address);
+            }}
+        >
+            {!returnsHere && (
+                <p className="text-body-sm text-muted-foreground">
+                    OpenAI only sends you back to your own computer, and this Nanocrew runs
+                    elsewhere. So the page after you sign in won’t load. Copy its address and come
+                    back here.
+                </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+                <a
+                    href={url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={cn(buttonVariants({ variant: asking ? 'outline' : 'default' }))}
+                    onClick={() => setAsking(true)}
+                >
+                    Continue with ChatGPT
+                </a>
+                {!asking && (
+                    <>
+                        <Button
+                            variant="ghost"
+                            onClick={() => {
+                                flushSync(() => setAsking(true));
+                                input.current?.focus();
+                            }}
+                        >
+                            I have the address
+                        </Button>
+                        <Button variant="ghost" onClick={onClose}>
+                            Cancel
+                        </Button>
+                    </>
                 )}
-            </Field>
-            <div className="flex gap-2">
-                <Button type="submit" disabled={processing}>
-                    {processing ? 'Checking' : 'Connect'}
-                </Button>
-                <Button type="button" variant="ghost" onClick={onClose}>
-                    Cancel
-                </Button>
             </div>
+            {asking && (
+                <>
+                    <Field
+                        label="Address you ended up at"
+                        hint="The page that can’t load has it. Copy all of it and paste it here."
+                        error={errors.address}
+                    >
+                        {(control) => (
+                            <Input
+                                {...control}
+                                ref={input}
+                                value={data.address}
+                                autoComplete="off"
+                                spellCheck={false}
+                                placeholder="http://127.0.0.1:1455/auth/callback?…"
+                                maxLength={4000}
+                                required
+                                onChange={change}
+                            />
+                        )}
+                    </Field>
+                    <div className="flex gap-2">
+                        <Button type="submit" disabled={processing}>
+                            {processing ? 'Checking' : 'Connect'}
+                        </Button>
+                        <Button variant="ghost" onClick={onClose}>
+                            Cancel
+                        </Button>
+                    </div>
+                </>
+            )}
         </form>
     );
 }

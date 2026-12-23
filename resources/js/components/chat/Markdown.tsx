@@ -1,103 +1,128 @@
-// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
 import { ImageIcon } from 'lucide-react';
-import { Component, memo, useRef, useState } from 'react';
+import { Component, createContext, memo, use, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
-import type { Components, ExtraProps } from 'react-markdown';
+import type { ExtraProps } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 
 import CopyButton from '@/components/chat/CopyButton';
+import CodeText from '@/components/CodeText';
 import { Button } from '@/components/ui/button';
-import { imageHost, isTooMuch, refuseHuge, safeUrl, settleStreaming } from '@/lib/markdown';
+import { splitIntoBubbles } from '@/lib/bubbles';
+import { codeIn, imageHost, isTooMuch, refuseHuge, safeUrl, settleStreaming } from '@/lib/markdown';
 
 interface Props {
     text: string;
+    /** Whether more of it is still on its way. */
     streaming?: boolean;
+    /** Show each paragraph in a bubble of its own, for use in a `Message`. */
+    inBubbles?: boolean;
 }
 
-const PLUGINS = [remarkGfm, remarkBreaks, refuseHuge];
+const REMARK = [remarkGfm, remarkBreaks, refuseHuge];
+const REHYPE = [splitIntoBubbles];
+
+/** Where the text ends for now, if it's still being written. */
+const EndSoFar = createContext(Infinity);
 
 /**
- * What a nano wrote. None of it is trusted: HTML in it is shown as text, a link needs a safe
- * address, and an image on another site isn't fetched until it's asked for, because its address
- * can carry something the nano was tricked into sending.
- *
- * Text that's too much to draw is shown as it was written.
+ * What a nano wrote, which nobody checked. HTML stays text, and a link only works if its address is
+ * safe. An image from another site waits for a click, because asking for it can already tell that
+ * site what the nano was tricked into putting in the address. What can't be drawn is shown as written.
  */
-export default memo(function Markdown({ text, streaming = false }: Props) {
-    if (isTooMuch(text)) {
-        return <PlainText text={text} />;
-    }
-
-    return (
-        <PlainTextOnFailure text={text}>
-            <div className="markdown" dir="auto">
-                <ReactMarkdown
-                    remarkPlugins={PLUGINS}
-                    urlTransform={safeUrl}
-                    components={COMPONENTS}
-                >
-                    {streaming ? settleStreaming(text) : text}
-                </ReactMarkdown>
-            </div>
-        </PlainTextOnFailure>
-    );
-});
-
-function PlainText({ text }: { text: string }) {
-    return (
-        <p dir="auto" className="wrap-anywhere whitespace-pre-wrap">
+export default memo(function Markdown({ text, streaming = false, inBubbles = false }: Props) {
+    const asWritten = (
+        <p dir="auto" className={`wrap-anywhere whitespace-pre-wrap ${inBubbles ? 'bubble' : ''}`}>
             {text}
         </p>
     );
-}
 
-interface Failure {
-    text: string;
-    failed: boolean;
-}
-
-/** The parser calls itself for each level, so deep nesting can run it out of stack. */
-class PlainTextOnFailure extends Component<{ text: string; children: ReactNode }, Failure> {
-    override state = { text: this.props.text, failed: false };
-
-    static getDerivedStateFromProps({ text }: { text: string }, state: Failure): Failure | null {
-        return text === state.text ? null : { text, failed: false };
+    if (isTooMuch(text)) {
+        return asWritten;
     }
 
-    static getDerivedStateFromError(): Partial<Failure> {
-        return { failed: true };
+    const settled = streaming ? settleStreaming(text) : text;
+
+    const drawn = (
+        <ReactMarkdown
+            remarkPlugins={REMARK}
+            rehypePlugins={inBubbles ? REHYPE : undefined}
+            urlTransform={safeUrl}
+            components={PARTS}
+        >
+            {settled}
+        </ReactMarkdown>
+    );
+
+    return (
+        <EndSoFar value={streaming ? settled.length : Infinity}>
+            <Attempt text={text} otherwise={asWritten}>
+                {inBubbles ? (
+                    drawn
+                ) : (
+                    <div dir="auto" className="markdown">
+                        {drawn}
+                    </div>
+                )}
+            </Attempt>
+        </EndSoFar>
+    );
+});
+
+interface AttemptProps {
+    text: string;
+    otherwise: ReactNode;
+    children: ReactNode;
+}
+
+/** Falls back when text can't be drawn. Deep nesting can run the parser out of stack. */
+class Attempt extends Component<AttemptProps, { failedOn?: string }> {
+    override state: { failedOn?: string } = {};
+
+    static getDerivedStateFromError() {
+        return { failedOn: '' };
+    }
+
+    override componentDidCatch() {
+        this.setState({ failedOn: this.props.text });
     }
 
     override render() {
-        return this.state.failed ? <PlainText text={this.props.text} /> : this.props.children;
+        const { text, otherwise, children } = this.props;
+        const { failedOn } = this.state;
+
+        // Text that changed since, because more of it arrived, gets another try...
+        return failedOn === '' || failedOn === text ? otherwise : children;
     }
 }
 
-const COMPONENTS: Components = { a: Anchor, img: RemoteImage, pre: CodeBlock };
+const PARTS = { a: SafeLink, img: ImageOnRequest, pre: Code };
 
-function Anchor({ href, title, children }: ComponentProps<'a'> & ExtraProps) {
-    return href ? (
+function SafeLink({ href, title, children }: ComponentProps<'a'>) {
+    if (!href) {
+        return <span>{children}</span>;
+    }
+
+    return (
         <a href={href} title={title ?? href} target="_blank" rel="noreferrer noopener">
             {children}
         </a>
-    ) : (
-        <span>{children}</span>
     );
 }
 
-function RemoteImage({ src, alt = '' }: ComponentProps<'img'> & ExtraProps) {
-    // Remembers which one was asked for, so a changed address has to ask again...
-    const [shown, setShown] = useState<string>();
-    const host = typeof src === 'string' ? imageHost(src) : undefined;
+function ImageOnRequest({ src, alt = '' }: ComponentProps<'img'>) {
+    // The address they said yes to, because it may still change...
+    const [allowed, setAllowed] = useState('');
+    const address = typeof src === 'string' ? src : '';
+    const host = imageHost(address);
 
-    if (!host || typeof src !== 'string') {
+    if (!host) {
         return alt;
     }
 
-    if (shown === src) {
-        return <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" />;
+    if (allowed === address) {
+        return <img src={address} alt={alt} loading="lazy" referrerPolicy="no-referrer" />;
     }
 
     return (
@@ -106,29 +131,39 @@ function RemoteImage({ src, alt = '' }: ComponentProps<'img'> & ExtraProps) {
             size="sm"
             className="max-w-full align-middle"
             onClick={(event) => {
-                // It may be inside a link...
+                // An image can be inside a link...
                 event.preventDefault();
-                setShown(src);
+                setAllowed(address);
             }}
         >
             <ImageIcon />
-            <span className="truncate">Show image{alt && `: ${alt}`}</span>
+            <span className="truncate">{alt ? `Show image: ${alt}` : 'Show image'}</span>
             <span className="truncate text-muted-foreground">{host}</span>
         </Button>
     );
 }
 
-function CodeBlock({ children }: ComponentProps<'pre'> & ExtraProps) {
-    const block = useRef<HTMLPreElement>(null);
+function Code({ node }: ExtraProps) {
+    const { text, language } = codeIn(node);
+    const writing = (node?.position?.end.offset ?? 0) >= use(EndSoFar);
 
     return (
-        <div className="group/code relative my-2.5">
-            <pre ref={block}>{children}</pre>
-            <CopyButton
-                label="Copy code"
-                read={() => (block.current?.textContent ?? '').replace(/\n$/, '')}
-                className="absolute top-1.5 right-1.5 rounded-lg bg-muted pointer-fine:opacity-0 pointer-fine:group-hover/code:opacity-100"
-            />
+        <div className="group/code relative">
+            <pre className="pointer-coarse:pt-10">
+                <code>
+                    <CodeText language={language} writing={writing}>
+                        {text}
+                    </CodeText>
+                </code>
+            </pre>
+            <div className="absolute top-0.5 right-0.5 flex items-center rounded-md bg-background transition-opacity focus-within:opacity-100 pointer-coarse:top-0 pointer-coarse:right-0 pointer-fine:opacity-0 pointer-fine:group-hover/code:opacity-100">
+                {text && language && (
+                    <span className="max-w-32 truncate ps-2 text-label text-muted-foreground">
+                        {language}
+                    </span>
+                )}
+                <CopyButton label="Copy code" read={() => text} />
+            </div>
         </div>
     );
 }

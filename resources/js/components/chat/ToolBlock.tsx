@@ -1,4 +1,19 @@
+import {
+    BookmarkIcon,
+    CameraIcon,
+    ClockIcon,
+    FileTextIcon,
+    FolderIcon,
+    GlobeIcon,
+    PlugIcon,
+    SquareTerminalIcon,
+    WrenchIcon,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+
+import ToolLine, { ToolText } from '@/components/chat/ToolLine';
 import Screenshot from '@/components/Screenshot';
+import { Spinner } from '@/components/ui/spinner';
 import {
     describeTool,
     lineCount,
@@ -9,6 +24,27 @@ import {
 } from '@/lib/tools';
 import type { ToolView } from '@/lib/tools';
 import type { Question, Service, ToolUse } from '@/lib/types';
+
+const ICONS: Record<string, LucideIcon> = {
+    run_command: SquareTerminalIcon,
+    list_files: FolderIcon,
+    read_file: FileTextIcon,
+    write_file: FileTextIcon,
+    edit_file: FileTextIcon,
+    open_page: GlobeIcon,
+    read_page: GlobeIcon,
+    click: GlobeIcon,
+    type_text: GlobeIcon,
+    take_screenshot: CameraIcon,
+    remember: BookmarkIcon,
+    correct_memory: BookmarkIcon,
+    forget_memory: BookmarkIcon,
+    recall_memory: BookmarkIcon,
+    create_routine: ClockIcon,
+    change_routine: ClockIcon,
+    delete_routine: ClockIcon,
+    list_routines: ClockIcon,
+};
 
 interface Props {
     nanoId: number;
@@ -33,51 +69,84 @@ export default function ToolBlock({
     startingComputer,
 }: Props) {
     const view = describeTool(use, services, asked?.entry);
-    const note = asked || held ? undefined : memoryNote(use);
+    const icon = view.call ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
+    const isWaiting = Boolean(asked) || held;
+    const note = isWaiting ? undefined : memoryNote(use);
 
     if (note) {
-        return <p className="my-1 border-l-2 pl-3 text-body text-muted-foreground">{note}</p>;
+        return <ToolLine icon={icon} title={note} />;
     }
 
-    const lines = lineCount(view.input ?? '');
+    const { title, command, input, output, screenshot } = view;
+    const lines = lineCount(input ?? '');
 
     return (
-        <figure className="w-full max-w-[39rem] shrink-0 overflow-hidden rounded-2xl border bg-card font-mono text-body-sm">
-            <figcaption className="flex justify-between gap-4 px-4 py-3">
-                <code className="min-w-0 break-words whitespace-pre-wrap">
-                    {view.command && <span className="text-faint-foreground select-none">$ </span>}
-                    {view.title}
-                    {lines && <span className="text-muted-foreground"> ({lines})</span>}
-                    {(asked || held) && view.call && (
-                        <span className="block text-muted-foreground">{view.call}</span>
-                    )}
-                </code>
-                <span className="shrink-0 text-muted-foreground">
-                    {asked
-                        ? 'waiting for you'
-                        : held
-                          ? 'waiting'
-                          : statusOf(use, view, working, startingComputer)}
-                </span>
-            </figcaption>
-            {view.input && (
-                <pre className="max-h-72 overflow-auto border-t px-4 py-3 break-words whitespace-pre-wrap">
-                    {view.input}
-                </pre>
+        <ToolLine
+            icon={icon}
+            title={lines ? `${title} (${lines})` : title}
+            code={command}
+            detail={isWaiting ? view.call : undefined}
+            pinned={isWaiting}
+            open={Boolean(screenshot)}
+            status={
+                isWaiting ? (
+                    asked ? (
+                        'waiting for you'
+                    ) : (
+                        'waiting'
+                    )
+                ) : (
+                    <Status
+                        text={statusOf(use, view, working, startingComputer)}
+                        busy={working && !use.output}
+                    />
+                )
+            }
+        >
+            {(input || output || screenshot) && (
+                <Details nanoId={nanoId} view={view} waiting={isWaiting} />
             )}
-            {view.screenshot && (
+        </ToolLine>
+    );
+}
+
+interface DetailsProps {
+    nanoId: number;
+    view: ToolView;
+    waiting: boolean;
+}
+
+/** What went in and what came out. */
+function Details({ nanoId, view, waiting }: DetailsProps) {
+    const { input, inputLanguage, output, outputLanguage, screenshot } = view;
+
+    return (
+        <>
+            {/* What waits for an answer stays plain. A colour can make part of it look harmless. */}
+            {input && <ToolText language={waiting ? undefined : inputLanguage}>{input}</ToolText>}
+            {screenshot && (
                 <Screenshot
                     nanoId={nanoId}
-                    id={view.screenshot}
-                    className="max-h-96 border-t bg-muted"
+                    id={screenshot}
+                    className="max-h-96 rounded-lg border bg-chat-nano"
                 />
             )}
-            {view.output && (
-                <pre className="max-h-72 overflow-auto border-t px-4 py-3 break-words whitespace-pre-wrap text-muted-foreground">
-                    {view.output}
-                </pre>
-            )}
-        </figure>
+            {output && <ToolText language={outputLanguage}>{output}</ToolText>}
+        </>
+    );
+}
+
+function Status({ text, busy }: { text: string; busy: boolean }) {
+    if (text === 'done') {
+        return <span className="sr-only">done</span>;
+    }
+
+    return busy ? (
+        <span className="flex items-center gap-1.5">
+            <Spinner className="size-3" /> {text}
+        </span>
+    ) : (
+        <span className="text-warning">{text}</span>
     );
 }
 

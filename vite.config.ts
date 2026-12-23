@@ -5,6 +5,8 @@ import laravel from 'laravel-vite-plugin';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+    // Lists what the build contains, because those licences ask for it...
+    build: { license: { fileName: 'licenses.md' } },
     plugins: [
         laravel({
             input: 'resources/js/app.tsx',

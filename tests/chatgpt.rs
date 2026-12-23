@@ -248,6 +248,18 @@ async fn someone_on_another_machine_pastes_the_address(app: Application) -> lara
         .assert_redirect_to("/settings/models");
     assert_eq!(ModelConnection::query().count().await?, 1);
 
+    // One that's over says so, instead of looking as if it worked...
+    let refused = start(&app, &user, "crew.example.com", "/settings/chatgpt/sign-in").await;
+    let state = refused.asked("state").expect("a state");
+
+    for _ in 0..2 {
+        paste(format!(
+            "http://127.0.0.1:1455/auth/callback?error=access_denied&state={state}"
+        ))
+        .await
+        .assert_invalid(&["address"]);
+    }
+
     Ok(())
 }
 

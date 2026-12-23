@@ -27,12 +27,12 @@ LABEL nanocrew.browser="1"
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
-        bzip2 ca-certificates chromium-headless-shell curl file fonts-dejavu-core fonts-liberation \
+        bzip2 ca-certificates chromium curl file fonts-dejavu-core fonts-liberation \
         git jq less libatomic1 make openssh-client patch poppler-utils procps python3 python3-bs4 \
         python3-docx python3-httpx python3-lxml python3-matplotlib python3-numpy python3-openpyxl \
         python3-pandas python3-pil python3-pip python3-pypdf python3-pytest python3-reportlab \
         python3-requests python3-typing-extensions python3-venv python3-xlrd python3-xlsxwriter \
-        python3-yaml ripgrep rsync sqlite3 tree unzip wget xz-utils zip \
+        python3-yaml ripgrep rsync sqlite3 tree unzip wget xvfb xz-utils zip \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 1000 browser \
     && echo '{}' > /etc/agent-browser.json
@@ -53,9 +53,11 @@ ENV LANG=C.UTF-8 \
     PIP_ROOT_USER_ACTION=ignore
 
 # Chromium's own sandbox needs extra privileges that a nano's container never gets, so the container
-# is the boundary. The browser also runs as its own user, which can't change the nano's files.
+# is the boundary. The browser also runs as its own user, which can't change the nano's files. It has a
+# window, on a screen that agent-browser starts with Xvfb, because many sites refuse one without.
 ENV AGENT_BROWSER_CONFIG=/etc/agent-browser.json \
-    AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium-headless-shell \
+    AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium \
+    AGENT_BROWSER_HEADED=1 \
     AGENT_BROWSER_ARGS=--no-sandbox,--disable-dev-shm-usage \
     AGENT_BROWSER_IDLE_TIMEOUT_MS=600000 \
     AGENT_BROWSER_NO_WEBMCP=1 \
