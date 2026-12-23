@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { ClientFields, SecretField } from '@/components/connections/SecretFields';
+import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import type { Server } from '@/lib/types';
 
@@ -63,11 +64,7 @@ function SignIn({ server, redirectAddress }: Props) {
                     </Button>
                 )}
             </div>
-            {problem && (
-                <p role="alert" className="text-body-sm text-destructive">
-                    {problem}
-                </p>
-            )}
+            <Problem text={problem} />
         </form>
     );
 }
