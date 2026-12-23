@@ -109,8 +109,8 @@ impl Daytona {
     fn docker_does(&self, exec: &str) {
         let folder = self.account().folder.clone();
         let docker = format!(
-            "#!/bin/sh\necho \"$*\" >> {}/asked\ncase $1 in\n  image) echo 'sha256:abc {{}}' ;;\n  container) echo 'true \
-             sha256:abc none 512m 1' ;;\n  exec) {exec} ;;\nesac\n",
+            "#!/bin/sh\necho \"$*\" >> {}/asked\ncase $1 in\n  image) echo 'sha256:abc {{\"Labels\":{{\"nanocrew.browser\":\"1\"}}}}' ;;\n  container) echo 'true \
+             sha256:abc none 512m 1 profile' ;;\n  exec) {exec} ;;\nesac\n",
             folder.display()
         );
         let path = folder.join("docker");
@@ -463,6 +463,27 @@ async fn files_go_in_and_out_whole(_app: Application) -> laravel::Result<()> {
     // One that takes no input doesn't hang...
     daytona.docker_does("exit 1");
     assert!(sandbox.write_file("nano-1", "a.bin", &bytes).await.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_screen_is_passed_on_as_it_changes(_app: Application) -> laravel::Result<()> {
+    let daytona = Daytona::with_machine("nano-1", "started");
+    let _http = daytona.fake();
+    let sandbox = sandbox();
+    sandbox.start("nano-1").await?;
+    // Says what it's told, and doesn't end by itself. "aGk=" is "hi"...
+    daytona.docker_does("echo aGk=; while read -r line; do echo $line; done");
+
+    let mut screen = sandbox.screen("nano-1", false).await?;
+    assert_eq!(screen.read().await?.as_deref(), Some(&b"hi"[..]));
+
+    daytona.account().loses_answers = 1;
+    for typed in ["one", "two"] {
+        screen.input().send(typed.as_bytes()).await?;
+        assert_eq!(screen.read().await?.as_deref(), Some(typed.as_bytes()));
+    }
 
     Ok(())
 }

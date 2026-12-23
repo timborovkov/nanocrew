@@ -7,6 +7,7 @@
 //! Uses the API that Daytona calls v0. See <https://www.daytona.io/docs/en/tools/api>.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ use laravel::task;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::{OwnedMutexGuard, oneshot};
 use tokio::time::{Instant, sleep};
 
@@ -68,13 +69,15 @@ const FETCH_SECONDS: u32 = 45;
 const FETCH_ATTEMPTS: u32 = 5;
 /// The machine does the waiting, but nobody should ask one nonstop that doesn't.
 const BREATHER: Duration = Duration::from_millis(50);
-const INPUT_PART_BYTES: u64 = 1024 * 1024;
+const INPUT_PART_BYTES: usize = 1024 * 1024;
+/// How many parts of a live command's output go in one answer. They're at most 64 KiB each.
+const LIVE_PARTS: usize = 32;
 /// How long a command that stopped taking its input has to say why.
 const LAST_WORDS: Duration = Duration::from_secs(5);
 
 /// What our scripts end with.
 const LOST: i32 = 17;
-const PART: i32 = 18;
+const PARTS: i32 = 18;
 const DONE: i32 = 19;
 const NOT_YET: i32 = 20;
 
@@ -279,9 +282,10 @@ impl Daytona {
         machine.extended_at = Some(Instant::now());
         drop(machine);
 
-        // Nothing starts Docker by itself there. If it's off, whatever ran before the machine stopped is over...
+        // Nothing starts Docker by itself there. If it's off, whatever ran before the machine stopped is over.
+        // Its old process IDs can belong to something else by now, and Docker would wait for that...
         let mut ready = "for try in $(seq 120); do docker info >/dev/null 2>&1 && break; [ $try = 120 ] && exit 1; \
-                         pidof dockerd >/dev/null || { rm -f /var/run/docker.pid; \
+                         pidof dockerd >/dev/null || { rm -f /run/docker.pid /run/docker/containerd/containerd.pid; \
                          find .. -mindepth 1 -maxdepth 1 ! -name \"${PWD##*/}\" -exec rm -rf {} +; \
                          setsid dockerd-entrypoint.sh dockerd --host=unix:///var/run/docker.sock \
                          </dev/null >/var/log/dockerd.log 2>&1 & }; sleep 0.5; done"
@@ -409,6 +413,7 @@ impl Daytona {
             name: name.to_owned(),
             door: self.door(name).await?,
             folder: format!("{FOLDER}/{}", laravel::str::uuid7()),
+            is_live: matches!(input, Some(Input::Live(_))),
         };
         let (mut writer, output) = tokio::io::duplex(64 * 1024);
         let (mut ended, end) = oneshot::channel();
@@ -703,11 +708,13 @@ struct Call {
     name: String,
     door: Door,
     folder: String,
+    is_live: bool,
 }
 
 /// How far a command is.
 enum News {
-    Part(Vec<u8>),
+    /// Some output, and how many parts it came in.
+    Parts(usize, Vec<u8>),
     Done(Exit),
     None,
 }
@@ -750,16 +757,17 @@ impl Call {
     /// Sent once. Without an answer, the first question after it shows whether it began.
     async fn start(&self, script: &str, has_input: bool) -> Option<News> {
         let Self { folder, .. } = self;
+        let live = if self.is_live { " live" } else { "" };
         // Nothing comes out before what goes in, so then there's no point in waiting here...
         let (no_input, question) = if has_input {
             ("", String::new())
         } else {
-            (": > in.end; ", self.question(0))
+            (": > in.end; ", self.question(0..0))
         };
         let start = format!(
             "find {FOLDER} -name done -mmin +5 2>/dev/null | while read -r old; do rm -rf \"${{old%/done}}\"; done; \
              mkdir -p {FOLDER} && mkdir {folder} && cd {folder} || exit {LOST}\n{no_input}printf %s {} > script\nprintf %s \
-             {} > runner\nsetsid sh runner </dev/null >/dev/null 2>&1 &\n{}",
+             {} > runner\nsetsid sh runner{live} </dev/null >/dev/null 2>&1 &\n{}",
             quote(script),
             quote(RUNNER),
             question
@@ -770,34 +778,35 @@ impl Call {
 
     async fn listen(&self, first: Option<News>, output: &mut (impl AsyncWrite + Unpin)) -> laravel::Result<Exit> {
         let mut news = first.unwrap_or(News::None);
-        let mut part = 0;
+        let (mut read, mut part) = (0, 0);
 
         loop {
             match news {
-                News::Part(bytes) => {
+                News::Parts(count, bytes) => {
                     output.write_all(&bytes).await.map_err(unavailable)?;
-                    part += 1;
+                    read = part;
+                    part += count;
                 }
                 News::Done(exit) => return Ok(exit),
                 News::None => sleep(BREATHER).await,
             }
 
-            news = read_news(&self.ask_again(&self.question(part)).await?)?;
+            news = read_news(&self.ask_again(&self.question(read..part)).await?)?;
         }
     }
 
-    /// Asks for one part of the output, and lets go of the one before.
-    fn question(&self, part: usize) -> String {
-        let forget = part
-            .checked_sub(1)
-            .map(|before| format!("rm -f out.{before}; "))
-            .unwrap_or_default();
+    /// Asks for the output after these parts, and lets go of them.
+    fn question(&self, read: Range<usize>) -> String {
+        let part = read.end;
+        let last = part + if self.is_live { LIVE_PARTS } else { 1 };
+        let forget: String = read.map(|read| format!("rm -f out.{read}; ")).collect();
 
         format!(
             "cd {} 2>/dev/null || exit {LOST}; {forget}tries=0; while [ ! -e done ] && [ ! -e out.{part} ] && [ $tries -lt \
              {WAITS} ]; do sleep 0.05; tries=$((tries + 1)); done; is_done=; [ -e done ] && is_done=1; if [ -e out.{part} ]; \
-             then base64 out.{part}; exit {PART}; fi; [ -n \"$is_done\" ] || exit {NOT_YET}; cat code && base64 err; exit \
-             {DONE}",
+             then part={part} parts=; while [ $part -lt {last} ] && [ -e out.$part ]; do parts=\"$parts out.$part\"; \
+             part=$((part + 1)); done; echo $((part - {part})); cat $parts | base64; exit {PARTS}; fi; [ -n \"$is_done\" ] || \
+             exit {NOT_YET}; cat code && base64 err; exit {DONE}",
             self.folder
         )
     }
@@ -806,12 +815,7 @@ impl Call {
         let Self { folder, .. } = self;
 
         for part in 0_usize.. {
-            let mut bytes = Vec::new();
-            (&mut input)
-                .take(INPUT_PART_BYTES)
-                .read_to_end(&mut bytes)
-                .await
-                .map_err(unavailable)?;
+            let bytes = input.next(INPUT_PART_BYTES).await?;
 
             // Once too many wait, it takes no more until it's asked again...
             let keep = if bytes.is_empty() {
@@ -891,26 +895,24 @@ impl Call {
 fn read_news(ran: &Ran) -> laravel::Result<News> {
     let decode = |text: &str| {
         let text: String = text.split_ascii_whitespace().collect();
-        BASE64
-            .decode(text)
-            .map_err(|_| unavailable("Daytona garbled what it said"))
+        BASE64.decode(text).map_err(|_| garbled())
     };
+    let (first, rest) = ran.result.split_once('\n').unwrap_or((&ran.result, ""));
 
     match ran.exit_code {
-        PART => Ok(News::Part(decode(&ran.result)?)),
-        NOT_YET => Ok(News::None),
-        DONE => {
-            let (code, errors) = ran.result.split_once('\n').unwrap_or((&ran.result, ""));
-            let code = code
-                .trim()
-                .parse()
-                .map_err(|_| unavailable("it ended without a word"))?;
-
-            Ok(News::Done(Exit {
-                code: Some(code),
-                errors: String::from_utf8_lossy(&decode(errors)?).into_owned(),
-            }))
+        PARTS => {
+            let count = first.trim().parse().map_err(|_| garbled())?;
+            Ok(News::Parts(count, decode(rest)?))
         }
+        NOT_YET => Ok(News::None),
+        DONE => Ok(News::Done(Exit {
+            code: Some(first.trim().parse().map_err(|_| garbled())?),
+            errors: String::from_utf8_lossy(&decode(rest)?).into_owned(),
+        })),
         _ => Err(unavailable("lost the connection to it")),
     }
+}
+
+fn garbled() -> laravel::Error {
+    unavailable("Daytona garbled what it said")
 }
