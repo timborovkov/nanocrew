@@ -131,6 +131,8 @@ export function describeTool(
                 output: plain,
                 screenshot: typeof result.screenshot === 'number' ? result.screenshot : undefined,
             };
+        case 'request_takeover':
+            return { title: 'Ask you to use its browser', input: text('reason'), output: plain };
         case 'create_routine':
             return {
                 title: `Set up a routine: ${text('name')}\n${reveal(describeWhen(use.arguments.when))}`,

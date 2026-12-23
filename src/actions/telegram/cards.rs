@@ -98,13 +98,30 @@ fn shown(account: &TelegramAccount, nano: &Nano, card: &TelegramCard, run: &Run,
         return replies::message(account.telegram_id, &short);
     }
 
+    let takeover = wants_takeover(asked);
+    let done = if takeover { "I’m done" } else { "Allow once" };
+
+    if asked.iter().any(is_takeover) {
+        text.push(&format!(
+            "\n\nTake control in the app and do your part before you press “{done}”: {}",
+            chat_address(nano)
+        ));
+    }
+
+    let (yes, no) = if takeover { (done, "Skip") } else { (done, "Deny") };
     let mut body = replies::message(account.telegram_id, &text);
-    body["reply_markup"] = buttons(&[
-        ("Allow once", format!("a:{}", card.token)),
-        ("Deny", format!("d:{}", card.token)),
-    ]);
+    body["reply_markup"] = buttons(&[(yes, format!("a:{}", card.token)), (no, format!("d:{}", card.token))]);
 
     body
+}
+
+/// Whether all it waits for is that its owner uses its browser, as in `resources/js/lib/screen.ts`.
+fn wants_takeover(asked: &[Question]) -> bool {
+    !asked.is_empty() && asked.iter().all(is_takeover)
+}
+
+fn is_takeover(question: &Question) -> bool {
+    question.tool == "request_takeover"
 }
 
 fn describe(nano: &Nano, asked: &[Question]) -> Rich {
@@ -167,6 +184,7 @@ pub fn name(question: &Question) -> String {
         "open_page" => "Open a web page",
         "click" => "Click on a web page",
         "type_text" => "Type on a web page",
+        "request_takeover" => "Needs you in its browser",
         "remember" => "Save to memory",
         "correct_memory" => "Correct memory",
         "forget_memory" => "Delete from memory",
@@ -264,10 +282,12 @@ pub async fn press(account: &TelegramAccount, action: &str, token: &str) -> lara
         return Ok(Pressed::Shown);
     }
 
-    let (answer, label) = if action == "a" {
-        (Answer::Once, "Allowed once")
-    } else {
-        (Answer::No, "Denied")
+    let takeover = wants_takeover(&questions(&run, &nano).await?);
+    let (answer, label) = match (action, takeover) {
+        ("a", true) => (Answer::Once, "Done"),
+        ("a", false) => (Answer::Once, "Allowed once"),
+        (_, true) => (Answer::No, "Skipped"),
+        (_, false) => (Answer::No, "Denied"),
     };
 
     if !runs::record_answer(&nano, card.message_id, &card.calls, answer).await? {

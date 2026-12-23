@@ -7,9 +7,9 @@ use crate::http::handlers::{
     approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computers, connection_checks,
     connection_sign_ins, connection_tests, connection_tools, connections, feed, files, images, memories, messages,
     model_choices, model_connections, nanos, notifications, push_subscriptions, registrations, routine_runs,
-    routine_webhooks, routines, screenshots, sessions, settings, shared_memories, skill_imports, skill_settings,
-    skill_updates, skill_vouches, skills, stops, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads,
-    usage, vouches, watches,
+    routine_webhooks, routines, screens, screenshots, sessions, settings, shared_memories, skill_imports,
+    skill_settings, skill_updates, skill_vouches, skills, stops, telegram_accounts, telegram_bots, telegram_codes,
+    timezones, uploads, usage, vouches, watches,
 };
 use crate::services::chatgpt::CALLBACK_PATH;
 
@@ -58,6 +58,7 @@ pub fn routes(route: &mut Router) {
             .delete("/nanos/{nano}/files", files::destroy)
             .middleware(Timeout::after(2.minutes()));
         route.get("/nanos/{nano}/files/image", images::show);
+        route.get("/nanos/{nano}/screen", screens::show);
         route.get("/nanos/{nano}/screenshots/{screenshot}", screenshots::show);
         route.post("/nanos/{nano}/archive", archives::store);
         route.delete("/nanos/{nano}/archive", archives::destroy);
