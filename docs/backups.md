@@ -99,3 +99,5 @@ Only one Nanocrew can use a ChatGPT sign-in, because it changes whenever it's us
 You have either everything from before or everything from the backup, never a mix. Nanocrew doesn't start while a restore runs. After one that was killed, it starts with whichever is in place.
 
 What a killed restore leaves behind only takes up space: a folder called `.unfinished-…` or `.restoring` in `storage/app`, and volumes for the nanos it was unpacking. The next restore removes them. Don't delete the folders yourself: they say which volumes to remove, and `.restoring` can hold the key.
+
+If the backup is in place but something it replaced couldn't be deleted, `restore` says so, with the commands to delete it. The next restore tries again.
