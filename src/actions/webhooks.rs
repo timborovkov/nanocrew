@@ -49,7 +49,7 @@ impl Opened {
     pub fn new(id: Option<String>, version: u32) -> Self {
         Self {
             version,
-            id: id.unwrap_or_else(|| laravel::str::random(32)),
+            id: id.unwrap_or_else(address),
             key: format!("{PREFIX}{}", BASE64_STANDARD.encode(laravel::str::random(32))),
         }
     }
@@ -57,6 +57,11 @@ impl Opened {
     pub fn encrypted_key(&self) -> laravel::Result<String> {
         crypt::encrypt_string(&self.key)
     }
+}
+
+/// The part of an address that can't be guessed.
+pub fn address() -> String {
+    laravel::str::random(32)
 }
 
 /// What a webhook sent, ready for the model.
@@ -69,14 +74,15 @@ pub struct Sent {
 }
 
 impl Sent {
-    fn new(body: &[u8]) -> Self {
-        let mut text = String::from_utf8_lossy(body).replace('<', "&lt;");
+    /// `bytes` is how much there was before anything was left out.
+    pub fn new(text: &str, bytes: usize) -> Self {
+        let mut text = text.replace('<', "&lt;");
         let cut = text.len() > MAX_TEXT_BYTES;
         text.truncate(text.floor_char_boundary(MAX_TEXT_BYTES));
 
         Self {
             text,
-            bytes: body.len() as u64,
+            bytes: bytes as u64,
             cut,
         }
     }
@@ -130,7 +136,7 @@ pub async fn receive(webhook_id: &str, proof: Option<Proof<'_>>, body: &[u8]) ->
 
     // Before the limit, so events that don't matter can't hold up one that does...
     if is_on && !routine.only_when.fit(body) {
-        skipped_events::record(routine, Reason::Words).await?;
+        skipped_events::record(routine, Reason::Words, None).await?;
 
         return Ok(Answer::Skipped);
     }
@@ -138,7 +144,7 @@ pub async fn receive(webhook_id: &str, proof: Option<Proof<'_>>, body: &[u8]) ->
     // Only counts callers with the key, so nobody else can use it up...
     rate_limit::attempt(&format!("webhook:{}", routine.id), Limit::per_minute(20)).await??;
 
-    let sent = Sent::new(body);
+    let sent = Sent::new(&String::from_utf8_lossy(body), body.len());
 
     let answer = db::transaction(async |_tx| {
         let routine = Routine::find_or_fail(routine.id).await?;

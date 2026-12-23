@@ -5,10 +5,11 @@ use serde_json::{Value, json};
 use super::super::NanoAgent;
 use crate::actions::delegation;
 use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved, Starts};
-use crate::models::{OnBehalf, Person, Routine, Whens};
+use crate::models::{GithubEvent, OnBehalf, Person, Routine, Whens};
 
 /// Set up a routine: something you do by yourself later, once or again and again. Use it for
-/// requests like "every weekday at 8, summarise the news" and "remind me in 20 minutes".
+/// requests like "every weekday at 8, summarise the news", "remind me in 20 minutes" and "look at each
+/// new issue on GitHub".
 #[ai::tool(sequential)]
 #[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
 pub async fn create_routine(
@@ -26,6 +27,10 @@ pub async fn create_routine(
     /// Words or phrases, if events should only start it when they hold one of these. Upper and lower
     /// case are the same.
     only_when: Option<Vec<String>>,
+    /// True lets another app start it with a webhook.
+    webhook: Option<bool>,
+    /// What has to happen on GitHub to start it, if anything.
+    github: Option<Vec<GithubEvent>>,
 ) -> laravel::Result<Value> {
     let approved = agent.check(&call, "create_routine", json!({})).await?;
 
@@ -41,6 +46,8 @@ pub async fn create_routine(
             Starts {
                 when,
                 only_when: only_when.unwrap_or_default(),
+                webhook: webhook.unwrap_or_default(),
+                github: github.unwrap_or_default(),
             },
             author(agent, approved).await?,
         )
@@ -91,6 +98,12 @@ pub async fn change_routine(
     /// Words or phrases an event has to hold one of to start it, all of them from now on. An empty list
     /// lets every event start it.
     only_when: Option<Vec<String>>,
+    /// True lets another app start it with a webhook. False takes that away, and its address and key
+    /// stop working for good.
+    webhook: Option<bool>,
+    /// Everything on GitHub that starts it from now on. An empty list turns that off, and its address
+    /// and secret stop working for good.
+    github: Option<Vec<GithubEvent>>,
 ) -> laravel::Result<Value> {
     let approved = agent.check(&call, "change_routine", json!({})).await?;
 
@@ -105,6 +118,8 @@ pub async fn change_routine(
         instruction,
         when,
         only_when,
+        webhook,
+        github,
         active,
         to_telegram: None,
     };
@@ -221,8 +236,24 @@ async fn describe(routine: &Routine) -> laravel::Result<Value> {
         "active": routine.active,
         "when": routine.timers.written(&zone),
         "only_when": routine.only_when,
+        "webhook": door(routine.webhook_id.is_some(), routine.encrypted_webhook_key.is_some()),
+        "github": routine.github_events,
+        "github_address": door(routine.github_id.is_some(), routine.encrypted_github_secret.is_some()),
         "next_run": routine
             .next_run_at
             .map(|next| next.to_zoned_datetime(zone.clone()).strftime("%A %Y-%m-%dT%H:%M, %Q").to_string()),
     }))
+}
+
+/// What a nano gets to know about an address that starts its routine. It never sees the address or the
+/// key, because whoever has those can start it.
+fn door(is_open: bool, has_key: bool) -> &'static str {
+    match (is_open, has_key) {
+        (false, _) => "off",
+        (true, true) => "on",
+        (true, false) => {
+            "not ready: your owner still has to open this routine under Routines, make its key there, and paste \
+             that and the address in the other app"
+        }
+    }
 }

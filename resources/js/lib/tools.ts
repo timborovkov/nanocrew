@@ -464,20 +464,41 @@ function routineChanges(change: Record<string, unknown>): string[] {
 }
 
 /** What a nano says about the events that start a routine. */
-function eventChanges({ only_when: words }: Record<string, unknown>): string[] {
-    if (words === undefined || words === null) {
-        return [];
+function eventChanges({ only_when: words, webhook, github }: Record<string, unknown>): string[] {
+    const changes = [];
+
+    if (webhook !== undefined && webhook !== null) {
+        changes.push(
+            webhook === false
+                ? 'Remove its webhook, so its address and key stop working'
+                : 'A webhook starts it, with a key that you make',
+        );
+    }
+
+    if (Array.isArray(github) && github.length === 0) {
+        changes.push('Remove GitHub, so its address and secret stop working');
+    } else if (github !== undefined && github !== null) {
+        changes.push(
+            `On GitHub, these start it, with a secret that you make: ${listed(github, ', ')}`,
+        );
     }
 
     if (Array.isArray(words) && words.length === 0) {
-        return ['Every event starts it, whatever it says'];
+        changes.push('Every event starts it, whatever it says');
+    } else if (words !== undefined && words !== null) {
+        changes.push(`Events only start it with ${listed(words, ' or ')}`);
     }
 
-    const quoted = Array.isArray(words)
-        ? words.map((word) => `“${typeof word === 'string' ? word : JSON.stringify(word)}”`)
-        : [JSON.stringify(words)];
+    return changes;
+}
 
-    return [`Events only start it with ${reveal(quoted.join(' or '))}`];
+/** What should be a list of words, with nothing hidden when a model got it wrong. */
+function listed(words: unknown, between: string): string {
+    const quoted = (Array.isArray(words) ? words : [words]).map(
+        (word) => `“${typeof word === 'string' ? word : JSON.stringify(word)}”`,
+    );
+
+    return reveal(quoted.join(between));
 }
 
 function nextRun({ active, next_run: next }: Record<string, unknown>): string {

@@ -9,9 +9,10 @@ use crate::http::handlers::{
     connection_checks, connection_sign_ins, connection_tests, connection_tools, connections, feed, files,
     group_messages, group_stops, groups, images, memories, messages, model_choices, model_connections, nanos,
     notifications, old_files, page_links, page_versions, pages, place_computers, place_files, place_keys, place_tests,
-    push_subscriptions, registrations, routine_runs, routine_webhooks, routines, screens, screenshots, sessions,
-    settings, shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches, skills, starter_skills,
-    stops, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, vouches, watches,
+    push_subscriptions, registrations, routine_github, routine_runs, routine_webhooks, routines, screens, screenshots,
+    sessions, settings, shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
+    starter_skills, stops, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, vouches,
+    watches,
 };
 use crate::http::middleware::{limit_pictures, limit_visits, refuse_nanos_browser};
 use crate::services::chatgpt::CALLBACK_PATH;
@@ -86,6 +87,8 @@ pub fn routes(route: &mut Router) {
         route.post("/routines/{routine}/vouch", vouches::store);
         route.post("/routines/{routine}/webhook", routine_webhooks::store);
         route.delete("/routines/{routine}/webhook", routine_webhooks::destroy);
+        route.post("/routines/{routine}/github", routine_github::store);
+        route.delete("/routines/{routine}/github", routine_github::destroy);
 
         route.get("/pages/{page}", pages::show);
         route.patch("/pages/{page}", pages::update);

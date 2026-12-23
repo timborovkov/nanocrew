@@ -1,6 +1,7 @@
 import { usePage } from '@inertiajs/react';
 
-import { SKIPPED } from '@/lib/routines';
+import { reveal } from '@/lib/reveal';
+import { onGithub, SKIPPED } from '@/lib/routines';
 import { dateAndTime } from '@/lib/time';
 import type { SharedProps, SkippedEvent } from '@/lib/types';
 
@@ -18,10 +19,12 @@ export default function SkippedEvents({ events }: { events: SkippedEvent[] }) {
                 Skipped events
             </h3>
             <ol className="divide-y border-y">
-                {events.map(({ id, reason, created_at: at }) => (
+                {events.map(({ id, reason, github_event: event, created_at: at }) => (
                     <li key={id} className="flex flex-wrap justify-between gap-x-3 py-2">
                         <time dateTime={at}>{dateAndTime(at, timezone)}</time>
-                        <span className="text-muted-foreground">{SKIPPED[reason]}</span>
+                        <span className="wrap-anywhere text-muted-foreground">
+                            {`${event === null ? 'Webhook' : onGithub(reveal(event))} · ${SKIPPED[reason]}`}
+                        </span>
                     </li>
                 ))}
             </ol>

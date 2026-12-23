@@ -36,7 +36,7 @@ pub async fn store(Params(webhook): Params<String>, request: Request) -> laravel
 
 /// Slow down someone who keeps guessing. Requests with the right key never count or get held up,
 /// because several callers may share an address.
-async fn count_refusal(request: &Request) -> laravel::Result<()> {
+pub async fn count_refusal(request: &Request) -> laravel::Result<()> {
     let caller = format!("webhooks-refused:{}", request.ip_network());
 
     rate_limit::attempt(&caller, Limit::per_minute(60)).await??;
@@ -65,6 +65,6 @@ fn proof(request: &Request) -> Option<Proof<'_>> {
     scheme.eq_ignore_ascii_case("bearer").then_some(Proof::Key(key.trim()))
 }
 
-fn say(status: StatusCode, message: &str) -> (StatusCode, Json<Value>) {
+pub fn say(status: StatusCode, message: &str) -> (StatusCode, Json<Value>) {
     (status, Json(json!({ "message": message })))
 }

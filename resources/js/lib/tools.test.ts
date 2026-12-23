@@ -167,6 +167,18 @@ describe('describeTool', () => {
         expect(
             describeTool(use('change_routine', { current_name: 'Call', only_when: [] })).title,
         ).toBe('Change the routine “Call”\nEvery event starts it, whatever it says');
+        expect(
+            describeTool(
+                use('change_routine', { current_name: 'Call', webhook: true, github: ['push'] }),
+            ).title,
+        ).toBe(
+            'Change the routine “Call”\nA webhook starts it, with a key that you make\nOn GitHub, these start it, with a secret that you make: “push”',
+        );
+        expect(
+            describeTool(
+                use('change_routine', { current_name: 'Call', webhook: false, github: [] }),
+            ).title,
+        ).toContain('Remove its webhook, so its address and key stop working\nRemove GitHub');
         expect(describeTool(use('delete_routine', { id: 4, name: 'Call' })).title).toBe(
             'Delete the routine “Call”',
         );

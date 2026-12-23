@@ -7,6 +7,7 @@ import {
     currentRun,
     isUnchecked,
     newKey,
+    onGithub,
     runMode,
     summarise,
     whatIsNext,
@@ -23,6 +24,7 @@ const run = (status: RoutineRun['status']): RoutineRun => ({
     reached_limit: false,
     started_at: '2027-01-08T08:00:00Z',
     webhook: false,
+    github_event: null,
 });
 
 const routine: Routine = {
@@ -40,6 +42,12 @@ const routine: Routine = {
     over: false,
     webhook_id: null,
     webhook_version: 0,
+    webhook_has_key: false,
+    github_id: null,
+    github_version: 0,
+    github_has_key: false,
+    github_events: [],
+    waiting: 0,
     runs: [],
     skipped: [],
 };
@@ -53,7 +61,10 @@ test('a routine is on the run that has not ended', () => {
 
 test('the summary says what starts it', () => {
     expect(summarise(routine)).toBe('Only when you start it');
-    expect(summarise({ ...routine, webhook_id: 'a' })).toBe('When its webhook is called');
+    expect(summarise({ ...routine, webhook_id: 'a' })).toBe('Started by webhook');
+    expect(summarise({ ...routine, webhook_id: 'a', github_id: 'b' })).toBe(
+        'Started by webhook or GitHub',
+    );
     expect(
         summarise({
             ...routine,
@@ -84,14 +95,20 @@ test('what comes next is the run it is on, before anything else', () => {
 
 test('a key is only shown while it works', () => {
     const made = { key: 'secret', version: 2 };
-    const open = { ...routine, webhook_id: 'a' };
+    const open = { id: 'a', version: 1, hasKey: true };
 
     // The answer may come before the page knows about the new key.
-    expect(newKey({ ...open, webhook_version: 1 }, made)).toBe('secret');
-    expect(newKey({ ...open, webhook_version: 2 }, made)).toBe('secret');
-    expect(newKey({ ...open, webhook_version: 3 }, made)).toBeUndefined();
-    expect(newKey({ ...routine, webhook_version: 2 }, made)).toBeUndefined();
+    expect(newKey(open, made)).toBe('secret');
+    expect(newKey({ ...open, version: 2 }, made)).toBe('secret');
+    expect(newKey({ ...open, version: 3 }, made)).toBeUndefined();
+    expect(newKey({ ...open, version: 2, id: null }, made)).toBeUndefined();
     expect(newKey(open, null)).toBeUndefined();
+});
+
+test('what happened on GitHub is said in words', () => {
+    expect(onGithub('pull_request')).toBe('GitHub pull request');
+    expect(onGithub('issues')).toBe('GitHub issue');
+    expect(onGithub('push')).toBe('GitHub push');
 });
 
 test('a webhook says when calls are refused', () => {

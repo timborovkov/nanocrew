@@ -537,12 +537,19 @@ export interface RoutineRun {
     reached_limit: boolean;
     started_at: string;
     webhook: boolean;
+    /** What happened on GitHub, if that started it. */
+    github_event: string | null;
 }
+
+/** What can happen on GitHub to start a routine. */
+export type GithubEvent = 'push' | 'issues' | 'pull_request';
 
 /** An event that came in and didn't start a routine. */
 export interface SkippedEvent {
     id: number;
-    reason: 'words';
+    reason: 'words' | 'event' | 'full';
+    /** What happened on GitHub, if it came from there. */
+    github_event: string | null;
     created_at: string;
 }
 
@@ -569,6 +576,13 @@ export interface Routine {
     webhook_id: string | null;
     /** How many keys its webhook has had. */
     webhook_version: number;
+    webhook_has_key: boolean;
+    github_id: string | null;
+    github_version: number;
+    github_has_key: boolean;
+    github_events: GithubEvent[];
+    /** How many events from GitHub wait until it's done. */
+    waiting: number;
     runs: RoutineRun[];
     /** The latest events that didn't start it. */
     skipped: SkippedEvent[];

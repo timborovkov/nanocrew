@@ -3,9 +3,10 @@ use laravel::model::{create, update};
 use laravel::time::tz::TimeZone;
 use laravel::time::{SignedDuration, Timestamp};
 
-use crate::actions::{routine_runs, webhooks};
+use crate::actions::{github_deliveries, routine_runs, webhooks};
 use crate::models::{
-    BadSchedule, MAX_TIMERS, MIN_MINUTES, Nano, OnBehalf, Person, Routine, Schedule, Timer, Timers, User, Whens, Words,
+    BadSchedule, GithubEvent, GithubEvents, MAX_TIMERS, MIN_MINUTES, Nano, OnBehalf, Person, Routine, Schedule, Timer,
+    Timers, User, Whens, Words,
 };
 use crate::services::feed::Feed;
 
@@ -82,6 +83,16 @@ pub struct Starts {
     pub when: Whens,
     /// What an event has to hold one of.
     pub only_when: Vec<String>,
+    pub webhook: bool,
+    /// What has to happen on GitHub.
+    pub github: Vec<GithubEvent>,
+}
+
+/// How something outside Nanocrew gets to start a routine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Door {
+    Webhook,
+    Github,
 }
 
 impl<T: Into<Whens>> From<T> for Starts {
@@ -102,6 +113,10 @@ pub struct Change {
     pub when: Option<Whens>,
     /// All the words an event needs one of.
     pub only_when: Option<Vec<String>>,
+    /// Whether it has a webhook. Turning one on makes no key for it: see `make_key`.
+    pub webhook: Option<bool>,
+    /// Everything on GitHub that starts it. Nothing turns that off.
+    pub github: Option<Vec<GithubEvent>>,
     pub active: Option<bool>,
     pub to_telegram: Option<bool>,
 }
@@ -195,6 +210,9 @@ pub async fn add(
             named_after_outside: by.is_marked(),
             words_after_outside: by.is_marked() && !only_when.is_empty(),
             only_when: only_when,
+            webhook_id: starts.webhook.then(webhooks::address),
+            github_id: (!starts.github.is_empty()).then(webhooks::address),
+            github_events: GithubEvents::from(&*starts.github),
             next_run_at: timers.first().filter(|_| !archived),
             planned_by_run: by.in_routine(),
             on_behalf: by.keeps(None, true),
@@ -213,10 +231,18 @@ pub async fn add(
 }
 
 pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::Result<Saved> {
+    let saved = apply(routine.id, change, by).await?;
+
+    announce(routine.user_id, routine.nano_id).await?;
+
+    Ok(saved)
+}
+
+async fn apply(routine_id: u64, change: &Change, by: Author) -> laravel::Result<Saved> {
     let now = laravel::now().timestamp();
 
-    let saved = db::transaction(async |_tx| {
-        let mut routine = Routine::find_or_fail(routine.id).await?;
+    db::transaction(async |_tx| {
+        let mut routine = Routine::find_or_fail(routine_id).await?;
         let zone = zone(&routine).await?;
         let archived = Nano::find_or_fail(routine.nano_id).await?.archived_at.is_some();
         let only_when = match change.only_when.as_deref().map(Words::read) {
@@ -233,14 +259,28 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
             },
             None => routine.timers.clone(),
         };
-        // A new time is all it takes to set a reminder again...
-        let again = rescheduled && routine.timers.are_over(now);
+        let github_events = match &change.github {
+            Some(events) => GithubEvents::from(&**events),
+            None => routine.github_events.clone(),
+        };
+        let address = |on: bool, id: &Option<String>| on.then(|| id.clone().unwrap_or_else(webhooks::address));
+        let webhook_id = address(
+            change.webhook.unwrap_or(routine.webhook_id.is_some()),
+            &routine.webhook_id,
+        );
+        let github_id = address(!github_events.0.is_empty(), &routine.github_id);
+        let takes_events = webhook_id.is_some() || github_id.is_some();
+
+        // A new time is all it takes to set a reminder again, or something else that can start it. One
+        // that was paused stays that way...
+        let is_over = routine.timers.are_over(now);
+        let again = is_over && (rescheduled || takes_events && !routine.takes_events());
         let active = change.active.unwrap_or(routine.active || again);
         let resumed = active && !routine.active;
         let paused = !active && routine.active;
         let planned = active && (resumed || rescheduled);
 
-        if resumed && !routine.takes_events() && timers.are_over(now) {
+        if resumed && !takes_events && timers.are_over(now) {
             let passed = BadSchedule {
                 field: "at",
                 message: "That time has passed. Choose a new one.",
@@ -267,6 +307,8 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
         } else {
             routine.next_run_at
         };
+        // Without events, nothing can start a reminder whose time has passed. One that's due still runs...
+        let is_done = routine.takes_events() && !takes_events && next.is_none() && timers.are_over(now);
         let name = change.name.as_deref().unwrap_or(&routine.name).trim().to_owned();
         let instruction = change
             .instruction
@@ -300,6 +342,10 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
             .keeps(routine.on_behalf.clone(), instruction != routine.instruction);
         let failures = if resumed { 0 } else { routine.failures };
         let to_telegram = change.to_telegram.unwrap_or(routine.to_telegram);
+        // Its key goes with the address...
+        let webhook_key = routine.encrypted_webhook_key.clone().filter(|_| webhook_id.is_some());
+        let github_secret = routine.encrypted_github_secret.clone().filter(|_| github_id.is_some());
+        let left_github = routine.github_id.is_some() && github_id.is_none();
         let moved = routine.timers.lose_reminder(&timers);
 
         update!(routine {
@@ -311,9 +357,14 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
             only_when: only_when,
             words_after_outside: words_after_outside,
             timers: timers,
-            active: active,
+            active: active && !is_done,
             next_run_at: next,
             planned_by_run: by_run,
+            encrypted_webhook_key: webhook_key,
+            webhook_id: webhook_id,
+            encrypted_github_secret: github_secret,
+            github_id: github_id,
+            github_events: github_events,
             on_behalf: on_behalf,
             failures: failures,
             to_telegram: to_telegram,
@@ -323,6 +374,10 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
         if paused {
             routine_runs::call_off(routine.id).await?;
         } else {
+            if left_github {
+                github_deliveries::forget(routine.id).await?;
+            }
+
             if moved {
                 routine_runs::forget_due(routine.id).await?;
             }
@@ -332,11 +387,7 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
 
         Ok(Saved::Done(Box::new(routine)))
     })
-    .await?;
-
-    announce(routine.user_id, routine.nano_id).await?;
-
-    Ok(saved)
+    .await
 }
 
 /// Take a routine's marks away, now that its owner says it looks right. That only counts for what they
@@ -494,26 +545,50 @@ pub async fn remove(routine: Routine) -> laravel::Result<()> {
     announce(user_id, nano_id).await
 }
 
-/// Give a routine a webhook, or give the one it has a new key. The key is never shown again.
-pub async fn open_webhook(routine: &Routine) -> laravel::Result<webhooks::Opened> {
-    let now = laravel::now().timestamp();
-
+/// Give a routine's webhook or GitHub address a new key, and first the address if it has none. The key
+/// is never shown again. Only an owner does this, so no nano ever sees one.
+pub async fn make_key(routine: &Routine, door: Door) -> laravel::Result<webhooks::Opened> {
     let opened = db::transaction(async |_tx| {
-        let mut routine = Routine::find_or_fail(routine.id).await?;
-        let opened = webhooks::Opened::new(routine.webhook_id.clone(), routine.webhook_version + 1);
-        // A reminder that's over has a use again. One that was paused stays that way...
-        let revived = routine.webhook_id.is_none() && !routine.active && routine.timers.are_over(now);
-        let failures = if revived { 0 } else { routine.failures };
-        let active = routine.active || revived;
+        let has_github = Routine::find_or_fail(routine.id).await?.github_id.is_some();
+        let on = match door {
+            Door::Webhook => Change {
+                webhook: Some(true),
+                ..Change::default()
+            },
+            Door::Github if !has_github => Change {
+                github: Some(GithubEvent::ALL.to_vec()),
+                ..Change::default()
+            },
+            Door::Github => Change::default(),
+        };
 
-        update!(routine {
-            webhook_id: Some(opened.id.clone()),
-            encrypted_webhook_key: Some(opened.encrypted_key()?),
-            webhook_version: opened.version,
-            active: active,
-            failures: failures,
-        })
-        .await?;
+        let Saved::Done(mut routine) = apply(routine.id, &on, Author::Owner).await? else {
+            return Err(laravel::abort_with(422, "This routine can't be changed."));
+        };
+
+        let (id, version) = match door {
+            Door::Webhook => (routine.webhook_id.clone(), routine.webhook_version),
+            Door::Github => (routine.github_id.clone(), routine.github_version),
+        };
+        let opened = webhooks::Opened::new(id, version + 1);
+        let key = Some(opened.encrypted_key()?);
+
+        match door {
+            Door::Webhook => {
+                update!(routine {
+                    encrypted_webhook_key: key,
+                    webhook_version: opened.version,
+                })
+                .await?;
+            }
+            Door::Github => {
+                update!(routine {
+                    encrypted_github_secret: key,
+                    github_version: opened.version,
+                })
+                .await?;
+            }
+        }
 
         Ok(opened)
     })
@@ -524,32 +599,16 @@ pub async fn open_webhook(routine: &Routine) -> laravel::Result<webhooks::Opened
     Ok(opened)
 }
 
-pub async fn close_webhook(routine: &Routine) -> laravel::Result<()> {
-    let now = laravel::now().timestamp();
-
-    db::transaction(async |_tx| {
-        let mut routine = Routine::find_or_fail(routine.id).await?;
-        // Without it, nothing can start a reminder whose time has passed. One that's due still runs...
-        let active = routine.active && (routine.next_run_at.is_some() || !routine.timers.are_over(now));
-
-        update!(routine {
-            webhook_id: None::<String>,
-            encrypted_webhook_key: None::<String>,
-            active: active,
-        })
-        .await
-    })
-    .await?;
-
-    announce(routine.user_id, routine.nano_id).await
-}
-
 /// Forget when an archived nano's routines are due. Call it in the transaction that archives it.
 pub async fn set_aside(nano: &Nano) -> laravel::Result<()> {
     update!(Routine::query().filter(Routine::nano_id.eq(nano.id)) {
         next_run_at: None::<Timestamp>,
     })
     .await?;
+
+    for routine in of(nano.id).await? {
+        github_deliveries::forget(routine.id).await?;
+    }
 
     Ok(())
 }

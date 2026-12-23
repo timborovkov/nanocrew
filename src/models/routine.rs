@@ -4,7 +4,7 @@ use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{ApprovalMode, Nano, Timers, User, Words};
+use super::{ApprovalMode, GithubEvents, Nano, Timers, User, Words};
 
 /// The nano that work is really for. That goes by what this one may do too, or a nano could get
 /// around its own limits by asking another.
@@ -54,12 +54,22 @@ pub struct Routine {
     pub failures: u32,
     /// The part of its webhook's address that can't be guessed.
     pub webhook_id: Option<String>,
-    /// Encrypted instead of hashed, because checking a signature takes the key itself.
+    /// Encrypted instead of hashed, because checking a signature takes the key itself. A nano can turn a
+    /// webhook on, and then there's none until its owner makes one.
     #[serde(skip)]
     pub encrypted_webhook_key: Option<String>,
     /// Goes up with every new key, so a page can tell that the one it shows is old.
     #[default]
     pub webhook_version: u32,
+    /// The same three for the address where GitHub says what happened.
+    pub github_id: Option<String>,
+    #[serde(skip)]
+    pub encrypted_github_secret: Option<String>,
+    #[default]
+    pub github_version: u32,
+    /// What has to happen there to start it.
+    #[default]
+    pub github_events: GithubEvents,
     /// Whether what it comes to also goes to its owner's Telegram.
     #[default]
     pub to_telegram: bool,
@@ -80,7 +90,7 @@ impl Routine {
 
     /// Whether something outside Nanocrew can start it.
     pub fn takes_events(&self) -> bool {
-        self.webhook_id.is_some()
+        self.webhook_id.is_some() || self.github_id.is_some()
     }
 
     /// Whether all its times have passed, and nothing else starts it either.

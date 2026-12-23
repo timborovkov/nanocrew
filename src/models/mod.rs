@@ -2,6 +2,7 @@ pub mod approval_rule;
 pub mod block;
 pub mod computer;
 pub mod exchange;
+pub mod github_event;
 pub mod group;
 pub mod helper;
 pub mod mcp_server;
@@ -28,6 +29,7 @@ pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, 
 pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSource, Series, Tone};
 pub use computer::{Brought, Computer, ComputerPlace, Place};
 pub use exchange::{Exchange, ExchangeStatus};
+pub use github_event::{GithubEvent, GithubEvents};
 pub use group::{Group, GroupMessage, GroupPolicy, Seat};
 pub use helper::{Helper, HelperStatus};
 pub use mcp_server::{McpServer, McpServerPolicy, SignIn};

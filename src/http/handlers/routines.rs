@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::actions::routine_runs;
 use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved};
-use crate::models::{Nano, NanoPolicy, Routine, RoutinePolicy, User, Whens};
+use crate::models::{GithubEvent, Nano, NanoPolicy, Routine, RoutinePolicy, User, Whens};
 
 #[laravel::input]
 #[validate(authorize(NanoPolicy::manage, route))]
@@ -30,6 +30,9 @@ pub struct EditRoutine {
     pub when: Sometimes<Value>,
     /// Checked where it's saved, because a nano can write these too.
     pub only_when: Sometimes<Vec<String>>,
+    /// What has to happen on GitHub. `None` would turn that off, which has a route of its own.
+    #[validate(min_items(1))]
+    pub github: Sometimes<Vec<GithubEvent>>,
     pub active: Sometimes<bool>,
     pub to_telegram: Sometimes<bool>,
 }
@@ -68,6 +71,8 @@ pub async fn update(routine: Routine, Valid(input): Valid<EditRoutine>) -> larav
         instruction: input.instruction.present().cloned(),
         when: input.when.present().map(schedules).transpose()?,
         only_when: input.only_when.present().cloned(),
+        webhook: None,
+        github: input.github.present().cloned(),
         active: input.active.present().copied(),
         to_telegram: input.to_telegram.present().copied(),
     };

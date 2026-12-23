@@ -9,6 +9,7 @@ pub mod connections;
 pub mod crew;
 pub mod delegation;
 pub mod deliveries;
+pub mod github_deliveries;
 pub mod group_chats;
 pub mod groups;
 pub mod helpers;
