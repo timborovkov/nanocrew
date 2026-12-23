@@ -92,7 +92,7 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - Format Rust: `cargo fmt`
 - Check everything in the frontend: `bun run verify`
 - Format frontend: `bun fmt`
-- Run the Docker sandbox tests too: `docker build --tag nanocrew-browser docker/browser` and `docker build --tag nanocrew-computer docker/computer`, then `cargo test -- --include-ignored`
+- Run the Docker sandbox tests too: `docker build --tag nanocrew-computer docker/computer`, then `cargo test -- --include-ignored`
 - Build frontend assets: `bun run build`
 
 ## Conventions
