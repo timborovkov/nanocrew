@@ -117,7 +117,10 @@ struct Template {
     #[serde(default)]
     names: Vec<String>,
     build_status: String,
-    #[serde(default)]
+}
+
+#[derive(Deserialize)]
+struct TemplateBuilds {
     builds: Vec<TemplateBuild>,
 }
 
@@ -178,7 +181,7 @@ impl E2b {
         else {
             return Ok(None);
         };
-        let shown: Template = self.ask(|api| api.get(format!("templates/{}", template.id))).await?;
+        let shown: TemplateBuilds = self.ask(|api| api.get(format!("templates/{}", template.id))).await?;
 
         Ok(shown
             .builds
