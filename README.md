@@ -13,6 +13,8 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Nanos ask before they run a command, change a file or use the web. You can let a model check instead, turn asking off, and always allow, always ask about or block a tool or a site
 - Once a nano has read something from outside, such as a web page or a file, what it saves to memory, and the routines and skills it writes, are checked first
 - Nanos remember facts between chats, on their own or shared by the whole crew, and you can edit what they remember
+- Put up to ten nanos in a group chat, and mention the ones you want an answer from
+- Nanos ask each other for help, and split off short-lived helpers for work that can go side by side
 - Archive a nano you don't need now, and restore it later with everything it had
 - A nano keeps working if you close the tab, and picks up again if the server restarts
 - Send more messages while it works and it reads them at its next step, or stop it. You can go on chatting while it waits for your OK
@@ -28,8 +30,6 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Write to your nanos from [Telegram](#telegram), with files, and answer what they ask there
 - Get notified in your browser or in Telegram when a nano needs you, finishes something long, or a routine reports. Each nano has its own setting
 - See which models your nanos used, how many tokens, and about what it cost, and what's left on an OpenRouter key
-
-Not built yet: chats with several nanos.
 
 ## Install it
 
@@ -90,7 +90,7 @@ This needs a copy of this repository. Then set `SANDBOX_IMAGE=nanocrew-computer`
 
 ### Telegram
 
-Whoever has the first account sets it up in Settings, under Messaging, with a token from Telegram's @BotFather. Everyone on the install then links their own Telegram account there with a code. Start a message there with `/` and a skill's name to use that skill, as in the app.
+Whoever has the first account sets it up in Settings, under Messaging, with a token from Telegram's @BotFather. Everyone on the install then links their own Telegram account there with a code. You can't write in a group from there, but you do get its notifications and can answer its questions. In your own chats, start a message with `/` and a skill's name to use that skill, as in the app.
 
 The server asks Telegram for messages, so it needs no public address. If it has one, and `APP_URL` starts with `https://`, Telegram can call it instead. Use a bot for one install only.
 
@@ -176,7 +176,7 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Sites can see that a nano's browser is one, and some may turn it away.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
 - A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.
-- Connected services can read what a nano sends them, and what they send back is written by others. It's marked as untrusted, like web pages. A tool that's new or that changed asks you again, whatever you allowed before. What tools say about themselves is written by others too, so read it on the connection's page. Until you've looked at a tool as it is now, a nano that has it also asks before it saves to memory or writes a routine or skill on Ask, and the checking model looks at it on Auto.
+- Connected services can read what a nano sends them, and what they send back is written by others. It's marked as untrusted, like web pages. A tool that's new or that changed asks you again, whatever you allowed before. A nano that can't use a service can ask one that can. You're asked then, in every mode, unless the tool is set to Always allow. So Always allow also counts when other nanos ask through that one. What tools say about themselves is written by others too, so read it on the connection's page. Until you've looked at a tool as it is now, a nano that has it also asks before it saves to memory or writes a routine or skill on Ask, and the checking model looks at it on Auto.
 - Only you can share a page. Its link shows the version you shared, until you share another one or choose to keep it up to date. Then whatever the nano saves is public at once, before you see it. Anyone who gets the link can read the page, so turn it off when you’re done.
 - Connections only go to addresses on the internet. To let the first account use a server on your own network, set `CONNECTIONS_ON_OWN_NETWORK=true` in `.env`.
 - Signing in to a service sends you back to `APP_URL`, so set that to the address you open Nanocrew at.

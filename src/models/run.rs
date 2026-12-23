@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Nano, User};
+use super::{Nano, OnBehalf, User};
 
 /// One piece of work for a nano, from the message that asked for it to the final reply.
 use crate::services::sandbox::PageMark;
@@ -41,6 +41,23 @@ pub struct Run {
     /// The owner said stop, but the run hasn't ended yet. A restart shouldn't pick it up again.
     #[default]
     pub stopping: bool,
+    /// Shared by everything one request from the owner sets off, so a stop can end all of it.
+    #[default]
+    pub chain: String,
+    /// How many nanos the request passed through before this one.
+    #[default]
+    pub depth: u32,
+    /// The group this happens in, or None for the nano's own chat.
+    pub group_id: Option<u64>,
+    /// The message in the group that asked for it.
+    pub group_message_id: Option<u64>,
+    /// Whether the nano may leave a group's message to the others.
+    #[default]
+    pub may_pass: bool,
+    /// The other nano's request this works on.
+    pub exchange_id: Option<u64>,
+    /// The nano's own request whose answer this brings.
+    pub answer_to: Option<u64>,
     /// It brought words from outside that the conversation doesn't show: its message was passed on by
     /// something that had read some, or the nano was shown an unchecked memory, routine or skill. For a
     /// routine's run it's all it read, because its calls don't stay in sight.
@@ -54,6 +71,8 @@ pub struct Run {
     /// Only because it could see something that did, and may repeat it.
     #[default]
     pub repeats_outside: bool,
+    /// When those words were first read, if that wasn't in this run. See `marks`.
+    pub outside_at: Option<Timestamp>,
     /// The owner passed on a message that someone else wrote.
     #[default]
     pub forwarded: bool,
@@ -67,6 +86,9 @@ pub struct Run {
     pub written_by_nano: bool,
     #[default]
     pub written_after_outside: bool,
+    /// The nano its routine was set up for, if it wasn't its own idea or its owner's.
+    #[serde(skip)]
+    pub on_behalf: Option<Json<OnBehalf>>,
     /// The start of what a webhook sent along, until the run ends. Strangers can write it.
     pub webhook_body: Option<String>,
     /// How much it sent. Only a run that a webhook started has this.
@@ -99,9 +121,55 @@ pub struct Run {
 }
 
 impl Run {
+    /// Whether all it waits for is that its owner uses the nano's browser.
+    pub fn only_wants_takeover(&self) -> bool {
+        let mut asked = self
+            .review
+            .iter()
+            .flat_map(|items| items.iter())
+            .filter(|item| matches!(item.finding, Finding::Asked(_)))
+            .peekable();
+
+        asked.peek().is_some() && asked.all(|item| item.tool == "request_takeover")
+    }
+
+    /// When the words from outside that it brought in were first read.
+    pub fn outside_since(&self) -> Timestamp {
+        self.outside_at.unwrap_or(self.created_at)
+    }
+
+    /// Whether it read them itself, instead of hearing them from another run.
+    pub fn read_outside(&self) -> bool {
+        self.outside && !self.repeats_outside && self.outside_at.is_none()
+    }
+
     /// Whether its message is what the owner wrote. One they passed on is a stranger's.
     pub fn is_owners_words(&self) -> bool {
         self.trigger.is_owner() && !self.forwarded
+    }
+
+    pub fn chat(&self) -> ChatId {
+        match self.group_id {
+            Some(id) => ChatId::Group(id),
+            None => ChatId::Nano(self.nano_id),
+        }
+    }
+}
+
+/// Where a run's words are: the nano's own chat, or a group's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChatId {
+    Nano(u64),
+    Group(u64),
+}
+
+impl ChatId {
+    /// The address of its page in the app.
+    pub fn path(self) -> String {
+        match self {
+            Self::Nano(id) => format!("/nanos/{id}"),
+            Self::Group(id) => format!("/groups/{id}"),
+        }
     }
 }
 
@@ -113,6 +181,12 @@ pub enum Trigger {
     Message,
     /// The server restarted partway through a run.
     Recovery,
+    /// The owner wrote in a group.
+    Group,
+    /// Another nano asked for something.
+    Request,
+    /// Another nano answered.
+    Answer,
     /// One of the nano's routines. Nobody may be watching.
     Routine,
 }
@@ -122,16 +196,16 @@ impl Trigger {
     /// judges what a nano does.
     pub fn is_owner(self) -> bool {
         match self {
-            Self::Message => true,
-            Self::Recovery | Self::Routine => false,
+            Self::Message | Self::Group => true,
+            Self::Recovery | Self::Request | Self::Answer | Self::Routine => false,
         }
     }
 
     /// Whether the message always holds words from outside, such as whatever a webhook sent. When it
-    /// depends on who sent it, say so with `runs::enqueue_carrying` instead.
+    /// depends on who sent it, say so with `marks::give` instead.
     pub fn brings_outside(self) -> bool {
         match self {
-            Self::Message | Self::Recovery | Self::Routine => false,
+            Self::Message | Self::Recovery | Self::Group | Self::Request | Self::Answer | Self::Routine => false,
         }
     }
 }

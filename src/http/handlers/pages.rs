@@ -68,7 +68,7 @@ pub async fn show(
                 actions::chats::around(&scrolled, &version.around.unwrap_or_default()).await
             }),
             services => services,
-            skills => actions::skills::choices(&nano, &user).await?,
+            skills => actions::skills::choices(std::slice::from_ref(&nano), &user).await?,
             pages => pages::list(nano.id, &carded).await?,
         },
     ))

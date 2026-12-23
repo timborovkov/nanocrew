@@ -1,10 +1,13 @@
 import { expect, test } from 'bun:test';
 
 import {
+    askedFor,
     asksMore,
     changes,
     currentRun,
+    isUnchecked,
     newKey,
+    runMode,
     summarise,
     whatIsNext,
     whyRefused,
@@ -27,6 +30,7 @@ const routine: Routine = {
     name: 'News',
     instruction: 'Go.',
     unchecked: false,
+    on_behalf: null,
     when: switchTo('manual', NEW_WHEN),
     active: true,
     to_telegram: false,
@@ -109,4 +113,18 @@ test('an unchecked routine explains the questions nobody answered', () => {
     expect(asksMore(asked, 'never')).toBe(false);
     expect(asksMore({ ...routine, unchecked: true, runs: [run('completed')] }, 'auto')).toBe(false);
     expect(asksMore({ ...routine, runs: [expired] }, 'auto')).toBe(false);
+});
+
+test('a routine says whose request it goes by', () => {
+    expect(askedFor({ name: 'Pip', mode: 'ask' })).toContain(
+        'Pip asked for this, so its runs ask you',
+    );
+    expect(askedFor({ name: 'Pip', mode: 'auto' })).toContain('a model checks');
+    expect(runMode('never', { on_behalf: { nano_id: 1, name: 'Pip', mode: 'ask' } })).toBe('ask');
+    expect(runMode('auto', routine)).toBe('auto');
+    expect(isUnchecked(routine)).toBe(false);
+    expect(isUnchecked({ ...routine, on_behalf: { nano_id: 1, name: 'Pip', mode: 'never' } })).toBe(
+        true,
+    );
+    expect(askedFor({ name: 'Pip', mode: 'never' })).toContain('a connection that Pip can’t');
 });

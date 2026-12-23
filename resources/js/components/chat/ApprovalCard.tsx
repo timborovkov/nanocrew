@@ -23,14 +23,16 @@ import type { Card, Nano, Question, Service } from '@/lib/types';
 import { useAnswer } from '@/lib/use-answer';
 
 interface Props {
-    nano: Nano;
+    nano: Pick<Nano, 'id' | 'name'>;
     card: Card;
     /** How many other calls in the same step wait for the answer. */
     held: number;
     services: Service[];
+    /** Who the nano needs this for, if it isn't for itself. */
+    note: string | null;
 }
 
-export default function ApprovalCard({ nano, card, held, services }: Props) {
+export default function ApprovalCard({ nano, card, held, services, note }: Props) {
     const { message_id: messageId, questions: asked, offer } = card;
     const uses = usesIn(asked, services);
     const lost = usesIn(
@@ -74,6 +76,7 @@ export default function ApprovalCard({ nano, card, held, services }: Props) {
                 )
             }
         >
+            {note && <p>{note}</p>}
             {reasons(asked).map((reason) => (
                 <p key={reason}>{reason}</p>
             ))}
@@ -86,12 +89,15 @@ export default function ApprovalCard({ nano, card, held, services }: Props) {
             {unseen.length > 0 && <Unseen unseen={unseen} uses={uses} />}
             {asked.some(isTakeover) && <Takeover nano={nano} />}
             {held > 0 && <p>{alsoHeld(held)}</p>}
+            {offer && asked.some(({ lent }) => lent) && (
+                <p>Always allow also counts when other nanos ask through {nano.name}.</p>
+            )}
         </ChatCard>
     );
 }
 
 /** Saying yes to this together with something else also tells the nano that its owner is done. */
-function Takeover({ nano }: { nano: Nano }) {
+function Takeover({ nano }: Pick<Props, 'nano'>) {
     return (
         <div className="flex flex-wrap items-center gap-2">
             <p className="min-w-40 flex-1">

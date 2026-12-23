@@ -43,7 +43,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 27] = [
+const TOOLS: [&str; 29] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -63,6 +63,8 @@ const TOOLS: [&str; 27] = [
     "change_routine",
     "delete_routine",
     "list_routines",
+    "ask_nano",
+    "split_off",
     "make_page",
     "change_page",
     "list_pages",
@@ -106,10 +108,13 @@ impl Declared {
     pub fn of(tool: &str) -> Self {
         match tool {
             "recall_memory" | "list_routines" | "take_screenshot" | "use_skill" => Self::LOOKS,
+            // The nano it asks goes by the asker's mode, and hears what may come from outside...
+            "ask_nano" => Self::LOOKS,
             // A page is only for its owner's eyes until they share it, which no tool can do. The ones
             // that show a page tell the gate when a stranger may have written some of it...
             "make_page" | "change_page" | "list_pages" | "look_at_page" => Self::LOOKS,
-            "list_files" | "read_file" | "read_page" => Self::READS,
+            // Helpers only get tools that need no yes, but they do read files...
+            "list_files" | "read_file" | "read_page" | "split_off" => Self::READS,
             "run_command" => Self::new(Reach::Acts, true),
             "write_file" | "edit_file" => Self::new(Reach::Acts, false),
             "open_page" => Self::new(Reach::Visits("address"), true),
@@ -126,9 +131,10 @@ impl Declared {
     }
 
     /// The tools that can leave the browser on another page, or change the one it's on. The owner
-    /// can too, when they take over. So can `COMMAND`, but only where it gets to the browser.
+    /// can too, when they take over. So can `RUN_COMMANDS`, but only where those get to the browser.
     pub const MOVE_THE_BROWSER: [&'static str; 4] = ["open_page", "click", "type_text", "request_takeover"];
-    pub const COMMAND: &'static str = "run_command";
+    /// The tools that run commands, or have a helper that may.
+    pub const RUN_COMMANDS: [&'static str; 2] = ["run_command", "split_off"];
 
     /// Whether a call uses something on the page that's open, so it means nothing on another one.
     pub fn uses_page(tool: &str) -> bool {
@@ -173,6 +179,8 @@ pub struct Connected {
     pub review: Review,
     /// Whether the nano was told about it as it was before, or not at all.
     pub is_news: bool,
+    /// The nano that the work is for, if that one may not use the server itself.
+    pub lent_to: Option<String>,
 }
 
 impl Connected {
@@ -381,6 +389,12 @@ impl Standing {
             // Nobody has looked at what it does now, so nothing its owner said before covers it...
             _ if connected.is_some_and(|tool| tool.review != Review::Seen) => Verdict::Ask,
             _ if rule == Some(ToolRule::Ask) => Verdict::Ask,
+            // The owner kept this from whoever asked for it first, so only they can lend it...
+            _ if connected.is_some_and(|tool| tool.lent_to.is_some())
+                && (rule != Some(ToolRule::Allow) || self.has(RuleKind::Tool, tool, Effect::Ask)) =>
+            {
+                Verdict::Ask
+            }
             (_, ApprovalMode::Never) => Verdict::Allow,
             // A rule for the site says more than one for the tool...
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.allows(site)) => Verdict::Allow,
@@ -526,6 +540,7 @@ mod tests {
             rule,
             review,
             is_news: false,
+            lent_to: None,
         }
     }
 

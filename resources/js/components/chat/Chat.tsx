@@ -21,7 +21,7 @@ interface Props {
 export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: Props) {
     const scroller = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLTextAreaElement>(null);
-    const message = useMessage(nano.id, () =>
+    const message = useMessage(`/nanos/${nano.id}`, () =>
         scroller.current?.scrollTo({ top: scroller.current.scrollHeight }),
     );
 
@@ -50,7 +50,13 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
             ) : (
                 <>
                     <ModelHint nano={nano} />
-                    <Composer nano={nano} working={chat.working} message={message} box={box} />
+                    <Composer
+                        name={nano.name}
+                        chat={`/nanos/${nano.id}`}
+                        working={chat.working || chat.teamwork.waiting_for.length > 0}
+                        message={message}
+                        box={box}
+                    />
                 </>
             )}
         </DropZone>

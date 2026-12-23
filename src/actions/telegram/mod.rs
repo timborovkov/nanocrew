@@ -1,4 +1,4 @@
-use crate::models::{Nano, Page};
+use crate::models::{ChatId, Page};
 
 pub mod accounts;
 pub mod bots;
@@ -9,8 +9,8 @@ pub mod outbox;
 pub mod replies;
 
 /// Where to go on in the app. It's sent as text, because Telegram refuses buttons to a local address.
-pub fn chat_address(nano: &Nano) -> String {
-    address(&format!("/nanos/{}", nano.id))
+pub fn chat_address(chat: ChatId) -> String {
+    address(&chat.path())
 }
 
 /// Where the owner reads a page. Nobody else can open it there, so this is never the address that

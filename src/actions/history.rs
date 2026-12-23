@@ -247,19 +247,20 @@ async fn said(nano: &Nano, end: u64, limit: u64) -> laravel::Result<Vec<Row>> {
     .await
 }
 
-/// The runs of routines that a nano gets to see, newest first. Once a routine is gone, only its name
-/// is left to tell them apart.
+/// The runs of routines that a nano gets to see, newest first. In a group, it sees none. Once a
+/// routine is gone, only its name is left to tell them apart.
 ///
 /// It steps from routine to routine in the index, because one with a busy webhook can have a great
 /// many runs. `Transcript::load` does the same.
-async fn recent_runs(nano: &Nano) -> laravel::Result<Vec<Run>> {
-    let nano_id = nano.id;
+pub async fn recent_runs(nano: &Nano) -> laravel::Result<Vec<Run>> {
+    let (nano_id, conversation_id) = (nano.id, nano.conversation_id.as_str());
 
     db::query!(
         "SELECT * FROM runs WHERE id IN (
             WITH RECURSIVE each(routine) AS (
                 SELECT MIN(COALESCE(routine_id, routine_name)) FROM runs
                 WHERE nano_id = {nano_id} AND trigger = 'routine'
+                AND EXISTS (SELECT 1 FROM nanos WHERE id = {nano_id} AND conversation_id = {conversation_id})
                 UNION ALL
                 SELECT (
                     SELECT MIN(COALESCE(routine_id, routine_name)) FROM runs
@@ -408,15 +409,21 @@ pub async fn note_outside(nano: &Nano, run: &mut Run) -> laravel::Result<()> {
     // These can still be looked at, so they don't count for good like the rest...
     unread_tools::carry_over(run, &in_sight).await?;
 
-    let may_repeat = recent
+    let mut since = recent
         .iter()
-        .any(|seen| seen.outside && !(is_routine && seen.repeats_outside))
-        || is_routine && approvals::chat_brings_outside(nano).await?;
+        .filter(|seen| seen.outside && !(is_routine && seen.repeats_outside))
+        .map(Run::outside_since)
+        .max();
 
-    if may_repeat {
+    if is_routine {
+        since = since.max(approvals::chat_outside_since(nano).await?);
+    }
+
+    if since.is_some() {
         update!(run {
             outside: true,
             repeats_outside: true,
+            outside_at: since,
         })
         .await?;
     }

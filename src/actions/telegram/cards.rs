@@ -5,9 +5,11 @@ use serde_json::{Value, json};
 
 use super::{chat_address, replies};
 use crate::actions::approvals::{self, Question};
+use crate::actions::delegation::Errand;
+use crate::actions::groups;
 use crate::actions::runs::{self, Answer};
 use crate::actions::waiting::Step;
-use crate::models::{Nano, Person, Review, Run, RunStatus, TelegramAccount, TelegramCard};
+use crate::models::{Group, Nano, Person, Review, Run, RunStatus, TelegramAccount, TelegramCard};
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::{MOST_UNITS, Rich};
 
@@ -24,12 +26,15 @@ pub enum Pressed {
 
 /// What a run waits for its owner to say yes to.
 pub async fn questions(run: &Run, nano: &Nano) -> laravel::Result<Vec<Question>> {
+    let Some(nano) = groups::present(nano, run.group_id).await? else {
+        return Ok(Vec::new());
+    };
     let step = match run.waits_in {
-        Some(message_id) => Step::load(nano, message_id).await?,
+        Some(message_id) => Step::load(&nano, message_id).await?,
         None => None,
     };
 
-    approvals::questions(nano, run, step.map(|step| step.pending()).unwrap_or_default()).await
+    approvals::questions(&nano, run, step.map(|step| step.pending()).unwrap_or_default()).await
 }
 
 /// Ask someone in Telegram. A `covered` card says nothing until they press a button, so it gives
@@ -60,7 +65,7 @@ pub async fn ask(account: &TelegramAccount, run: &Run, nano: &Nano, covered: boo
         body = replies::message(account.telegram_id, &Rich::plain("A nano needs your answer."));
         body["reply_markup"] = buttons(&[("Show", format!("s:{}", card.token))]);
     } else {
-        body = shown(account, nano, &card, run, &asked);
+        body = shown(account, nano, &card, run, &asked, reason(run).await?);
     }
 
     replies::put(account.telegram_id, "sendMessage", &body, Some(nano.id), Some(&card)).await
@@ -68,8 +73,15 @@ pub async fn ask(account: &TelegramAccount, run: &Run, nano: &Nano, covered: boo
 
 /// A card with everything it asks about. If that's too much for one message there are no buttons,
 /// because nobody should say yes to something they can't see all of.
-fn shown(account: &TelegramAccount, nano: &Nano, card: &TelegramCard, run: &Run, asked: &[Question]) -> Value {
-    let mut text = describe(nano, asked);
+fn shown(
+    account: &TelegramAccount,
+    nano: &Nano,
+    card: &TelegramCard,
+    run: &Run,
+    asked: &[Question],
+    reason: Option<String>,
+) -> Value {
+    let mut text = describe(nano, asked, reason);
     let held = run
         .review
         .as_ref()
@@ -88,12 +100,12 @@ fn shown(account: &TelegramAccount, nano: &Nano, card: &TelegramCard, run: &Run,
         short.push(&if is_lost {
             format!(
                 "\nThe tool it asked about changed or went away. Open the chat: {}",
-                chat_address(nano)
+                chat_address(run.chat())
             )
         } else {
             format!(
                 "\nIt’s too long to show here. Look at it in the app: {}",
-                chat_address(nano)
+                chat_address(run.chat())
             )
         });
 
@@ -106,7 +118,7 @@ fn shown(account: &TelegramAccount, nano: &Nano, card: &TelegramCard, run: &Run,
     if asked.iter().any(is_takeover) {
         text.push(&format!(
             "\n\nTake control in the app and do your part before you press “{done}”: {}",
-            chat_address(nano)
+            chat_address(run.chat())
         ));
     }
 
@@ -126,9 +138,35 @@ fn is_takeover(question: &Question) -> bool {
     question.tool == "request_takeover"
 }
 
-fn describe(nano: &Nano, asked: &[Question]) -> Rich {
+/// Who a run works for and in which group, when that isn't plainly its owner in the nano's own chat.
+/// The card in the app says the same.
+pub async fn reason(run: &Run) -> laravel::Result<Option<String>> {
+    if let Some(Errand { from, through, group }) = Errand::of(run).await? {
+        let through = through
+            .map(|name| format!(", through {}", reveal(&name)))
+            .unwrap_or_default();
+        let place = group
+            .map(|group| format!(", in {}", reveal(&group)))
+            .unwrap_or_default();
+
+        return Ok(Some(format!("It needs this for {}{through}{place}.", reveal(&from))));
+    }
+
+    let group = match run.group_id {
+        Some(id) => Group::find(id).await?,
+        None => None,
+    };
+
+    Ok(group.map(|group| format!("It asks this in {}.", reveal(&group.name))))
+}
+
+fn describe(nano: &Nano, asked: &[Question], reason: Option<String>) -> Rich {
     let mut text = Rich::default();
     text.push_bold(&format!("{} needs your answer", reveal(&nano.name)));
+
+    if let Some(reason) = reason {
+        text.push(&format!("\n{reason}"));
+    }
 
     for question in asked {
         text.push("\n\n");
@@ -277,7 +315,7 @@ pub async fn press(account: &TelegramAccount, action: &str, token: &str) -> lara
 
     if action == "s" {
         let asked = questions(&run, &nano).await?;
-        let mut body = shown(account, &nano, &card, &run, &asked);
+        let mut body = shown(account, &nano, &card, &run, &asked, reason(&run).await?);
         body["message_id"] = json!(card.sent_as);
         replies::put(account.telegram_id, "editMessageText", &body, Some(nano.id), None).await?;
 
