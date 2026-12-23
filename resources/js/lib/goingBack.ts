@@ -31,7 +31,13 @@ export function guardGoingBack(): boolean {
     });
     // A page the browser had set aside comes back as it was, without asking anyone...
     window.addEventListener('pageshow', (event) => {
-        if (event.persisted && isForSomeoneElse(window.history.state, theirs(), lastPerson())) {
+        if (event.persisted && leaving) {
+            // They went away before it had loaded again...
+            window.location.reload();
+        } else if (
+            event.persisted &&
+            isForSomeoneElse(window.history.state, theirs(), lastPerson())
+        ) {
             askAgain();
         }
     });
@@ -155,10 +161,16 @@ function askAgain(): void {
     leave();
 }
 
-/** Load the whole page again, and show nothing of this one until then. */
+/** Load the whole page again, and show nothing of this one until then, also if someone stops that. */
 function leave(): void {
+    const line = document.createElement('p');
+    line.role = 'status';
+    line.className = 'fixed inset-0 bg-background p-6 text-body text-foreground';
+    line.textContent = 'Loading. Reload the page if this takes long.';
+
     leaving = true;
-    document.documentElement.style.display = 'none';
+    document.body.style.display = 'none';
+    document.documentElement.append(line);
     window.location.reload();
 }
 

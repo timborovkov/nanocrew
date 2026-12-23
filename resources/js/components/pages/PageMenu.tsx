@@ -139,7 +139,7 @@ function RenameForm({ page, onDone }: { page: Props['page']; onDone: () => void 
     }
 
     return (
-        <form onSubmit={save} className="space-y-4">
+        <form autoComplete="off" onSubmit={save} className="space-y-4">
             <DialogHeader>
                 <DialogTitle>Rename page</DialogTitle>
             </DialogHeader>

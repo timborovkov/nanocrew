@@ -241,7 +241,7 @@ function AddRule({ tools }: { tools: ListedTool[] }) {
     }
 
     return (
-        <form onSubmit={add} className="space-y-3 rounded-xl border p-3">
+        <form autoComplete="off" onSubmit={add} className="space-y-3 rounded-xl border p-3">
             <div className="flex flex-wrap items-start gap-3">
                 <Field label="Rule for">
                     {(control) => (
