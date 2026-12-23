@@ -16,11 +16,13 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
+import OfferCard from '@/components/chat/OfferCard';
 import Sources from '@/components/chat/Sources';
 import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolStatus, ToolText } from '@/components/chat/ToolLine';
 import PageCard from '@/components/pages/PageCard';
 import Screenshot from '@/components/Screenshot';
+import { offeredApp } from '@/lib/offers';
 import { savedPage } from '@/lib/pages';
 import {
     describeTool,
@@ -63,6 +65,7 @@ const ICONS: Record<string, LucideIcon> = {
     use_skill: BookOpenIcon,
     save_skill: BookOpenIcon,
     change_skill: BookOpenIcon,
+    offer_app: PlugIcon,
 };
 
 interface Props {
@@ -82,6 +85,11 @@ interface Props {
 
 export default function ToolBlock(props: Props) {
     const page = savedPage(props.use);
+    const offer = offeredApp(props.use);
+
+    if (offer) {
+        return <OfferCard nanoId={props.nanoId} offer={offer} services={props.services} />;
+    }
 
     return page ? (
         <PageCard id={page} made={props.use.tool === 'make_page'} />
@@ -91,7 +99,7 @@ export default function ToolBlock(props: Props) {
 }
 
 function Call({ nanoId, use, services, asked, held, working, startingComputer, onOpen }: Props) {
-    const view = describeTool(use, services, asked?.entry, asked?.skill);
+    const view = describeTool(use, services, asked);
     const icon = view.call ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
     const isWaiting = Boolean(asked) || held;
     const note = isWaiting ? undefined : shortNote(use);

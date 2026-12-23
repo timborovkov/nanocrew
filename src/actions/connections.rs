@@ -1,19 +1,22 @@
 use std::collections::{HashMap, HashSet};
 
-use laravel::db;
+use laravel::db::{self, Json};
 use laravel::model::{create, update};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::actions::{connection_names, sign_ins, spaces, tool_places, unread_tools};
+use crate::actions::{apis, connection_names, sign_ins, spaces, tool_places, unread_tools};
 use crate::config::services::Connections as Settings;
-use crate::models::{McpServer, McpTool, Nano, Person, Review, SignIn, ToolRule, User};
+use crate::models::{McpServer, McpTool, Nano, Person, Review, ServerKind, SignIn, ToolRule, User};
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
 use crate::services::approvals::Connected;
+use crate::services::apps;
 use crate::services::feed::Feed;
 use crate::services::mcp::schemas::{self, Offered};
 use crate::services::mcp::{Credential, Failure, Session, json_schema};
 
+/// How old a list of tools may be when a run starts, in seconds.
+const MAX_AGE: i64 = 60 * 60;
 const OWN_NETWORK_IS_OFF: &str = "That address is on this server's own network. To use those, set \
                                   CONNECTIONS_ON_OWN_NETWORK=true in Nanocrew's settings file and restart.";
 
@@ -24,6 +27,8 @@ const MAX_SCOPE_BYTES: usize = 2000;
 #[derive(Serialize)]
 pub struct ServerCard {
     id: u64,
+    kind: ServerKind,
+    description_address: Option<String>,
     name: String,
     address: String,
     host: String,
@@ -81,6 +86,8 @@ pub struct Label {
     id: u64,
     slug: String,
     name: String,
+    /// The app from our list that it is, if it is one.
+    app: Option<&'static str>,
     needs_sign_in: bool,
     /// The tools its owner hasn't looked at since they appeared or changed, as models call them.
     to_review: HashMap<String, Review>,
@@ -89,7 +96,10 @@ pub struct Label {
 /// A server someone wants to connect.
 pub struct NewServer {
     pub name: String,
+    pub kind: ServerKind,
     pub address: Address,
+    /// Where an API is described, if that wasn't pasted.
+    pub description_address: Option<String>,
     pub sign_in: SignIn,
     pub header_name: Option<String>,
     /// As it's saved: a token, a header's value or a sign-in.
@@ -121,6 +131,8 @@ pub async fn card(server: McpServer) -> laravel::Result<ServerCard> {
             .filter(|tool| tool.is_usable() && tool.review() != Review::Seen)
             .count(),
         id: server.id,
+        kind: server.kind,
+        description_address: server.description_address,
         name: server.name,
         address: server.address,
         sign_in: server.sign_in,
@@ -144,6 +156,8 @@ pub async fn tool_cards(server: &McpServer) -> laravel::Result<Vec<ToolCard>> {
 
             ToolCard {
                 review: tool.review(),
+                read_only: tool.read_only && !apps::is_costly(&server.address, &tool.name),
+                rule: rule_of(server, &tool),
                 inputs: inputs(&tool.input_schema),
                 left_out: left_out.contains(&tool.id),
                 says_more,
@@ -151,8 +165,6 @@ pub async fn tool_cards(server: &McpServer) -> laravel::Result<Vec<ToolCard>> {
                 id: tool.id,
                 name: tool.name,
                 description: tool.description,
-                read_only: tool.read_only,
-                rule: tool.rule,
                 problem: tool.problem,
                 fingerprint: tool.fingerprint,
             }
@@ -250,6 +262,7 @@ pub async fn labels(person: impl Into<Person>) -> laravel::Result<Vec<Label>> {
                 .map(|tool| (schemas::model_name(&server.slug, &tool.name), tool.review()))
                 .collect(),
             id: server.id,
+            app: apps::at(&server.address).map(|app| app.id),
             slug: server.slug,
             name: server.name,
             needs_sign_in: server.needs_sign_in,
@@ -317,6 +330,14 @@ pub async fn connected_tools(nano: &Nano, person: impl Into<Person>) -> laravel:
     Ok(connected)
 }
 
+/// What someone chose for a tool. One that costs money asks in every mode, until they always allow it.
+fn rule_of(server: &McpServer, tool: &McpTool) -> ToolRule {
+    match tool.rule {
+        ToolRule::Default if apps::is_costly(&server.address, &tool.name) => ToolRule::Ask,
+        rule => rule,
+    }
+}
+
 pub fn connected_tool(server: &McpServer, tool: &McpTool) -> Connected {
     Connected {
         server_id: server.id,
@@ -324,19 +345,28 @@ pub fn connected_tool(server: &McpServer, tool: &McpTool) -> Connected {
         tool_id: tool.id,
         tool: tool.name.clone(),
         fingerprint: tool.fingerprint.clone(),
-        rule: tool.rule,
+        rule: rule_of(server, tool),
         review: tool.review(),
         is_news: false,
         lent_to: None,
+        operation: tool.operation.as_ref().map(|Json(operation)| operation.clone()),
     }
 }
 
 /// Read an address someone typed, held to where they may go today.
 pub async fn read_address(user_id: u64, address: &str) -> laravel::Result<Result<Address, &'static str>> {
+    read_with(user_id, |trusted| Address::parse_exact(address, trusted)).await
+}
+
+/// The same, for whoever reads the address. It hears whether their own network is allowed.
+pub async fn read_with(
+    user_id: u64,
+    read: impl FnOnce(bool) -> Result<Address, &'static str>,
+) -> laravel::Result<Result<Address, &'static str>> {
     let is_owner = User::runs_install(user_id).await?;
     let trusted = is_owner && laravel::config().section::<Settings>().own_network;
 
-    Ok(Address::parse_exact(address, trusted).map_err(|reason| advise(reason, is_owner, trusted)))
+    Ok(read(trusted).map_err(|reason| advise(reason, is_owner, trusted)))
 }
 
 /// The person who set this up can do something about an address that isn't allowed.
@@ -377,7 +407,9 @@ pub async fn add(user: &User, new: NewServer, opened: Result<&Session, Failure>)
             user: user,
             slug: connection_names::free_slug(user.into(), &new.name).await?,
             name: connection_names::free_name(user.into(), new.name).await?,
+            kind: new.kind,
             address: new.address.url,
+            description_address: new.description_address,
             sign_in: new.sign_in,
             header_name: new.header_name,
             encrypted_secret: secret,
@@ -429,7 +461,7 @@ fn new_version() -> String {
 }
 
 /// Connect to a saved server, renewing its sign-in if it has to. `rejected` is a token it turned down.
-pub async fn open(server: &McpServer, rejected: Option<&str>) -> laravel::Result<Result<Session, Failure>> {
+async fn open(server: &McpServer, rejected: Option<&str>) -> laravel::Result<Result<Session, Failure>> {
     let address = match read_address(server.user_id, &server.address).await? {
         Ok(address) => address,
         Err(reason) => return Ok(Err(Failure::Address(reason))),
@@ -460,10 +492,39 @@ pub async fn check(server: &McpServer) -> laravel::Result<Result<Session, Failur
 
 /// The same as [`check`], but not with the token the server just turned down.
 pub async fn check_without(server: &McpServer, rejected: Option<&str>) -> laravel::Result<Result<Session, Failure>> {
+    // There's nowhere to read this one again...
+    if server.is_pasted() {
+        return apis::as_saved(server).await;
+    }
+
+    if let Some(place) = &server.description_address {
+        return apis::check(server, place).await;
+    }
+
     let opened = open(server, rejected).await?;
     record(server, opened.as_ref().map_err(Clone::clone)).await?;
 
     Ok(opened)
+}
+
+/// Read the descriptions of these APIs again, for what changed in them. One that has to wait too long
+/// for others is as good as it was, and gets its turn another time.
+pub async fn read_again(apis: Vec<McpServer>) -> laravel::Result<()> {
+    for api in apis {
+        // What's wrong with one says nothing about the next...
+        if let Err(error) = apis::check_if_old(&api).await {
+            laravel::report(error);
+        }
+    }
+
+    Ok(())
+}
+
+/// Whether to ask again what a server offers, now that a run starts.
+pub fn is_old(server: &McpServer) -> bool {
+    let now = laravel::now().timestamp().as_second();
+
+    !server.needs_sign_in && !server.is_pasted() && server.checked_at.is_none_or(|at| now - at.as_second() > MAX_AGE)
 }
 
 /// Remember whether a server works, and which tools it has.
@@ -480,9 +541,11 @@ pub async fn record(server: &McpServer, opened: Result<&Session, Failure>) -> la
             return Ok(None);
         };
         let before = (current.needs_sign_in, current.problem.clone());
+        // Reading what an API says about itself takes no key...
+        let says_nothing = failure.map_or(server.kind == ServerKind::Api, |failure| !failure.says_about_sign_in());
         let after = match failure {
             // Another check may have found that out while this one only heard nothing...
-            Some(failure) if before.0 && !failure.says_about_sign_in() => before.clone(),
+            _ if before.0 && says_nothing => before.clone(),
             _ => (
                 failure == Some(&Failure::NeedsSignIn),
                 failure.map(|failure| failure.explain(&server.name)),
@@ -567,6 +630,7 @@ pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<
                         .description(tool.description.clone())
                         .input_schema(tool.input_schema.clone())
                         .fingerprint(tool.fingerprint.clone())
+                        .operation(tool.operation.clone().map(Json))
                         .await?;
                 }
                 None => {
@@ -578,6 +642,7 @@ pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<
                         read_only: tool.read_only,
                         problem: problem,
                         fingerprint: tool.fingerprint.clone(),
+                        operation: tool.operation.clone().map(Json),
                         rule: ToolRule::Default,
                         offered: true,
                     })

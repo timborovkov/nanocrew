@@ -26,7 +26,7 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Write skills: steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`. Start with one of the five that come along, ask a nano to save what it just did, or add one from a public GitHub repository after reading all of it
 - Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
-- Connect other services through MCP servers, such as GitHub, Linear and Notion. Choose which nanos may use them, and when they ask you first
+- Connect other services, such as Google Calendar, Slack, GitHub and Notion: pick one from a list, search the public list of MCP servers, or enter an address. An API with an OpenAPI description works too. Choose which nanos may use them, and when they ask you first
 - Or sign in with ChatGPT and let your nanos use your Go, Plus, Pro or Business plan
 - Write to your nanos from [Telegram](#telegram), with files, and answer what they ask there
 - Get notified in your browser or in Telegram when a nano needs you, finishes something long, or a routine reports. Each nano has its own setting

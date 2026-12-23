@@ -14,7 +14,7 @@ use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, r
 use super::skills as skill_list;
 use super::team::{self, Team};
 use super::thinking::Thinking;
-use super::tools::{browser, files, pages, routines, skills, web};
+use super::tools::{apps, browser, files, pages, routines, skills, web};
 use crate::actions::approvals::Gate;
 use crate::actions::history::{Slot, complete};
 use crate::actions::steering::{self, Steering};
@@ -189,6 +189,7 @@ impl NanoAgent {
             skills::change_skill,
             web::web_search,
             web::fetch_page,
+            apps::offer_app,
         ];
 
         // The server gets the picture, so a nano without a network mustn't have this one...

@@ -5,7 +5,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-import { codeIn, imageHost, isTooMuch, refuseHuge, safeUrl, settleStreaming } from '@/lib/markdown';
+import {
+    codeIn,
+    imageHost,
+    isTooMuch,
+    refuseHuge,
+    safeUrl,
+    settleStreaming,
+    withoutMarks,
+} from '@/lib/markdown';
 
 describe('safeUrl', () => {
     test('keeps ordinary links', () => {
@@ -187,4 +195,52 @@ test('codeIn reads the code and its language, and never the parts of its tags', 
     expect(read('    indented')).toEqual({ text: 'indented', language: '' });
     expect(read('```sh\n```')).toEqual({ text: '', language: 'sh' });
     expect(codeIn()).toEqual({ text: '', language: '' });
+});
+
+describe('withoutMarks', () => {
+    test('leaves only the words', () => {
+        const cases: [string, string][] = [
+            ['# How long\nThey keep.', 'How long\nThey keep.'],
+            ['Oats ## How long do they keep', 'Oats How long do they keep'],
+            [
+                '| Type | Pantry |\n| --- | :---: |\n| Rolled | 2 years |',
+                'Type · Pantry\nRolled · 2 years',
+            ],
+            [
+                '| Type | Pantry | | --- | --- | | Rolled | 2 years |',
+                'Type · Pantry · Rolled · 2 years',
+            ],
+            ['**Rolled** and *quick* and _raw_ ~~oats~~', 'Rolled and quick and raw oats'],
+            ['[steel cut oats](https://a.test/b_(c) "Oats"), **raw**', 'steel cut oats, raw'],
+            ['[![Oats](https://a.test/b.jpg)](https://a.test)', 'Oats'],
+            ['See [steel cut oats](https://a.te', 'See steel cut oats'],
+            ['Then **rolled oats ke', 'Then rolled oats ke'],
+            ['> - `cargo add oats`\n---\n```sh\nls', 'cargo add oats\nls'],
+            ['1\\. Oats\\*', '1. Oats*'],
+        ];
+
+        for (const [markdown, text] of cases) {
+            expect(withoutMarks(markdown)).toBe(text);
+        }
+    });
+
+    test('leaves everything else as it is', () => {
+        for (const text of [
+            'They keep.',
+            'Oats | A shop',
+            'C# and F# are #1',
+            '2 * 3 * 4 = 24, 2**3**4',
+            'snake_case_name and __init__',
+            'a[0] costs 5 - 10 €',
+            '<b>Oats</b>',
+        ]) {
+            expect(withoutMarks(text)).toBe(text);
+        }
+    });
+
+    test('takes no time for a hostile page', () => {
+        for (const piece of ['[', '](', '[a](', '**a ', '*a', '`', '_a', '| -', '> ', '# ']) {
+            expect(typeof withoutMarks(piece.repeat(50_000))).toBe('string');
+        }
+    });
 });

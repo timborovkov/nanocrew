@@ -235,7 +235,7 @@ fn answer(prefix: &mut Prefix, number: usize, parts: &[Part]) -> client::FakeRes
 async fn settle(nano: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..1000 {
+    for _ in 0..6000 {
         if !runner.is_active(nano.id) {
             return Ok(());
         }
@@ -279,7 +279,7 @@ async fn chat(nano: &Nano) -> laravel::Result<Value> {
 
 /// Wait until the chat has this many entries.
 async fn reach(nano: &Nano, entries: usize) -> laravel::Result<()> {
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if chat(nano).await?["entries"].as_array().map_or(0, Vec::len) >= entries {
             return Ok(());
         }

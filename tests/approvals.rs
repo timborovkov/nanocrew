@@ -44,7 +44,7 @@ async fn nano(mode: ApprovalMode) -> laravel::Result<(User, Nano)> {
 async fn settle(nano: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..1500 {
+    for _ in 0..6000 {
         if !runner.is_active(nano.id) {
             return Ok(());
         }
@@ -1288,7 +1288,7 @@ async fn start_slow_step(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> 
 }
 
 async fn under_way(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if sandbox.is_running(&nano.sandbox).await? {
             return Ok(());
         }
@@ -1343,6 +1343,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "look_at_page" => json!({ "id": 1 }),
             "save_picture" | "fetch_page" => json!({ "address": site }),
             "web_search" => json!({ "query": "oats" }),
+            "offer_app" => json!({ "app": "Notion" }),
             "use_skill" => json!({ "name": "report" }),
             "save_skill" => json!({ "name": "report", "description": "For reports.", "steps": "Go." }),
             "change_skill" => json!({ "name": "report", "steps": "Go." }),

@@ -5,7 +5,11 @@ use std::time::Duration;
 use app::actions::nanos::open_conversation;
 use app::actions::{approvals, chats, nano_choices, runs};
 use app::ai::NanoAgent;
-use app::models::{ApprovalMode, Effect, Nano, RuleKind, Run, SearchService, SearchSetting, Trigger, User};
+use app::models::{
+    ApprovalMode, Effect, McpServer, McpTool, Nano, RuleKind, Run, SearchService, SearchSetting, ToolRule, Trigger,
+    User,
+};
+use app::services::apps::APPS;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::{join, owner, space_of};
@@ -953,6 +957,57 @@ async fn an_address_without_encryption_gets_it(app: Application) -> laravel::Res
         http.assert_sent(|request: &Request| request.url() == sent);
         assert_eq!(answers(&chat).last().expect("an answer")["page"]["text"], "Hello");
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_paid_search_and_a_paid_app_each_go_by_their_own_rule(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, trusted) = nano(ApprovalMode::Never).await?;
+    use_firecrawl(Some(FIRECRAWL_KEY)).await?;
+    let paid = APPS
+        .iter()
+        .find(|app| app.is_costly(app.address, "call"))
+        .expect("an app that costs money");
+    let server = McpServer::factory()
+        .for_(McpServer::user, &user)
+        .state(|server, _| {
+            server
+                .slug("paid")
+                .address(paid.address)
+                .checked_at(Some(laravel::now().timestamp()))
+        })
+        .create()
+        .await?;
+    let mut tool = McpTool::factory()
+        .for_(McpTool::mcp_server, &server)
+        .state(|tool, _| tool.name("call"))
+        .create()
+        .await?;
+    let http = client::fake()
+        .with("api.firecrawl.dev/*", json!({ "data": { "web": [] } }))
+        .prevent_stray_requests();
+    let asked = |chat: &Value| {
+        let questions = chat["cards"][0]["questions"].as_array().cloned().unwrap_or_default();
+        questions.iter().map(|one| one["tool"].clone()).collect::<Vec<_>>()
+    };
+
+    // Whoever saved the key for searches said yes to those, up to the limit, and not to the app...
+    let calls = vec![search("oats"), Reply::call("paid__call", json!({}))];
+    let chat = work(&trusted, calls).await?;
+    assert_eq!(asked(&chat), ["paid__call"]);
+    http.assert_sent_count(1);
+    assert_eq!(Run::query().first_or_fail().await?.paid_lookups, 1);
+
+    // And always allowing the app says nothing about what a search may tell...
+    update!(tool { rule: ToolRule::Allow }).await?;
+    let careful = Nano::factory().of(&user).create().await?;
+    open_conversation(&careful).await?;
+    nano_choices::set_mode(&careful, &user, Some(ApprovalMode::Ask)).await?;
+    let chat = work(&careful, vec![search("+49 151 2345 6789")]).await?;
+    assert_eq!(asked(&chat), ["web_search"]);
+    http.assert_sent_count(1);
 
     Ok(())
 }

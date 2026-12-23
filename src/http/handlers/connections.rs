@@ -8,10 +8,12 @@ use crate::actions::connections::{self, NewServer};
 use crate::actions::sign_ins::{self, Purpose};
 use crate::actions::spaces;
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
-use crate::models::{McpServer, McpServerPolicy, SignIn, User};
+use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
+use crate::services::apps::APPS;
 use crate::services::mcp::{Credential, Failure, read_header_name};
+use crate::services::registry;
 
-const NAME_IS_TAKEN: &str = "You already have a connection with this name. Pick another one.";
+pub const NAME_IS_TAKEN: &str = "You already have a connection with this name. Pick another one.";
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -45,11 +47,23 @@ pub struct EditConnection {
     pub nano_ids: Sometimes<Vec<u64>>,
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+#[laravel::query]
+pub struct Wanted {
+    /// What to look for in the public list of servers.
+    pub search: Option<String>,
+}
+
+pub async fn index(Authenticated(user): Authenticated<User>, Query(wanted): Query<Wanted>) -> laravel::Result<Page> {
     Ok(inertia::render(
         "Settings/Connections",
         props! {
             servers => connections::cards(&user).await?,
+            apps => APPS,
+            // Asks someone else's server, so only when somebody searches there...
+            found => inertia::optional(async move || match wanted.search {
+                Some(words) => Some(registry::search(&words).await),
+                None => None,
+            }),
             nanos => spaces::choices(&user).await?,
             redirectAddress => sign_ins::redirect_address(),
         },
@@ -81,18 +95,7 @@ pub async fn store(
         return connection_sign_ins::send_away(&session, user.id, &address, purpose, client, None).await;
     }
 
-    let secret = match input.sign_in {
-        SignIn::None => None,
-        _ => Some(read_secret("secret", input.secret)?.ok_or_else(|| refused("secret", "Enter it to connect."))?),
-    };
-    let header_name = match input.sign_in {
-        SignIn::Header => Some(
-            read_header_name(&input.header_name.unwrap_or_default())
-                .ok_or_else(|| refused("header_name", "That header can't be used. A usual one is X-Api-Key."))?
-                .to_string(),
-        ),
-        _ => None,
-    };
+    let WayIn { secret, header_name } = read_way_in(input.sign_in, input.header_name, input.secret)?;
     let credential = match (secret.clone(), header_name.clone()) {
         (Some(secret), Some(name)) => Credential::Header(name, secret),
         (Some(secret), None) => Credential::Bearer(secret),
@@ -103,7 +106,9 @@ pub async fn store(
         .map_err(|failure| no_way_in(&failure, input.sign_in))?;
     let new = NewServer {
         name,
+        kind: ServerKind::Mcp,
         address,
+        description_address: None,
         sign_in: input.sign_in,
         header_name,
         secret,
@@ -167,6 +172,29 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, mcp_server: McpSe
     sign_ins::remove(mcp_server).await?;
 
     Ok(redirect!(index))
+}
+
+/// What to send to a server that wants a token or a header.
+pub struct WayIn {
+    pub header_name: Option<String>,
+    pub secret: Option<String>,
+}
+
+pub fn read_way_in(sign_in: SignIn, header_name: Option<String>, secret: Option<String>) -> laravel::Result<WayIn> {
+    let secret = match sign_in {
+        SignIn::None => None,
+        _ => Some(read_secret("secret", secret)?.ok_or_else(|| refused("secret", "Enter it to connect."))?),
+    };
+    let header_name = match sign_in {
+        SignIn::Header => Some(
+            read_header_name(&header_name.unwrap_or_default())
+                .ok_or_else(|| refused("header_name", "That header can't be used. A usual one is X-Api-Key."))?
+                .to_string(),
+        ),
+        _ => None,
+    };
+
+    Ok(WayIn { header_name, secret })
 }
 
 /// Say why a server didn't let us in, next to the field that would fix it.

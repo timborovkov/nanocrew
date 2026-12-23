@@ -36,11 +36,23 @@ export default function Connection({ server, tools, redirectAddress }: Props) {
                 </Link>
                 <Name key={server.name} server={server} />
                 <p className="text-body-sm break-all text-muted-foreground">{server.address}</p>
+                {server.kind === 'api' && <Described address={server.description_address} />}
                 <Actions server={server} redirectAddress={redirectAddress} />
             </section>
             <ServerAccess server={server} />
             <ServerTools serverId={server.id} tools={tools} />
         </div>
+    );
+}
+
+/** Where the tools of an API come from. */
+function Described({ address }: { address: string | null }) {
+    return (
+        <p className="text-body-sm wrap-anywhere text-muted-foreground">
+            {address
+                ? `Its tools come from the description at ${address}`
+                : 'Its tools come from a description you pasted. If that changes, add the API again.'}
+        </p>
     );
 }
 
@@ -78,32 +90,36 @@ function Name({ server }: { server: Server }) {
 }
 
 function Actions({ server, redirectAddress }: { server: Server; redirectAddress: string }) {
-    const test = useForm({});
+    const test = useForm<{ check?: string }>({});
+    const isApi = server.kind === 'api';
+    const problem = test.errors.check ?? server.problem;
 
     return (
         <div className="space-y-3">
             <p
                 role="status"
-                className={`text-body ${server.problem ? 'text-destructive' : 'text-muted-foreground'}`}
+                className={`text-body ${problem ? 'text-destructive' : 'text-muted-foreground'}`}
             >
-                {server.problem ??
+                {problem ??
                     (test.wasSuccessful
-                        ? `It works, and has ${toolCount(server.tools)}.`
+                        ? testedText(server)
                         : `Connected, with ${toolCount(server.tools)}.`)}
             </p>
             <div className="flex flex-wrap gap-2">
-                <Button
-                    variant="outline"
-                    disabled={test.processing}
-                    onClick={() =>
-                        test.post(`/settings/connections/${server.id}/check`, {
-                            preserveScroll: true,
-                            preserveState: true,
-                        })
-                    }
-                >
-                    {test.processing ? 'Testing' : 'Test'}
-                </Button>
+                {(!isApi || server.description_address) && (
+                    <Button
+                        variant="outline"
+                        disabled={test.processing}
+                        onClick={() =>
+                            test.post(`/settings/connections/${server.id}/check`, {
+                                preserveScroll: true,
+                                preserveState: true,
+                            })
+                        }
+                    >
+                        {checkLabel(isApi, test.processing)}
+                    </Button>
+                )}
                 {server.sign_in !== 'none' && (
                     <SignInAgain server={server} redirectAddress={redirectAddress} />
                 )}
@@ -111,6 +127,20 @@ function Actions({ server, redirectAddress }: { server: Server; redirectAddress:
             </div>
         </div>
     );
+}
+
+function testedText({ kind, tools }: Server): string {
+    return kind === 'api'
+        ? `Its description makes ${toolCount(tools)}.`
+        : `It works, and has ${toolCount(tools)}.`;
+}
+
+function checkLabel(isApi: boolean, busy: boolean): string {
+    if (isApi) {
+        return busy ? 'Reading' : 'Read its description again';
+    }
+
+    return busy ? 'Testing' : 'Test';
 }
 
 function Remove({ server }: { server: Server }) {

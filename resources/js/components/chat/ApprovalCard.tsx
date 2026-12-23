@@ -76,6 +76,14 @@ export default function ApprovalCard({ nano, card, held, services, note }: Props
                 )
             }
         >
+            {asked.map(
+                ({ id, request }) =>
+                    request && (
+                        <p key={id} className="font-mono text-label break-all text-foreground">
+                            {request}
+                        </p>
+                    ),
+            )}
             {note && <p>{note}</p>}
             {reasons(asked).map((reason) => (
                 <p key={reason}>{reason}</p>

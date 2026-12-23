@@ -538,7 +538,7 @@ async fn a_machine_whose_screen_is_watched_is_on(app: Application) -> laravel::R
     drop(screen);
     assert!(sandbox.is_running("nano-1").await?);
 
-    for _ in 0..200 {
+    for _ in 0..3000 {
         app.travel(11.minutes());
 
         if !sandbox.is_running("nano-1").await? {

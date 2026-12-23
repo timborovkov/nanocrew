@@ -1,4 +1,5 @@
 import { cardOf } from '@/lib/approvals';
+import { offeredApp } from '@/lib/offers';
 import { savedPage } from '@/lib/pages';
 import { describeTool } from '@/lib/tools';
 import type {
@@ -245,7 +246,9 @@ function isPlain(use: ToolUse): boolean {
         use.failed ||
         use.denied ||
         HANDS_OVER.has(use.tool) ||
-        savedPage(use) !== undefined
+        savedPage(use) !== undefined ||
+        offeredApp(use) !== undefined ||
+        use.offered
     ) {
         return false;
     }

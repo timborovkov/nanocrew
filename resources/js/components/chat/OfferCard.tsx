@@ -1,0 +1,60 @@
+import { Link } from '@inertiajs/react';
+import { PlugIcon } from 'lucide-react';
+
+import ChatCard from '@/components/chat/ChatCard';
+import ToolLine from '@/components/chat/ToolLine';
+import { Button } from '@/components/ui/button';
+import { connectAddress, connectionTo } from '@/lib/offers';
+import type { Offer } from '@/lib/offers';
+import { reveal } from '@/lib/reveal';
+import type { Service } from '@/lib/types';
+
+interface Props {
+    nanoId: number;
+    offer: Offer;
+    services: Service[];
+}
+
+/** An app the nano would like to use. Only its owner can connect it, on the page this leads to. */
+export default function OfferCard({ nanoId, offer, services }: Props) {
+    const connection = connectionTo(offer, services);
+
+    if (connection) {
+        const name = reveal(connection.name);
+
+        return (
+            <ToolLine
+                icon={PlugIcon}
+                title={`${name} is connected`}
+                status={
+                    <Link
+                        href={`/settings/connections/${connection.id}`}
+                        aria-label={`Open ${name}`}
+                        className="rounded-sm text-link underline underline-offset-3 outline-none hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                        Open
+                    </Link>
+                }
+            />
+        );
+    }
+
+    return (
+        <ChatCard
+            label={`Connect ${offer.name}`}
+            title={`Connect ${offer.name}`}
+            actions={
+                <Button
+                    nativeButton={false}
+                    render={<Link href={connectAddress(offer, nanoId)} />}
+                    aria-label={`Connect ${offer.name}`}
+                >
+                    Connect
+                </Button>
+            }
+        >
+            <p>At {offer.address}</p>
+            <p>You sign in there yourself. Your nano never sees your password or key.</p>
+        </ChatCard>
+    );
+}

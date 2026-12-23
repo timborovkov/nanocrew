@@ -35,7 +35,7 @@ pub use exchange::{Exchange, ExchangeStatus};
 pub use github_event::{GithubEvent, GithubEvents};
 pub use group::{Group, GroupMessage, GroupPolicy, Seat};
 pub use helper::{Helper, HelperStatus};
-pub use mcp_server::{McpServer, McpServerPolicy, SignIn};
+pub use mcp_server::{McpServer, McpServerPolicy, ServerKind, SignIn};
 pub use mcp_tool::{McpTool, Review, ToolRule};
 pub use memory::{Memory, MemoryPolicy};
 pub use model_connection::{ListedModel, ModelConnection, ModelConnectionPolicy, Provider};
