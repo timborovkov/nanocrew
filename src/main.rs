@@ -1,8 +1,10 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
+use app::actions::backups;
 use app::http::handlers::registrations;
 use app::services::server_lock;
+use laravel::task;
 
 // mimalloc handles a server's many small, short-lived allocations across threads faster than the system allocator...
 #[global_allocator]
@@ -15,8 +17,19 @@ fn main() -> ExitCode {
     // Other commands work beside a running server, so only this one takes the lock...
     if server_lock::is_server(&arguments) {
         app = app.booted(async |_| {
+            let lock = server_lock::hold().await?;
+
+            // No restore runs while this is held. Nobody waits for it, and nothing fails with it...
+            if lock.is_some() {
+                task::spawn(async {
+                    if let Err(error) = backups::sweep_after_restores().await {
+                        tracing::warn!(%error, "couldn't delete what a restore left behind");
+                    }
+                });
+            }
+
             // The system lets go of it when the process ends...
-            std::mem::forget(server_lock::hold().await?);
+            std::mem::forget(lock);
 
             // Only a warning, so it never keeps the server from starting...
             if let Err(error) = registrations::warn_if_unclaimed().await {
