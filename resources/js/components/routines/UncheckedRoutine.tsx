@@ -3,11 +3,17 @@ import type { MouseEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { reveal } from '@/lib/reveal';
+import { UNTIL_CHECKED } from '@/lib/routines';
 import { ifOffline, inBackground } from '@/lib/saves';
-import type { Routine } from '@/lib/types';
+import type { ApprovalMode, Routine } from '@/lib/types';
+
+interface Props {
+    routine: Routine;
+    mode: ApprovalMode;
+}
 
 /** What a nano wrote that may be a stranger's idea, for its owner to read and vouch for. */
-export default function UncheckedRoutine({ routine }: { routine: Routine }) {
+export default function UncheckedRoutine({ routine, mode }: Props) {
     const { id, name, instruction } = routine;
     const { transform, post, processing, errors, setError } = useForm({ instruction: '' });
 
@@ -30,7 +36,7 @@ export default function UncheckedRoutine({ routine }: { routine: Routine }) {
         >
             <p className="text-muted-foreground">
                 Nobody checked this. The nano wrote it after reading something from outside, such as
-                a web page. Until you do, it asks you for what Auto would normally allow.
+                a web page. {UNTIL_CHECKED[mode]}
             </p>
             <div className="space-y-1 wrap-anywhere">
                 <p className="font-medium">{reveal(name)}</p>

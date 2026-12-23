@@ -6,6 +6,7 @@ import PageHeader from '@/components/PageHeader';
 /** Add a settings page here, and its route in `src/routes/web.rs`. */
 const PAGES = [
     { href: '/settings/appearance', label: 'Appearance' },
+    { href: '/settings/connections', label: 'Connections' },
     { href: '/settings/memory', label: 'Memory' },
     { href: '/settings/models', label: 'Models' },
     { href: '/settings/usage', label: 'Usage' },

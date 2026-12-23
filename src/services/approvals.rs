@@ -1,10 +1,12 @@
+use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use laravel::http::client::reqwest::Url;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::models::{ApprovalMode, Effect, RuleKind};
+use crate::models::{ApprovalMode, Effect, Review, RuleKind, ToolRule};
+use crate::services::mcp::schemas::SEPARATOR;
 
 /// What a tool can do, as far as asking its owner goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,8 +87,9 @@ impl Declared {
         Self { reach, brings_outside }
     }
 
-    /// Every tool a nano has is declared here, by its name. One that's missing always asks, in every
-    /// mode, and what it returns counts as outside content.
+    /// Every tool of ours is declared here, by its name. One that's missing always asks, in every
+    /// mode, and what it returns counts as outside content. A connected one is always `EXTERNAL`,
+    /// whatever its server says about it.
     pub fn of(tool: &str) -> Self {
         match tool {
             "recall_memory" | "list_routines" | "take_screenshot" => Self::LOOKS,
@@ -97,6 +100,7 @@ impl Declared {
             "click" | "type_text" => Self::new(Reach::Visits("site"), true),
             "remember" | "correct_memory" | "forget_memory" => Self::new(Reach::Lasts(Lasting::Memory), false),
             "create_routine" | "change_routine" | "delete_routine" => Self::new(Reach::Lasts(Lasting::Routine), false),
+            _ if is_connected(tool) => Self::EXTERNAL,
             _ => Self::new(Reach::Unknown, true),
         }
     }
@@ -109,15 +113,47 @@ impl Declared {
         }
     }
 
-    /// The rule that "Always allow" saves for a call. Some calls can't have one.
+    /// The rule that "Always allow" saves for a call to a tool of ours. Some calls can't have one, and
+    /// a connected tool keeps its own.
     pub fn lasting_yes(self, tool: &str, arguments: &Value) -> Option<(RuleKind, String)> {
         match self.reach {
+            _ if is_connected(tool) => None,
             Reach::Acts => Some((RuleKind::Tool, tool.to_owned())),
             Reach::Visits(_) => self.site(arguments).map(|site| (RuleKind::Site, site.to_string())),
             Reach::Looks | Reach::Lasts(_) | Reach::Unknown => None,
         }
     }
 }
+
+/// Whether a tool belongs to a connected server, going by its name.
+pub fn is_connected(tool: &str) -> bool {
+    tool.contains(SEPARATOR)
+}
+
+/// A connected server's tool, as it is now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Connected {
+    pub server_id: u64,
+    pub server: String,
+    pub tool_id: u64,
+    /// The server's own name for it.
+    pub tool: String,
+    pub fingerprint: String,
+    pub rule: ToolRule,
+    pub review: Review,
+    /// Whether the nano was told about it as it was before, or not at all.
+    pub is_news: bool,
+}
+
+impl Connected {
+    /// Names the server too, so a yes never counts for another one's tool.
+    pub fn version(&self) -> String {
+        format!("{}:{}", self.server_id, self.fingerprint)
+    }
+}
+
+/// The version of each connected tool, by the name models use.
+pub type Versions = HashMap<String, String>;
 
 /// Goes before a site in a rule that's about the ones under it, next to a rule for the site itself.
 pub const UNDER: &str = "*.";
@@ -233,6 +269,8 @@ pub struct Standing {
     pub rules: Vec<Rule>,
     /// Whether anything the model is given may have been written by a stranger.
     pub outside: bool,
+    /// The tools its connections have for it, by the name models use.
+    pub connected: HashMap<String, Connected>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -254,11 +292,19 @@ impl Standing {
             Reach::Visits(argument) => Some(arguments[argument].as_str().and_then(Site::of)),
             _ => None,
         };
+        let connected = self.connected.get(tool);
+        let rule = connected.map(|tool| tool.rule);
 
-        if self.has(RuleKind::Tool, tool, Effect::Block) {
+        if self.has(RuleKind::Tool, tool, Effect::Block) || rule == Some(ToolRule::Block) {
             return Verdict::Refuse(
                 "Your owner blocked this tool. Don't try to get the same result another way.".into(),
             );
+        }
+
+        match connected {
+            None if is_connected(tool) => return Verdict::Refuse(GONE.into()),
+            Some(connected) if connected.is_news => return Verdict::Refuse(CHANGED.into()),
+            _ => {}
         }
 
         match &site {
@@ -274,6 +320,9 @@ impl Standing {
 
         match (declared.reach, self.mode) {
             (Reach::Unknown, _) => Verdict::Ask,
+            // Nobody has looked at what it does now, so nothing its owner said before covers it...
+            _ if connected.is_some_and(|tool| tool.review != Review::Seen) => Verdict::Ask,
+            _ if rule == Some(ToolRule::Ask) => Verdict::Ask,
             (_, ApprovalMode::Never) => Verdict::Allow,
             // A rule for the site says more than one for the tool...
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.allows(site)) => Verdict::Allow,
@@ -282,7 +331,13 @@ impl Standing {
             (Reach::Looks, _) => Verdict::Allow,
             // These are what planted text aims for, so no rule skips the check...
             (Reach::Lasts(kind), mode) => lasting(kind, self.outside, mode),
-            (Reach::Acts | Reach::Visits(_), _) if self.has(RuleKind::Tool, tool, Effect::Allow) => Verdict::Allow,
+            _ if rule == Some(ToolRule::Allow) => Verdict::Allow,
+            // Another server could get the same name one day, so only a connected tool's own rule allows it...
+            (Reach::Acts | Reach::Visits(_), _)
+                if connected.is_none() && self.has(RuleKind::Tool, tool, Effect::Allow) =>
+            {
+                Verdict::Allow
+            }
             (Reach::Acts | Reach::Visits(_), ApprovalMode::Auto) => Verdict::Review,
             (Reach::Acts | Reach::Visits(_), ApprovalMode::Ask) => Verdict::Ask,
         }
@@ -355,6 +410,11 @@ fn lasting(kind: Lasting, outside: bool, mode: ApprovalMode) -> Verdict {
     }
 }
 
+/// The chat's `whyNotRun` in `resources/js/lib/tools.ts` goes by how these start.
+pub const GONE: &str = "You may not use this tool any more.";
+pub const CHANGED: &str = "This tool works differently now, so it wasn't used. Tell your owner. You get its new description \
+                       with their next message, and then they have to say yes to it.";
+
 fn blocked(site: &Site) -> String {
     // The chat's `whyNotRun` in `resources/js/lib/tools.ts` goes by how these start...
     format!("Your owner blocked {site}. Don't try to reach it another way.")
@@ -375,7 +435,36 @@ mod tests {
     }
 
     fn standing(mode: ApprovalMode, outside: bool, rules: Vec<Rule>) -> Standing {
-        Standing { mode, rules, outside }
+        Standing {
+            mode,
+            rules,
+            outside,
+            connected: HashMap::new(),
+        }
+    }
+
+    const SEARCH: &str = "notes__search";
+
+    fn search(rule: ToolRule, review: Review) -> Connected {
+        Connected {
+            server_id: 3,
+            server: "Notes".to_owned(),
+            tool_id: 7,
+            tool: "search".to_owned(),
+            fingerprint: "a".to_owned(),
+            rule,
+            review,
+            is_news: false,
+        }
+    }
+
+    fn connected(mode: ApprovalMode, tool: Connected, rules: Vec<Rule>) -> Verdict {
+        let standing = Standing {
+            connected: HashMap::from([(SEARCH.to_owned(), tool)]),
+            ..standing(mode, false, rules)
+        };
+
+        standing.decide(SEARCH, &json!({}))
     }
 
     const MODES: [ApprovalMode; 3] = [ApprovalMode::Ask, ApprovalMode::Auto, ApprovalMode::Never];
@@ -689,6 +778,90 @@ mod tests {
                 "{kind:?} {outside}"
             );
             assert_eq!(lasting(kind, outside, Never), Verdict::Allow);
+        }
+    }
+
+    #[test]
+    fn a_connected_tool_goes_by_its_own_rule() {
+        use ApprovalMode::{Ask, Auto, Never};
+
+        for (rule, review, verdicts) in [
+            (
+                ToolRule::Default,
+                Review::Seen,
+                [Verdict::Ask, Verdict::Review, Verdict::Allow],
+            ),
+            (
+                ToolRule::Allow,
+                Review::Seen,
+                [Verdict::Allow, Verdict::Allow, Verdict::Allow],
+            ),
+            (ToolRule::Ask, Review::Seen, [Verdict::Ask, Verdict::Ask, Verdict::Ask]),
+            // Until its owner has looked at it, it asks in every mode...
+            (
+                ToolRule::Allow,
+                Review::Changed,
+                [Verdict::Ask, Verdict::Ask, Verdict::Ask],
+            ),
+            (
+                ToolRule::Default,
+                Review::New,
+                [Verdict::Ask, Verdict::Ask, Verdict::Ask],
+            ),
+        ] {
+            assert_eq!(
+                [Ask, Auto, Never].map(|mode| connected(mode, search(rule, review), Vec::new())),
+                verdicts,
+                "{rule:?} {review:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rule_for_all_nanos_beats_a_connected_tools_own() {
+        let allowed = || search(ToolRule::Allow, Review::Seen);
+        let blocked = || search(ToolRule::Block, Review::Seen);
+        let all = |effect| vec![rule(RuleKind::Tool, SEARCH, effect)];
+
+        for mode in MODES {
+            assert!(matches!(
+                connected(mode, allowed(), all(Effect::Block)),
+                Verdict::Refuse(_)
+            ));
+            assert!(matches!(
+                connected(mode, blocked(), all(Effect::Allow)),
+                Verdict::Refuse(_)
+            ));
+        }
+
+        assert_eq!(connected(ApprovalMode::Auto, allowed(), all(Effect::Ask)), Verdict::Ask);
+        // A name alone allows nothing...
+        assert_eq!(
+            connected(
+                ApprovalMode::Ask,
+                search(ToolRule::Default, Review::Seen),
+                all(Effect::Allow)
+            ),
+            Verdict::Ask
+        );
+    }
+
+    #[test]
+    fn a_connected_tool_the_nano_was_not_told_about_never_runs() {
+        let news = Connected {
+            is_news: true,
+            ..search(ToolRule::Allow, Review::Seen)
+        };
+
+        for mode in MODES {
+            assert_eq!(
+                connected(mode, news.clone(), Vec::new()),
+                Verdict::Refuse(CHANGED.into())
+            );
+            assert_eq!(
+                standing(mode, false, Vec::new()).decide(SEARCH, &json!({})),
+                Verdict::Refuse(GONE.into())
+            );
         }
     }
 }

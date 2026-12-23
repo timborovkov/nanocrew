@@ -1,5 +1,5 @@
 import { describeWhen } from '@/lib/schedules';
-import type { Routine, RoutineRun, When } from '@/lib/types';
+import type { ApprovalMode, Routine, RoutineRun, When } from '@/lib/types';
 
 export interface RoutineForm {
     name: string;
@@ -29,9 +29,19 @@ export function summarise(routine: Routine): string {
     return routine.webhook_id ? `${when}, or by webhook` : when;
 }
 
-/** Whether its mark may be why a run asked for something and never got an answer. */
-export function asksMore({ unchecked, runs }: Routine): boolean {
-    return unchecked && runs.some(({ expired }) => expired);
+/** What it means for a routine's runs that nobody checked it. */
+export const UNTIL_CHECKED: Record<ApprovalMode, string> = {
+    ask: 'Read it before you say yes to what its runs ask for.',
+    auto: 'Until you do, it asks you for what Auto would normally allow.',
+    never: 'On Never ask, it runs before you’ve read it, so read it soon.',
+};
+
+/**
+ * Whether its mark may be why a run asked for something and never got an answer. Only Auto goes by
+ * the mark.
+ */
+export function asksMore({ unchecked, runs }: Routine, mode: ApprovalMode): boolean {
+    return mode === 'auto' && unchecked && runs.some(({ expired }) => expired);
 }
 
 export interface WebhookKey {
