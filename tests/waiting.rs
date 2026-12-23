@@ -875,6 +875,14 @@ async fn a_yes_only_presses_a_button_on_the_page_it_was_for(app: Application) ->
     let opens = || elsewhere("open_page", json!({ "address": "https://example.com/other" }));
     let runs = || elsewhere("run_command", json!({ "command": "agent-browser open example.com" }));
     let lists = || elsewhere("list_files", json!({}));
+    let splits = || {
+        let mut calls = elsewhere(
+            "split_off",
+            json!({ "parts": [{ "name": "Look", "task": "Look around" }] }),
+        );
+        calls.push(says("Looked."));
+        calls
+    };
 
     // What's open once the owner answers, what the nano did meanwhile if anything, and whether it's done,
     // also with an older image...
@@ -888,7 +896,9 @@ async fn a_yes_only_presses_a_button_on_the_page_it_was_for(app: Application) ->
         (counted.clone(), Some(lists()), true, true),
         (counted.clone(), Some(opens()), false, false),
         // A command only gets to the browser with an older image...
-        (counted, Some(runs()), true, false),
+        (counted.clone(), Some(runs()), true, false),
+        // And so may a helper's...
+        (counted, Some(splits()), true, false),
         // What the click would send is what they said yes to, and so is what it's on.
         (page("/cart", &filled), None, false, false),
         (page("/cart", &filled), Some(vec![]), false, false),

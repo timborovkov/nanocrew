@@ -23,6 +23,8 @@ pub struct Runner {
 }
 
 struct Active {
+    /// The group the current run is in, or None for the nano's own chat.
+    group_id: Option<u64>,
     stop: Arc<Notify>,
     /// The runs that have to end. A stop can come so late that the next run has begun.
     stopped: HashSet<u64>,
@@ -36,6 +38,7 @@ struct Active {
 impl Default for Active {
     fn default() -> Self {
         Self {
+            group_id: None,
             stop: Arc::default(),
             stopped: HashSet::new(),
             // Newer than anything the last run sent, so a page drops that...
@@ -52,6 +55,7 @@ pub struct Progress {
     feed: Inject<Feed>,
     nano: Nano,
     run_id: u64,
+    group_id: Option<u64>,
     /// Who the run is for.
     person: Person,
 }
@@ -111,11 +115,12 @@ impl Runner {
         self.with_active(|active| active.get(&nano_id).is_some_and(|worker| !worker.works))
     }
 
-    /// What the nano has written since the last saved step.
-    pub fn draft(&self, nano_id: u64) -> Draft {
+    /// What the nano has written in a chat since the last saved step.
+    pub fn draft(&self, nano_id: u64, group_id: Option<u64>) -> Draft {
         self.with_active(|active| {
             active
                 .get(&nano_id)
+                .filter(|worker| worker.group_id == group_id)
                 .map(|worker| worker.draft.clone())
                 .unwrap_or_else(|| Draft::default().advance())
         })
@@ -171,11 +176,18 @@ impl Worker {
                     return Ok(());
                 };
 
+                self.runner.with_active(|active| {
+                    if let Some(worker) = active.get_mut(&self.nano_id) {
+                        worker.group_id = run.group_id;
+                    }
+                });
+
                 let progress = Progress {
                     runner: self.runner.clone(),
                     feed: laravel::resolve::<Feed>().await?,
                     nano: nano.clone(),
                     run_id: run.id,
+                    group_id: run.group_id,
                     person: (&run).into(),
                 };
 
@@ -236,6 +248,7 @@ impl Progress {
             Audience::Space(self.nano.space_id),
             FeedEvent::Draft {
                 nano_id: self.nano.id,
+                group_id: self.group_id,
                 draft,
             },
         );

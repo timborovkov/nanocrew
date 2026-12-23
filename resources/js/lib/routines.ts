@@ -1,3 +1,4 @@
+import { stricter } from '@/lib/approvals';
 import { describeWhen } from '@/lib/schedules';
 import { dateAndTime } from '@/lib/time';
 import type { ApprovalMode, Routine, RoutineRun, When } from '@/lib/types';
@@ -52,6 +53,28 @@ export const UNTIL_CHECKED: Record<ApprovalMode, string> = {
     auto: 'Until you do, it asks you for what Auto would normally allow.',
     never: 'On Never ask, it runs before you’ve read it, so read it soon.',
 };
+
+/** When a routine's runs ask. Never less often than those of the nano that asked for it. */
+export function runMode(own: ApprovalMode, routine?: Pick<Routine, 'on_behalf'>): ApprovalMode {
+    return stricter(own, routine?.on_behalf?.mode ?? own);
+}
+
+/** Whether its owner has yet to say that it's what they want. */
+export function isUnchecked(routine?: Routine): routine is Routine {
+    return !!routine && (routine.unchecked || !!routine.on_behalf);
+}
+
+/** What it means for a routine's runs that another nano asked for it. */
+export function askedFor({ name, mode }: { name: string; mode: ApprovalMode }): string {
+    switch (mode) {
+        case 'ask':
+            return `${name} asked for this, so its runs ask you before they do something.`;
+        case 'auto':
+            return `${name} asked for this, so a model checks what its runs do.`;
+        default:
+            return `${name} asked for this, so its runs ask you before they use a connection that ${name} can’t.`;
+    }
+}
 
 /**
  * Whether its mark may be why a run asked for something and never got an answer. Only Auto goes by

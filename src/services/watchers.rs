@@ -3,24 +3,24 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::container::singleton;
 
-use crate::models::{Nano, Person};
+use crate::models::{ChatId, Person};
 
 /// Which chats are open in front of whom, so nothing has to tell them about it. The page holds a
 /// connection for as long as it can be seen and has the focus.
 #[derive(Clone, Default)]
 pub struct Watchers {
-    counts: Arc<Mutex<HashMap<(Person, u64), usize>>>,
+    counts: Arc<Mutex<HashMap<(Person, ChatId), usize>>>,
 }
 
 /// One page that's looking. Dropping it ends that.
 pub struct Watching {
     watchers: Watchers,
-    key: (Person, u64),
+    key: (Person, ChatId),
 }
 
 impl Watchers {
-    pub fn watch(&self, person: impl Into<Person>, nano: &Nano) -> Watching {
-        let key = (person.into(), nano.id);
+    pub fn watch(&self, person: impl Into<Person>, chat: ChatId) -> Watching {
+        let key = (person.into(), chat);
         *self.lock().entry(key).or_default() += 1;
 
         Watching {
@@ -29,11 +29,11 @@ impl Watchers {
         }
     }
 
-    pub fn is_watched(&self, person: impl Into<Person>, nano: &Nano) -> bool {
-        self.lock().contains_key(&(person.into(), nano.id))
+    pub fn is_watched(&self, person: impl Into<Person>, chat: ChatId) -> bool {
+        self.lock().contains_key(&(person.into(), chat))
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(Person, u64), usize>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(Person, ChatId), usize>> {
         self.counts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

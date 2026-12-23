@@ -3,8 +3,9 @@ use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
 
 use super::super::NanoAgent;
+use crate::actions::delegation;
 use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved};
-use crate::models::{Person, Routine, When};
+use crate::models::{OnBehalf, Person, Routine, When};
 
 /// Set up a routine: something you do by yourself later, once or again and again. Use it for
 /// requests like "every weekday at 8, summarise the news" and "remind me in 20 minutes".
@@ -33,7 +34,7 @@ pub async fn create_routine(
             name,
             instruction,
             &when,
-            author(agent, approved),
+            author(agent, approved).await?,
         )
         .await?,
     )
@@ -99,7 +100,7 @@ pub async fn change_routine(
 
     outcome(
         agent,
-        routines::change(&routine, agent.gate.person(), &change, author(agent, approved)).await?,
+        routines::change(&routine, agent.gate.person(), &change, author(agent, approved).await?).await?,
     )
     .await
 }
@@ -152,12 +153,23 @@ fn written(text: &str) -> laravel::Result<&str> {
 
 /// On Auto the checking model may have passed it, but only the owner's own yes makes it clean. Its runs
 /// may act on what it says without asking them.
-fn author(agent: &NanoAgent, approved: bool) -> Author {
-    Author::Nano {
+///
+/// Those runs come later, when nobody can tell any more who asked, so that's saved with it.
+async fn author(agent: &NanoAgent, approved: bool) -> laravel::Result<Author> {
+    let on_behalf = match &agent.team {
+        Some(team) => delegation::on_behalf(&team.run).await?,
+        None => None,
+    };
+
+    Ok(Author::Nano {
         in_routine: agent.in_routine,
         after_outside: agent.gate.has_outside(),
         approved,
-    }
+        on_behalf: on_behalf.map(|on_behalf| OnBehalf {
+            mode: agent.gate.mode(),
+            ..on_behalf
+        }),
+    })
 }
 
 /// A routine that nobody checked brings in whatever it was made from, however clean the chat was. So

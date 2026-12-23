@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
-use laravel::db;
+use laravel::db::{self, Json};
 use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::routine_runs::MAX_FAILURES;
 use crate::actions::{previews, routines};
-use crate::models::{Nano, Person, RunStatus, User, When};
+use crate::models::{Nano, OnBehalf, Person, RunStatus, User, When};
 
 const MAX_RUNS: u64 = 10;
 
@@ -29,6 +29,8 @@ pub struct Card {
     /// it came from someone else.
     unchecked: bool,
     by_nano: bool,
+    /// The nano that asked for it. Its runs go by what that one may do too.
+    on_behalf: Option<Json<OnBehalf>>,
     when: When,
     active: bool,
     to_telegram: bool,
@@ -99,6 +101,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Vec
             by_nano: routine.written_by_nano,
             when: routine.schedule.written(&routines::zone(&routine).await?),
             unchecked: routine.is_marked(),
+            on_behalf: routine.on_behalf,
             webhook_version: routine.webhook_version,
             runs: history.remove(&routine.id).unwrap_or_default(),
             gave_up: !routine.active && routine.failures >= MAX_FAILURES,

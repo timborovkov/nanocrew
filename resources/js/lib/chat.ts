@@ -1,7 +1,11 @@
-import type { Chat, Draft, Entry, ToolUse } from '@/lib/types';
+import { wantsTakeover } from '@/lib/screen';
+import type { Card, Chat, Draft, Entry, ToolUse } from '@/lib/types';
 
 /** Everything to show in a chat: what's saved, then what the nano is writing right now. */
-export function currentEntries(chat: Chat, streamed: Draft | undefined): Entry[] {
+export function currentEntries(
+    chat: Pick<Chat, 'entries' | 'draft'>,
+    streamed: Draft | undefined,
+): Entry[] {
     const draft = streamed && streamed.version > chat.draft.version ? streamed : chat.draft;
     const drafted = matchDrafted(chat.entries, draft.tools);
     const saved = new Set([...drafted.values()].map(({ id }) => id));
@@ -72,4 +76,29 @@ function isSameCall(saved: ToolUse, drafted: ToolUse): boolean {
     }
 
     return !isOver && JSON.stringify(saved.arguments) === JSON.stringify(drafted.arguments);
+}
+
+/** What waits for whoever is looking. Other people's are only theirs to answer. */
+export function ownCards(cards: Card[]): Card[] {
+    return cards.filter(({ person }) => person === null);
+}
+
+/** What a chat needs its owner for. */
+export function cardStatus(cards: Card[]): string {
+    return cards.every(({ questions }) => wantsTakeover(questions)) ? 'Needs you' : 'Needs your OK';
+}
+
+/** How a chat stands, in a word or two. */
+export function chatStatus({ cards, working, teamwork }: Chat): string {
+    const own = ownCards(cards);
+
+    if (own.length > 0) {
+        return cardStatus(own);
+    }
+
+    if (working) {
+        return 'Working';
+    }
+
+    return teamwork.waiting_for.length > 0 ? 'Waiting' : 'Ready';
 }

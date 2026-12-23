@@ -1,6 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 
-import { alsoHeld, cardOf, offered, question, reasons, ruleScope, ruleSite } from '@/lib/approvals';
+import {
+    alsoHeld,
+    cardOf,
+    offered,
+    question,
+    reasons,
+    ruleScope,
+    ruleSite,
+    stricter,
+} from '@/lib/approvals';
 import type { Card, Question, ToolUse } from '@/lib/types';
 
 const asked = (tool: string, reason: string | null = null): Question => ({
@@ -10,6 +19,7 @@ const asked = (tool: string, reason: string | null = null): Question => ({
     reason,
     entry: null,
     outdated: false,
+    lent: false,
 });
 
 describe('question', () => {
@@ -37,8 +47,15 @@ describe('for a connected tool', () => {
         expect(scope).toContain('(notes__find_page)');
         expect(scope).toContain('if the tool changes');
         expect(scope).toContain('under Connections');
+        expect(scope).toContain('when a nano that can’t use it asks one that can');
         expect(offered({ kind: 'site', value: 'a.test' }, [notes]).scope).toContain('Approvals');
     });
+});
+
+test('the stricter mode leaves more to the owner', () => {
+    expect(stricter('never', 'ask')).toBe('ask');
+    expect(stricter('auto', 'never')).toBe('auto');
+    expect(stricter('never', 'never')).toBe('never');
 });
 
 describe('reasons', () => {
@@ -115,6 +132,7 @@ test('cardOf finds the card of a call without a result', () => {
         person: null,
         questions: [asked('run_command')],
         offer: null,
+        errand: null,
     });
 
     expect(cardOf(use, [card(1), card(12)])?.message_id).toBe(12);

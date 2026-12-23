@@ -42,7 +42,12 @@ pub enum FeedEvent {
     /// The spaces this person is in are others now.
     Moved,
     /// What a nano is writing right now, before it's saved.
-    Draft { nano_id: u64, draft: Draft },
+    Draft {
+        nano_id: u64,
+        /// The group it writes in, or None for its own chat.
+        group_id: Option<u64>,
+        draft: Draft,
+    },
 }
 
 impl Feed {
@@ -139,8 +144,13 @@ impl Following {
             }
 
             return Ok(Some(match event {
-                FeedEvent::Draft { nano_id, draft } => FeedEvent::Draft {
+                FeedEvent::Draft {
                     nano_id,
+                    group_id,
+                    draft,
+                } => FeedEvent::Draft {
+                    nano_id,
+                    group_id,
                     draft: draft.seen_by(self.person),
                 },
                 event => event,

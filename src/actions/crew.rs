@@ -36,31 +36,38 @@ pub struct Archived {
     glyph: u32,
 }
 
+/// What a chat in the sidebar is up to.
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Status {
+pub enum Status {
     Ready,
     Working,
     /// For an answer from whoever is looking.
     Waiting,
+    /// All it waits for is that its owner uses its browser.
+    Takeover,
 }
 
 impl Status {
-    fn of(nano_id: u64, unfinished: &[Run], viewer: Person) -> Self {
+    /// What these unfinished runs come to, for whoever is looking.
+    pub fn of<'a>(unfinished: impl IntoIterator<Item = &'a Run>, viewer: Person) -> Self {
+        let mut found = Self::Ready;
         // Someone else's card doesn't keep it from working...
-        let is_own = |run: &Run| Person::from(run) == viewer;
-        let mut runs = unfinished
-            .iter()
-            .filter(|run| run.nano_id == nano_id && (run.status != RunStatus::Waiting || is_own(run)))
-            .peekable();
+        let unfinished = unfinished
+            .into_iter()
+            .filter(|run| run.status != RunStatus::Waiting || Person::from(*run) == viewer);
 
-        if runs.peek().is_none() {
-            Self::Ready
-        } else if runs.any(|run| run.status == RunStatus::Waiting) {
-            Self::Waiting
-        } else {
-            Self::Working
+        for run in unfinished {
+            found = match (run.status, found) {
+                (RunStatus::Waiting, Self::Waiting) => Self::Waiting,
+                (RunStatus::Waiting, _) if run.only_wants_takeover() => Self::Takeover,
+                (RunStatus::Waiting, _) => Self::Waiting,
+                (_, Self::Ready) => Self::Working,
+                (_, found) => found,
+            };
         }
+
+        found
     }
 }
 
@@ -69,12 +76,18 @@ struct Latest {
     conversation_id: String,
     role: String,
     content: String,
+    /// The nano whose words these are, if another one sent them.
+    sender: Option<String>,
     routine: Option<String>,
     created_at: Timestamp,
 }
 
 impl Latest {
     fn preview(&self) -> String {
+        if let Some(sender) = &self.sender {
+            return format!("Message from {sender}");
+        }
+
         // Nobody wrote its instruction as a message...
         if let Some(name) = self.routine.as_ref().filter(|_| self.role == "user") {
             return format!("Routine started: {name}");
@@ -106,8 +119,12 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
 
     // Looks back from the end of each chat, because a chat can hold years of messages...
     let latest: Vec<Latest> = db::query!(
-        "SELECT conversation_id, role, content, json_extract(meta, '$.routine') AS routine, created_at
-        FROM agent_conversation_messages WHERE id IN (
+        "SELECT latest.conversation_id, latest.role, latest.content, latest.created_at,
+            json_extract(latest.meta, '$.routine') AS routine,
+            CASE json_extract(latest.meta, '$.trigger') WHEN 'answer' THEN exchanges.asked_name ELSE exchanges.asker_name END AS sender
+        FROM agent_conversation_messages AS latest
+        LEFT JOIN exchanges ON latest.role = 'user' AND exchanges.id = json_extract(latest.meta, '$.exchange_id')
+        WHERE latest.id IN (
             SELECT (
                 SELECT messages.id FROM agent_conversation_messages AS messages
                 WHERE messages.conversation_id = nanos.conversation_id
@@ -127,6 +144,11 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
         .into_iter()
         .map(|nano| {
             let latest = latest.remove(&nano.conversation_id);
+            // A group shows what waits for the owner there...
+            let runs = unfinished
+                .iter()
+                .filter(|run| run.nano_id == nano.id)
+                .filter(|run| run.group_id.is_none() || run.status != RunStatus::Waiting);
 
             Member {
                 id: nano.id,
@@ -134,7 +156,7 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
                 role: nano.role,
                 color: nano.color,
                 glyph: nano.glyph,
-                status: Status::of(nano.id, &unfinished, viewer),
+                status: Status::of(runs, viewer),
                 at: latest.as_ref().map(|message| message.created_at),
                 preview: latest.map_or_else(String::new, |message| message.preview()),
             }

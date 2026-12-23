@@ -7,7 +7,8 @@ import type { Draft, FeedEvent } from '@/lib/types';
 const RELOAD_DELAY = 80;
 const RETRY_DELAY = 3000;
 
-const drafts = new Map<number, Draft>();
+/** What nanos are writing, by nano and chat. Replaced on every change, so React sees it. */
+let drafts: ReadonlyMap<string, Draft> = new Map();
 const listeners = new Set<() => void>();
 
 /** What reloads the props that only some pages show, next to the ones that are always live. */
@@ -33,7 +34,7 @@ function openFeed(): () => void {
         const event = JSON.parse(message.data) as FeedEvent;
 
         if (event.type === 'draft') {
-            drafts.set(event.nano_id, event.draft);
+            drafts = new Map(drafts).set(draftKey(event.nano_id, event.group_id), event.draft);
             notify();
 
             return;
@@ -41,7 +42,7 @@ function openFeed(): () => void {
 
         // Draft versions start over with the server, so old ones mean nothing now...
         if (event.type === 'connected') {
-            drafts.clear();
+            drafts = new Map();
             notify();
         }
 
@@ -150,6 +151,7 @@ const LIVE_PROPS = [
     'spaces',
     'nanos',
     'crew',
+    'groups',
     'archived',
     'chat',
     'services',
@@ -162,6 +164,8 @@ const LIVE_PROPS = [
     'isShared',
     'approvalModel',
     'approvalRules',
+    'group',
+    'groupChat',
     'pages',
     'page',
     'shown',
@@ -186,9 +190,24 @@ function subscribe(listener: () => void): () => void {
     return () => listeners.delete(listener);
 }
 
-/** What a nano is writing right now, as streamed to this page. */
+function draftKey(nanoId: number, groupId: number | null): string {
+    return `${nanoId}/${groupId ?? ''}`;
+}
+
+/** What a nano is writing in its own chat right now, as streamed to this page. */
 export function useDraft(nanoId: number): Draft | undefined {
-    const read = useCallback(() => drafts.get(nanoId), [nanoId]);
+    const read = useCallback(() => drafts.get(draftKey(nanoId, null)), [nanoId]);
 
     return useSyncExternalStore(subscribe, read, () => undefined);
+}
+
+/** The same for everyone in a group. Returns a function that finds one nano's draft. */
+export function useGroupDrafts(groupId: number): (nanoId: number) => Draft | undefined {
+    const current = useSyncExternalStore(
+        subscribe,
+        () => drafts,
+        () => drafts,
+    );
+
+    return (nanoId) => current.get(draftKey(nanoId, groupId));
 }

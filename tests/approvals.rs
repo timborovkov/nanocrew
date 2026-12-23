@@ -645,6 +645,7 @@ async fn changing_an_instruction_decides_again_whose_it_is(_app: Application) ->
         in_routine: false,
         after_outside,
         approved,
+        on_behalf: None,
     };
     let Saved::Done(routine) =
         routines::add(&nano, owner(&nano).await?, "Files", "One", &when, by(false, false)).await?
@@ -665,7 +666,7 @@ async fn changing_an_instruction_decides_again_whose_it_is(_app: Application) ->
             instruction: Some(instruction.to_owned()),
             ..Change::default()
         };
-        routines::change(&routine, &*routine, &change, author).await?;
+        routines::change(&routine, &*routine, &change, author.clone()).await?;
 
         let now = Routine::find_or_fail(routine.id).await?;
         assert_eq!(now.written_after_outside, marked, "{instruction}");
@@ -687,6 +688,7 @@ async fn what_a_webhook_sent_is_checked_as_a_strangers_words(app: Application) -
                 in_routine: false,
                 after_outside: false,
                 approved: false,
+                on_behalf: None,
             },
             body.to_owned(),
             "Nobody asked for this.",
@@ -1334,6 +1336,8 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "change_routine" => json!({ "id": 1, "current_name": "Tea", "active": false }),
             "delete_routine" => json!({ "id": 1, "name": "Tea" }),
             "list_routines" | "list_pages" => json!({}),
+            "ask_nano" => json!({ "id": 1, "request": "Say tea." }),
+            "split_off" => json!({ "parts": [{ "name": "Tea", "task": "Say tea." }] }),
             "make_page" => json!({ "title": "Tea", "blocks": [{ "kind": "text", "text": "Tea" }] }),
             "change_page" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
             "look_at_page" => json!({ "id": 1 }),
@@ -1345,6 +1349,8 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
         };
         let sandbox = app.swap(Sandbox::fake_that_never_finishes());
         let (user, nano) = nano(ApprovalMode::Never).await?;
+        // Someone to ask...
+        Nano::factory().of(&user).create().await?;
         let step = slow_step(tool, arguments);
         // This one always pauses for its owner, so what comes after is a prompt of its own...
         let fake = if tool == "request_takeover" {

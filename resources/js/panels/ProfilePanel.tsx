@@ -25,6 +25,7 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
@@ -91,6 +92,7 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
             <Approvals nano={nano} />
             <Notifications nano={nano} />
             <NanoModel nano={nano} />
+            <Introduction nano={nano} />
             <NanoUsage nano={nano} />
             <Instructions nano={nano} />
         </div>
@@ -170,7 +172,7 @@ function Notifications({ nano }: { nano: Nano }) {
     );
 }
 
-type TextField = 'name' | 'role' | 'job';
+type TextField = 'name' | 'role' | 'job' | 'introduction';
 
 /**
  * One text of the profile, saved when they leave it or the page.
@@ -285,6 +287,35 @@ function InlineText({ nano, field, label, maxLength, placeholder, className }: I
             />
             {error && <Problem id={id} text={error} onReload={reset} />}
         </>
+    );
+}
+
+/** Other nanos choose whom to ask by this line. */
+function Introduction({ nano }: { nano: Nano }) {
+    const id = useId();
+    const { value, change, save, error, reset } = useProfileText(nano, 'introduction');
+
+    return (
+        <div className="space-y-1.5">
+            <Label htmlFor={id}>How other nanos see it</Label>
+            <Input
+                id={id}
+                value={value}
+                maxLength={200}
+                placeholder={nano.role || 'What to ask it for, in one line'}
+                aria-invalid={Boolean(error)}
+                aria-describedby={`${id}-note`}
+                onChange={(event) => change(event.target.value)}
+                onBlur={save}
+            />
+            {error ? (
+                <Problem id={`${id}-note`} text={error} onReload={reset} />
+            ) : (
+                <p id={`${id}-note`} className="text-body-sm text-muted-foreground">
+                    Your other nanos read this to decide what to ask it for.
+                </p>
+            )}
+        </div>
     );
 }
 
@@ -405,7 +436,7 @@ function useWhenIdle(nano: Nano) {
 function Busy({ nano }: { nano: Nano }) {
     return (
         <p role="alert" className="text-body-sm text-destructive">
-            {nano.name} is working. Stop it, or try again when it’s done.
+            {nano.name} is working. Stop it here or in its group, or try again when it’s done.
         </p>
     );
 }

@@ -2,8 +2,8 @@ use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 
 use crate::actions::spaces::{self, SpaceCard};
-use crate::actions::{crew, models};
-use crate::models::{Nano, User};
+use crate::actions::{crew, groups, models};
+use crate::models::{Group, Nano, User};
 use crate::services::own_sites;
 
 use super::is_shared_page;
@@ -31,9 +31,13 @@ impl inertia::Middleware for HandleInertiaRequests {
             Some(user) => Some(shown(request, user).await?),
             None => None,
         };
-        let (crew, archived) = match (&space, &user) {
-            (Some(space), Some(user)) => (crew::load(space.id, user).await?, crew::archived(space.id).await?),
-            _ => (Vec::new(), Vec::new()),
+        let (crew, groups, archived) = match (&space, &user) {
+            (Some(space), Some(user)) => (
+                crew::load(space.id, user).await?,
+                groups::list(space.id, user).await?,
+                crew::archived(space.id).await?,
+            ),
+            _ => (Vec::new(), Vec::new(), Vec::new()),
         };
 
         let main_model = match &user {
@@ -49,6 +53,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             space => space,
             spaces => spaces,
             crew => crew,
+            groups => groups,
             archived => archived,
             mainModel => main_model,
             timezone => timezone,
@@ -66,15 +71,20 @@ impl inertia::Middleware for HandleInertiaRequests {
     }
 }
 
-/// The space a page is about: the one its nano is in, or the one they opened last.
+/// The space a page is about: the one its nano or group is in, or the one they opened last.
 async fn shown(request: &Request, user: &User) -> laravel::Result<SpaceCard> {
+    let id = |name: &str| request.route(name).and_then(|id| id.parse::<u64>().ok());
     // Two tabs can show nanos from two spaces...
-    if let Some(id) = request.route("nano").and_then(|id| id.parse::<u64>().ok())
-        && let Some(nano) = Nano::find(id).await?
-        && let Some(space) = spaces::of(user)
-            .await?
-            .into_iter()
-            .find(|space| space.id == nano.space_id)
+    let space_id = if let Some(id) = id("nano") {
+        Nano::find(id).await?.map(|nano| nano.space_id)
+    } else if let Some(id) = id("group") {
+        Group::find(id).await?.map(|group| group.space_id)
+    } else {
+        None
+    };
+
+    if let Some(space_id) = space_id
+        && let Some(space) = spaces::of(user).await?.into_iter().find(|space| space.id == space_id)
     {
         return Ok(space);
     }

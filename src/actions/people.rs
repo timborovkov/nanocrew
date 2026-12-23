@@ -5,10 +5,11 @@
 use std::collections::HashMap;
 
 use laravel::db;
+use laravel::time::Timestamp;
 
 use crate::actions::history;
 use crate::actions::transcripts::Transcript;
-use crate::models::{Memory, Nano, Person, Routine};
+use crate::models::{Group, Memory, Nano, Person, Routine};
 
 /// The name of a run's person, and which person that is.
 #[derive(Clone, Debug, PartialEq, Eq, db::FromRow)]
@@ -34,38 +35,65 @@ pub async fn writers(run_ids: &[u64]) -> laravel::Result<HashMap<u64, Writer>> {
 }
 
 /// Whether a nano may read anything that someone other than this person wrote, or had it write: in the
-/// chat, its memory, its routines or its own profile.
+/// chat, its memory, its routines, its own profile or what it hears about the others here.
 ///
 /// It's worked out from what's there now, whether or not the next step really shows it.
 pub async fn others_wrote(nano: &Nano, person: Person, transcript: &Transcript) -> laravel::Result<bool> {
-    if nano.is_described_by_others(person) {
-        return Ok(true);
-    }
+    Ok(others_since(nano, person, transcript).await?.is_some())
+}
 
+/// When the newest of that was written.
+pub async fn others_since(nano: &Nano, person: Person, transcript: &Transcript) -> laravel::Result<Option<Timestamp>> {
     let writers = writers(&transcript.every_run()).await?;
+    let said = transcript.others_since(person, &writers);
 
-    if transcript.has_words_of_others(person, &writers) {
-        return Ok(true);
-    }
+    let profile = nano.is_described_by_others(person).then_some(nano.updated_at);
+    let others_here = Nano::query()
+        .filter(Nano::space_id.eq(nano.space_id))
+        .filter(Nano::id.ne(nano.id))
+        .filter(Nano::archived_at.is_null())
+        .get()
+        .await?;
+    let others_here = others_here
+        .iter()
+        .filter(|other| other.is_introduced_by_others(person))
+        .map(|other| other.updated_at)
+        .max();
+    let group = match transcript.group_id() {
+        Some(id) => Group::find(id).await?,
+        None => None,
+    };
+    let group = group
+        .filter(|group| group.name_by != Some(person.id()))
+        .map(|group| group.updated_at);
 
     let of_nano = Memory::nano_id.is_null() | Memory::nano_id.eq(Some(nano.id));
     let in_memory = Memory::query()
         .filter(Memory::space_id.eq(nano.space_id))
         .filter(of_nano)
         .filter(Memory::writer_id.ne(person.id()))
-        .exists()
-        .await?;
+        .order_by(Memory::updated_at.desc())
+        .first()
+        .await?
+        .map(|memory| memory.updated_at);
+    let routine = Routine::query()
+        .filter(Routine::nano_id.eq(nano.id))
+        .filter(Routine::user_id.ne(person.id()))
+        .order_by(Routine::updated_at.desc())
+        .first()
+        .await?
+        .map(|routine| routine.updated_at);
+    let ran = history::recent_runs(nano).await?;
+    let ran = ran
+        .iter()
+        .filter(|run| Person::from(*run) != person)
+        .map(|run| run.updated_at)
+        .max();
 
-    Ok(in_memory
-        || Routine::query()
-            .filter(Routine::nano_id.eq(nano.id))
-            .filter(Routine::user_id.ne(person.id()))
-            .exists()
-            .await?
-        || history::recent_runs(nano)
-            .await?
-            .iter()
-            .any(|run| Person::from(run) != person))
+    Ok([said, profile, others_here, group, in_memory, routine, ran]
+        .into_iter()
+        .flatten()
+        .max())
 }
 
 /// What a nano hears about who it works for, when it isn't only this person's.
@@ -83,10 +111,14 @@ pub fn guide(name: &str) -> String {
 /// Someone else's message, as the model reads it.
 pub fn quoted(name: &str, person_id: u64, text: &str) -> String {
     format!(
-        "<message from=\"{}\" person=\"{person_id}\">\n{}\n</message>",
-        plain(name),
+        "{}\n{}\n</message>",
+        opening(name, person_id),
         text.replace('<', "&lt;")
     )
+}
+
+pub fn opening(name: &str, person_id: u64) -> String {
+    format!("<message from=\"{}\" person=\"{person_id}\">", plain(name))
 }
 
 /// A name that can't end its quotes or its line and go on as something else.

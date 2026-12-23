@@ -3,7 +3,7 @@ use laravel::model::{create, update};
 use laravel::prelude::Inject;
 use laravel::time::Timestamp;
 
-use crate::actions::{routine_runs, routines, runs, steering, uploads, waiting};
+use crate::actions::{delegation, groups, helpers, routine_runs, routines, runs, steering, uploads, waiting};
 use crate::models::{Color, LeftoverComputer, Memory, Nano, Person, Run, RunStatus, UsageRecord, User};
 use crate::services::sandbox::Sandbox;
 
@@ -25,6 +25,7 @@ pub struct Edit {
     pub name: Option<String>,
     pub role: Option<String>,
     pub job: Option<String>,
+    pub introduction: Option<String>,
     pub color: Option<Color>,
     pub glyph: Option<u32>,
     /// What the text being changed said when the owner started on it.
@@ -95,6 +96,7 @@ pub async fn edit(nano: &Nano, person: impl Into<Person>, edit: &Edit) -> larave
             (&edit.name, &nano.name),
             (&edit.role, &nano.role),
             (&edit.job, &nano.job),
+            (&edit.introduction, &nano.introduction),
         ]
         .into_iter()
         .any(|(new, now)| {
@@ -108,24 +110,28 @@ pub async fn edit(nano: &Nano, person: impl Into<Person>, edit: &Edit) -> larave
 
         let mut nano = nano;
         let (name, role, job) = (nano.name.clone(), nano.role.clone(), nano.job.clone());
+        let introduction = nano.introduction.clone();
         let (color, glyph) = (nano.color, nano.glyph);
         let by = |new: &Option<String>, now: &str, by: Option<u64>| match new {
             Some(new) if new != now => Some(person.id()),
             _ => by,
         };
-        let (name_by, role_by, job_by) = (
+        let (name_by, role_by, job_by, introduction_by) = (
             by(&edit.name, &name, nano.name_by),
             by(&edit.role, &role, nano.role_by),
             by(&edit.job, &job, nano.job_by),
+            by(&edit.introduction, &introduction, nano.introduction_by),
         );
 
         update!(nano {
             name: edit.name.clone().unwrap_or(name),
             role: edit.role.clone().unwrap_or(role),
             job: edit.job.clone().unwrap_or(job),
+            introduction: edit.introduction.clone().unwrap_or(introduction),
             name_by: name_by,
             role_by: role_by,
             job_by: job_by,
+            introduction_by: introduction_by,
             color: edit.color.unwrap_or(color),
             glyph: edit.glyph.unwrap_or(glyph),
         })
@@ -141,9 +147,14 @@ pub async fn edit(nano: &Nano, person: impl Into<Person>, edit: &Edit) -> larave
 ///
 /// The caller holds `Runner::reserve`, so nothing is running.
 pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
-    db::transaction(async |_tx| {
+    let aftermath = db::transaction(async |_tx| {
         // Nobody will answer these now, and they never ran...
         waiting::close_all(nano).await?;
+
+        // After a restart, a run that was cut off may still have some...
+        for run in &runs::unfinished(vec![nano.id]).await? {
+            helpers::end_with(run, RunStatus::Stopped).await?;
+        }
 
         update!(Nano::query().filter(Nano::id.eq(nano.id)) {
             archived_at: laravel::now(),
@@ -162,9 +173,12 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
         .await?;
 
         routines::set_aside(nano).await?;
-        steering::let_go(nano).await
+        steering::let_go(nano).await?;
+        delegation::leave(nano, "archived").await
     })
     .await?;
+
+    aftermath.carry_out().await?;
 
     // Commands can leave programs running in the background. Its files stay...
     if let Err(error) = sandbox.interrupt(&nano.sandbox).await {
@@ -212,21 +226,17 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
         })
         .await?;
 
-        db::table("agent_conversation_messages")
-            .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
-            .delete()
-            .await?;
+        let aftermath = delegation::leave(&nano, "deleted").await?;
 
-        db::table("agent_conversations")
-            .filter(db::col("id").eq(nano.conversation_id.as_str()))
-            .delete()
-            .await?;
+        groups::leave_all(&nano).await?;
+        groups::forget_conversation(&nano.conversation_id).await?;
+        nano.delete().await?;
 
         if removed.is_err() {
-            create!(LeftoverComputer { sandbox: &nano.sandbox }).await?;
+            create!(LeftoverComputer { sandbox: &name }).await?;
         }
 
-        nano.delete().await
+        Ok(aftermath)
     })
     .await;
 
@@ -235,7 +245,7 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
         sandbox.unretire(&name).await;
     }
 
-    deleted?;
+    deleted?.carry_out().await?;
 
     // Afterwards, so a file sent meanwhile has no nano to belong to and cleans up after itself...
     uploads::remove_all(nano_id).await

@@ -7,7 +7,7 @@ use laravel::model::update;
 use serde_json::json;
 
 use crate::actions::transcripts::{self, Transcript, interrupted};
-use crate::actions::{approvals, people, unread_tools};
+use crate::actions::{approvals, groups, people, unread_tools};
 use crate::ai::skills;
 use crate::models::{Nano, Person, Run, RunStatus, Trigger};
 
@@ -110,6 +110,8 @@ struct Row {
     role: String,
     content: String,
     payload: String,
+    /// Whether someone wrote it in a group.
+    in_group: Option<bool>,
     /// Who wrote it, for a message.
     writer_id: Option<u64>,
     writer: Option<String>,
@@ -131,7 +133,11 @@ impl Row {
         if message.role == Role::User {
             for part in &mut message.content {
                 if let ContentPart::Text { text } = part {
-                    *text = people::quoted(name, writer_id, &skills::without(&self.content, text));
+                    *text = if self.in_group == Some(true) {
+                        groups::told_before(name, writer_id, &self.content, text)
+                    } else {
+                        people::quoted(name, writer_id, &skills::without(&self.content, text))
+                    };
                 }
             }
         }
@@ -366,6 +372,7 @@ async fn own_before(nano: &Nano, run: &Run, end: u64) -> laravel::Result<Vec<Row
 
     db::query!(
         "SELECT messages.id, messages.role, messages.content, messages.payload,
+            json_extract(messages.meta, '$.trigger') = 'group' AS in_group,
             users.id AS writer_id, users.name AS writer
         FROM agent_conversation_messages AS messages
         LEFT JOIN runs ON runs.id = {run_id}
@@ -395,6 +402,7 @@ async fn said(nano: &Nano, end: u64, limit: u64) -> laravel::Result<Vec<Row>> {
 
     db::query!(
         "SELECT messages.id, messages.role, messages.content, messages.payload,
+            json_extract(messages.meta, '$.trigger') = 'group' AS in_group,
             users.id AS writer_id, users.name AS writer
         FROM (
             SELECT id, role, content, payload, meta FROM agent_conversation_messages
@@ -408,19 +416,20 @@ async fn said(nano: &Nano, end: u64, limit: u64) -> laravel::Result<Vec<Row>> {
     .await
 }
 
-/// The runs of routines that a nano gets to see, newest first. Once a routine is gone, only its name
-/// is left to tell them apart.
+/// The runs of routines that a nano gets to see, newest first. In a group, it sees none. Once a
+/// routine is gone, only its name is left to tell them apart.
 ///
 /// It steps from routine to routine in the index, because one with a busy webhook can have a great
 /// many runs. `Transcript::load` does the same.
 pub async fn recent_runs(nano: &Nano) -> laravel::Result<Vec<Run>> {
-    let nano_id = nano.id;
+    let (nano_id, conversation_id) = (nano.id, nano.conversation_id.as_str());
 
     db::query!(
         "SELECT * FROM runs WHERE id IN (
             WITH RECURSIVE each(routine) AS (
                 SELECT MIN(COALESCE(routine_id, routine_name)) FROM runs
                 WHERE nano_id = {nano_id} AND trigger = 'routine'
+                AND EXISTS (SELECT 1 FROM nanos WHERE id = {nano_id} AND conversation_id = {conversation_id})
                 UNION ALL
                 SELECT (
                     SELECT MIN(COALESCE(routine_id, routine_name)) FROM runs
@@ -450,6 +459,7 @@ async fn what_routines_did(nano: &Nano, end: u64, person: Person) -> laravel::Re
         let run_id = run.id;
         let mut rows: Vec<Row> = db::query!(
             "SELECT messages.id, messages.role, messages.content, messages.payload,
+            json_extract(messages.meta, '$.trigger') = 'group' AS in_group,
                 users.id AS writer_id, users.name AS writer
             FROM agent_conversation_messages AS messages
             LEFT JOIN runs ON runs.id = {run_id}
@@ -482,6 +492,7 @@ async fn what_routines_did(nano: &Nano, end: u64, person: Person) -> laravel::Re
             role: "summary".to_owned(),
             content,
             payload: String::new(),
+            in_group: None,
             writer_id: None,
             writer: None,
         });
@@ -585,17 +596,24 @@ pub async fn note_outside(nano: &Nano, run: &mut Run) -> laravel::Result<()> {
     // These can still be looked at, so they don't count for good like the rest...
     unread_tools::carry_over(run, &in_sight).await?;
 
-    let may_repeat = recent
+    let mut since = recent
         .iter()
-        .any(|seen| seen.outside && !(is_routine && seen.repeats_outside))
-        || is_routine
-            && (approvals::chat_brings_outside(nano).await?
-                || people::others_wrote(nano, (&*run).into(), &Transcript::load(nano).await?).await?);
+        .filter(|seen| seen.outside && !(is_routine && seen.repeats_outside))
+        .map(Run::outside_since)
+        .max();
 
-    if may_repeat {
+    if is_routine {
+        let transcript = Transcript::load(nano).await?;
+        since = since
+            .max(approvals::chat_outside_since(nano).await?)
+            .max(people::others_since(nano, (&*run).into(), &transcript).await?);
+    }
+
+    if since.is_some() {
         update!(run {
             outside: true,
             repeats_outside: true,
+            outside_at: since,
         })
         .await?;
     }

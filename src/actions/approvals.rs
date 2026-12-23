@@ -13,13 +13,13 @@ use crate::actions::history;
 use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
-use crate::actions::{connections, nano_choices, people, spaces, unread_tools, uploads};
+use crate::actions::{connections, delegation, nano_choices, people, spaces, unread_tools, uploads};
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
 use crate::models::{
     ApprovalMode, ApprovalRule, Effect, Entry, Finding, McpTool, Memory, Nano, Person, Review, Reviewed, RuleKind, Run,
-    RunStatus, SkillBefore, ToolRule, Trigger, User,
+    SkillBefore, ToolRule, Trigger, User,
 };
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected,
@@ -61,6 +61,14 @@ impl Gate {
         }
     }
 
+    /// For a helper of the same run. Nothing that's said about the nano's own calls counts for it.
+    pub fn apart(&self) -> Self {
+        Self {
+            run_id: self.run_id,
+            ..Self::new(self.person)
+        }
+    }
+
     /// For work that isn't a saved run.
     pub fn new(person: impl Into<Person>) -> Self {
         Self {
@@ -80,7 +88,7 @@ impl Gate {
 
     /// Read the rules again, and whether outside content has come in.
     pub async fn refresh(&self, nano: &Nano) -> laravel::Result<Standing> {
-        let mut now = standing(nano, self.person).await?;
+        let mut now = standing(nano, self.person, self.run_id).await?;
         let mut kept = self.standing.lock().unwrap_or_else(PoisonError::into_inner);
 
         // Within one run it never goes back, however much comes after it...
@@ -206,8 +214,12 @@ impl Gate {
         self.read(Standing::blocked_hosts).unwrap_or_default()
     }
 
-    /// Whether outside content has come in. Pass it on with `runs::enqueue_carrying` whenever this
-    /// nano's words start work somewhere else.
+    /// When it checks with its owner. That may be more often than its own setting says.
+    pub fn mode(&self) -> ApprovalMode {
+        self.read(|standing| standing.mode).unwrap_or(ApprovalMode::Ask)
+    }
+
+    /// Whether outside content has come in.
     pub fn has_outside(&self) -> bool {
         self.read(|standing| standing.outside).unwrap_or(true)
     }
@@ -224,10 +236,11 @@ impl Gate {
         if let Some(run_id) = self.run_id {
             Run::query()
                 .filter(Run::id.eq(run_id))
-                .filter(Run::outside.eq(false) | Run::repeats_outside.eq(true))
+                .filter(Run::outside.eq(false) | Run::repeats_outside.eq(true) | !Run::outside_at.is_null())
                 .update()
                 .outside(true)
                 .repeats_outside(false)
+                .outside_at(None::<Timestamp>)
                 .await?;
         }
 
@@ -248,15 +261,39 @@ impl Gate {
     }
 }
 
-/// The hosts a nano's browser may not reach, for when this person uses it themselves.
-pub async fn blocked_hosts(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Vec<String>> {
-    Ok(standing(nano, person.into()).await?.blocked_hosts())
+/// When a nano checks with the person it works for. What it does for other nanos goes by whichever of
+/// them asks more often, or anyone could get around their own setting by asking one with more freedom.
+pub async fn mode(nano: &Nano, person: Person, run: Option<&Run>) -> laravel::Result<ApprovalMode> {
+    let mode = own_mode(nano, person).await?;
+
+    match run {
+        Some(run) => Ok(delegation::on_behalf(run)
+            .await?
+            .map_or(mode, |on_behalf| mode.stricter(on_behalf.mode))),
+        None => Ok(mode),
+    }
 }
 
-/// What applies to a nano now, when it works for this person. The settings may have changed since the
-/// caller loaded it.
-async fn standing(nano: &Nano, person: Person) -> laravel::Result<Standing> {
-    let nano = Nano::find_or_fail(nano.id).await?;
+/// The mode this person chose for a nano, or else for all of theirs.
+pub async fn own_mode(nano: &Nano, person: Person) -> laravel::Result<ApprovalMode> {
+    match nano_choices::of(nano, person).await?.approval_mode {
+        Some(mode) => Ok(mode),
+        None => Ok(User::find_or_fail(person.id()).await?.approval_mode),
+    }
+}
+
+/// The hosts a nano's browser may not reach, for when this person uses it themselves.
+pub async fn blocked_hosts(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Vec<String>> {
+    Ok(standing(nano, person.into(), None).await?.blocked_hosts())
+}
+
+/// What applies to a nano now, in the chat it's loaded for, when it works for this person. The settings
+/// may have changed since then.
+async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::Result<Standing> {
+    let nano = Nano {
+        conversation_id: nano.conversation_id.clone(),
+        ..Nano::find_or_fail(nano.id).await?
+    };
 
     // They may have left, or been removed, since the last step...
     if spaces::role(person, nano.space_id).await?.is_none() {
@@ -264,13 +301,13 @@ async fn standing(nano: &Nano, person: Person) -> laravel::Result<Standing> {
     }
 
     let others = people::others_wrote(&nano, person, &Transcript::load(&nano).await?).await?;
-    let mode = match nano_choices::of(&nano, person).await?.approval_mode {
-        Some(mode) => mode,
-        None => User::find_or_fail(person.id()).await?.approval_mode,
+    let run = match run_id {
+        Some(id) => Run::find(id).await?,
+        None => None,
     };
 
     Ok(Standing {
-        mode,
+        mode: mode(&nano, person, run.as_ref()).await?,
         rules: rules(person)
             .await?
             .into_iter()
@@ -282,11 +319,41 @@ async fn standing(nano: &Nano, person: Person) -> laravel::Result<Standing> {
             .collect(),
         outside: others || has_outside_content(&nano).await?,
         others: others || spaces::has_been_shared(nano.space_id).await?,
-        connected: connections::connected_tools(&nano, person).await?,
+        connected: connected_tools(&nano, person, run.as_ref()).await?,
         // Its browser is everyone's here, so it could be signed in as any of them...
         own_sites: own_sites::of(&spaces::member_ids(nano.space_id).await?),
         awaits_takeover: waiting::has_takeover(&nano).await?,
     })
+}
+
+/// The connected tools a nano has for a run, with whom it would lend them to.
+async fn connected_tools(
+    nano: &Nano,
+    person: Person,
+    run: Option<&Run>,
+) -> laravel::Result<HashMap<String, Connected>> {
+    let mut connected = connections::connected_tools(nano, person).await?;
+
+    // Most nanos have none...
+    if let Some(run) = run
+        && !connected.is_empty()
+        && let Some(on_behalf) = delegation::on_behalf(run).await?
+    {
+        let first = match on_behalf.nano_id {
+            Some(id) => Nano::find(id).await?,
+            None => None,
+        };
+        let own = match first {
+            Some(first) => connections::usable_servers(&first, person).await?,
+            None => HashSet::new(),
+        };
+
+        for tool in connected.values_mut().filter(|tool| !own.contains(&tool.server_id)) {
+            tool.lent_to = Some(on_behalf.name.clone());
+        }
+    }
+
+    Ok(connected)
 }
 
 /// Whether a stranger may have written anything the model is about to read. What someone else who
@@ -345,16 +412,23 @@ async fn outside_in(nano: &Nano, transcript: &Transcript, until: Option<Timestam
 /// The same for the chat alone, without what routines did and without tools nobody looked at, which
 /// `unread_tools` passes on. Replies that are only marked because they could see a routine's run
 /// don't count, or the two would keep marking each other.
-pub async fn chat_brings_outside(nano: &Nano) -> laravel::Result<bool> {
+///
+/// Returns when the newest of it was first read.
+pub async fn chat_outside_since(nano: &Nano) -> laravel::Result<Option<Timestamp>> {
     let chat = Transcript::load(nano).await?.only_chat();
+    let files = uploads::of_runs(chat.run_ids()).await?;
+    let runs = outside_runs(nano, &chat, None)
+        .filter(Run::trigger.ne(Trigger::Routine))
+        .filter(Run::repeats_outside.eq(false))
+        .get()
+        .await?;
 
-    Ok(chat.brings_outside()
-        || !uploads::of_runs(chat.run_ids()).await?.is_empty()
-        || outside_runs(nano, &chat, None)
-            .filter(Run::trigger.ne(Trigger::Routine))
-            .filter(Run::repeats_outside.eq(false))
-            .exists()
-            .await?)
+    Ok(chat
+        .outside_since()
+        .into_iter()
+        .chain(files.into_iter().map(|file| file.created_at))
+        .chain(runs.iter().map(Run::outside_since))
+        .max())
 }
 
 /// The runs of the chat that a routine's run can see, without other routines'.
@@ -372,8 +446,8 @@ fn outside_runs(nano: &Nano, transcript: &Transcript, until: Option<Timestamp>) 
     runs_in_sight(nano, transcript, until).filter(Run::outside.eq(true))
 }
 
-fn runs_in_sight(nano: &Nano, transcript: &Transcript, until: Option<Timestamp>) -> db::Builder<Run> {
-    let nano_id = nano.id;
+pub fn runs_in_sight(nano: &Nano, transcript: &Transcript, until: Option<Timestamp>) -> db::Builder<Run> {
+    let (nano_id, group_id) = (nano.id, transcript.group_id());
     // Its row changed when it ended, so one from before the oldest message left nothing here...
     let oldest = transcript.reaches_back_to().unwrap_or(Timestamp::UNIX_EPOCH);
     let until = until.unwrap_or_else(|| Timestamp::from(laravel::now()));
@@ -383,10 +457,11 @@ fn runs_in_sight(nano: &Nano, transcript: &Transcript, until: Option<Timestamp>)
     Run::query()
         .filter(db::raw!(
             "runs.id IN (
-                SELECT id FROM runs WHERE nano_id = {nano_id} AND status IN ('running', 'waiting')
+                SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id}
+                AND status IN ('running', 'waiting')
                 UNION ALL
-                SELECT id FROM runs WHERE nano_id = {nano_id} AND trigger <> 'routine' AND prompt_saved
-                AND updated_at >= {oldest}
+                SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id}
+                AND trigger <> 'routine' AND prompt_saved AND updated_at >= {oldest}
             )"
         ))
         .filter(Run::created_at.le(until))
@@ -578,9 +653,10 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhe
 }
 
 /// What the owner wrote for this run, what they wrote since as far as the nano read it, and a little
-/// from before. For a run of a routine, also what else there is to know about where its work comes
-/// from.
+/// from before. For work that a routine or another nano started, also what else there is to know about
+/// where it comes from.
 async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
+    let is_here = |other: &Run| other.nano_id == run.nano_id && other.group_id == run.group_id;
     let recent = Run::query()
         .filter(Run::nano_id.eq(run.nano_id))
         // What anyone else wrote is no reason to do something for this person...
@@ -591,41 +667,85 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
         .get()
         .await?;
     let since = Timestamp::from(laravel::now() - EARLIER_FOR);
+    let origin = origin(run).await?;
     // Nobody looked at a marked one, so that's no reason to do anything...
-    let is_vouched_for = run.trigger == Trigger::Routine && run.written_by_nano && !run.written_after_outside;
+    let is_vouched_for = |run: &&Run| run.written_by_nano && !run.written_after_outside;
     let mut words = OwnerWords {
-        noted: is_vouched_for.then(|| run.prompt.clone()),
-        webhook: run.webhook_body.clone(),
+        noted: origin
+            .iter()
+            .find(|run| run.trigger == Trigger::Routine)
+            .filter(is_vouched_for)
+            .map(|run| run.prompt.clone()),
+        webhook: origin.iter().find_map(|run| run.webhook_body.clone()),
+        requested: delegation::vouched_request(run).await?,
         ..OwnerWords::default()
     };
+    let mut started: Vec<u64> = Vec::new();
 
-    // What the owner wrote for a routine is what they ask of its run. One they took over from someone
-    // else says what that person wanted, until they've checked it...
-    let asks = |other: &Run| {
-        other.id == run.id
-            && other.trigger == Trigger::Routine
-            && !other.written_by_nano
-            && !other.written_after_outside
-    };
+    // What the owner wrote for a routine is what they ask of its run, and what they wrote to one nano
+    // is what they ask of those it asks. A routine they took over from someone else says what that
+    // person wanted, until they've checked it...
+    for source in &origin {
+        let is_theirs = !source.written_by_nano && !source.written_after_outside;
+        let is_asked = source.is_owners_words() || source.trigger == Trigger::Routine && is_theirs;
 
-    for other in recent
-        .into_iter()
-        .filter(|other| other.is_owners_words() || asks(other))
-    {
-        // It may have waited while they wrote more. A routine keeps to its own task...
-        let since_asked = other.id > run.id && (run.trigger.is_owner() || other.status == RunStatus::Steered);
+        if is_asked {
+            started.push(source.id);
 
-        if other.id == run.id || since_asked {
-            words.now.push(other.prompt);
-        } else if other.created_at >= since && words.earlier.len() < EARLIER_MESSAGES {
-            words.earlier.push(other.prompt);
+            // Everyone in a group gets the same message...
+            if !words.now.contains(&source.prompt) {
+                words.now.push(source.prompt.clone());
+            }
         }
     }
 
-    words.now.reverse();
+    // What they added while that work went on, such as what to leave alone...
+    let joined = Run::query()
+        .filter(Run::joined.is_in(origin.iter().map(|run| run.id)))
+        .order_by(Run::id.asc())
+        .get()
+        .await?;
+    started.extend(joined.iter().map(|run| run.id));
+    words
+        .now
+        .extend(joined.into_iter().filter(Run::is_owners_words).map(|run| run.prompt));
+
+    // What the owner wrote to this nano about other things says nothing about another nano's request...
+    if run.exchange_id.is_some() {
+        return Ok(words);
+    }
+
+    let others = recent
+        .into_iter()
+        .filter(|other| other.is_owners_words() && is_here(other) && !started.contains(&other.id));
+    let (mut later, earlier): (Vec<_>, Vec<_>) = others.partition(|other| other.id > run.id);
+
+    // It may have waited while they wrote more. A routine keeps to its own task...
+    if origin.iter().all(|source| source.trigger.is_owner()) {
+        later.reverse();
+        words.now.extend(later.into_iter().map(|run| run.prompt));
+    }
+
+    let earlier = earlier.into_iter().filter(|other| other.created_at >= since);
+    words.earlier = earlier.take(EARLIER_MESSAGES).map(|run| run.prompt).collect();
     words.earlier.reverse();
 
     Ok(words)
+}
+
+/// The runs that a piece of work began with: the owner's message, or a routine. In a group, one
+/// message starts a run for each nano it's for.
+async fn origin(run: &Run) -> laravel::Result<Vec<Run>> {
+    if run.chain.is_empty() || run.trigger.is_owner() || run.trigger == Trigger::Routine {
+        return Ok(vec![run.clone()]);
+    }
+
+    Run::query()
+        .filter(Run::chain.eq(run.chain.as_str()))
+        .filter(Run::trigger.is_in([Trigger::Message, Trigger::Group, Trigger::Routine]))
+        .order_by(Run::id.asc())
+        .get()
+        .await
 }
 
 /// The memory entry a call would change, as the nano last saw it.
@@ -824,6 +944,8 @@ pub struct Question {
     pub skill: Option<SkillBefore>,
     /// Whether it can't run any more, even with a yes, because its server's tool changed or went away.
     pub outdated: bool,
+    /// Whether it uses a service for another nano that can't use it itself.
+    pub lent: bool,
     #[serde(skip)]
     pub connected: Option<Connected>,
 }
@@ -831,7 +953,7 @@ pub struct Question {
 /// The waiting calls the owner has to answer. The others are settled already.
 pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) -> laravel::Result<Vec<Question>> {
     let mut connected = if pending.iter().any(|call| is_connected(&call.tool)) {
-        connections::connected_tools(nano, run).await?
+        connected_tools(nano, run.into(), Some(run)).await?
     } else {
         HashMap::new()
     };
@@ -848,13 +970,22 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 .filter(|tool| tool.rule != ToolRule::Block)
                 .filter(|tool| item.is_some_and(|item| item.version == Some(tool.version())));
 
+            let lent = now
+                .as_ref()
+                .and_then(|tool| Some((tool.lent_to.as_ref()?, &tool.server)));
+            let reason = lent.map(|(first, server)| {
+                let name = &nano.name;
+                format!("{first} can't use {server} itself. {name} wants to use it for {first}.")
+            });
+
             Some(Question {
                 outdated: is_connected(&call.tool) && now.is_none(),
-                connected: now,
-                reason: item.and_then(|item| match &item.finding {
+                lent: lent.is_some(),
+                reason: reason.or_else(|| match &item?.finding {
                     Finding::Asked(reason) => reason.clone(),
                     _ => None,
                 }),
+                connected: now,
                 entry: item.and_then(|item| item.entry.clone()),
                 skill: item.and_then(|item| item.skill.clone()),
                 id: call.id,

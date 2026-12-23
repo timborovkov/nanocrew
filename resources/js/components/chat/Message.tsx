@@ -7,11 +7,12 @@ import { cn } from '@/lib/utils';
 interface Props {
     /** Its key in the chat, so something else can point to it. */
     name: string;
-    from: 'nano' | 'owner';
+    /** A peer is another nano, whose words came into this nano's chat. */
+    from: 'nano' | 'owner' | 'peer';
+    /** What a screen reader calls it, when that isn't plain from the side it's on. */
+    label?: string;
     /** What copying it gives, all of it, however many bubbles it's shown in. */
     text: string;
-    /** Who wrote it, if that's someone else who uses the nano. */
-    writer?: string | null;
     /** Whether it starts a row of messages, apart from what's above it. */
     first?: boolean;
     /** Above the message, such as what it belongs to. */
@@ -33,7 +34,7 @@ interface Props {
 export default function Message({
     name,
     from,
-    writer,
+    label,
     first = false,
     text,
     heading,
@@ -48,9 +49,7 @@ export default function Message({
         <article
             id={messageId(name)}
             tabIndex={-1}
-            aria-label={
-                writer ? `Message from ${writer}` : isOwn ? 'Your message' : 'Nano’s message'
-            }
+            aria-label={label ?? (isOwn ? 'Your message' : 'Nano’s message')}
             data-from={from}
             data-first={first || undefined}
             className={cn('chat-message group/message', isOwn && 'self-end')}
@@ -58,7 +57,7 @@ export default function Message({
             {heading && (
                 <p
                     className={cn(
-                        'mb-1 flex items-center gap-1.5 px-1 text-label wrap-anywhere text-muted-foreground',
+                        'mb-1 flex max-w-full items-center gap-1.5 px-1 text-label wrap-anywhere text-muted-foreground',
                         isOwn && 'justify-end',
                     )}
                 >

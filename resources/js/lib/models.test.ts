@@ -54,6 +54,7 @@ test('a nano with its own model needs no main one', () => {
         name: 'Pip',
         job: '',
         role: '',
+        introduction: '',
         color: 'orange' as const,
         glyph: 1,
         archived_at: null,

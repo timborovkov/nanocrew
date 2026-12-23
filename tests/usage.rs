@@ -184,6 +184,51 @@ async fn checking_a_call_counts_too(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
+async fn work_counts_once_for_the_nano_that_did_it(_app: Application) -> laravel::Result<()> {
+    let (user, pip) = nano().await?;
+    let scout = Nano::factory().of(&user).create().await?;
+    open_conversation(&scout).await?;
+    let took = |reply: Reply, input_tokens| {
+        reply.with_usage(Usage {
+            input_tokens,
+            ..Usage::default()
+        })
+    };
+    let splits = Reply::call("split_off", json!({ "parts": [{ "name": "one", "task": "Do it" }] }));
+    let asks = Reply::call("ask_nano", json!({ "id": scout.id, "request": "Look it up." }));
+    let _fake = NanoAgent::fake()
+        .script([took(splits, 1), took(asks, 3), took(Reply::text("Asked."), 4)])
+        // The helper, Scout, and Pip with Scout's answer...
+        .script([took(Reply::text("Did it."), 2)])
+        .script([took(Reply::text("Found it."), 5)])
+        .script([took(Reply::text("Here it is."), 6)])
+        .prevent_stray_prompts();
+
+    send(&pip).await?;
+
+    let mut used: Vec<_> = written(6)
+        .await?
+        .into_iter()
+        .map(|record| (record.input_tokens, record.nano_id, record.purpose))
+        .collect();
+    used.sort_unstable_by_key(|(tokens, ..)| *tokens);
+    let work = |tokens, nano: &Nano| (tokens, nano.id, Purpose::Work);
+    assert_eq!(
+        used,
+        [
+            work(1, &pip),
+            work(2, &pip),
+            work(3, &pip),
+            work(4, &pip),
+            work(5, &scout),
+            work(6, &pip)
+        ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn answers_get_the_price_of_the_day(_app: Application) -> laravel::Result<()> {
     let (_, nano) = nano().await?;
     let http = fake_prices();

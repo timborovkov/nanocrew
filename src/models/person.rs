@@ -1,5 +1,5 @@
 use super::{
-    ApprovalRule, McpServer, ModelConnection, PushSubscription, Routine, Run, SpaceMember, TelegramAccount,
+    ApprovalRule, Exchange, McpServer, ModelConnection, PushSubscription, Routine, Run, SpaceMember, TelegramAccount,
     UsageRecord, User,
 };
 
@@ -32,6 +32,13 @@ impl From<&Run> for Person {
 impl From<&SpaceMember> for Person {
     fn from(member: &SpaceMember) -> Self {
         Self(member.user_id)
+    }
+}
+
+/// Who the nano that asked works for, and so the one it asked too.
+impl From<&Exchange> for Person {
+    fn from(exchange: &Exchange) -> Self {
+        Self(exchange.user_id)
     }
 }
 

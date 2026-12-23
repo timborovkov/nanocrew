@@ -16,10 +16,9 @@ import {
 import type { LucideIcon } from 'lucide-react';
 
 import ToolInput from '@/components/chat/ToolInput';
-import ToolLine, { ToolText } from '@/components/chat/ToolLine';
+import ToolLine, { ToolStatus, ToolText } from '@/components/chat/ToolLine';
 import PageCard from '@/components/pages/PageCard';
 import Screenshot from '@/components/Screenshot';
-import { Spinner } from '@/components/ui/spinner';
 import { savedPage } from '@/lib/pages';
 import {
     describeTool,
@@ -117,7 +116,7 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer, o
                         'waiting'
                     )
                 ) : (
-                    <Status
+                    <ToolStatus
                         text={statusOf(use, view, working, startingComputer)}
                         busy={working && !use.output}
                     />
@@ -159,20 +158,6 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
             )}
             {output && <ToolText language={outputLanguage}>{output}</ToolText>}
         </>
-    );
-}
-
-function Status({ text, busy }: { text: string; busy: boolean }) {
-    if (text === 'done') {
-        return <span className="sr-only">done</span>;
-    }
-
-    return busy ? (
-        <span className="flex items-center gap-1.5">
-            <Spinner className="size-3" /> {text}
-        </span>
-    ) : (
-        <span className="text-warning">{text}</span>
     );
 }
 

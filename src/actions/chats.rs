@@ -3,13 +3,14 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 
 use crate::actions::approvals::{self, Offer, Question};
+use crate::actions::delegation::{Errand, Teamwork};
 use crate::actions::people::{self, Writer};
 use crate::actions::replies::{self, Quote};
-use crate::actions::runs;
 use crate::actions::transcripts::{Draft, Entry, ToolUse, Transcript};
 use crate::actions::uploads::{self, Sent};
 use crate::actions::waiting::Step;
-use crate::models::{Nano, Person, Run, RunStatus, Trigger, User};
+use crate::actions::{helpers, runs};
+use crate::models::{Helper, Nano, Person, Run, RunStatus, Trigger, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
 
@@ -21,6 +22,8 @@ pub struct Chat {
     runs: HashMap<u64, Work>,
     /// What waits for an answer, oldest first. The nano may have moved on to something else.
     cards: Vec<Card>,
+    teamwork: Teamwork,
+    helpers: Vec<Helper>,
     /// Messages the nano hasn't read yet.
     queued: Vec<Queued>,
     draft: Draft,
@@ -35,7 +38,7 @@ pub struct Chat {
 
 /// The calls of one step that wait for one answer.
 #[derive(Serialize)]
-struct Card {
+pub struct Card {
     /// The message they're in, to send back with the answer.
     message_id: u64,
     /// Who has to answer, if that's someone other than whoever is looking. What they're asked isn't
@@ -44,6 +47,8 @@ struct Card {
     questions: Vec<Question>,
     /// What "Always allow" would save for them.
     offer: Option<Offer>,
+    /// Who the work is for, when that's another nano.
+    errand: Option<Errand>,
 }
 
 #[derive(Serialize)]
@@ -58,10 +63,19 @@ struct Queued {
 }
 
 #[derive(Serialize)]
-struct Work {
+pub struct Work {
     status: RunStatus,
     /// How long the nano worked, without the time it waited for an answer.
     worked_ms: u64,
+}
+
+impl From<Run> for Work {
+    fn from(run: Run) -> Self {
+        Self {
+            status: run.status,
+            worked_ms: run.worked_ms,
+        }
+    }
 }
 
 /// Part of a chat that the page doesn't show, around one message.
@@ -79,13 +93,21 @@ pub struct Earlier {
 impl Chat {
     /// The pages it shows a card for.
     pub fn pages(&self) -> HashSet<u64> {
-        let used = self.entries.iter().filter_map(|entry| match entry {
-            Entry::Used(tool) => Some(tool),
-            _ => None,
-        });
-
-        used.chain(&self.draft.tools).filter_map(ToolUse::made_page).collect()
+        made_pages(self.entries.iter(), &self.draft.tools).collect()
     }
+}
+
+/// The pages that a nano made here, which show as cards.
+pub fn made_pages<'a>(
+    entries: impl Iterator<Item = &'a Entry>,
+    written: impl IntoIterator<Item = &'a ToolUse>,
+) -> impl Iterator<Item = u64> {
+    let used = entries.filter_map(|entry| match entry {
+        Entry::Used(tool) => Some(tool),
+        _ => None,
+    });
+
+    used.chain(written).filter_map(ToolUse::made_page)
 }
 
 /// The chat as this person may see it. What a nano asks someone else, and why something of theirs
@@ -97,7 +119,8 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
 
     // Read before the conversation, so a message that's added to it in between is in both and can
     // be left out here. The other way around, it would be in neither...
-    let unfinished = runs::unfinished(vec![nano.id]).await?;
+    let mut unfinished = runs::unfinished(vec![nano.id]).await?;
+    unfinished.retain(|run| run.group_id.is_none());
     let held = runs::held(nano).await?;
     let transcript = Transcript::load(nano).await?;
     let read = transcript.run_ids();
@@ -108,8 +131,8 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
     let unread: Vec<Run> = held
         .into_iter()
         .chain(unfinished)
-        // Nobody wrote a routine's message, so it only shows once there's work to go with it...
-        .filter(|run| run.trigger != Trigger::Routine)
+        // The owner didn't write these, so they only show once there's work to go with them...
+        .filter(|run| !matches!(run.trigger, Trigger::Request | Trigger::Answer | Trigger::Routine))
         .filter(|run| !run.prompt_saved && !read.contains(&run.id))
         .collect();
     let mut files = files_of(&read, &unread).await?;
@@ -118,14 +141,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
     let mut run_ids = transcript.every_run();
     run_ids.extend(unread.iter().map(|run| run.id));
 
-    let latest = Run::query()
-        .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::status.ne(RunStatus::Steered))
-        // One that waited for an answer may have ended after newer ones...
-        .order_by(Run::updated_at.desc())
-        .order_by(Run::id.desc())
-        .first()
-        .await?;
+    let latest = runs::latest(nano, None).await?;
     run_ids.extend(latest.as_ref().map(|run| run.id));
 
     let writers = people::writers(&run_ids).await?;
@@ -134,15 +150,9 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
 
         (writer.person_id != viewer.id()).then(|| writer.name.clone())
     };
-    let (error, note) = match latest.filter(|_| !working) {
-        // It can be about their rules...
-        Some(run) if run.status == RunStatus::Completed => (None, run.error.filter(|_| run.user_id == viewer.id())),
-        Some(run) => {
-            let other = other(run.id);
-            (why_it_failed(run, other), None)
-        }
-        None => (None, None),
-    };
+    let latest = latest.filter(|_| !working);
+    let other_latest = latest.as_ref().and_then(|run| other(run.id));
+    let (error, note) = how_it_went(latest, other_latest);
 
     Ok(Chat {
         entries: transcript.entries(
@@ -155,6 +165,8 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
         ),
         runs,
         cards,
+        teamwork: Teamwork::load(&[nano], None, transcript.exchange_ids(), viewer).await?,
+        helpers: helpers::of_calls(transcript.helper_calls(), vec![nano.id], viewer).await?,
         working,
         starting_computer: sandbox.starting(&nano.sandbox).is_some(),
         queued: unread
@@ -168,13 +180,23 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
                 files: files.remove(&run.id).unwrap_or_default(),
             })
             .collect(),
-        draft: runner.draft(nano.id).seen_by(viewer),
+        draft: runner.draft(nano.id, None).seen_by(viewer),
         error,
         note,
     })
 }
 
-/// The reason can say something about their account, so `other` people's isn't told.
+/// Why the latest run failed, or what else its person should know about it. The reason can say
+/// something about their account, so `other` people's isn't told.
+pub fn how_it_went(latest: Option<Run>, other: Option<String>) -> (Option<String>, Option<String>) {
+    match latest {
+        // It can be about their rules...
+        Some(run) if run.status == RunStatus::Completed => (None, run.error.filter(|_| other.is_none())),
+        Some(run) => (why_it_failed(run, other), None),
+        None => (None, None),
+    }
+}
+
 fn why_it_failed(run: Run, other: Option<String>) -> Option<String> {
     let error = run.error?;
 
@@ -240,22 +262,13 @@ async fn runs_of(
         .filter_map(|(id, key)| Some((id, quotes.get(key)?.clone())))
         .collect();
     let prompts = runs.iter().map(|run| (run.id, run.prompt.clone())).collect();
-    let work = runs
-        .into_iter()
-        .map(|run| {
-            let work = Work {
-                status: run.status,
-                worked_ms: run.worked_ms,
-            };
-
-            (run.id, work)
-        })
-        .collect();
+    let work = runs.into_iter().map(|run| (run.id, Work::from(run))).collect();
 
     Ok((work, answers, prompts))
 }
 
-async fn cards(nano: &Nano, unfinished: &[Run], viewer: Person) -> laravel::Result<Vec<Card>> {
+/// What a nano's runs wait for in one chat. The nano has to be the one that's present there.
+pub async fn cards(nano: &Nano, unfinished: &[Run], viewer: Person) -> laravel::Result<Vec<Card>> {
     let mut cards = Vec::new();
 
     for run in unfinished.iter().filter(|run| run.status == RunStatus::Waiting) {
@@ -267,6 +280,7 @@ async fn cards(nano: &Nano, unfinished: &[Run], viewer: Person) -> laravel::Resu
                 person: Some(User::find_or_fail(run.user_id).await?.name),
                 questions: Vec::new(),
                 offer: None,
+                errand: None,
             });
             continue;
         }
@@ -280,6 +294,7 @@ async fn cards(nano: &Nano, unfinished: &[Run], viewer: Person) -> laravel::Resu
             message_id,
             person: None,
             offer: approvals::offer(&questions),
+            errand: Errand::of(run).await?,
             questions,
         });
     }

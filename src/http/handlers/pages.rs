@@ -73,7 +73,7 @@ pub async fn show(
             services => services,
             mayManage => may_manage,
             isShared => spaces::is_shared(nano.space_id).await?,
-            skills => actions::skills::choices(&nano, &user).await?,
+            skills => actions::skills::choices(std::slice::from_ref(&nano), &user).await?,
             pages => pages::list(nano.id, &carded).await?,
         },
     ))

@@ -6,10 +6,10 @@ use laravel::session::StartSession;
 use crate::actions::sign_ins;
 use crate::http::handlers::{
     approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computers, connection_checks,
-    connection_sign_ins, connection_tests, connection_tools, connections, feed, files, images, invited_accounts,
-    invites, joins, memories, messages, model_choices, model_connections, nanos, notifications, open_spaces,
-    page_links, page_versions, pages, push_subscriptions, registrations, routine_owners, routine_runs,
-    routine_webhooks, routines, screens, screenshots, sessions, settings, shared_memories, skill_imports,
+    connection_sign_ins, connection_tests, connection_tools, connections, feed, files, group_messages, group_stops,
+    groups, images, invited_accounts, invites, joins, memories, messages, model_choices, model_connections, nanos,
+    notifications, open_spaces, page_links, page_versions, pages, push_subscriptions, registrations, routine_owners,
+    routine_runs, routine_webhooks, routines, screens, screenshots, sessions, settings, shared_memories, skill_imports,
     skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces, starter_skills, stops,
     telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, vouches, watches,
 };
@@ -77,6 +77,14 @@ pub fn routes(route: &mut Router) {
         route.post("/nanos/{nano}/memories", memories::store);
         route.patch("/memories/{memory}", memories::update);
         route.delete("/memories/{memory}", memories::destroy);
+
+        route.get("/groups/new", groups::create);
+        route.post("/groups", groups::store);
+        route.get("/groups/{group}", groups::show);
+        route.patch("/groups/{group}", groups::update);
+        route.delete("/groups/{group}", groups::destroy);
+        route.post("/groups/{group}/messages", group_messages::store);
+        route.post("/groups/{group}/stop", group_stops::store);
 
         route.post("/nanos/{nano}/routines", routines::store);
         route.patch("/routines/{routine}", routines::update);
@@ -195,7 +203,8 @@ pub fn routes(route: &mut Router) {
 
     // Answers guests itself, so logging in never lands someone on a stream...
     route.get("/feed", feed::show);
-    route.get("/nanos/{nano}/watch", watches::show);
+    route.get("/nanos/{nano}/watch", watches::nano);
+    route.get("/groups/{group}/watch", watches::group);
 
     route.fallback(async || laravel::abort(404));
 }

@@ -4,12 +4,15 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::telegram::{accounts, bots, inbox};
-use app::actions::{chats, page_links, routine_runs, routines, runs, skills};
+use app::actions::{chats, groups, nano_choices, page_links, routine_runs, routines, runs, skills};
 use app::ai::NanoAgent;
-use app::models::{Nano, Page, Run, RunStatus, Skill, TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User};
+use app::models::{
+    ApprovalMode, Exchange, ExchangeStatus, Nano, Page, Run, RunStatus, Skill, TelegramAccount, TelegramBot,
+    TelegramOutgoing, Trigger, User,
+};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{owner, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
 use laravel::db;
@@ -17,6 +20,9 @@ use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
+
+#[path = "../database/migrations/2026_12_25_150000_find_what_joined_a_run.rs"]
+mod find_what_joined_a_run;
 
 const TOKEN: &str = "123456:AAEhBP0av28fcTx-kAL_0123456789abcde";
 /// Another bot's.
@@ -2043,6 +2049,305 @@ async fn a_nano_that_needs_its_owner_says_where_to_go(app: Application) -> larav
     assert_eq!(telegram.buttons()[0].0, "Done");
     assert_eq!(telegram.last_text(), "Thanks.");
     assert!(chat(&nano).await?.to_string().contains("gave the browser back"));
+
+    Ok(())
+}
+
+fn asks(nano: &Nano, request: &str) -> Reply {
+    Reply::call("ask_nano", json!({ "id": nano.id, "request": request }))
+}
+
+/// Wait until none of someone's nanos has anything left to do, and send what came of it.
+async fn settle_all(app: &Application, nanos: &[&Nano]) -> laravel::Result<()> {
+    for _ in 0..500 {
+        let mut is_busy = false;
+
+        for nano in nanos {
+            settle(nano).await?;
+        }
+
+        for nano in nanos {
+            is_busy |= runs_of(nano)
+                .await?
+                .iter()
+                .any(|run| matches!(run.status, RunStatus::Queued | RunStatus::Running));
+        }
+
+        if !is_busy {
+            return send_all(app).await;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("the nanos never finished");
+}
+
+/// Ada, who does everything without asking, and Scout, who asks first.
+async fn crew() -> laravel::Result<(User, Nano, Nano)> {
+    let (user, ada) = install(true).await?;
+    let scout = add_nano(&user, "Scout", false).await?;
+    nano_choices::set_mode(&scout, &user, Some(ApprovalMode::Ask)).await?;
+
+    Ok((user, ada, scout))
+}
+
+#[laravel::test]
+async fn work_for_another_nano_sends_nothing_of_its_own(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let (_, ada, scout) = crew().await?;
+    let _model = NanoAgent::fake()
+        .script([asks(&scout, "Where is the hat?"), Reply::text("I asked Scout.")])
+        .reply("In the attic, says my list.")
+        .reply("Your hat is in the attic.")
+        .reply("Hello.")
+        .prevent_stray_prompts();
+    let account = link(&ada, ADA).await?;
+    assert!(account.notices);
+
+    // It takes long enough that every one of these would otherwise be worth a notice...
+    let held = laravel::resolve::<Runner>().await?.reserve(scout.id);
+    deliver(&app, &telegram.text(ADA, "Find my hat")).await;
+    take_in(&app).await?;
+    settle(&ada).await?;
+    app.travel(2.minutes());
+    drop(held);
+    runs::start(&scout).await?;
+    settle_all(&app, &[&ada, &scout]).await?;
+    assert_eq!(telegram.texts(), ["I asked Scout.", "Your hat is in the attic."]);
+
+    // The message has its whole answer now, so later work isn't sent on...
+    runs::enqueue(&ada, owner(&ada).await?, Trigger::Message, "Hi").await?;
+    settle_all(&app, &[&ada, &scout]).await?;
+    assert_eq!(telegram.texts().len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_question_of_the_nano_that_was_asked_reaches_telegram(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, ada, scout) = crew().await?;
+    let _model = NanoAgent::fake()
+        .script([asks(&scout, "Look for the hat"), Reply::text("I asked Scout.")])
+        .script([command("ls attic")])
+        .reply("It's there.")
+        .reply("Your hat is in the attic.")
+        .prevent_stray_prompts();
+    let mut account = link(&ada, ADA).await?;
+    update!(account { notices: false }).await?;
+
+    deliver(&app, &telegram.text(ADA, "Find my hat")).await;
+    take_in(&app).await?;
+    settle_all(&app, &[&ada, &scout]).await?;
+    let card = telegram.last_text();
+    assert!(
+        card.starts_with("Scout needs your answer\nIt needs this for Ada."),
+        "{card}"
+    );
+    assert!(card.contains("ls attic"), "{card}");
+
+    deliver(&app, &telegram.press(ADA, &telegram.button("Allow once"))).await;
+    take_in(&app).await?;
+    settle_all(&app, &[&ada, &scout]).await?;
+    assert_eq!(sandbox.commands(), ["ls attic"]);
+    assert_eq!(telegram.last_text(), "Your hat is in the attic.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stop_ends_what_it_asked_of_another(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _sandbox = app.swap(Sandbox::fake());
+    let (_, ada, scout) = crew().await?;
+    let _model = NanoAgent::fake()
+        .script([asks(&scout, "Look for the hat"), Reply::text("I asked Scout.")])
+        .script([command("ls attic")])
+        .prevent_stray_prompts();
+    link(&ada, ADA).await?;
+    deliver(&app, &telegram.text(ADA, "Find my hat")).await;
+    take_in(&app).await?;
+    settle_all(&app, &[&ada, &scout]).await?;
+
+    deliver(&app, &telegram.text(ADA, "/stop")).await;
+    take_in(&app).await?;
+    settle_all(&app, &[&ada, &scout]).await?;
+
+    assert_eq!(telegram.last_text(), "Ada stopped.");
+    assert_eq!(telegram.buttons()[0].0, "No longer waiting");
+    assert_eq!(runs_of(&scout).await?[0].status, RunStatus::Stopped);
+    assert_eq!(Exchange::query().first_or_fail().await?.status, ExchangeStatus::Stopped);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_card_in_a_group_can_be_answered_in_telegram(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([command("ls")])
+        .reply("Nothing there.")
+        .prevent_stray_prompts();
+    let (mut user, ada, scout) = crew().await?;
+    update!(user {
+        private_notifications: false
+    })
+    .await?;
+    link(&ada, ADA).await?;
+    let group = groups::start(space_of(&user), &user, "Launch", &[ada.id, scout.id])
+        .await?
+        .expect("a group");
+
+    groups::post(&group, &user, "@Scout look around", &[scout.id])
+        .await?
+        .expect("sent");
+    settle_all(&app, &[&ada, &scout]).await?;
+    let card = telegram.last_text();
+    assert!(
+        card.starts_with("Scout needs your answer\nIt asks this in Launch."),
+        "{card}"
+    );
+    let allow = telegram.button("Allow once");
+
+    // A stop in Telegram is for Ada's own chat, or Scout's, and never for a group...
+    let mut account = TelegramAccount::query().first_or_fail().await?;
+    update!(account {
+        nano_id: Some(scout.id)
+    })
+    .await?;
+    deliver(&app, &telegram.text(ADA, "/stop")).await;
+    take_in(&app).await?;
+    settle_all(&app, &[&ada, &scout]).await?;
+    assert_eq!(
+        telegram.last_text(),
+        "Scout isn’t doing anything right now. It still waits for your answer about something else."
+    );
+
+    deliver(&app, &telegram.press(ADA, &allow)).await;
+    take_in(&app).await?;
+    settle_all(&app, &[&ada, &scout]).await?;
+    assert_eq!(sandbox.commands(), ["ls"]);
+    assert_eq!(telegram.buttons()[0].0, "Allowed once");
+    assert!(!telegram.last_text().contains("Nothing there."));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_card_says_who_asked_first_and_who_passed_it_on(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, ada, scout) = crew().await?;
+    let rex = add_nano(&user, "Rex", false).await?;
+    nano_choices::set_mode(&rex, &user, Some(ApprovalMode::Ask)).await?;
+    let _model = NanoAgent::fake()
+        .script([asks(&scout, "Look for the hat"), Reply::text("I asked Scout.")])
+        .script([asks(&rex, "Look in the attic"), Reply::text("I asked Rex.")])
+        .script([command("ls attic")])
+        .prevent_stray_prompts();
+    link(&ada, ADA).await?;
+
+    deliver(&app, &telegram.text(ADA, "Find my hat")).await;
+    take_in(&app).await?;
+    settle_all(&app, &[&ada, &scout, &rex]).await?;
+
+    let card = telegram.last_text();
+    assert!(
+        card.starts_with("Rex needs your answer\nIt needs this for Ada, through Scout."),
+        "{card}"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn messages_that_joined_other_work_find_it_after_the_update(_app: Application) -> laravel::Result<()> {
+    // As `migrate` does it, with only what it needs of the table from before...
+    db::default_connection()?
+        .schema()
+        .without_foreign_key_constraints(async |tx| {
+            tx.schema().drop("runs").await?;
+            tx.schema()
+                .create("runs", |table| {
+                    table.id();
+                    table.integer("nano_id");
+                    table.integer("group_id").nullable();
+                    table.string("status");
+                    table.integer("joined").nullable();
+                })
+                .await?;
+
+            for (nano_id, status) in [
+                (1, "steered"),
+                (1, "completed"),
+                (1, "waiting"),
+                (2, "running"),
+                (1, "steered"),
+                (1, "steered"),
+                (1, "queued"),
+                (2, "steered"),
+            ] {
+                db::table("runs")
+                    .insert(db::values! { nano_id: nano_id, status: status })
+                    .await?;
+            }
+
+            find_what_joined_a_run::migrate(tx).await
+        })
+        .await?;
+
+    let joined: Vec<Option<u64>> = db::table("runs").order_by("id").pluck("joined").await?;
+    assert_eq!(joined, [None, None, None, None, Some(3), Some(3), None, Some(4)]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_takeover_says_whose_browser_it_is_and_for_whom(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    app.swap(Sandbox::fake_with_browser());
+    let takeover = || Reply::call("request_takeover", json!({ "reason": "Sign in to the bank." }));
+    let (mut user, ada, scout) = crew().await?;
+    update!(user {
+        private_notifications: false
+    })
+    .await?;
+    let _model = NanoAgent::fake()
+        .script([asks(&scout, "Get the statement"), Reply::text("I asked Scout.")])
+        .script([takeover()])
+        .reply("Ten euros.")
+        .reply("You have ten euros.")
+        .script([takeover()])
+        .prevent_stray_prompts();
+    link(&ada, ADA).await?;
+
+    deliver(&app, &telegram.text(ADA, "What do I have?")).await;
+    take_in(&app).await?;
+    settle_all(&app, &[&ada, &scout]).await?;
+    let card = telegram.last_text();
+    assert!(card.starts_with("Scout needs"), "{card}");
+    assert!(card.contains("It needs this for Ada."), "{card}");
+    assert!(card.contains(&format!("/nanos/{}", scout.id)), "{card}");
+
+    deliver(&app, &telegram.press(ADA, &telegram.button("I’m done"))).await;
+    take_in(&app).await?;
+    settle_all(&app, &[&ada, &scout]).await?;
+    assert_eq!(telegram.last_text(), "You have ten euros.");
+
+    let group = groups::start(space_of(&user), &user, "Launch", &[ada.id, scout.id])
+        .await?
+        .expect("a group");
+    groups::post(&group, &user, "@Scout get it again", &[scout.id])
+        .await?
+        .expect("sent");
+    settle_all(&app, &[&ada, &scout]).await?;
+    let card = telegram.last_text();
+    assert!(card.starts_with("Scout needs"), "{card}");
+    assert!(card.contains("It asks this in Launch."), "{card}");
+    assert!(card.contains(&format!("/groups/{}", group.id)), "{card}");
 
     Ok(())
 }

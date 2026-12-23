@@ -12,7 +12,7 @@ const NEAR = 120;
 interface Props {
     scroller: RefObject<HTMLDivElement | null>;
     /** Whether an earlier part is on its way. */
-    loading: boolean;
+    loading?: boolean;
     /** Something to float above the chat. */
     notice?: ReactNode;
     children: ReactNode;

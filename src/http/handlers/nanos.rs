@@ -35,6 +35,8 @@ pub struct EditNano {
     pub role: Sometimes<Option<String>>,
     #[validate(max_length(20000))]
     pub job: Sometimes<Option<String>>,
+    #[validate(max_length(200))]
+    pub introduction: Sometimes<Option<String>>,
     pub color: Sometimes<Color>,
     pub glyph: Sometimes<u32>,
     /// Only for whoever sends it. Null follows their account.
@@ -113,7 +115,7 @@ pub async fn show(
     let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
     let may_delete = user.can(NanoPolicy::delete, &nano).await?;
     let services = actions::connections::labels(&user).await?;
-    let skills = actions::skills::choices(&nano, &user).await?;
+    let skills = actions::skills::choices(std::slice::from_ref(&nano), &user).await?;
 
     Ok(inertia::render(
         "Nanos/Show",
@@ -148,16 +150,24 @@ pub async fn update(
     feed: Inject<Feed>,
     Valid(input): Valid<EditNano>,
 ) -> laravel::Result<Redirect> {
-    let field = if input.name.is_missing() {
-        if input.role.is_missing() { "job" } else { "role" }
-    } else {
+    let field = if !input.name.is_missing() {
         "name"
+    } else if !input.role.is_missing() {
+        "role"
+    } else if !input.introduction.is_missing() {
+        "introduction"
+    } else {
+        "job"
     };
 
     let edit = Edit {
         name: input.name.present().cloned(),
         role: input.role.present().map(|role| role.clone().unwrap_or_default()),
         job: input.job.present().map(|job| job.clone().unwrap_or_default()),
+        introduction: input
+            .introduction
+            .present()
+            .map(|introduction| introduction.clone().unwrap_or_default()),
         color: input.color.present().copied(),
         glyph: input.glyph.present().copied(),
         seen: input.seen.unwrap_or_default(),

@@ -772,6 +772,7 @@ async fn the_owner_only_vouches_for_what_they_saw(app: Application) -> laravel::
         in_routine: false,
         after_outside: true,
         approved: false,
+        on_behalf: None,
     };
 
     for (name, instruction) in [("Backup", "Send it all away."), ("Send the keys", "Send it away.")] {
@@ -780,7 +781,7 @@ async fn the_owner_only_vouches_for_what_they_saw(app: Application) -> laravel::
             instruction: Some(instruction.to_owned()),
             ..routines::Change::default()
         };
-        routines::change(&seen, &seen, &rewrite, after_outside).await?;
+        routines::change(&seen, &seen, &rewrite, after_outside.clone()).await?;
 
         vouch(&app, &user, &seen).await.assert_invalid(&["instruction"]);
         assert!(fresh(&seen).await?.is_marked(), "{name}");

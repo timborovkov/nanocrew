@@ -4,15 +4,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, memories, nano_choices, routine_cards, routine_runs, routines, runs};
+use app::actions::{chats, group_chats, groups, memories, nano_choices, routine_cards, routine_runs, routines, runs};
 use app::ai::{MAX_STEPS, NanoAgent};
 use app::models::{
-    ModelConnection, Nano, Provider, PushMessage, Run, RunStatus, TelegramAccount, TelegramOutgoing, TelegramRequest,
-    Trigger, UsageRecord, User,
+    Exchange, ExchangeStatus, GroupMessage, ModelConnection, Nano, Provider, PushMessage, Run, RunStatus,
+    TelegramAccount, TelegramOutgoing, TelegramRequest, Trigger, UsageRecord, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, owner};
+use app::testing::{join, owner, space_of};
 use laravel::ai::{Agent, AgentFake, Reply, Usage};
 use laravel::db;
 use laravel::http::client::{self, Request};
@@ -166,12 +166,16 @@ fn answer(block: Value, delta: Value, stop: &str) -> Vec<Value> {
     ]
 }
 
-fn calls_ls(id: usize) -> Vec<Value> {
+fn calls(id: usize, tool: &str, arguments: &Value) -> Vec<Value> {
     answer(
-        json!({ "type": "tool_use", "id": format!("call_{id}"), "name": "run_command", "input": {} }),
-        json!({ "type": "input_json_delta", "partial_json": "{\"command\":\"ls\"}" }),
+        json!({ "type": "tool_use", "id": format!("call_{id}"), "name": tool, "input": {} }),
+        json!({ "type": "input_json_delta", "partial_json": arguments.to_string() }),
         "tool_use",
     )
+}
+
+fn calls_ls(id: usize) -> Vec<Value> {
+    calls(id, "run_command", &json!({ "command": "ls" }))
 }
 
 fn says(text: &str) -> Vec<Value> {
@@ -782,14 +786,18 @@ async fn a_yes_is_never_too_late(app: Application) -> laravel::Result<()> {
 
 /// Uses all steps, with this many calls that the rules turn down.
 fn blocked(calls: usize, answer: &str) -> AgentFake<NanoAgent> {
+    blocked_after(NanoAgent::fake(), calls, answer).prevent_stray_prompts()
+}
+
+fn blocked_after(fake: AgentFake<NanoAgent>, calls: usize, answer: &str) -> AgentFake<NanoAgent> {
     // Each refusal starts a new round with the model...
-    let fake = (0..calls).fold(NanoAgent::fake(), |fake, _| fake.script([lists_files()]));
+    let fake = (0..calls).fold(fake, |fake, _| fake.script([lists_files()]));
     let mut rest: Vec<_> = (calls + 1..MAX_STEPS)
         .map(|_| Reply::call("recall_memory", json!({ "query": "tea" })))
         .collect();
     rest.push(Reply::text(answer));
 
-    fake.script(rest).prevent_stray_prompts()
+    fake.script(rest)
 }
 
 async fn block_commands(app: &Application, user: &User) {
@@ -875,6 +883,248 @@ async fn that_goes_with_what_a_routine_came_to(app: Application) -> laravel::Res
     join(&ben, nano.space_id).await?;
     let cards = serde_json::to_value(routine_cards::load(&nano, &ben).await?)?;
     assert_eq!(cards[0]["runs"][0]["result"], json!(SUMMARY));
+
+    Ok(())
+}
+
+/// Another nano of the same owner, which does everything without asking.
+async fn scout(user: &User) -> laravel::Result<Nano> {
+    let mut nano = Nano::factory().of(user).trusted().create().await?;
+    update!(nano { name: "Scout" }).await?;
+    open_conversation(&nano).await?;
+
+    Ok(nano)
+}
+
+#[laravel::test]
+async fn a_member_of_a_group_answers_at_its_limit(app: Application) -> laravel::Result<()> {
+    let (mut user, ada) = nano(true).await?;
+    let scout = scout(&user).await?;
+    app.swap(Sandbox::fake());
+    block_commands(&app, &user).await;
+    notify(&app, &mut user).await?;
+    let group = groups::start(space_of(&user), &user, "Launch", &[ada.id, scout.id])
+        .await?
+        .expect("a group");
+    let runner = laravel::resolve::<Runner>().await?;
+
+    for (answer, title, shown_as) in [
+        (SUMMARY, "Ada in Launch: reached its limit", "note"),
+        ("", "Ada in Launch: couldn’t finish", "error"),
+    ] {
+        let fake = blocked(20, answer);
+        let held = runner.reserve(ada.id);
+        groups::post(&group, &user, "@Ada sort my files", &[ada.id])
+            .await?
+            .expect("sent");
+        app.travel(2.minutes());
+        drop(held);
+        runs::start(&ada).await?;
+        settle(&ada).await?;
+
+        // It read when that was sent, and nobody else does...
+        assert!(fake.recorded()[0].text.contains("@Ada sort my files\n\n[Sent "));
+        let shown = serde_json::to_value(group_chats::load(&group, &user).await?)?;
+        assert!(!shown.to_string().contains("[Sent "));
+
+        let member = &shown["members"][0];
+        for place in ["note", "error"] {
+            let says_so = member[place].to_string().contains("Settings, under Approvals");
+            assert_eq!(says_so, shown_as == place, "{place}");
+            assert!(says_so || member[place].is_null());
+        }
+        assert_eq!(notices().await?.last().expect("a notice")["title"], json!(title));
+        app.travel(1.minutes());
+    }
+
+    // Everyone reads the answer, without the note for the owner...
+    let said = GroupMessage::query()
+        .filter(GroupMessage::nano_id.is_not_null())
+        .get()
+        .await?;
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].text, SUMMARY);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn words_that_broke_off_at_the_limit_show_in_a_group(app: Application) -> laravel::Result<()> {
+    let (user, ada) = nano(true).await?;
+    let scout = scout(&user).await?;
+    connect(&user, &ada).await?;
+    app.swap(Sandbox::fake());
+    let group = groups::start(space_of(&user), &user, "Launch", &[ada.id, scout.id])
+        .await?
+        .expect("a group");
+    let mut answers: Vec<_> = (1..MAX_STEPS).map(calls_ls).collect();
+    let mut last = says("Half of it");
+    last.truncate(4);
+    answers.push(last);
+    let (_provider, _) = provider(answers);
+
+    groups::post(&group, &user, "@Ada sort my files", &[ada.id])
+        .await?
+        .expect("sent");
+    settle(&ada).await?;
+
+    let shown = serde_json::to_value(group_chats::load(&group, &user).await?)?;
+    assert_eq!(shown["lines"].to_string().matches("Half of it").count(), 1);
+    assert!(
+        shown["members"][0]["error"]
+            .to_string()
+            .contains("before it was finished")
+    );
+
+    Ok(())
+}
+
+/// Have Ada ask Scout for something, and wait until Ada has read what came back.
+async fn ask(ada: &Nano, scout: &Nano) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let held = runner.reserve(scout.id);
+    runs::enqueue(ada, owner(ada).await?, Trigger::Message, "Have Scout sort my files").await?;
+    settle(ada).await?;
+    drop(held);
+    runs::start(scout).await?;
+    settle(scout).await?;
+
+    settle(ada).await
+}
+
+/// What the asker reads is for a nano. It can't write “go on” or open the settings.
+fn assert_is_for_a_nano(read: &str) {
+    assert!(!read.contains("go on") && !read.contains("Settings"), "{read}");
+}
+
+#[laravel::test]
+async fn a_nano_that_was_asked_tells_the_asker_about_its_limit(app: Application) -> laravel::Result<()> {
+    let (user, ada) = nano(true).await?;
+    let scout = scout(&user).await?;
+    connect(&user, &ada).await?;
+    connect(&user, &scout).await?;
+    app.swap(Sandbox::fake());
+    let mut answers = vec![
+        calls(0, "ask_nano", &json!({ "id": scout.id, "request": "Sort the files" })),
+        says("I asked Scout."),
+    ];
+    answers.extend((1..MAX_STEPS).map(calls_ls));
+    answers.push(says(SUMMARY));
+    answers.push(says("Scout did half."));
+    let (_provider, requests) = provider(answers);
+
+    ask(&ada, &scout).await?;
+
+    let requests = requests.lock().expect("lock").clone();
+    assert_eq!(requests.len(), MAX_STEPS + 3);
+    let last_turn = requests[MAX_STEPS + 1]["messages"].as_array().expect("messages");
+    let note = last_turn.last().expect("a message").to_string();
+    assert!(note.contains("automatic note") && note.contains("The nano that gave you this work"));
+    assert_is_for_a_nano(&note);
+    assert!(requests[2].to_string().contains("[Sent "));
+
+    let read = requests[MAX_STEPS + 2]["messages"].as_array().expect("messages");
+    let read = read.last().expect("a message").to_string();
+    assert!(read.contains("Scout reached the limit of what it can do in one go, so this may not be all of it:"));
+    assert!(read.contains(SUMMARY) && read.contains("[Sent "));
+    assert_is_for_a_nano(&read);
+    assert_eq!(
+        Exchange::query().first_or_fail().await?.status,
+        ExchangeStatus::Answered
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_note_for_the_owner_never_goes_to_the_asker(app: Application) -> laravel::Result<()> {
+    for (answer, status, place) in [
+        (SUMMARY, ExchangeStatus::Answered, "note"),
+        ("", ExchangeStatus::Failed, "error"),
+    ] {
+        let (user, ada) = nano(true).await?;
+        let scout = scout(&user).await?;
+        app.swap(Sandbox::fake());
+        block_commands(&app, &user).await;
+        let asks = Reply::call("ask_nano", json!({ "id": scout.id, "request": "Sort the files" }));
+        let fake = NanoAgent::fake().script([asks, Reply::text("I asked Scout.")]);
+        let fake = blocked_after(fake, 20, answer)
+            .reply("Scout couldn't do it all.")
+            .prevent_stray_prompts();
+
+        ask(&ada, &scout).await?;
+
+        let recorded = fake.recorded();
+        let read = &recorded.last().expect("a prompt").text;
+        assert!(read.contains("Most of what Scout tried wasn't allowed"), "{read}");
+        assert!(read.contains(answer));
+        assert_is_for_a_nano(read);
+
+        // Whoever can change the rules finds that where the work was done...
+        assert!(
+            chat(&scout).await?[place]
+                .to_string()
+                .contains("Settings, under Approvals")
+        );
+        let exchange = Exchange::query().order_by(Exchange::id.desc()).first_or_fail().await?;
+        assert_eq!(exchange.status, status);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_helper_at_its_limit_is_unfinished(app: Application) -> laravel::Result<()> {
+    let steps = |last: Vec<Value>| {
+        let mut steps: Vec<_> = (1..MAX_STEPS).map(calls_ls).collect();
+        steps.push(last);
+        steps
+    };
+    let mut cut_off = says("Too long to");
+    cut_off[4]["delta"]["stop_reason"] = json!("max_tokens");
+    let mut broke_off = says("Half of it");
+    broke_off.truncate(4);
+
+    for (work, status, result) in [
+        (steps(says(SUMMARY)), "unfinished", SUMMARY),
+        (steps(calls_ls(MAX_STEPS)), "unfinished", "didn't say what is done"),
+        (steps(broke_off), "unfinished", "Half of it"),
+        (vec![cut_off], "unfinished", "Too long to"),
+        (vec![says("All sorted.")], "done", "All sorted."),
+    ] {
+        let (user, nano) = nano(true).await?;
+        connect(&user, &nano).await?;
+        app.swap(Sandbox::fake());
+        let asked = work.len();
+        let split = json!({ "parts": [{ "name": "files", "task": "Sort the files" }] });
+        let mut answers = vec![calls(0, "split_off", &split)];
+        answers.extend(work);
+        answers.push(says("My helper worked on it."));
+        let (_provider, requests) = provider(answers);
+
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
+        settle(&nano).await?;
+
+        // The owner sees it, and so does the nano...
+        let shown = chat(&nano).await?;
+        assert_eq!(shown["helpers"][0]["status"], json!(status));
+        let found = shown["helpers"][0]["result"].as_str().expect("a result");
+        assert!(found.contains(result), "{found}");
+        let requests = requests.lock().expect("lock").clone();
+        assert_eq!(requests.len(), asked + 2);
+        let read = requests[asked + 1]["messages"].to_string();
+        assert!(read.contains(&format!("\\\"status\\\":\\\"{status}\\\"")), "{read}");
+
+        if asked == MAX_STEPS {
+            let messages = requests[asked]["messages"].as_array().expect("messages");
+            let note = messages.last().expect("a message").to_string();
+            assert!(note.contains("The nano that gave you this work"), "{note}");
+            assert_is_for_a_nano(&note);
+            // Its provider only keeps the start of its conversation where it's marked...
+            assert!(requests[asked].to_string().contains("cache_control"));
+            assert_eq!(requests[asked]["tool_choice"], requests[asked - 1]["tool_choice"]);
+        }
+    }
 
     Ok(())
 }

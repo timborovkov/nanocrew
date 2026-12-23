@@ -88,9 +88,12 @@ impl PagePolicy {
 
     /// Making it public, naming it, going back a version and deleting it.
     pub async fn manage(user: &User, page: &Page) -> laravel::Result<Access> {
+        let nano = Nano::find_or_fail(page.nano_id).await?;
+
         for_maker_or_owners(
             user,
-            &Nano::find_or_fail(page.nano_id).await?,
+            nano.space_id,
+            nano.creator_id,
             "Only whoever hired its nano, or an owner of the space, can do this.",
         )
         .await

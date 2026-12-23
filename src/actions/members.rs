@@ -7,8 +7,9 @@ use laravel::task;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
+use crate::actions::delegation::{self, Aftermath};
 use crate::actions::{nanos, push, routines, runs, spaces, telegram};
-use crate::models::{Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User};
+use crate::models::{Group, Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User};
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -123,12 +124,10 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
             .await?;
 
         let nanos = nanos_in(space_id).await?;
-        let mut stopping = Vec::new();
+        let mut aftermath = Aftermath::default();
 
         for nano in &nanos {
-            if let Some(run_id) = runs::end_all(nano, Some(person)).await? {
-                stopping.push((nano.id, run_id));
-            }
+            aftermath.add(delegation::end_all(nano, Some(person)).await?);
 
             for routine in routines::of(nano.id).await? {
                 if Person::from(&routine) == person {
@@ -139,6 +138,10 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
 
         // Who wrote what stays as it was, because that decides how far a nano may trust it...
         update!(Nano::query().filter(Nano::space_id.eq(space_id)).filter(Nano::creator_id.eq(person.id())) {
+            creator_id: heir.id(),
+        })
+        .await?;
+        update!(Group::query().filter(Group::space_id.eq(space_id)).filter(Group::creator_id.eq(person.id())) {
             creator_id: heir.id(),
         })
         .await?;
@@ -153,16 +156,16 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
         telegram::accounts::leave(person, &nanos).await?;
         leave_nobody_homeless(person).await?;
 
-        Ok(Some((nanos, stopping)))
+        Ok(Some((nanos, aftermath)))
     })
     .await?;
 
-    let Some((nanos, stopping)) = ended else {
+    let Some((nanos, aftermath)) = ended else {
         return Ok(false);
     };
 
     laravel::resolve::<Feed>().await?.moved(person);
-    settle(space_id, &nanos, &stopping).await?;
+    settle(space_id, &nanos, aftermath).await?;
 
     Ok(true)
 }
@@ -183,12 +186,10 @@ pub async fn delete_space(space: &Space, by: impl Into<Person>) -> laravel::Resu
         .await?;
 
         let nanos = nanos_in(space.id).await?;
-        let mut stopping = Vec::new();
+        let mut aftermath = Aftermath::default();
 
         for nano in &nanos {
-            if let Some(run_id) = runs::end_all(nano, None).await? {
-                stopping.push((nano.id, run_id));
-            }
+            aftermath.add(delegation::end_all(nano, None).await?);
 
             Routine::query().filter(Routine::nano_id.eq(nano.id)).delete().await?;
         }
@@ -201,11 +202,11 @@ pub async fn delete_space(space: &Space, by: impl Into<Person>) -> laravel::Resu
             leave_nobody_homeless(*member).await?;
         }
 
-        Ok(Some((nanos, stopping, members)))
+        Ok(Some((nanos, aftermath, members)))
     })
     .await?;
 
-    let Some((nanos, stopping, members)) = ended else {
+    let Some((nanos, aftermath, members)) = ended else {
         return Ok(false);
     };
 
@@ -215,7 +216,7 @@ pub async fn delete_space(space: &Space, by: impl Into<Person>) -> laravel::Resu
         feed.moved(member);
     }
 
-    settle(space.id, &nanos, &stopping).await?;
+    settle(space.id, &nanos, aftermath).await?;
 
     // Its own task, because removing computers can be slow. The tick finishes it after a crash...
     task::background(async {
@@ -252,6 +253,7 @@ pub async fn clear_deleted(runner: Inject<Runner>, sandbox: Inject<Sandbox>) -> 
                 return Ok(());
             }
 
+            Group::query().filter(Group::space_id.eq(space.id)).delete().await?;
             Memory::query().filter(Memory::space_id.eq(space.id)).delete().await?;
             Space::query().filter(Space::id.eq(space.id)).delete().await?;
 
@@ -309,12 +311,8 @@ async fn leave_nobody_homeless(person: Person) -> laravel::Result<()> {
 }
 
 /// Once it's saved: end what was running, and let those who were in line behind it have their turn.
-async fn settle(space_id: u64, nanos: &[Nano], stopping: &[(u64, u64)]) -> laravel::Result<()> {
-    let runner = laravel::resolve::<Runner>().await?;
-
-    for (nano_id, run_id) in stopping {
-        runner.stop(*nano_id, *run_id);
-    }
+async fn settle(space_id: u64, nanos: &[Nano], aftermath: Aftermath) -> laravel::Result<()> {
+    aftermath.carry_out().await?;
 
     for nano in nanos {
         runs::start(nano).await?;

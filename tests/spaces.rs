@@ -1,9 +1,11 @@
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, members, memories, spaces};
+use app::actions::{chats, group_chats, members, memories, spaces};
 use app::ai::NanoAgent;
-use app::models::{ApprovalMode, Memory, Nano, NanoChoice, Notify, Role, Run, RunStatus, Space, SpaceMember, User};
+use app::models::{
+    ApprovalMode, Group, Memory, Nano, NanoChoice, Notify, Role, Run, RunStatus, Space, SpaceMember, User,
+};
 use app::services::feed::{Feed, FeedEvent, Following};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -352,6 +354,64 @@ async fn work_goes_on_after_nanos_move_into_spaces(app: Application) -> laravel:
     Ok(())
 }
 
+/// The same with groups, and with work that one nano did for another.
+#[laravel::test(app = with_a_database_with_groups)]
+async fn groups_move_to_where_their_nanos_are(app: Application) -> laravel::Result<()> {
+    fill(&[include_str!("fixtures/before-spaces-groups.sql")]).await?;
+    let tables = ["groups", "seats", "group_messages", "exchanges", "helpers"];
+    let mut before = Vec::new();
+
+    for table in tables {
+        before.push(db::table(table).count().await?);
+    }
+
+    move_into_spaces(
+        &app,
+        &[
+            (2, 3, Some(ApprovalMode::Never), Some(1), Some(Notify::Questions)),
+            (5, 4, None, Some(2), None),
+            (2, 6, None, None, Some(Notify::Nothing)),
+            (5, 8, Some(ApprovalMode::Auto), None, None),
+        ],
+    )
+    .await?;
+
+    let mut after = Vec::new();
+
+    for table in tables {
+        after.push(db::table(table).count().await?);
+    }
+
+    assert_eq!(after, before);
+    assert_eq!(before, [2, 4, 3, 1, 1]);
+    assert_eq!(Nano::find_or_fail(8).await?.introduction_by, Some(5));
+
+    let (ann, ben) = (User::find_or_fail(2).await?, User::find_or_fail(5).await?);
+
+    for (id, owner, other) in [(3, &ben, &ann), (4, &ann, &ben)] {
+        let group = Group::find_or_fail(id).await?;
+        assert_eq!((group.creator_id, group.name_by), (owner.id, Some(owner.id)));
+        assert_eq!(group.space_id, spaces::of(owner).await?[0].id);
+
+        let url = format!("/groups/{id}");
+        app.get(&url).acting_as(owner).await.assert_ok();
+        app.get(&url).acting_as(other).await.assert_not_found();
+    }
+
+    // What he wrote is still his own, and nobody else's words...
+    let chat = serde_json::to_value(group_chats::load(&Group::find_or_fail(3).await?, &ben).await?)?;
+    let texts: Vec<_> = chat["lines"]
+        .as_array()
+        .expect("lines")
+        .iter()
+        .filter(|line| line["kind"] == "said")
+        .map(|line| (line["text"].as_str().unwrap_or_default(), line["writer"].is_null()))
+        .collect();
+    assert_eq!(texts, [("Where is it?", true), ("In the attic.", true)]);
+
+    Ok(())
+}
+
 type Chosen = (u64, u64, Option<ApprovalMode>, Option<u64>, Option<Notify>);
 
 const BEFORE_SPACES: &str = include_str!("fixtures/before-spaces.sql");
@@ -490,6 +550,10 @@ fn with_an_old_database() -> Application {
 
 fn with_a_later_database() -> Application {
     with_database("before-spaces-later.sqlite")
+}
+
+fn with_a_database_with_groups() -> Application {
+    with_database("before-spaces-groups.sqlite")
 }
 
 fn with_database(name: &str) -> Application {

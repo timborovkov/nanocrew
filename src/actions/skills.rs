@@ -667,9 +667,19 @@ pub struct Choice {
     description: String,
 }
 
-pub async fn choices(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Vec<Choice>> {
-    Ok(usable(nano, person)
-        .await?
+/// The skills to pick from for a message that goes to these nanos. Each one only gets its own.
+pub async fn choices(nanos: &[Nano], person: impl Into<Person>) -> laravel::Result<Vec<Choice>> {
+    let person = person.into();
+    let mut skills = Vec::new();
+
+    for nano in nanos {
+        skills.extend(usable(nano, person).await?);
+    }
+
+    skills.sort_by(|a, b| a.name.cmp(&b.name));
+    skills.dedup_by_key(|skill| skill.id);
+
+    Ok(skills
         .into_iter()
         .map(|skill| Choice {
             name: skill.name,

@@ -3,7 +3,7 @@ import { cardId } from '@/lib/jump';
 import type { Card, Nano } from '@/lib/types';
 
 /** Someone else has to answer. What they're asked is only for them. */
-export default function WaitingCard({ nano, card }: { nano: Nano; card: Card }) {
+export default function WaitingCard({ nano, card }: { nano: Pick<Nano, 'name'>; card: Card }) {
     const title = `Waiting for ${card.person}`;
 
     return (

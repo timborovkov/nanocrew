@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{invites, members, spaces};
+use app::actions::{groups, invites, members, spaces};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Effect, McpServer, Memory, ModelConnection, Nano, Page, PagePicture, PageRevision, Provider,
@@ -87,6 +87,14 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /routines/{routine}/vouch", TheirsInSight),
     ("POST /routines/{routine}/webhook", TheirsInSight),
     ("DELETE /routines/{routine}/webhook", Members),
+    ("GET /groups/new", SignedIn),
+    ("POST /groups", SignedIn),
+    ("GET /groups/{group}", Members),
+    ("PATCH /groups/{group}", Members),
+    ("DELETE /groups/{group}", MakerOrOwners),
+    ("POST /groups/{group}/messages", Members),
+    ("POST /groups/{group}/stop", Members),
+    ("GET /groups/{group}/watch", Members),
     ("GET /pages/{page}", Members),
     ("PATCH /pages/{page}", Members),
     ("DELETE /pages/{page}", MakerOrOwners),
@@ -236,6 +244,13 @@ impl World {
             .await?;
         open_conversation(&nano).await?;
         let nano_id = nano.id;
+        let other = Nano::factory()
+            .state(move |made, _| made.creator_id(holder_id).space_id(space_id))
+            .create()
+            .await?;
+        let group = groups::start(space.id, &holder, "Launch", &[nano.id, other.id])
+            .await?
+            .expect("a group");
         let run = create!(Run {
             nano_id: nano.id,
             user_id: holder.id,
@@ -363,6 +378,7 @@ impl World {
             picture: format!("{PICTURE}{}", page.id),
             ids: vec![
                 ("{nano}", nano.id),
+                ("{group}", group.id),
                 ("{upload}", upload.id),
                 ("{screenshot}", screenshot.id),
                 ("{page}", page.id),

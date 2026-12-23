@@ -9,12 +9,14 @@ import type { Card, Nano } from '@/lib/types';
 import { useAnswer } from '@/lib/use-answer';
 
 interface Props {
-    nano: Nano;
+    nano: Pick<Nano, 'id' | 'name'>;
     card: Card;
+    /** Who the nano needs this for, if it isn't for itself. */
+    note: string | null;
 }
 
 /** A nano that needs its owner to do something in its browser. */
-export default function TakeoverCard({ nano, card }: Props) {
+export default function TakeoverCard({ nano, card, note }: Props) {
     const { message_id: messageId, questions: asked } = card;
     const { isShared } = usePage<{ isShared: boolean }>().props;
     const { answer, sending } = useAnswer(nano.id, messageId, asked);
@@ -42,6 +44,7 @@ export default function TakeoverCard({ nano, card }: Props) {
                 </>
             }
         >
+            {note && <p>{note}</p>}
             <p>
                 Take control, do your part, then press “I’m done”. {nano.name}
                 {isShared && ' and everyone in this space'} can use whatever you sign in to, so

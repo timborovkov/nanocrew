@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { currentEntries } from '@/lib/chat';
+import { chatStatus, currentEntries } from '@/lib/chat';
 import type { Chat, Draft, Entry, ToolUse } from '@/lib/types';
 
 const tool = (id: string, output: string | null = null): ToolUse => ({
@@ -25,6 +25,8 @@ const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
     entries,
     runs: {},
     cards: [],
+    teamwork: { exchanges: [], waiting_for: [], stuck: null },
+    helpers: [],
     queued: [],
     draft: saved,
     working: true,
@@ -120,4 +122,25 @@ describe('currentEntries', () => {
 
         expect(entries[0]).toMatchObject({ output: { value: 'saved' } });
     });
+});
+
+test('chatStatus says what matters most first', () => {
+    const idle = { ...chat([]), working: false };
+    const asked = {
+        id: 'a',
+        tool: 'run_command',
+        arguments: {},
+        reason: null,
+        entry: null,
+        outdated: false,
+        lent: false,
+    };
+    const card = { message_id: 3, questions: [asked], person: null, offer: null, errand: null };
+
+    expect(chatStatus(idle)).toBe('Ready');
+    expect(chatStatus({ ...idle, teamwork: { ...idle.teamwork, waiting_for: ['Rex'] } })).toBe(
+        'Waiting',
+    );
+    expect(chatStatus({ ...idle, working: true })).toBe('Working');
+    expect(chatStatus({ ...idle, working: true, cards: [card] })).toBe('Needs your OK');
 });
