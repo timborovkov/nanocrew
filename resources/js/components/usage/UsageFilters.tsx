@@ -1,11 +1,5 @@
+import Choice from '@/components/Choice';
 import Field from '@/components/Field';
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@/components/ui/select';
 import type { UsageChoice, UsageReport } from '@/lib/types';
 import { EVERYTHING, type UsageChoices } from '@/lib/usage';
 
@@ -28,24 +22,36 @@ export default function UsageFilters({ usage, shown, onShow }: UsageFiltersProps
 
     return (
         <div className="grid gap-3 sm:grid-cols-3">
-            <Choose
-                label="Dates"
-                choices={RANGES}
-                value={shown.range}
-                onChange={(range) => show({ range })}
-            />
-            <Choose
-                label="Nano"
-                choices={withAll('All nanos', usage.nano_choices, shown.nano)}
-                value={shown.nano}
-                onChange={(nano) => show({ nano })}
-            />
-            <Choose
-                label="Model"
-                choices={withAll('All models', usage.model_choices, shown.model)}
-                value={shown.model}
-                onChange={(model) => show({ model })}
-            />
+            <Field label="Dates">
+                {(control) => (
+                    <Choice
+                        {...control}
+                        value={shown.range}
+                        options={RANGES}
+                        onChange={(range) => show({ range })}
+                    />
+                )}
+            </Field>
+            <Field label="Nano">
+                {(control) => (
+                    <Choice
+                        {...control}
+                        value={shown.nano}
+                        options={withAll('All nanos', usage.nano_choices, shown.nano)}
+                        onChange={(nano) => show({ nano })}
+                    />
+                )}
+            </Field>
+            <Field label="Model">
+                {(control) => (
+                    <Choice
+                        {...control}
+                        value={shown.model}
+                        options={withAll('All models', usage.model_choices, shown.model)}
+                        onChange={(model) => show({ model })}
+                    />
+                )}
+            </Field>
         </div>
     );
 }
@@ -59,36 +65,4 @@ function withAll(all: string, choices: UsageChoice[], chosen: string): UsageChoi
         ...choices,
         ...(missing ? [{ value: chosen, label: 'Not used on these dates' }] : []),
     ];
-}
-
-interface ChooseProps {
-    label: string;
-    choices: UsageChoice[];
-    value: string;
-    onChange: (value: string) => void;
-}
-
-function Choose({ label, choices, value, onChange }: ChooseProps) {
-    return (
-        <Field label={label}>
-            {(control) => (
-                <Select
-                    items={choices}
-                    value={value}
-                    onValueChange={(next) => onChange(next ?? EVERYTHING)}
-                >
-                    <SelectTrigger {...control} className="w-full">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {choices.map((choice) => (
-                            <SelectItem key={choice.value} value={choice.value}>
-                                {choice.label}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
-            )}
-        </Field>
-    );
 }

@@ -165,7 +165,7 @@ function ToolSummary({ tool }: { tool: ServerTool }) {
             )}
             {!unread && (
                 <details className="text-body-sm text-muted-foreground">
-                    <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-2.5">
+                    <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.5">
                         Details
                     </summary>
                     <div className="mt-2 space-y-2">
