@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::actions::history;
 use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::Transcript;
-use crate::actions::waiting::{self, Elsewhere};
+use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{connections, unread_tools, uploads};
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
@@ -409,7 +409,7 @@ pub enum Settled {
 
 /// Go through the calls a nano is waiting on. Blocked ones are refused, the checking model answers
 /// those it may, and the rest go to the owner.
-pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_review: bool) -> laravel::Result<Settled> {
+pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> laravel::Result<Settled> {
     let mut transcript = Transcript::load(nano).await?;
 
     if transcript.repair_call_ids().await? {
@@ -437,9 +437,6 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
             // for their own request, and it's no reason to let a message count as their yes either...
             _ if !same.is_empty() => Finding::Asked(Some(ASKED_TWICE.into())),
             Verdict::Ask => Finding::Asked(None),
-            Verdict::Review if !may_review => Finding::Asked(Some(
-                "It has done a lot in one go, so have a look before it carries on.".into(),
-            )),
             Verdict::Review => {
                 let action = Action {
                     tool: &call.tool,
@@ -669,7 +666,7 @@ pub async fn resolve(
     reviewed: Option<&[Reviewed]>,
     pending: &[PendingApproval],
     gate: &Gate,
-    browser_moved: bool,
+    moved: Moved,
     offers: impl Fn(&str) -> bool,
 ) -> laravel::Result<Decisions> {
     // Runs that waited before this was checked...
@@ -684,6 +681,11 @@ pub async fn resolve(
     // Only once, because what runs first in the step may well change the page for the rest...
     let uses_page = approved && pending.iter().any(|call| Declared::uses_page(&call.tool));
     let page_now = if uses_page { open_page(nano, gate).await } else { None };
+    let browser_moved = match moved {
+        Moved::No => false,
+        Moved::IfCommandsCan => page_now.is_some() && !keeps_browser_apart(nano).await,
+        Moved::Yes => true,
+    };
     let is_same_page = |call: &PendingApproval| {
         let then = reviewed
             .and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id))
@@ -710,6 +712,20 @@ pub async fn resolve(
 
         decisions.with(&call.id, decision)
     }))
+}
+
+/// Whether commands can't get to the browser. If that can't be told, they may.
+async fn keeps_browser_apart(nano: &Nano) -> bool {
+    let look = async {
+        let sandbox = laravel::resolve::<Sandbox>().await?;
+
+        sandbox.keeps_browser_apart(&nano.sandbox).await
+    };
+
+    look.await.unwrap_or_else(|error| {
+        laravel::report(error);
+        false
+    })
 }
 
 /// What the browser has open. If that can't be told, a call that uses it can't count on it either.

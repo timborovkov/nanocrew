@@ -38,7 +38,7 @@ impl Steering {
 /// message was delivered before it's saved, so a crash could lose one. Here the message and the
 /// run it came with change in one transaction.
 pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> laravel::Result<PendingStep> {
-    // The last step may end in a command instead of a reply, so let the next run answer...
+    // The last step only says how far it got, so let the next run answer...
     if step.is_final() {
         return Ok(step);
     }

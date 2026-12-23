@@ -11,6 +11,7 @@ use futures_util::{StreamExt, stream};
 use laravel::http::client::Client;
 use laravel::model::{create, update};
 use laravel::prelude::Inject;
+use laravel::time::Timestamp;
 use laravel::{crypt, db};
 use serde::Serialize;
 use tokio::time::timeout;
@@ -19,7 +20,7 @@ use super::bringing::{self, Progress};
 use crate::config::services::RailwayConfig;
 use crate::models::{Computer, ComputerPlace, Nano, Place, User};
 use crate::services::feed::Feed;
-use crate::services::runner::Runner;
+use crate::services::runner::{Runner, Worker};
 use crate::services::sandbox::{Build, Key, Sandbox};
 
 /// The shortest key that still keeps most of itself secret when its last characters are shown.
@@ -28,6 +29,8 @@ const MIN_HINTED_KEY: usize = 12;
 const STOP_LIMIT: Duration = Duration::from_secs(30);
 const CHECK_LIMIT: Duration = Duration::from_secs(20);
 const AT_ONCE: usize = 8;
+/// Setting up a place takes a few minutes, so after this it never will be.
+const SETUP_LIMIT: Duration = Duration::from_mins(30);
 const SETTING_UP: &str = "It's still being set up. That takes a few minutes.";
 
 /// A place as the page shows it. Its key never leaves the server.
@@ -43,7 +46,9 @@ pub struct PlaceCard {
     /// Why it can't be used, unless it only needs a key.
     problem: Option<String>,
     /// How many computers were made here and not removed.
-    computers: u64,
+    computers: usize,
+    /// How many of them belong to other people's nanos.
+    others: usize,
     /// How far their files are, unless nanos use them now.
     files: Option<Progress>,
 }
@@ -157,7 +162,7 @@ pub async fn is_chosen() -> laravel::Result<bool> {
         .await
 }
 
-pub async fn cards(sandbox: &Sandbox) -> laravel::Result<Vec<PlaceCard>> {
+pub async fn cards(owner: &User, sandbox: &Sandbox) -> laravel::Result<Vec<PlaceCard>> {
     let mut saved: HashMap<Place, ComputerPlace> = ComputerPlace::query()
         .get()
         .await?
@@ -178,6 +183,7 @@ pub async fn cards(sandbox: &Sandbox) -> laravel::Result<Vec<PlaceCard>> {
             None => KeyCard::None,
         };
         let has_key = !matches!(key, KeyCard::None);
+        let left = left_in(place, owner, sandbox).await?;
 
         cards.push(PlaceCard {
             place,
@@ -187,20 +193,46 @@ pub async fn cards(sandbox: &Sandbox) -> laravel::Result<Vec<PlaceCard>> {
             setting_up,
             problem: sandbox.problem(place).filter(|_| has_key && !setting_up),
             key,
-            computers: computers_in(place).await?,
             files: if sandbox.place() == place {
                 None
             } else {
                 Some(bringing::progress(place, sandbox).await?)
             },
+            computers: left.computers,
+            others: left.others,
         });
     }
 
     Ok(cards)
 }
 
-async fn computers_in(place: Place) -> laravel::Result<u64> {
-    Computer::query().filter(Computer::place.eq(place)).count().await
+/// The computers in a place.
+struct Left {
+    computers: usize,
+    /// Those of other people's nanos.
+    others: usize,
+}
+
+async fn left_in(place: Place, owner: &User, sandbox: &Sandbox) -> laravel::Result<Left> {
+    let mut computers = Computer::query().filter(Computer::place.eq(place)).get().await?;
+    // It removes its computer by itself...
+    computers.retain(|computer| !sandbox.is_trying_out(&computer.sandbox));
+
+    let others: HashSet<String> = Nano::query()
+        .filter(Nano::user_id.ne(owner.id))
+        .get()
+        .await?
+        .into_iter()
+        .map(|nano| nano.sandbox)
+        .collect();
+
+    Ok(Left {
+        others: computers
+            .iter()
+            .filter(|computer| others.contains(&computer.sandbox))
+            .count(),
+        computers: computers.len(),
+    })
 }
 
 /// Why a key wasn't saved.
@@ -209,6 +241,12 @@ pub enum KeyRefusal {
     Key(Refusal),
     /// It's for another account.
     Account(Refusal),
+}
+
+impl From<Refusal> for KeyRefusal {
+    fn from(refusal: Refusal) -> Self {
+        Self::Account(refusal)
+    }
 }
 
 /// Keep a key its provider has taken. With `forget`, it may be another account's, which leaves the
@@ -225,39 +263,50 @@ pub async fn connect(
     let place = key.place;
     let refuse = |reason| Ok(Err(KeyRefusal::Key(Refusal(reason))));
     let _changing = sandbox.changing().await;
-    let left = computers_in(place).await?;
 
     let is_same = match is_same_account(&key, client).await? {
         Ok(is_same) => is_same,
         Err(reason) => return refuse(reason),
     };
+    let is_unused = sandbox.place() != place && left_in(place, owner, sandbox).await?.computers == 0;
 
-    // With another account's key, the computers that are there would be lost without a word...
-    if left > 0 && !is_same && !forget {
-        return Ok(Err(KeyRefusal::Account(Refusal(left_behind(place, left)))));
-    }
-
-    if left > 0
-        && !is_same
-        && let Some(refusal) = still_bringing(sandbox)
-    {
-        return Ok(Err(KeyRefusal::Account(refusal)));
-    }
-
-    // Only now, as this can make something in the account...
-    let (key, setup) = match key.prepare(client).await {
-        Ok(prepared) => prepared,
-        Err(reason) => return refuse(reason),
-    };
-    let save = async || save_key(key, setup, owner, sandbox, client).await;
-
-    if left == 0 || is_same {
-        save().await?;
+    if is_same || is_unused {
+        let (key, setup) = match key.prepare(client).await {
+            Ok(prepared) => prepared,
+            Err(reason) => return refuse(reason),
+        };
+        save_key(key, setup, owner, sandbox, client).await?;
 
         return Ok(Ok(()));
     }
 
-    let forgotten = while_nanos_rest(owner, runner, feed, async || {
+    // With another account's key, the computers that are there would be lost without a word...
+    let lost = async || -> laravel::Result<Option<KeyRefusal>> {
+        let left = left_in(place, owner, sandbox).await?;
+
+        Ok((left.computers > 0 && !forget).then(|| Refusal(left_behind(place, &left)).into()))
+    };
+
+    if let Some(refusal) = lost().await? {
+        return Ok(Err(refusal));
+    }
+
+    if let Some(refusal) = still_bringing(sandbox) {
+        return Ok(Err(refusal.into()));
+    }
+
+    while_nanos_rest(owner, sandbox, runner, feed, async || {
+        // One may have started since, and nothing starts any more until this is done...
+        if let Some(refusal) = lost().await? {
+            return Ok(Err(refusal));
+        }
+
+        // Only now, as this can make something in the account...
+        let (key, setup) = match key.prepare(client).await {
+            Ok(prepared) => prepared,
+            Err(reason) => return refuse(reason),
+        };
+
         stop_all(place, sandbox).await?;
         sandbox.forget_all(place).await?;
 
@@ -268,11 +317,9 @@ pub async fn connect(
             }
         }
 
-        save().await
+        save_key(key, setup, owner, sandbox, client).await.map(Ok)
     })
-    .await?;
-
-    Ok(forgotten.map_err(KeyRefusal::Account))
+    .await
 }
 
 /// Whether a key is for the account whose computers are written down.
@@ -293,16 +340,22 @@ async fn is_same_account(key: &Key, client: &Client) -> laravel::Result<Result<b
     Ok(key.reaches_any(&names, client).await)
 }
 
-fn left_behind(place: Place, computers: u64) -> String {
-    let (count, them) = if computers == 1 {
+fn left_behind(place: Place, Left { computers, others }: &Left) -> String {
+    let (count, them) = if *computers == 1 {
         ("1 computer".to_owned(), "it")
     } else {
         (format!("{computers} computers"), "them")
     };
+    let whose = match (others, computers) {
+        (0, _) => String::new(),
+        (_, 1) => " It belongs to someone else's nano.".to_owned(),
+        (1, _) => " 1 of them belongs to someone else's nano.".to_owned(),
+        _ => format!(" {others} of them belong to other people's nanos."),
+    };
     let name = place.label();
 
     format!(
-        "This key is for another account or environment. You still have {count} with files in the one before. To keep \
+        "This key is for another account or environment. You still have {count} with files in the one before.{whose} To keep \
          {them}, use a key for that one. Otherwise Nanocrew forgets {them}: nanos can't get those files back, and \
          you may go on paying for {them} until you delete {them} at {name} yourself."
     )
@@ -354,22 +407,30 @@ pub async fn follow_setups(
         .await?;
 
     for place in unfinished {
-        let (Some(Ok(key)), Some(setup)) = (read_key(&place), &place.setup) else {
+        let (Some(key), Some(setup)) = (read_key(&place), &place.setup) else {
             continue;
         };
+        let label = place.place.label();
+        let is_late = place.updated_at < Timestamp::now() - SETUP_LIMIT;
 
-        let problem = match key.follow(setup, &client).await {
-            Ok(Build::Ready) => None,
-            Ok(Build::Going) => continue,
-            Ok(Build::Failed(reason)) => Some(format!(
-                "{} couldn't set it up. Enter the key again to try once more. It said: {reason}",
-                place.place.label()
-            )),
-            Err(error) => {
-                tracing::warn!(place = place.place.label(), %error, "couldn't see how far a place is");
-                continue;
-            }
+        let done = match key {
+            Err(problem) => Err(problem.to_owned()),
+            Ok(key) => match key.follow(setup, &client).await {
+                Ok(Build::Ready) => Ok(key),
+                Ok(Build::Failed(reason)) => Err(format!(
+                    "{label} couldn't set it up. Enter the key again to try once more. {reason}"
+                )),
+                Ok(Build::Going) | Err(_) if is_late => Err(format!(
+                    "{label} took too long to set it up. Enter the key again to try once more."
+                )),
+                Ok(Build::Going) => continue,
+                Err(error) => {
+                    tracing::warn!(place = label, %error, "couldn't see how far a place is");
+                    continue;
+                }
+            },
         };
+        let problem = done.as_ref().err().cloned();
 
         // Someone may have entered another key meanwhile...
         let _changing = sandbox.changing().await;
@@ -387,9 +448,9 @@ pub async fn follow_setups(
             continue;
         }
 
-        match problem {
-            Some(problem) => sandbox.block(place.place, &problem),
-            None => sandbox.connect(key, Client::clone(&client)),
+        match done {
+            Ok(key) => sandbox.connect(key, Client::clone(&client)),
+            Err(problem) => sandbox.block(place.place, &problem),
         }
 
         if let Some(user_id) = place.set_up_by {
@@ -498,51 +559,72 @@ pub async fn choose(
         }
     }
 
-    while_nanos_rest(owner, runner, feed, async || switch(before, place, sandbox).await).await
+    while_nanos_rest(owner, sandbox, runner, feed, async || {
+        switch(before, place, sandbox).await.map(Ok)
+    })
+    .await
 }
 
-/// Change something about every nano's computer while none of them can work.
-async fn while_nanos_rest(
+/// Change something about every nano's computer while none of them can work, and no computer starts.
+async fn while_nanos_rest<Refused: From<Refusal>>(
     owner: &User,
+    sandbox: &Sandbox,
     runner: &Runner,
     feed: &Feed,
-    change: impl AsyncFnOnce() -> laravel::Result<()>,
-) -> laravel::Result<Result<(), Refusal>> {
-    let nanos = Nano::query().get().await?;
-    let mut workers = Vec::new();
-    let mut busy = None;
-
-    for nano in &nanos {
-        match runner.reserve(nano.id) {
-            Some(worker) => workers.push(worker),
-            None => {
-                busy = Some(nano);
-                break;
-            }
-        }
-    }
+    change: impl AsyncFnOnce() -> laravel::Result<Result<(), Refused>>,
+) -> laravel::Result<Result<(), Refused>> {
+    let mut held = HashMap::new();
+    let busy = hold_all(&mut held, runner).await;
 
     let result = match busy {
         // Someone else's nano is none of the owner's business...
-        Some(nano) if nano.user_id == owner.id => Ok(Err(Refusal(format!(
+        Ok(Some(nano)) if nano.user_id == owner.id => Ok(Err(Refusal(format!(
             "{} is working. Stop it first, or wait until it's done.",
             nano.name
-        )))),
-        Some(_) => Ok(Err(Refusal::new(
+        ))
+        .into())),
+        Ok(Some(_)) => Ok(Err(Refusal::new(
             "Someone else's nano is working. Try again when it's done.",
-        ))),
-        None => change().await.map(Ok),
+        )
+        .into())),
+        Ok(None) => {
+            let _closed = sandbox.close();
+            change().await
+        }
+        Err(error) => Err(error),
     };
 
     // Messages sent meanwhile are waiting for this...
-    drop(workers);
-
-    for nano in &nanos {
-        runner.wake(nano.id)?;
-        feed.changed(nano.user_id, nano.id);
+    for (nano_id, (user_id, worker)) in held {
+        drop(worker);
+        runner.wake(nano_id)?;
+        feed.changed(user_id, nano_id);
     }
 
     result
+}
+
+/// Reserve every nano. Returns one that's working, if there is one.
+async fn hold_all(held: &mut HashMap<u64, (u64, Worker)>, runner: &Runner) -> laravel::Result<Option<Nano>> {
+    loop {
+        let before = held.len();
+
+        for nano in Nano::query().get().await? {
+            if held.contains_key(&nano.id) {
+                continue;
+            }
+
+            let Some(worker) = runner.reserve(nano.id) else {
+                return Ok(Some(nano));
+            };
+            held.insert(nano.id, (nano.user_id, worker));
+        }
+
+        // Someone may have hired another one meanwhile...
+        if held.len() == before {
+            return Ok(None);
+        }
+    }
 }
 
 async fn switch(before: Place, place: Place, sandbox: &Sandbox) -> laravel::Result<()> {

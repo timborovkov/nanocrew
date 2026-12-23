@@ -1,7 +1,8 @@
 //! Each nano's computer: a Docker container it runs commands in, keeps files in and browses with.
 //!
-//! The nano controls everything inside its container, even the programs our own scripts use there.
-//! So whatever comes out is untrusted, always limited in size, and never decides anything out here.
+//! The nano controls its files and what it runs, and with an image that doesn't keep its browser apart,
+//! even the programs our own scripts use there. So whatever comes out is untrusted, always limited in
+//! size, and never decides anything out here.
 
 mod bring;
 mod browser;
@@ -19,8 +20,8 @@ mod view_only;
 mod workspaces;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
 use laravel::config::Section;
@@ -28,8 +29,9 @@ use laravel::container::singleton;
 use laravel::http::client::Client;
 use laravel::model::create;
 use laravel::prelude::Inject;
+use laravel::time::Timestamp;
 use serde::Serialize;
-use tokio::sync::OwnedMutexGuard;
+use tokio::sync::{OwnedMutexGuard, watch};
 use tokio::time::timeout;
 
 pub use bring::Bringing;
@@ -62,9 +64,13 @@ pub struct Sandbox {
     recorded: bool,
     changing: tokio::sync::Mutex<()>,
     /// The old computers whose files are being brought over.
-    bringing: Arc<Mutex<HashSet<(Place, String)>>>,
+    bringing: bring::InHand,
     /// How many times computers went somewhere else, so a start can tell that it's too late.
-    moves: AtomicU64,
+    moves: watch::Sender<u64>,
+    /// While this is set, no computer starts.
+    closed: AtomicBool,
+    /// The computers `try_out` is using right now.
+    trials: Mutex<HashSet<String>>,
     lifecycles: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Lifecycle>>>>,
     starts: Starts,
     /// The hosts each nano's browser may not reach.
@@ -90,6 +96,42 @@ pub struct CommandOutput {
     pub exit_code: Option<i32>,
     pub output: String,
     pub truncated: bool,
+}
+
+/// Keeps computers from starting, while where they are changes.
+pub struct Closed<'a>(&'a Sandbox);
+
+impl Drop for Closed<'_> {
+    fn drop(&mut self) {
+        self.0.closed.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Listed while a test uses its computer, also when whoever asked for it is gone before the end.
+struct Trial<'a> {
+    all: &'a Mutex<HashSet<String>>,
+    name: String,
+}
+
+impl<'a> Trial<'a> {
+    fn start(all: &'a Mutex<HashSet<String>>, name: &str) -> Self {
+        lock(all).insert(name.to_owned());
+
+        Self {
+            all,
+            name: name.to_owned(),
+        }
+    }
+}
+
+impl Drop for Trial<'_> {
+    fn drop(&mut self) {
+        lock(self.all).remove(&self.name);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Mode {
@@ -167,6 +209,7 @@ impl Sandbox {
             network: "none".to_owned(),
             memory: String::new(),
             cpus: String::new(),
+            processes: 256,
             command_timeout: 60,
         };
 
@@ -180,7 +223,9 @@ impl Sandbox {
             recorded,
             changing: tokio::sync::Mutex::default(),
             bringing: Arc::default(),
-            moves: AtomicU64::default(),
+            moves: watch::Sender::default(),
+            closed: AtomicBool::default(),
+            trials: Mutex::default(),
             lifecycles: Mutex::default(),
             starts: Starts::default(),
             blocked: Mutex::default(),
@@ -206,14 +251,14 @@ impl Sandbox {
             return Err(laravel::abort_with(410, "This nano was deleted."));
         }
 
-        let moves = self.moves.load(Ordering::SeqCst);
+        let moves = *self.moves.borrow();
         let place = self.place();
         let mode = self.at(place)?;
 
         self.start_recorded(&mode, place, name).await?;
 
         // Starting takes a moment, and computers may be somewhere else by now...
-        if self.moves.load(Ordering::SeqCst) != moves {
+        if *self.moves.borrow() != moves {
             mode.interrupt(name).await?;
             return Err(laravel::abort_with(409, "This nano's computer just moved. Try again."));
         }
@@ -233,7 +278,7 @@ impl Sandbox {
 
     pub async fn is_running(&self, name: &str) -> laravel::Result<bool> {
         match &*self.here()? {
-            Mode::Docker(docker) => docker.is_running(name).await,
+            Mode::Docker(docker) => docker.for_looking().is_running(name).await,
             Mode::Fake(fake) => Ok(fake.is_running()),
         }
     }
@@ -300,6 +345,19 @@ impl Sandbox {
     /// next. The caller holds its lifecycle.
     async fn start_recorded(&self, mode: &Mode, place: Place, name: &str) -> laravel::Result<()> {
         let is_new = self.recorded && self.write_down(place, name).await?;
+
+        // Whoever closed it counts the computers after that, so either they see this one or this sees them...
+        if self.closed.load(Ordering::SeqCst) {
+            if is_new {
+                self.cross_out(place, name).await?;
+            }
+
+            return Err(laravel::abort_with(
+                409,
+                "Computers are being moved. Try again in a moment.",
+            ));
+        }
+
         let started = mode.start(name, &self.starts.begin(name)).await;
 
         // Without Docker nothing was made, and nothing could ever remove it...
@@ -355,7 +413,20 @@ impl Sandbox {
     /// Use this place from now on. The caller keeps every nano from working meanwhile.
     pub fn choose(&self, place: Place) {
         self.change_places(|places| places.chosen = place);
-        self.moves.fetch_add(1, Ordering::SeqCst);
+        self.moves.send_modify(|moves| *moves += 1);
+    }
+
+    /// Changes whenever nanos' computers are somewhere else than before.
+    pub fn moves(&self) -> watch::Receiver<u64> {
+        self.moves.subscribe()
+    }
+
+    /// Keep computers from starting until this is dropped. One that's starting already is written down.
+    /// The caller holds `changing`.
+    pub fn close(&self) -> Closed<'_> {
+        self.closed.store(true, Ordering::SeqCst);
+
+        Closed(self)
     }
 
     pub fn connect(&self, key: Key, client: Client) {
@@ -398,7 +469,8 @@ impl Sandbox {
 
     /// Start a small computer in a place, run a command on it and remove it again.
     pub async fn try_out(&self, place: Place) -> laravel::Result<()> {
-        let name = format!("nanocrew-test-{}", laravel::str::uuid7());
+        let name = format!("{}{}", Computer::TRIAL, laravel::str::uuid7());
+        let _trial = Trial::start(&self.trials, &name);
         let lifecycle = self.lifecycle(&name);
         // Held all along, so nothing takes it for a forgotten one and removes it early...
         let _lifecycle = lifecycle.lock().await;
@@ -417,7 +489,11 @@ impl Sandbox {
             Ok(Err(error)) => Err(error),
             Err(_) => Err(unavailable("it took too long to start")),
         };
-        let removed = self.remove(place, &name).await;
+        // Its place may have another account's key by now, which wouldn't find it...
+        let removed = match mode.remove(&name).await {
+            Ok(()) => self.cross_out(place, &name).await,
+            Err(error) => Err(error),
+        };
 
         self.lifecycles
             .lock()
@@ -429,6 +505,10 @@ impl Sandbox {
             tracing::warn!(%error, "couldn't remove a test computer, will try again");
             unavailable("it works, but the test computer couldn't be removed yet. Nanocrew will keep trying.")
         })
+    }
+
+    pub fn is_trying_out(&self, name: &str) -> bool {
+        lock(&self.trials).contains(name)
     }
 
     /// `interrupt`, for a computer in one place.
@@ -454,7 +534,7 @@ impl Sandbox {
         Computer::query().filter(Computer::place.eq(place)).delete().await?;
 
         if self.place() == place {
-            self.moves.fetch_add(1, Ordering::SeqCst);
+            self.moves.send_modify(|moves| *moves += 1);
         }
 
         Ok(())
@@ -477,6 +557,16 @@ impl Sandbox {
     /// Change what the fake browser has open.
     pub fn show_page(&self, page: Page) {
         self.with_fake(|fake| fake.show_page(page));
+    }
+
+    /// Make a fake computer one with an older image, whose commands can get to its browser.
+    pub fn expose_browser(&self) {
+        self.with_fake(Fake::expose_browser);
+    }
+
+    /// Make it look like a fake computer moved to an image that keeps its browser apart.
+    pub fn move_browser(&self, at: Timestamp) {
+        self.with_fake(|fake| fake.move_browser(at));
     }
 
     /// Give the fake a screen, which `typed` belongs to.
@@ -514,6 +604,15 @@ impl Sandbox {
             && let Mode::Fake(fake) = &*mode
         {
             fake.uninstall();
+        }
+    }
+
+    /// Have the fake computers in a place disappear, as when someone deletes them at the provider.
+    pub fn lose(&self, place: Place) {
+        if let Ok(mode) = self.at(place)
+            && let Mode::Fake(fake) = &*mode
+        {
+            fake.lose();
         }
     }
 

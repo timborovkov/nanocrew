@@ -3,30 +3,38 @@
 //! It's work for minutes, so it goes on in the background, one computer after another. The old
 //! computers stay as they are, and a copy that fails leaves the new ones as they were.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::time::Duration;
 
 use laravel::model::update;
 use laravel::prelude::Inject;
 use laravel::task;
 use serde::Serialize;
+use tokio::time::{Instant, sleep};
 
 use super::places::{Refusal, explain};
-use crate::models::{Computer, Nano, Place, User};
+use crate::models::{Brought, Computer, Nano, Place, User};
 use crate::services::feed::Feed;
-use crate::services::runner::Runner;
+use crate::services::runner::{Runner, Worker};
 use crate::services::sandbox::{Bringing, Sandbox};
 
 /// Saved before a copy starts, and replaced when it ends. So it's only seen if that never happened.
 const CUT_OFF: &str = "The server stopped before all of them were copied. Try again.";
+
+/// How long the files of a nano that's working wait for it.
+const WAIT_LIMIT: Duration = Duration::from_mins(30);
+const LOOK_EVERY: Duration = Duration::from_millis(500);
 
 /// How far the files of a place's old computers are.
 #[derive(Default, Serialize)]
 pub struct Progress {
     /// Not brought over yet, or not all of them.
     waiting: usize,
-    /// Being brought over now.
+    /// Being brought over now, or in line for it.
     moving: usize,
     done: usize,
+    /// There was nothing left to bring over, not even the computer.
+    gone: usize,
     /// Why one of those that are waiting couldn't be.
     problem: Option<String>,
 }
@@ -35,15 +43,26 @@ pub struct Progress {
 #[derive(Serialize)]
 pub struct Before {
     state: State,
-    /// The folders they're in, if they'd have been in the way of newer ones.
-    folders: Vec<String>,
+    computers: Vec<Old>,
     problem: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Old {
+    place: Place,
+    name: &'static str,
+    /// What came of it, once it's done.
+    brought: Option<Brought>,
+    /// The folder its files are in, if they'd have been in the way of others.
+    folder: Option<String>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum State {
     Waiting,
+    /// The nano is working, or another one's files are on their way.
+    InLine,
     Moving,
     Done,
 }
@@ -52,7 +71,9 @@ struct Job {
     nano: Nano,
     computer: Computer,
     /// Keeps the old computer from being removed, and nanos from being moved again.
-    _bringing: Bringing,
+    bringing: Bringing,
+    /// Since when it's been waiting for its nano.
+    waits_since: Option<Instant>,
 }
 
 /// How far a place's old computers are. Those of deleted nanos have nobody to bring files to.
@@ -60,13 +81,18 @@ pub async fn progress(place: Place, sandbox: &Sandbox) -> laravel::Result<Progre
     let mut progress = Progress::default();
 
     for (_, computer) in old_computers(place).await? {
-        if sandbox.is_bringing(place, &computer.sandbox) {
+        if sandbox.bringing(place, &computer.sandbox).is_some() {
             progress.moving += 1;
-        } else if computer.brought_over_at.is_some() {
-            progress.done += 1;
-        } else {
-            progress.waiting += 1;
-            progress.problem = progress.problem.or(computer.bring_problem);
+            continue;
+        }
+
+        match computer.brought {
+            Some(Brought::Files | Brought::Nothing) => progress.done += 1,
+            Some(Brought::Gone) => progress.gone += 1,
+            None => {
+                progress.waiting += 1;
+                progress.problem = progress.problem.or(computer.bring_problem);
+            }
         }
     }
 
@@ -81,12 +107,16 @@ pub async fn before(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<Option<Be
         return Ok(None);
     }
 
-    let state = if computers
+    let in_hand: Vec<bool> = computers
         .iter()
-        .any(|computer| sandbox.is_bringing(computer.place, &computer.sandbox))
-    {
+        .filter_map(|computer| sandbox.bringing(computer.place, &computer.sandbox))
+        .collect();
+
+    let state = if in_hand.contains(&true) {
         State::Moving
-    } else if computers.iter().any(|computer| computer.brought_over_at.is_none()) {
+    } else if !in_hand.is_empty() {
+        State::InLine
+    } else if computers.iter().any(|computer| computer.brought.is_none()) {
         State::Waiting
     } else {
         State::Done
@@ -96,9 +126,14 @@ pub async fn before(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<Option<Be
     Ok(Some(Before {
         problem: problem.filter(|_| matches!(state, State::Waiting)),
         state,
-        folders: computers
+        computers: computers
             .into_iter()
-            .filter_map(|computer| computer.brought_to)
+            .map(|computer| Old {
+                place: computer.place,
+                name: computer.place.label(),
+                brought: computer.brought,
+                folder: computer.brought_to,
+            })
             .collect(),
     }))
 }
@@ -149,7 +184,7 @@ async fn start(
     let mut jobs = Vec::new();
 
     for (nano, mut computer) in computers {
-        if computer.brought_over_at.is_some() {
+        if computer.brought.is_some() {
             continue;
         }
 
@@ -165,7 +200,8 @@ async fn start(
         jobs.push(Job {
             nano,
             computer,
-            _bringing: bringing,
+            bringing,
+            waits_since: None,
         });
     }
 
@@ -180,10 +216,35 @@ async fn start(
     let (sandbox, runner, feed) = (sandbox.clone(), runner.clone(), feed.clone());
 
     task::background(async move {
-        for job in jobs {
-            let (user_id, nano_id) = (job.nano.user_id, job.nano.id);
+        let mut line = VecDeque::from(jobs);
+        let mut passed = 0;
 
-            if let Err(error) = job.run(&sandbox, &runner).await {
+        while let Some(mut job) = line.pop_front() {
+            let (user_id, nano_id) = (job.nano.user_id, job.nano.id);
+            let worker = if runner.is_active(nano_id) {
+                None
+            } else {
+                runner.reserve(nano_id)
+            };
+
+            // Others go first while this one's nano works...
+            if worker.is_none() && job.waits_since.get_or_insert_with(Instant::now).elapsed() < WAIT_LIMIT {
+                line.push_back(job);
+                passed += 1;
+
+                if passed >= line.len() {
+                    sleep(LOOK_EVERY).await;
+                    passed = 0;
+                }
+
+                continue;
+            }
+
+            passed = 0;
+            job.bringing.start();
+            feed.changed(user_id, nano_id);
+
+            if let Err(error) = job.run(worker, &sandbox, &runner).await {
                 tracing::error!(nano_id, %error, "couldn't save how bringing files over went");
             }
 
@@ -201,14 +262,15 @@ async fn start(
 }
 
 impl Job {
-    async fn run(self, sandbox: &Sandbox, runner: &Runner) -> laravel::Result<()> {
+    async fn run(self, worker: Option<Worker>, sandbox: &Sandbox, runner: &Runner) -> laravel::Result<()> {
         let Self {
             nano,
             mut computer,
-            _bringing,
+            bringing: _bringing,
+            ..
         } = self;
 
-        let brought = match runner.reserve(nano.id) {
+        let brought = match worker {
             Some(worker) => {
                 let brought = sandbox.bring_over(computer.place, &computer.sandbox).await;
 
@@ -218,13 +280,13 @@ impl Job {
 
                 brought.map_err(|error| explain(&error))
             }
-            None => Err("It was working. Try again when it's done.".to_owned()),
+            None => Err("The nano was working all the time. Try again when it's done.".to_owned()),
         };
 
         match brought {
-            Ok(folder) => {
+            Ok((brought, folder)) => {
                 update!(computer {
-                    brought_over_at: Some(laravel::now()),
+                    brought: Some(brought),
                     brought_to: folder,
                     bring_problem: None,
                 })
@@ -242,10 +304,47 @@ impl Job {
     }
 }
 
+/// Clear away what copies left that the server didn't live to finish. The next try does it too, but
+/// maybe there is none.
+pub async fn clear_cut_off(sandbox: Inject<Sandbox>, runner: Inject<Runner>) -> laravel::Result<()> {
+    let cut_off = Computer::query()
+        .filter(Computer::bring_problem.eq(CUT_OFF))
+        .get()
+        .await?;
+
+    for computer in cut_off {
+        let nano = Nano::query()
+            .filter(Nano::sandbox.eq(computer.sandbox.as_str()))
+            .first()
+            .await?;
+        let Some(nano) = nano.filter(|_| sandbox.bringing(computer.place, &computer.sandbox).is_none()) else {
+            continue;
+        };
+
+        // It isn't worth waking a computer for...
+        if runner.is_active(nano.id) || !sandbox.is_running(&nano.sandbox).await.unwrap_or_default() {
+            continue;
+        }
+
+        if let Some(worker) = runner.reserve(nano.id) {
+            let cleared = sandbox.discard_brought(&nano.sandbox).await;
+
+            drop(worker);
+            runner.wake(nano.id)?;
+
+            if let Err(error) = cleared {
+                tracing::warn!(nano_id = nano.id, %error, "couldn't clear away files that weren't brought over");
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// Forget what was brought over from a place, because nanos worked there again since.
 pub async fn start_over(place: Place) -> laravel::Result<()> {
     update!(Computer::query().filter(Computer::place.eq(place)) {
-        brought_over_at: None,
+        brought: None,
         brought_to: None,
         bring_problem: None,
     })
@@ -257,7 +356,7 @@ pub async fn start_over(place: Place) -> laravel::Result<()> {
 /// The same for one nano, whose new computer was thrown away with what was brought to it.
 pub async fn start_over_for(nano: &Nano) -> laravel::Result<()> {
     update!(Computer::query().filter(Computer::sandbox.eq(nano.sandbox.as_str())) {
-        brought_over_at: None,
+        brought: None,
         brought_to: None,
         bring_problem: None,
     })

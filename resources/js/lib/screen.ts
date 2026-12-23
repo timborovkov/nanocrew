@@ -7,6 +7,8 @@ import type { Question } from '@/lib/types';
 export interface Ending {
     /** It was fine, but nobody did anything for a while. */
     paused: boolean;
+    /** Programs on the computer could see what someone does here, so they have to say yes to that first. */
+    exposed?: boolean;
     reason: string;
 }
 
@@ -14,6 +16,8 @@ export interface ScreenOptions {
     nanoId: number;
     /** Whether to use the screen, rather than only watch it. */
     control: boolean;
+    /** Whether they said yes to that. */
+    exposed?: boolean;
     onOpen: (screen: OpenScreen) => void;
     onEnd: (ending: Ending) => void;
 }
@@ -35,10 +39,14 @@ export function isTakeover({ tool }: Pick<Question, 'tool'>): boolean {
     return tool === 'request_takeover';
 }
 
-export function screenAddress(nanoId: number, control: boolean, page: string): string {
+export function screenAddress(
+    { nanoId, control, exposed = false }: Pick<ScreenOptions, 'nanoId' | 'control' | 'exposed'>,
+    page: string,
+): string {
     const address = new URL(`/nanos/${nanoId}/screen`, page);
     address.protocol = address.protocol.replace('http', 'ws');
     address.searchParams.set('control', String(control));
+    address.searchParams.set('exposed', String(exposed));
 
     return address.href;
 }
@@ -50,6 +58,12 @@ export function endingOf({ code, reason }: Pick<CloseEvent, 'code' | 'reason'>):
             return { paused: false, reason: reason || 'The screen couldn’t be shown.' };
         case 4001:
             return { paused: true, reason: 'Paused, because it was open for a while.' };
+        case 4002:
+            return {
+                paused: false,
+                exposed: true,
+                reason: 'Programs on this computer can see what you type. A nano’s commands could read a password, and use the browser while you do. A newer computer image prevents that.',
+            };
         case 1000:
             return { paused: false, reason: 'The computer was turned off.' };
         default:
@@ -67,7 +81,7 @@ export function openScreen(target: HTMLElement, options: ScreenOptions): () => v
             return;
         }
 
-        const address = screenAddress(options.nanoId, options.control, window.location.href);
+        const address = screenAddress(options, window.location.href);
         const socket = new WebSocket(address);
         const client = new Client(target, socket);
         client.viewOnly = !options.control;

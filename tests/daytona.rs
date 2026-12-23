@@ -318,6 +318,7 @@ fn sandbox() -> Sandbox {
         network: "none".to_owned(),
         memory: "512m".to_owned(),
         cpus: "1".to_owned(),
+        processes: 256,
         command_timeout: 5,
     });
     let key = Key {
@@ -813,6 +814,15 @@ async fn connecting_makes_a_snapshot_and_shows_how_far_it_is(app: Application) -
     });
     follow().await?;
     assert_eq!(card(&app, &user).await["setting_up"], true);
+
+    // A key that isn't taken any more ends it too...
+    daytona.refuse("GET /snapshots/nanocrew-docker-1", refusal(401, "Unauthorized"));
+    follow().await?;
+    let shown = card(&app, &user).await;
+    assert_eq!(shown["setting_up"], false);
+    assert!(shown["problem"].as_str().unwrap_or_default().contains("Replace it"));
+    save_key(&app, &user, KEY).await.assert_redirect();
+    assert_eq!(count(&http, "POST", "/snapshots"), 1);
 
     daytona.account().snapshot = Some("error");
     follow().await?;

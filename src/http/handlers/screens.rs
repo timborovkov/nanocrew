@@ -27,6 +27,7 @@ const GONE_AFTER: Duration = Duration::from_mins(1);
 const ENDED: u16 = 1000;
 const REFUSED: u16 = 4000;
 const PAUSED: u16 = 4001;
+const EXPOSED: u16 = 4002;
 
 /// Browsers take no more than this in the reason for closing.
 const MAX_REASON_BYTES: usize = 123;
@@ -39,6 +40,9 @@ pub struct Purpose {
     /// Whether to use the screen, rather than only watch it.
     #[default]
     pub control: bool,
+    /// Whether they were told that programs on the computer can see what they do, and still want to.
+    #[default]
+    pub exposed: bool,
 }
 
 /// Connect a page to the screen of a nano's computer. While someone uses it, the nano waits.
@@ -63,10 +67,11 @@ pub async fn show(
         return Err(laravel::abort_with(426, "This address is only for the live screen."));
     };
     let (opened, socket) = oneshot::channel();
+    let control = purpose.control;
 
     task::spawn(async move {
         let Ok(mut socket) = socket.await else { return };
-        let (code, reason) = match attend(&mut socket, &user, &nano, &runner, &sandbox, purpose.control).await {
+        let (code, reason) = match attend(&mut socket, &user, &nano, &runner, &sandbox, &purpose).await {
             Ok(code) => (code, String::new()),
             Err(error) => (REFUSED, error.to_string()),
         };
@@ -86,7 +91,7 @@ pub async fn show(
         reaches(&mut socket, Message::Close(Some(frame))).await;
     });
 
-    Ok(Response::from_http(limited(upgrade, purpose.control).on_upgrade(
+    Ok(Response::from_http(limited(upgrade, control).on_upgrade(
         async move |socket| {
             let _ = opened.send(socket);
         },
@@ -126,9 +131,9 @@ pub async fn attend(
     nano: &Nano,
     runner: &Runner,
     sandbox: &Sandbox,
-    control: bool,
+    purpose: &Purpose,
 ) -> laravel::Result<u16> {
-    if !control {
+    if !purpose.control {
         if !sandbox.is_running(&nano.sandbox).await? {
             return Err(laravel::abort_with(409, "The computer is asleep."));
         }
@@ -142,7 +147,7 @@ pub async fn attend(
             "It’s busy, or its browser is open in another window. Stop it first, or wait until that’s done.",
         ));
     };
-    let ended = use_screen(socket, user, nano, sandbox).await;
+    let ended = use_screen(socket, user, nano, sandbox, purpose.exposed).await;
     // Before anything can expire. They may still have to say that they're done...
     let kept = routine_runs::wait_again(nano).await;
 
@@ -154,7 +159,13 @@ pub async fn attend(
     ended
 }
 
-async fn use_screen(socket: &mut WebSocket, user: &User, nano: &Nano, sandbox: &Sandbox) -> laravel::Result<u16> {
+async fn use_screen(
+    socket: &mut WebSocket,
+    user: &User,
+    nano: &Nano,
+    sandbox: &Sandbox,
+    exposed: bool,
+) -> laravel::Result<u16> {
     if Nano::find_or_fail(nano.id).await?.archived_at.is_some() {
         return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
     }
@@ -162,13 +173,18 @@ async fn use_screen(socket: &mut WebSocket, user: &User, nano: &Nano, sandbox: &
     // Otherwise the browser would start again without them, and once more for the nano's next step...
     sandbox.block_hosts(&nano.sandbox, approvals::blocked_hosts(nano, user).await?);
     sandbox.start(&nano.sandbox).await?;
-    waiting::browser_taken(nano).await?;
 
+    if !exposed && !sandbox.keeps_browser_apart(&nano.sandbox).await? {
+        return Ok(EXPOSED);
+    }
+
+    waiting::browser_taken(nano).await?;
     pass_on(socket, nano, sandbox, true).await
 }
 
 /// Pass on what the screen shows and what the person does, until either is gone or time is up.
 async fn pass_on(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, control: bool) -> laravel::Result<u16> {
+    let mut moves = sandbox.moves();
     let mut screen = sandbox.screen(&nano.sandbox, control).await?;
     let input = screen.input();
     let mut until = Instant::now() + if control { IDLE_FOR } else { WATCH_FOR };
@@ -218,6 +234,8 @@ async fn pass_on(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, control
                 }
             }
             () = sleep_until(until) => return Ok(PAUSED),
+            // It's the screen of a computer the nano no longer has, and watching would keep it awake...
+            _ = moves.changed() => return Ok(ENDED),
         }
     }
 }

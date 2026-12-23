@@ -223,13 +223,20 @@ impl Daytona {
 
     /// How far the snapshot is.
     pub async fn follow_snapshot(&self) -> laravel::Result<Build> {
-        let snapshot = self.snapshot().await.map_err(|refused| self.unavailable(&refused))?;
+        let snapshot = match self.snapshot().await {
+            Ok(snapshot) => snapshot,
+            // Asking again won't change that...
+            Err(refused) if matches!(refused.status, 400..=403) => {
+                return Ok(Build::Failed(refused.explain(&self.key)));
+            }
+            Err(refused) => return Err(self.unavailable(&refused)),
+        };
 
         Ok(match snapshot {
             Some(snapshot) if snapshot.is_ready() => Build::Ready,
             Some(snapshot) if snapshot.has_failed() => {
                 let reason = snapshot.error_reason.as_deref().unwrap_or("It didn't say why.");
-                Build::Failed(quoted(reason, &self.key))
+                Build::Failed(format!("It said: {}", quoted(reason, &self.key)))
             }
             Some(_) => Build::Going,
             None => Build::Failed("The snapshot is gone.".to_owned()),
@@ -411,6 +418,7 @@ impl Daytona {
 
     async fn execute(self: &Arc<Self>, name: &str, script: String, input: Option<Input>) -> laravel::Result<Process> {
         let script = fits(script)?;
+
         self.extend(name).await;
 
         let call = Call {

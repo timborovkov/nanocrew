@@ -10,7 +10,15 @@ interface Props extends ScreenOptions {
 }
 
 /** A nano's screen, as it is right now. It connects when it's put on the page. */
-export default function Screen({ nanoId, control, onOpen, onEnd, label, className }: Props) {
+export default function Screen({
+    nanoId,
+    control,
+    exposed,
+    onOpen,
+    onEnd,
+    label,
+    className,
+}: Props) {
     const target = useRef<HTMLDivElement>(null);
     const opened = useEffectEvent(onOpen);
     const ended = useEffectEvent(onEnd);
@@ -23,10 +31,11 @@ export default function Screen({ nanoId, control, onOpen, onEnd, label, classNam
         return openScreen(target.current, {
             nanoId,
             control,
+            exposed,
             onOpen: (screen) => opened(screen),
             onEnd: (ending) => ended(ending),
         });
-    }, [nanoId, control]);
+    }, [nanoId, control, exposed]);
 
     return (
         <div ref={target} role="group" aria-label={label} className={cn('size-full', className)} />

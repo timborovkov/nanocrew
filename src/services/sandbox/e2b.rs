@@ -16,6 +16,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use laravel::http::client::{Client, Error, PendingRequest, Response};
 use laravel::task;
+use laravel::time::Timestamp;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -51,6 +52,13 @@ const EXTEND_EVERY: Duration = Duration::from_mins(1);
 /// How long after a command a machine is still awake for sure. Much less than `IDLE_SECONDS`.
 const AWAKE_FOR: Duration = Duration::from_mins(1);
 
+/// After this many commands in a row that didn't even start, the machine has to boot again.
+const MAX_FAILED_STARTS: u32 = 3;
+/// How long it may take until a machine shows up that E2B didn't confirm.
+const SHOWS_UP_WITHIN: Duration = Duration::from_secs(10);
+/// A build that has been going for longer than this doesn't get anywhere.
+pub const BUILD_LIMIT: Duration = Duration::from_mins(30);
+
 /// E2B says something at least this often while a command is quiet.
 const PING_SECONDS: u64 = 50;
 const QUIET_FOR: Duration = Duration::from_secs(PING_SECONDS * 2);
@@ -75,6 +83,11 @@ struct Machine {
     door: Option<Door>,
     awake_until: Option<Instant>,
     extended_at: Option<Instant>,
+    failed_starts: u32,
+    /// Whether it booted again and hasn't been paused properly since, as `reboot` explains.
+    owes_a_pause: bool,
+    /// The key of a request for a new machine that got no answer.
+    asked_with: Option<String>,
 }
 
 /// Where a machine takes commands.
@@ -104,6 +117,17 @@ struct Template {
     #[serde(default)]
     names: Vec<String>,
     build_status: String,
+    #[serde(default)]
+    builds: Vec<TemplateBuild>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TemplateBuild {
+    #[serde(rename = "buildID")]
+    id: String,
+    status: String,
+    created_at: Timestamp,
 }
 
 /// An answer that says no.
@@ -129,24 +153,42 @@ impl E2b {
     /// The template Nanocrew made in this key's account, if it's there and ready. The error is for
     /// whoever typed the key in.
     pub async fn find_template(&self) -> Result<Option<String>, String> {
-        let templates: Vec<Template> =
-            self.ask(|api| api.get("templates"))
-                .await
-                .map_err(|refused| match refused.status {
-                    400 | 401 => {
-                        "E2B doesn't know this key. Copy an API key from its dashboard, under API Keys.".to_owned()
-                    }
-                    _ => refused.explain(&self.key),
-                })?;
+        let template = self.our_template().await.map_err(|refused| match refused.status {
+            400 | 401 => "E2B doesn't know this key. Copy an API key from its dashboard, under API Keys.".to_owned(),
+            _ => refused.explain(&self.key),
+        })?;
 
-        Ok(templates
-            .into_iter()
-            .find(|template| template.is_ours() && template.build_status == "ready")
+        Ok(template
+            .filter(|template| template.build_status == "ready")
             .map(|template| template.id))
     }
 
-    /// Start building the template. The same name gives the same template, so this can be done again.
-    /// Returns its ID and the build's.
+    async fn our_template(&self) -> Result<Option<Template>, Refused> {
+        let templates: Vec<Template> = self.ask(|api| api.get("templates")).await?;
+
+        Ok(templates.into_iter().find(Template::is_ours))
+    }
+
+    /// A build of the template that goes on already, like one from before the key was taken out.
+    async fn build_that_goes_on(&self) -> Result<Option<(String, String)>, Refused> {
+        let Some(template) = self
+            .our_template()
+            .await?
+            .filter(|template| template.build_status == "building")
+        else {
+            return Ok(None);
+        };
+        let shown: Template = self.ask(|api| api.get(format!("templates/{}", template.id))).await?;
+
+        Ok(shown
+            .builds
+            .into_iter()
+            .find(TemplateBuild::goes_on)
+            .map(|build| (template.id, build.id)))
+    }
+
+    /// Start building the template, unless that goes on already. The same name gives the same template, so
+    /// this can be done again. Returns its ID and the build's.
     pub async fn build_template(&self) -> Result<(String, String), String> {
         #[derive(Deserialize)]
         struct Started {
@@ -154,6 +196,15 @@ impl E2b {
             template: String,
             #[serde(rename = "buildID")]
             build: String,
+        }
+
+        let going = self
+            .build_that_goes_on()
+            .await
+            .map_err(|refused| refused.explain(&self.key))?;
+
+        if let Some(going) = going {
+            return Ok(going);
         }
 
         let started: Started = self
@@ -184,21 +235,28 @@ impl E2b {
 
     /// How far a build of the template is.
     pub async fn follow_build(&self, build: &str) -> laravel::Result<Build> {
-        let answer: Value = self
+        let answer: Result<Value, _> = self
             .ask(|api| {
                 api.get(format!(
                     "templates/{}/builds/{build}/status?logsOffset=0&limit=1",
                     self.template
                 ))
             })
-            .await
-            .map_err(|refused| self.unavailable(&refused))?;
+            .await;
+        let answer = match answer {
+            Ok(answer) => answer,
+            // Asking again won't change that...
+            Err(refused) if matches!(refused.status, 400..=404) => {
+                return Ok(Build::Failed(refused.explain(&self.key)));
+            }
+            Err(refused) => return Err(self.unavailable(&refused)),
+        };
 
         Ok(match answer["status"].as_str() {
             Some("ready") => Build::Ready,
             Some("error") => {
                 let reason = answer["reason"]["message"].as_str().unwrap_or("It didn't say why.");
-                Build::Failed(quoted(reason, &self.key))
+                Build::Failed(format!("It said: {}", quoted(reason, &self.key)))
             }
             _ => Build::Going,
         })
@@ -236,6 +294,11 @@ impl E2b {
             return Ok(true);
         }
 
+        // It's on, but not as anyone could use it...
+        if machine.has_to_boot() {
+            return Ok(false);
+        }
+
         let found = self.find(name, &mut machine).await?;
 
         Ok(found.is_some_and(|found| found.is_running()))
@@ -260,8 +323,8 @@ impl E2b {
         }
 
         let (now, was_paused) = match self.find(name, &mut machine).await? {
-            Some(found) => (self.resume(&found.id).await?, !found.is_running()),
-            None if may_create => (self.create(name).await?, false),
+            Some(found) => (self.resume(&found, &mut machine).await?, !found.is_running()),
+            None if may_create => (self.create(name, &mut machine).await?, false),
             None => return Ok(false),
         };
 
@@ -281,7 +344,7 @@ impl E2b {
             ready.push_str("; running=$(docker ps --quiet) || exit 1; [ -z \"$running\" ] || docker kill $running");
         }
 
-        let exit = self.execute(name, ready, None).await?.end.await?;
+        let exit = self.execute(name, ready, None, true).await?.end.await?;
 
         if exit.code == Some(0) {
             Ok(true)
@@ -326,6 +389,7 @@ impl E2b {
         input: Option<Input>,
         limit: Option<Duration>,
         max_output: Option<usize>,
+        is_used: bool,
     ) -> laravel::Result<Process> {
         if !self.is_awake(name).await? {
             return Err(unavailable("the computer is asleep"));
@@ -333,18 +397,25 @@ impl E2b {
 
         let script = docker_line(arguments, input.is_some(), limit, max_output);
 
-        self.execute(name, format!("set -o pipefail; {script}"), input).await
+        self.execute(name, format!("set -o pipefail; {script}"), input, is_used)
+            .await
     }
 
-    async fn execute(self: &Arc<Self>, name: &str, script: String, input: Option<Input>) -> laravel::Result<Process> {
+    async fn execute(
+        self: &Arc<Self>,
+        name: &str,
+        script: String,
+        input: Option<Input>,
+        is_used: bool,
+    ) -> laravel::Result<Process> {
         let script = fits(script)?;
-        self.extend(name).await;
 
         let call = Call {
             e2b: Arc::clone(self),
             name: name.to_owned(),
             door: self.door(name).await?,
             tag: format!("n-{}", laravel::str::uuid7()),
+            is_used,
         };
         let events = match call.start(&script, input.is_some()).await {
             Ok(events) => events,
@@ -352,11 +423,18 @@ impl E2b {
                 // It may have started all the same, so it's stopped and never sent again...
                 call.kill().await;
                 self.forget_awake(name).await;
+                self.machine(name).await.failed_starts += 1;
                 return Err(error);
             }
         };
 
-        self.machine(name).await.awake_until = Some(Instant::now() + AWAKE_FOR);
+        self.machine(name).await.failed_starts = 0;
+
+        // Only now, or one that takes no commands any more would be kept on for good...
+        if is_used {
+            self.extend(name).await;
+            self.machine(name).await.awake_until = Some(Instant::now() + AWAKE_FOR);
+        }
 
         let (mut writer, output) = tokio::io::duplex(64 * 1024);
         let (mut ended, end) = oneshot::channel();
@@ -501,8 +579,10 @@ impl E2b {
         }
     }
 
-    /// Sent once, because a request without an answer may have made one. That one is found by its marks.
-    async fn create(&self, name: &str) -> laravel::Result<Found> {
+    /// Sent once, because a request without an answer may have made one all the same. That one is looked
+    /// for by its marks. If it doesn't show up, the next request has the same key, so E2B makes no
+    /// second one.
+    async fn create(&self, name: &str, machine: &mut Machine) -> laravel::Result<Found> {
         let settings = json!({
             "templateID": self.template,
             "timeout": IDLE_SECONDS,
@@ -514,23 +594,63 @@ impl E2b {
             "allow_internet_access": true,
             "network": { "allowPublicTraffic": false },
         });
+        let key = machine
+            .asked_with
+            .take()
+            .unwrap_or_else(|| laravel::str::uuid7().to_string());
 
-        self.ask(|api| api.post("v2/sandboxes").json(&settings))
+        let refused = match self
+            .ask(|api| api.post("v2/sandboxes").header("Idempotency-Key", &key).json(&settings))
             .await
-            .map_err(|refused| match refused.status {
-                404 => no_template(),
-                _ => self.unavailable(&refused),
-            })
+        {
+            Ok(found) => return Ok(found),
+            Err(refused) => refused,
+        };
+
+        if refused.leaves_it_open() {
+            let deadline = Instant::now() + SHOWS_UP_WITHIN;
+
+            loop {
+                if let Some(found) = self.find(name, machine).await? {
+                    return self.resume(&found, machine).await;
+                }
+
+                if Instant::now() > deadline || !refused.may_still_come() {
+                    break;
+                }
+
+                sleep(POLL_EVERY).await;
+            }
+
+            if refused.may_still_come() {
+                machine.asked_with = Some(key);
+            }
+        }
+
+        Err(match refused.status {
+            404 => no_template(),
+            _ => self.unavailable(&refused),
+        })
     }
 
-    async fn resume(&self, id: &str) -> laravel::Result<Found> {
+    async fn resume(&self, found: &Found, machine: &mut Machine) -> laravel::Result<Found> {
+        let id = &found.id;
         let deadline = Instant::now() + START_LIMIT;
+
+        if machine.has_to_boot() {
+            // One that takes no commands is still on...
+            if !machine.owes_a_pause && found.is_running() {
+                self.pause(id, deadline).await?;
+            }
+
+            return self.reboot(id, machine, deadline).await;
+        }
 
         loop {
             match self.connect(id, true).await {
                 Ok(found) => return Ok(found),
                 Err(refused) if refused.kind == "sandbox_snapshot_guest_agent_unresponsive" => {
-                    return self.reboot(id, deadline).await;
+                    return self.reboot(id, machine, deadline).await;
                 }
                 // It's being paused right now...
                 Err(refused) if refused.status == 409 && Instant::now() < deadline => sleep(POLL_EVERY).await,
@@ -539,24 +659,35 @@ impl E2b {
         }
     }
 
-    /// Start a machine that hung when it was paused. E2B goes back to how it was then, with all that
-    /// was saved since lost, until it's been paused properly. So that's done before anyone uses it.
-    async fn reboot(&self, id: &str, deadline: Instant) -> laravel::Result<Found> {
-        self.connect(id, false)
-            .await
-            .map_err(|refused| self.unavailable(&refused))?;
-
-        loop {
-            match self.request(|api| api.post(format!("sandboxes/{id}/pause"))).await {
-                Ok(_) => break,
-                Err(refused) if refused.status == 503 && Instant::now() < deadline => sleep(POLL_EVERY).await,
-                Err(refused) => return Err(self.unavailable(&refused)),
-            }
+    /// Start a machine that hung when it was paused, or takes no commands. E2B goes back to how it was
+    /// then, with all that was saved since lost, until it's been paused properly. So that's done before
+    /// anyone uses it, and tried again if it fails.
+    async fn reboot(&self, id: &str, machine: &mut Machine, deadline: Instant) -> laravel::Result<Found> {
+        if !machine.owes_a_pause {
+            self.connect(id, false)
+                .await
+                .map_err(|refused| self.unavailable(&refused))?;
+            machine.owes_a_pause = true;
         }
+
+        self.pause(id, deadline).await?;
+        machine.owes_a_pause = false;
+        machine.failed_starts = 0;
 
         self.connect(id, true)
             .await
             .map_err(|refused| self.unavailable(&refused))
+    }
+
+    async fn pause(&self, id: &str, deadline: Instant) -> laravel::Result<()> {
+        loop {
+            match self.request(|api| api.post(format!("sandboxes/{id}/pause"))).await {
+                // It fell asleep by itself...
+                Ok(_) | Err(Refused { status: 409, .. }) => return Ok(()),
+                Err(refused) if refused.status == 503 && Instant::now() < deadline => sleep(POLL_EVERY).await,
+                Err(refused) => return Err(self.unavailable(&refused)),
+            }
+        }
     }
 
     async fn connect(&self, id: &str, memory: bool) -> Result<Found, Refused> {
@@ -601,6 +732,10 @@ impl Machine {
     fn is_awake(&self) -> bool {
         self.awake_until.is_some_and(|until| Instant::now() < until)
     }
+
+    fn has_to_boot(&self) -> bool {
+        self.owes_a_pause || self.failed_starts >= MAX_FAILED_STARTS
+    }
 }
 
 impl Found {
@@ -629,7 +764,23 @@ impl Template {
     }
 }
 
+impl TemplateBuild {
+    fn goes_on(&self) -> bool {
+        self.status == "building" && self.created_at > Timestamp::now() - BUILD_LIMIT
+    }
+}
+
 impl Refused {
+    /// Whether what was asked for may have happened all the same.
+    fn leaves_it_open(&self) -> bool {
+        self.may_still_come() || self.status >= 500 || self.kind == "idempotency_outcome_unknown"
+    }
+
+    /// Whether it may even happen after this.
+    fn may_still_come(&self) -> bool {
+        self.status == 0 || self.kind == "idempotency_in_progress"
+    }
+
     fn silent() -> Self {
         Self {
             status: 0,
@@ -702,6 +853,7 @@ struct Call {
     name: String,
     door: Door,
     tag: String,
+    is_used: bool,
 }
 
 impl Call {
@@ -760,7 +912,10 @@ impl Call {
         let keep_awake = async {
             loop {
                 sleep(EXTEND_EVERY).await;
-                self.e2b.extend(&self.name).await;
+
+                if self.is_used {
+                    self.e2b.extend(&self.name).await;
+                }
             }
         };
 
@@ -857,6 +1012,7 @@ mod tests {
                 token: "token".to_owned(),
             },
             tag: "n-1".to_owned(),
+            is_used: true,
         };
         let (_starting, started) = watch::channel(true);
 

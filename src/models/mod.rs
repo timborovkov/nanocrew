@@ -21,7 +21,7 @@ pub mod user;
 
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
 pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSource, Series, Tone};
-pub use computer::{Computer, ComputerPlace, Place};
+pub use computer::{Brought, Computer, ComputerPlace, Place};
 pub use mcp_server::{McpServer, McpServerPolicy, SignIn};
 pub use mcp_tool::{McpTool, Review, ToolRule};
 pub use memory::{Memory, MemoryPolicy};

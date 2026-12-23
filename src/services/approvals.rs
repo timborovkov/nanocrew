@@ -125,10 +125,10 @@ impl Declared {
         }
     }
 
-    /// The tools that can leave the browser on another page, or change the one it's on. A command can,
-    /// because the browser is a program on the same computer. So can the owner, when they take over.
-    pub const MOVE_THE_BROWSER: [&'static str; 5] =
-        ["open_page", "click", "type_text", "request_takeover", "run_command"];
+    /// The tools that can leave the browser on another page, or change the one it's on. The owner
+    /// can too, when they take over. So can `COMMAND`, but only where it gets to the browser.
+    pub const MOVE_THE_BROWSER: [&'static str; 4] = ["open_page", "click", "type_text", "request_takeover"];
+    pub const COMMAND: &'static str = "run_command";
 
     /// Whether a call uses something on the page that's open, so it means nothing on another one.
     pub fn uses_page(tool: &str) -> bool {

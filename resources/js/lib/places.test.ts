@@ -1,7 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 
-import { filesText, hasKey, keyText, removeWarning, switchWarning } from '@/lib/places';
-import type { PlaceCard } from '@/lib/types';
+import {
+    filesBefore,
+    filesText,
+    hasKey,
+    keyText,
+    removeWarning,
+    switchWarning,
+    whose,
+} from '@/lib/places';
+import type { OldComputer, PlaceCard } from '@/lib/types';
 
 const local: PlaceCard = {
     place: 'local',
@@ -13,6 +21,7 @@ const local: PlaceCard = {
     problem: null,
     computers: 0,
     files: null,
+    others: 0,
 };
 const railway: PlaceCard = {
     ...local,
@@ -39,6 +48,14 @@ describe('switchWarning', () => {
     });
 });
 
+test('the owner hears whose computers they are', () => {
+    expect(whose({ ...local, computers: 2 })).toBe('');
+    expect(whose({ ...local, computers: 1, others: 1 })).toContain('It belongs');
+    expect(whose({ ...local, computers: 3, others: 1 })).toContain('1 of them belongs');
+    expect(whose({ ...local, computers: 3, others: 3 })).toContain('3 of them belong');
+    expect(switchWarning({ ...local, computers: 3, others: 2 }, railway)).toContain('2 of them');
+});
+
 test('only a place that needs a key can lack one', () => {
     expect(hasKey(local)).toBe(true);
     expect(keyText(local)).toBe('');
@@ -51,7 +68,7 @@ test('only a place that needs a key can lack one', () => {
 });
 
 test('says how far the files are', () => {
-    const files = { waiting: 0, moving: 0, done: 0, problem: null };
+    const files = { waiting: 0, moving: 0, done: 0, gone: 0, problem: null };
 
     expect(filesText(railway)).toBe('');
     expect(filesText({ ...railway, files })).toBe('');
@@ -64,11 +81,52 @@ test('says how far the files are', () => {
     expect(
         filesText({ ...railway, files: { ...files, waiting: 1, done: 1, problem: 'Why.' } }),
     ).toBe('Files brought over from 1 of 2. Why.');
+    expect(filesText({ ...railway, files: { ...files, gone: 1 } })).toBe(
+        '1 computer no longer there.',
+    );
 });
 
 test('warns about files that would be lost', () => {
-    const files = { waiting: 1, moving: 0, done: 0, problem: null };
+    const files = { waiting: 1, moving: 0, done: 0, gone: 0, problem: null };
 
     expect(removeWarning({ ...railway, files })).toContain('weren’t brought over');
     expect(removeWarning({ ...railway, files: { ...files, waiting: 0 } })).not.toContain('weren’t');
+});
+
+describe('filesBefore', () => {
+    const old = { place: 'railway', name: 'Railway', brought: null, folder: null } as const;
+    const here = { ...old, place: 'local', name: 'This machine' } as const;
+    const done = (...computers: OldComputer[]) =>
+        filesBefore({ state: 'done', computers, problem: null });
+
+    test('says where they are, whichever came first', () => {
+        const waiting = filesBefore({ state: 'waiting', computers: [old, here], problem: null });
+
+        expect(waiting).toContain('a computer at Railway and on this machine');
+        expect(filesBefore({ state: 'in_line', computers: [old], problem: null })).toContain(
+            'In line to bring files over from Railway',
+        );
+        // Only those that are still to come...
+        expect(
+            filesBefore({
+                state: 'moving',
+                computers: [{ ...old, brought: 'files' }, here],
+                problem: null,
+            }),
+        ).toContain('over from this machine.');
+    });
+
+    test('says what came of it', () => {
+        expect(done({ ...old, brought: 'files' })).toBe(
+            'The files it had at Railway were brought over.',
+        );
+        expect(done({ ...here, brought: 'files', folder: 'files-from-this-machine' })).toBe(
+            'The files it had on this machine are in files-from-this-machine, next to the others.',
+        );
+        expect(done({ ...old, brought: 'gone' })).toContain('is gone');
+        expect(done({ ...old, brought: 'nothing' })).toContain('no files');
+        expect(done({ ...old, brought: 'gone' }, { ...here, brought: 'nothing' })).toContain(
+            'from there. There were no',
+        );
+    });
 });
