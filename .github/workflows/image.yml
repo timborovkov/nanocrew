@@ -7,8 +7,6 @@ on:
             - Dockerfile
             - .dockerignore
             - docker/start.sh
-            - compose.yaml
-            - compose.build.yaml
             - Cargo.toml
             - Cargo.lock
             - build.rs
@@ -45,18 +43,15 @@ jobs:
                   docker run --detach --name nanocrew --publish 8000:8000 --volume storage:/app/storage nanocrew
                   curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8000/up > /dev/null
 
+            - name: Back up while it runs, and put that back
+              run: |
+                  docker exec nanocrew ./start.sh backup --without-workspaces
+                  docker rm --force nanocrew
+                  run="docker run --volume storage:/app/storage --publish 8000:8000 --name"
+                  $run restore nanocrew ./start.sh restore --replace --without-workspaces "storage/backups/$(docker run --rm --volume storage:/app/storage nanocrew ls storage/backups)"
+                  $run nanocrew --detach nanocrew
+                  curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8000/up > /dev/null
+
             - name: Show its log
               if: failure()
               run: docker logs nanocrew
-
-            - name: Install it with Compose, and move that to an empty machine
-              env:
-                  COMPOSE_FILE: compose.yaml:compose.build.yaml
-              run: |
-                  docker rm --force nanocrew
-                  docker compose up --build --detach --wait
-                  docker compose exec -T nanocrew nanocrew backup
-                  docker compose cp nanocrew:/app/storage/backups/. backups
-                  docker compose down --volumes
-                  docker compose run --rm -T nanocrew nanocrew restore - < backups/*.tar
-                  docker compose up --detach --wait

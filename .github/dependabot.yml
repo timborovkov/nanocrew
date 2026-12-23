@@ -27,16 +27,3 @@ updates:
       groups:
           bun-minor:
               update-types: [minor, patch]
-    # The images that Dockerfile and compose.yaml name by their digest.
-    - package-ecosystem: docker
-      directory: /
-      schedule:
-          interval: weekly
-      cooldown:
-          default-days: 5
-    - package-ecosystem: docker-compose
-      directory: /
-      schedule:
-          interval: weekly
-      cooldown:
-          default-days: 5

@@ -35,14 +35,8 @@ fi
 chown -R nanocrew: storage
 export SERVER_PORT="${PORT:-8000}"
 
-# With the machine's Docker handed in, nanocrew needs the group its socket belongs to there.
-groups=--init-groups
-if [ -S /var/run/docker.sock ]; then
-    groups="--groups=$(stat --format %g /var/run/docker.sock)"
-fi
-
 if [ $# -gt 0 ]; then
-    exec setpriv --reuid nanocrew --regid nanocrew "$groups" ./nanocrew "$@"
+    exec setpriv --reuid nanocrew --regid nanocrew --init-groups ./nanocrew "$@"
 fi
 
-exec setpriv --reuid nanocrew --regid nanocrew "$groups" sh -c './nanocrew migrate --force && exec ./nanocrew serve'
+exec setpriv --reuid nanocrew --regid nanocrew --init-groups sh -c './nanocrew migrate --force && exec ./nanocrew serve'
