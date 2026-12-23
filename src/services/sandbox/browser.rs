@@ -39,6 +39,10 @@ const MAX_ADDRESS_CHARS: usize = 2_000;
 
 /// How long a page gets to react to a click before it's read again.
 const SETTLE_MS: &str = "500";
+/// How often a page that moves on while it's read gets another chance.
+const READS: usize = 3;
+/// Read in one go, so all of it is from the same page, even if that page is about to move on.
+const WORDS: &str = "({ url: location.href, title: document.title, text: document.body?.innerText ?? '' })";
 const MOVED: &str = "nanocrew: moved";
 const JPEG: &[u8] = b"\xFF\xD8\xFF";
 
@@ -145,29 +149,42 @@ impl Sandbox {
             json!(["dialog", "dismiss"]),
             json!(["wait", SETTLE_MS]),
             json!(["get", "url"]),
-            json!(["get", "title"]),
             json!(["snapshot", "-i"]),
-            json!(["get", "text", "body"]),
+            json!(["eval", WORDS]),
+            json!(["get", "url"]),
         ];
-        let answers = self.browse(name, &read, &[]).await?;
+        let mut dismissed = None;
 
-        let [dialog, _, _, address, title, controls, text] = answers.as_slice() else {
-            return Err(unavailable("the browser gave half an answer"));
-        };
+        for _ in 0..READS {
+            let answers = self.browse(name, &read, &[]).await?;
 
-        let address = address.text("url");
+            let [dialog, _, _, before, controls, words, after] = answers.as_slice() else {
+                return Err(unavailable("the browser gave half an answer"));
+            };
 
-        if address.is_empty() || address == "about:blank" {
-            return Err(laravel::abort_with(422, "No page is open. Open one first."));
+            let address = before.text("url");
+            let words = words.result.as_ref().map(|result| &result["result"]);
+            let word = |field: &str| words.and_then(|words| words[field].as_str()).unwrap_or_default();
+            let message = shorten(&dialog.text("message"), MAX_LINE_CHARS);
+            dismissed = dismissed.or(Some(message).filter(|message| !message.is_empty()));
+
+            if address.is_empty() || address == "about:blank" {
+                return Err(laravel::abort_with(422, "No page is open. Open one first."));
+            }
+
+            // Otherwise what was read may belong to another site than the address...
+            if word("url") == address && after.text("url") == address {
+                return Ok(Page {
+                    address: shorten(&address, MAX_ADDRESS_CHARS),
+                    title: shorten(word("title"), MAX_LINE_CHARS),
+                    controls: shorten(&controls.text("snapshot"), MAX_CONTROLS_CHARS),
+                    text: shorten(word("text"), MAX_TEXT_CHARS),
+                    dismissed,
+                });
+            }
         }
 
-        Ok(Page {
-            address: shorten(&address, MAX_ADDRESS_CHARS),
-            title: shorten(&title.text("title"), MAX_LINE_CHARS),
-            controls: shorten(&controls.text("snapshot"), MAX_CONTROLS_CHARS),
-            text: shorten(&text.text("text"), MAX_TEXT_CHARS),
-            dismissed: Some(shorten(&dialog.text("message"), MAX_LINE_CHARS)).filter(|message| !message.is_empty()),
-        })
+        Err(restless())
     }
 
     /// Click or type in something on the page, and read what it became.
@@ -271,15 +288,7 @@ impl Sandbox {
             Mode::Fake(fake) => return Ok((fake.page().address, JPEG.to_vec())),
         };
 
-        let answers = self
-            .browse(
-                name,
-                &[json!(["screenshot", "/home/browser/page.jpg"]), json!(["get", "url"])],
-                &[],
-            )
-            .await?;
-        first(&answers)?;
-        let address = answers.get(1).map(|answer| answer.text("url")).unwrap_or_default();
+        let address = self.take_screenshot(name).await?;
 
         let script = ("exec cat page.jpg", [].as_slice());
         let (code, image) = docker
@@ -291,6 +300,26 @@ impl Sandbox {
         }
 
         Ok((shorten(&address, MAX_LINE_CHARS), image))
+    }
+
+    /// Leave a picture of the page in the browser's folder, and say which address it's of.
+    async fn take_screenshot(&self, name: &str) -> laravel::Result<String> {
+        let look = [
+            json!(["get", "url"]),
+            json!(["screenshot", "/home/browser/page.jpg"]),
+            json!(["get", "url"]),
+        ];
+
+        for _ in 0..READS {
+            let answers = self.act(name, &look).await?;
+            let address = answers[0].text("url");
+
+            if !address.is_empty() && answers[2].text("url") == address {
+                return Ok(address);
+            }
+        }
+
+        Err(restless())
     }
 
     /// Do these in order. The first that fails ends it.
@@ -336,6 +365,13 @@ impl Sandbox {
             )
         })
     }
+}
+
+fn restless() -> laravel::Error {
+    laravel::abort_with(
+        422,
+        "The page kept moving on while it was read, so you can't see it. Try again, or open another page.",
+    )
 }
 
 /// Chromium's way of saying that these hosts, and any name under them, don't exist.

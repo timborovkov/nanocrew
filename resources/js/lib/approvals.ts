@@ -99,8 +99,12 @@ export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effe
     }
 
     if (effect === 'ask') {
+        const sites = value.startsWith('*.')
+            ? `sites under ${value.slice(2)}`
+            : `${value} or sites under it`;
+
         return kind === 'site'
-            ? `You’re always asked before a nano opens, clicks or types on ${value} or sites under it. On Never ask, you’re not.`
+            ? `You’re always asked before a nano reads, clicks or types on ${sites}. On Never ask, you’re not.`
             : 'You’re always asked before a nano does this. On Never ask, you’re not.';
     }
 
