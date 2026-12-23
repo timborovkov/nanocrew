@@ -253,34 +253,8 @@ async fn archiving_declines_a_command_that_waits_for_approval(app: Application) 
     let call = &chat["entries"][1];
 
     assert_eq!((&call["denied"], &call["failed"]), (&json!(true), &json!(false)));
-    assert_eq!(chat["approvals"], json!([]));
+    assert_eq!(chat["cards"], json!([]));
     assert!(sandbox.commands().is_empty());
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_message_sent_during_an_approval_is_answered_afterwards(app: Application) -> laravel::Result<()> {
-    let (user, nano) = nano(false).await?;
-    app.swap(Sandbox::fake());
-    let fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
-
-    send(&app, &user, &nano, "What's there?").await?;
-    send(&app, &user, &nano, "And say hi").await?;
-
-    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting, RunStatus::Queued]);
-    assert_eq!(chat(&nano).await?["queued"][0]["text"], "And say hi");
-
-    drop(fake);
-    let _fake = NanoAgent::fake()
-        .reply("One file.")
-        .reply("Hi!")
-        .prevent_stray_prompts();
-
-    answer(&app, &user, &nano, true).await?;
-
-    assert_eq!(statuses(&nano).await?, [RunStatus::Completed, RunStatus::Completed]);
-    assert_eq!(chat(&nano).await?["entries"][4]["text"], "Hi!");
 
     Ok(())
 }
@@ -359,7 +333,9 @@ async fn a_run_cut_off_by_a_restart_carries_on(app: Application) -> laravel::Res
         .filter(db::col("role").eq("assistant"))
         .update(db::values! { status: "completed" })
         .await?;
-    db::table("runs").update(db::values! { status: "running" }).await?;
+    db::table("runs")
+        .update(db::values! { status: "running", waits_in: None::<u64> })
+        .await?;
 
     let _fake = NanoAgent::fake().reply("Back again.").prevent_stray_prompts();
 
@@ -466,7 +442,7 @@ async fn an_approval_is_used_up_before_its_command_runs(app: Application) -> lar
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    assert!(chat(&nano).await?["approvals"].as_array().is_some_and(Vec::is_empty));
+    assert!(chat(&nano).await?["cards"].as_array().is_some_and(Vec::is_empty));
 
     laravel::resolve::<Runner>().await?.stop(nano.id);
     settle(&nano).await?;

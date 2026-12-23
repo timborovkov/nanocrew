@@ -184,7 +184,7 @@ async fn each_nano_has_its_own_choice(app: Application) -> laravel::Result<()> {
     assert_eq!(queued().await?[0]["body"], json!("A nano needs your answer."));
 
     PushMessage::query().delete().await?;
-    runs::drop_question(&nano).await?;
+    runs::stop(&nano).await?;
     choose("nothing").await.assert_redirect();
     let quiet = Nano::find_or_fail(nano.id).await?;
     assert_eq!(quiet.notify, Notify::Nothing);

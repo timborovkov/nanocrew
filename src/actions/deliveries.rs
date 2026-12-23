@@ -4,7 +4,7 @@ use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message};
 use laravel::db::{self, values};
 use serde_json::json;
 
-use crate::actions::{routine_runs, uploads};
+use crate::actions::{replies, routine_runs, uploads};
 use crate::ai::skills;
 use crate::models::{Nano, Run, Trigger, Upload};
 use crate::services::sandbox::Sandbox;
@@ -27,8 +27,8 @@ pub struct Delivery {
     run_id: u64,
     forwarded: bool,
     said: String,
-    /// What the model reads, if that's more: the skill it asks for, where the files are, which routine
-    /// this is, or that someone else wrote it.
+    /// What the model reads, if that's more: the skill it asks for, which message this one answers, where
+    /// the files are, which routine this is, or that someone else wrote it.
     told: Option<String>,
     images: Vec<Image>,
 }
@@ -74,7 +74,12 @@ impl Delivery {
             }
         }
 
+        // The chat finds the skill again right after the words that picked it, so that comes first...
         let mut more = skills::picked(nano, run).await?.unwrap_or_default();
+
+        if let Some(answered) = replies::framed(nano, run).await? {
+            more.push_str(&format!("\n\n{answered}"));
+        }
 
         if !lines.is_empty() {
             more.push_str(&format!("\n\nFiles sent with this message:\n{}", lines.join("\n")));

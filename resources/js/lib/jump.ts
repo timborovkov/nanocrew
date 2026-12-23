@@ -1,0 +1,44 @@
+const FOUND_FOR = 1600;
+
+/** Tells the timeline to stop following what's new, because someone goes to something older. */
+export const LEAVE = 'leave-latest';
+
+export function messageId(key: string): string {
+    return `message-${key}`;
+}
+
+export function cardId(messageKey: number): string {
+    return `card-${messageKey}`;
+}
+
+/** Bring something in the chat into view and point it out. Returns false if it isn't on the page. */
+export function jumpTo(id: string, smoothly = true): boolean {
+    const element = document.getElementById(id);
+    const scroller = element?.closest('[data-scroller]');
+
+    if (!element || !scroller) {
+        return false;
+    }
+
+    // Focus tells a screen reader, and lets someone go on by keyboard from there...
+    element.focus({ preventScroll: true });
+    center(element, scroller, smoothly && !matchMedia('(prefers-reduced-motion: reduce)').matches);
+    element.dataset.found = '';
+    setTimeout(() => delete element.dataset.found, FOUND_FOR);
+
+    return true;
+}
+
+/** Unlike `scrollIntoView`, this never moves the page around the chat. */
+function center(element: HTMLElement, scroller: Element, smoothly: boolean): void {
+    const [target, view] = [element.getBoundingClientRect(), scroller.getBoundingClientRect()];
+    // The start of something taller than the chat matters more than its middle...
+    const room = Math.max(16, (view.height - target.height) / 2);
+    const by = target.top - view.top - room;
+
+    if (by < -1) {
+        scroller.dispatchEvent(new Event(LEAVE));
+    }
+
+    scroller.scrollBy({ top: by, behavior: smoothly ? 'smooth' : 'auto' });
+}

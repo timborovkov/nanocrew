@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::{chat_address, replies};
 use crate::actions::approvals::{self, Question};
 use crate::actions::runs::{self, Answer};
-use crate::actions::transcripts::Transcript;
+use crate::actions::waiting::Step;
 use crate::models::{Nano, Review, Run, RunStatus, TelegramAccount, TelegramCard};
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::{MOST_UNITS, Rich};
@@ -24,19 +24,21 @@ pub enum Pressed {
 
 /// What a run waits for its owner to say yes to.
 pub async fn questions(run: &Run, nano: &Nano) -> laravel::Result<Vec<Question>> {
-    let pending = Transcript::load(nano).await?.pending_approvals();
+    let step = match run.waits_in {
+        Some(message_id) => Step::load(nano, message_id).await?,
+        None => None,
+    };
 
-    approvals::questions(nano, run, pending).await
+    approvals::questions(nano, run, step.map(|step| step.pending()).unwrap_or_default()).await
 }
 
 /// Ask someone in Telegram. A `covered` card says nothing until they press a button, so it gives
 /// nothing away on a locked screen.
 pub async fn ask(account: &TelegramAccount, run: &Run, nano: &Nano, covered: bool) -> laravel::Result<()> {
-    let transcript = Transcript::load(nano).await?;
-    let Some(message_id) = transcript.latest_reply() else {
+    let Some(message_id) = run.waits_in else {
         return Ok(());
     };
-    let asked = approvals::questions(nano, run, transcript.pending_approvals()).await?;
+    let asked = questions(run, nano).await?;
 
     // Whatever this run asked before is settled...
     for older in open().filter(TelegramCard::run_id.eq(run.id)).get().await? {
@@ -267,7 +269,7 @@ pub async fn press(account: &TelegramAccount, action: &str, token: &str) -> lara
     let run = Run::find_or_fail(card.run_id).await?;
     let nano = Nano::find_or_fail(run.nano_id).await?;
 
-    if nano.user_id != account.user_id || !still_asks(&card, &run, &nano).await? {
+    if nano.user_id != account.user_id || !still_asks(&card, &run) {
         settle(card, account.telegram_id, "No longer waiting").await?;
 
         return Ok(Pressed::Over);
@@ -301,8 +303,8 @@ pub async fn press(account: &TelegramAccount, action: &str, token: &str) -> lara
     Ok(Pressed::Answered(Box::new(nano), label))
 }
 
-async fn still_asks(card: &TelegramCard, run: &Run, nano: &Nano) -> laravel::Result<bool> {
-    Ok(run.status == RunStatus::Waiting && Transcript::load(nano).await?.latest_reply() == Some(card.message_id))
+fn still_asks(card: &TelegramCard, run: &Run) -> bool {
+    run.status == RunStatus::Waiting && run.waits_in == Some(card.message_id)
 }
 
 /// Take the buttons off a card, and say how it went in their place.

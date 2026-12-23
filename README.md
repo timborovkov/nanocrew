@@ -15,7 +15,9 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Nanos remember facts between chats, on their own or shared by the whole crew, and you can edit what they remember
 - Archive a nano you don't need now, and restore it later with everything it had
 - A nano keeps working if you close the tab, and picks up again if the server restarts
-- Send more messages while it works and it reads them at its next step, or stop it
+- Send more messages while it works and it reads them at its next step, or stop it. You can go on chatting while it waits for your OK
+- Reply to an earlier message, yours or a nano's
+- See what a nano did in one line, and open it for every step
 - Give a nano routines: work it does on a schedule, or when another app calls a webhook. Set them up yourself or ask in the chat
 - Nanos make pages: reports, dashboards and status boards that they keep up to date, also from a routine. Go back to an older version, print one, or share it with a link that you can turn off
 - Write skills: steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`. Start with one of the five that come along, ask a nano to save what it just did, or add one from a public GitHub repository after reading all of it

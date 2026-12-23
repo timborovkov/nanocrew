@@ -19,6 +19,8 @@ pub struct EditPage {
 pub struct Version {
     /// Which revision to show. The newest one if it's left out.
     pub revision: Option<u32>,
+    /// The key of an earlier message to show the chat around.
+    pub around: Option<String>,
 }
 
 pub async fn show(
@@ -34,6 +36,7 @@ pub async fn show(
     let nano = Nano::find_or_fail(page.nano_id).await?;
     let chat = actions::chats::load(&nano).await?;
     let carded = chat.pages();
+    let scrolled = nano.clone();
     let services = actions::connections::labels(user.id).await?;
     // Only its owner gets to read this page, so they may have the link...
     let link = page.share_key.as_ref().map(|key| {
@@ -61,6 +64,9 @@ pub async fn show(
             versions => pages::versions(&page).await?,
             nano => &nano,
             chat => chat,
+            earlier => inertia::optional(async move || {
+                actions::chats::around(&scrolled, &version.around.unwrap_or_default()).await
+            }),
             services => services,
             skills => actions::skills::choices(&nano).await?,
             pages => pages::list(nano.id, &carded).await?,
