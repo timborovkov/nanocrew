@@ -644,8 +644,9 @@ impl Transcript {
     }
 
     /// What a nano did in a group on its way to each answer. The answers themselves, and what the
-    /// owner wrote, are the group's own messages. One that broke off never became a message.
-    pub fn steps(&self) -> Vec<(Timestamp, Entry)> {
+    /// owner wrote, are the group's own messages. One that broke off never became a message, so it's
+    /// here, unless the nano was staying out of it in one of the runs that `may_pass`.
+    pub fn steps(&self, may_pass: &HashSet<u64>) -> Vec<(Timestamp, Entry)> {
         let mut entries = Vec::new();
         let mut times = Vec::new();
         // What it said along with a call stays behind when the call moves, and isn't the answer...
@@ -656,10 +657,16 @@ impl Transcript {
                 && saved.message.tool_calls().next().is_none()
                 && last_of_run.get(&saved.run_id) == Some(&saved.id)
         };
+        let is_pass = |saved: &Saved| {
+            saved.cut_short
+                && saved.run_id.is_some_and(|id| may_pass.contains(&id))
+                && saved.message.tool_calls().next().is_none()
+                && groups::may_be_a_pass(&saved.message.text())
+        };
         let is_from_group = |saved: &Saved| saved.message.role == Role::User && saved.trigger != Trigger::Answer;
 
         for saved in &self.messages {
-            if saved.set_aside || is_from_group(saved) || is_answer(saved) {
+            if saved.set_aside || is_from_group(saved) || is_answer(saved) || is_pass(saved) {
                 continue;
             }
 

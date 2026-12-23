@@ -1,5 +1,5 @@
 import type { Line as Shown } from '@/lib/activity';
-import { cardStatus, currentEntries } from '@/lib/chat';
+import { cardStatus, currentEntries, newestDraft } from '@/lib/chat';
 import { addressed } from '@/lib/mentions';
 import { listNames } from '@/lib/teamwork';
 import type { Card, Draft, GroupChat, Line, Seated } from '@/lib/types';
@@ -15,11 +15,14 @@ export function currentLines(
         const saved = chat.lines.filter(({ nano_id }) => nano_id === member.id);
         const known = new Set(saved.map(({ key }) => key));
 
-        for (const entry of currentEntries(
-            { entries: saved, draft: member.draft },
-            draftOf(member.id),
-        )) {
-            if (entry.kind === 'said' && !entry.at && isPassing(entry.text, chat.pass)) {
+        const draft = newestDraft(member.draft, draftOf(member.id));
+        // A run the page doesn't know yet has only just started...
+        const mayPass = chat.runs[draft.run_id ?? '']?.may_pass ?? true;
+        const isHidden = (text: string) =>
+            text.trim() === '' || (mayPass && isPassing(text, chat.pass));
+
+        for (const entry of currentEntries({ entries: saved, draft }, undefined)) {
+            if (entry.kind === 'said' && !entry.at && isHidden(entry.text)) {
                 continue;
             }
 
@@ -38,9 +41,15 @@ export function currentLines(
     return [...lines.values()];
 }
 
-/** Whether what's written so far may turn out to be a nano staying out of it. */
+/**
+ * Whether what's written so far may turn out to be a nano staying out of it. Only ask it about a run
+ * that may pass. `may_be_a_pass` on the server has the same rule, for words that broke off.
+ */
 export function isPassing(text: string, pass: string): boolean {
-    return pass.startsWith(text.replace(/^[^\p{L}]+|[^\p{L}_]+$/gu, ''));
+    const started = text.replace(/^[\s*_`~#>]+/, '');
+    const whole = text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+
+    return whole === pass || (started !== '' && pass.startsWith(started));
 }
 
 /** Everything a group needs its owner for, oldest first. */
