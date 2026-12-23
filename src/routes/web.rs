@@ -7,7 +7,7 @@ use crate::http::handlers::{
     approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computers, connection_checks,
     connection_sign_ins, connection_tests, connection_tools, connections, feed, files, images, memories, messages,
     model_choices, model_connections, nanos, registrations, routine_runs, routine_webhooks, routines, screenshots,
-    sessions, settings, shared_memories, stops, timezones, uploads, vouches,
+    sessions, settings, shared_memories, stops, timezones, uploads, usage, vouches,
 };
 use crate::services::chatgpt::CALLBACK_PATH;
 
@@ -76,6 +76,7 @@ pub fn routes(route: &mut Router) {
         route.get("/settings/appearance", settings::appearance);
         route.get("/settings/memory", shared_memories::index);
         route.post("/settings/memory", shared_memories::store);
+        route.get("/settings/usage", usage::index);
         route.get("/settings/models", model_connections::index);
         route.post("/settings/models", model_connections::store);
         route.get("/settings/chatgpt/sign-in", chatgpt_sign_ins::create);

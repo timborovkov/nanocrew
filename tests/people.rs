@@ -6,7 +6,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::routine_runs::{self, Cause};
 use app::actions::routines::{self, Author, Saved};
 use app::actions::transcripts::Transcript;
-use app::actions::{chats, nano_choices, runs};
+use app::actions::{chats, nano_choices, runs, usage};
 use app::ai::{ChosenModel, NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, Effect, ModelConnection, Nano, Person, Provider, RuleKind, Run, RunStatus, Trigger,
@@ -134,7 +134,7 @@ async fn everyone_pays_with_their_own_key(_app: Application) -> laravel::Result<
     let (mut ann, mut ben, nano) = shared().await?;
     let anns = key(&ann, "sk-ant-ann").await?;
     let bens = key(&ben, "sk-ant-ben").await?;
-    let http = client::fake().with("api.anthropic.com/v1/messages", anthropic_says("Hello."));
+    let http = client::fake().with("api.anthropic.com/*", anthropic_says("Hello."));
     let used = || {
         http.sent()
             .iter()
@@ -173,6 +173,19 @@ async fn everyone_pays_with_their_own_key(_app: Application) -> laravel::Result<
     assert_eq!(used[2], ("sk-ant-ben".to_owned(), "bens-main".to_owned()));
     assert_eq!(used[3], ("sk-ant-ben".to_owned(), "bens-choice".to_owned()));
     assert_eq!(used[4], used[0]);
+
+    // What it took counts as theirs...
+    usage::settle().await;
+    for _ in 0..500 {
+        // Another test may be the one waiting until it's all written down...
+        if db::table("usage_records").count().await? == 5 {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(usage::of_nano(&nano, &ann).await?.calls, 2);
+    assert_eq!(usage::of_nano(&nano, &ben).await?.calls, 3);
 
     // The one who checks what the nano does is each person's own choice too...
     update!(ann {

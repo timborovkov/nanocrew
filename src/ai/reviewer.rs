@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::ChosenModel;
-use crate::models::{Entry, Nano};
+use crate::models::{Entry, Nano, Purpose};
 use crate::services::approvals::{Connected, Declared, Lasting, Reach};
 use crate::services::hidden::{has_hidden, has_hidden_in};
 
@@ -128,7 +128,10 @@ pub async fn review(
 
     // A second try, because small models get the format wrong now and then...
     for _ in 0..2 {
-        let answer = tokio::time::timeout(TIME_LIMIT, model.apply(Reviewer.prompt(prompt.as_str())));
+        let answer = tokio::time::timeout(
+            TIME_LIMIT,
+            model.apply(Reviewer.prompt(prompt.as_str()), nano, Purpose::Check),
+        );
 
         let response = match answer.await {
             Ok(Ok(response)) => response,

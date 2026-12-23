@@ -22,4 +22,5 @@ pub mod tool_places;
 pub mod transcripts;
 pub mod unread_tools;
 pub mod uploads;
+pub mod usage;
 pub mod webhooks;

@@ -1,0 +1,537 @@
+//! What nanos used, and what that costs.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, PoisonError};
+
+use laravel::ai::{BoxedMiddleware, StepResponse, middleware_fn};
+use laravel::db::{self, FromRow, col};
+use laravel::model::create;
+use laravel::prelude::*;
+use laravel::task;
+use laravel::time::civil::Date;
+use laravel::time::tz::Offset;
+use laravel::time::{Timestamp, ToSpan};
+use serde::Serialize;
+use tokio::task::JoinHandle;
+
+use crate::ai::chosen_model;
+use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, UsageRecord};
+use crate::services::feed::Feed;
+use crate::services::prices;
+use crate::services::providers::Allowance;
+
+static SAVING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// How many answers to price at once.
+const BATCH: u64 = 500;
+/// How long a new model may take to get on the price list.
+const KEEP_TRYING_DAYS: i64 = 14;
+
+/// Who a model works for, and through which connection.
+#[derive(Clone)]
+pub struct Meter {
+    /// Whose use it is, which isn't always the nano's owner.
+    pub person: Person,
+    pub nano_id: u64,
+    pub nano_name: String,
+    pub purpose: Purpose,
+    /// The connection it goes through, unless it's the server's own key.
+    pub connection: Option<(u64, Provider)>,
+}
+
+impl Meter {
+    /// Write down every answer. That happens before its tools run, so stopping a nano halfway
+    /// through a command doesn't lose what it already used.
+    pub fn middleware(self) -> BoxedMiddleware {
+        middleware_fn(move |step, next| {
+            let meter = self.clone();
+            let asked = step.model.clone();
+
+            async move {
+                Ok(next.run(step).await?.on_complete(move |response| {
+                    write_down(meter.record(asked, response));
+                }))
+            }
+        })
+    }
+
+    fn record(
+        self,
+        asked_model: String,
+        response: &StepResponse,
+    ) -> impl Future<Output = laravel::Result<()>> + Send + use<> {
+        let (usage, model) = (response.usage.clone(), response.model.clone());
+        let provider = match self.connection {
+            Some((_, provider)) => Some(provider),
+            None => chosen_model::server_provider(&response.provider),
+        };
+
+        async move {
+            // Some providers don't count, or not when an answer breaks off...
+            if usage.total_tokens() == 0 {
+                return Ok(());
+            }
+
+            create!(UsageRecord {
+                user_id: self.person.id(),
+                nano_id: self.nano_id,
+                nano_name: self.nano_name,
+                connection_id: self.connection.map(|(id, _)| id),
+                provider: provider,
+                model: model,
+                asked_model: asked_model,
+                purpose: self.purpose,
+                input_tokens: usage.input_tokens,
+                cached_tokens: usage.cache_read_input_tokens.unwrap_or_default(),
+                cache_write_tokens: usage.cache_write_input_tokens.unwrap_or_default(),
+                output_tokens: usage.output_tokens,
+                cost: None::<f64>,
+                price_after: prices::may_know(provider).then(|| Timestamp::from(laravel::now())),
+            })
+            .await?;
+
+            laravel::resolve::<Feed>()
+                .await?
+                .changed(self.person.id(), self.nano_id);
+
+            Ok(())
+        }
+    }
+}
+
+/// Save a record without holding up the answer.
+fn write_down(record: impl Future<Output = laravel::Result<()>> + Send + 'static) {
+    let saving = task::spawn(async move {
+        if let Err(error) = record.await {
+            laravel::report(error);
+        }
+    });
+
+    SAVING.lock().unwrap_or_else(PoisonError::into_inner).push(saving);
+}
+
+/// Wait until every answer so far is written down. The runner does after each run, because a server
+/// that's shutting down only waits for the runner.
+pub async fn settle() {
+    let saving = std::mem::take(&mut *SAVING.lock().unwrap_or_else(PoisonError::into_inner));
+
+    for record in saving {
+        // One that panicked has already been reported...
+        let _ = record.await;
+    }
+}
+
+/// Work out the cost of new answers. The price they get stays with them.
+///
+/// A model can be newer than the list, so one without a price is tried again for a while.
+pub async fn price_new() -> laravel::Result<()> {
+    let now = laravel::now();
+    let records = UsageRecord::query()
+        .filter(UsageRecord::price_after.le(Timestamp::from(now.clone())))
+        .order_by(UsageRecord::price_after.asc())
+        .limit(BATCH)
+        .get()
+        .await?;
+
+    if records.is_empty() {
+        return Ok(());
+    }
+
+    let Some(prices) = prices::load().await? else {
+        return Ok(());
+    };
+
+    let gave_up = Timestamp::from(&now - KEEP_TRYING_DAYS.days());
+    let next_list = Timestamp::from(&now + 1.day());
+    let mut priced = BTreeSet::new();
+
+    for record in records {
+        let cost = prices.cost(&record);
+        let try_again = cost.is_none() && record.created_at > gave_up;
+
+        UsageRecord::query()
+            .filter(UsageRecord::id.eq(record.id))
+            .update()
+            .cost(cost)
+            .price_after(try_again.then_some(next_list))
+            .await?;
+
+        if cost.is_some() {
+            priced.insert((record.user_id, record.nano_id));
+        }
+    }
+
+    let feed = laravel::resolve::<Feed>().await?;
+
+    for (user_id, nano_id) in priced {
+        feed.changed(user_id, nano_id);
+    }
+
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Range {
+    Today,
+    Week,
+    #[default]
+    Month,
+    All,
+}
+
+impl Range {
+    /// Days start at midnight UTC, like the ones providers count.
+    fn first_day(self) -> Option<Date> {
+        let today = today();
+
+        match self {
+            Self::Today => Some(today),
+            Self::Week => Some(today - 6.days()),
+            Self::Month => Some(today - 29.days()),
+            Self::All => None,
+        }
+    }
+}
+
+fn today() -> Date {
+    Offset::UTC.to_datetime(laravel::now().timestamp()).date()
+}
+
+/// What someone wants to see.
+#[derive(Default)]
+pub struct Selection {
+    pub range: Range,
+    pub nano_id: Option<u64>,
+    /// A [`ModelUsage::key`].
+    pub model: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Figures {
+    pub calls: i64,
+    pub input_tokens: i64,
+    pub cached_tokens: i64,
+    pub output_tokens: i64,
+    /// What providers charge for it, as far as it's known.
+    pub cost: f64,
+    /// What the part on a ChatGPT plan would have cost with a key.
+    pub plan_value: f64,
+    /// How many of the calls that aren't on a plan have no known cost.
+    pub unpriced: i64,
+}
+
+#[derive(Serialize)]
+pub struct DayUsage {
+    pub date: Date,
+    #[serde(flatten)]
+    pub figures: Figures,
+}
+
+#[derive(Serialize)]
+pub struct ModelUsage {
+    pub key: String,
+    pub model: String,
+    pub provider: &'static str,
+    pub on_plan: bool,
+    #[serde(flatten)]
+    pub figures: Figures,
+}
+
+#[derive(Serialize)]
+pub struct NanoUsage {
+    pub id: u64,
+    pub name: String,
+    #[serde(flatten)]
+    pub figures: Figures,
+}
+
+#[derive(Serialize)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Serialize)]
+pub struct Report {
+    pub range: Range,
+    pub nano: Option<u64>,
+    pub model: Option<String>,
+    /// The first day it covers, or nothing for everything.
+    pub from: Option<Date>,
+    pub to: Date,
+    pub totals: Figures,
+    /// Only the days with something on them.
+    pub days: Vec<DayUsage>,
+    pub models: Vec<ModelUsage>,
+    pub nanos: Vec<NanoUsage>,
+    pub nano_choices: Vec<Choice>,
+    pub model_choices: Vec<Choice>,
+}
+
+/// One day of one nano on one model.
+#[derive(FromRow)]
+struct Row {
+    day: Date,
+    nano_id: u64,
+    nano_name: String,
+    provider: Option<Provider>,
+    model: String,
+    calls: i64,
+    input_tokens: i64,
+    cached_tokens: i64,
+    output_tokens: i64,
+    cost: Option<f64>,
+    with_cost: i64,
+}
+
+impl Row {
+    fn on_plan(&self) -> bool {
+        self.provider == Some(Provider::ChatGpt)
+    }
+
+    fn model_key(&self) -> String {
+        format!("{}:{}", self.provider_label(), self.model)
+    }
+
+    fn provider_label(&self) -> &'static str {
+        self.provider.map_or("Server", Provider::label)
+    }
+}
+
+impl Figures {
+    fn add(&mut self, row: &Row) {
+        let cost = row.cost.unwrap_or_default();
+
+        self.calls += row.calls;
+        self.input_tokens += row.input_tokens;
+        self.cached_tokens += row.cached_tokens;
+        self.output_tokens += row.output_tokens;
+
+        if row.on_plan() {
+            self.plan_value += cost;
+        } else {
+            self.cost += cost;
+            self.unpriced += row.calls - row.with_cost;
+        }
+    }
+
+    fn tokens(&self) -> i64 {
+        self.input_tokens + self.output_tokens
+    }
+}
+
+pub async fn report(user_id: u64, selection: Selection) -> laravel::Result<Report> {
+    let from = selection.range.first_day();
+    let rows = rows(user_id, None, from).await?;
+    // A renamed nano goes by its latest name...
+    let names: BTreeMap<u64, String> = Nano::query()
+        .filter(Nano::user_id.eq(user_id))
+        .get()
+        .await?
+        .into_iter()
+        .map(|nano| (nano.id, nano.name))
+        .collect();
+    let name = |row: &Row| {
+        names
+            .get(&row.nano_id)
+            .cloned()
+            .unwrap_or_else(|| format!("{} (deleted)", row.nano_name))
+    };
+
+    let mut nano_choices = BTreeMap::new();
+    let mut model_choices = BTreeMap::new();
+    let mut totals = Figures::default();
+    let mut days: BTreeMap<Date, Figures> = BTreeMap::new();
+    let mut models: BTreeMap<String, ModelUsage> = BTreeMap::new();
+    let mut nanos: BTreeMap<u64, NanoUsage> = BTreeMap::new();
+
+    for row in &rows {
+        let key = row.model_key();
+
+        nano_choices.insert(row.nano_id, name(row));
+        model_choices.insert(key.clone(), format!("{} ({})", row.model, row.provider_label()));
+
+        let wanted = selection.nano_id.is_none_or(|id| id == row.nano_id)
+            && selection.model.as_ref().is_none_or(|model| *model == key);
+
+        if !wanted {
+            continue;
+        }
+
+        totals.add(row);
+        days.entry(row.day).or_default().add(row);
+        models
+            .entry(key.clone())
+            .or_insert_with(|| ModelUsage {
+                key,
+                model: row.model.clone(),
+                provider: row.provider_label(),
+                on_plan: row.on_plan(),
+                figures: Figures::default(),
+            })
+            .figures
+            .add(row);
+        nanos
+            .entry(row.nano_id)
+            .or_insert_with(|| NanoUsage {
+                id: row.nano_id,
+                name: name(row),
+                figures: Figures::default(),
+            })
+            .figures
+            .add(row);
+    }
+
+    let mut models: Vec<_> = models.into_values().collect();
+    let mut nanos: Vec<_> = nanos.into_values().collect();
+    models.sort_by_key(|model| std::cmp::Reverse(model.figures.tokens()));
+    nanos.sort_by_key(|nano| std::cmp::Reverse(nano.figures.tokens()));
+
+    Ok(Report {
+        range: selection.range,
+        nano: selection.nano_id,
+        model: selection.model,
+        from,
+        to: today(),
+        totals,
+        days: days
+            .into_iter()
+            .map(|(date, figures)| DayUsage { date, figures })
+            .collect(),
+        models,
+        nanos,
+        nano_choices: choices(nano_choices),
+        model_choices: choices(model_choices),
+    })
+}
+
+/// What one nano used for this person in the last 30 days.
+pub async fn of_nano(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Figures> {
+    let mut figures = Figures::default();
+
+    for row in rows(person.into().id(), Some(nano.id), Range::Month.first_day()).await? {
+        figures.add(&row);
+    }
+
+    Ok(figures)
+}
+
+fn choices<K: ToString>(from: BTreeMap<K, String>) -> Vec<Choice> {
+    from.into_iter()
+        .map(|(value, label)| Choice {
+            value: value.to_string(),
+            label,
+        })
+        .collect()
+}
+
+async fn rows(user_id: u64, nano_id: Option<u64>, from: Option<Date>) -> laravel::Result<Vec<Row>> {
+    let mut query = db::table("usage_records").filter(col("user_id").eq(user_id));
+
+    if let Some(nano_id) = nano_id {
+        query = query.filter(col("nano_id").eq(nano_id));
+    }
+
+    if let Some(from) = from {
+        let start = Offset::UTC.to_timestamp(from.at(0, 0, 0, 0))?;
+        query = query.filter(col("created_at").ge(start));
+    }
+
+    query
+        .select((
+            col("created_at").date().alias("day"),
+            "nano_id",
+            col("nano_name").max().alias("nano_name"),
+            "provider",
+            "model",
+            col("*").count().alias("calls"),
+            col("input_tokens").sum().alias("input_tokens"),
+            col("cached_tokens").sum().alias("cached_tokens"),
+            col("output_tokens").sum().alias("output_tokens"),
+            col("cost").sum().alias("cost"),
+            col("cost").count().alias("with_cost"),
+        ))
+        .group_by([col("created_at").date(), col("nano_id"), col("provider"), col("model")])
+        .get()
+        .await
+}
+
+/// What nanos used of someone's ChatGPT plan. OpenAI doesn't tell other apps what's left of it.
+#[derive(Serialize)]
+pub struct PlanUsage {
+    pub id: u64,
+    pub account: Option<String>,
+    pub five_hours: i64,
+    pub week: i64,
+    pub month: i64,
+}
+
+pub async fn plans(user_id: u64) -> laravel::Result<Vec<PlanUsage>> {
+    let mut plans = Vec::new();
+
+    for connection in connected(user_id, Provider::ChatGpt).await? {
+        plans.push(PlanUsage {
+            id: connection.id,
+            five_hours: tokens_since(connection.id, 5).await?,
+            week: tokens_since(connection.id, 7 * 24).await?,
+            month: tokens_since(connection.id, 30 * 24).await?,
+            account: connection.key_hint,
+        });
+    }
+
+    Ok(plans)
+}
+
+async fn tokens_since(connection_id: u64, hours: i64) -> laravel::Result<i64> {
+    let since = Timestamp::from(laravel::now() - hours.hours());
+    let (input, output): (Option<i64>, Option<i64>) = db::table("usage_records")
+        .filter(col("connection_id").eq(connection_id))
+        .filter(col("created_at").ge(since))
+        .select((col("input_tokens").sum(), col("output_tokens").sum()))
+        .first_or_fail()
+        .await?;
+
+    Ok(input.unwrap_or_default() + output.unwrap_or_default())
+}
+
+/// An OpenRouter key, whose limits the provider tells.
+#[derive(Serialize)]
+pub struct LimitedKey {
+    pub id: u64,
+    pub key_hint: Option<String>,
+}
+
+pub async fn limited_keys(user_id: u64) -> laravel::Result<Vec<LimitedKey>> {
+    Ok(connected(user_id, Provider::OpenRouter)
+        .await?
+        .into_iter()
+        .map(|ModelConnection { id, key_hint, .. }| LimitedKey { id, key_hint })
+        .collect())
+}
+
+/// Ask OpenRouter what's left on each key, by its connection. The other providers don't tell a
+/// normal key.
+pub async fn allowances(user_id: u64) -> laravel::Result<BTreeMap<u64, Option<Allowance>>> {
+    let mut allowances = BTreeMap::new();
+
+    for connection in connected(user_id, Provider::OpenRouter).await? {
+        let allowance = match chosen_model::access(&connection).await? {
+            Ok(access) => access.allowance().await,
+            Err(_) => None,
+        };
+
+        allowances.insert(connection.id, allowance);
+    }
+
+    Ok(allowances)
+}
+
+async fn connected(user_id: u64, provider: Provider) -> laravel::Result<Vec<ModelConnection>> {
+    ModelConnection::query()
+        .filter(ModelConnection::user_id.eq(user_id))
+        .filter(ModelConnection::provider.eq(provider))
+        .order_by(ModelConnection::id.asc())
+        .get()
+        .await
+}
