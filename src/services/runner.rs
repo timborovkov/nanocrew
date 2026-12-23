@@ -27,6 +27,8 @@ struct Active {
     draft: Draft,
     /// Another run was queued while the worker may have been finishing.
     look_again: bool,
+    /// It works through runs. Otherwise a person holds the nano, or something they asked for.
+    works: bool,
 }
 
 impl Default for Active {
@@ -36,6 +38,7 @@ impl Default for Active {
             // Newer than anything the last run sent, so a page drops that...
             draft: Draft::default().advance(),
             look_again: false,
+            works: false,
         }
     }
 }
@@ -97,6 +100,11 @@ impl Runner {
         self.with_active(|active| active.contains_key(&nano_id))
     }
 
+    /// Whether something other than its runs holds a nano, such as its owner using its browser.
+    pub fn is_held(&self, nano_id: u64) -> bool {
+        self.with_active(|active| active.get(&nano_id).is_some_and(|worker| !worker.works))
+    }
+
     /// What the nano has written since the last saved step.
     pub fn draft(&self, nano_id: u64) -> Draft {
         self.with_active(|active| {
@@ -145,6 +153,12 @@ impl Runner {
 
 impl Worker {
     async fn work(mut self) -> laravel::Result<()> {
+        self.runner.with_active(|active| {
+            if let Some(worker) = active.get_mut(&self.nano_id) {
+                worker.works = true;
+            }
+        });
+
         loop {
             while let Some(run) = claim_next(self.nano_id).await? {
                 let Some(nano) = Nano::find(self.nano_id).await? else {

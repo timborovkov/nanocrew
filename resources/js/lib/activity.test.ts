@@ -73,6 +73,15 @@ const read = (shown: Line[]): string[] =>
 describe('a run that’s over', () => {
     const entries = [said('ask', 'user'), used('5-0', 1), said('5-1'), used('6-0', 1), said('7-0')];
 
+    test('a page someone made is never folded', () => {
+        const page = used('b', 1, {
+            tool: 'make_page',
+            output: { kind: 'json', value: { page: 3 } },
+        });
+
+        expect(read(lines([used('a', 1), page, used('c', 1)])).length).toBe(2);
+    });
+
     test('folds its calls into one line', () => {
         expect(read(lines(entries))).toEqual(['ask', 'Done, 2 tools, 12s', '5-1', '7-0']);
     });

@@ -3,6 +3,7 @@ use laravel::prelude::*;
 use laravel::validation::{InvalidInput, Sometimes};
 
 use crate::actions::skills::{self, Author, Contents, File, Refusal, Saved};
+use crate::actions::starter_skills;
 use crate::models::{Skill, SkillPolicy, User};
 
 #[laravel::input]
@@ -60,6 +61,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         "Settings/Skills",
         props! {
             skills => skills::cards(&user).await?,
+            starters => starter_skills::offers(user.id).await?,
         },
     ))
 }

@@ -1,11 +1,12 @@
 import { ImageIcon } from 'lucide-react';
-import { Component, createContext, memo, use, useState } from 'react';
-import type { ComponentProps, ReactNode } from 'react';
+import { createContext, memo, use, useState } from 'react';
+import type { ComponentProps } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { ExtraProps } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 
+import Attempt from '@/components/Attempt';
 import CopyButton from '@/components/chat/CopyButton';
 import CodeText from '@/components/CodeText';
 import { Button } from '@/components/ui/button';
@@ -44,7 +45,7 @@ export default memo(function Markdown({ text, streaming = false, inBubbles = fal
 
     // Everything that reads the text happens inside the attempt, so it can't take the page along...
     return (
-        <Attempt text={text} otherwise={asWritten}>
+        <Attempt of={text} otherwise={asWritten}>
             {inBubbles ? (
                 <Drawn text={text} streaming={streaming} rehypePlugins={REHYPE} />
             ) : (
@@ -77,33 +78,6 @@ function Drawn({ text, streaming, rehypePlugins }: DrawnProps) {
             </ReactMarkdown>
         </EndSoFar>
     );
-}
-
-interface AttemptProps {
-    text: string;
-    otherwise: ReactNode;
-    children: ReactNode;
-}
-
-/** Falls back when text can't be drawn. Deep nesting can run the parser out of stack. */
-class Attempt extends Component<AttemptProps, { failedOn?: string }> {
-    override state: { failedOn?: string } = {};
-
-    static getDerivedStateFromError() {
-        return { failedOn: '' };
-    }
-
-    override componentDidCatch() {
-        this.setState({ failedOn: this.props.text });
-    }
-
-    override render() {
-        const { text, otherwise, children } = this.props;
-        const { failedOn } = this.state;
-
-        // Text that changed since, because more of it arrived, gets another try...
-        return failedOn === '' || failedOn === text ? otherwise : children;
-    }
 }
 
 const PARTS = { a: SafeLink, img: ImageOnRequest, pre: Code };
