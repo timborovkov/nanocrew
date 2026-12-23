@@ -501,13 +501,26 @@ async fn a_nanos_own_files_come_back_as_they_were() -> laravel::Result<()> {
 
     install.restart();
 
-    // Again, over what the last one restored. Nothing of that is left, and the copy keeps its files...
+    // Again, over what the last one restored, with the nano's computer on. Nothing of that is left, and
+    // the copy keeps its files...
+    docker(&[
+        "run",
+        "--detach",
+        "--name",
+        &replaced.0,
+        "--volume",
+        &format!("{}:/workspace", replaced.0),
+        "debian:trixie-slim",
+        "sleep",
+        "600",
+    ]);
     install
         .app
         .command_args(["restore", &path, "--replace"])
         .await
         .assert_successful()
-        .assert_error_output_missing("aren't in the backup");
+        .assert_error_output_missing("aren't in the backup")
+        .assert_error_output_missing("not everything");
     assert_eq!(volumes(&replaced.0), "");
     let replaced = Volume(install.sandbox().await?);
     assert_eq!(look(&replaced.0), before);

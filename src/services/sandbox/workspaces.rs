@@ -112,22 +112,17 @@ impl Workspaces {
         }
 
         let users = String::from_utf8_lossy(&users.stdout).into_owned();
-        let containers: Vec<&str> = [name].into_iter().chain(users.split_whitespace()).collect();
+        let users: Vec<&str> = users.split_whitespace().collect();
 
-        for (arguments, names) in [
-            (["rm", "--force"].as_slice(), containers.as_slice()),
-            (&["volume", "rm", "--force"], &[name]),
-        ] {
-            let status = Command::new("docker")
-                .args(arguments)
-                .args(names)
-                .stdout(Stdio::null())
-                .status()
-                .map_err(|error| unavailable(&error))?;
+        if !users.is_empty() {
+            // One may just be going away by itself. If any is left, the volume can't be deleted...
+            docker(&["rm", "--force"], &users)?;
+        }
 
-            if !status.success() {
-                return Err(failed("replace", name, status));
-            }
+        let status = docker(&["volume", "rm", "--force"], &[name])?;
+
+        if !status.success() {
+            return Err(failed("delete", name, status));
         }
 
         Ok(())
@@ -147,6 +142,15 @@ impl Workspaces {
 
         command
     }
+}
+
+fn docker(arguments: &[&str], names: &[&str]) -> laravel::Result<ExitStatus> {
+    Command::new("docker")
+        .args(arguments)
+        .args(names)
+        .stdout(Stdio::null())
+        .status()
+        .map_err(|error| unavailable(&error))
 }
 
 fn unavailable(reason: &dyn std::fmt::Display) -> Error {

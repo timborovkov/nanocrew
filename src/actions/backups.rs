@@ -344,8 +344,16 @@ pub async fn restore(
     // Whichever database is in place now says what's still needed...
     let now = Contents::read(&open(database, &live, "ro")?).await?;
     unfinished.keep();
-    clear_leftovers(&home, sandbox.workspaces(), now.sandboxes()).await?;
+    let cleared = clear_leftovers(&home, sandbox.workspaces(), now.sandboxes()).await;
     switched?;
+
+    // The backup is in place by now, so this is no reason to call it failed...
+    if let Err(error) = cleared {
+        warnings.push(format!(
+            "The backup is in place, but not everything it replaced could be deleted. The next restore tries again. \
+             {error}"
+        ));
+    }
 
     for path in files_in(&uploads)? {
         if !now.uploads.contains(&inside(&uploads, &path)) {
