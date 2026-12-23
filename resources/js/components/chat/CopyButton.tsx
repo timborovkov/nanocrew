@@ -22,6 +22,7 @@ export default function CopyButton({ label, read, className }: Props) {
 
     return (
         <span
+            data-result={result}
             className={cn(
                 'transition-opacity focus-within:opacity-100',
                 className,

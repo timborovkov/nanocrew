@@ -60,12 +60,12 @@ export default function ChatHeader({ nano, chat, openPanel, onOpenPanel }: Props
     );
 }
 
-function statusOf(nano: Nano, { approvals, working }: Chat): string {
+function statusOf(nano: Nano, { cards, working }: Chat): string {
     if (nano.archived_at) {
         return 'Archived';
     }
 
-    if (approvals.length > 0) {
+    if (cards.length > 0) {
         return 'Needs your OK';
     }
 

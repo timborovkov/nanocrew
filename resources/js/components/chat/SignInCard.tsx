@@ -8,6 +8,7 @@ import type { Service } from '@/lib/types';
 export default function SignInCard({ service: { id, name } }: { service: Service }) {
     return (
         <ChatCard
+            id={`sign-in-${id}`}
             label={`Sign in to ${name}`}
             title={`${name} needs you to sign in again.`}
             actions={

@@ -17,6 +17,7 @@ import type { Entry, ToolUse } from '@/lib/types';
 
 const use = (tool: string, input: Record<string, unknown>, value?: unknown): ToolUse => ({
     key: 'a',
+    run_id: 1,
     id: 'a',
     tool,
     arguments: input,
@@ -281,6 +282,7 @@ describe('signInsNeeded', () => {
         text: 'Hi',
         trigger: 'message',
         files: [],
+        reply_to: null,
         at: '2026-01-01T00:00:00Z',
     });
     const called = (tool: string, failed: boolean): Entry => ({

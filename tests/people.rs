@@ -10,7 +10,7 @@ use app::actions::{chats, routine_cards, runs, usage};
 use app::ai::{ChosenModel, NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, Effect, ModelConnection, Nano, Person, Provider, Routine, RuleKind, Run, RunStatus,
-    Trigger, User, When,
+    TelegramAccount, Trigger, User, When,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -342,6 +342,38 @@ async fn stopping_and_catching_up_keep_to_ones_own_messages(app: Application) ->
 }
 
 #[laravel::test]
+async fn what_one_person_was_asked_is_nothing_to_the_next(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (ann, mut ben, nano) = shared().await?;
+    let _fake = NanoAgent::fake()
+        .script([command("cat notes.txt")])
+        .script([command("cat notes.txt")])
+        .prevent_stray_prompts();
+
+    // The same call, once for each of them, so each is asked for themselves...
+    say(&nano, &ann, "Read them").await?;
+    say(&nano, &ben, "Read them").await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting; 2]);
+    drop(_fake);
+
+    // And the model that checks for Ben hears nothing of what waits for Ann...
+    runs::stop(&nano, &ben).await?;
+    update!(ben {
+        approval_mode: ApprovalMode::Auto,
+        approval_model_name: app::ai::chosen_model::server_model()
+    })
+    .await?;
+    let fake = ai::fake()
+        .script::<NanoAgent>([command("ls"), Reply::text("Done.")])
+        .script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)])
+        .prevent_stray_prompts();
+    say(&nano, &ben, "List them").await?;
+    fake.assert_prompted::<Reviewer>(|prompt| !prompt.text.contains("notes.txt"));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_routine_works_for_whoever_set_it_up(_app: Application) -> laravel::Result<()> {
     let (mut ann, mut ben, nano) = shared().await?;
     update!(ann {
@@ -400,6 +432,29 @@ async fn earlier_runs_belong_to_who_hired_the_nano(_app: Application) -> laravel
     db::table("unread_tools")
         .insert(values! { nano_id: nano.id, run_id: first.id, mcp_tool_id: 1, fingerprint: "f" })
         .await?;
+    // Telegram's tables point at runs too, on an install that had them before...
+    let account = create!(TelegramAccount {
+        user_id: ann.id,
+        telegram_id: 7,
+        name: "@ann",
+        nano_id: Some(nano.id),
+        notices: true,
+    })
+    .await?;
+    db::table("telegram_requests")
+        .insert(values! { run_id: first.id, telegram_account_id: account.id })
+        .await?;
+    db::table("telegram_cards")
+        .insert(values! { telegram_account_id: account.id, run_id: first.id, message_id: 1, calls: "[]", token: "t" })
+        .await?;
+    let indexes = async || {
+        db::query!(
+            "SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE tbl_name = 'runs' ORDER BY name)"
+        )
+        .scalar::<String>()
+        .await
+    };
+    let indexed = indexes().await?;
     let rows = async || -> laravel::Result<Value> {
         let mut rows = serde_json::to_value(Run::query().order_by(Run::id.asc()).get().await?)?;
         for row in rows.as_array_mut().expect("rows") {
@@ -427,8 +482,14 @@ async fn earlier_runs_belong_to_who_hired_the_nano(_app: Application) -> laravel
         Run::query().order_by(Run::id.asc()).pluck(Run::user_id).await?,
         [ann.id, ben.id, ann.id]
     );
-    assert_eq!(db::table("uploads").count().await?, 1);
-    assert_eq!(db::table("unread_tools").count().await?, 1);
+    for table in ["uploads", "unread_tools", "telegram_requests", "telegram_cards"] {
+        assert_eq!(db::table(table).count().await?, 1, "{table}");
+    }
+    let broken = db::query!("SELECT COUNT(*) FROM pragma_foreign_key_check")
+        .scalar::<i64>()
+        .await?;
+    assert_eq!(broken, Some(0));
+    assert_eq!(indexes().await?, indexed);
     assert!(
         db::table("runs")
             .update(values! { user_id: None::<u64> })
@@ -461,6 +522,29 @@ fn next_time(routine: &Routine, user: &User) -> String {
     let next = routine.next_run_at.expect("a time").to_zoned_datetime(user.zone());
 
     next.strftime("%H:%M").to_string()
+}
+
+#[laravel::test]
+async fn a_nano_tells_the_time_where_its_person_is(_app: Application) -> laravel::Result<()> {
+    let (ann, ben, nano) = shared().await?;
+
+    for person in [
+        in_zone(ann, "Asia/Tokyo").await?,
+        in_zone(ben, "Europe/Copenhagen").await?,
+    ] {
+        let _fake = NanoAgent::fake()
+            .script([Reply::call("list_routines", json!({})), Reply::text("It’s late.")])
+            .prevent_stray_prompts();
+        say(&nano, &person, "What time is it?").await?;
+
+        let chat = serde_json::to_value(chats::load(&nano).await?)?;
+        let entries = chat["entries"].as_array().expect("entries");
+        let listed = entries.iter().rfind(|entry| entry["tool"] == json!("list_routines"));
+        let now = listed.expect("a call")["output"]["value"]["now"].to_string();
+        assert!(now.contains(person.zone().iana_name().expect("a zone")), "{now}");
+    }
+
+    Ok(())
 }
 
 #[laravel::test]

@@ -4,7 +4,7 @@ use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message};
 use laravel::db::{self, values};
 use serde_json::json;
 
-use crate::actions::{routine_runs, uploads};
+use crate::actions::{replies, routine_runs, uploads};
 use crate::models::{Nano, Run, Trigger, Upload};
 use crate::services::sandbox::Sandbox;
 
@@ -26,8 +26,8 @@ pub struct Delivery {
     run_id: u64,
     forwarded: bool,
     said: String,
-    /// What the model reads, if that's more: where the files are, which routine this is, or that
-    /// someone else wrote it.
+    /// What the model reads, if that's more: where the files are, which message this one answers, which
+    /// routine this is, or that someone else wrote it.
     told: Option<String>,
     images: Vec<Image>,
 }
@@ -78,18 +78,19 @@ impl Delivery {
         } else {
             run.prompt.clone()
         };
-        let files = (!lines.is_empty()).then(|| {
-            let text = format!("{words}\n\nFiles sent with this message:\n{}", lines.join("\n"));
-
-            text.trim_start().to_owned()
-        });
-        let files = files.or_else(|| run.forwarded.then(|| words.clone()));
+        let files = (!lines.is_empty()).then(|| format!("Files sent with this message:\n{}", lines.join("\n")));
+        let notes: Vec<_> = [replies::framed(nano, run).await?, files]
+            .into_iter()
+            .flatten()
+            .collect();
+        let with_notes = (run.forwarded || !notes.is_empty())
+            .then(|| format!("{words}\n\n{}", notes.join("\n\n")).trim().to_owned());
 
         Ok(Self {
             run_id: run.id,
             forwarded: run.forwarded,
             said: run.prompt.clone(),
-            told: routine_runs::told(run).await?.or(files),
+            told: routine_runs::told(run).await?.or(with_notes),
             images,
         })
     }
