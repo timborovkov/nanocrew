@@ -1,3 +1,5 @@
+import type { Computer } from '@/lib/types';
+
 /** Join a folder and a name. The workspace itself is the empty path. */
 export function joinPath(folder: string, name: string): string {
     return folder === '' ? name : `${folder}/${name}`;
@@ -30,4 +32,8 @@ export function uploadProblem(files: { name: string; size: number }[]): string |
     const big = files.find(({ size }) => size > MAX_UPLOAD_BYTES);
 
     return big && `${big.name} is too big. You can upload files of up to 25 MB here.`;
+}
+
+export function isStarting({ state }: Computer): boolean {
+    return state === 'starting' || state === 'downloading';
 }

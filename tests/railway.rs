@@ -1,7 +1,9 @@
 //! How nanos' computers behave as Railway Sandboxes, with Railway faked.
 
+use std::sync::{Arc, Mutex};
+
 use app::config::services::{RailwayConfig, SandboxConfig};
-use app::services::sandbox::{Browser, Sandbox};
+use app::services::sandbox::{Browser, Sandbox, Stage};
 use laravel::http::client::{self, Client, Request};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -34,6 +36,10 @@ fn machine(status: &str) -> Value {
 
 /// Railway with one machine in this state, which answers every command with `logs`.
 fn fake(status: &'static str, logs: client::Sequence) -> client::HttpFake {
+    fake_with(status, logs)
+}
+
+fn fake_with(status: &'static str, logs: impl Into<client::FakeHandler>) -> client::HttpFake {
     client::fake()
         .with("backboard.railway.com/graphql/v2", move |request: &Request| {
             let query = request.data()["query"].as_str().unwrap_or_default().to_owned();
@@ -212,4 +218,28 @@ async fn a_token_that_stopped_working_is_replaced(_app: Application) -> laravel:
     assert_eq!(asked, 2);
 
     Ok(())
+}
+
+#[laravel::test]
+async fn waking_a_machine_and_downloading_its_image_show(_app: Application) {
+    let sandbox = Arc::new(railway(Some(TOKEN)).expect("on"));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (looking, noting) = (Arc::clone(&sandbox), Arc::clone(&seen));
+    let _http = fake_with("SLEEPING", move |_: &Request| {
+        let mut seen = noting.lock().expect("a list");
+        seen.push(looking.starting("nano-1"));
+
+        // Docker is ready, the image isn't there, it's downloaded, and then nothing else works...
+        let code = i32::from(!matches!(seen.len(), 1 | 3));
+        client::response().body(format!("{{\"type\":\"exit\",\"exitCode\":{code}}}\n"))
+    });
+
+    assert!(sandbox.start("nano-1").await.is_err());
+
+    let seen = seen.lock().expect("a list").clone();
+    assert_eq!(
+        seen[..3],
+        [Some(Stage::Starting), Some(Stage::Starting), Some(Stage::Downloading)]
+    );
+    assert_eq!(sandbox.starting("nano-1"), None);
 }
