@@ -99,24 +99,24 @@ async fn history(nano: &Nano) -> laravel::Result<HashMap<u64, Vec<Past>>> {
     let (nano_id, conversation_id) = (nano.id, nano.conversation_id.as_str());
 
     let rows: Vec<Row> = db::query!(
-        "SELECT id, routine_id, status, error, expired, webhook_bytes IS NOT NULL AS webhook, created_at FROM (
-            SELECT *, ROW_NUMBER() OVER (PARTITION BY routine_id ORDER BY id DESC) AS place
-            FROM runs WHERE nano_id = {nano_id} AND routine_id IS NOT NULL
-        ) AS latest WHERE place <= {MAX_RUNS} ORDER BY id DESC"
+        "SELECT runs.id, routine_id, status, error, expired, webhook_bytes IS NOT NULL AS webhook, runs.created_at
+        FROM routines CROSS JOIN runs ON runs.id IN (
+            SELECT id FROM runs WHERE routine_id = routines.id ORDER BY id DESC LIMIT {MAX_RUNS}
+        ) WHERE routines.nano_id = {nano_id} ORDER BY runs.id DESC"
     )
     .select_as()
     .await?;
 
-    let Some(oldest) = rows.last().map(|row| row.id) else {
-        return Ok(HashMap::new());
-    };
+    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let ids = serde_json::to_string(&ids)?;
 
     // The last thing each run said, because that's what it came to...
     let replies: Vec<Reply> = db::query!(
         "SELECT json_extract(meta, '$.run_id') AS run_id, content FROM agent_conversation_messages WHERE id IN (
             SELECT MAX(id) FROM agent_conversation_messages
             WHERE conversation_id = {conversation_id} AND role = 'assistant' AND content != ''
-            AND json_extract(meta, '$.run_id') >= {oldest} AND json_extract(meta, '$.routine') IS NOT NULL
+            AND json_extract(meta, '$.run_id') IN (SELECT value FROM json_each({ids}))
+            AND json_extract(meta, '$.routine') IS NOT NULL
             GROUP BY json_extract(meta, '$.run_id')
         )"
     )

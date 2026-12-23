@@ -34,7 +34,7 @@ export function summarise(routine: Routine): string {
 export const UNTIL_CHECKED: Record<ApprovalMode, string> = {
     ask: 'Read it before you say yes to what its runs ask for.',
     auto: 'Until you do, it asks you for what Auto would normally allow.',
-    never: 'This nano never asks, so it runs like this. Read it first.',
+    never: 'On Never ask, it runs before you’ve read it, so read it soon.',
 };
 
 /**

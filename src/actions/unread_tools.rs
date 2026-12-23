@@ -1,8 +1,6 @@
 //! The connected tools that runs were told about before their owner had looked at them. What those
 //! say about themselves counts as outside content until their owner does.
 
-use std::collections::HashSet;
-
 use laravel::db;
 
 use crate::models::{McpTool, Nano, Run, Trigger};
@@ -40,8 +38,8 @@ pub async fn carry_over(run: &Run, in_sight: &[u64]) -> laravel::Result<()> {
 
     db::query!(
         "INSERT OR IGNORE INTO unread_tools (nano_id, run_id, mcp_tool_id, fingerprint, repeated)
-        SELECT nano_id, {run_id}, mcp_tool_id, fingerprint, 1 FROM unread_tools
-        WHERE nano_id = {nano_id} AND run_id IN (SELECT value FROM json_each({in_sight}))
+        SELECT {nano_id}, {run_id}, mcp_tool_id, fingerprint, 1 FROM unread_tools
+        WHERE run_id IN (SELECT value FROM json_each({in_sight}))
         AND NOT (repeated AND {only_first})"
     )
     .update()
@@ -50,14 +48,14 @@ pub async fn carry_over(run: &Run, in_sight: &[u64]) -> laravel::Result<()> {
     Ok(())
 }
 
-/// The runs of a nano that were told about a tool that its owner still hasn't looked at.
-pub async fn runs(nano: &Nano) -> laravel::Result<HashSet<u64>> {
-    let runs: Vec<u64> = db::table("unread_tools")
-        .filter(db::col("nano_id").eq(nano.id))
-        .pluck("run_id")
-        .await?;
-
-    Ok(runs.into_iter().collect())
+/// Whether any of these runs was told about a tool that its owner still hasn't looked at.
+///
+/// Pass only runs the nano can see. All it ever had would be too many for one query.
+pub async fn were_told(runs: &[u64]) -> laravel::Result<bool> {
+    db::table("unread_tools")
+        .filter(db::col("run_id").is_in(runs.iter().copied()))
+        .exists()
+        .await
 }
 
 /// Its owner looked at a tool. Call it in the transaction that notes so.
