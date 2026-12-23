@@ -1,13 +1,15 @@
 use std::fmt::Write;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message, Role, ToolCall};
+use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message, Role, ToolCall, ToolOutput};
 use laravel::db;
 use laravel::model::update;
+use serde_json::json;
 
-use crate::actions::transcripts::interrupted;
-use crate::actions::{approvals, unread_tools};
-use crate::models::{Nano, Run, RunStatus, Trigger};
+use crate::actions::transcripts::{self, Transcript, interrupted};
+use crate::actions::{approvals, groups, people, unread_tools};
+use crate::ai::skills;
+use crate::models::{Nano, Person, Run, RunStatus, Trigger};
 
 /// How many messages a nano gets of its conversation, besides what its routines did.
 const MAX_MESSAGES: u64 = 100;
@@ -25,8 +27,13 @@ const MAX_RUNS: u64 = 10;
 const MAX_CALLS: usize = 20;
 const MAX_ARGUMENTS: usize = 500;
 
-/// The conversation up to a run, for a nano that has routines. Their runs only take a small part of
-/// it, so however many there are, they never push out what the owner said.
+/// What a nano reads instead of a result that isn't for the person it works for now.
+const NOT_THEIRS: &str = "This was for someone else who uses you, so what came of it isn't shown here.";
+
+/// The conversation up to a run, for a nano that has routines or works for more than one person. The
+/// runs of routines only take a small part of it, so however many there are, they never push out what
+/// was said. What anyone but the run's person wrote is marked as theirs, and what only they may see is
+/// left out.
 pub struct Earlier {
     messages: Vec<Message>,
     /// How many of the run's own messages the framework should load.
@@ -103,6 +110,98 @@ struct Row {
     role: String,
     content: String,
     payload: String,
+    /// Whether someone wrote it in a group.
+    in_group: Option<bool>,
+    /// Who wrote it, for a message.
+    writer_id: Option<u64>,
+    writer: Option<String>,
+}
+
+impl Row {
+    fn is_theirs(&self, person: Person) -> bool {
+        self.writer_id == Some(person.id())
+    }
+
+    fn message(&self, person: Person) -> laravel::Result<Message> {
+        let mut message: Message = serde_json::from_str(&self.payload)?;
+
+        let Some(writer_id) = self.writer_id.filter(|id| *id != person.id()) else {
+            return Ok(message);
+        };
+        let name = self.writer.as_deref().unwrap_or("someone else");
+
+        if message.role == Role::User {
+            for part in &mut message.content {
+                if let ContentPart::Text { text } = part {
+                    *text = if self.in_group == Some(true) {
+                        groups::told_before(name, writer_id, &self.content, text)
+                    } else {
+                        people::quoted(name, writer_id, &skills::without(&self.content, text))
+                    };
+                }
+            }
+        }
+
+        Ok(message)
+    }
+}
+
+/// Take out what a nano did for others that only they may see, as `ToolUse::for_others` does on the page.
+/// The calls and their results stay in place, or providers reject the conversation. The model may be
+/// another person's, so not even their provider gets to see it.
+fn hide_what_is_private(past: &mut [(bool, Message)]) {
+    let mut from = 0;
+
+    while from < past.len() {
+        let to = past[from + 1..]
+            .iter()
+            .position(|(_, message)| message.role == Role::Assistant)
+            .map_or(past.len(), |next| from + 1 + next);
+        let (reply, after) = past[from..to].split_at_mut(1);
+        let (is_theirs, reply) = &mut reply[0];
+        from = to;
+
+        if *is_theirs || reply.role != Role::Assistant {
+            continue;
+        }
+
+        let mut results: Vec<_> = after
+            .iter_mut()
+            .flat_map(|(_, message)| &mut message.content)
+            .filter_map(|part| match part {
+                ContentPart::ToolResult(result) => Some(result),
+                _ => None,
+            })
+            .collect();
+
+        // What it thought may say what it read, also in the provider's own form...
+        reply.replay_blocks.clear();
+        reply.replay_provider = None;
+        reply
+            .content
+            .retain(|part| matches!(part, ContentPart::Text { .. } | ContentPart::ToolCall(_)));
+
+        for part in &mut reply.content {
+            let ContentPart::ToolCall(call) = part else {
+                continue;
+            };
+            let mut answers: Vec<_> = results.iter_mut().filter(|result| result.id == call.id).collect();
+            let denied = answers.iter().any(|result| result.denied);
+
+            if transcripts::is_public(&call.name, !answers.is_empty(), denied) {
+                continue;
+            }
+
+            call.name = transcripts::name_for_others(&call.name).to_owned();
+            call.arguments = json!({});
+
+            for result in &mut answers {
+                result.name.clone_from(&call.name);
+                result.arguments = json!({});
+                result.output = ToolOutput::text(NOT_THEIRS);
+            }
+        }
+    }
 }
 
 /// How many of a conversation's messages to load.
@@ -122,16 +221,28 @@ pub async fn latest(nano: &Nano) -> laravel::Result<usize> {
     Ok(usize::try_from(in_sight(messages))?)
 }
 
-/// What came before a run. Empty if the nano has no routine runs, because then the framework
-/// loads the right messages by itself.
+/// What came before a run. Empty if the nano has no routine runs and works for one person only, because
+/// then the framework loads the right messages by itself.
 pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> {
     let any = Run::query()
         .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::trigger.eq(Trigger::Routine))
+        .filter(Run::trigger.eq(Trigger::Routine) | Run::user_id.ne(run.user_id))
         .exists()
         .await?;
 
-    if !any {
+    let (conversation_id, user_id) = (nano.conversation_id.as_str(), run.user_id);
+
+    // The first messages don't have a run, and they may be from someone who left...
+    if !any
+        && db::query!(
+            "SELECT id FROM agent_conversation_messages
+            WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.run_id') IS NULL
+                AND json_extract(meta, '$.user_id') IS NOT {user_id} LIMIT 1"
+        )
+        .scalar::<u64>()
+        .await?
+        .is_none()
+    {
         return Ok(None);
     }
 
@@ -154,17 +265,30 @@ pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> 
 
     let room = in_sight(count_said(nano, end).await? + own).saturating_sub(own);
     let mut rows = said(nano, end, room).await?;
-    rows.extend(what_routines_did(nano, end).await?);
+    rows.extend(what_routines_did(nano, end, run.into()).await?);
+
+    if run.trigger == Trigger::Routine && start.is_some() {
+        rows.extend(own_before(nano, run, end).await?);
+    }
+
     rows.sort_by_key(|row| row.id);
 
-    let mut messages = Vec::with_capacity(rows.len());
+    let mut past = Vec::with_capacity(rows.len());
 
     for row in rows {
-        messages.push(match row.role.as_str() {
-            "summary" => Message::assistant(row.content),
-            _ => with_images(serde_json::from_str(&row.payload)?).await,
+        past.push(match row.role.as_str() {
+            "summary" => (true, Message::assistant(row.content)),
+            _ => (row.is_theirs(run.into()), with_images(row.message(run.into())?).await),
         });
     }
+
+    hide_what_is_private(&mut past);
+
+    let messages = past
+        .into_iter()
+        .map(|(_, message)| message)
+        .filter(|message| !message.content.is_empty())
+        .collect();
 
     Ok(Some(Earlier {
         messages,
@@ -176,8 +300,11 @@ pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> 
 /// Where a run's own messages begin, if it has any. The framework loads everything from there on.
 ///
 /// A run that waited for its owner may have had a lot happen in between. Whatever routines did then
-/// should stay as short as ever, and what was said shouldn't be more than usual. A routine's own
-/// messages are only in there, and it never waits for long.
+/// should stay as short as ever, and what was said shouldn't be more than usual. A routine never waits
+/// for long.
+///
+/// The framework loads it as it's saved, so nothing of someone else's may be in there, neither what they
+/// wrote nor what only they may see.
 async fn start_of(nano: &Nano, run: &Run) -> laravel::Result<Option<u64>> {
     let (conversation_id, run_id) = (nano.conversation_id.as_str(), run.id);
     let first = db::query!(
@@ -188,12 +315,29 @@ async fn start_of(nano: &Nano, run: &Run) -> laravel::Result<Option<u64>> {
     .await?
     .flatten();
 
-    let Some(first) = first.filter(|_| run.trigger != Trigger::Routine) else {
-        return Ok(first);
+    let Some(first) = first else {
+        return Ok(None);
     };
+    let user_id = run.user_id;
+    let of_others = db::query!(
+        "SELECT MAX(messages.id) FROM agent_conversation_messages AS messages
+        LEFT JOIN runs ON runs.id = json_extract(messages.meta, '$.run_id')
+        WHERE messages.conversation_id = {conversation_id} AND messages.id > {first}
+            AND COALESCE(runs.user_id, json_extract(messages.meta, '$.user_id')) IS NOT {user_id}"
+    )
+    .scalar::<Option<u64>>()
+    .await?
+    .flatten();
+    let first = of_others.map_or(first, |id| id + 1);
 
-    if run.waiting_since.is_none() {
-        return Ok(Some(first));
+    if run.trigger == Trigger::Routine || run.waiting_since.is_none() {
+        return db::query!(
+            "SELECT MIN(id) FROM agent_conversation_messages
+            WHERE conversation_id = {conversation_id} AND id >= {first}"
+        )
+        .scalar::<Option<u64>>()
+        .await
+        .map(Option::flatten);
     }
 
     db::query!(
@@ -222,6 +366,24 @@ async fn last_is_loaded(nano: &Nano) -> laravel::Result<usize> {
     Ok(usize::from(role.is_some_and(|role| role != "tool")))
 }
 
+/// What a routine's run said and did before the part that the framework loads.
+async fn own_before(nano: &Nano, run: &Run, end: u64) -> laravel::Result<Vec<Row>> {
+    let (conversation_id, run_id) = (nano.conversation_id.as_str(), run.id);
+
+    db::query!(
+        "SELECT messages.id, messages.role, messages.content, messages.payload,
+            json_extract(messages.meta, '$.trigger') = 'group' AS in_group,
+            users.id AS writer_id, users.name AS writer
+        FROM agent_conversation_messages AS messages
+        LEFT JOIN runs ON runs.id = {run_id}
+        LEFT JOIN users ON users.id = runs.user_id
+        WHERE messages.conversation_id = {conversation_id}
+            AND json_extract(messages.meta, '$.run_id') = {run_id} AND messages.id < {end}"
+    )
+    .select_as()
+    .await
+}
+
 async fn count_said(nano: &Nano, end: u64) -> laravel::Result<u64> {
     let conversation_id = nano.conversation_id.as_str();
     let count = db::query!(
@@ -239,9 +401,16 @@ async fn said(nano: &Nano, end: u64, limit: u64) -> laravel::Result<Vec<Row>> {
     let conversation_id = nano.conversation_id.as_str();
 
     db::query!(
-        "SELECT id, role, content, payload FROM agent_conversation_messages
-        WHERE conversation_id = {conversation_id} AND id < {end} AND json_extract(meta, '$.routine') IS NULL
-        ORDER BY id DESC LIMIT {limit}"
+        "SELECT messages.id, messages.role, messages.content, messages.payload,
+            json_extract(messages.meta, '$.trigger') = 'group' AS in_group,
+            users.id AS writer_id, users.name AS writer
+        FROM (
+            SELECT id, role, content, payload, meta FROM agent_conversation_messages
+            WHERE conversation_id = {conversation_id} AND id < {end} AND json_extract(meta, '$.routine') IS NULL
+            ORDER BY id DESC LIMIT {limit}
+        ) AS messages
+        LEFT JOIN runs ON runs.id = json_extract(messages.meta, '$.run_id')
+        LEFT JOIN users ON users.id = COALESCE(runs.user_id, json_extract(messages.meta, '$.user_id'))"
     )
     .select_as()
     .await
@@ -282,16 +451,22 @@ pub async fn recent_runs(nano: &Nano) -> laravel::Result<Vec<Run>> {
 
 /// The instruction of each recent run and what came of it: its last words, or if it never got that
 /// far, what it had started.
-async fn what_routines_did(nano: &Nano, end: u64) -> laravel::Result<Vec<Row>> {
+async fn what_routines_did(nano: &Nano, end: u64, person: Person) -> laravel::Result<Vec<Row>> {
     let conversation_id = nano.conversation_id.as_str();
     let mut told = Vec::new();
 
     for run in recent_runs(nano).await? {
         let run_id = run.id;
         let mut rows: Vec<Row> = db::query!(
-            "SELECT id, role, content, payload FROM agent_conversation_messages
-            WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.run_id') = {run_id} AND id < {end}
-            ORDER BY id"
+            "SELECT messages.id, messages.role, messages.content, messages.payload,
+            json_extract(messages.meta, '$.trigger') = 'group' AS in_group,
+                users.id AS writer_id, users.name AS writer
+            FROM agent_conversation_messages AS messages
+            LEFT JOIN runs ON runs.id = {run_id}
+            LEFT JOIN users ON users.id = runs.user_id
+            WHERE messages.conversation_id = {conversation_id}
+                AND json_extract(messages.meta, '$.run_id') = {run_id} AND messages.id < {end}
+            ORDER BY messages.id"
         )
         .select_as()
         .await?;
@@ -308,7 +483,7 @@ async fn what_routines_did(nano: &Nano, end: u64) -> laravel::Result<Vec<Row>> {
             .filter(|_| run.status == RunStatus::Completed);
         let (id, content) = match reply {
             Some(reply) => (reply.id, reply.content.clone()),
-            None => (last, cut_short(&run, &rows)?),
+            None => (last, cut_short(&run, &rows, person)?),
         };
 
         told.push(rows.swap_remove(asked));
@@ -317,6 +492,9 @@ async fn what_routines_did(nano: &Nano, end: u64) -> laravel::Result<Vec<Row>> {
             role: "summary".to_owned(),
             content,
             payload: String::new(),
+            in_group: None,
+            writer_id: None,
+            writer: None,
         });
     }
 
@@ -324,23 +502,27 @@ async fn what_routines_did(nano: &Nano, end: u64) -> laravel::Result<Vec<Row>> {
 }
 
 /// What a run without an answer leaves behind. The nano has to know, or it says it never did
-/// something, or does it twice.
-fn cut_short(run: &Run, rows: &[Row]) -> laravel::Result<String> {
-    let mut calls: Vec<(ToolCall, &str)> = Vec::new();
+/// something, or does it twice. For someone else, only what they may know of it.
+fn cut_short(run: &Run, rows: &[Row], person: Person) -> laravel::Result<String> {
+    let is_theirs = Person::from(run) == person;
+    let mut calls: Vec<(ToolCall, &str, bool)> = Vec::new();
 
     for row in rows {
         let message: Message = serde_json::from_str(&row.payload)?;
 
         for part in message.content {
             match part {
-                ContentPart::ToolCall(call) => calls.push((call, "no result, so it may have partly run")),
+                ContentPart::ToolCall(call) => {
+                    calls.push((call, "no result, so it may have partly run", is_theirs));
+                }
                 ContentPart::ToolResult(result) => {
-                    if let Some(call) = calls.iter_mut().rfind(|(call, _)| call.id == result.id) {
+                    if let Some(call) = calls.iter_mut().rfind(|(call, ..)| call.id == result.id) {
                         call.1 = match (result.denied, result.failed) {
                             (true, _) => "turned down, so it never ran",
                             (_, true) => "failed or was cut off, so it may have partly run",
                             _ => "finished",
                         };
+                        call.2 = is_theirs || transcripts::is_public(&call.0.name, true, result.denied);
                     }
                 }
                 _ => {}
@@ -350,8 +532,8 @@ fn cut_short(run: &Run, rows: &[Row]) -> laravel::Result<String> {
 
     let ended = match (run.status, &run.error) {
         (RunStatus::Stopped, _) => "was stopped before I was done.".to_owned(),
-        (RunStatus::Failed, Some(error)) => format!("failed before I was done. {error}"),
-        (RunStatus::Failed, None) => "failed before I was done.".to_owned(),
+        (RunStatus::Failed, Some(error)) if is_theirs => format!("failed before I was done. {error}"),
+        (RunStatus::Failed, _) => "failed before I was done.".to_owned(),
         _ => "ended without a reply.".to_owned(),
     };
 
@@ -366,7 +548,12 @@ fn cut_short(run: &Run, rows: &[Row]) -> laravel::Result<String> {
         write!(told, "\n- {left_out} more before these")?;
     }
 
-    for (call, went) in &calls[left_out..] {
+    for (call, went, is_shown) in &calls[left_out..] {
+        if !is_shown {
+            write!(told, "\n- {}: {went}", transcripts::name_for_others(&call.name))?;
+            continue;
+        }
+
         let arguments = call.arguments.to_string();
         let short: String = arguments.chars().take(MAX_ARGUMENTS).collect();
         let more = if short.len() < arguments.len() { "…" } else { "" };
@@ -416,7 +603,10 @@ pub async fn note_outside(nano: &Nano, run: &mut Run) -> laravel::Result<()> {
         .max();
 
     if is_routine {
-        since = since.max(approvals::chat_outside_since(nano).await?);
+        let transcript = Transcript::load(nano).await?;
+        since = since
+            .max(approvals::chat_outside_since(nano).await?)
+            .max(people::others_since(nano, (&*run).into(), &transcript).await?);
     }
 
     if since.is_some() {

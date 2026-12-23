@@ -29,6 +29,7 @@ const said = (key: string, by: 'user' | 'assistant' = 'assistant'): Entry => ({
 
 const card = (messageId: number, ...ids: string[]): Card => ({
     message_id: messageId,
+    person: null,
     questions: ids.map((id) => ({
         id,
         tool: 'run_command',
@@ -113,7 +114,7 @@ describe('a run that’s over', () => {
         for (const [status, text] of [
             ['stopped', 'Stopped, 1 tool, 12s'],
             ['failed', 'Failed, 1 tool, 12s'],
-            ['waiting', 'Waiting for you, 1 tool, 12s'],
+            ['waiting', 'Waiting for an OK, 1 tool, 12s'],
         ] as const) {
             expect(read(lines(one, { runs: { 1: work(status) } }))).toEqual([text]);
         }
@@ -200,6 +201,14 @@ describe('a card', () => {
         expect(read(shown)).toEqual(['5-0?', '5-1 waits', 'card 5', '6-0', '7-0']);
         expect(shown.find(({ kind }) => kind === 'card')).toMatchObject({ held: 1 });
         expect(passedCard(shown)?.message_id).toBe(5);
+    });
+
+    test('only needs you when it’s yours', () => {
+        const other = { ...card(5), person: 'Ben' };
+        const shown = lines([...step, said('9-0')], { cards: [other], runs });
+
+        expect(read(shown)).toContain('card 5');
+        expect(passedCard(shown)).toBeUndefined();
     });
 
     test('isn’t passed by anything while it’s the latest', () => {

@@ -1,4 +1,4 @@
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { GlobeIcon, LockIcon } from 'lucide-react';
 import { useId, useState } from 'react';
 
@@ -26,8 +26,9 @@ interface Props {
     nanoName: string;
 }
 
-/** Who can see the page. Only its owner gets here, and nanos have no way to do any of this. */
+/** Who can see the page. Only people in its space get here, and nanos have no way to do any of this. */
 export default function ShareButton({ page, shown, nanoName }: Props) {
+    const { isShared } = usePage<{ isShared: boolean }>().props;
     const id = useId();
     const [error, setError] = useState<string>();
     const [saving, setSaving] = useState(false);
@@ -56,7 +57,7 @@ export default function ShareButton({ page, shown, nanoName }: Props) {
                     <PopoverDescription>
                         {page.link
                             ? 'Anyone with the link can read it, without signing in.'
-                            : 'Only you can see it now.'}
+                            : `Only ${isShared ? 'people in this space' : 'you'} can see it now.`}
                     </PopoverDescription>
                 </PopoverHeader>
                 <div className="flex items-center justify-between gap-4">

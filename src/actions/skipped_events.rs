@@ -60,6 +60,17 @@ pub async fn record(routine: &Routine, reason: Reason, github_event: Option<&str
     let routine_id = routine.id;
 
     db::transaction(async |tx| {
+        // It may be gone, or work for someone else, whom this event wasn't sent to...
+        let is_same = Routine::find(routine_id).await?.is_some_and(|latest| {
+            latest.user_id == routine.user_id
+                && latest.encrypted_webhook_key == routine.encrypted_webhook_key
+                && latest.encrypted_github_secret == routine.encrypted_github_secret
+        });
+
+        if !is_same {
+            return Ok(());
+        }
+
         if is_flood {
             db::table(TABLE)
                 .filter(db::col("routine_id").eq(routine_id))
@@ -89,7 +100,16 @@ pub async fn record(routine: &Routine, reason: Reason, github_event: Option<&str
     })
     .await?;
 
-    routines::announce(routine.user_id, routine.nano_id).await
+    routines::announce(routine.nano_id).await
+}
+
+/// Drop them all. Call it in a transaction.
+pub async fn forget(routine_id: u64) -> laravel::Result<()> {
+    db::query!("DELETE FROM skipped_events WHERE routine_id = {routine_id}")
+        .delete()
+        .await?;
+
+    Ok(())
 }
 
 /// The latest ones, newest first.

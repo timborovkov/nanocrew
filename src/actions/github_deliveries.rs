@@ -92,7 +92,12 @@ pub async fn receive(github_id: &str, delivery: Delivery<'_>) -> laravel::Result
         return Ok(Answer::Pong);
     }
 
-    if !routine.active || Nano::find_or_fail(routine.nano_id).await?.archived_at.is_some() {
+    // It may have just been deleted...
+    let Some(nano) = Nano::find(routine.nano_id).await? else {
+        return Ok(Answer::Refused);
+    };
+
+    if !routine.active || nano.archived_at.is_some() {
         return Ok(Answer::Paused);
     }
 
@@ -119,7 +124,8 @@ pub async fn receive(github_id: &str, delivery: Delivery<'_>) -> laravel::Result
         return skip(routine, Reason::Often, name).await;
     }
 
-    match keep(routine.id, event, id, signature, &text, delivery.body.len() as u64).await? {
+    match keep(routine, event, id, signature, &text, delivery.body.len() as u64).await? {
+        Kept::Closed => Ok(Answer::Refused),
         Kept::Known => Ok(Answer::Repeated),
         Kept::Off => Ok(Answer::Paused),
         Kept::Unfit => skip(routine, Reason::Words, name).await,
@@ -153,6 +159,15 @@ pub async fn start_waiting() -> laravel::Result<()> {
 /// Drop what waits for a routine. Call it in the transaction that pauses or stops it.
 pub async fn forget(routine_id: u64) -> laravel::Result<()> {
     db::query!("DELETE FROM github_deliveries WHERE routine_id = {routine_id} AND body IS NOT NULL")
+        .delete()
+        .await?;
+
+    Ok(())
+}
+
+/// Forget everything that came for a routine, also what it was started with. Call it in a transaction.
+pub async fn forget_all(routine_id: u64) -> laravel::Result<()> {
+    db::query!("DELETE FROM github_deliveries WHERE routine_id = {routine_id}")
         .delete()
         .await?;
 
@@ -244,17 +259,20 @@ enum Kept {
     /// The same, but it only wants other events now.
     Unfit,
     Full,
+    /// It's gone, or its secret has changed since that was checked.
+    Closed,
 }
 
 /// Write one down, so it can wait and can't come twice.
 async fn keep(
-    routine_id: u64,
+    routine: &Routine,
     event: GithubEvent,
     delivery_id: &str,
     signature: &str,
     text: &str,
     bytes: u64,
 ) -> laravel::Result<Kept> {
+    let routine_id = routine.id;
     let now = laravel::now().timestamp();
     let long_ago = now - REMEMBERED;
 
@@ -266,18 +284,23 @@ async fn keep(
         .delete()
         .await?;
 
+        // It may be gone or work for someone else since a moment ago, who never gave out this secret...
+        let latest = Routine::find(routine_id).await?;
+        let Some(latest) = latest.filter(|latest| latest.encrypted_github_secret == routine.encrypted_github_secret)
+        else {
+            return Ok(Kept::Closed);
+        };
+
         // Again, because another copy may have come in at the same moment...
         if is_known(routine_id, delivery_id, signature).await? {
             return Ok(Kept::Known);
         }
 
-        let routine = Routine::find_or_fail(routine_id).await?;
-
-        if !routine.active {
+        if !latest.active {
             return Ok(Kept::Off);
         }
 
-        if !fits(&routine, event, text) {
+        if !fits(&latest, event, text) {
             return Ok(Kept::Unfit);
         }
 
@@ -351,7 +374,7 @@ async fn start_next(routine_id: u64) -> laravel::Result<Option<u64>> {
                 Ok(Some((nano, id)))
             }
             Start::Busy => Ok(None),
-            Start::Archived => {
+            Start::Archived | Start::Alone => {
                 forget(routine_id).await?;
 
                 Ok(None)

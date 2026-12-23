@@ -34,6 +34,10 @@ export default function SkillAccess({ skill }: { skill: Skill }) {
             <h2 id="access" className="text-body-lg font-medium">
                 Who may use it
             </h2>
+            <p className="text-body-sm text-muted-foreground">
+                Your nanos only use it for you. In a shared space, others can open the files it puts
+                on a nano’s computer.
+            </p>
             <NanoChoice access={skill} onChange={save} />
             <Problem text={problem} />
         </section>

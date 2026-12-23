@@ -7,9 +7,11 @@ use serde::Serialize;
 use crate::actions::routine_runs::MAX_FAILURES;
 use crate::actions::skipped_events::{self, Skipped};
 use crate::actions::{github_deliveries, previews, routines};
-use crate::models::{GithubEvents, Nano, OnBehalf, RunStatus, When, Words};
+use crate::models::{GithubEvents, Nano, OnBehalf, Person, RunStatus, User, When, Words};
 
 const MAX_RUNS: u64 = 10;
+
+const FAILED: &str = "Only the person it was for can see why.";
 
 const RESULT_CHARS: usize = 280;
 
@@ -20,10 +22,14 @@ const READ_CHARS: usize = 2_000;
 #[derive(Serialize)]
 pub struct Card {
     id: u64,
+    /// Whose accounts and rules it uses, if that's someone other than whoever is looking.
+    owner: Option<String>,
     name: String,
     instruction: String,
-    /// Its nano wrote some of that after reading something from outside, and nobody checked it.
+    /// Whether nobody checked some of that yet: its nano wrote it after reading something from outside, or
+    /// it came from someone else.
     unchecked: bool,
+    by_nano: bool,
     /// The nano that asked for it. Its runs go by what that one may do too.
     on_behalf: Option<Json<OnBehalf>>,
     /// Its schedules. Without any, only its owner or an event starts it.
@@ -37,6 +43,10 @@ pub struct Card {
     gave_up: bool,
     /// It had one time to run, and that has passed.
     over: bool,
+    has_webhook: bool,
+    has_github: bool,
+    /// The secret part of its address. This, whether there's a key, what waits and what was skipped are
+    /// only for its owner.
     webhook_id: Option<String>,
     webhook_version: u32,
     /// Without one, its owner still has to make it.
@@ -75,6 +85,7 @@ pub struct Past {
 struct Row {
     id: u64,
     routine_id: u64,
+    user_id: u64,
     status: String,
     error: Option<String>,
     expired: bool,
@@ -90,25 +101,45 @@ struct Reply {
     content: String,
 }
 
-pub async fn load(nano: &Nano) -> laravel::Result<Vec<Card>> {
+pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Vec<Card>> {
+    let viewer = viewer.into();
     let now = laravel::now().timestamp();
-    let mut history = history(nano).await?;
+    let mut history = history(nano, viewer).await?;
 
     let mut cards = Vec::new();
 
     for routine in routines::of(nano.id).await? {
+        let owner = if Person::from(&routine) == viewer {
+            None
+        } else {
+            Some(User::find_or_fail(routine.user_id).await?.name)
+        };
+
+        let is_theirs = owner.is_none();
+        let (waiting, skipped) = if is_theirs {
+            (
+                github_deliveries::count_waiting(routine.id).await?,
+                skipped_events::of(&routine).await?,
+            )
+        } else {
+            (0, Vec::new())
+        };
+
         cards.push(Card {
+            has_webhook: routine.webhook_id.is_some(),
+            has_github: routine.github_id.is_some(),
+            by_nano: routine.written_by_nano,
             when: routine.timers.written(&routines::zone(&routine).await?),
             unchecked: routine.is_marked(),
             over: routine.is_over(now),
-            skipped: skipped_events::of(&routine).await?,
+            skipped,
             on_behalf: routine.on_behalf,
             only_when: routine.only_when,
             webhook_version: routine.webhook_version,
-            webhook_has_key: routine.encrypted_webhook_key.is_some(),
+            webhook_has_key: is_theirs && routine.encrypted_webhook_key.is_some(),
             github_version: routine.github_version,
-            github_has_key: routine.encrypted_github_secret.is_some(),
-            waiting: github_deliveries::count_waiting(routine.id).await?,
+            github_has_key: is_theirs && routine.encrypted_github_secret.is_some(),
+            waiting,
             runs: history.remove(&routine.id).unwrap_or_default(),
             gave_up: !routine.active && routine.failures >= MAX_FAILURES,
             id: routine.id,
@@ -117,9 +148,10 @@ pub async fn load(nano: &Nano) -> laravel::Result<Vec<Card>> {
             active: routine.active,
             to_telegram: routine.to_telegram,
             next_run_at: routine.next_run_at,
-            webhook_id: routine.webhook_id,
-            github_id: routine.github_id,
+            webhook_id: routine.webhook_id.filter(|_| is_theirs),
+            github_id: routine.github_id.filter(|_| is_theirs),
             github_events: routine.github_events,
+            owner,
         });
     }
 
@@ -127,13 +159,12 @@ pub async fn load(nano: &Nano) -> laravel::Result<Vec<Card>> {
 }
 
 /// The latest runs of each routine.
-async fn history(nano: &Nano) -> laravel::Result<HashMap<u64, Vec<Past>>> {
+async fn history(nano: &Nano, viewer: Person) -> laravel::Result<HashMap<u64, Vec<Past>>> {
     let (nano_id, conversation_id) = (nano.id, nano.conversation_id.as_str());
 
     let rows: Vec<Row> = db::query!(
-        "SELECT runs.id, routine_id, status, error, expired, reached_limit, webhook_bytes IS NOT NULL AS webhook,
-            github_event,
-            runs.created_at
+        "SELECT runs.id, routine_id, runs.user_id, status, error, expired, reached_limit,
+            webhook_bytes IS NOT NULL AS webhook, github_event, runs.created_at
         FROM routines CROSS JOIN runs ON runs.id IN (
             SELECT id FROM runs WHERE routine_id = routines.id ORDER BY id DESC LIMIT {MAX_RUNS}
         ) WHERE routines.nano_id = {nano_id} ORDER BY runs.id DESC"
@@ -163,10 +194,14 @@ async fn history(nano: &Nano) -> laravel::Result<HashMap<u64, Vec<Past>>> {
     for row in rows {
         let status = serde_json::from_value(row.status.into())?;
         let reply = replies.remove(&row.id).map(|reply| shorten(&reply));
+        let is_theirs = row.user_id == viewer.id();
 
         history.entry(row.routine_id).or_default().push(Past {
             id: row.id,
             result: match (status, reply, row.error) {
+                // Why it failed, or what else there is to know, can say something about their account...
+                (RunStatus::Completed, reply, Some(_)) if !is_theirs => reply.unwrap_or_default(),
+                (_, _, Some(_)) if !is_theirs => FAILED.to_owned(),
                 (RunStatus::Completed, Some(reply), Some(note)) => format!("{reply} {note}"),
                 (_, reply, error) => error.or(reply).unwrap_or_default(),
             },

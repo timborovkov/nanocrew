@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::skills::{self, Contents};
-use app::actions::{approvals, chats, routine_runs, routines, runs, unread_tools, waiting};
+use app::actions::{approvals, chats, nano_choices, routine_runs, routines, runs, unread_tools, waiting};
 use app::models::{
     ApprovalMode, Effect, ModelConnection, Nano, Provider, RuleKind, Run, RunStatus, Skill, Trigger, User,
 };
@@ -39,7 +39,7 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
 
 async fn nano() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
     open_conversation(&nano).await?;
 
     Ok((user, nano))
@@ -52,7 +52,7 @@ async fn say(nano: &Nano, message: &str) -> laravel::Result<()> {
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 /// What the chat shows, a line for each entry.
@@ -788,17 +788,13 @@ fn gemini_answers(steps: &[Value]) -> client::FakeResponse {
 #[laravel::test]
 async fn what_gemini_said_and_thought_is_sent_back_once(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
-    let (user, mut nano) = nano().await?;
+    let (user, nano) = nano().await?;
     let connection = ModelConnection::factory()
         .for_(ModelConnection::user, &user)
         .state(|connection, _| connection.provider(Provider::Gemini))
         .create()
         .await?;
-    update!(nano {
-        model_connection_id: Some(connection.id),
-        model_name: Some("gemini-x".to_owned()),
-    })
-    .await?;
+    nano_choices::set_model(&nano, &user, Some((connection.id, "gemini-x".to_owned()))).await?;
 
     let said = |text: &str| json!({ "type": "model_output", "content": [{ "type": "text", "text": text }] });
     let thought = json!({ "type": "thought", "signature": "signed-thought", "summary": [] });
@@ -1008,12 +1004,7 @@ async fn rows(nano: &Nano) -> laravel::Result<Vec<(Value, Value)>> {
 }
 
 async fn set_mode(nano: &Nano, mode: ApprovalMode) -> laravel::Result<()> {
-    let mut nano = Nano::find_or_fail(nano.id).await?;
-
-    update!(nano {
-        approval_mode: Some(mode)
-    })
-    .await
+    nano_choices::set_mode(nano, owner(nano).await?, Some(mode)).await
 }
 
 #[laravel::test]
@@ -1047,10 +1038,7 @@ async fn a_command_that_was_cut_off_never_breaks_the_chat(app: Application) -> l
         let card = chat(&nano).await?["cards"][0].clone();
         set_mode(&nano, ApprovalMode::Never).await?;
         runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Take your time").await?;
-        wait_until("the command", async || {
-            Ok(lines(&nano).await?.iter().any(|line| line.starts_with("sleep 9")))
-        })
-        .await?;
+        wait_until("the command", async || Ok(!sandbox.commands().is_empty())).await?;
         let runner = laravel::resolve::<Runner>().await?;
 
         if case == "stopped" {
@@ -1060,7 +1048,12 @@ async fn a_command_that_was_cut_off_never_breaks_the_chat(app: Application) -> l
             app.tick("expire-approvals").await?;
         } else {
             // The server dies in the middle of it, and the owner answers before it's looked after...
-            runner.stop(nano.id);
+            let running = Run::query()
+                .filter(Run::nano_id.eq(nano.id))
+                .filter(Run::status.eq(RunStatus::Running))
+                .first()
+                .await?;
+            runner.stop(nano.id, running.expect("a run").id);
             settle(&nano).await?;
             let busy = runner.reserve(nano.id).expect("a free nano");
             let attempts = if again { 1 } else { 3 };
@@ -1709,7 +1702,7 @@ async fn having_had_the_browser_only_counts_for_what_was_asked_before(app: Appli
         answers(&[call("click", &place)], "tool_use")
     };
     let (user, nano) = nano().await?;
-    let other = Nano::factory().for_(Nano::user, &user).create().await?;
+    let other = Nano::factory().of(&user).create().await?;
     let (_http, _) = provider(vec![buy(), buy(), buy(), says("Done.")]);
     let card = async || Ok::<_, laravel::Error>(chat(&nano).await?["cards"][0].clone());
     let refused = async || {

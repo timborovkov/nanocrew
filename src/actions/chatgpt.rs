@@ -124,7 +124,7 @@ async fn refresh(connection_id: u64, refused: Option<String>) -> laravel::Result
     .await?;
 
     if !still_works {
-        laravel::resolve::<Feed>().await?.shared_changed(connection.user_id);
+        laravel::resolve::<Feed>().await?.person_changed(&connection);
     }
 
     Ok(account
@@ -204,7 +204,7 @@ async fn connect(
 
         match &saved {
             // Whoever started this may have reloaded the page meanwhile...
-            Ok(_) => laravel::resolve::<Feed>().await?.shared_changed(user.id),
+            Ok(_) => laravel::resolve::<Feed>().await?.person_changed(&user),
             Err(_) => {
                 unsaved.revoke().await;
             }
@@ -222,7 +222,7 @@ async fn connect(
 
     if let Some(connection) = connection {
         if models::replace(&connection, connected).await? {
-            laravel::resolve::<Feed>().await?.shared_changed(user.id);
+            laravel::resolve::<Feed>().await?.person_changed(&user);
 
             return Ok(Ok(connection));
         }

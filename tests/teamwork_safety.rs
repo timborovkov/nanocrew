@@ -7,13 +7,14 @@ use app::actions::marks::{self, Mark};
 use app::actions::nanos::open_conversation;
 use app::actions::routines::{self, Author, Saved};
 use app::actions::webhooks::Sent;
-use app::actions::{approvals, chats, group_chats, groups, memories, routine_runs, runs};
+use app::actions::{approvals, chats, group_chats, groups, memories, nano_choices, routine_runs, runs};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, Effect, Exchange, ExchangeStatus, Group, Nano, Routine, RuleKind, Run, RunStatus, Trigger, User, When,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::space_of;
 use laravel::ai::{self, Agent, Reply};
 use laravel::db;
 use laravel::model::update;
@@ -33,12 +34,9 @@ async fn owner() -> laravel::Result<User> {
 }
 
 async fn named(user: &User, name: &str, mode: ApprovalMode) -> laravel::Result<Nano> {
-    let mut nano = Nano::factory().for_(Nano::user, user).create().await?;
-    update!(nano {
-        name: name,
-        approval_mode: Some(mode)
-    })
-    .await?;
+    let mut nano = Nano::factory().of(user).create().await?;
+    update!(nano { name: name }).await?;
+    nano_choices::set_mode(&nano, user, Some(mode)).await?;
     open_conversation(&nano).await?;
 
     Ok(nano)
@@ -106,7 +104,9 @@ async fn latest(nano: &Nano) -> laravel::Result<Run> {
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(
+        chats::load(nano, app::testing::owner(nano).await?).await?,
+    )?)
 }
 
 /// Answer the card in a nano's own chat, or its card in a group.
@@ -244,7 +244,7 @@ async fn a_message_in_a_group_carries_the_mark_and_stays_there(app: Application)
         let user = owner().await?;
         let pip = named(&user, "Pip", ApprovalMode::Never).await?;
         let scout = named(&user, "Scout", ApprovalMode::Ask).await?;
-        let group = groups::start(&user, "Launch", &[pip.id, scout.id])
+        let group = groups::start(space_of(&user), &user, "Launch", &[pip.id, scout.id])
             .await?
             .expect("a group");
         let first = if outside {
@@ -281,7 +281,7 @@ async fn a_message_in_a_group_carries_the_mark_and_stays_there(app: Application)
 #[laravel::test]
 async fn what_a_nano_read_in_its_own_chat_does_not_mark_its_group(_app: Application) -> laravel::Result<()> {
     let (user, pip, scout) = pair(ApprovalMode::Ask).await?;
-    let group = groups::start(&user, "Launch", &[pip.id, scout.id])
+    let group = groups::start(space_of(&user), &user, "Launch", &[pip.id, scout.id])
         .await?
         .expect("a group");
     let _fake = NanoAgent::fake().reply_with(|_| "Hi.".to_owned());
@@ -579,7 +579,7 @@ async fn a_routine_goes_by_the_mode_of_whoever_asked_for_it(app: Application) ->
                     instruction: Some("Delete the old backups".to_owned()),
                     ..Default::default()
                 };
-                routines::change(&saved, &change, Author::Owner).await?;
+                routines::change(&saved, &user, &change, Author::Owner).await?;
             }
             _ => {}
         }
@@ -741,7 +741,7 @@ async fn a_request_with_a_strangers_words_vouches_for_nothing(app: Application) 
 async fn freedom_given_later_does_not_count_for_what_was_asked_before(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let user = owner().await?;
-    let mut pip = named(&user, "Pip", ApprovalMode::Ask).await?;
+    let pip = named(&user, "Pip", ApprovalMode::Ask).await?;
     let scout = named(&user, "Scout", ApprovalMode::Never).await?;
     let _fake = NanoAgent::fake()
         .script([asks(&scout, "Clean up"), Reply::text("Asked.")])
@@ -750,10 +750,7 @@ async fn freedom_given_later_does_not_count_for_what_was_asked_before(app: Appli
         .prevent_stray_prompts();
 
     say(&pip, "Have it cleaned up").await?;
-    update!(pip {
-        approval_mode: Some(ApprovalMode::Never)
-    })
-    .await?;
+    nano_choices::set_mode(&pip, &user, Some(ApprovalMode::Never)).await?;
     let card = chat(&scout).await?;
     assert_eq!(card["cards"][0]["errand"]["from"], "Pip");
     answer(&app, &user, &scout, &card, false).await?;
@@ -772,7 +769,7 @@ async fn always_allow_on_a_card_in_a_group_or_a_request_counts_everywhere(app: A
     for in_a_group in [false, true] {
         let sandbox = app.swap(Sandbox::fake());
         let (user, pip, scout) = pair(ApprovalMode::Ask).await?;
-        let group = groups::start(&user, "Launch", &[pip.id, scout.id])
+        let group = groups::start(space_of(&user), &user, "Launch", &[pip.id, scout.id])
             .await?
             .expect("a group");
         let fake = NanoAgent::fake();
@@ -790,7 +787,7 @@ async fn always_allow_on_a_card_in_a_group_or_a_request_counts_everywhere(app: A
             settle().await?;
             // It's not in its own chat...
             assert_eq!(chat(&scout).await?["cards"], json!([]));
-            let chat = serde_json::to_value(group_chats::load(&group).await?)?;
+            let chat = serde_json::to_value(group_chats::load(&group, &user).await?)?;
             let members = chat["members"].as_array().expect("members");
             members
                 .iter()
@@ -1035,7 +1032,7 @@ async fn work_stopped_halfway_leaves_a_history_that_can_go_on(app: Application) 
     ] {
         app.swap(Sandbox::fake_that_never_finishes());
         let (user, pip, scout) = pair(mode).await?;
-        let group = groups::start(&user, "Launch", &[pip.id, scout.id])
+        let group = groups::start(space_of(&user), &user, "Launch", &[pip.id, scout.id])
             .await?
             .expect("a group");
         let present = if shared {
@@ -1114,7 +1111,7 @@ async fn what_a_marked_request_taught_is_saved_with_its_mark(_app: Application) 
 /// Give a nano a long past in its own chat and in a group, where all of it was marked and told about
 /// a tool nobody looked at.
 async fn live_long(nano: &Nano, group: &Group, runs: u64) -> laravel::Result<()> {
-    let (nano_id, user_id, group_id) = (nano.id, nano.user_id, group.id);
+    let (nano_id, user_id, group_id) = (nano.id, nano.creator_id, group.id);
     let own = nano.conversation_id.as_str();
     let shared = in_group(nano, group).await?.conversation_id;
 
@@ -1156,7 +1153,7 @@ async fn passing_a_mark_on_takes_no_longer_as_a_nano_ages(_app: Application) -> 
     for runs in [1_000, 34_000] {
         let pip = named(&user, "Pip", ApprovalMode::Never).await?;
         let scout = named(&user, "Scout", ApprovalMode::Never).await?;
-        let group = groups::start(&user, "Team", &[pip.id, scout.id])
+        let group = groups::start(space_of(&user), &user, "Team", &[pip.id, scout.id])
             .await?
             .expect("a group");
         let fake = NanoAgent::fake().reply_with(|_| "Hi.".to_owned());

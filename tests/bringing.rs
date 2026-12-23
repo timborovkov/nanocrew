@@ -2,9 +2,15 @@
 
 use std::time::Duration;
 
-use app::models::{Computer, Nano, Place, Run, RunStatus, Trigger, User};
+use app::actions::nanos::open_conversation;
+use app::actions::{chats, nano_choices, runs};
+use app::ai::NanoAgent;
+use app::models::{ApprovalMode, Computer, Nano, Place, Run, RunStatus, Trigger, User};
+use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::join;
+use laravel::ai::{Agent, Reply};
 use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
@@ -12,7 +18,7 @@ use laravel::testing::prelude::*;
 
 /// A nano with a file on this machine, after nanos moved to Railway.
 async fn moved(app: &Application, sandbox: &Sandbox, owner: &User) -> laravel::Result<Nano> {
-    let nano = Nano::factory().for_(Nano::user, owner).create().await?;
+    let nano = Nano::factory().of(owner).create().await?;
     sandbox.write_file(&nano.sandbox, "a.txt", b"old").await?;
     choose(app, owner, "railway").await.assert_redirect();
 
@@ -141,15 +147,107 @@ async fn newer_files_are_never_replaced(app: Application) -> laravel::Result<()>
         })
     );
 
-    // A new, empty computer can get them again...
+    // Whoever throws the new computer away may want to be rid of them, so nobody just gets them back...
     app.delete(format!("/nanos/{}/computer", nano.id))
         .acting_as(&owner)
         .await
         .assert_redirect();
     rest().await;
+    bring(&app, &owner, &nano).await.assert_invalid(&["computer"]);
+    assert!(sandbox.list_files(&nano.sandbox, "").await?.entries.is_empty());
+
+    // It takes a switch there and back...
+    choose(&app, &owner, "local").await.assert_redirect();
+    choose(&app, &owner, "railway").await.assert_redirect();
     bring(&app, &owner, &nano).await.assert_redirect();
     done(&sandbox).await;
     assert_eq!(sandbox.read_file(&nano.sandbox, "a.txt", 10).await?, b"old");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_a_provider_says_is_only_for_whoever_runs_the_install(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let owner = User::factory().create().await?;
+    let ann = User::factory().create().await?;
+    let nano = moved(&app, &sandbox, &owner).await?;
+    join(&ann, nano.space_id).await?;
+
+    sandbox.break_down(Place::Local, true);
+    bring(&app, &ann, &nano).await.assert_redirect();
+    done(&sandbox).await;
+    for (person, is_told) in [(&ann, false), (&owner, true)] {
+        let problem = before(&app, person, &nano).await["problem"].to_string();
+        assert_eq!(problem.contains("nobody answers"), is_told, "{problem}");
+        assert_eq!(problem.contains("couldn't be brought over"), !is_told, "{problem}");
+    }
+
+    // The same goes for the computer it has now...
+    sandbox.break_down(Place::Railway, true);
+    rest().await;
+    for (person, is_told) in [(&ann, false), (&owner, true)] {
+        let refused = app
+            .put(format!("/nanos/{}/computer", nano.id))
+            .acting_as(person)
+            .header("X-Inertia", "true")
+            .json(json!({ "on": true }))
+            .await;
+        refused.assert_status(422);
+        assert_eq!(refused.text().contains("nobody answers"), is_told, "{}", refused.text());
+
+        let file = app
+            .get(format!("/nanos/{}/files?path=a.txt", nano.id))
+            .acting_as(person)
+            .await;
+        assert!(is_told || !file.text().contains("nobody answers"), "{}", file.text());
+    }
+
+    // What the nano hears, it may repeat to everyone...
+    let _fake = NanoAgent::fake()
+        .script([
+            Reply::call("run_command", json!({ "command": "ls" })),
+            Reply::text("It's off."),
+        ])
+        .prevent_stray_prompts();
+    nano_choices::set_mode(&nano, &owner, Some(ApprovalMode::Never)).await?;
+    open_conversation(&nano).await?;
+    let run = runs::enqueue(&nano, &owner, Trigger::Message, "List them").await?;
+    rest().await;
+    let run = Run::find_or_fail(run.id).await?;
+    assert_eq!(run.status, RunStatus::Completed, "{:?}", run.error);
+    let chat = serde_json::to_string(&chats::load(&nano, &owner).await?)?;
+    assert!(chat.contains("The computer isn't available."), "{chat}");
+    assert!(!chat.contains("nobody answers"), "{chat}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn someone_alone_in_their_space_does_not_hear_what_a_provider_says(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let owner = User::factory().create().await?;
+    let cat = User::factory().create().await?;
+    moved(&app, &sandbox, &owner).await?;
+    let nano = Nano::factory().of(&cat).create().await?;
+    nano_choices::set_mode(&nano, &cat, Some(ApprovalMode::Never)).await?;
+    open_conversation(&nano).await?;
+    sandbox.break_down(Place::Railway, true);
+
+    let _fake = NanoAgent::fake()
+        .script([
+            Reply::call("run_command", json!({ "command": "ls" })),
+            Reply::text("It's off."),
+        ])
+        .prevent_stray_prompts();
+    let run = runs::enqueue(&nano, &cat, Trigger::Message, "List them").await?;
+    rest().await;
+
+    let run = Run::find_or_fail(run.id).await?;
+    assert_eq!(run.status, RunStatus::Completed, "{:?}", run.error);
+    let chat = serde_json::to_string(&chats::load(&nano, &cat).await?)?;
+    assert!(chat.contains("in the nano's Computer panel."), "{chat}");
+    assert!(!chat.contains("nobody answers"), "{chat}");
 
     Ok(())
 }
@@ -227,7 +325,7 @@ async fn only_its_owner_brings_a_nanos_files_over(app: Application) -> laravel::
     assert!(!sandbox.is_bringing_any());
 
     // Whoever runs the install brings everyone's...
-    let theirs = Nano::factory().for_(Nano::user, &stranger).create().await?;
+    let theirs = Nano::factory().of(&stranger).create().await?;
     choose(&app, &owner, "local").await.assert_redirect();
     sandbox.write_file(&theirs.sandbox, "b.txt", b"theirs").await?;
     choose(&app, &owner, "railway").await.assert_redirect();
@@ -431,6 +529,59 @@ async fn a_copy_that_a_restart_cut_off_says_so_and_leaves_nothing(app: Applicati
             .is_ok()
     );
     assert_eq!(before(&app, &owner, &nano).await["problem"], told["problem"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn anyone_in_the_space_may_bring_files_over(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let owner = User::factory().create().await?;
+    let (ann, ben) = (User::factory().create().await?, User::factory().create().await?);
+    let nano = Nano::factory().of(&ann).create().await?;
+    sandbox.write_file(&nano.sandbox, "a.txt", b"old").await?;
+    choose(&app, &owner, "railway").await.assert_redirect();
+
+    // Running the install opens nobody's nano...
+    bring(&app, &owner, &nano).await.assert_not_found();
+    bring(&app, &ben, &nano).await.assert_not_found();
+
+    join(&ben, nano.space_id).await?;
+    bring(&app, &ben, &nano).await.assert_redirect();
+    done(&sandbox).await;
+    assert_eq!(sandbox.read_file(&nano.sandbox, "a.txt", 10).await?, b"old");
+    assert_eq!(before(&app, &ann, &nano).await["state"], "done");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_runs_the_install_hears_how_it_goes(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let owner = User::factory().create().await?;
+    let ann = User::factory().create().await?;
+    let nano = Nano::factory().of(&ann).create().await?;
+    sandbox.write_file(&nano.sandbox, "a.txt", b"old").await?;
+    choose(&app, &owner, "railway").await.assert_redirect();
+    let mut events = laravel::resolve::<Feed>().await?.subscribe();
+
+    app.post("/settings/computers/local/files")
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+    done(&sandbox).await;
+    rest().await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    // Which nano it was is only for its space...
+    let mut heard = Vec::new();
+    while let Ok(told) = events.try_recv() {
+        match (told.audience, told.event) {
+            (Audience::Person(person), FeedEvent::SharedChanged) => heard.push(person == (&owner).into()),
+            (audience, _) => assert_eq!(audience, Audience::Space(nano.space_id)),
+        }
+    }
+    assert_eq!(heard, [true]);
 
     Ok(())
 }

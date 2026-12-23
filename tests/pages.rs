@@ -2,18 +2,18 @@ use std::io::Cursor;
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, page_links, pages, pictures, runs};
+use app::actions::{approvals, chats, page_links, pages, pictures, runs, spaces};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalRule, Block, Effect, Nano, NewBlock, Page, PagePicture, PageRevision, RuleKind, Run, Skill, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{join, owner};
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, Request};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
@@ -25,7 +25,7 @@ async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
 }
 
 async fn nano_of(user: &User, trusted: bool) -> laravel::Result<Nano> {
-    let factory = Nano::factory().for_(Nano::user, user);
+    let factory = Nano::factory().of(user);
     let nano = if trusted { factory.trusted() } else { factory }.create().await?;
     open_conversation(&nano).await?;
 
@@ -61,7 +61,7 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
 
 /// What the last tool that was called answered.
 async fn answer(nano: &Nano) -> laravel::Result<Value> {
-    let chat = serde_json::to_value(chats::load(nano).await?)?;
+    let chat = serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?;
     let used = chat["entries"]
         .as_array()
         .and_then(|entries| entries.iter().rfind(|entry| entry["kind"] == "used").cloned())
@@ -1156,7 +1156,7 @@ async fn a_picture_only_comes_from_where_the_nano_may_go(app: Application) -> la
     )]);
     runs::enqueue(&careful, owner(&careful).await?, Trigger::Message, "Go").await?;
     settle(&careful).await?;
-    let chat = serde_json::to_value(chats::load(&careful).await?)?;
+    let chat = serde_json::to_value(chats::load(&careful, owner(&careful).await?).await?)?;
     assert_eq!(chat["cards"][0]["questions"][0]["tool"], "save_picture");
 
     Ok(())
@@ -1203,6 +1203,177 @@ async fn a_nano_without_a_network_gets_no_pictures_from_the_web(app: Application
     )
     .await?;
     http.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn everyone_in_a_space_has_its_pages(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (ann, nano) = nano(true).await?;
+    let made = call(&nano, "make_page", json!({ "title": "Sales", "blocks": [text("Up.")] })).await?;
+    let page = Page::find_or_fail(made["page"].as_u64().expect("a page")).await?;
+    let address = format!("/pages/{}", page.id);
+    let ben = User::factory().create().await?;
+
+    app.get(&address).acting_as(&ben).await.assert_not_found();
+    app.put(format!("{address}/link"))
+        .acting_as(&ben)
+        .json(json!({ "revision": 1, "follows": false }))
+        .await
+        .assert_not_found();
+
+    // Before anyone else came, everything on a page was what its owner's own nano wrote...
+    call(&nano, "look_at_page", json!({ "id": page.id })).await?;
+    assert!(!approvals::has_outside_content(&nano).await?);
+
+    join(&ben, nano.space_id).await?;
+    let seen = app.get(&address).acting_as(&ben).await;
+    seen.assert_ok();
+    seen.assert_inertia().equals("mayManage", false);
+    app.patch(&address)
+        .acting_as(&ben)
+        .json(json!({ "pinned": true }))
+        .await
+        .assert_redirect();
+
+    // What the public gets to read is up to whoever hired the nano, and the space's owners...
+    let share = json!({ "revision": 1, "follows": false });
+    let refused = [
+        app.put(format!("{address}/link")).json(share.clone()),
+        app.delete(format!("{address}/link")),
+        app.patch(&address).json(json!({ "title": "Mine" })),
+        app.post(format!("{address}/versions")).json(json!({ "revision": 1 })),
+        app.delete(&address),
+    ];
+
+    for request in refused {
+        request.acting_as(&ben).await.assert_forbidden();
+    }
+
+    assert_eq!(Page::find_or_fail(page.id).await?.title, "Sales");
+    app.put(format!("{address}/link"))
+        .acting_as(&ann)
+        .json(share)
+        .await
+        .assert_redirect();
+    let key = Page::find_or_fail(page.id).await?.share_key.expect("a link");
+    app.get(format!("/p/{key}")).await.assert_ok();
+
+    // From then on, someone else may have asked for what it says...
+    call(&nano, "look_at_page", json!({ "id": page.id })).await?;
+    assert!(approvals::has_outside_content(&nano).await?);
+
+    app.get(&address)
+        .acting_as(&ben)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("page.link", Value::Null);
+
+    // Whoever leaves loses the page, though its link still works...
+    let membership = app::models::SpaceMember::query()
+        .filter(app::models::SpaceMember::space_id.eq(nano.space_id))
+        .filter(app::models::SpaceMember::user_id.eq(ben.id))
+        .first_or_fail()
+        .await?;
+    assert!(app::actions::members::remove(&membership, &ann).await?);
+    app.get(&address).acting_as(&ben).await.assert_not_found();
+    app.delete(format!("{address}/link"))
+        .acting_as(&ben)
+        .await
+        .assert_not_found();
+    app.get(format!("/p/{key}")).await.assert_ok();
+
+    // Nothing of a deleted space is public any more, even while it's still being cleared...
+    let mut space = app::models::Space::find_or_fail(nano.space_id).await?;
+    laravel::model::update!(space {
+        deleted_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+    app.get(format!("/p/{key}")).await.assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nanos_only_find_the_pages_of_their_own_space(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (ann, at_home) = nano(true).await?;
+    let made = call(
+        &at_home,
+        "make_page",
+        json!({ "title": "Diary", "blocks": [text("Dear me")] }),
+    )
+    .await?;
+    let shared = spaces::create("The house", &ann).await?.id;
+    let ann_id = ann.id;
+    let nano = Nano::factory()
+        .trusted()
+        .state(move |made, _| made.creator_id(ann_id).space_id(shared))
+        .create()
+        .await?;
+    open_conversation(&nano).await?;
+
+    // Ann is in both, but whoever else is in the house reads what this nano says...
+    assert_eq!(call(&nano, "list_pages", json!({})).await?, json!({ "pages": [] }));
+    let refused = call(&nano, "look_at_page", json!({ "id": made["page"] })).await?;
+    assert!(refused.to_string().contains("no page with that id"), "{refused}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_reads_the_same_pages_whoever_it_works_for(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (ann, nano) = nano(false).await?;
+    let (ben, bens_own) = self::nano(false).await?;
+    join(&ben, nano.space_id).await?;
+    let elsewhere = spaces::create("Private", &ann).await?;
+    let mut anns_own = nano_of(&ann, false).await?;
+    update!(anns_own { space_id: elsewhere.id }).await?;
+
+    // What Ben asked for is the nano's page, so it's everyone's here...
+    let _fake = NanoAgent::fake().script([
+        Reply::call("make_page", json!({ "title": "Shared", "blocks": [text("Ours")] })),
+        Reply::text("OK."),
+    ]);
+    runs::enqueue(&nano, &ben, Trigger::Message, "Make a page").await?;
+    settle(&nano).await?;
+    let shared = Page::query().first_or_fail().await?;
+    assert_eq!(shared.nano_id, nano.id);
+    let private = [page(&anns_own, "Ann's").await?, page(&bens_own, "Ben's").await?];
+
+    for person in [&ann, &ben] {
+        app.get(format!("/pages/{}", shared.id))
+            .acting_as(person)
+            .await
+            .assert_ok();
+        let seen = async |tool: &str, arguments: Value| -> laravel::Result<Value> {
+            let _fake = NanoAgent::fake().script([Reply::call(tool, arguments), Reply::text("OK.")]);
+            runs::enqueue(&nano, person, Trigger::Message, "Go").await?;
+            settle(&nano).await?;
+            let chat = serde_json::to_value(chats::load(&nano, person).await?)?;
+            let entries = chat["entries"].as_array().expect("a list");
+            let used = entries.iter().rfind(|entry| entry["kind"] == "used").expect("a tool");
+
+            Ok(used["output"]["value"].clone())
+        };
+
+        // Neither the other pages of whoever hired it, nor those of who it works for...
+        let listed = seen("list_pages", json!({})).await?;
+        assert_eq!(listed["pages"].as_array().map(Vec::len), Some(1), "{listed}");
+        assert_eq!(listed["pages"][0]["id"], shared.id);
+        assert_eq!(
+            seen("look_at_page", json!({ "id": shared.id })).await?["title"],
+            "Shared"
+        );
+
+        for page in &private {
+            let hidden = seen("look_at_page", json!({ "id": page.id })).await?.to_string();
+            assert!(hidden.contains("no page with that id"), "{hidden}");
+        }
+    }
 
     Ok(())
 }

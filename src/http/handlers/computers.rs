@@ -15,6 +15,7 @@ pub struct Power {
 
 /// Turn a nano's computer on or off.
 pub async fn update(
+    Authenticated(user): Authenticated<User>,
     nano: Nano,
     runner: Inject<Runner>,
     sandbox: Inject<Sandbox>,
@@ -51,8 +52,11 @@ pub async fn update(
         done
     };
 
-    done.map_err(computer_error)?;
-    feed.changed(nano.user_id, nano.id);
+    if let Err(error) = done {
+        return Err(computer_error(error, &user).await);
+    }
+
+    feed.changed(&nano);
 
     Ok(Redirect::back())
 }
@@ -77,8 +81,11 @@ pub async fn destroy(
     drop(worker);
     runner.wake(nano.id)?;
 
-    reset.map_err(computer_error)?;
-    feed.changed(nano.user_id, nano.id);
+    if let Err(error) = reset {
+        return Err(computer_error(error, &user).await);
+    }
+
+    feed.changed(&nano);
 
     Ok(Redirect::back())
 }
@@ -99,7 +106,9 @@ fn busy() -> laravel::Error {
 }
 
 /// Show what went wrong in the panel, instead of on an error page.
-pub fn computer_error(error: laravel::Error) -> laravel::Error {
+pub async fn computer_error(error: laravel::Error, user: &User) -> laravel::Error {
+    let error = actions::places::told(error, user).await;
+
     if error.status().is_server_error() {
         return error;
     }

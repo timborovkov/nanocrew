@@ -1,0 +1,9 @@
+{% extends "laravel::mail.message" %} {% import "laravel::mail.components" as mail %} {% block
+content %}
+<h1>Join {{ space }}</h1>
+<p>{{ inviter }} invited you to {{ space }}, a shared space for AI teammates in {{ app_name }}.</p>
+
+{{ mail.button("See the invite", link) }}
+
+<p>The link works once, for {{ days }} days. If you don't know {{ inviter }}, ignore this email.</p>
+{% endblock %}

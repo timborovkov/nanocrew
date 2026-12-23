@@ -51,7 +51,7 @@ async fn nano(app: &Application, trusted: bool) -> laravel::Result<(User, Nano)>
     })
     .await?;
 
-    let factory = Nano::factory().for_(Nano::user, &user);
+    let factory = Nano::factory().of(&user);
     let nano = if trusted { factory.trusted() } else { factory }.create().await?;
     open_conversation(&nano).await?;
 
@@ -95,11 +95,13 @@ async fn statuses(nano: &Nano) -> laravel::Result<Vec<RunStatus>> {
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 async fn cards(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(routine_cards::load(nano).await?)?)
+    Ok(serde_json::to_value(
+        routine_cards::load(nano, owner(nano).await?).await?,
+    )?)
 }
 
 /// What the model was told, as it's kept in the conversation.
@@ -612,7 +614,7 @@ async fn other_peoples_routines_are_not_found(app: Application) -> laravel::Resu
 #[laravel::test]
 async fn a_nano_manages_its_own_routines(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(&app, true).await?;
-    let other = Nano::factory().for_(Nano::user, &user).create().await?;
+    let other = Nano::factory().of(&user).create().await?;
     let theirs = plan(&app, &user, &other, daily()).await?;
     let fake = NanoAgent::fake()
         .script([

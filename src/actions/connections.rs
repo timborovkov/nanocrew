@@ -5,7 +5,7 @@ use laravel::model::{create, update};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::actions::{connection_names, sign_ins, tool_places, unread_tools};
+use crate::actions::{connection_names, sign_ins, spaces, tool_places, unread_tools};
 use crate::config::services::Connections as Settings;
 use crate::models::{McpServer, McpTool, Nano, Person, Review, SignIn, ToolRule, User};
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
@@ -178,7 +178,7 @@ pub fn describe(server: &McpServer, tool: &McpTool) -> String {
 
 /// The tools of a server that at least one nano has no room for.
 async fn left_out(server: &McpServer) -> laravel::Result<HashSet<u64>> {
-    let nanos = Nano::query().filter(Nano::user_id.eq(server.user_id)).get().await?;
+    let nanos = spaces::nanos_of(server).await?;
     let mut offers = Vec::new();
 
     for other in servers(server).await? {
@@ -386,7 +386,7 @@ pub async fn add(user: &User, new: NewServer, opened: Result<&Session, Failure>)
             version: new_version(),
         })
         .await?;
-        let nano_ids = own_nanos(user.id, &new.nano_ids.unwrap_or_default()).await?;
+        let nano_ids = own_nanos(user, &new.nano_ids.unwrap_or_default()).await?;
         server.nanos().sync(&nano_ids).await?;
 
         Ok(server)
@@ -612,7 +612,7 @@ pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<
 
 /// Have a person's open pages read their connections again. A chat may be asking about one.
 pub async fn tell(person: impl Into<Person>) -> laravel::Result<()> {
-    laravel::resolve::<Feed>().await?.shared_changed(person.into().id());
+    laravel::resolve::<Feed>().await?.person_changed(person);
 
     Ok(())
 }
@@ -643,7 +643,7 @@ pub async fn rename(server: &McpServer, name: &str) -> laravel::Result<bool> {
 
 /// Choose which nanos may use a server.
 pub async fn share(server: &McpServer, all_nanos: bool, nano_ids: &[u64]) -> laravel::Result<()> {
-    let nano_ids = own_nanos(server.user_id, nano_ids).await?;
+    let nano_ids = own_nanos(server, nano_ids).await?;
 
     db::transaction(async |_tx| {
         McpServer::query()
@@ -659,14 +659,14 @@ pub async fn share(server: &McpServer, all_nanos: bool, nano_ids: &[u64]) -> lar
 }
 
 /// Leave out the nanos that aren't theirs, or are gone.
-async fn own_nanos(user_id: u64, nano_ids: &[u64]) -> laravel::Result<Vec<u64>> {
-    let nanos = Nano::query()
-        .filter(Nano::user_id.eq(user_id))
-        .filter(Nano::id.is_in(nano_ids.to_vec()))
-        .get()
-        .await?;
+async fn own_nanos(person: impl Into<Person>, nano_ids: &[u64]) -> laravel::Result<Vec<u64>> {
+    let nanos = spaces::nanos_of(person).await?;
 
-    Ok(nanos.into_iter().map(|nano| nano.id).collect())
+    Ok(nanos
+        .into_iter()
+        .map(|nano| nano.id)
+        .filter(|id| nano_ids.contains(id))
+        .collect())
 }
 
 /// Whether a nano may use a server while it works for this person. Nobody's run ever gets to use

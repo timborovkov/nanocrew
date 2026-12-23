@@ -147,6 +147,9 @@ function notify(): void {
 }
 
 const LIVE_PROPS = [
+    'space',
+    'spaces',
+    'nanos',
     'crew',
     'groups',
     'archived',
@@ -156,6 +159,9 @@ const LIVE_PROPS = [
     'memories',
     'memoryFitsShared',
     'accountApprovalMode',
+    'mayDelete',
+    'mayManage',
+    'isShared',
     'approvalModel',
     'approvalRules',
     'group',
@@ -174,6 +180,8 @@ const LIVE_PROPS = [
     'connections',
     'nanoUsage',
     'plans',
+    'members',
+    'invites',
     'places',
 ];
 

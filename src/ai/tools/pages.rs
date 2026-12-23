@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::actions::pages::{self, Content, Edit};
-use crate::actions::pictures;
+use crate::actions::{pictures, spaces};
 use crate::ai::NanoAgent;
-use crate::models::{NewBlock, Page};
+use crate::models::{Nano, NewBlock, Page};
 use crate::services::sandbox::Sandbox;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
@@ -31,8 +31,8 @@ pub struct BlockEdit {
 
 /// Make a page: a report, a dashboard, a status board or anything else your owner will want to look at
 /// again. They see it as a card in the chat and can open it full screen. Prefer changing a page you
-/// already have to making another one about the same thing. Only your owner sees it, and only they can
-/// share it.
+/// already have to making another one about the same thing. Only people who use you see it, and only they
+/// can share it.
 #[ai::tool(sequential)]
 pub async fn make_page(
     agent: &NanoAgent,
@@ -48,7 +48,7 @@ pub async fn make_page(
     agent.check(&call, "make_page", json!({})).await?;
 
     let outside = agent.gate.has_outside();
-    let page = pages::make(&agent.nano, &sandbox, &title, blocks, outside).await?;
+    let page = agent.used(pages::make(&agent.nano, &sandbox, &title, blocks, outside).await)?;
 
     Ok(saved(&page))
 }
@@ -90,7 +90,7 @@ pub async fn change_page(
         (Some(edits), None) => Content::Edits(edits.into_iter().map(BlockEdit::into_edit).collect()),
     };
 
-    let page = pages::change(
+    let changed = pages::change(
         &agent.nano,
         &sandbox,
         &page,
@@ -99,25 +99,32 @@ pub async fn change_page(
         content,
         agent.gate.has_outside(),
     )
-    .await?;
+    .await;
+    let page = agent.used(changed)?;
 
     Ok(saved(&page))
 }
 
-/// See which pages you and your owner's other nanos made.
+/// See which pages you and the other nanos in your space made.
 #[ai::tool]
 pub async fn list_pages(agent: &NanoAgent, call: ToolContext) -> laravel::Result<Value> {
     agent.check(&call, "list_pages", json!({})).await?;
 
+    let nanos = Nano::query()
+        .filter(Nano::space_id.eq(agent.nano.space_id))
+        .pluck(Nano::id)
+        .await?;
     let found = Page::query()
-        .filter(Page::user_id.eq(agent.nano.user_id))
+        .filter(Page::nano_id.is_in(nanos))
         .with(Page::nano)
         .order_by(Page::saved_at.desc())
         .limit(200)
         .get()
         .await?;
 
-    if found.iter().any(|page| page.titled_after_outside) {
+    let any_outside = found.iter().any(|page| page.titled_after_outside);
+
+    if any_outside || (!found.is_empty() && others_may_have_shaped(agent).await?) {
         agent.gate.saw_outside().await?;
     }
 
@@ -151,7 +158,7 @@ pub async fn look_at_page(
         .ok_or_else(|| laravel::abort_with(404, "There's no page with that id. Look with list_pages."))?;
     let latest = pages::latest(&page).await?;
 
-    if latest.outside || page.titled_after_outside {
+    if latest.outside || page.titled_after_outside || others_may_have_shaped(agent).await? {
         agent.gate.saw_outside().await?;
     }
 
@@ -186,7 +193,8 @@ pub async fn save_picture(
         picture.ending()
     );
 
-    sandbox.write_file(&agent.nano.sandbox, &path, &picture.bytes).await?;
+    let saved = sandbox.write_file(&agent.nano.sandbox, &path, &picture.bytes).await;
+    agent.used(saved)?;
 
     Ok(json!({ "path": path, "width": picture.width, "height": picture.height }))
 }
@@ -203,13 +211,19 @@ impl BlockEdit {
     }
 }
 
-/// A page of the same owner. Anyone else's looks like it isn't there.
+/// A page in the same space. Any other looks like it isn't there.
 async fn find(agent: &NanoAgent, id: u64) -> laravel::Result<Option<Page>> {
-    Page::query()
-        .filter(Page::id.eq(id))
-        .filter(Page::user_id.eq(agent.nano.user_id))
-        .first()
-        .await
+    let Some(page) = Page::query().filter(Page::id.eq(id)).with(Page::nano).first().await? else {
+        return Ok(None);
+    };
+
+    Ok((page.nano.space_id == agent.nano.space_id).then_some(page))
+}
+
+/// Whether someone else may have named a page or asked for what's on it. A page doesn't say, so this
+/// goes for all of them once a space has had a second person.
+async fn others_may_have_shaped(agent: &NanoAgent) -> laravel::Result<bool> {
+    spaces::has_been_shared(agent.nano.space_id).await
 }
 
 /// `lib/pages.ts` reads the id, to show the page's card.

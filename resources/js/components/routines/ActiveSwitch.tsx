@@ -31,7 +31,8 @@ export default function ActiveSwitch({ routine, onError }: Props) {
         <Switch
             aria-label={`${routine.name} is active`}
             checked={routine.active}
-            disabled={routine.over}
+            // Someone else can only pause it. Turning it on again takes their accounts...
+            disabled={routine.over || (routine.owner !== null && !routine.active)}
             onCheckedChange={setActive}
         />
     );

@@ -27,6 +27,13 @@ export interface ToolView {
     screenshot?: number;
 }
 
+/** What a tool did for someone else, where its name alone wouldn't say much. */
+const FOR_OTHERS: Record<string, string> = {
+    ask_nano: 'Message another nano',
+    request_takeover: 'Ask for help in its browser',
+    split_off: 'Split off helpers',
+};
+
 /** Describe a tool call for the chat. A model writes the arguments, so they can be anything. */
 export function describeTool(
     use: ToolUse,
@@ -34,6 +41,10 @@ export function describeTool(
     entry?: MemoryEntry | null,
     skill?: SkillBefore | null,
 ): ToolView {
+    if (use.private) {
+        return { title: FOR_OTHERS[use.tool] ?? toolLabel(use.tool) };
+    }
+
     // Its owner decides from this, so nothing in it may stay hidden...
     const text = (name: string) => reveal(asText(use.arguments[name]));
     const output = use.output && !use.denied ? use.output.value : undefined;
@@ -312,6 +323,10 @@ export function shortNote(use: ToolUse): string | undefined {
 
 /** One line for a memory tool that needs no answer. Undefined for any other tool. */
 export function memoryNote(use: ToolUse): string | undefined {
+    if (use.private) {
+        return undefined;
+    }
+
     const text = (name: string) => reveal(asText(use.arguments[name]));
     const outcome = (done: string, failed: string, denied: string) =>
         use.denied ? denied : use.failed ? failed : done;

@@ -68,7 +68,7 @@ pub async fn list_routines(agent: &NanoAgent, call: ToolContext) -> laravel::Res
     let mut described = Vec::with_capacity(all.len());
 
     for routine in &all {
-        described.push(describe(routine).await?);
+        described.push(describe(agent, routine).await?);
     }
 
     Ok(json!({
@@ -77,7 +77,8 @@ pub async fn list_routines(agent: &NanoAgent, call: ToolContext) -> laravel::Res
     }))
 }
 
-/// Change one of your routines, or pause it. Leave out what stays the same.
+/// Change one of your routines, or pause it. Leave out what stays the same. Someone else's you can't
+/// change. Your owner can take it over in the app.
 #[ai::tool(sequential)]
 #[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
 pub async fn change_routine(
@@ -126,12 +127,12 @@ pub async fn change_routine(
 
     outcome(
         agent,
-        routines::change(&routine, &change, author(agent, approved).await?).await?,
+        routines::change(&routine, agent.gate.person(), &change, author(agent, approved).await?).await?,
     )
     .await
 }
 
-/// Delete one of your routines.
+/// Delete one of your routines, unless it's someone else's.
 #[ai::tool(sequential)]
 pub async fn delete_routine(
     agent: &NanoAgent,
@@ -198,9 +199,15 @@ async fn author(agent: &NanoAgent, approved: bool) -> laravel::Result<Author> {
     })
 }
 
-/// A routine that nobody checked brings in whatever it was made from, however clean the chat was.
+/// A routine that nobody checked brings in whatever it was made from, however clean the chat was. So
+/// does someone else's.
 async fn show(agent: &NanoAgent, routines: &[Routine]) -> laravel::Result<()> {
-    if routines.iter().any(Routine::is_marked) {
+    let person = agent.gate.person();
+
+    if routines
+        .iter()
+        .any(|routine| routine.is_marked() || Person::from(routine) != person)
+    {
         agent.gate.saw_outside().await?;
     }
 
@@ -212,7 +219,7 @@ async fn outcome(agent: &NanoAgent, saved: Saved) -> laravel::Result<Value> {
         Saved::Done(routine) => {
             show(agent, std::slice::from_ref(&*routine)).await?;
 
-            describe(&routine).await
+            describe(agent, &routine).await
         }
         Saved::Full => Err(laravel::abort_with(
             422,
@@ -225,11 +232,10 @@ async fn outcome(agent: &NanoAgent, saved: Saved) -> laravel::Result<Value> {
     }
 }
 
-/// Its times are in the timezone of whoever it's for.
-async fn describe(routine: &Routine) -> laravel::Result<Value> {
+async fn describe(agent: &NanoAgent, routine: &Routine) -> laravel::Result<Value> {
+    // Its times are in the timezone of whoever it's for...
     let zone: TimeZone = routines::zone(routine).await?;
-
-    Ok(json!({
+    let mut described = json!({
         "id": routine.id,
         "name": routine.name,
         "instruction": routine.instruction,
@@ -242,7 +248,20 @@ async fn describe(routine: &Routine) -> laravel::Result<Value> {
         "next_run": routine
             .next_run_at
             .map(|next| next.to_zoned_datetime(zone.clone()).strftime("%A %Y-%m-%dT%H:%M, %Q").to_string()),
-    }))
+    });
+
+    if Person::from(routine) != agent.gate.person() {
+        described["for"] = json!(format!(
+            "Someone else, not your owner. Its times are in {}.",
+            timezone(&zone)
+        ));
+    }
+
+    Ok(described)
+}
+
+fn timezone(zone: &TimeZone) -> &str {
+    zone.iana_name().unwrap_or("UTC")
 }
 
 /// What a nano gets to know about an address that starts its routine. It never sees the address or the

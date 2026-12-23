@@ -13,7 +13,7 @@ pub fn chat_address(chat: ChatId) -> String {
     address(&chat.path())
 }
 
-/// Where the owner reads a page. Nobody else can open it there, so this is never the address that
+/// Where people in its space read a page. Nobody else can open it there, so this is never the address that
 /// was shared.
 pub fn page_address(page: &Page) -> String {
     address(&format!("/pages/{}", page.id))

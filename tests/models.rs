@@ -2,11 +2,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, models};
+use app::actions::{chats, models, nano_choices};
 use app::models::{ModelConnection, Nano, Provider, User};
 use app::services::addresses;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::owner;
 use laravel::db;
 use laravel::http::client;
 use laravel::model::update;
@@ -47,7 +48,7 @@ fn anthropic_says(text: &str) -> String {
 }
 
 async fn crew_of(user: &User) -> laravel::Result<Nano> {
-    let nano = Nano::factory().for_(Nano::user, user).create().await?;
+    let nano = Nano::factory().of(user).create().await?;
     open_conversation(&nano).await?;
 
     Ok(nano)
@@ -66,7 +67,7 @@ async fn say(app: &Application, user: &User, nano: &Nano, message: &str) -> lara
         .assert_redirect();
 
     settle(nano).await?;
-    let chat = serde_json::to_value(chats::load(nano).await?)?;
+    let chat = serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?;
 
     Ok(chat["error"].as_str().map(str::to_owned))
 }
@@ -293,7 +294,8 @@ async fn a_nano_uses_its_own_model_then_the_main_one_then_the_server(app: Applic
     assert_eq!(models()[3].1, "sk-ant-from-the-server-5555");
 
     let nano = Nano::find_or_fail(nano.id).await?;
-    assert_eq!((nano.model_connection_id, nano.model_name), (None, None));
+    let choice = nano_choices::of(&nano, &user).await?;
+    assert_eq!((choice.model_connection_id, choice.model_name), (None, None));
 
     Ok(())
 }
@@ -361,7 +363,7 @@ async fn a_saved_key_is_never_sent_to_a_changed_address(app: Application) -> lar
 #[laravel::test(app = without_a_server_key)]
 async fn a_failed_run_says_what_to_fix_and_never_repeats_the_provider(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let mut nano = crew_of(&user).await?;
+    let nano = crew_of(&user).await?;
 
     let error = send(&app, &user, &nano).await?.expect("an error");
     assert!(error.contains("No model is connected"), "{error}");
@@ -376,11 +378,7 @@ async fn a_failed_run_says_what_to_fix_and_never_repeats_the_provider(app: Appli
         .for_(ModelConnection::user, &user)
         .create()
         .await?;
-    update!(nano {
-        model_connection_id: Some(connection.id),
-        model_name: Some("m".to_owned())
-    })
-    .await?;
+    nano_choices::set_model(&nano, owner(&nano).await?, Some((connection.id, "m".to_owned()))).await?;
 
     for (status, kind, expected) in [
         (401, "authentication_error", "key didn't work"),
@@ -418,7 +416,7 @@ async fn removing_a_key_does_not_disturb_the_run_that_uses_it(app: Application) 
     })
     .await;
     let user = User::factory().create().await?;
-    let mut nano = crew_of(&user).await?;
+    let nano = crew_of(&user).await?;
     let mut connection = ModelConnection::factory()
         .for_(ModelConnection::user, &user)
         .create()
@@ -428,11 +426,7 @@ async fn removing_a_key_does_not_disturb_the_run_that_uses_it(app: Application) 
         address: Some(address)
     })
     .await?;
-    update!(nano {
-        model_connection_id: Some(connection.id),
-        model_name: Some("m".to_owned())
-    })
-    .await?;
+    nano_choices::set_model(&nano, owner(&nano).await?, Some((connection.id, "m".to_owned()))).await?;
 
     let (error, ()) = tokio::join!(send(&app, &user, &nano), async {
         while seen.lock().expect("the lock").is_empty() {
@@ -503,7 +497,7 @@ async fn a_redirect_is_not_followed(app: Application) -> laravel::Result<()> {
 /// A nano that uses a model server on this machine, and its owner.
 async fn nano_on(address: String) -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let mut nano = crew_of(&user).await?;
+    let nano = crew_of(&user).await?;
     let mut connection = ModelConnection::factory()
         .for_(ModelConnection::user, &user)
         .create()
@@ -513,11 +507,7 @@ async fn nano_on(address: String) -> laravel::Result<(User, Nano)> {
         address: Some(address),
     })
     .await?;
-    update!(nano {
-        model_connection_id: Some(connection.id),
-        model_name: Some("m".to_owned())
-    })
-    .await?;
+    nano_choices::set_model(&nano, owner(&nano).await?, Some((connection.id, "m".to_owned()))).await?;
 
     Ok((user, nano))
 }
@@ -588,7 +578,7 @@ async fn an_answer_only_counts_for_the_message_it_was_given_to(app: Application)
     let sandbox = app.swap(Sandbox::fake());
     send(&app, &user, &nano).await?;
 
-    let chat = serde_json::to_value(chats::load(&nano).await?)?;
+    let chat = serde_json::to_value(chats::load(&nano, owner(&nano).await?).await?)?;
     let answer = json!({
         "message_id": chat["cards"][0]["message_id"],
         "calls": [chat["cards"][0]["questions"][0]["id"]],
@@ -604,7 +594,7 @@ async fn an_answer_only_counts_for_the_message_it_was_given_to(app: Application)
     approve().await.assert_redirect();
     settle(&nano).await?;
 
-    let next = serde_json::to_value(chats::load(&nano).await?)?;
+    let next = serde_json::to_value(chats::load(&nano, owner(&nano).await?).await?)?;
     assert_eq!(
         next["cards"][0]["questions"][0]["id"], chat["cards"][0]["questions"][0]["id"],
         "the IDs repeat"
@@ -639,12 +629,9 @@ async fn a_reply_that_breaks_off_is_a_failure(app: Application) -> laravel::Resu
 
     for message in ["partial", "router", "empty"] {
         // Only the latest message counts, so each one gets its own nano...
-        let mut own = crew_of(&user).await?;
-        update!(own {
-            model_connection_id: nano.model_connection_id,
-            model_name: nano.model_name.clone(),
-        })
-        .await?;
+        let own = crew_of(&user).await?;
+        let choice = nano_choices::of(&nano, &user).await?;
+        nano_choices::set_model(&own, &user, choice.model_connection_id.zip(choice.model_name)).await?;
         let error = say(&app, &user, &own, message).await?.expect("an error");
         assert!(error.contains("broke off"), "{message}: {error}");
     }

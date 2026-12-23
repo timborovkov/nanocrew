@@ -15,12 +15,14 @@ import GroupFace from '@/components/groups/GroupFace';
 import SentTo from '@/components/groups/SentTo';
 import { passedCard } from '@/lib/activity';
 import type { Line } from '@/lib/activity';
+import { ownCards } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
 import { useGroupDrafts } from '@/lib/feed';
 import { cardsOf, currentLines, nanosOf, sentTo, thinking } from '@/lib/groups';
 import { useLines } from '@/lib/lines';
 import { signInsNeeded } from '@/lib/tools';
 import type { Group, GroupChat, Service } from '@/lib/types';
+import { firstOfWriter } from '@/lib/writers';
 
 interface Props {
     group: Group;
@@ -35,10 +37,12 @@ export default function GroupConversation({ group, chat, services, scroller }: P
     const { members, teamwork, helpers, runs } = chat;
     const entries = currentLines(chat, useGroupDrafts(group.id));
     const cards = cardsOf(members);
+    const own = ownCards(cards);
     const { lines, keep, toggle } = useLines(entries, { cards, runs });
     const speakers = nanosOf(lines, entries, members);
     const sent = new Map(entries.map((entry) => [entry.key, entry]));
     const headings = dayHeadings(entries);
+    const first = firstOfWriter(lines, [], headings);
     const passed = passedCard(lines);
 
     if (
@@ -70,6 +74,7 @@ export default function GroupConversation({ group, chat, services, scroller }: P
                 )}
                 <ChatLine
                     line={line}
+                    first={first.has(line.key)}
                     nano={{ id: id ?? 0, name: name ?? '' }}
                     group={group.name}
                     exchanges={teamwork.exchanges}
@@ -89,7 +94,7 @@ export default function GroupConversation({ group, chat, services, scroller }: P
     return (
         <Timeline
             scroller={scroller}
-            notice={passed && <CardLink card={passed} count={cards.length} scroller={scroller} />}
+            notice={passed && <CardLink card={passed} count={own.length} scroller={scroller} />}
         >
             {lines.map((line, index) => (
                 <Fragment key={line.key}>{show(line, lines[index - 1])}</Fragment>

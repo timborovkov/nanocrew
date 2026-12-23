@@ -8,6 +8,7 @@ const memory = (id: number, text: string): Memory => ({
     text,
     by_owner: false,
     unchecked: false,
+    writer: null,
     author_id: null,
     updated_at: `2026-01-0${id}T10:00:00Z`,
 });

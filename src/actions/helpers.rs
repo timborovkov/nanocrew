@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use futures_util::StreamExt;
 use futures_util::future::join_all;
 use laravel::ai::{Agent, Event, FinishReason, Stream};
@@ -8,7 +10,7 @@ use serde_json::{Value, json};
 use crate::ai::memory::Shown;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, MAX_STEPS, NanoAgent, RunFailure};
-use crate::models::{Helper, HelperStatus, Nano, Purpose, Run, RunStatus};
+use crate::models::{Helper, HelperStatus, Nano, Person, Purpose, Run, RunStatus};
 use crate::services::feed::Feed;
 
 /// How many helpers one nano can have at work at the same time.
@@ -33,7 +35,7 @@ pub async fn split(agent: &NanoAgent, run: &Run, call_id: &str, parts: Vec<Part>
     let nano = &agent.nano;
     let helpers = add(run, call_id, parts).await?;
     let feed = laravel::resolve::<Feed>().await?;
-    feed.changed(nano.user_id, nano.id);
+    feed.changed(nano);
 
     let work = helpers.into_iter().map(|mut helper| {
         let feed = &feed;
@@ -49,7 +51,13 @@ pub async fn split(agent: &NanoAgent, run: &Run, call_id: &str, parts: Vec<Part>
                 result: Some(result.clone()),
             })
             .await?;
-            feed.changed(nano.user_id, nano.id);
+            feed.changed(nano);
+
+            // Why is about its person's account, and everyone who uses the nano sees what a call returns...
+            let result = match status {
+                HelperStatus::Failed => "It failed. Your owner can see why.".to_owned(),
+                _ => result,
+            };
 
             Ok::<_, laravel::Error>(json!({
                 "helper": helper.id,
@@ -191,24 +199,34 @@ pub async fn end_with(run: &Run, status: RunStatus) -> laravel::Result<()> {
     Ok(())
 }
 
-pub async fn of_calls(call_ids: Vec<String>, nano_ids: Vec<u64>) -> laravel::Result<Vec<Helper>> {
+/// The helpers that these calls split off, as this person may see them. Why one failed is only for
+/// whoever it worked for.
+pub async fn of_calls(call_ids: Vec<String>, nano_ids: Vec<u64>, viewer: Person) -> laravel::Result<Vec<Helper>> {
     let helpers = Helper::query()
         .filter(Helper::call_id.is_in(call_ids))
         .order_by(Helper::id.asc())
         .get()
         .await?;
     let run_ids: Vec<u64> = helpers.iter().map(|helper| helper.run_id).collect();
-    let own: Vec<u64> = Run::query()
+    let own: HashMap<u64, Person> = Run::query()
         .filter(Run::id.is_in(run_ids))
         .filter(Run::nano_id.is_in(nano_ids))
         .get()
         .await?
         .into_iter()
-        .map(|run| run.id)
+        .map(|run| (run.id, Person::from(&run)))
         .collect();
 
     Ok(helpers
         .into_iter()
-        .filter(|helper| own.contains(&helper.run_id))
+        .filter_map(|mut helper| {
+            let person = *own.get(&helper.run_id)?;
+
+            if person != viewer && helper.status == HelperStatus::Failed {
+                helper.result = Some("Only the person it was for can see why.".to_owned());
+            }
+
+            Some(helper)
+        })
         .collect())
 }

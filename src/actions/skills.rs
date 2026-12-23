@@ -5,6 +5,7 @@ use laravel::model::{create, update};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::actions::spaces;
 use crate::models::{Nano, Person, Skill, SkillBefore, SkillFile, User};
 use crate::services::feed::Feed;
 use crate::services::hidden::has_hidden;
@@ -475,19 +476,21 @@ async fn keep_files(skill: &Skill, files: &[File]) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Leave out the nanos that aren't theirs, or are gone.
+/// Leave out the nanos they can't use, or that are gone.
 async fn own_nanos(user_id: u64, nano_ids: &[u64]) -> laravel::Result<Vec<u64>> {
-    let nanos = Nano::query()
-        .filter(Nano::user_id.eq(user_id))
-        .filter(Nano::id.is_in(nano_ids.to_vec()))
-        .get()
-        .await?;
+    let user = User::find_or_fail(user_id).await?;
+    let nanos = spaces::nanos_of(&user).await?;
 
-    Ok(nanos.into_iter().map(|nano| nano.id).collect())
+    Ok(nanos
+        .into_iter()
+        .map(|nano| nano.id)
+        .filter(|id| nano_ids.contains(id))
+        .collect())
 }
 
 async fn tell(user_id: u64) -> laravel::Result<()> {
-    laravel::resolve::<Feed>().await?.shared_changed(user_id);
+    let user = User::find_or_fail(user_id).await?;
+    laravel::resolve::<Feed>().await?.person_changed(&user);
 
     Ok(())
 }
@@ -575,6 +578,8 @@ async fn tidy(nano: &Nano, sandbox: &Sandbox, loading: &Skill, contents: &Conten
         .entries
         .iter()
         .filter_map(|entry| entry.name.strip_suffix(MARKER)?.rsplit_once('-')?.1.parse().ok())
+        // The database has none above this, and refuses to look for one...
+        .filter(|id| i64::try_from(*id).is_ok())
         .collect();
     let kept: Vec<_> = Skill::query()
         .filter(Skill::id.is_in(ids))

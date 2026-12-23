@@ -3,13 +3,16 @@ use laravel::model::model;
 use laravel::time::Timestamp;
 
 use super::User;
+use super::nano::for_members;
 
 /// One thing a nano remembers between chats.
 #[model]
 pub struct Memory {
     pub id: u64,
-    pub user_id: u64,
-    /// Whose it is. None when all of the person's nanos share it.
+    pub space_id: u64,
+    /// The person who wrote it last, or for whom a nano did.
+    pub writer_id: u64,
+    /// Whose it is. None when all of the space's nanos share it.
     pub nano_id: Option<u64>,
     /// The nano that wrote it last, while that nano still exists.
     pub author_id: Option<u64>,
@@ -28,11 +31,7 @@ pub struct MemoryPolicy;
 
 #[policy]
 impl MemoryPolicy {
-    pub fn manage(user: &User, memory: &Memory) -> Access {
-        if user.id == memory.user_id {
-            Access::allow()
-        } else {
-            Access::deny_as_not_found()
-        }
+    pub async fn manage(user: &User, memory: &Memory) -> laravel::Result<Access> {
+        for_members(user, memory.space_id).await
     }
 }

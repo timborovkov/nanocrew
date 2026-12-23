@@ -13,7 +13,9 @@ export default function ModelHint({ nano }: { nano?: Nano }) {
 
     return (
         <p className="px-4 py-2 text-center text-body-sm text-muted-foreground">
-            Nanos need a model to think with.{' '}
+            {mainModel?.server_is_closed
+                ? 'You need a model of your own here. The server’s is only for whoever set it up.'
+                : 'Nanos need a model to think with.'}{' '}
             <Link href="/settings/models" className="text-foreground underline underline-offset-4">
                 Choose one
             </Link>

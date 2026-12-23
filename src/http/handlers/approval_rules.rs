@@ -3,7 +3,7 @@ use laravel::validation::invalid;
 
 use super::approval_settings::index;
 use crate::actions::approvals;
-use crate::models::{ApprovalRule, ApprovalRulePolicy, Effect, RuleKind, User};
+use crate::models::{ApprovalRule, ApprovalRulePolicy, Effect, Person, RuleKind, User};
 use crate::services::approvals::{Declared, Reach, Site, is_connected};
 use crate::services::feed::Feed;
 
@@ -40,7 +40,7 @@ pub async fn store(
     }
 
     approvals::set_rule(&user, input.kind, &value, input.effect).await?;
-    feed.shared_changed(user.id);
+    feed.person_changed(&user);
 
     Ok(redirect!(index))
 }
@@ -50,14 +50,14 @@ pub async fn update(
     feed: Inject<Feed>,
     Valid(input): Valid<EditRule>,
 ) -> laravel::Result<Redirect> {
-    let user_id = approval_rule.user_id;
+    let person = Person::from(&approval_rule);
 
     if !fits(approval_rule.kind, &approval_rule.value, input.effect) {
         invalid!(effect => "This tool can't be always allowed.");
     }
 
     approvals::change_rule(approval_rule, input.effect).await?;
-    feed.shared_changed(user_id);
+    feed.person_changed(person);
 
     Ok(redirect!(index))
 }
@@ -70,7 +70,7 @@ pub async fn destroy(
     user.authorize(ApprovalRulePolicy::manage, &approval_rule).await?;
 
     approval_rule.delete().await?;
-    feed.shared_changed(user.id);
+    feed.person_changed(&user);
 
     Ok(redirect!(index))
 }

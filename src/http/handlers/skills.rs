@@ -3,6 +3,7 @@ use laravel::prelude::*;
 use laravel::validation::{InvalidInput, Sometimes};
 
 use crate::actions::skills::{self, Author, Contents, File, Refusal, Saved};
+use crate::actions::spaces;
 use crate::actions::starter_skills;
 use crate::models::{Skill, SkillPolicy, User};
 
@@ -61,13 +62,19 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         "Settings/Skills",
         props! {
             skills => skills::cards(&user).await?,
+            nanos => spaces::choices(&user).await?,
             starters => starter_skills::offers(user.id).await?,
         },
     ))
 }
 
-pub async fn create() -> laravel::Result<Page> {
-    Ok(inertia::render("Settings/NewSkill", props! {}))
+pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    Ok(inertia::render(
+        "Settings/NewSkill",
+        props! {
+            nanos => spaces::choices(&user).await?,
+        },
+    ))
 }
 
 pub async fn store(
@@ -92,6 +99,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, skill: Skill) -> lar
             skill => skills::card(&skill).await?,
             fingerprint => contents.fingerprint(),
             contents => contents,
+            nanos => spaces::choices(&user).await?,
         },
     ))
 }

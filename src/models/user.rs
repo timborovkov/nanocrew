@@ -1,10 +1,10 @@
 use laravel::auth::{Access, Authenticatable, RememberToken, policy};
 use laravel::hash::PasswordHash;
-use laravel::model::{Faker, IntoCreate, create, factory, model};
+use laravel::model::{Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 
-use super::ApprovalMode;
+use super::{ApprovalMode, Role, Space, SpaceMember};
 
 #[model]
 #[derive(Authenticatable)]
@@ -29,11 +29,15 @@ pub struct User {
     /// Without either there's none, and the owner is asked.
     pub approval_connection_id: Option<u64>,
     pub approval_model_name: Option<String>,
+    /// The space they opened last.
+    pub space_id: Option<u64>,
     /// Whether notifications leave out who it's about and what it says. Anyone can read a locked screen.
     #[default]
     pub private_notifications: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    #[has_many]
+    pub memberships: HasMany<SpaceMember>,
 }
 
 impl User {
@@ -77,6 +81,10 @@ impl UserFactory {
             email: fake.unique().email(),
             email_verified_at: laravel::now(),
             password: "password",
+            memberships: [SpaceMember {
+                space: Space::factory(),
+                role: Role::Owner
+            }],
         })
     }
 

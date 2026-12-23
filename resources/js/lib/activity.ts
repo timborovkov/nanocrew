@@ -137,9 +137,9 @@ export function linesOf(entries: Entry[], options: Options): Line[] {
     return lines;
 }
 
-/** The oldest card that has something after it, so it may be out of sight. */
+/** Your oldest card that has something after it, so it may be out of sight. */
 export function passedCard(lines: Line[]): Card | undefined {
-    const index = lines.findIndex(({ kind }) => kind === 'card');
+    const index = lines.findIndex((line) => line.kind === 'card' && !line.card.person);
     const line = lines[index];
 
     return line?.kind === 'card' && index < lines.length - 1 ? line.card : undefined;
@@ -262,7 +262,7 @@ function isAtWork(run: Work | undefined): boolean {
 const OUTCOMES: Record<Work['status'], string> = {
     queued: 'Working',
     running: 'Working',
-    waiting: 'Waiting for you',
+    waiting: 'Waiting for an OK',
     steered: 'Done',
     completed: 'Done',
     failed: 'Failed',

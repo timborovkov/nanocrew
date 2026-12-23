@@ -1,6 +1,7 @@
 use laravel::prelude::*;
 
 use super::files::Path;
+use crate::actions::places;
 use crate::models::{Nano, NanoPolicy, User};
 use crate::services::sandbox::Sandbox;
 
@@ -16,7 +17,10 @@ pub async fn show(
 ) -> laravel::Result<Response> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
-    let bytes = sandbox.view_file(&nano.sandbox, &path, MAX_IMAGE_BYTES).await?;
+    let bytes = match sandbox.view_file(&nano.sandbox, &path, MAX_IMAGE_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(error) => return Err(places::told(error, &user).await),
+    };
     let kind = image_type(&bytes).ok_or_else(|| laravel::abort(415))?;
 
     Ok(inline(bytes, kind))

@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::actions::{delegation, groups, replies, routine_runs, routines, uploads};
 use crate::ai::skills;
-use crate::models::{Nano, Run, Trigger, Upload};
+use crate::models::{Nano, Person, Run, Trigger, Upload};
 use crate::services::sandbox::Sandbox;
 
 /// The status of a reply the provider never finished.
@@ -181,7 +181,8 @@ impl Delivery {
     }
 }
 
-/// What to save with each message of a run, so the chat can say where it came from.
+/// What to save with each message of a run, so the chat can say where it came from. `transcripts::started`
+/// adds the calls that begin to run.
 pub fn meta(run: &Run, trigger: Trigger) -> serde_json::Value {
     let exchange_id = match trigger {
         Trigger::Request => run.exchange_id,
@@ -195,6 +196,7 @@ pub fn meta(run: &Run, trigger: Trigger) -> serde_json::Value {
         "routine": run.routine_name,
         "exchange_id": exchange_id,
         "forwarded": run.forwarded,
+        "started": [],
     })
 }
 
@@ -217,14 +219,18 @@ fn as_forwarded(text: &str) -> String {
     )
 }
 
-/// What the owner wrote in a message, from what the model reads. If that's only a note that the server
+/// What a run's person wrote in a message, from what the model reads. If that's only a note that the server
 /// restarted, it's what they wrote before it. Nothing if the message isn't saved.
-pub async fn words_in(nano: &Nano, told: &str) -> laravel::Result<Option<String>> {
-    let conversation_id = nano.conversation_id.as_str();
+pub async fn words_in(nano: &Nano, person: Person, told: &str) -> laravel::Result<Option<String>> {
+    let (conversation_id, person_id) = (nano.conversation_id.as_str(), person.id());
     let rows: Vec<Written> = db::query!(
-        "SELECT content, payload, COALESCE(json_extract(meta, '$.trigger') = 'recovery', FALSE) AS by_us
-        FROM agent_conversation_messages WHERE conversation_id = {conversation_id} AND role = 'user'
-        ORDER BY id DESC LIMIT {LATEST}"
+        "SELECT messages.content, messages.payload,
+            COALESCE(json_extract(messages.meta, '$.trigger') = 'recovery', FALSE) AS by_us
+        FROM agent_conversation_messages AS messages
+        LEFT JOIN runs ON runs.id = json_extract(messages.meta, '$.run_id')
+        WHERE messages.conversation_id = {conversation_id} AND messages.role = 'user'
+            AND COALESCE(runs.user_id, json_extract(messages.meta, '$.user_id')) = {person_id}
+        ORDER BY messages.id DESC LIMIT {LATEST}"
     )
     .select_as()
     .await?;

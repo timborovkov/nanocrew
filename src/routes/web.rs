@@ -1,5 +1,5 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::{LimitUploads, PreventRequestForgery, Timeout};
+use laravel::http::middleware::{LimitUploads, PreventRequestForgery, Throttle, Timeout};
 use laravel::prelude::*;
 use laravel::session::StartSession;
 
@@ -7,26 +7,35 @@ use crate::actions::sign_ins;
 use crate::http::handlers::{
     approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computer_places, computers,
     connection_checks, connection_sign_ins, connection_tests, connection_tools, connections, feed, files,
-    group_messages, group_stops, groups, images, memories, messages, model_choices, model_connections, nanos,
-    notifications, old_files, page_links, page_versions, pages, place_computers, place_files, place_keys, place_tests,
-    push_subscriptions, registrations, routine_github, routine_runs, routine_webhooks, routines, screens, screenshots,
-    sessions, settings, shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
-    starter_skills, stops, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, vouches,
-    watches,
+    group_messages, group_stops, groups, images, invited_accounts, invites, joins, memories, messages, model_choices,
+    model_connections, nanos, notifications, old_files, open_spaces, page_links, page_versions, pages, place_computers,
+    place_files, place_keys, place_tests, push_subscriptions, registrations, routine_github, routine_owners,
+    routine_runs, routine_webhooks, routines, screens, screenshots, sessions, settings, shared_memories, skill_imports,
+    skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces, starter_skills, stops,
+    telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, vouches, watches,
 };
 use crate::http::middleware::{limit_pictures, limit_visits, refuse_nanos_browser};
 use crate::services::chatgpt::CALLBACK_PATH;
 
 pub fn routes(route: &mut Router) {
+    route.get("/invite", invites::show);
+    route
+        .post("/invite", invites::store)
+        .middleware(Throttle::per_minute(30).bucket("invites"));
+
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", sessions::create);
         route.post("/login", sessions::store);
         route.get("/register", registrations::create);
         route.post("/register", registrations::store);
+        route
+            .post("/invite/account", invited_accounts::store)
+            .middleware(Throttle::per_minute(10).bucket("invited-accounts"));
     });
 
     route.middleware(Authenticate).group(|route| {
         route.post("/logout", sessions::destroy);
+        route.post("/invite/join", joins::store);
 
         route.get("/", nanos::index);
         route.get("/nanos/new", nanos::create);
@@ -82,6 +91,7 @@ pub fn routes(route: &mut Router) {
         route.post("/nanos/{nano}/routines", routines::store);
         route.patch("/routines/{routine}", routines::update);
         route.delete("/routines/{routine}", routines::destroy);
+        route.post("/routines/{routine}/owner", routine_owners::store);
         route.post("/routines/{routine}/run", routine_runs::store);
         route.delete("/routines/{routine}/run", routine_runs::destroy);
         route.post("/routines/{routine}/vouch", vouches::store);
@@ -101,7 +111,18 @@ pub fn routes(route: &mut Router) {
         route.get("/settings", settings::index);
         route.get("/settings/appearance", settings::appearance);
         route.get("/settings/memory", shared_memories::index);
-        route.post("/settings/memory", shared_memories::store);
+        route.post("/spaces/{space}/memories", shared_memories::store);
+        route.get("/settings/space", spaces::index);
+        route.post("/spaces", spaces::store);
+        route.patch("/spaces/{space}", spaces::update);
+        route.delete("/spaces/{space}", spaces::destroy);
+        route.post("/spaces/{space}/open", open_spaces::store);
+        route
+            .post("/spaces/{space}/invites", space_invites::store)
+            .middleware(Throttle::per_hour(60).bucket("new-invites"));
+        route.delete("/invites/{space_invite}", space_invites::destroy);
+        route.put("/members/{space_member}/owner", space_members::update);
+        route.delete("/members/{space_member}", space_members::destroy);
         route.get("/settings/skills", skills::index);
         route.post("/settings/skills", skills::store);
         route.get("/settings/skills/new", skills::create);

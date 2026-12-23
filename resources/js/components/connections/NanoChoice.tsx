@@ -5,7 +5,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import type { Access } from '@/lib/connections';
-import type { SharedProps } from '@/lib/types';
+import type { Pickable, SharedProps } from '@/lib/types';
 
 interface Props {
     access: Access;
@@ -14,9 +14,9 @@ interface Props {
 
 /** Picks all nanos, also later ones, or some of them. */
 export default function NanoChoice({ access, onChange }: Props) {
-    const { crew } = usePage<SharedProps>().props;
+    const { nanos, spaces } = usePage<SharedProps & { nanos: Pickable[] }>().props;
     const id = useId();
-    const chosen = access.all_nanos ? crew.map((nano) => nano.id) : access.nano_ids;
+    const chosen = access.all_nanos ? nanos.map((nano) => nano.id) : access.nano_ids;
     const isChosen = new Set(chosen);
 
     return (
@@ -30,7 +30,7 @@ export default function NanoChoice({ access, onChange }: Props) {
                 />
             </div>
             <ul className="max-h-60 space-y-3 overflow-y-auto px-4 py-1 pointer-coarse:space-y-0">
-                {crew.map((nano) => (
+                {nanos.map((nano) => (
                     <li key={nano.id}>
                         <Label className="gap-3 text-body font-normal pointer-coarse:min-h-10">
                             <Checkbox
@@ -44,11 +44,19 @@ export default function NanoChoice({ access, onChange }: Props) {
                                     })
                                 }
                             />
-                            <span className="min-w-0 break-words">{nano.name}</span>
+                            <span className="min-w-0 break-words">
+                                {nano.name}
+                                {spaces.length > 1 && (
+                                    <span className="text-muted-foreground">
+                                        {' '}
+                                        in {spaces.find(({ id }) => id === nano.space_id)?.name}
+                                    </span>
+                                )}
+                            </span>
                         </Label>
                     </li>
                 ))}
-                {crew.length === 0 && (
+                {nanos.length === 0 && (
                     <li className="text-body text-muted-foreground">You have no nanos yet.</li>
                 )}
             </ul>

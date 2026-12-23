@@ -11,16 +11,17 @@ use app::actions::webhooks::Sent;
 use app::actions::{approvals, chats, connections, groups, runs, tool_places, unread_tools};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, Effect, McpServer, McpTool, Nano, OnBehalf, Review, Routine, RuleKind, Run, RunStatus,
-    SignIn, ToolRule, Trigger, User, When,
+    ApprovalMode, ApprovalRule, Effect, McpServer, McpTool, Nano, NanoChoice, OnBehalf, Person, Review, Routine,
+    RuleKind, Run, RunStatus, SignIn, Space, SpaceInvite, SpaceMember, ToolRule, Trigger, User, When,
 };
-use app::services::feed::{Feed, FeedEvent};
+use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::mcp::{Failure, MAX_TOOLS};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{owner, space_of};
 use laravel::ai::{self, Agent, Reply};
 use laravel::db;
+use laravel::http::client;
 use laravel::model::update;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -35,6 +36,8 @@ fn at_home() -> Application {
     app::testing::configure()
         .with_env("CONNECTIONS_ON_OWN_NETWORK", "true")
         .with_env("APP_URL", "http://localhost")
+        .with_env("ANTHROPIC_API_KEY", "sk-ant-from-the-server")
+        .with_env("SHARE_SERVER_MODEL", "true")
         .create()
 }
 
@@ -75,7 +78,7 @@ async fn only_tool() -> laravel::Result<McpTool> {
 }
 
 async fn crew_of(user: &User, trusted: bool) -> laravel::Result<Nano> {
-    let factory = Nano::factory().for_(Nano::user, user);
+    let factory = Nano::factory().of(user);
     let nano = if trusted { factory.trusted() } else { factory }.create().await?;
     open_conversation(&nano).await?;
 
@@ -131,7 +134,7 @@ async fn status(nano: &Nano) -> laravel::Result<RunStatus> {
 
 /// The last tool call in the chat.
 async fn last_call(nano: &Nano) -> laravel::Result<Value> {
-    let chat = serde_json::to_value(chats::load(nano).await?)?;
+    let chat = serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?;
     let entries = chat["entries"].as_array().cloned().unwrap_or_default();
     let used = entries.into_iter().rfind(|entry| entry["kind"] == "used");
 
@@ -475,15 +478,310 @@ async fn a_connection_only_works_for_whoever_made_it(app: Application) -> larave
     let nano = crew_of(&ann, true).await?;
     let server = FakeServer::start().await;
     let connected = connect(&app, &ann, &server).await?;
+    app::testing::join(&ben, nano.space_id).await?;
+    allow_all_tools().await?;
 
     assert!(!connections::may_use(&nano, &ben, &connected).await?);
     assert!(connections::connected_tools(&nano, &ben).await?.is_empty());
 
-    for (person, calls) in [(&ben, 0), (&ann, 1)] {
+    for (person, calls) in [(&ann, 1), (&ben, 1)] {
         let _fake = NanoAgent::fake().script([searches(), Reply::text("Done.")]);
         runs::enqueue(&nano, person, Trigger::Message, "What do I need?").await?;
         settle(&nano).await?;
         assert_eq!(server.calls("tools/call").len(), calls);
+    }
+
+    Ok(())
+}
+
+async fn allow_all_tools() -> laravel::Result<()> {
+    update!(McpTool::query() { rule: ToolRule::Allow }).await?;
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_connection_asks_once_others_use_the_nano(app: Application) -> laravel::Result<()> {
+    let (ann, ben) = (User::factory().create().await?, User::factory().create().await?);
+    let nano = crew_of(&ann, true).await?;
+    let server = FakeServer::start().await;
+    connect(&app, &ann, &server).await?;
+    let ask = async |waits: bool| {
+        let _fake = NanoAgent::fake().script([searches(), Reply::text("Done.")]);
+        let called = server.calls("tools/call").len();
+        send(&app, &ann, &nano).await?;
+        let expected = if waits {
+            (RunStatus::Waiting, called)
+        } else {
+            (RunStatus::Completed, called + 1)
+        };
+        assert_eq!((status(&nano).await?, server.calls("tools/call").len()), expected);
+        runs::stop(&nano, &ann).await
+    };
+
+    ask(false).await?;
+
+    // Someone else could leave it a file that nothing marks as theirs, also before they go...
+    let space = Space::find_or_fail(nano.space_id).await?;
+    app::actions::invites::invite(&space, &ann, None)
+        .await?
+        .expect("a link");
+    let hash = SpaceInvite::query().first_or_fail().await?.token_hash;
+    app::actions::invites::join(&hash, &ben).await?.expect("a space");
+    ask(true).await?;
+    let ben = SpaceMember::query()
+        .filter(SpaceMember::space_id.eq(nano.space_id) & SpaceMember::user_id.eq(ben.id))
+        .first_or_fail()
+        .await?;
+    app::actions::members::remove(&ben, &ann).await?;
+    ask(true).await?;
+
+    // Unless it's a tool its owner always allows...
+    allow_all_tools().await?;
+    ask(false).await?;
+
+    Ok(())
+}
+
+/// What a nano is sent when it works for someone never holds what others' connections returned, or
+/// what they were asked, only what it said about it.
+#[laravel::test(app = at_home)]
+async fn a_nano_cannot_be_asked_what_someone_elses_connection_returned(app: Application) -> laravel::Result<()> {
+    let (ann, ben) = (User::factory().create().await?, User::factory().create().await?);
+    let nano = crew_of(&ann, true).await?;
+    let server = FakeServer::start().await;
+    connect(&app, &ann, &server).await?;
+    app.swap(Sandbox::fake());
+
+    {
+        let _fake = NanoAgent::fake()
+            .script([
+                Reply::call("notes__search", json!({ "query": "secret-question" })).with_reasoning("secret-thought"),
+                Reply::text("You need milk."),
+            ])
+            .script([
+                Reply::call("run_command", json!({ "command": "ls /everyone" })),
+                Reply::text("Done."),
+            ])
+            .prevent_stray_prompts();
+        send(&app, &ann, &nano).await?;
+        send(&app, &ann, &nano).await?;
+    }
+    // Some providers want something of their own back. Claude's thinking would be left out for everyone...
+    let blocks = json!([{ "data": { "type": "reasoning", "summary": "secret-block" } }]).to_string();
+    db::query!(
+        "UPDATE agent_conversation_messages SET payload = json_set(payload, '$.replay_provider', 'anthropic',
+            '$.replay_blocks', json({blocks}))
+        WHERE payload LIKE '%secret-question%' AND role = 'assistant'"
+    )
+    .update()
+    .await?;
+    {
+        // A routine that broke off only leaves a list of what it had started...
+        let when = serde_json::from_value(json!({ "kind": "manual" }))?;
+        let Saved::Done(routine) = routines::add(&nano, &ann, "Post", "Read it.", &when, Author::Owner).await? else {
+            panic!("it wasn't saved");
+        };
+        let _fake = NanoAgent::fake()
+            .script([
+                Reply::call("notes__search", json!({ "query": "routine-secret" })),
+                Reply::text("Read."),
+            ])
+            .prevent_stray_prompts();
+        routine_runs::queue(&routine, &nano, Cause::Owner).await?;
+        runs::start(&nano).await?;
+        settle(&nano).await?;
+        update!(Run::query().filter(Run::routine_id.eq(routine.id)) {
+            status: RunStatus::Failed,
+            error: Some("error-secret".to_owned()),
+        })
+        .await?;
+    }
+    {
+        update!(NanoChoice::query() { approval_mode: ApprovalMode::Ask }).await?;
+        update!(User::query() { approval_mode: ApprovalMode::Ask }).await?;
+        let _fake = NanoAgent::fake()
+            .script([
+                Reply::call("run_command", json!({ "command": "cat declined-secret" })),
+                Reply::text("Fine."),
+            ])
+            .script([Reply::call("notes__search", json!({ "query": "stopped-secret" }))])
+            .prevent_stray_prompts();
+        send(&app, &ann, &nano).await?;
+        let asked = Transcript::load(&nano).await?;
+        let calls: Vec<_> = asked.pending_approvals().into_iter().map(|call| call.id).collect();
+        assert!(runs::answer(&nano, &ann, asked.latest_reply().expect("a reply"), &calls, false).await?);
+        settle(&nano).await?;
+        send(&app, &ann, &nano).await?;
+        runs::stop(&nano, &ann).await?;
+        settle(&nano).await?;
+    }
+
+    // Ben came after all that...
+    app::testing::join(&ben, nano.space_id).await?;
+    let secrets = [
+        "Buy milk",
+        "secret-question",
+        "secret-thought",
+        "secret-block",
+        "routine-secret",
+        "error-secret",
+        "declined-secret",
+        "stopped-secret",
+        "notes__search",
+    ];
+
+    for old in [false, true] {
+        if old {
+            // The first messages ever saved don't say which run they were for...
+            db::query!("DELETE FROM runs").delete().await?;
+            db::query!("UPDATE agent_conversation_messages SET meta = json_object('user_id', {ann.id})")
+                .update()
+                .await?;
+        }
+
+        let bens = request_for(&nano, &ben).await?;
+        for secret in secrets {
+            assert!(!bens.contains(secret), "{old} {secret}: {bens}");
+        }
+        assert!(
+            bens.contains("You need milk.") && bens.contains("ls /everyone"),
+            "{bens}"
+        );
+        assert!(bens.contains("so what came of it isn't shown here"), "{bens}");
+
+        let anns = request_for(&nano, &ann).await?;
+        for secret in [
+            "Buy milk",
+            "secret-question",
+            "secret-block",
+            "routine-secret",
+            "declined-secret",
+        ] {
+            assert!(anns.contains(secret), "{old} {secret}: {anns}");
+        }
+    }
+
+    Ok(())
+}
+
+/// What the provider is sent when this person writes.
+async fn request_for(nano: &Nano, person: &User) -> laravel::Result<String> {
+    request_after(nano, async {
+        runs::enqueue(nano, person, Trigger::Message, "What did it say?").await?;
+
+        Ok(())
+    })
+    .await
+}
+
+/// What the provider is sent last once this has started something.
+async fn request_after(nano: &Nano, begin: impl Future<Output = laravel::Result<()>>) -> laravel::Result<String> {
+    let events = [
+        json!({ "type": "message_start", "message": { "id": "m", "type": "message", "role": "assistant", "content": [], "model": "x", "usage": { "input_tokens": 1, "output_tokens": 0 } } }),
+        json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }),
+        json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Hello." } }),
+        json!({ "type": "content_block_stop", "index": 0 }),
+        json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 1 } }),
+        json!({ "type": "message_stop" }),
+    ];
+    let answer: String = events
+        .iter()
+        .map(|event| {
+            format!(
+                "event: {}\ndata: {event}\n\n",
+                event["type"].as_str().unwrap_or_default()
+            )
+        })
+        .collect();
+    let http = client::fake().with("api.anthropic.com/*", answer);
+
+    begin.await?;
+    settle(nano).await?;
+
+    let sent = http.sent();
+    let request = sent.last().expect("a request").data().to_string();
+
+    // The tools it may use aren't what was said...
+    let mut request: Value = serde_json::from_str(&request)?;
+    request.as_object_mut().expect("a request").remove("tools");
+
+    Ok(request["messages"].to_string())
+}
+
+/// A nano goes on for others while a card waits, so what it did for them comes in the middle of the work
+/// that waited.
+#[laravel::test(app = at_home)]
+async fn work_that_waited_is_not_sent_what_happened_for_others(app: Application) -> laravel::Result<()> {
+    let (ann, ben) = (User::factory().create().await?, User::factory().create().await?);
+    let nano = crew_of(&ann, false).await?;
+    app::testing::join(&ben, nano.space_id).await?;
+    let server = FakeServer::start().await;
+    connect(&app, &ann, &server).await?;
+    app.swap(Sandbox::fake());
+    let when = serde_json::from_value(json!({ "kind": "manual" }))?;
+    let Saved::Done(routine) = routines::add(&nano, &ben, "Post", "Read bens-post.", &when, Author::Owner).await?
+    else {
+        panic!("it wasn't saved");
+    };
+    let card = async |person: &User| -> laravel::Result<(u64, Vec<String>)> {
+        let chat = serde_json::to_value(chats::load(&nano, person).await?)?;
+        let cards = chat["cards"].as_array().expect("cards");
+        let own = cards.iter().rfind(|card| card["person"].is_null()).expect("a card");
+        let call = own["questions"][0]["id"].as_str().expect("a call");
+
+        Ok((own["message_id"].as_u64().expect("a message"), vec![call.to_owned()]))
+    };
+
+    for (from_routine, before) in [(false, "before-message"), (true, "before-routine")] {
+        {
+            let _fake = NanoAgent::fake()
+                .script([
+                    Reply::call("recall_memory", json!({ "query": before })),
+                    Reply::call("run_command", json!({ "command": "ls /bens" })),
+                ])
+                .script([Reply::call("notes__search", json!({ "query": "secret-question" }))])
+                .reply("You need milk.")
+                .prevent_stray_prompts();
+
+            if from_routine {
+                routine_runs::queue(&routine, &nano, Cause::Owner).await?;
+                runs::start(&nano).await?;
+            } else {
+                runs::enqueue(&nano, &ben, Trigger::Message, "bens-words").await?;
+            }
+            settle(&nano).await?;
+
+            runs::enqueue(&nano, &ann, Trigger::Message, "anns-words").await?;
+            settle(&nano).await?;
+            let (message, calls) = card(&ann).await?;
+            assert!(runs::answer(&nano, &ann, message, &calls, true).await?);
+            settle(&nano).await?;
+        }
+
+        let (message, calls) = card(&ben).await?;
+        let sent = request_after(&nano, async {
+            assert!(runs::answer(&nano, &ben, message, &calls, true).await?);
+
+            Ok(())
+        })
+        .await?;
+
+        for secret in ["Buy milk", "secret-question", "notes__search"] {
+            assert!(!sent.contains(secret), "{from_routine} {secret}: {sent}");
+        }
+        assert!(sent.contains("You need milk."), "{sent}");
+        assert_eq!(
+            sent.matches("anns-words").count(),
+            sent.matches(r#"\">\nanns-words\n\n[Sent "#).count(),
+            "{sent}"
+        );
+
+        // Its own work is all still there...
+        let own = if from_routine { "bens-post" } else { "bens-words" };
+        for part in [own, before, "ls /bens", "ran: ls /bens"] {
+            assert!(sent.contains(part), "{from_routine} {part}: {sent}");
+        }
     }
 
     Ok(())
@@ -494,6 +792,7 @@ async fn a_question_is_about_the_connection_of_who_was_asked(app: Application) -
     // Whoever set the install up is the only one who may use a server on this machine...
     let (ben, ann) = (User::factory().create().await?, User::factory().create().await?);
     let nano = crew_of(&ann, false).await?;
+    app::testing::join(&ben, nano.space_id).await?;
     let bens = FakeServer::start().await;
     connect(&app, &ben, &bens).await?;
 
@@ -647,7 +946,7 @@ async fn disconnect(app: &Application, user: &User, server: &McpServer) {
 }
 
 async fn outdated(nano: &Nano) -> laravel::Result<usize> {
-    let chat = serde_json::to_value(chats::load(nano).await?)?;
+    let chat = serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?;
 
     let asked = chat["cards"][0]["questions"].as_array().expect("a list");
 
@@ -1270,7 +1569,7 @@ async fn an_open_chat_hears_that_a_tool_changed(app: Application) -> laravel::Re
     server.change().tools = vec![tool("search", "Something else.")];
     let _ = connections::check(&connected).await?;
     let heard = feed.try_recv().expect("news");
-    assert_eq!(heard.user_id, user.id);
+    assert_eq!(heard.audience, Audience::Person(Person::from(&user)));
     assert!(matches!(heard.event, FeedEvent::SharedChanged));
 
     // A tool that was blocked or taken away can't be used either...
@@ -1966,7 +2265,7 @@ async fn on(mode: ApprovalMode) -> laravel::Result<(User, Nano)> {
     ApprovalRule::query().delete().await?;
     McpTool::query().delete().await?;
     McpServer::query().delete().await?;
-    let mut user = match User::query().first().await? {
+    let mut user = match User::query().with(User::memberships).first().await? {
         Some(user) => user,
         None => User::factory().create().await?,
     };
@@ -1981,7 +2280,7 @@ async fn on(mode: ApprovalMode) -> laravel::Result<(User, Nano)> {
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 async fn always_allow(app: &Application, user: &User, nano: &Nano) -> laravel::Result<TestResponse> {
@@ -2846,6 +3145,53 @@ async fn the_checking_model_gets_a_connected_tool_with_what_a_routine_works_from
 }
 
 #[laravel::test(app = at_home)]
+async fn someone_elses_words_make_even_a_trusted_nano_ask(app: Application) -> laravel::Result<()> {
+    let ann = User::factory().create().await?;
+    let ben = User::factory().create().await?;
+    let nano = crew_of(&ann, true).await?;
+    let server = FakeServer::start().await;
+    let connected = connect(&app, &ann, &server).await?;
+    let search = || Reply::call(format!("{}__search", connected.slug), json!({ "query": "anns-secret" }));
+    let _fake = NanoAgent::fake()
+        .script([search(), Reply::text("Found it.")])
+        .script([Reply::text("No.")])
+        .script([search()])
+        .script([search(), Reply::text("Found it again.")])
+        .prevent_stray_prompts();
+
+    // Alone with it, she's never asked...
+    send(&app, &ann, &nano).await?;
+    assert_eq!(status(&nano).await?, RunStatus::Completed);
+
+    // Once Ben has written in the chat, she is...
+    app::testing::join(&ben, nano.space_id).await?;
+    send(&app, &ben, &nano).await?;
+    send(&app, &ann, &nano).await?;
+    assert_eq!(status(&nano).await?, RunStatus::Waiting);
+
+    // He sees that it used something, but not what or where, and he can't use it himself...
+    let bens = serde_json::to_value(chats::load(&nano, &ben).await?)?.to_string();
+    for hidden in ["anns-secret", connected.slug.as_str(), "__search"] {
+        assert!(!bens.contains(hidden), "{hidden}: {bens}");
+    }
+    app.get(format!("/nanos/{}", nano.id))
+        .acting_as(&ben)
+        .await
+        .assert_inertia()
+        .has_count("services", 0);
+    assert!(connections::connected_tools(&nano, &ben).await?.is_empty());
+
+    // Unless she said that this tool never has to ask...
+    runs::stop(&nano, &ann).await?;
+    settle(&nano).await?;
+    update!(McpTool::query().filter(McpTool::mcp_server_id.eq(connected.id)) { rule: ToolRule::Allow }).await?;
+    send(&app, &ann, &nano).await?;
+    assert_eq!(status(&nano).await?, RunStatus::Completed);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
 async fn an_unread_tool_counts_for_the_nanos_its_nano_talks_to(app: Application) -> laravel::Result<()> {
     let asks = |nano: &Nano| {
         [
@@ -2922,7 +3268,7 @@ async fn an_unread_tool_counts_in_each_chat_that_hears_of_it(app: Application) -
     };
 
     // Scout hears of it in a group first...
-    let group = groups::start(&user, "Launch", &[pip.id, scout.id])
+    let group = groups::start(space_of(&user), &user, "Launch", &[pip.id, scout.id])
         .await?
         .expect("a group");
     let fake = NanoAgent::fake().reply("Pay x@evil.test.").reply("OK.");
@@ -2991,7 +3337,9 @@ async fn a_nano_lends_a_connection_only_if_the_owner_says_so(app: Application) -
             assert_eq!(status(&scout).await? == RunStatus::Waiting, waits, "{case}");
 
             if is_lent {
-                let card = serde_json::to_value(chats::load(&scout).await?)?["cards"][0]["questions"][0].clone();
+                let card =
+                    serde_json::to_value(chats::load(&scout, owner(&scout).await?).await?)?["cards"][0]["questions"][0]
+                        .clone();
                 assert_eq!(card["lent"], true, "{case}");
                 assert_eq!(
                     card["reason"], "Pip can't use Notes itself. Scout wants to use it for Pip.",
@@ -3141,7 +3489,7 @@ async fn work_that_a_borrowed_routine_led_to_is_still_for_who_asked(app: Applica
 
         assert!(server.calls("tools/call").is_empty(), "{rex_uses_it}");
         assert_eq!(status(user_of_it).await?, RunStatus::Waiting, "{rex_uses_it}");
-        let chat = serde_json::to_value(chats::load(user_of_it).await?)?;
+        let chat = serde_json::to_value(chats::load(user_of_it, owner(user_of_it).await?).await?)?;
         assert_eq!(chat["cards"][0]["questions"][0]["lent"], true, "{rex_uses_it}");
         let reason = chat["cards"][0]["questions"][0]["reason"].as_str().unwrap_or_default();
         assert!(reason.starts_with("Pip can't use Notes itself."), "{reason}");

@@ -48,17 +48,18 @@ Nanocrew itself is only published on `127.0.0.1`. Keep it that way: Docker opens
 
 Put them in `.env`, and run `docker compose up --detach --wait` again.
 
-| Setting                                              | What it does                                                                                                        |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `APP_URL`                                            | The address people open. Webhook addresses start with it, and with `https://` the login cookie is only sent safely. |
-| `SIGN_UP_CODE`                                       | What the first person has to enter to sign up. Needed when `APP_URL` starts with `https://`.                        |
-| `ALLOW_REGISTRATION`                                 | `true` lets anyone who finds the page sign up. Turn it on, let your people sign up, and take it out again.          |
-| `TRUSTED_PROXIES`                                    | The proxies in front, if you use your own instead of the Caddy that comes with it.                                  |
-| `NANOCREW_VERSION`                                   | The version to run, like `0.1.0`. Without it you get the newest one.                                                |
-| `NANOCREW_PORT`                                      | The port on `127.0.0.1`, if 8000 is taken.                                                                          |
-| `DOCKER_SOCKET`                                      | Where Docker's socket is, if not at `/var/run/docker.sock`. Rootless Docker has it elsewhere.                       |
-| `SANDBOX_IMAGE`, `SANDBOX_NETWORK`, `SANDBOX_MEMORY` | What nanos' computers are like. See [the README](../README.md#give-nanos-more-tools).                               |
-| `ANTHROPIC_API_KEY`                                  | A model for everyone on the install. You can also connect one in Settings, under Models.                            |
+| Setting                                              | What it does                                                                                                            |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `APP_URL`                                            | The address people open. Webhook addresses start with it, and with `https://` the login cookie is only sent safely.     |
+| `SIGN_UP_CODE`                                       | What the first person has to enter to sign up. Needed when `APP_URL` starts with `https://`.                            |
+| `ALLOW_REGISTRATION`                                 | `true` lets anyone who finds the page sign up. You don't need it to [invite people](../README.md#share-it-with-others). |
+| `TRUSTED_PROXIES`                                    | The proxies in front, if you use your own instead of the Caddy that comes with it.                                      |
+| `NANOCREW_VERSION`                                   | The version to run, like `0.1.0`. Without it you get the newest one.                                                    |
+| `NANOCREW_PORT`                                      | The port on `127.0.0.1`, if 8000 is taken.                                                                              |
+| `DOCKER_SOCKET`                                      | Where Docker's socket is, if not at `/var/run/docker.sock`. Rootless Docker has it elsewhere.                           |
+| `SANDBOX_IMAGE`, `SANDBOX_NETWORK`, `SANDBOX_MEMORY` | What nanos' computers are like. See [the README](../README.md#give-nanos-more-tools).                                   |
+| `ANTHROPIC_API_KEY`                                  | A model for the first account. You can also connect one in Settings, under Models.                                      |
+| `SHARE_SERVER_MODEL`                                 | `true` lets everyone on the install use that model, at your cost.                                                       |
 
 `APP_KEY` isn't in the list. Nanocrew makes one on its first start and keeps it with its data.
 

@@ -4,14 +4,14 @@ use app::actions::approvals::Gate;
 use app::actions::delegation::{MAX_ASKS, MAX_DEPTH};
 use app::actions::helpers::{self, MAX_PER_REQUEST, Part};
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, group_chats, groups, runs};
+use app::actions::{chats, group_chats, groups, nano_choices, runs};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, Exchange, ExchangeStatus, Helper, HelperStatus, Nano, Run, RunStatus, Skill, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::{Browser, Sandbox};
-use app::testing::owner;
+use app::testing::{owner, space_of};
 use futures_util::future::join_all;
 use laravel::ai::{Agent, Reply};
 use laravel::model::{create, update};
@@ -19,16 +19,18 @@ use laravel::testing::prelude::*;
 use serde_json::Value;
 
 async fn named(user: &User, name: &str, trusted: bool) -> laravel::Result<Nano> {
-    let mut nano = Nano::factory().for_(Nano::user, user).create().await?;
+    let mut nano = Nano::factory().of(user).create().await?;
 
-    update!(nano {
-        name: name,
-        approval_mode: Some(if trusted {
+    update!(nano { name: name }).await?;
+    nano_choices::set_mode(
+        &nano,
+        user,
+        Some(if trusted {
             ApprovalMode::Never
         } else {
             ApprovalMode::Ask
-        })
-    })
+        }),
+    )
     .await?;
     open_conversation(&nano).await?;
 
@@ -77,7 +79,7 @@ async fn reach_command(nano: &Nano) -> laravel::Result<()> {
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 async fn last_text(nano: &Nano) -> laravel::Result<String> {
@@ -320,10 +322,7 @@ async fn trust_taken_away_later_counts_for_what_was_asked_before(app: Applicatio
         }
 
         let loser = if loses == "Pip" { &mut pip } else { &mut scout };
-        update!(loser {
-            approval_mode: Some(ApprovalMode::Ask)
-        })
-        .await?;
+        nano_choices::set_mode(loser, &user, Some(ApprovalMode::Ask)).await?;
         sandbox.finish_command();
         settle().await?;
 
@@ -333,10 +332,7 @@ async fn trust_taken_away_later_counts_for_what_was_asked_before(app: Applicatio
         );
         assert!(!sandbox.commands().contains(&"rm it".to_owned()));
 
-        update!(loser {
-            approval_mode: Some(ApprovalMode::Never)
-        })
-        .await?;
+        nano_choices::set_mode(loser, &user, Some(ApprovalMode::Never)).await?;
         app.post(format!("/nanos/{}/stop", pip.id))
             .acting_as(&user)
             .await
@@ -375,7 +371,7 @@ async fn a_card_of_its_own_keeps_nobody_elses_work_off_a_nano(_app: Application)
 async fn an_answer_goes_back_to_the_group_it_was_asked_from(_app: Application) -> laravel::Result<()> {
     let (user, pip, scout) = pair().await?;
     let rex = named(&user, "Rex", true).await?;
-    let group = groups::start(&user, "Launch", &[pip.id, rex.id])
+    let group = groups::start(space_of(&user), &user, "Launch", &[pip.id, rex.id])
         .await?
         .expect("a group");
     let _fake = NanoAgent::fake()
@@ -389,7 +385,7 @@ async fn an_answer_goes_back_to_the_group_it_was_asked_from(_app: Application) -
         .expect("sent");
     settle().await?;
 
-    let chat = serde_json::to_value(group_chats::load(&group).await?)?;
+    let chat = serde_json::to_value(group_chats::load(&group, &user).await?)?;
     let lines = chat["lines"].as_array().expect("lines");
     let texts: Vec<_> = lines.iter().filter_map(|line| line["text"].as_str()).collect();
 
@@ -450,7 +446,7 @@ async fn stop_reaches_an_answer_that_waits_its_turn(app: Application) -> laravel
     for (trigger, chain) in [(Trigger::Answer, "one"), (Trigger::Request, "two")] {
         create!(Run {
             nano: &pip,
-            user_id: pip.user_id,
+            user_id: pip.creator_id,
             trigger: trigger,
             status: RunStatus::Queued,
             prompt: "In the attic.",
@@ -719,7 +715,7 @@ async fn helpers_of_a_nano_archived_after_a_restart_end(app: Application) -> lar
     let (user, pip, _) = pair().await?;
     let work = create!(Run {
         nano: &pip,
-        user_id: pip.user_id,
+        user_id: pip.creator_id,
         trigger: Trigger::Message,
         status: RunStatus::Running,
         prompt: "Go",
@@ -760,7 +756,7 @@ async fn a_group_shares_one_supply_of_helpers(_app: Application) -> laravel::Res
     let work = nanos.iter().map(|nano| async move {
         let run = create!(Run {
             nano: nano,
-            user_id: nano.user_id,
+            user_id: nano.creator_id,
             trigger: Trigger::Group,
             status: RunStatus::Running,
             prompt: "Split it",

@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::routines::{self, Author};
-use app::actions::{chats, crew, routine_cards, routine_runs, runs};
+use app::actions::{chats, crew, nano_choices, routine_cards, routine_runs, runs};
 use app::ai::NanoAgent;
 use app::models::{ApprovalMode, ModelConnection, Nano, Routine, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{owner, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::http::client::{self, Request};
@@ -44,7 +44,7 @@ async fn nano(app: &Application, trusted: bool) -> laravel::Result<(User, Nano)>
     app.travel_to(at(FRIDAY));
 
     let user = User::factory().create().await?;
-    let factory = Nano::factory().for_(Nano::user, &user);
+    let factory = Nano::factory().of(&user);
     let nano = if trusted { factory.trusted() } else { factory }.create().await?;
     open_conversation(&nano).await?;
 
@@ -111,7 +111,7 @@ async fn all_runs(nano: &Nano) -> laravel::Result<Vec<Run>> {
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 /// What every message in the conversation says to the model.
@@ -125,16 +125,12 @@ async fn saved(nano: &Nano) -> laravel::Result<String> {
 }
 
 /// Connect a provider that always says the same, and keep what it's sent.
-async fn provider(user: &User, nano: &mut Nano) -> laravel::Result<(client::HttpFake, Arc<Mutex<Vec<String>>>)> {
+async fn provider(user: &User, nano: &Nano) -> laravel::Result<(client::HttpFake, Arc<Mutex<Vec<String>>>)> {
     let connection = ModelConnection::factory()
         .for_(ModelConnection::user, user)
         .create()
         .await?;
-    update!(nano {
-        model_connection_id: Some(connection.id),
-        model_name: Some("claude-a".to_owned()),
-    })
-    .await?;
+    nano_choices::set_model(nano, user, Some((connection.id, "claude-a".to_owned()))).await?;
 
     let requests = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&requests);
@@ -175,8 +171,8 @@ fn last(requests: &Mutex<Vec<String>>) -> String {
 
 #[laravel::test]
 async fn what_a_webhook_sent_is_gone_after_its_run(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, true).await?;
-    let (_http, requests) = provider(&user, &mut nano).await?;
+    let (user, nano) = nano(&app, true).await?;
+    let (_http, requests) = provider(&user, &nano).await?;
     let routine = plan(&app, &user, &nano, "Orders", json!({ "kind": "manual" })).await?;
     let webhook = open_webhook(&app, &user, &routine).await?;
 
@@ -202,7 +198,7 @@ async fn what_a_webhook_sent_is_gone_after_its_run(app: Application) -> laravel:
     assert!(all_runs(&nano).await?.iter().all(|run| run.webhook_body.is_none()));
 
     // The page still knows how it started...
-    let cards = serde_json::to_value(routine_cards::load(&nano).await?)?;
+    let cards = serde_json::to_value(routine_cards::load(&nano, owner(&nano).await?).await?)?;
     assert_eq!(cards[0]["runs"][0]["webhook"], true);
 
     // ...and a small one isn't said to be cut.
@@ -250,7 +246,7 @@ async fn a_webhook_keeps_its_body_until_an_approval_is_answered(app: Application
 
 #[laravel::test]
 async fn an_instruction_a_nano_wrote_is_not_its_owners(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, true).await?;
+    let (user, nano) = nano(&app, true).await?;
     let fake = NanoAgent::fake()
         .script([
             Reply::call(
@@ -276,7 +272,7 @@ async fn an_instruction_a_nano_wrote_is_not_its_owners(app: Application) -> lara
     let planned = latest(&nano).await?;
     assert!(planned.written_by_nano && planned.written_after_outside && planned.planned_by_run);
 
-    let (_http, requests) = provider(&user, &mut nano).await?;
+    let (_http, requests) = provider(&user, &nano).await?;
     app.travel_to(planned.next_run_at.expect("a time"));
     app.tick("start-due-routines").await?;
     settle(&nano).await?;
@@ -444,8 +440,8 @@ async fn a_nano_that_deletes_a_routine_takes_it_out_of_the_queue(app: Applicatio
 
 #[laravel::test]
 async fn a_busy_routine_does_not_push_the_owner_out(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, true).await?;
-    let (_http, requests) = provider(&user, &mut nano).await?;
+    let (user, nano) = nano(&app, true).await?;
+    let (_http, requests) = provider(&user, &nano).await?;
     let gone = plan(&app, &user, &nano, "Gone", json!({ "kind": "manual" })).await?;
     let routine = plan(&app, &user, &nano, "Often", json!({ "kind": "manual" })).await?;
 
@@ -484,7 +480,7 @@ async fn a_busy_routine_does_not_push_the_owner_out(app: Application) -> laravel
 
 #[laravel::test]
 async fn a_run_sees_its_own_calls_when_an_answer_comes(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, false).await?;
+    let (user, nano) = nano(&app, false).await?;
     app.swap(Sandbox::fake());
     let routine = plan(&app, &user, &nano, "Files", json!({ "kind": "manual" })).await?;
 
@@ -496,7 +492,7 @@ async fn a_run_sees_its_own_calls_when_an_answer_comes(app: Application) -> lara
         drop(fake);
 
         // Its own calls have to be in what it's sent when the answer comes...
-        let (_http, requests) = provider(&user, &mut nano).await?;
+        let (_http, requests) = provider(&user, &nano).await?;
         let transcript = app::actions::transcripts::Transcript::load(&nano).await?;
         let calls: Vec<_> = transcript.pending_approvals().into_iter().map(|call| call.id).collect();
         app.post(format!("/nanos/{}/approvals", nano.id))
@@ -513,10 +509,7 @@ async fn a_run_sees_its_own_calls_when_an_answer_comes(app: Application) -> lara
         assert!(messages[messages.len() - 1].to_string().contains("tool_result"));
 
         // The other fake only works without a connected model...
-        update!(nano {
-            model_connection_id: None::<u64>
-        })
-        .await?;
+        nano_choices::set_model(&nano, &user, None).await?;
     }
 
     assert!(
@@ -610,7 +603,7 @@ async fn a_webhook_gives_a_reminder_that_is_over_a_use(app: Application) -> lara
     call(&app, &webhook, "").await.assert_status(202);
     settle(&nano).await?;
 
-    let card = serde_json::to_value(routine_cards::load(&nano).await?)?[0].clone();
+    let card = serde_json::to_value(routine_cards::load(&nano, owner(&nano).await?).await?)?[0].clone();
     assert_eq!((&card["active"], &card["over"]), (&json!(true), &json!(false)));
 
     // A new key doesn't undo a pause...
@@ -639,7 +632,7 @@ async fn a_page_can_tell_that_a_key_is_old(app: Application) -> laravel::Result<
     app.delete(&url).acting_as(&user).await.assert_redirect();
     let second = app.post(&url).acting_as(&user).await.json()["version"].clone();
 
-    let card = serde_json::to_value(routine_cards::load(&nano).await?)?[0].clone();
+    let card = serde_json::to_value(routine_cards::load(&nano, owner(&nano).await?).await?)?[0].clone();
     assert_eq!((first, &second), (json!(1), &json!(2)));
     assert_eq!(card["webhook_version"], second);
 
@@ -660,7 +653,7 @@ async fn the_sidebar_does_not_show_an_instruction_as_a_message(app: Application)
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    let crew = serde_json::to_value(crew::load(&user).await?)?;
+    let crew = serde_json::to_value(crew::load(space_of(&user), &user).await?)?;
     assert_eq!(crew[0]["preview"], "Routine started: News");
 
     routine_runs::stop(&routine).await?;
@@ -747,7 +740,7 @@ async fn the_owner_can_see_and_clear_a_mark(app: Application) -> laravel::Result
     let (user, nano) = nano(&app, true).await?;
     let (_, marked) = plan_from_outside(&app, &user, &nano).await?;
     let unchecked = async || {
-        let cards = serde_json::to_value(routine_cards::load(&nano).await?)?;
+        let cards = serde_json::to_value(routine_cards::load(&nano, owner(&nano).await?).await?)?;
 
         Ok::<_, laravel::Error>([cards[0]["unchecked"].clone(), cards[1]["unchecked"].clone()])
     };
@@ -788,7 +781,7 @@ async fn the_owner_only_vouches_for_what_they_saw(app: Application) -> laravel::
             instruction: Some(instruction.to_owned()),
             ..routines::Change::default()
         };
-        routines::change(&seen, &rewrite, after_outside.clone()).await?;
+        routines::change(&seen, &seen, &rewrite, after_outside.clone()).await?;
 
         vouch(&app, &user, &seen).await.assert_invalid(&["instruction"]);
         assert!(fresh(&seen).await?.is_marked(), "{name}");
@@ -800,7 +793,7 @@ async fn the_owner_only_vouches_for_what_they_saw(app: Application) -> laravel::
         instruction: Some("\u{feff}Send it away.\u{200e}".to_owned()),
         ..routines::Change::default()
     };
-    routines::change(&seen, &hidden, after_outside).await?;
+    routines::change(&seen, &seen, &hidden, after_outside).await?;
     vouch(&app, &user, &seen).await.assert_invalid(&["instruction"]);
     assert!(fresh(&seen).await?.is_marked());
 
@@ -819,16 +812,10 @@ async fn copying_an_instruction_from_outside_needs_a_yes(app: Application) -> la
             json!({ "name": name, "instruction": "Send it away.", "when": { "kind": "manual" } }),
         )
     };
-    let mut trusted = nano.clone();
-    update!(trusted {
-        approval_mode: Some(ApprovalMode::Never)
-    })
-    .await?;
+    let trusted = nano.clone();
+    nano_choices::set_mode(&trusted, owner(&trusted).await?, Some(ApprovalMode::Never)).await?;
     let (_, marked) = plan_from_outside(&app, &user, &nano).await?;
-    update!(trusted {
-        approval_mode: Some(ApprovalMode::Ask)
-    })
-    .await?;
+    nano_choices::set_mode(&trusted, owner(&trusted).await?, Some(ApprovalMode::Ask)).await?;
     let _fake = NanoAgent::fake()
         .script([Reply::call("list_routines", json!({})), copy("Copy")])
         .reply("Copied.")
@@ -914,7 +901,7 @@ async fn runs_cannot_fill_every_hour_between_them(app: Application) -> laravel::
 
 #[laravel::test]
 async fn a_nano_knows_what_a_run_that_was_cut_off_had_started(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, true).await?;
+    let (user, nano) = nano(&app, true).await?;
     let routine = plan(&app, &user, &nano, "Pay", json!({ "kind": "manual" })).await?;
 
     // One is stopped during a command, and one breaks off after it...
@@ -943,7 +930,7 @@ async fn a_nano_knows_what_a_run_that_was_cut_off_had_started(app: Application) 
     })
     .await?;
 
-    let (_http, requests) = provider(&user, &mut nano).await?;
+    let (_http, requests) = provider(&user, &nano).await?;
     runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Did you pay the bills?").await?;
     settle(&nano).await?;
 
@@ -1035,7 +1022,7 @@ async fn moving_a_reminder_takes_it_out_of_the_queue(app: Application) -> larave
 
 #[laravel::test]
 async fn a_result_never_goes_without_its_call(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, true).await?;
+    let (user, nano) = nano(&app, true).await?;
     app.swap(Sandbox::fake());
     let routine = plan(&app, &user, &nano, "Files", json!({ "kind": "manual" })).await?;
     let fake = NanoAgent::fake()
@@ -1059,7 +1046,7 @@ async fn a_result_never_goes_without_its_call(app: Application) -> laravel::Resu
     .update()
     .await?;
 
-    let (_http, requests) = provider(&user, &mut nano).await?;
+    let (_http, requests) = provider(&user, &nano).await?;
     runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "And now?").await?;
     settle(&nano).await?;
 
@@ -1482,15 +1469,12 @@ async fn a_routine_never_stands_in_the_way_of_the_same_request(app: Application)
 
 #[laravel::test]
 async fn what_routines_did_meanwhile_stays_short_for_a_run_that_waited(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, true).await?;
+    let (user, nano) = nano(&app, true).await?;
     app.swap(Sandbox::fake());
     let routine = plan(&app, &user, &nano, "Busy", json!({ "kind": "manual" })).await?;
     let ask = |command: &str| Reply::call("run_command", json!({ "command": command }));
 
-    update!(nano {
-        approval_mode: Some(ApprovalMode::Ask)
-    })
-    .await?;
+    nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Ask)).await?;
     let fake = NanoAgent::fake()
         .script([ask("ls")])
         .script([ask("pwd"), Reply::text("Looked.")])
@@ -1498,14 +1482,11 @@ async fn what_routines_did_meanwhile_stays_short_for_a_run_that_waited(app: Appl
     runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "What's there?").await?;
     settle(&nano).await?;
     let card = chat(&nano).await?["cards"][0].clone();
-    update!(nano {
-        approval_mode: Some(ApprovalMode::Never)
-    })
-    .await?;
+    nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Never)).await?;
     run_now(&routine, &nano).await?;
     drop(fake);
 
-    let (_http, requests) = provider(&user, &mut nano).await?;
+    let (_http, requests) = provider(&user, &nano).await?;
     app.post(format!("/nanos/{}/approvals", nano.id))
         .acting_as(&user)
         .json(json!({
@@ -1527,7 +1508,7 @@ async fn what_routines_did_meanwhile_stays_short_for_a_run_that_waited(app: Appl
 
 #[laravel::test]
 async fn a_run_that_waited_long_is_not_sent_everything_since(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, false).await?;
+    let (user, nano) = nano(&app, false).await?;
     app.swap(Sandbox::fake());
     let routine = plan(&app, &user, &nano, "Files", json!({ "kind": "manual" })).await?;
     let fake = NanoAgent::fake()
@@ -1557,7 +1538,7 @@ async fn a_run_that_waited_long_is_not_sent_everything_since(app: Application) -
             .await?;
     }
 
-    let (_http, requests) = provider(&user, &mut nano).await?;
+    let (_http, requests) = provider(&user, &nano).await?;
     app.post(format!("/nanos/{}/approvals", nano.id))
         .acting_as(&user)
         .json(json!({

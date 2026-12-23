@@ -9,6 +9,10 @@ pub struct Registration {
     #[env("ALLOW_REGISTRATION", default = false)]
     pub open: bool,
 
+    /// Whether everyone here may use the server's own model, and not only the first person.
+    #[env("SHARE_SERVER_MODEL", default = false)]
+    pub shares_model: bool,
+
     /// What the first person has to enter to sign up, so a stranger can't take a new public install.
     #[env("SIGN_UP_CODE")]
     pub code: Option<String>,

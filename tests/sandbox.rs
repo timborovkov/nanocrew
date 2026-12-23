@@ -687,6 +687,7 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
             })
             .to_vec(),
         outside: false,
+        others: false,
         connected: Default::default(),
         own_sites: Default::default(),
         awaits_takeover: false,
@@ -906,7 +907,7 @@ async fn written_files_can_be_used_by_commands() -> laravel::Result<()> {
 async fn archiving_ends_what_runs_in_the_background(_app: Application) -> laravel::Result<()> {
     let (sandbox, name) = sandbox(20);
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
     let nano = Nano { sandbox: name, ..nano };
 
     sandbox

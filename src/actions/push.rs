@@ -103,15 +103,15 @@ pub async fn subscribe(user: &User, from: &Subscriber<'_>) -> laravel::Result<Re
     })
     .await?;
 
-    laravel::resolve::<Feed>().await?.shared_changed(user.id);
+    laravel::resolve::<Feed>().await?.person_changed(user);
 
     Ok(Ok(id))
 }
 
 pub async fn unsubscribe(subscription: PushSubscription) -> laravel::Result<()> {
-    let user_id = subscription.user_id;
+    let person = Person::from(&subscription);
     subscription.delete().await?;
-    laravel::resolve::<Feed>().await?.shared_changed(user_id);
+    laravel::resolve::<Feed>().await?.person_changed(person);
 
     Ok(())
 }
@@ -144,6 +144,20 @@ pub async fn queue(person: impl Into<Person>, nano: &Nano, chat: ChatId, notice:
         })
         .await?;
     }
+
+    Ok(())
+}
+
+/// Drop what's still on its way to someone about nanos they can't use any more. Do it in a transaction.
+pub async fn forget(person: Person, nanos: &[Nano]) -> laravel::Result<()> {
+    let devices: Vec<u64> = devices(person.id()).await?.iter().map(|device| device.id).collect();
+    let ids: Vec<u64> = nanos.iter().map(|nano| nano.id).collect();
+
+    PushMessage::query()
+        .filter(PushMessage::push_subscription_id.is_in(devices))
+        .filter(PushMessage::nano_id.is_in(ids))
+        .delete()
+        .await?;
 
     Ok(())
 }

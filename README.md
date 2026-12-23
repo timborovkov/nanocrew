@@ -30,6 +30,7 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Write to your nanos from [Telegram](#telegram), with files, and answer what they ask there
 - Get notified in your browser or in Telegram when a nano needs you, finishes something long, or a routine reports. Each nano has its own setting
 - See which models your nanos used, how many tokens, and about what it cost, and what's left on an OpenRouter key
+- Share a space with others: invite them with a link, and work with the same nanos, groups, chats and memory while everyone keeps their own keys, connected services, skills and approvals
 
 ## Install it
 
@@ -69,6 +70,14 @@ Settings go in a file called `.env` beside `compose.yaml`. It can hold secrets, 
 Install it once per machine. A second folder with the same `compose.yaml` controls the same Nanocrew, not another one.
 
 To use a ChatGPT plan, choose ChatGPT plan under Add provider and sign in. This uses OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source), which is a preview. OpenAI only sends you back to `127.0.0.1`, so if Nanocrew runs on another machine, your browser ends up at a page that can't load. Copy that page's address into Nanocrew to finish. A paid or hosted service built on Nanocrew needs OpenAI's approval first.
+
+### Share it with others
+
+Everyone has a space of their own, with its nanos, groups, chats and memory. In Settings, under Space, an owner can invite people with a link. A link lets one person in, for seven days, and they can make an account with it while sign-up is closed.
+
+Everyone in a space can use its nanos and see their chats, files and what their browsers are signed in to. What someone writes goes to the AI provider of whoever the nano works for next. A nano works with the key, connected services and rules of the person who wrote to it, and only they can answer what it asks. Memory is per space: what a nano saves for one person, the others' work there sees too, marked as someone else's.
+
+Set up [email](https://laravel.com/rust/docs/mail) with `MAIL_MAILER` to send invites from Nanocrew too.
 
 ### What it costs
 
@@ -200,7 +209,7 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
 - A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.
 - Connected services can read what a nano sends them, and what they send back is written by others. It's marked as untrusted, like web pages. A tool that's new or that changed asks you again, whatever you allowed before. A nano that can't use a service can ask one that can. You're asked then, in every mode, unless the tool is set to Always allow. So Always allow also counts when other nanos ask through that one. What tools say about themselves is written by others too, so read it on the connection's page. Until you've looked at a tool as it is now, a nano that has it also asks before it saves to memory or writes a routine or skill on Ask, and the checking model looks at it on Auto.
-- Only you can share a page. Its link shows the version you shared, until you share another one or choose to keep it up to date. Then whatever the nano saves is public at once, before you see it. Anyone who gets the link can read the page, so turn it off when you’re done.
+- Only people can share a page, never a nano. In a shared space, that's whoever hired the nano and the space's owners. Its link shows the version you shared, until you share another one or choose to keep it up to date. Then whatever the nano saves is public at once, before you see it. Anyone who gets the link can read the page, so turn it off when you’re done. It also keeps working for someone who left the space.
 - Connections only go to addresses on the internet. To let the first account use a server on your own network, set `CONNECTIONS_ON_OWN_NETWORK=true` in `.env`.
 - Signing in to a service sends you back to `APP_URL`, so set that to the address you open Nanocrew at.
 - What you and your nanos write in Telegram goes through Telegram's servers, where it isn't end-to-end encrypted. Whoever can open your Telegram can write to your nanos and answer their questions, so lock it and unlink it if you lose a device. What you forward there counts as a stranger's words. Files you send yourself count as yours, so say so or forward them if they aren't.
@@ -225,7 +234,7 @@ cargo run -- migrate
 cargo run -- serve
 ```
 
-Open <http://localhost:8000>. For a default model that everyone on the install can use, put a key in `.env` as `ANTHROPIC_API_KEY`, or change `AI_PROVIDER`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
+Open <http://localhost:8000>. For a default model, put a key in `.env` as `ANTHROPIC_API_KEY`, or change `AI_PROVIDER`. Only the first account can use it, unless you set `SHARE_SERVER_MODEL=true`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
 
 To work on it:
 

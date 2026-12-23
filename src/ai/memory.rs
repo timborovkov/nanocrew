@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::NanoAgent;
 use crate::actions::deliveries;
 use crate::actions::memories::{self, Author, Saved};
-use crate::models::{Memory, Nano, SkillBefore};
+use crate::models::{Memory, Nano, Person, SkillBefore};
 
 /// How much of its own memory a nano sees at once, and how much of the shared one, tags included.
 const SHOWN_CHARS: usize = 4_000;
@@ -90,7 +90,7 @@ pub async fn remember(
     let nano = &agent.nano;
     let keeper = (!shared.unwrap_or(false)).then_some(nano.id);
 
-    match memories::save(nano.user_id, keeper, author(agent), written(&fact)?).await? {
+    match memories::save(nano.space_id, keeper, author(agent), written(&fact)?).await? {
         Saved::Known => Ok("You already had this one.".to_owned()),
         saved => outcome(saved, "Remembered."),
     }
@@ -149,7 +149,7 @@ pub async fn recall_memory(
     agent.check(&call, "recall_memory", json!({})).await?;
 
     let mut all = memories::own(&agent.nano).await?;
-    all.extend(memories::shared(agent.nano.user_id).await?);
+    all.extend(memories::shared(agent.nano.space_id).await?);
 
     let found: Vec<_> = ranked(all.iter().collect(), &query)
         .into_iter()
@@ -166,6 +166,7 @@ pub async fn recall_memory(
                 "id": memory.id,
                 "shared": memory.nano_id.is_none(),
                 "saved": saved_on(memory),
+                "from": whose(memory, agent.gate.person()),
                 "text": memory.text,
             })
         })
@@ -175,11 +176,16 @@ pub async fn recall_memory(
 }
 
 /// What a nano is shown. An unchecked memory brings in whatever it was made from, however clean the
-/// chat was until now.
+/// chat was until now. One that someone else wrote brings in their words.
 async fn show(agent: &NanoAgent, memories: &[&Memory]) -> laravel::Result<()> {
     agent.shown.add(memories.iter().copied());
 
-    if memories.iter().any(|memory| memory.unchecked) {
+    let person = agent.gate.person();
+
+    if memories
+        .iter()
+        .any(|memory| memory.unchecked || memory.writer_id != person.id())
+    {
         agent.gate.saw_outside().await?;
     }
 
@@ -188,6 +194,7 @@ async fn show(agent: &NanoAgent, memories: &[&Memory]) -> laravel::Result<()> {
 
 fn author(agent: &NanoAgent) -> Author {
     Author {
+        person: agent.gate.person(),
         nano_id: Some(agent.nano.id),
         unchecked: agent.gate.saves_unchecked(),
     }
@@ -222,7 +229,7 @@ fn outcome(saved: Saved, done: &str) -> laravel::Result<String> {
 async fn find(nano: &Nano, id: u64) -> laravel::Result<Memory> {
     Memory::find(id)
         .await?
-        .filter(|memory| memory.user_id == nano.user_id && memory.nano_id.is_none_or(|owner| owner == nano.id))
+        .filter(|memory| memory.space_id == nano.space_id && memory.nano_id.is_none_or(|owner| owner == nano.id))
         .ok_or_else(|| laravel::abort_with(404, "There's no entry with that id."))
 }
 
@@ -230,7 +237,7 @@ async fn find(nano: &Nano, id: u64) -> laravel::Result<Memory> {
 pub async fn include(agent: &NanoAgent, step: PendingStep) -> laravel::Result<PendingStep> {
     let nano = &agent.nano;
     let own = memories::own(nano).await?;
-    let shared = memories::shared(nano.user_id).await?;
+    let shared = memories::shared(nano.space_id).await?;
 
     if own.is_empty() && shared.is_empty() {
         return Ok(step);
@@ -240,9 +247,13 @@ pub async fn include(agent: &NanoAgent, step: PendingStep) -> laravel::Result<Pe
 
     if let Some(latest) = messages.iter_mut().rfind(|message| message.role == Role::User) {
         let told = latest.text();
+        let person = agent.gate.person();
         // Our own words around it, such as when it was sent, would find memories nobody meant...
-        let query = deliveries::words_in(nano, &told).await?.unwrap_or(told);
-        let (own, shared) = (Selection::of(&own, &query), Selection::of(&shared, &query));
+        let query = deliveries::words_in(nano, person, &told).await?.unwrap_or(told);
+        let (own, shared) = (
+            Selection::of(&own, &query, person),
+            Selection::of(&shared, &query, person),
+        );
         show(agent, &[own.shown.as_slice(), &shared.shown].concat()).await?;
 
         let text = block(&own, &shared);
@@ -256,12 +267,13 @@ pub async fn include(agent: &NanoAgent, step: PendingStep) -> laravel::Result<Pe
 struct Selection<'a> {
     shown: Vec<&'a Memory>,
     of: usize,
+    person: Person,
 }
 
 impl<'a> Selection<'a> {
     /// The first ones, so there's always a steady opening, then the best matches.
-    fn of(memories: &'a [Memory], query: &str) -> Self {
-        let size = |memory: &Memory| entry(memory).chars().count();
+    fn of(memories: &'a [Memory], query: &str, person: Person) -> Self {
+        let size = |memory: &Memory| entry(memory, person).chars().count();
         let mut room = SHOWN_CHARS;
         let mut shown = Vec::new();
         let mut opening = 0;
@@ -289,6 +301,7 @@ impl<'a> Selection<'a> {
         Self {
             shown,
             of: memories.len(),
+            person,
         }
     }
 }
@@ -301,7 +314,11 @@ fn block(own: &Selection, shared: &Selection) -> String {
             continue;
         }
 
-        let entries: String = selection.shown.iter().map(|memory| entry(memory)).collect();
+        let entries: String = selection
+            .shown
+            .iter()
+            .map(|memory| entry(memory, selection.person))
+            .collect();
 
         let _ = writeln!(
             block,
@@ -316,13 +333,20 @@ fn block(own: &Selection, shared: &Selection) -> String {
 }
 
 /// Without a `<`, an entry can't close its tag and pass for something else.
-fn entry(memory: &Memory) -> String {
+fn entry(memory: &Memory, person: Person) -> String {
+    let from = whose(memory, person).map_or_else(String::new, |whose| format!(" from=\"{whose}\""));
+
     format!(
-        "<entry id=\"{}\" saved=\"{}\">{}</entry>\n",
+        "<entry id=\"{}\" saved=\"{}\"{from}>{}</entry>\n",
         memory.id,
         saved_on(memory),
         memory.text.replace('<', "&lt;")
     )
+}
+
+/// Said about what didn't come from the one a nano works for.
+fn whose(memory: &Memory, person: Person) -> Option<&'static str> {
+    (memory.writer_id != person.id()).then_some("someone else")
 }
 
 fn saved_on(memory: &Memory) -> String {

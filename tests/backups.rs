@@ -7,11 +7,11 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{group_chats, groups, page_links, pages};
+use app::actions::{group_chats, groups, invites, page_links, pages};
 use app::ai::NanoAgent;
 use app::models::{
-    Block, Exchange, ExchangeStatus, Group, Nano, Page, PagePicture, PageRevision, Routine, Run, RunStatus, Trigger,
-    Upload, User,
+    Block, Exchange, ExchangeStatus, Group, Nano, Page, PagePicture, PageRevision, Routine, Run, RunStatus, Space,
+    Trigger, Upload, User,
 };
 use app::services::archive::{self, About, Writer};
 use app::services::runner::Runner;
@@ -163,13 +163,8 @@ impl Install {
     }
 }
 
-async fn user(email: &str) -> laravel::Result<User> {
-    create!(User {
-        name: "Someone",
-        email: email,
-        password: "password",
-    })
-    .await
+async fn user(email: &'static str) -> laravel::Result<User> {
+    User::factory().state(move |made, _| made.email(email)).create().await
 }
 
 /// Whether nothing of a restore is left beside the database.
@@ -188,13 +183,13 @@ async fn fill(install: &Install) -> laravel::Result<Nano> {
         .app
         .scope(async || {
             let user = user("owner@example.com").await?;
-            let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+            let nano = Nano::factory().of(&user).create().await?;
             laravel::storage::disk("local")?
                 .put("uploads/1/0193-ab", "sent")
                 .await?;
             let run = create!(Run {
                 nano: &nano,
-                user_id: nano.user_id,
+                user_id: nano.creator_id,
                 trigger: Trigger::Message,
                 status: RunStatus::Completed,
                 prompt: "Look",
@@ -277,7 +272,6 @@ async fn pages_come_back_with_their_versions_and_pictures() -> laravel::Result<(
         .app
         .scope(async || {
             let page = create!(Page {
-                user_id: nano.user_id,
                 nano: &nano,
                 title: "Report",
                 revision: 2_u32,
@@ -1135,8 +1129,8 @@ async fn a_restore_that_fails_says_why_and_cleans_up() -> laravel::Result<()> {
     let second = install
         .app
         .scope(async || {
-            let user = User::query().first().await?.expect("a user");
-            Nano::factory().for_(Nano::user, &user).create().await
+            let user = User::query().with(User::memberships).first().await?.expect("a user");
+            Nano::factory().of(&user).create().await
         })
         .await?;
     let database = changed(&install, "SELECT 1").await?;
@@ -1214,8 +1208,8 @@ async fn computers_of_nanos_that_are_not_in_the_backup_stay() -> laravel::Result
     let later = install
         .app
         .scope(async || {
-            let user = User::query().first().await?.expect("a user");
-            Nano::factory().for_(Nano::user, &user).create().await
+            let user = User::query().with(User::memberships).first().await?.expect("a user");
+            Nano::factory().of(&user).create().await
         })
         .await?;
     let docker = FakeDocker::new(&install, "")?;
@@ -1840,6 +1834,89 @@ async fn a_copy_can_start_with_its_routines_paused() -> laravel::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_shared_space_comes_back_with_everyone_in_it() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    let nano = fill(&old).await?;
+    old.app
+        .scope(async || {
+            let ben = user("member@example.com").await?;
+            app::testing::join(&ben, nano.space_id).await?;
+            let space = Space::find_or_fail(nano.space_id).await?;
+            let owner = User::find_or_fail(nano.creator_id).await?;
+            invites::invite(&space, &owner, None).await?.expect("a link");
+
+            for person in [nano.creator_id, ben.id] {
+                Routine::factory()
+                    .for_(Routine::nano, &nano)
+                    .state(move |made, _| made.user_id(person))
+                    .create()
+                    .await?;
+            }
+
+            create!(Run {
+                nano: &nano,
+                user_id: ben.id,
+                trigger: Trigger::Message,
+                status: RunStatus::Completed,
+                prompt: "Look too",
+                prompt_saved: true,
+                attempts: 1_u32,
+            })
+            .await
+        })
+        .await?;
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let backup = old.only_backup().to_string_lossy().into_owned();
+
+    let new = Install::new().await?;
+    new.app
+        .command_args(["restore", &backup, "--pause-routines"])
+        .await
+        .assert_successful();
+
+    let everything = async |install: &Install| {
+        let database = install.database().await?;
+        let mut rows = Vec::new();
+
+        for (what, sql) in [
+            ("spaces", "SELECT id || name FROM spaces ORDER BY id"),
+            (
+                "members",
+                "SELECT space_members.space_id || role || email FROM space_members JOIN users ON users.id = user_id ORDER BY space_members.id",
+            ),
+            (
+                "invites",
+                "SELECT space_id || token_hash FROM space_invites ORDER BY id",
+            ),
+            ("nanos", "SELECT space_id || '-' || creator_id FROM nanos ORDER BY id"),
+            (
+                "runs",
+                "SELECT prompt || email FROM runs JOIN users ON users.id = user_id ORDER BY runs.id",
+            ),
+            ("routines", "SELECT user_id || '' FROM routines ORDER BY id"),
+        ] {
+            let found = database.query(sql).select().await?;
+            let found: Vec<String> = found.iter().map(|row| row.try_get(0)).collect::<laravel::Result<_>>()?;
+            assert!(!found.is_empty(), "no {what}");
+            rows.push((what, found));
+        }
+
+        laravel::Result::<_>::Ok(rows)
+    };
+    let came_back = everything(&new).await?;
+    assert_eq!(came_back, everything(&old).await?);
+    assert_eq!(came_back[4].1, ["Lookowner@example.com", "Look toomember@example.com"]);
+
+    // Everyone's are paused, not only those of whoever set it up...
+    let active = db::query!(new.database().await?, "SELECT COUNT(*) FROM routines WHERE active = 1")
+        .scalar::<i64>()
+        .await?;
+    assert_eq!(active, Some(0));
+
+    Ok(())
+}
+
 /// Wait until nothing is left to do, except for the nano that's held.
 async fn settle(held: Option<u64>) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
@@ -1868,11 +1945,15 @@ async fn a_group_goes_on_where_it_was() -> laravel::Result<()> {
     let group_id = old
         .app
         .scope(async || {
-            let user = User::find_or_fail(pip.user_id).await?;
-            let scout = Nano::factory().for_(Nano::user, &user).create().await?;
+            let user = User::find_or_fail(pip.creator_id).await?;
+            let (space_id, creator_id) = (pip.space_id, user.id);
+            let scout = Nano::factory()
+                .state(move |made, _| made.space_id(space_id).creator_id(creator_id))
+                .create()
+                .await?;
             open_conversation(&pip).await?;
             open_conversation(&scout).await?;
-            let group = groups::start(&user, "Launch", &[pip.id, scout.id])
+            let group = groups::start(pip.space_id, &user, "Launch", &[pip.id, scout.id])
                 .await?
                 .expect("a group");
             let request = json!({ "id": scout.id, "request": "Is the site up?" });
@@ -1911,7 +1992,8 @@ async fn a_group_goes_on_where_it_was() -> laravel::Result<()> {
         settle(None).await?;
 
         let group = Group::find_or_fail(group_id).await?;
-        let chat = serde_json::to_value(group_chats::load(&group).await?)?;
+        let owner = User::find_or_fail(group.creator_id).await?;
+        let chat = serde_json::to_value(group_chats::load(&group, &owner).await?)?;
         let lines = chat["lines"].as_array().expect("lines");
         assert_eq!(group.name, "Launch");
         assert_eq!(chat["members"].as_array().map(Vec::len), Some(2));

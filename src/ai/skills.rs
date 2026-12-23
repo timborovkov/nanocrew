@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use laravel::ai::{ContentPart, PendingStep, Role};
 
 use super::NanoAgent;
@@ -138,6 +140,22 @@ pub fn sent_with<'a>(said: &str, told: &'a str) -> Option<&'a str> {
     rest.split('"').next()
 }
 
+/// What the model got with a message, without the skill its writer picked. That's only theirs, so nobody
+/// else's model gets to read it.
+pub fn without<'a>(said: &str, told: &'a str) -> Cow<'a, str> {
+    const END: &str = "\n</skill>";
+
+    if sent_with(said, told).is_none() {
+        return told.into();
+    }
+
+    // The steps can't hold this themselves, so the first one is where they end...
+    let (words, rest) = told.split_at(said.len());
+    let rest = rest.split_once(END).map_or("", |(_, rest)| rest);
+
+    format!("{words}{rest}").into()
+}
+
 fn name_in(message: &str) -> Option<&str> {
     message
         .strip_prefix('/')?
@@ -176,5 +194,16 @@ mod tests {
             sent_with("/report May", &format!("(To you.)\n\n{told}")),
             Some("report")
         );
+    }
+
+    #[test]
+    fn a_picked_skill_can_be_left_out_again() {
+        let told = format!("/report May{OPENING}report\">\nSteps\n</skill>\n\nFiles sent with this message:\n- a");
+
+        assert_eq!(
+            without("/report May", &told),
+            "/report May\n\nFiles sent with this message:\n- a"
+        );
+        assert_eq!(without("/other", "/other and more"), "/other and more");
     }
 }

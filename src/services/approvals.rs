@@ -308,8 +308,8 @@ pub struct Rule {
     pub effect: Effect,
 }
 
-const IN_THEIR_HANDS: &str = "Your owner was asked to use your browser, so its page stays as it is until they answer. Do \
-    what you can without it, or tell them that you're waiting.";
+const IN_THEIR_HANDS: &str = "Someone was asked to use your browser, so its page stays as it is until they answer. Do what \
+    you can without it, or say that you're waiting.";
 
 /// What applies to a nano's actions right now.
 #[derive(Clone, Debug)]
@@ -318,6 +318,9 @@ pub struct Standing {
     pub rules: Vec<Rule>,
     /// Whether anything the model is given may have been written by a stranger.
     pub outside: bool,
+    /// Whether someone else uses the nano, or has. They can leave things where no mark follows them, such
+    /// as a file on its computer.
+    pub others: bool,
     /// The tools its connections have for it, by the name models use.
     pub connected: HashMap<String, Connected>,
     /// Where its owner opens Nanocrew.
@@ -389,6 +392,8 @@ impl Standing {
             // Nobody has looked at what it does now, so nothing its owner said before covers it...
             _ if connected.is_some_and(|tool| tool.review != Review::Seen) => Verdict::Ask,
             _ if rule == Some(ToolRule::Ask) => Verdict::Ask,
+            // Someone else could steer it to their accounts, so only the tool's own rule goes without asking...
+            _ if connected.is_some() && self.others && rule != Some(ToolRule::Allow) => Verdict::Ask,
             // The owner kept this from whoever asked for it first, so only they can lend it...
             _ if connected.is_some_and(|tool| tool.lent_to.is_some())
                 && (rule != Some(ToolRule::Allow) || self.has(RuleKind::Tool, tool, Effect::Ask)) =>
@@ -522,6 +527,7 @@ mod tests {
             mode,
             rules,
             outside,
+            others: false,
             connected: HashMap::new(),
             own_sites: HashSet::new(),
             awaits_takeover: false,
@@ -552,6 +558,21 @@ mod tests {
         };
 
         standing.decide(SEARCH, &json!({}))
+    }
+
+    #[test]
+    fn connected_tools_ask_in_every_mode_once_someone_else_uses_the_nano() {
+        for mode in MODES {
+            for (rule, verdict) in [(ToolRule::Default, Verdict::Ask), (ToolRule::Allow, Verdict::Allow)] {
+                let standing = Standing {
+                    others: true,
+                    connected: HashMap::from([(SEARCH.to_owned(), search(rule, Review::Seen))]),
+                    ..standing(mode, false, Vec::new())
+                };
+
+                assert_eq!(standing.decide(SEARCH, &json!({})), verdict, "{mode:?} {rule:?}");
+            }
+        }
     }
 
     const MODES: [ApprovalMode; 3] = [ApprovalMode::Ask, ApprovalMode::Auto, ApprovalMode::Never];

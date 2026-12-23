@@ -129,6 +129,7 @@ test('cardOf finds the card of a call without a result', () => {
 
     const card = (id: number): Card => ({
         message_id: id,
+        person: null,
         questions: [asked('run_command')],
         offer: null,
         errand: null,

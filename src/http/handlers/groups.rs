@@ -2,7 +2,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::{Sometimes, invalid};
 
-use crate::actions;
+use crate::actions::{self, spaces};
 use crate::models::{Group, GroupPolicy, User};
 use crate::services::feed::Feed;
 
@@ -49,11 +49,12 @@ pub async fn store(
     feed: Inject<Feed>,
     Valid(input): Valid<NewGroup>,
 ) -> laravel::Result<Redirect> {
-    let group = match actions::groups::start(&user, &input.name, &input.nanos).await? {
+    let space = spaces::current(&user).await?;
+    let group = match actions::groups::start(space.id, &user, &input.name, &input.nanos).await? {
         Ok(group) => group,
         Err(refusal) => invalid!("nanos" => refusal),
     };
-    feed.shared_changed(user.id);
+    feed.space_changed(space.id);
 
     Ok(redirect!(show, &group))
 }
@@ -61,7 +62,9 @@ pub async fn store(
 pub async fn show(Authenticated(user): Authenticated<User>, group: Group) -> laravel::Result<Page> {
     user.authorize(GroupPolicy::manage, &group).await?;
 
-    let chat = actions::group_chats::load(&group).await?;
+    spaces::open(&user, group.space_id).await?;
+
+    let chat = actions::group_chats::load(&group, &user).await?;
     let services = actions::connections::labels(&user).await?;
     let members = actions::groups::members(&group).await?;
     let nano_ids = members.iter().map(|(_, nano)| nano.id).collect();
@@ -81,19 +84,26 @@ pub async fn show(Authenticated(user): Authenticated<User>, group: Group) -> lar
             services => services,
             skills => skills,
             pages => pages,
+            mayDelete => user.can(GroupPolicy::delete, &group).await?,
+            isShared => spaces::is_shared(group.space_id).await?,
         },
     ))
 }
 
-pub async fn update(mut group: Group, feed: Inject<Feed>, Valid(input): Valid<EditGroup>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    mut group: Group,
+    feed: Inject<Feed>,
+    Valid(input): Valid<EditGroup>,
+) -> laravel::Result<Redirect> {
     let name = input.name.present().map(String::as_str);
     let Reseating { join, leave } = &input.nanos;
 
-    if let Err(refusal) = actions::groups::change(&mut group, name, join, leave).await? {
+    if let Err(refusal) = actions::groups::change(&mut group, &user, name, join, leave).await? {
         invalid!("nanos" => refusal);
     }
 
-    feed.shared_changed(group.user_id);
+    feed.space_changed(group.space_id);
 
     Ok(Redirect::back())
 }
@@ -103,13 +113,15 @@ pub async fn destroy(
     group: Group,
     feed: Inject<Feed>,
 ) -> laravel::Result<Redirect> {
-    user.authorize(GroupPolicy::manage, &group).await?;
+    user.authorize(GroupPolicy::delete, &group).await?;
 
-    if let Err(refusal) = actions::groups::disband(group).await? {
+    let space_id = group.space_id;
+
+    if let Err(refusal) = actions::groups::disband(group, &user).await? {
         return Err(laravel::abort_with(409, refusal));
     }
 
-    feed.shared_changed(user.id);
+    feed.space_changed(space_id);
 
     Ok(redirect!(super::nanos::index))
 }

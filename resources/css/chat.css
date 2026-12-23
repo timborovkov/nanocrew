@@ -21,7 +21,7 @@
         }
 
         > [data-from='nano'] + [data-from='nano'],
-        > [data-from='owner'] + [data-from='owner'],
+        > [data-from='owner'] + [data-from='owner']:not([data-first]),
         > [data-from='tool'] + [data-from='tool'] {
             @apply mt-1;
         }
@@ -120,11 +120,11 @@
     }
 
     [data-from='owner'] .bubble:not(:first-child),
-    [data-from='owner'] + [data-from='owner'] .bubble:first-child {
+    [data-from='owner'] + [data-from='owner']:not([data-first]) .bubble:first-child {
         @apply rounded-tr-sm;
     }
 
-    [data-from='owner']:has(+ [data-from='owner']) .bubble:last-child {
+    [data-from='owner']:has(+ [data-from='owner']:not([data-first])) .bubble:last-child {
         @apply rounded-br-sm;
     }
 

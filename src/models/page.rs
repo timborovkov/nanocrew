@@ -3,13 +3,14 @@ use laravel::db::Json;
 use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
 
-use super::{Block, Nano, User};
+use super::nano::for_maker_or_owners;
+use super::{Block, Nano, NanoPolicy, User};
 
-/// Something a nano made for its owner to read, such as a report or a dashboard.
+/// Something a nano made for people to read, such as a report or a dashboard. It belongs to its nano's
+/// space.
 #[model]
 pub struct Page {
     pub id: u64,
-    pub user_id: u64,
     pub nano_id: u64,
     pub title: String,
     /// The nano named it after it had read something from outside, so the title may be a stranger's
@@ -21,7 +22,7 @@ pub struct Page {
     /// The number of the newest revision.
     pub revision: u32,
     /// The secret part of the page's public address. Whoever has it can read the page, so only its
-    /// owner gets to see it. Empty while the page is private.
+    /// space gets to see it. Empty while the page is private.
     #[serde(skip)]
     pub share_key: Option<String>,
     /// The revision that people with the link see. Empty means the newest one, whatever it says.
@@ -80,11 +81,21 @@ pub struct PagePolicy;
 /// `actions::page_links` answers for them.
 #[policy]
 impl PagePolicy {
-    pub fn manage(user: &User, page: &Page) -> Access {
-        if user.id == page.user_id {
-            Access::allow()
-        } else {
-            Access::deny_as_not_found()
-        }
+    /// Everyone in its nano's space may read and pin it.
+    pub async fn view(user: &User, page: &Page) -> laravel::Result<Access> {
+        NanoPolicy::manage(user, &Nano::find_or_fail(page.nano_id).await?).await
+    }
+
+    /// Making it public, naming it, going back a version and deleting it.
+    pub async fn manage(user: &User, page: &Page) -> laravel::Result<Access> {
+        let nano = Nano::find_or_fail(page.nano_id).await?;
+
+        for_maker_or_owners(
+            user,
+            nano.space_id,
+            nano.creator_id,
+            "Only whoever hired its nano, or an owner of the space, can do this.",
+        )
+        .await
     }
 }

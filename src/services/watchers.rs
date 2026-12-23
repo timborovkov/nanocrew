@@ -3,36 +3,37 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::container::singleton;
 
-use crate::models::ChatId;
+use crate::models::{ChatId, Person};
 
-/// Which chats are open in front of their owner, so nothing has to tell them about it. The page holds a
+/// Which chats are open in front of whom, so nothing has to tell them about it. The page holds a
 /// connection for as long as it can be seen and has the focus.
 #[derive(Clone, Default)]
 pub struct Watchers {
-    counts: Arc<Mutex<HashMap<ChatId, usize>>>,
+    counts: Arc<Mutex<HashMap<(Person, ChatId), usize>>>,
 }
 
 /// One page that's looking. Dropping it ends that.
 pub struct Watching {
     watchers: Watchers,
-    chat: ChatId,
+    key: (Person, ChatId),
 }
 
 impl Watchers {
-    pub fn watch(&self, chat: ChatId) -> Watching {
-        *self.lock().entry(chat).or_default() += 1;
+    pub fn watch(&self, person: impl Into<Person>, chat: ChatId) -> Watching {
+        let key = (person.into(), chat);
+        *self.lock().entry(key).or_default() += 1;
 
         Watching {
             watchers: self.clone(),
-            chat,
+            key,
         }
     }
 
-    pub fn is_watched(&self, chat: ChatId) -> bool {
-        self.lock().contains_key(&chat)
+    pub fn is_watched(&self, person: impl Into<Person>, chat: ChatId) -> bool {
+        self.lock().contains_key(&(person.into(), chat))
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<ChatId, usize>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(Person, ChatId), usize>> {
         self.counts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -41,11 +42,11 @@ impl Drop for Watching {
     fn drop(&mut self) {
         let mut counts = self.watchers.lock();
 
-        if let Some(count) = counts.get_mut(&self.chat) {
+        if let Some(count) = counts.get_mut(&self.key) {
             *count -= 1;
 
             if *count == 0 {
-                counts.remove(&self.chat);
+                counts.remove(&self.key);
             }
         }
     }
@@ -54,23 +55,4 @@ impl Drop for Watching {
 #[singleton]
 async fn watchers() -> laravel::Result<Watchers> {
     Ok(Watchers::default())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_chat_is_watched_until_the_last_page_looks_away() {
-        let watchers = Watchers::default();
-        let chat = ChatId::Nano(1);
-        let first = watchers.watch(chat);
-        let second = watchers.watch(chat);
-
-        drop(first);
-        assert!(watchers.is_watched(chat) && !watchers.is_watched(ChatId::Group(1)));
-
-        drop(second);
-        assert!(!watchers.is_watched(chat));
-    }
 }

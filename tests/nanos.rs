@@ -7,10 +7,10 @@ use app::actions::runs;
 use app::actions::transcripts::Transcript;
 use app::ai::NanoAgent;
 use app::models::{Computer, Nano, Run, RunStatus, Trigger, User};
-use app::services::feed::{Feed, FeedEvent};
+use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{owner, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::model::create;
@@ -66,7 +66,7 @@ async fn run(nano: &Nano) -> laravel::Result<Run> {
 
 /// The chat as the page gets it.
 async fn chat(nano: &Nano) -> laravel::Result<serde_json::Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 async fn statuses(nano: &Nano) -> laravel::Result<Vec<RunStatus>> {
@@ -81,7 +81,7 @@ async fn statuses(nano: &Nano) -> laravel::Result<Vec<RunStatus>> {
 
 async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let factory = Nano::factory().for_(Nano::user, &user);
+    let factory = Nano::factory().of(&user);
     let nano = if trusted { factory.trusted() } else { factory }.create().await?;
 
     open_conversation(&nano).await?;
@@ -105,14 +105,13 @@ async fn a_user_hires_a_nano(app: Application) -> laravel::Result<()> {
 
     app.post("/nanos")
         .acting_as(&user)
-        .json(json!({ "name": "Pip", "job": "Sort my notes." }))
+        .json(json!({ "space_id": space_of(&user), "name": "Pip", "job": "Sort my notes." }))
         .await
         .assert_redirect();
 
     let nano = Nano::query().first_or_fail().await?;
 
-    assert_eq!((nano.user_id, nano.name.as_str()), (user.id, "Pip"));
-    assert_eq!(nano.approval_mode, None);
+    assert_eq!((nano.creator_id, nano.name.as_str()), (user.id, "Pip"));
 
     Ok(())
 }
@@ -197,7 +196,7 @@ async fn only_the_owner_hears_about_changes(app: Application) -> laravel::Result
 
     let first = events.try_recv().expect("an event");
 
-    assert_eq!(first.user_id, user.id);
+    assert_eq!(first.audience, Audience::Space(space_of(&user)));
     assert!(matches!(first.event, FeedEvent::Changed { nano_id } if nano_id == nano.id));
 
     Ok(())
@@ -346,7 +345,7 @@ async fn a_run_cut_off_by_a_restart_carries_on(app: Application) -> laravel::Res
     let chat = chat(&nano).await?;
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Completed]);
-    assert_eq!(chat["entries"][1]["failed"], true);
+    assert_eq!(chat["entries"][1]["denied"], true);
     assert_eq!(chat["entries"][2]["trigger"], "recovery");
     assert_eq!(chat["entries"][3]["text"], "Back again.");
 
@@ -360,7 +359,7 @@ async fn a_run_that_keeps_getting_cut_off_is_given_up_on(app: Application) -> la
 
     create!(Run {
         nano: &nano,
-        user_id: nano.user_id,
+        user_id: nano.creator_id,
         trigger: Trigger::Message,
         status: RunStatus::Running,
         prompt: "Hi",
@@ -410,8 +409,8 @@ async fn a_stop_sent_right_after_a_message_counts(app: Application) -> laravel::
         .script([asks_to_list_files(), Reply::text("Done.")])
         .prevent_stray_prompts();
 
-    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Look around").await?;
-    laravel::resolve::<Runner>().await?.stop(nano.id);
+    let run = runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Look around").await?;
+    laravel::resolve::<Runner>().await?.stop(nano.id, run.id);
     settle(&nano).await?;
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Stopped]);
@@ -446,7 +445,7 @@ async fn an_approval_is_used_up_before_its_command_runs(app: Application) -> lar
 
     assert!(chat(&nano).await?["cards"].as_array().is_some_and(Vec::is_empty));
 
-    laravel::resolve::<Runner>().await?.stop(nano.id);
+    laravel::resolve::<Runner>().await?.stop(nano.id, run(&nano).await?.id);
     settle(&nano).await?;
     drop(fake);
 
@@ -481,7 +480,7 @@ async fn a_message_shows_once_while_the_nano_thinks(app: Application) -> laravel
     assert_eq!(chat["entries"][0]["text"], "Look around");
     assert_eq!(chat["queued"].as_array().map(Vec::len), Some(0));
 
-    laravel::resolve::<Runner>().await?.stop(nano.id);
+    laravel::resolve::<Runner>().await?.stop(nano.id, run(&nano).await?.id);
     settle(&nano).await
 }
 
@@ -518,6 +517,7 @@ async fn deleting_a_nano_removes_its_conversation(app: Application) -> laravel::
     let user = User::factory().create().await?;
     let nano = hire(
         &user,
+        space_of(&user),
         Profile {
             name: "Pip".to_owned(),
             ..Profile::default()

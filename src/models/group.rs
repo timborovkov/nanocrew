@@ -3,15 +3,21 @@ use laravel::db::Json;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
-use super::User;
+use super::nano::{for_maker_or_owners, for_members};
+use super::{Person, User};
 use crate::actions::marks::Mark;
 
-/// A chat with several of one person's nanos.
+/// A chat with several nanos of one space, for everyone in it.
 #[model]
 pub struct Group {
     pub id: u64,
-    pub user_id: u64,
+    pub space_id: u64,
+    /// Who started it, or who took it over from someone who left.
+    pub creator_id: u64,
     pub name: String,
+    /// Who chose that name.
+    #[serde(skip)]
+    pub name_by: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -34,12 +40,15 @@ pub struct Seat {
 pub struct GroupMessage {
     pub id: u64,
     pub group_id: u64,
-    /// Who said it, while that nano still exists.
+    /// Who wrote it, or who the nano wrote it for.
+    #[serde(skip)]
+    pub user_id: Option<u64>,
+    /// Which nano said it, while that one still exists.
     pub nano_id: Option<u64>,
-    /// The nano's name when it said this. None for the owner.
+    /// The nano's name when it said this. None for a person.
     pub author: Option<String>,
     pub text: String,
-    /// The nanos the owner's message went to.
+    /// The nanos a person's message went to.
     pub recipients: Json<Vec<u64>>,
     /// What a nano may repeat in it from outside.
     #[serde(skip)]
@@ -48,15 +57,30 @@ pub struct GroupMessage {
     pub updated_at: Timestamp,
 }
 
+impl GroupMessage {
+    /// Whether it's for this person: they wrote it, or a nano wrote it when it worked for them.
+    pub fn is_theirs(&self, person: Person) -> bool {
+        self.user_id == Some(person.id())
+    }
+}
+
 pub struct GroupPolicy;
 
 #[policy]
 impl GroupPolicy {
-    pub fn manage(user: &User, group: &Group) -> Access {
-        if user.id == group.user_id {
-            Access::allow()
-        } else {
-            Access::deny_as_not_found()
-        }
+    /// Everyone in its space may.
+    pub async fn manage(user: &User, group: &Group) -> laravel::Result<Access> {
+        for_members(user, group.space_id).await
+    }
+
+    /// The others would lose the whole conversation.
+    pub async fn delete(user: &User, group: &Group) -> laravel::Result<Access> {
+        for_maker_or_owners(
+            user,
+            group.space_id,
+            group.creator_id,
+            "Only whoever started this group, or an owner of the space, can delete it.",
+        )
+        .await
     }
 }

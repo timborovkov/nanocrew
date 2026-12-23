@@ -13,6 +13,8 @@ interface Props {
     label?: string;
     /** What copying it gives, all of it, however many bubbles it's shown in. */
     text: string;
+    /** Whether it starts a row of messages, apart from what's above it. */
+    first?: boolean;
     /** Above the message, such as what it belongs to. */
     heading?: ReactNode;
     /** Above the message: what it answers. */
@@ -33,6 +35,7 @@ export default function Message({
     name,
     from,
     label,
+    first = false,
     text,
     heading,
     quote,
@@ -48,12 +51,13 @@ export default function Message({
             tabIndex={-1}
             aria-label={label ?? (isOwn ? 'Your message' : 'Nano’s message')}
             data-from={from}
+            data-first={first || undefined}
             className={cn('chat-message group/message', isOwn && 'self-end')}
         >
             {heading && (
                 <p
                     className={cn(
-                        'mb-1 flex max-w-full items-center gap-1.5 px-1 text-label text-muted-foreground',
+                        'mb-1 flex max-w-full items-center gap-1.5 px-1 text-label wrap-anywhere text-muted-foreground',
                         isOwn && 'justify-end',
                     )}
                 >

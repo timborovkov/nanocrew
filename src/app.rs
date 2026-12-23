@@ -6,9 +6,9 @@ use laravel::{Application, inertia, model};
 use serde_json::json;
 
 use crate::actions::telegram::{inbox, outbox};
-use crate::actions::{bringing, github_deliveries, nanos, places, push, routine_runs, uploads, usage};
+use crate::actions::{bringing, github_deliveries, members, nanos, places, push, routine_runs, uploads, usage};
 use crate::config::services::{Proxies, TrustedProxies};
-use crate::http::middleware::{HandleInertiaRequests, guard_shared_pages, refuse_nanos_browser};
+use crate::http::middleware::{HandleInertiaRequests, encrypt_history, guard_shared_pages, refuse_nanos_browser};
 use crate::models::User;
 use crate::routes;
 use crate::services::addresses;
@@ -97,6 +97,11 @@ pub fn configure() -> ApplicationBuilder {
                 .name("remove-leftover-computers")
                 .when(|host| host.is_server());
             ticks
+                .every(1.minute(), members::clear_deleted)
+                .name("clear-deleted-spaces")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
                 .every(3.seconds(), places::follow_setups)
                 .name("follow-place-setups")
                 .immediately()
@@ -132,6 +137,7 @@ pub fn configure() -> ApplicationBuilder {
                 web.prepend(refuse_nanos_browser);
                 web.append(guard_shared_pages);
                 web.append(inertia::middleware(HandleInertiaRequests));
+                web.append(encrypt_history);
             });
         })
 }

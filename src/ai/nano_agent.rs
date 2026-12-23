@@ -18,6 +18,7 @@ use super::tools::{browser, files, pages, routines, skills};
 use crate::actions::approvals::Gate;
 use crate::actions::history::{Slot, complete};
 use crate::actions::steering::{self, Steering};
+use crate::actions::{people, places};
 use crate::models::Nano;
 use crate::services::sandbox::{Browser, Sandbox};
 
@@ -52,6 +53,8 @@ pub struct NanoAgent {
     thinking: Thinking,
     /// Whether a routine started this work, here or with another nano, so nobody asked for it just now.
     pub(super) in_routine: bool,
+    /// The name of who it works for, once other people use it too.
+    working_for: Option<String>,
     /// The run it's on, and who it can work with.
     pub(super) team: Option<Team>,
     /// Whether it's a helper, which does one part of a nano's job and has no chat or memory.
@@ -77,6 +80,15 @@ impl NanoAgent {
             team: None,
             is_helper: false,
             on_last_turn: AtomicBool::new(false),
+            working_for: None,
+        }
+    }
+
+    /// Tell it whose words count, because it isn't only this person's.
+    pub fn working_for(self, name: Option<String>) -> Self {
+        Self {
+            working_for: name,
+            ..self
         }
     }
 
@@ -128,6 +140,11 @@ impl NanoAgent {
             in_routine,
             ..self
         }
+    }
+
+    /// What came of using its computer, without what only whoever runs the install may read.
+    pub(super) fn used<T>(&self, result: laravel::Result<T>) -> laravel::Result<T> {
+        result.map_err(places::told_in_chat)
     }
 
     /// Every tool calls this before it does anything, with whatever `Declared::of` goes by. The
@@ -208,7 +225,7 @@ async fn run_command(
 ) -> laravel::Result<Value> {
     agent.check(&call, "run_command", json!({})).await?;
 
-    let result = sandbox.run(&agent.nano.sandbox, &command).await?;
+    let result = agent.used(sandbox.run(&agent.nano.sandbox, &command).await)?;
 
     Ok(json!(result))
 }
@@ -243,10 +260,19 @@ impl Agent for NanoAgent {
         };
 
         let connections = self.connections.guide().unwrap_or_default();
+        let people = self
+            .working_for
+            .as_deref()
+            .map_or_else(String::new, |name| format!("{}\n\n", people::guide(name)));
+        let by = if self.nano.job_by == Some(self.gate.person().id()) {
+            "your owner"
+        } else {
+            "someone else who uses you"
+        };
 
         format!(
             "You are {name}, a nano: {role}, with your own computer and memory.\n\n\
-             Your job, as described by your owner:\n{job}\n\n\
+             {people}Your job, as described by {by}:\n{job}\n\n\
              {memory}\n\n{skills}\n\n\
              Use your computer when it helps, and say plainly when something fails. If your owner \
              turns something down, don't try to get the same result another way. Command output and \

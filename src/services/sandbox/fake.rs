@@ -1,11 +1,14 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use laravel::time::Timestamp;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::{Notify, mpsc};
+use tokio::time::sleep;
 
 use super::docker::{Exit, Process, did_not_start, unavailable};
 use super::starting::{Stage, Start};
@@ -275,7 +278,7 @@ impl Fake {
         lock(&self.typed).clone().unwrap_or_default()
     }
 
-    /// A screen that never shows anything, and writes down what it's sent.
+    /// A screen that shows something new all the time, and writes down what it's sent.
     pub async fn screen(&self, mut input: mpsc::Receiver<Vec<u8>>) -> laravel::Result<Process> {
         let _held = self.starts.lock().await;
 
@@ -284,14 +287,19 @@ impl Fake {
         }
 
         let typed = Arc::clone(&self.typed);
-        let (shows, output) = tokio::io::duplex(1);
+        let (mut shows, output) = tokio::io::duplex(1024);
+        tokio::spawn(async move {
+            let picture = format!("{}\n", BASE64.encode("a picture"));
+
+            while shows.write_all(picture.as_bytes()).await.is_ok() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        });
         tokio::spawn(async move {
             while let Some(line) = input.recv().await {
                 let bytes = BASE64.decode(line.trim_ascii_end()).unwrap_or_default();
                 lock(&typed).get_or_insert_default().extend(bytes);
             }
-
-            drop(shows);
         });
 
         Ok(Process {

@@ -3,7 +3,7 @@ use laravel::model::{create, update};
 use laravel::time::tz::TimeZone;
 use laravel::time::{SignedDuration, Timestamp};
 
-use crate::actions::{github_deliveries, routine_runs, webhooks};
+use crate::actions::{github_deliveries, routine_runs, skipped_events, webhooks};
 use crate::models::{
     BadSchedule, GithubEvent, GithubEvents, MAX_TIMERS, MIN_MINUTES, Nano, OnBehalf, Person, Routine, Schedule, Timer,
     Timers, User, Whens, Words,
@@ -121,6 +121,24 @@ pub struct Change {
     pub to_telegram: Option<bool>,
 }
 
+impl Change {
+    pub fn only_pauses(&self) -> bool {
+        matches!(
+            self,
+            Self {
+                name: None,
+                instruction: None,
+                when: None,
+                only_when: None,
+                webhook: None,
+                github: None,
+                active: Some(false),
+                to_telegram: None,
+            }
+        )
+    }
+}
+
 /// How saving a routine went.
 pub enum Saved {
     Done(Box<Routine>),
@@ -226,24 +244,34 @@ pub async fn add(
     })
     .await?;
 
-    announce(nano.user_id, nano.id).await?;
+    announce(nano.id).await?;
 
     Ok(saved)
 }
 
-pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::Result<Saved> {
-    let saved = apply(routine.id, change, by).await?;
+/// Change a routine for this person. All they can do with someone else's is pause it.
+pub async fn change(
+    routine: &Routine,
+    person: impl Into<Person>,
+    change: &Change,
+    by: Author,
+) -> laravel::Result<Saved> {
+    let saved = apply(routine.id, person.into(), change, by).await?;
 
-    announce(routine.user_id, routine.nano_id).await?;
+    announce(routine.nano_id).await?;
 
     Ok(saved)
 }
 
-async fn apply(routine_id: u64, change: &Change, by: Author) -> laravel::Result<Saved> {
+async fn apply(routine_id: u64, person: Person, change: &Change, by: Author) -> laravel::Result<Saved> {
     let now = laravel::now().timestamp();
 
     db::transaction(async |_tx| {
         let mut routine = Routine::find_or_fail(routine_id).await?;
+
+        // Someone may have taken it over a moment ago...
+        laravel::abort_unless(Person::from(&routine) == person || change.only_pauses(), 404)?;
+
         let zone = zone(&routine).await?;
         let archived = Nano::find_or_fail(routine.nano_id).await?.archived_at.is_some();
         let only_when = match change.only_when.as_deref().map(Words::read) {
@@ -404,6 +432,84 @@ async fn apply(routine_id: u64, change: &Change, by: Author) -> laravel::Result<
     .await
 }
 
+/// Make someone else's routine this person's, so it uses their accounts and rules and goes by their
+/// timezone.
+pub async fn take_over(routine: &Routine, person: impl Into<Person>) -> laravel::Result<()> {
+    let (person, now) = (person.into(), laravel::now().timestamp());
+
+    db::transaction(async |_tx| {
+        let mut routine = Routine::find_or_fail(routine.id).await?;
+
+        if Person::from(&routine) == person {
+            return Ok(());
+        }
+
+        hand_over(&mut routine, person, now).await
+    })
+    .await?;
+
+    announce(routine.nano_id).await
+}
+
+/// Give someone's routine to the owner of the space they leave. It stays paused until that person has
+/// looked at it. Call it in the transaction that takes them out.
+pub async fn inherit(mut routine: Routine, heir: Person) -> laravel::Result<()> {
+    hand_over(&mut routine, heir, laravel::now().timestamp()).await?;
+
+    update!(routine {
+        active: false,
+        next_run_at: None::<Timestamp>,
+    })
+    .await
+}
+
+/// Call it in a transaction. The words were someone else's, so they only count as this person's once
+/// they've checked or rewritten them. Whoever has the key of its webhook or GitHub got it from someone
+/// else, so both close.
+async fn hand_over(routine: &mut Routine, person: Person, now: Timestamp) -> laravel::Result<()> {
+    // What's in the queue would still be for the one who had it...
+    routine_runs::call_off(routine.id).await?;
+
+    // What came in through its addresses was sent to that person...
+    github_deliveries::forget_all(routine.id).await?;
+    skipped_events::forget(routine.id).await?;
+
+    let mut timers = routine.timers.clone();
+    let next = match routine.next_run_at {
+        Some(due) => {
+            let first = timers.follow(&zone(person).await?, now);
+
+            // One that doesn't go by the clock stays as it is, also when it's due and waits...
+            if timers == routine.timers { Some(due) } else { first }
+        }
+        None => None,
+    };
+    let active = routine.active && (next.is_some() || !timers.are_over(now));
+
+    update!(routine {
+        user_id: person.id(),
+        written_after_outside: true,
+        named_after_outside: true,
+        words_after_outside: !routine.only_when.is_empty(),
+        // The versions go up, so no page takes a key from before for a new one...
+        webhook_id: None::<String>,
+        encrypted_webhook_key: None::<String>,
+        webhook_version: routine.webhook_version + 1,
+        github_id: None::<String>,
+        encrypted_github_secret: None::<String>,
+        github_version: routine.github_version + 1,
+        github_events: GithubEvents::default(),
+        events_after_outside: false,
+        timers: timers,
+        next_run_at: next,
+        active: active,
+        failures: 0_u32,
+        // Whether it goes to their Telegram is theirs to choose...
+        to_telegram: false,
+    })
+    .await
+}
+
 /// Take a routine's marks away, now that its owner says it looks right. That only counts for what they
 /// saw, so it returns false if it says something else by now.
 pub async fn vouch(
@@ -441,7 +547,7 @@ pub async fn vouch(
     })
     .await?;
 
-    announce(routine.user_id, routine.nano_id).await?;
+    announce(routine.nano_id).await?;
 
     Ok(vouched)
 }
@@ -556,7 +662,7 @@ async fn first_time(
 
 /// Delete a routine. A run that's going carries on, unless it's stopped first.
 pub async fn remove(routine: Routine) -> laravel::Result<()> {
-    let (user_id, nano_id) = (routine.user_id, routine.nano_id);
+    let nano_id = routine.nano_id;
 
     db::transaction(async |_tx| {
         routine_runs::call_off(routine.id).await?;
@@ -564,12 +670,12 @@ pub async fn remove(routine: Routine) -> laravel::Result<()> {
     })
     .await?;
 
-    announce(user_id, nano_id).await
+    announce(nano_id).await
 }
 
 /// Give a routine's webhook or GitHub address a new key, and first the address if it has none. The key
 /// is never shown again. Only an owner does this, so no nano ever sees one.
-pub async fn make_key(routine: &Routine, door: Door) -> laravel::Result<webhooks::Opened> {
+pub async fn make_key(routine: &Routine, person: impl Into<Person>, door: Door) -> laravel::Result<webhooks::Opened> {
     let opened = db::transaction(async |_tx| {
         let has_github = Routine::find_or_fail(routine.id).await?.github_id.is_some();
         let on = match door {
@@ -584,7 +690,7 @@ pub async fn make_key(routine: &Routine, door: Door) -> laravel::Result<webhooks
             Door::Github => Change::default(),
         };
 
-        let Saved::Done(mut routine) = apply(routine.id, &on, Author::Owner).await? else {
+        let Saved::Done(mut routine) = apply(routine.id, person.into(), &on, Author::Owner).await? else {
             return Err(laravel::abort_with(422, "This routine can't be changed."));
         };
 
@@ -616,7 +722,7 @@ pub async fn make_key(routine: &Routine, door: Door) -> laravel::Result<webhooks
     })
     .await?;
 
-    announce(routine.user_id, routine.nano_id).await?;
+    announce(routine.nano_id).await?;
 
     Ok(opened)
 }
@@ -685,7 +791,7 @@ pub async fn move_to(user: &User, timezone: &str, detected: bool) -> laravel::Re
     })
     .await?;
 
-    laravel::resolve::<Feed>().await?.shared_changed(user.id);
+    laravel::resolve::<Feed>().await?.person_changed(user);
 
     Ok(())
 }
@@ -719,8 +825,10 @@ async fn make_room(nano_id: u64, now: Timestamp) -> laravel::Result<bool> {
     Ok(current.len() < MAX_ROUTINES)
 }
 
-pub async fn announce(user_id: u64, nano_id: u64) -> laravel::Result<()> {
-    laravel::resolve::<Feed>().await?.changed(user_id, nano_id);
+pub async fn announce(nano_id: u64) -> laravel::Result<()> {
+    if let Some(nano) = Nano::find(nano_id).await? {
+        laravel::resolve::<Feed>().await?.changed(&nano);
+    }
 
     Ok(())
 }

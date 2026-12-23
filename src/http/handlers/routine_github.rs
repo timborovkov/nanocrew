@@ -8,21 +8,21 @@ use crate::models::{Routine, RoutinePolicy, User};
 ///
 /// The secret is in this answer and nowhere else, like a webhook's key.
 pub async fn store(Authenticated(user): Authenticated<User>, routine: Routine) -> laravel::Result<Json<Value>> {
-    user.authorize(RoutinePolicy::manage, &routine).await?;
+    user.authorize(RoutinePolicy::work, &routine).await?;
 
-    let opened = routines::make_key(&routine, Door::Github).await?;
+    let opened = routines::make_key(&routine, &user, Door::Github).await?;
 
     Ok(Json(json!({ "key": opened.key, "version": opened.version })))
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, routine: Routine) -> laravel::Result<Redirect> {
-    user.authorize(RoutinePolicy::manage, &routine).await?;
+    user.authorize(RoutinePolicy::work, &routine).await?;
 
     let off = Change {
         github: Some(Vec::new()),
         ..Change::default()
     };
-    routines::change(&routine, &off, Author::Owner).await?;
+    routines::change(&routine, &user, &off, Author::Owner).await?;
 
     Ok(Redirect::back())
 }

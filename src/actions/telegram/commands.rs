@@ -2,6 +2,7 @@ use laravel::auth::Authorizable;
 use serde_json::json;
 
 use super::{accounts, replies};
+use crate::actions::spaces;
 use crate::models::{Nano, NanoPolicy, TelegramAccount, User};
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::Rich;
@@ -69,9 +70,12 @@ pub async fn usable(account: &TelegramAccount, nano_id: u64) -> laravel::Result<
     Ok(Some(nano).filter(|nano| is_allowed && nano.archived_at.is_none()))
 }
 
+/// Every nano in every space they're in.
 async fn choices(account: &TelegramAccount) -> laravel::Result<Vec<Nano>> {
+    let spaces = spaces::of(account).await?;
+
     Nano::query()
-        .filter(Nano::user_id.eq(account.user_id))
+        .filter(Nano::space_id.is_in(spaces.iter().map(|space| space.id)))
         .filter(Nano::archived_at.is_null())
         .order_by(Nano::id.asc())
         .limit(MAX_CHOICES)

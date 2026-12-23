@@ -25,7 +25,7 @@ const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
     entries,
     runs: {},
     cards: [],
-    teamwork: { exchanges: [], waiting_for: [], stuck: null },
+    teamwork: { exchanges: [], waiting_for: [], is_own: false, stuck: null },
     helpers: [],
     queued: [],
     draft: saved,
@@ -135,7 +135,7 @@ test('chatStatus says what matters most first', () => {
         outdated: false,
         lent: false,
     };
-    const card = { message_id: 3, questions: [asked], offer: null, errand: null };
+    const card = { message_id: 3, questions: [asked], person: null, offer: null, errand: null };
 
     expect(chatStatus(idle)).toBe('Ready');
     expect(chatStatus({ ...idle, teamwork: { ...idle.teamwork, waiting_for: ['Rex'] } })).toBe(

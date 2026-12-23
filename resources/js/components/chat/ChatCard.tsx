@@ -6,12 +6,12 @@ interface Props {
     label: string;
     title: ReactNode;
     /** The buttons or links under it. */
-    actions: ReactNode;
+    actions?: ReactNode;
     /** What to know before pressing one. */
     children?: ReactNode;
 }
 
-/** Something in a chat that waits for its owner, or that they can open. */
+/** Something in a chat that waits for someone, or that they can open. */
 export default function ChatCard({ id, label, title, actions, children }: Props) {
     return (
         <section
@@ -27,7 +27,7 @@ export default function ChatCard({ id, label, title, actions, children }: Props)
                     {children}
                 </div>
             )}
-            <div className="mt-3 flex flex-wrap gap-2">{actions}</div>
+            {actions && <div className="mt-3 flex flex-wrap gap-2">{actions}</div>}
         </section>
     );
 }

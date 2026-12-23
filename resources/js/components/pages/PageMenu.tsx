@@ -34,11 +34,13 @@ import { inBackground, orSay } from '@/lib/saves';
 
 interface Props {
     page: { id: number; title: string; pinned: boolean };
+    /** Whether this person may do more than pin it. */
+    mayManage: boolean;
     onError: (problem?: string) => void;
 }
 
 /** Rename, pin or delete a page. */
-export default function PageMenu({ page, onError }: Props) {
+export default function PageMenu({ page, mayManage, onError }: Props) {
     const [open, setOpen] = useState<'rename' | 'delete' | null>(null);
 
     function pin() {
@@ -65,16 +67,20 @@ export default function PageMenu({ page, onError }: Props) {
                     <EllipsisIcon />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-40">
-                    <DropdownMenuItem onClick={() => setOpen('rename')}>
-                        <PencilIcon /> Rename
-                    </DropdownMenuItem>
+                    {mayManage && (
+                        <DropdownMenuItem onClick={() => setOpen('rename')}>
+                            <PencilIcon /> Rename
+                        </DropdownMenuItem>
+                    )}
                     <DropdownMenuItem onClick={pin}>
                         {page.pinned ? <PinOffIcon /> : <PinIcon />}
                         {page.pinned ? 'Unpin' : 'Pin'}
                     </DropdownMenuItem>
-                    <DropdownMenuItem variant="destructive" onClick={() => setOpen('delete')}>
-                        <Trash2Icon /> Delete
-                    </DropdownMenuItem>
+                    {mayManage && (
+                        <DropdownMenuItem variant="destructive" onClick={() => setOpen('delete')}>
+                            <Trash2Icon /> Delete
+                        </DropdownMenuItem>
+                    )}
                 </DropdownMenuContent>
             </DropdownMenu>
             <Dialog open={open === 'rename'} onOpenChange={() => setOpen(null)}>

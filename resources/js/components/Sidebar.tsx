@@ -13,6 +13,7 @@ import type { ReactNode } from 'react';
 
 import Glyph from '@/components/Glyph';
 import GroupFace from '@/components/groups/GroupFace';
+import SpaceMenu from '@/components/spaces/SpaceMenu';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
 import {
@@ -64,6 +65,7 @@ export default function Sidebar({ className }: { className?: string }) {
                     </DropdownMenuContent>
                 </DropdownMenu>
             </header>
+            <SpaceMenu />
             <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
                 {props.crew.map((member) => (
                     <li key={member.id}>

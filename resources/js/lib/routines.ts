@@ -26,7 +26,7 @@ export function currentRun({ runs }: Routine): RoutineRun | undefined {
 
 /** Whether something outside Nanocrew can start it. */
 export function takesEvents(routine?: Routine): boolean {
-    return !!routine && (routine.webhook_id !== null || routine.github_id !== null);
+    return !!routine && (routine.has_webhook || routine.has_github);
 }
 
 /** The line under a routine's name. */
@@ -35,7 +35,7 @@ export function summarise(routine: Routine): string {
         return 'Paused after 5 failed runs in a row';
     }
 
-    const doors = [routine.webhook_id && 'webhook', routine.github_id && 'GitHub']
+    const doors = [routine.has_webhook && 'webhook', routine.has_github && 'GitHub']
         .filter(Boolean)
         .join(' or ');
 

@@ -3,7 +3,7 @@ use laravel::prelude::*;
 
 use super::skills::{refuse, saved};
 use crate::actions::skills::{self, Author, Contents};
-use crate::actions::starter_skills;
+use crate::actions::{spaces, starter_skills};
 use crate::models::User;
 
 #[laravel::input]
@@ -18,7 +18,7 @@ pub struct NewStarter {
 }
 
 /// Show all of a starter skill. Nothing is saved.
-pub async fn show(Params(name): Params<String>) -> laravel::Result<Page> {
+pub async fn show(Authenticated(user): Authenticated<User>, Params(name): Params<String>) -> laravel::Result<Page> {
     let contents = find(&name)?;
 
     Ok(inertia::render(
@@ -26,6 +26,7 @@ pub async fn show(Params(name): Params<String>) -> laravel::Result<Page> {
         props! {
             fingerprint => contents.fingerprint(),
             contents => contents,
+            nanos => spaces::choices(&user).await?,
         },
     ))
 }

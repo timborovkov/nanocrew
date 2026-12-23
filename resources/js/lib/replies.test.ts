@@ -26,8 +26,9 @@ test('a quote says who wrote it, or that it’s gone', () => {
     const quote = (original: Parameters<typeof quoteText>[0]['original']) =>
         quoteText({ key: '4-0', original }, 'Pip');
 
-    expect(quote({ by: 'user', forwarded: false, text: 'Hi' })).toBe('You: Hi');
-    expect(quote({ by: 'user', forwarded: true, text: 'Hi' })).toBe('Forwarded: Hi');
-    expect(quote({ by: 'assistant', forwarded: false, text: 'Hi' })).toBe('Pip: Hi');
+    expect(quote({ by: 'user', writer: null, forwarded: false, text: 'Hi' })).toBe('You: Hi');
+    expect(quote({ by: 'user', writer: null, forwarded: true, text: 'Hi' })).toBe('Forwarded: Hi');
+    expect(quote({ by: 'assistant', writer: null, forwarded: false, text: 'Hi' })).toBe('Pip: Hi');
+    expect(quote({ by: 'user', writer: 'Ben', forwarded: false, text: 'Hi' })).toBe('Ben: Hi');
     expect(quote(null)).toContain('removed');
 });

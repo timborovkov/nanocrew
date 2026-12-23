@@ -858,7 +858,7 @@ async fn follow() -> laravel::Result<()> {
 #[laravel::test]
 async fn connecting_makes_a_snapshot_and_shows_how_far_it_is(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    Nano::factory().for_(Nano::user, &user).create().await?;
+    Nano::factory().of(&user).create().await?;
     let config = laravel::config().section::<SandboxConfig>().clone();
     let sandbox = app.swap(Sandbox::docker(SandboxConfig::clone(&config)).recorded());
     let daytona = Daytona::ready();

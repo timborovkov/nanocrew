@@ -1,7 +1,7 @@
 import type { VisitOptions } from '@inertiajs/core';
 import { router } from '@inertiajs/react';
 
-import ConfirmButton from '@/components/ConfirmButton';
+import ResetButton from '@/components/computer/ResetButton';
 import { Button } from '@/components/ui/button';
 import type { Computer, Nano } from '@/lib/types';
 import { isStarting } from '@/lib/workspace';
@@ -42,16 +42,11 @@ export default function ComputerButtons({ nano, computer, archived, busy, visit,
                 </Button>
             )}
             {!archived && (
-                <ConfirmButton
-                    label="Reset"
-                    title={`Reset ${nano.name}’s computer?`}
-                    action="Reset computer"
+                <ResetButton
+                    nano={nano}
                     disabled={busy || starting}
                     onConfirm={() => router.delete(url, { ...visit, onSuccess: onReset })}
-                >
-                    This deletes every file on it, everything installed on it, and its screenshots.
-                    Its browser is signed out everywhere. Its chat and memory stay.
-                </ConfirmButton>
+                />
             )}
         </>
     );

@@ -187,6 +187,18 @@ function Picture({ nano, computer }: { nano: Nano; computer: Computer }) {
     // Taking control can start a newer computer, which must not close what it was taken with...
     const [using, setUsing] = useState(false);
 
+    if (!using && computer.used_by) {
+        return (
+            <div
+                role="status"
+                className="flex aspect-8/5 flex-col items-center justify-center rounded-xl border bg-muted p-4 text-center text-body-sm text-muted-foreground"
+            >
+                <p className="max-w-full wrap-anywhere">{computer.used_by} is using the browser.</p>
+                <p>You’ll see it again when they’re done.</p>
+            </div>
+        );
+    }
+
     if (using || (computer.state === 'on' && computer.browser === 'ready')) {
         return <LiveScreen nano={nano} using={using} onUse={setUsing} />;
     }

@@ -59,13 +59,17 @@ pub async fn store(
             ..Change::default()
         };
 
-        return reply(routines::change(routine, &change, Author::Owner).await?);
+        return reply(routines::change(routine, &user, &change, Author::Owner).await?);
     }
 
     reply(saved)
 }
 
-pub async fn update(routine: Routine, Valid(input): Valid<EditRoutine>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    routine: Routine,
+    Valid(input): Valid<EditRoutine>,
+) -> laravel::Result<Redirect> {
     let change = Change {
         name: input.name.present().cloned(),
         instruction: input.instruction.present().cloned(),
@@ -77,7 +81,12 @@ pub async fn update(routine: Routine, Valid(input): Valid<EditRoutine>) -> larav
         to_telegram: input.to_telegram.present().copied(),
     };
 
-    reply(routines::change(&routine, &change, Author::Owner).await?)
+    // Taking it over is a choice of its own, so a page that's behind can't do it by saving...
+    if !change.only_pauses() {
+        user.authorize(RoutinePolicy::work, &routine).await?;
+    }
+
+    reply(routines::change(&routine, &user, &change, Author::Owner).await?)
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, routine: Routine) -> laravel::Result<Redirect> {

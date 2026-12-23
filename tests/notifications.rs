@@ -2,16 +2,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{groups, nanos, routine_runs, routines, runs};
+use app::actions::{groups, members, nano_choices, nanos, routine_runs, routines, runs};
 use app::ai::NanoAgent;
 use app::models::{
-    ChatId, Nano, Notify, PushKey, PushMessage, PushSubscription, Routine, TelegramAccount, TelegramOutgoing, Trigger,
-    User,
+    ApprovalMode, ChatId, Nano, Notify, Person, PushKey, PushMessage, PushSubscription, Routine, SpaceMember,
+    TelegramAccount, TelegramOutgoing, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::services::watchers::Watchers;
-use app::testing::owner;
+use app::testing::{owner, space_of};
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, Request};
@@ -40,7 +40,7 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
 
 async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let factory = Nano::factory().for_(Nano::user, &user);
+    let factory = Nano::factory().of(&user);
     let mut nano = if trusted { factory.trusted() } else { factory }.create().await?;
 
     update!(nano { name: "Ada" }).await?;
@@ -50,7 +50,7 @@ async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
 }
 
 async fn another(user: &User, name: &str) -> laravel::Result<Nano> {
-    let mut nano = Nano::factory().for_(Nano::user, user).trusted().create().await?;
+    let mut nano = Nano::factory().of(user).trusted().create().await?;
     update!(nano { name: name }).await?;
     open_conversation(&nano).await?;
 
@@ -76,9 +76,13 @@ async fn subscribe(app: &Application, user: &User) -> laravel::Result<PushSubscr
 
 /// Work that takes a while, so it counts as long.
 async fn long_work(app: &Application, nano: &Nano) -> laravel::Result<()> {
+    long_work_for(app, nano, owner(nano).await?).await
+}
+
+async fn long_work_for(app: &Application, nano: &Nano, person: impl Into<Person>) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
     let held = runner.reserve(nano.id);
-    runs::enqueue(nano, owner(nano).await?, Trigger::Message, "Take your time").await?;
+    runs::enqueue(nano, person, Trigger::Message, "Take your time").await?;
     app.travel(2.minutes());
     drop(held);
     runs::start(nano).await?;
@@ -194,11 +198,10 @@ async fn each_nano_has_its_own_choice(app: Application) -> laravel::Result<()> {
     assert_eq!(queued().await?[0]["body"], json!("A nano needs your answer."));
 
     PushMessage::query().delete().await?;
-    runs::stop(&nano, owner(&nano).await?).await?;
+    runs::stop(&nano, &user).await?;
     choose("nothing").await.assert_redirect();
-    let quiet = Nano::find_or_fail(nano.id).await?;
-    assert_eq!(quiet.notify, Notify::Nothing);
-    long_work(&app, &quiet).await?;
+    assert_eq!(nano_choices::of(&nano, &user).await?.notify, Notify::Nothing);
+    long_work(&app, &nano).await?;
     assert!(queued().await?.is_empty());
 
     Ok(())
@@ -210,7 +213,9 @@ async fn an_open_chat_needs_no_notification(app: Application) -> laravel::Result
     let (user, nano) = nano(true).await?;
     subscribe(&app, &user).await?;
 
-    let watching = laravel::resolve::<Watchers>().await?.watch(ChatId::Nano(nano.id));
+    let watching = laravel::resolve::<Watchers>()
+        .await?
+        .watch(&user, ChatId::Nano(nano.id));
     long_work(&app, &nano).await?;
     assert!(queued().await?.is_empty());
 
@@ -222,28 +227,74 @@ async fn an_open_chat_needs_no_notification(app: Application) -> laravel::Result
 }
 
 #[laravel::test]
+async fn everyone_in_a_space_hears_about_their_own_work(app: Application) -> laravel::Result<()> {
+    let _model = NanoAgent::fake().reply_with(|_| "Done.".to_owned());
+    let (ann, nano) = nano(true).await?;
+    let ben = User::factory().create().await?;
+    app::testing::join(&ben, nano.space_id).await?;
+    nano_choices::set_mode(&nano, &ben, Some(ApprovalMode::Never)).await?;
+    let anns = subscribe(&app, &ann).await?;
+    app.post("/settings/notifications/devices")
+        .acting_as(&ben)
+        .json(browser("https://push.test/send/ben"))
+        .await
+        .assert_redirect();
+    let heard = async || PushMessage::query().pluck(PushMessage::push_subscription_id).await;
+
+    // Ben looking at the chat, or wanting to hear nothing, says nothing about Ann...
+    let watching = laravel::resolve::<Watchers>().await?.watch(&ben, ChatId::Nano(nano.id));
+    app.patch(format!("/nanos/{}", nano.id))
+        .acting_as(&ben)
+        .json(json!({ "notify": "nothing" }))
+        .await
+        .assert_redirect();
+    long_work(&app, &nano).await?;
+    assert_eq!(heard().await?, [anns.id]);
+    drop(watching);
+    long_work_for(&app, &nano, &ben).await?;
+    assert_eq!(heard().await?, [anns.id]);
+
+    nano_choices::set_notify(&nano, &ben, Notify::Everything).await?;
+    long_work_for(&app, &nano, &ben).await?;
+    assert_eq!(heard().await?.len(), 2);
+
+    // What's still on its way to someone who leaves would name the nano...
+    create!(TelegramAccount {
+        user_id: ben.id,
+        telegram_id: 77,
+        name: "@ben",
+        nano_id: Some(nano.id),
+        notices: true,
+    })
+    .await?;
+    let ben = SpaceMember::query()
+        .filter(SpaceMember::user_id.eq(ben.id) & SpaceMember::space_id.eq(nano.space_id))
+        .first_or_fail()
+        .await?;
+    members::remove(&ben, &ann).await?;
+    assert_eq!(heard().await?, [anns.id]);
+    assert_eq!(TelegramAccount::query().first_or_fail().await?.nano_id, None);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn only_the_owner_can_say_a_chat_is_open(app: Application) -> laravel::Result<()> {
     let (owner, nano) = nano(true).await?;
     let second = another(&owner, "Bo").await?;
     let other = User::factory().create().await?;
     let watch = format!("/nanos/{}/watch", nano.id);
 
-    let group = groups::start(&owner, "Launch", &[nano.id, second.id])
+    let group = groups::start(nano.space_id, &owner, "Launch", &[nano.id, second.id])
         .await?
         .expect("a group");
     let watch_group = format!("/groups/{}/watch", group.id);
 
-    for watch in [&watch, &watch_group] {
+    for (watch, chat) in [(&watch, ChatId::Nano(nano.id)), (&watch_group, ChatId::Group(group.id))] {
         app.get(watch).await.assert_unauthorized();
         app.get(watch).acting_as(&other).await.assert_not_found();
+        assert!(!laravel::resolve::<Watchers>().await?.is_watched(&other, chat));
     }
-
-    assert!(
-        !laravel::resolve::<Watchers>()
-            .await?
-            .is_watched(ChatId::Group(group.id))
-    );
-    assert!(!laravel::resolve::<Watchers>().await?.is_watched(ChatId::Nano(nano.id)));
 
     Ok(())
 }
@@ -648,7 +699,7 @@ async fn a_group_is_told_once_when_everyone_is_done(app: Application) -> laravel
     let user = show_words(user).await?;
     let bo = another(&user, "Bo").await?;
     subscribe(&app, &user).await?;
-    let group = groups::start(&user, "Launch", &[ada.id, bo.id])
+    let group = groups::start(space_of(&user), &user, "Launch", &[ada.id, bo.id])
         .await?
         .expect("a group");
     let say = async || {
@@ -678,7 +729,9 @@ async fn a_group_is_told_once_when_everyone_is_done(app: Application) -> laravel
     long(&app, &[&ada, &bo], say).await?;
     assert!(queued().await?.is_empty());
 
-    let _watching = laravel::resolve::<Watchers>().await?.watch(ChatId::Group(group.id));
+    let _watching = laravel::resolve::<Watchers>()
+        .await?
+        .watch(&user, ChatId::Group(group.id));
     let _model = NanoAgent::fake().reply("One.").reply("Two.");
     long(&app, &[&ada, &bo], say).await?;
     assert!(queued().await?.is_empty());
@@ -693,12 +746,12 @@ async fn a_question_in_a_group_leads_there(app: Application) -> laravel::Result<
     let user = show_words(user).await?;
     let bo = another(&user, "Bo").await?;
     subscribe(&app, &user).await?;
-    let group = groups::start(&user, "Launch", &[ada.id, bo.id])
+    let group = groups::start(space_of(&user), &user, "Launch", &[ada.id, bo.id])
         .await?
         .expect("a group");
 
     // Its own chat is open, but that isn't where it asks...
-    let _watching = laravel::resolve::<Watchers>().await?.watch(ChatId::Nano(ada.id));
+    let _watching = laravel::resolve::<Watchers>().await?.watch(&user, ChatId::Nano(ada.id));
     groups::post(&group, &user, "@Ada look around", &[ada.id])
         .await?
         .expect("sent");

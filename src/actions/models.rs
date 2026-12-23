@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use super::chatgpt;
 use crate::ai::chosen_model::{self, access};
-use crate::models::{ListedModel, ModelConnection, Nano, Provider, User};
+use crate::models::{ListedModel, ModelConnection, NanoChoice, Provider, User};
 use crate::services::addresses::Address;
 use crate::services::providers::{Access, Connected, Refusal};
 
@@ -39,6 +39,8 @@ pub struct MainModel {
     name: Option<String>,
     /// The one in `.env`, if it can be used.
     server: Option<String>,
+    /// Whether there's one in `.env` that only others may use.
+    server_is_closed: bool,
 }
 
 /// Someone's pick from the list, or an ID they typed.
@@ -47,36 +49,44 @@ pub struct Choice {
     pub model: String,
 }
 
-pub fn main_model(user: &User) -> MainModel {
-    let server = chosen_model::server_model();
+pub async fn main_model(user: &User) -> laravel::Result<MainModel> {
+    let server = chosen_model::server_model_for(user).await?;
+    let server_is_closed = is_closed(server.as_ref());
 
-    match user.model_connection_id.zip(user.model_name.clone()) {
+    Ok(match user.model_connection_id.zip(user.model_name.clone()) {
         Some((connection_id, name)) => MainModel {
             connection_id: Some(connection_id),
             name: Some(name),
             server,
+            server_is_closed,
         },
         None => MainModel {
             connection_id: None,
             name: server.clone(),
             server,
+            server_is_closed,
         },
-    }
+    })
 }
 
 /// The model that checks actions on Auto. Empty until someone picks one, and again when it's gone.
-pub fn approval_model(user: &User) -> MainModel {
-    let server = chosen_model::server_model();
+pub async fn approval_model(user: &User) -> laravel::Result<MainModel> {
+    let server = chosen_model::server_model_for(user).await?;
     let name = user
         .approval_model_name
         .clone()
         .filter(|name| user.approval_connection_id.is_some() || server.as_ref() == Some(name));
 
-    MainModel {
+    Ok(MainModel {
         connection_id: user.approval_connection_id,
         name,
+        server_is_closed: is_closed(server.as_ref()),
         server,
-    }
+    })
+}
+
+fn is_closed(server: Option<&String>) -> bool {
+    server.is_none() && chosen_model::server_model().is_some()
 }
 
 pub async fn cards(user_id: u64) -> laravel::Result<Vec<ConnectionCard>> {
@@ -298,8 +308,8 @@ async fn forget(connection: ModelConnection) -> laravel::Result<()> {
             .approval_model_name(None::<String>)
             .await?;
 
-        Nano::query()
-            .filter(Nano::model_connection_id.eq(connection.id))
+        NanoChoice::query()
+            .filter(NanoChoice::model_connection_id.eq(connection.id))
             .update()
             .model_connection_id(None::<u64>)
             .model_name(None::<String>)

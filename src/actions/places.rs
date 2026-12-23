@@ -16,11 +16,12 @@ use serde::Serialize;
 use tokio::time::timeout;
 
 use super::bringing::{self, Progress};
+use super::spaces;
 use crate::config::services::RailwayConfig;
-use crate::models::{Computer, ComputerPlace, Nano, Place, User};
+use crate::models::{Computer, ComputerPlace, Nano, Person, Place, User};
 use crate::services::feed::Feed;
 use crate::services::runner::{Runner, Worker};
-use crate::services::sandbox::{Build, Key, Sandbox};
+use crate::services::sandbox::{Build, Key, Sandbox, UNAVAILABLE};
 
 /// The shortest key that still keeps most of itself secret when its last characters are shown.
 const MIN_HINTED_KEY: usize = 12;
@@ -46,7 +47,7 @@ pub struct PlaceCard {
     problem: Option<String>,
     /// How many computers were made here and not removed.
     computers: usize,
-    /// How many of them belong to other people's nanos.
+    /// How many of them belong to nanos of spaces the owner isn't in.
     others: usize,
     /// How far their files are, unless nanos use them now.
     files: Option<Progress>,
@@ -208,7 +209,7 @@ pub async fn cards(owner: &User, sandbox: &Sandbox) -> laravel::Result<Vec<Place
 /// The computers in a place.
 struct Left {
     computers: usize,
-    /// Those of other people's nanos.
+    /// Those of nanos in spaces the owner isn't in.
     others: usize,
 }
 
@@ -217,8 +218,9 @@ async fn left_in(place: Place, owner: &User, sandbox: &Sandbox) -> laravel::Resu
     // It removes its computer by itself...
     computers.retain(|computer| !sandbox.is_trying_out(&computer.sandbox));
 
+    let own: Vec<u64> = spaces::nanos_of(owner).await?.iter().map(|nano| nano.id).collect();
     let others: HashSet<String> = Nano::query()
-        .filter(Nano::user_id.ne(owner.id))
+        .filter(Nano::id.is_not_in(own))
         .get()
         .await?
         .into_iter()
@@ -452,8 +454,10 @@ pub async fn follow_setups(
             Err(problem) => sandbox.block(place.place, &problem),
         }
 
-        if let Some(user_id) = place.set_up_by {
-            feed.shared_changed(user_id);
+        if let Some(user_id) = place.set_up_by
+            && let Some(user) = User::find(user_id).await?
+        {
+            feed.person_changed(&user);
         }
     }
 
@@ -576,16 +580,17 @@ async fn while_nanos_rest<Refused: From<Refusal>>(
     let busy = hold_all(&mut held, runner).await;
 
     let result = match busy {
-        // Someone else's nano is none of the owner's business...
-        Ok(Some(nano)) if nano.user_id == owner.id => Ok(Err(Refusal(format!(
-            "{} is working. Stop it first, or wait until it's done.",
-            nano.name
-        ))
-        .into())),
-        Ok(Some(_)) => Ok(Err(Refusal::new(
-            "Someone else's nano is working. Try again when it's done.",
-        )
-        .into())),
+        // One of a space they aren't in is none of the owner's business...
+        Ok(Some(nano)) => spaces::role(owner, nano.space_id).await.map(|role| {
+            Err(match role {
+                Some(_) => Refusal(format!(
+                    "{} is working. Stop it first, or wait until it's done.",
+                    nano.name
+                )),
+                None => Refusal::new("Someone else's nano is working. Try again when it's done."),
+            }
+            .into())
+        }),
         Ok(None) => {
             let _closed = sandbox.close();
             change().await
@@ -594,17 +599,17 @@ async fn while_nanos_rest<Refused: From<Refusal>>(
     };
 
     // Messages sent meanwhile are waiting for this...
-    for (nano_id, (user_id, worker)) in held {
+    for (nano_id, (nano, worker)) in held {
         drop(worker);
         runner.wake(nano_id)?;
-        feed.changed(user_id, nano_id);
+        feed.changed(&nano);
     }
 
     result
 }
 
 /// Reserve every nano. Returns one that's working, if there is one.
-async fn hold_all(held: &mut HashMap<u64, (u64, Worker)>, runner: &Runner) -> laravel::Result<Option<Nano>> {
+async fn hold_all(held: &mut HashMap<u64, (Nano, Worker)>, runner: &Runner) -> laravel::Result<Option<Nano>> {
     loop {
         let before = held.len();
 
@@ -616,7 +621,7 @@ async fn hold_all(held: &mut HashMap<u64, (u64, Worker)>, runner: &Runner) -> la
             let Some(worker) = runner.reserve(nano.id) else {
                 return Ok(Some(nano));
             };
-            held.insert(nano.id, (nano.user_id, worker));
+            held.insert(nano.id, (nano, worker));
         }
 
         // Someone may have hired another one meanwhile...
@@ -710,6 +715,37 @@ pub async fn clear(place: Place, sandbox: &Sandbox) -> laravel::Result<Result<()
             explain(error)
         ))),
     })
+}
+
+/// What someone who uses a nano hears when its computer can't be used. What a provider says can be about
+/// the account, so that's only for whoever runs the install.
+pub async fn told(error: laravel::Error, person: impl Into<Person>) -> laravel::Error {
+    if error.status() != UNAVAILABLE {
+        return error;
+    }
+
+    match User::runs_install(person.into().id()).await {
+        Ok(true) => error,
+        Ok(false) => without_reason(),
+        Err(failed) => failed,
+    }
+}
+
+/// The same for what a nano hears. It may repeat that to anyone who's ever in its space, so it only learns
+/// where the reason is.
+pub fn told_in_chat(error: laravel::Error) -> laravel::Error {
+    if error.status() == UNAVAILABLE {
+        without_reason()
+    } else {
+        error
+    }
+}
+
+fn without_reason() -> laravel::Error {
+    laravel::abort_with(
+        UNAVAILABLE,
+        "The computer isn't available. Whoever set up Nanocrew can see why, in the nano's Computer panel.",
+    )
 }
 
 /// What went wrong, for the owner. Our own faults are only logged.

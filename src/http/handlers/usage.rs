@@ -19,14 +19,16 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(shown): Query
         model: shown.model,
     };
 
+    let user_id = user.id;
+
     Ok(inertia::render(
         "Settings/Usage",
         props! {
-            usage => inertia::lazy(async move || usage::report(user.id, selection).await),
-            plans => inertia::lazy(async move || usage::plans(user.id).await),
-            keys => inertia::lazy(async move || usage::limited_keys(user.id).await),
+            usage => inertia::lazy(async move || usage::report(&user, selection).await),
+            plans => inertia::lazy(async move || usage::plans(user_id).await),
+            keys => inertia::lazy(async move || usage::limited_keys(user_id).await),
             // Asks the provider, so the page doesn't wait for it...
-            allowances => inertia::defer(async move || usage::allowances(user.id).await),
+            allowances => inertia::defer(async move || usage::allowances(user_id).await),
         },
     ))
 }

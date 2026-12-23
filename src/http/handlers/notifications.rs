@@ -40,7 +40,7 @@ pub async fn update(
         private_notifications: input.private
     })
     .await?;
-    feed.shared_changed(user.id);
+    feed.person_changed(&user);
 
     Ok(Redirect::back())
 }
