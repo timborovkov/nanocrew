@@ -12,6 +12,7 @@ mod files;
 mod places;
 mod railway;
 mod remote;
+mod screen;
 mod starting;
 
 use std::collections::{HashMap, HashSet};
@@ -32,6 +33,7 @@ pub use bring::Bringing;
 pub use browser::{Act, Browser, Page, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 pub use places::{Build, Key};
+pub use screen::{Screen, ScreenInput};
 pub use starting::Stage;
 
 use crate::config::services::SandboxConfig;
@@ -64,7 +66,7 @@ pub struct Sandbox {
 
 /// How computers work in one place.
 enum Mode {
-    Docker(Docker),
+    Docker(Arc<Docker>),
     Fake(Fake),
 }
 

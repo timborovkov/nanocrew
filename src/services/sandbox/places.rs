@@ -90,13 +90,13 @@ impl Key {
             Place::E2b => Host::Remote(Remote::E2b(Arc::new(self.e2b(&client)))),
         };
 
-        Mode::Docker(Docker::new(config, host))
+        Mode::Docker(Arc::new(Docker::new(config, host)))
     }
 }
 
 impl Places {
     pub fn local(config: SandboxConfig) -> Self {
-        let docker = Mode::Docker(Docker::new(config, Host::Local));
+        let docker = Mode::Docker(Arc::new(Docker::new(config, Host::Local)));
 
         Self {
             chosen: Place::Local,

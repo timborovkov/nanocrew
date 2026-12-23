@@ -10,6 +10,7 @@ const PAGES: { href: string; label: string; forOwner?: boolean }[] = [
     { href: '/settings/appearance', label: 'Appearance' },
     { href: '/settings/connections', label: 'Connections' },
     { href: '/settings/memory', label: 'Memory' },
+    { href: '/settings/skills', label: 'Skills' },
     { href: '/settings/models', label: 'Models' },
     // It counts for the whole install, so only whoever runs that sees it...
     { href: '/settings/computers', label: 'Computers', forOwner: true },

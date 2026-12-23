@@ -1,0 +1,49 @@
+use laravel::inertia::{self, Page as View, props};
+use laravel::prelude::*;
+
+use super::pages::serve;
+use crate::actions::page_links::{self, Shared};
+use crate::models::{Page, PagePolicy, User};
+
+#[laravel::input]
+#[validate(authorize(PagePolicy::manage, route))]
+pub struct ShareInput {
+    /// The version its owner was looking at.
+    pub revision: u32,
+    /// Whether the link shows every new version by itself.
+    pub follows: bool,
+}
+
+/// Turn the link on, or change what it shows.
+pub async fn update(page: Page, Valid(input): Valid<ShareInput>) -> laravel::Result<Redirect> {
+    page_links::share(&page, input.revision, input.follows).await?;
+
+    Ok(Redirect::back())
+}
+
+pub async fn destroy(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Redirect> {
+    user.authorize(PagePolicy::manage, &page).await?;
+
+    page_links::stop(&page).await?;
+
+    Ok(Redirect::back())
+}
+
+/// The page, for whoever has the link. What isn't in here doesn't reach them: not who made it, nor
+/// whether there are other versions.
+pub async fn show(Params(key): Params<String>) -> laravel::Result<View> {
+    let Shared { title, revision } = page_links::open(&key).await?;
+
+    Ok(inertia::render(
+        "Pages/Shared",
+        props! {
+            title => title,
+            blocks => revision.blocks.0,
+            savedAt => revision.created_at,
+        },
+    ))
+}
+
+pub async fn picture(Params((key, picture)): Params<(String, String)>) -> laravel::Result<Response> {
+    Ok(serve(page_links::picture(&key, &picture).await?))
+}

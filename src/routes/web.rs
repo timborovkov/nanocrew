@@ -1,16 +1,19 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::{LimitUploads, Timeout};
+use laravel::http::middleware::{LimitUploads, PreventRequestForgery, Timeout};
 use laravel::prelude::*;
+use laravel::session::StartSession;
 
 use crate::actions::sign_ins;
 use crate::http::handlers::{
     approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computer_places, computers,
     connection_checks, connection_sign_ins, connection_tests, connection_tools, connections, feed, files, images,
-    memories, messages, model_choices, model_connections, nanos, notifications, old_files, place_computers,
-    place_files, place_keys, place_tests, push_subscriptions, registrations, routine_runs, routine_webhooks, routines,
-    screenshots, sessions, settings, shared_memories, stops, telegram_accounts, telegram_bots, telegram_codes,
+    memories, messages, model_choices, model_connections, nanos, notifications, old_files, page_links, page_versions,
+    pages, place_computers, place_files, place_keys, place_tests, push_subscriptions, registrations, routine_runs,
+    routine_webhooks, routines, screens, screenshots, sessions, settings, shared_memories, skill_imports,
+    skill_settings, skill_updates, skill_vouches, skills, stops, telegram_accounts, telegram_bots, telegram_codes,
     timezones, uploads, usage, vouches, watches,
 };
+use crate::http::middleware::{limit_pictures, limit_visits};
 use crate::services::chatgpt::CALLBACK_PATH;
 
 pub fn routes(route: &mut Router) {
@@ -59,6 +62,7 @@ pub fn routes(route: &mut Router) {
             .delete("/nanos/{nano}/files", files::destroy)
             .middleware(Timeout::after(2.minutes()));
         route.get("/nanos/{nano}/files/image", images::show);
+        route.get("/nanos/{nano}/screen", screens::show);
         route.get("/nanos/{nano}/screenshots/{screenshot}", screenshots::show);
         route.post("/nanos/{nano}/archive", archives::store);
         route.delete("/nanos/{nano}/archive", archives::destroy);
@@ -75,10 +79,33 @@ pub fn routes(route: &mut Router) {
         route.post("/routines/{routine}/webhook", routine_webhooks::store);
         route.delete("/routines/{routine}/webhook", routine_webhooks::destroy);
 
+        route.get("/pages/{page}", pages::show);
+        route.patch("/pages/{page}", pages::update);
+        route.delete("/pages/{page}", pages::destroy);
+        route.get("/pages/{page}/pictures/{picture}", pages::picture);
+        route.post("/pages/{page}/versions", page_versions::store);
+        route.put("/pages/{page}/link", page_links::update);
+        route.delete("/pages/{page}/link", page_links::destroy);
+
         route.get("/settings", settings::index);
         route.get("/settings/appearance", settings::appearance);
         route.get("/settings/memory", shared_memories::index);
         route.post("/settings/memory", shared_memories::store);
+        route.get("/settings/skills", skills::index);
+        route.post("/settings/skills", skills::store);
+        route.get("/settings/skills/new", skills::create);
+        route.get("/settings/skills/{skill}", skills::show);
+        route.put("/settings/skills/{skill}", skills::update);
+        route.patch("/settings/skills/{skill}", skill_settings::update);
+        route.delete("/settings/skills/{skill}", skills::destroy);
+        route.post("/settings/skills/{skill}/vouch", skill_vouches::store);
+        // GitHub may take its time...
+        route.middleware(Timeout::after(2.minutes())).group(|route| {
+            route.get("/settings/skills/github", skill_imports::create);
+            route.post("/settings/skills/github", skill_imports::store);
+            route.get("/settings/skills/{skill}/update", skill_updates::show);
+            route.put("/settings/skills/{skill}/update", skill_updates::update);
+        });
         route.get("/settings/usage", usage::index);
         route.get("/settings/models", model_connections::index);
         route.post("/settings/models", model_connections::store);
@@ -139,6 +166,18 @@ pub fn routes(route: &mut Router) {
         route.delete("/settings/connections/{mcp_server}", connections::destroy);
         route.put("/settings/connections/{mcp_server}/tools", connection_tools::update);
     });
+
+    // For whoever has the link. `guard_shared_pages` adds what these answer with. A visit leaves
+    // nothing behind, neither here nor in a cookie...
+    route
+        .without_middleware::<PreventRequestForgery>()
+        .without_middleware::<StartSession>()
+        .group(|route| {
+            route.get("/p/{key}", page_links::show).middleware(limit_visits);
+            route
+                .get("/p/{key}/pictures/{picture}", page_links::picture)
+                .middleware(limit_pictures);
+        });
 
     // Read by the servers people sign in to, which have no account here...
     route.get(sign_ins::DOCUMENT_PATH, connection_sign_ins::document);

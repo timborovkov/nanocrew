@@ -59,6 +59,9 @@ describe('settleStreaming', () => {
         ['closes inline code', 'Run `ls', 'Run `ls`'],
         ['leaves stars in code alone', 'Run `a ** b` now', 'Run `a ** b` now'],
         ['shows the text of a half link', 'See [the docs](https://a.te', 'See the docs'],
+        ['shows the text of only the last link', '[a](b) [c](d', '[a](b) c'],
+        ['hides a half image in a link', '[![a cat](https://a.te', '['],
+        ['leaves brackets that are no link', 'Take [one] or [two', 'Take [one] or [two'],
         ['hides a half image', 'See ![a cat](https://a.te', 'See '],
         ['holds back a table heading', 'Here:\n\n| a | b |', 'Here:\n\n'],
         ['holds back a half divider', '| a | b |\n| --', ''],
@@ -99,6 +102,16 @@ describe('settleStreaming', () => {
         const start = performance.now();
 
         expect(settleStreaming(text)).toBe(text);
+        expect(performance.now() - start).toBeLessThan(500);
+    });
+
+    test('gets through any number of brackets without freezing the page', () => {
+        const start = performance.now();
+
+        for (const brackets of ['[', '![', '[a](']) {
+            settleStreaming(`${brackets.repeat(190_000 / brackets.length)})`);
+        }
+
         expect(performance.now() - start).toBeLessThan(500);
     });
 

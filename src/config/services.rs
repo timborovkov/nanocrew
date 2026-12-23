@@ -54,6 +54,16 @@ pub struct Connections {
     pub own_network: bool,
 }
 
+/// Where skills from GitHub are read. Only change these to use a mirror.
+#[derive(Debug, Clone, Section)]
+pub struct GitHub {
+    #[env("GITHUB_API_URL", default = "https://api.github.com")]
+    pub api: String,
+
+    #[env("GITHUB_RAW_URL", default = "https://raw.githubusercontent.com")]
+    pub raw: String,
+}
+
 #[derive(Debug, Clone, Section)]
 pub struct Telegram {
     /// Where Telegram answers. Only someone with a Bot API server of their own changes it.
