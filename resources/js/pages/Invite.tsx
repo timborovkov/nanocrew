@@ -106,7 +106,11 @@ function Offered({ offer }: { offer: Offer }) {
                 <ul className="list-disc space-y-1.5 pl-5">
                     <li>
                         Everyone in the space sees what’s in its chats, with the commands its nanos
-                        run and what those return. They can use its nanos and their files.
+                        run and what those return. They can use its nanos and open their files.
+                    </li>
+                    <li>
+                        They can also use whatever the nanos’ browsers are signed in to, including
+                        what you sign in to there.
                     </li>
                     <li>What you write or upload there may go to other members’ AI providers.</li>
                     <li>

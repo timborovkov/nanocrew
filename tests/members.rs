@@ -6,8 +6,8 @@ use app::actions::transcripts::Transcript;
 use app::actions::{chats, members, memories, nano_choices, runs, spaces};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, Memory, Nano, NanoChoice, Person, Role, Routine, Run, RunStatus, Space, SpaceMember, Trigger, User,
-    When,
+    ApprovalMode, Memory, Nano, NanoChoice, Person, Role, Routine, Run, RunStatus, Space, SpaceMember, TelegramAccount,
+    TelegramCode, TelegramOutgoing, Trigger, User, When,
 };
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
@@ -15,7 +15,7 @@ use app::services::sandbox::Sandbox;
 use app::testing::join;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
-use laravel::model::update;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
@@ -253,6 +253,79 @@ async fn what_a_leaver_was_asked_never_happens(app: Application) -> laravel::Res
         .await
         .assert_not_found();
     assert!(sandbox.commands().is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn telegram_forgets_the_nanos_of_a_space_someone_is_no_longer_in(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+
+    for is_deleted in [false, true] {
+        let Home { ann, ben, cat, nano } = home().await?;
+        let bens = Nano::factory().of(&ben).create().await?;
+
+        for person in [&ben, &cat] {
+            let chat_id = i64::try_from(person.id).expect("a small number");
+            create!(TelegramAccount {
+                user_id: person.id,
+                telegram_id: chat_id,
+                name: "@someone",
+                nano_id: Some(nano.id),
+                notices: true,
+            })
+            .await?;
+            create!(TelegramCode {
+                user_id: person.id,
+                nano_id: nano.id,
+                hash: format!("code {}", person.id),
+                expires_at: laravel::now().timestamp(),
+            })
+            .await?;
+
+            for nano_id in [nano.id, bens.id] {
+                create!(TelegramOutgoing {
+                    chat_id: chat_id,
+                    method: "sendMessage",
+                    body: "{}",
+                    nano_id: Some(nano_id),
+                })
+                .await?;
+            }
+        }
+
+        // The nano they chose, how many codes they have, and the nanos with something left to say...
+        let left = async |person: &User| -> laravel::Result<(Option<u64>, u64, Vec<Option<u64>>)> {
+            let account = TelegramAccount::query()
+                .filter(TelegramAccount::user_id.eq(person.id))
+                .first_or_fail()
+                .await?;
+            let codes = TelegramCode::query()
+                .filter(TelegramCode::user_id.eq(person.id))
+                .count()
+                .await?;
+            let unsent = TelegramOutgoing::query()
+                .filter(TelegramOutgoing::chat_id.eq(account.telegram_id))
+                .order_by(TelegramOutgoing::id.asc())
+                .pluck(TelegramOutgoing::nano_id)
+                .await?;
+
+            Ok((account.nano_id, codes, unsent))
+        };
+        let all = (Some(nano.id), 1, vec![Some(nano.id), Some(bens.id)]);
+        let without = (None, 0, vec![Some(bens.id)]);
+
+        if is_deleted {
+            spaces::create("Another", &ann).await?;
+            let space = Space::find_or_fail(nano.space_id).await?;
+            assert!(members::delete_space(&space, &ann).await?);
+        } else {
+            assert!(members::remove(&member(&ben, nano.space_id).await?, &ann).await?);
+        }
+
+        assert_eq!(left(&ben).await?, without);
+        assert_eq!(left(&cat).await?, if is_deleted { without } else { all });
+    }
 
     Ok(())
 }
