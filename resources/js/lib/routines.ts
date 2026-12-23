@@ -6,6 +6,7 @@ export interface RoutineForm {
     name: string;
     instruction: string;
     when: When;
+    to_telegram: boolean;
 }
 
 /** The run a routine is on, or that waits for its turn. */
@@ -97,6 +98,10 @@ export function changes(before: RoutineForm, after: RoutineForm): Partial<Routin
 
     if (JSON.stringify(after.when) !== JSON.stringify(before.when)) {
         changed.when = after.when;
+    }
+
+    if (after.to_telegram !== before.to_telegram) {
+        changed.to_telegram = after.to_telegram;
     }
 
     return changed;

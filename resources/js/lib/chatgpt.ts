@@ -3,6 +3,11 @@ export function isReturnAddress(text: string): boolean {
     const address = text.trim();
     let url: URL;
 
+    // Two pasted after each other...
+    if (address.split('://').length > 2) {
+        return false;
+    }
+
     try {
         // Some browsers leave the start off when it's copied...
         url = new URL(address.includes('://') ? address : `http://${address}`);

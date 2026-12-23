@@ -1,0 +1,306 @@
+use laravel::db;
+use laravel::db::Json;
+use laravel::model::{create, update};
+use serde_json::{Value, json};
+
+use super::{chat_address, replies};
+use crate::actions::approvals::{self, Question};
+use crate::actions::runs::{self, Answer};
+use crate::actions::transcripts::Transcript;
+use crate::models::{Nano, Review, Run, RunStatus, TelegramAccount, TelegramCard};
+use crate::services::hidden::reveal;
+use crate::services::telegram::format::{MOST_UNITS, Rich};
+
+/// What the buttons on a card send, before its token: allow, deny and show.
+pub const ACTIONS: [&str; 3] = ["a", "d", "s"];
+
+/// What a pressed button led to.
+pub enum Pressed {
+    Answered(Box<Nano>, &'static str),
+    Shown,
+    /// It was answered before, or the nano asks something else by now.
+    Over,
+}
+
+/// What a run waits for its owner to say yes to.
+pub async fn questions(run: &Run, nano: &Nano) -> laravel::Result<Vec<Question>> {
+    let pending = Transcript::load(nano).await?.pending_approvals();
+
+    approvals::questions(nano, run, pending).await
+}
+
+/// Ask someone in Telegram. A `covered` card says nothing until they press a button, so it gives
+/// nothing away on a locked screen.
+pub async fn ask(account: &TelegramAccount, run: &Run, nano: &Nano, covered: bool) -> laravel::Result<()> {
+    let transcript = Transcript::load(nano).await?;
+    let Some(message_id) = transcript.latest_reply() else {
+        return Ok(());
+    };
+    let asked = approvals::questions(nano, run, transcript.pending_approvals()).await?;
+
+    // Whatever this run asked before is settled...
+    for older in open().filter(TelegramCard::run_id.eq(run.id)).get().await? {
+        settle(older, account.telegram_id, "No longer waiting").await?;
+    }
+
+    let card = create!(TelegramCard {
+        telegram_account_id: account.id,
+        run_id: run.id,
+        message_id: message_id,
+        calls: Json(asked.iter().map(|question| question.id.clone()).collect::<Vec<_>>()),
+        token: laravel::str::random(32),
+    })
+    .await?;
+
+    let mut body;
+
+    if covered {
+        body = replies::message(account.telegram_id, &Rich::plain("A nano needs your answer."));
+        body["reply_markup"] = buttons(&[("Show", format!("s:{}", card.token))]);
+    } else {
+        body = shown(account, nano, &card, run, &asked);
+    }
+
+    replies::put(account.telegram_id, "sendMessage", &body, Some(nano.id), Some(&card)).await
+}
+
+/// A card with everything it asks about. If that's too much for one message there are no buttons,
+/// because nobody should say yes to something they can't see all of.
+fn shown(account: &TelegramAccount, nano: &Nano, card: &TelegramCard, run: &Run, asked: &[Question]) -> Value {
+    let mut text = describe(nano, asked);
+    let held = run
+        .review
+        .as_ref()
+        .map_or(0, |reviewed| reviewed.len().saturating_sub(asked.len()));
+
+    if held > 0 {
+        text.push(&format!("\n\n{held} more in the same step also wait for your answer."));
+    }
+
+    // Nothing here can run any more, and saying so takes more room than a button has...
+    let is_lost = asked.iter().all(|question| question.outdated);
+
+    if text.len() > MOST_UNITS || is_lost {
+        let mut short = Rich::default();
+        short.push_bold(&format!("{} needs your answer", reveal(&nano.name)));
+        short.push(&if is_lost {
+            format!(
+                "\nThe tool it asked about changed or went away. Open the chat: {}",
+                chat_address(nano)
+            )
+        } else {
+            format!(
+                "\nIt’s too long to show here. Look at it in the app: {}",
+                chat_address(nano)
+            )
+        });
+
+        return replies::message(account.telegram_id, &short);
+    }
+
+    let mut body = replies::message(account.telegram_id, &text);
+    body["reply_markup"] = buttons(&[
+        ("Allow once", format!("a:{}", card.token)),
+        ("Deny", format!("d:{}", card.token)),
+    ]);
+
+    body
+}
+
+fn describe(nano: &Nano, asked: &[Question]) -> Rich {
+    let mut text = Rich::default();
+    text.push_bold(&format!("{} needs your answer", reveal(&nano.name)));
+
+    for question in asked {
+        text.push("\n\n");
+        text.push(&name(question));
+
+        if let Some(entry) = &question.entry {
+            let place = if entry.shared { "Shared memory" } else { "Its memory" };
+            text.push(&format!("\n{place} says now:\n"));
+            text.push_block(&reveal(&entry.text));
+        }
+
+        let inputs = readable(&question.arguments);
+
+        if !inputs.is_empty() {
+            text.push("\n");
+            text.push_block(&inputs);
+        }
+
+        if question.outdated {
+            text.push("\nThis tool changed or went away, so it won’t be used.");
+        } else if question
+            .connected
+            .as_ref()
+            .is_some_and(|tool| tool.review != Review::Seen)
+        {
+            text.push("\nThis tool is new or changed, and you haven’t looked at it yet.");
+        }
+
+        if let Some(reason) = &question.reason {
+            text.push(&format!("\n{}", reveal(reason)));
+        }
+    }
+
+    text
+}
+
+/// What a call does, in a few words. The exact inputs are always beside it.
+pub fn name(question: &Question) -> String {
+    if let Some(tool) = &question.connected {
+        return format!("Use {} ({})", reveal(&tool.server), reveal(&question.tool));
+    }
+
+    match question.tool.as_str() {
+        "run_command" => "Run a command",
+        "write_file" => "Write a file",
+        "edit_file" => "Edit a file",
+        "open_page" => "Open a web page",
+        "click" => "Click on a web page",
+        "type_text" => "Type on a web page",
+        "remember" => "Save to memory",
+        "correct_memory" => "Correct memory",
+        "forget_memory" => "Delete from memory",
+        "create_routine" => "Set up a routine",
+        "change_routine" => "Change a routine",
+        "delete_routine" => "Delete a routine",
+        other => return format!("Use {}", reveal(other)),
+    }
+    .to_owned()
+}
+
+/// Every input as `name: value`, as `readable` in `resources/js/lib/tools.ts` writes them.
+fn readable(inputs: &Value) -> String {
+    let Some(inputs) = inputs.as_object() else {
+        return if inputs.is_null() {
+            String::new()
+        } else {
+            reveal(&inputs.to_string())
+        };
+    };
+    let lines = inputs.iter().map(|(name, value)| {
+        let value = match value {
+            Value::String(text) => text.clone(),
+            other => serde_json::to_string_pretty(other).unwrap_or_default(),
+        };
+        let (name, value) = (reveal(name), reveal(&value));
+
+        // Indented, so a value can't pass for another input...
+        if value.contains('\n') {
+            format!("{name}:\n    {}", value.replace('\n', "\n    "))
+        } else {
+            format!("{name}: {value}")
+        }
+    });
+
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+fn buttons(row: &[(&str, String)]) -> Value {
+    let row: Vec<_> = row
+        .iter()
+        .map(|(text, data)| json!({ "text": text, "callback_data": data }))
+        .collect();
+
+    json!({ "inline_keyboard": [row] })
+}
+
+fn open() -> db::Builder<TelegramCard> {
+    TelegramCard::query().filter(TelegramCard::settled.eq(false))
+}
+
+/// What the button `action` on a card does, for the person whose card it is. Do it in a transaction.
+pub async fn press(account: &TelegramAccount, action: &str, token: &str) -> laravel::Result<Pressed> {
+    let card = open()
+        .filter(TelegramCard::token.eq(token.to_owned()))
+        .filter(TelegramCard::telegram_account_id.eq(account.id))
+        .first()
+        .await?;
+    let Some(card) = card else {
+        return Ok(Pressed::Over);
+    };
+
+    let run = Run::find_or_fail(card.run_id).await?;
+    let nano = Nano::find_or_fail(run.nano_id).await?;
+
+    if nano.user_id != account.user_id || !still_asks(&card, &run, &nano).await? {
+        settle(card, account.telegram_id, "No longer waiting").await?;
+
+        return Ok(Pressed::Over);
+    }
+
+    if action == "s" {
+        let asked = questions(&run, &nano).await?;
+        let mut body = shown(account, &nano, &card, &run, &asked);
+        body["message_id"] = json!(card.sent_as);
+        replies::put(account.telegram_id, "editMessageText", &body, Some(nano.id), None).await?;
+
+        return Ok(Pressed::Shown);
+    }
+
+    let (answer, label) = if action == "a" {
+        (Answer::Once, "Allowed once")
+    } else {
+        (Answer::No, "Denied")
+    };
+
+    if !runs::record_answer(&nano, card.message_id, &card.calls, answer).await? {
+        settle(card, account.telegram_id, "No longer waiting").await?;
+
+        return Ok(Pressed::Over);
+    }
+
+    settle(card, account.telegram_id, label).await?;
+
+    Ok(Pressed::Answered(Box::new(nano), label))
+}
+
+async fn still_asks(card: &TelegramCard, run: &Run, nano: &Nano) -> laravel::Result<bool> {
+    Ok(run.status == RunStatus::Waiting && Transcript::load(nano).await?.latest_reply() == Some(card.message_id))
+}
+
+/// Take the buttons off a card, and say how it went in their place.
+async fn settle(mut card: TelegramCard, chat_id: i64, label: &str) -> laravel::Result<()> {
+    // One that hasn't left yet doesn't have to...
+    if card.sent_as.is_none() {
+        db::table("telegram_outgoing")
+            .filter(db::col("telegram_card_id").eq(card.id))
+            .delete()
+            .await?;
+    }
+
+    if let Some(message_id) = card.sent_as {
+        clear_buttons(chat_id, message_id, label).await?;
+    }
+
+    update!(card { settled: true }).await
+}
+
+pub async fn clear_buttons(chat_id: i64, message_id: i64, label: &str) -> laravel::Result<()> {
+    let body = json!({
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "reply_markup": buttons(&[(label, "x:".to_owned())]),
+    });
+
+    replies::put(chat_id, "editMessageReplyMarkup", &body, None, None).await
+}
+
+/// Take the buttons off cards that were answered in the app, or whose run was stopped.
+pub async fn close_settled() -> laravel::Result<()> {
+    let waiting = Run::query()
+        .filter(Run::status.eq(RunStatus::Waiting))
+        .pluck(Run::id)
+        .await?;
+
+    for card in open().get().await? {
+        if !waiting.contains(&card.run_id)
+            && let Some(account) = TelegramAccount::find(card.telegram_account_id).await?
+        {
+            db::transaction(async |_tx| settle(card, account.telegram_id, "No longer waiting").await).await?;
+        }
+    }
+
+    Ok(())
+}
