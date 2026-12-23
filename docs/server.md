@@ -58,7 +58,7 @@ Leave `COMPOSE_PROFILES` out, and let your proxy pass requests on to `127.0.0.1:
 TRUSTED_PROXIES=10.213.47.1
 ```
 
-Without it, everyone seems to have the same address, and one person guessing webhook keys counts for all who guess. Nanocrew believes what these addresses say about where a request comes from, so list only your own.
+Without it, everyone seems to have the same address, and one person guessing webhook keys counts for all who guess, and visits to shared pages have no limit. Nanocrew believes what these addresses say about where a request comes from, so list only your own.
 
 If something on your network already uses `10.213.47.0/24`, change the addresses at the end of `compose.yaml`, and Caddy's.
 
