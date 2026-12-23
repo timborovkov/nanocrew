@@ -31,27 +31,42 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 
 Not built yet: chats with several nanos.
 
-## Run it
+## Install it
 
-You need [Rust](https://rustup.rs), [Bun 1.5](https://bun.com), Docker, and an API key for a model provider, a ChatGPT plan, or a server such as [Ollama](https://ollama.com).
+You need [Docker](https://docs.docker.com/get-started/get-docker/), and an API key for a model provider, a ChatGPT plan, or a server such as [Ollama](https://ollama.com). `docker compose version` has to say 2.24 or newer. On Windows, run the commands in [WSL](https://docs.docker.com/desktop/features/wsl/), not in PowerShell.
+
+There's no release to download yet, so for now you build it from source. That needs 4 GB of free memory and 10 GB of disk space, and takes about 10 minutes on four cores.
 
 ```sh
 git clone https://github.com/timborovkov/nanocrew && cd nanocrew
-bun install && bun run build
-cp .env.example .env
+printf 'COMPOSE_FILE=compose.yaml:compose.build.yaml\nCOMPOSE_PATH_SEPARATOR=:\n' >> .env
+chmod 600 .env
+docker compose up --build --detach --wait
 ```
 
-Then:
+The lines in `.env` make every `docker compose` command use your own build.
+
+Once there's a release, this is all it takes. Until then, it fails because there's nothing to download:
 
 ```sh
-cargo run -- key:generate
-cargo run -- migrate
-cargo run -- serve
+mkdir nanocrew && cd nanocrew
+curl -fsSLO https://raw.githubusercontent.com/timborovkov/nanocrew/main/compose.yaml
+docker compose up --detach --wait
 ```
 
-Open <http://localhost:8000> and sign up. The first account owns the install, and sign-up closes after that.
+Open <http://localhost:8000> and sign up. The first account owns the install, and sign-up closes after that. Then connect a model in Settings, under Models. Ollama on the same machine is at `http://host.docker.internal:11434/v1`, once it [listens on more than localhost](https://docs.ollama.com/faq).
 
-Connect a model in Settings, under Models. For a default that everyone on the install can use, put a key in `.env` as `ANTHROPIC_API_KEY`, or change `AI_PROVIDER`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
+Nanocrew controls Docker on your machine, to give each nano a container. **That amounts to root on the machine**, so run it only where that's fine.
+
+- [Run it on a server](docs/server.md), with HTTPS and a firewall for nanos
+- [Run it on Railway](#run-it-on-railway)
+- [Back up and restore](docs/backups.md)
+- [Update it](docs/updates.md)
+- [Run it from source](#develop)
+
+Settings go in a file called `.env` beside `compose.yaml`. It can hold secrets, so run `chmod 600 .env` once, and only you can read it. After you change it, run `docker compose up --detach --wait` again. If something else uses port 8000, set `NANOCREW_PORT` to another one there.
+
+Install it once per machine. A second folder with the same `compose.yaml` controls the same Nanocrew, not another one.
 
 To use a ChatGPT plan, choose ChatGPT plan under Add provider and sign in. This uses OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source), which is a preview. OpenAI only sends you back to `127.0.0.1`, so if Nanocrew runs on another machine, your browser ends up at a page that can't load. Copy that page's address into Nanocrew to finish. A paid or hosted service built on Nanocrew needs OpenAI's approval first.
 
@@ -71,15 +86,7 @@ The standard image is plain Debian, and a nano without internet access can't ins
 docker build --tag nanocrew-computer docker/computer
 ```
 
-Then set `SANDBOX_IMAGE=nanocrew-computer` in `.env` and restart. Rebuild it now and then with `--pull --no-cache` added, to get security updates. Nanos move to the new image the next time they use their computer.
-
-### Behind a reverse proxy
-
-If nginx, Caddy or a load balancer sits in front, set `TRUSTED_PROXIES` in `.env` to its address or network, like `127.0.0.1` or `10.0.0.0/8`, with commas between several. Without it, everyone seems to come from the same address, so one person guessing webhook keys counts for all who guess, and visits to shared pages have no limit. List only your own proxies, because Nanocrew believes what they say about where a request comes from. `*` trusts whatever connects, so use it only if nothing else can reach the port.
-
-### Update it
-
-Only one server can use a database at a time. A new one waits up to 30 seconds for the old one to stop, and then refuses to start. Commands like `migrate` work beside a running server.
+This needs a copy of this repository. Then set `SANDBOX_IMAGE=nanocrew-computer` in `.env` and restart. Rebuild it now and then with `--pull --no-cache` added, to get security updates. Nanos move to the new image the next time they use their computer.
 
 ### Telegram
 
@@ -93,7 +100,7 @@ Browsers only allow these over HTTPS or on `localhost`. Turn them on in Settings
 
 ### Give nanos a browser
 
-The standard image has no browser, and no network to browse. Build `nanocrew-computer` as above, which has one. Then set these in `.env` and restart.
+The standard image has no browser, and no network to browse. Build `nanocrew-computer` as above, which has one. Then set these in `.env` and restart. On a server, [set up the firewall first](docs/server.md#nanos-with-internet-access) and use its network instead of `bridge`.
 
 ```sh
 SANDBOX_IMAGE=nanocrew-computer
@@ -144,14 +151,14 @@ Each machine has 2 processors, 4 GB of memory and a 10 GB disk. It's stopped aft
 ```sh
 APP_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
 TRUSTED_PROXIES=*
+# Something long and random that only you know. Without it, nobody can sign up.
+SIGN_UP_CODE=
 # Optional, for nanos with more tools and a browser.
 SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
 # Optional, to give nanos internet access, which the browser needs.
 SANDBOX_NETWORK=bridge
 SANDBOX_MEMORY=1g
 ```
-
-Add `SIGN_UP_CODE` too, with something long and random that only you know.
 
 4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`, or enter it in Settings, under Computers, once you've signed up. Nanos can chat without it, but have no computer.
 5. Give the service a domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
@@ -168,7 +175,7 @@ A nano keeps the version of `SANDBOX_IMAGE` its sandbox first downloaded. For a 
 
 Nanos run commands a model wrote, so treat this as software for you and people you trust.
 
-- Containers start with no network, no Linux capabilities, and memory, CPU and process limits. `SANDBOX_NETWORK=bridge` gives them internet access. A nano can then also reach the machine it runs on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. Block those with firewall rules on the host, in Docker's `DOCKER-USER` chain and in `INPUT`, before you turn this on somewhere that matters.
+- Containers start with no network, no Linux capabilities, and memory, CPU and process limits. `SANDBOX_NETWORK=bridge` gives them internet access. A nano can then also reach the machine it runs on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. [Block those](docs/server.md#nanos-with-internet-access) before you turn this on somewhere that matters.
 - Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking. On Never ask, what it saves to memory, and the routines and skills it writes, aren't checked either, so a page could plant something there for later chats and, through shared memory and skills, for your other nanos. Such memories are marked on the Memory page, such routines in their panel, and such skills in Settings, until you keep, edit or delete them.
 - On Auto a model decides, and it can be wrong. It asks you when it isn't sure, fails or takes too long.
 - Blocking a site covers the sites under it too. The nano's browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page, and can sign it out of some sites. A command can still reach it when the container has internet access.
@@ -191,17 +198,32 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 
 ## Develop
 
+You need [Rust](https://rustup.rs), [Bun 1.5](https://bun.com) and Docker.
+
+```sh
+git clone https://github.com/timborovkov/nanocrew && cd nanocrew
+bun install && bun run build
+cp .env.example .env
+cargo run -- key:generate
+cargo run -- migrate
+cargo run -- serve
+```
+
+Open <http://localhost:8000>. For a default model that everyone on the install can use, put a key in `.env` as `ANTHROPIC_API_KEY`, or change `AI_PROVIDER`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
+
+To work on it:
+
 ```sh
 bun run hooks   # install the git hooks, once
 bun run dev
 ```
 
-| Check                              | Command                                                                                                     |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Rust format and lint               | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`                                            |
-| Rust tests                         | `cargo test`, or `cargo test -- --include-ignored` to include real containers, with the browser image built |
-| Everything in the frontend         | `bun run verify`                                                                                            |
-| Dependency licences and advisories | `cargo deny check`, `bun audit`                                                                             |
+| Check                              | Command                                                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Rust format and lint               | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`                                             |
+| Rust tests                         | `cargo test`, or `cargo test -- --include-ignored` to include real containers, with the computer image built |
+| Everything in the frontend         | `bun run verify`                                                                                             |
+| Dependency licences and advisories | `cargo deny check`, `bun audit`                                                                              |
 
 The frontend checks include [React Doctor](https://react.doctor), which has to report nothing at all. CI runs all of these, and `main` only takes pull requests that pass.
 
