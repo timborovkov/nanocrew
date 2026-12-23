@@ -28,6 +28,8 @@ pub struct Chat {
     starting_computer: bool,
     /// Why the latest run failed, until the next one starts.
     error: Option<String>,
+    /// What there is to know about it if it didn't.
+    note: Option<String>,
 }
 
 /// The calls of one step that wait for one answer.
@@ -111,7 +113,13 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
         .order_by(Run::updated_at.desc())
         .order_by(Run::id.desc())
         .first()
-        .await?;
+        .await?
+        .filter(|_| !working);
+    let (error, note) = match latest {
+        Some(run) if run.status == RunStatus::Completed => (None, run.error),
+        Some(run) => (why_it_failed(run), None),
+        None => (None, None),
+    };
 
     Ok(Chat {
         entries: transcript.entries(&files, &quotes, &transcript.hidden(nano).await?),
@@ -130,7 +138,8 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
             })
             .collect(),
         draft: runner.draft(nano.id),
-        error: latest.filter(|_| !working).and_then(why_it_failed),
+        error,
+        note,
     })
 }
 

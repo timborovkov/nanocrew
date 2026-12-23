@@ -548,6 +548,20 @@ async fn a_nano_tells_the_time_where_its_person_is(_app: Application) -> laravel
 }
 
 #[laravel::test]
+async fn a_message_is_dated_where_it_was_sent_from(_app: Application) -> laravel::Result<()> {
+    let (ann, ben, nano) = shared().await?;
+    let (ann, ben) = (in_zone(ann, "Asia/Tokyo").await?, in_zone(ben, "Asia/Kolkata").await?);
+
+    for (person, offset) in [(&ann, "Asia/Tokyo"), (&ben, "Asia/Kolkata")] {
+        let agent = NanoAgent::fake().script([Reply::text("Hello.")]);
+        say(&nano, person, "Hi").await?;
+        agent.assert_prompted(|prompt| prompt.text.ends_with(&format!("{offset}]")));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_nano_only_changes_the_routines_of_who_it_works_for(_app: Application) -> laravel::Result<()> {
     let (ann, ben, mut nano) = shared().await?;
     update!(nano {

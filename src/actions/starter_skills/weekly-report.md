@@ -4,7 +4,7 @@ A short report on the past week that your owner can read in a minute. It needs n
 
 1. Settle which week it is about: the last seven days, unless your owner says otherwise. `list_routines` also tells you today's date where they are.
 2. Open the latest report in `reports/`, if there is one. See what was stuck then and what was planned for this week.
-3. Collect what happened. Look at this chat, your memory, files that changed in the last seven days, and your connected services. Messages in this chat don't show when they were sent. Count something only if a date, a file or the last report places it in this week. Otherwise ask.
+3. Collect what happened. Look at this chat, your memory, files that changed in the last seven days, and your connected services. Your owner's newer messages in this chat say when they were sent. Count something only if that, a date, a file or the last report places it in this week. Otherwise ask.
 4. Write the report, with these parts:
     - **In short:** how the week went, in one or two sentences.
     - **Done:** up to five results, the most important first. Say what came of the work, not how much work it was.
