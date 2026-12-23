@@ -71,6 +71,8 @@ You have either everything from before or everything from the backup, never a mi
 
 What a killed restore leaves behind only takes up space: a folder called `.unfinished-…` or `.restoring` in `storage/app`, and volumes for the nanos it was unpacking. The next restore removes them. Don't delete the folders yourself: they say which volumes to remove, and `.restoring` can hold the key.
 
+If the backup is in place but something it replaced couldn't be deleted, `restore` says so, with the commands to delete it. The next restore tries again.
+
 ### If the key doesn't match
 
 If you set `APP_KEY` yourself and it isn't the backup's, nothing is restored. Take it out of `.env` to use the backup's key, or read that with `tar --extract --to-stdout --file nanocrew-….tar app.key`.

@@ -347,18 +347,20 @@ pub async fn restore(
     let cleared = clear_leftovers(&home, sandbox.workspaces(), now.sandboxes()).await;
     switched?;
 
-    // The backup is in place by now, so this is no reason to call it failed...
+    // The backup is in place by now, so nothing from here on is a reason to call it failed...
     if let Err(error) = cleared {
         warnings.push(format!(
-            "The backup is in place, but not everything it replaced could be deleted. The next restore tries again. \
-             {error}"
+            "The backup is in place, but cleaning up after it failed. {error}"
         ));
+        warnings.extend(left_behind(&home, &now.sandboxes()));
     }
 
-    for path in files_in(&uploads)? {
-        if !now.uploads.contains(&inside(&uploads, &path)) {
-            fs::remove_file(path)?;
-        }
+    if let Err(error) = remove_old_files(&uploads, &now) {
+        warnings.push(format!(
+            "The backup is in place, but files sent to the replaced nanos may still be in {}. The server removes them \
+             later. {error}",
+            uploads.display()
+        ));
     }
 
     Ok(Restored {
@@ -477,29 +479,79 @@ async fn clear_leftovers(home: &Path, workspaces: Option<Workspaces>, used: BTre
     let home = home.to_path_buf();
 
     task::spawn_blocking(move || {
-        for entry in fs::read_dir(home)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-
-            if !name.starts_with(UNFINISHED) && name != READY {
-                continue;
-            }
-
-            let volumes = fs::read_to_string(entry.path().join(VOLUMES)).unwrap_or_default();
-
-            for volume in volumes.lines().filter(|name| is_sandbox(name) && !used.contains(*name)) {
+        for folder in leftovers_in(&home)? {
+            for volume in volumes_of(&folder, &used) {
                 if let Some(workspaces) = &workspaces {
-                    workspaces.remove(volume)?;
+                    workspaces.remove(&volume)?;
                 }
             }
 
-            fs::remove_dir_all(entry.path())?;
+            fs::remove_dir_all(folder)?;
         }
 
         Ok(())
     })
     .await?
+}
+
+/// The folders restores left beside the database.
+fn leftovers_in(home: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut folders = Vec::new();
+
+    for entry in fs::read_dir(home)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+
+        if name.starts_with(UNFINISHED) || name == READY {
+            folders.push(entry.path());
+        }
+    }
+
+    Ok(folders)
+}
+
+/// The volumes a restore made or replaced, without those in `used`.
+fn volumes_of(folder: &Path, used: &BTreeSet<String>) -> Vec<String> {
+    fs::read_to_string(folder.join(VOLUMES))
+        .unwrap_or_default()
+        .lines()
+        .filter(|name| is_sandbox(name) && !used.contains(*name))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What to tell the owner when those couldn't all be removed.
+fn left_behind(home: &Path, used: &BTreeSet<String>) -> Option<String> {
+    let folders = leftovers_in(home).ok().filter(|folders| !folders.is_empty())?;
+    let volumes: Vec<String> = folders.iter().flat_map(|folder| volumes_of(folder, used)).collect();
+    let folders: Vec<String> = folders.iter().map(|folder| folder.display().to_string()).collect();
+    let mut said = "The next restore removes what's left. To do it yourself:".to_owned();
+
+    if !volumes.is_empty() {
+        let names = volumes.join(" ");
+        said.push_str(&format!(
+            " the replaced nanos' files are in Docker volumes, so run `docker rm --force {names}` and `docker volume \
+             rm --force {names}`. Then"
+        ));
+    }
+
+    said.push_str(&format!(
+        " delete {}, which can hold a copy of your data.",
+        folders.join(" and ")
+    ));
+
+    Some(said)
+}
+
+fn remove_old_files(uploads: &Path, now: &Contents) -> io::Result<()> {
+    for path in files_in(uploads)? {
+        if !now.uploads.contains(&inside(uploads, &path)) {
+            fs::remove_file(path)?;
+        }
+    }
+
+    Ok(())
 }
 
 /// Make a database from a backup fit this install.
@@ -835,5 +887,30 @@ impl Drop for Unfinished {
         if let Err(error) = fs::remove_dir_all(&self.0) {
             tracing::warn!(folder = %self.0.display(), %error, "couldn't clean up after a backup");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_left_behind_is_named() {
+        let home = std::env::temp_dir().join(format!("nanocrew-left-{}", std::process::id()));
+        let folder = home.join(format!("{UNFINISHED}one"));
+        let gone = "nanocrew-01a2a084-0378-7392-bbb9-8b0d3b36f29a";
+        let used = "nanocrew-01a2a084-0b40-72da-b88b-79935ac48928";
+        fs::create_dir_all(&folder).expect("a folder to try it in");
+        fs::write(folder.join(VOLUMES), format!("{gone}\n{used}\nsomeone-elses\n")).expect("a folder to try it in");
+
+        let said = left_behind(&home, &BTreeSet::from([used.to_owned()])).expect("a folder is left");
+
+        assert!(said.contains(&format!("docker volume rm --force {gone}`")), "{said}");
+        assert!(said.contains(&folder.display().to_string()), "{said}");
+        assert!(!said.contains(used) && !said.contains("someone-elses"), "{said}");
+
+        fs::remove_dir_all(&folder).expect("a folder to try it in");
+        assert!(left_behind(&home, &BTreeSet::new()).is_none());
+        fs::remove_dir(&home).expect("a folder to try it in");
     }
 }

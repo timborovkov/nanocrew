@@ -520,7 +520,7 @@ async fn a_nanos_own_files_come_back_as_they_were() -> laravel::Result<()> {
         .await
         .assert_successful()
         .assert_error_output_missing("aren't in the backup")
-        .assert_error_output_missing("not everything");
+        .assert_error_output_missing("cleaning up");
     assert_eq!(volumes(&replaced.0), "");
     let replaced = Volume(install.sandbox().await?);
     assert_eq!(look(&replaced.0), before);
