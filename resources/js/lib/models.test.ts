@@ -58,6 +58,7 @@ test('a nano with its own model needs no main one', () => {
         glyph: 1,
         archived_at: null,
         approval_mode: null,
+        notify: 'everything' as const,
         model_connection_id: 1,
         model_name: 'm',
     };

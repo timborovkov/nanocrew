@@ -20,6 +20,7 @@ const routine: Routine = {
     unchecked: false,
     when: switchTo('manual', NEW_WHEN),
     active: true,
+    to_telegram: false,
     next_run_at: null,
     gave_up: false,
     over: false,
@@ -67,10 +68,11 @@ test('a webhook says when calls are refused', () => {
 });
 
 test('only what changed is saved', () => {
-    const before = { name: 'News', instruction: 'Go.', when: NEW_WHEN };
+    const before = { name: 'News', instruction: 'Go.', when: NEW_WHEN, to_telegram: false };
 
     expect(changes(before, { ...before, when: { ...NEW_WHEN } })).toEqual({});
     expect(changes(before, { ...before, name: 'Weather' })).toEqual({ name: 'Weather' });
+    expect(changes(before, { ...before, to_telegram: true })).toEqual({ to_telegram: true });
     expect(changes(before, { ...before, when: { ...NEW_WHEN, time: '10:00' } })).toEqual({
         when: { ...NEW_WHEN, time: '10:00' },
     });
