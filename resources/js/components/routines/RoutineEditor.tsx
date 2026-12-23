@@ -1,5 +1,5 @@
 // Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
@@ -19,7 +19,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { dropRoutineDraft } from '@/lib/routine-drafts';
 import { currentRun, RUN_STATES, summarise } from '@/lib/routines';
 import { ifOffline, inBackground } from '@/lib/saves';
-import type { Nano, Routine } from '@/lib/types';
+import type { ApprovalMode, Nano, Routine } from '@/lib/types';
 import { useRoutineForm } from '@/lib/use-routine-form';
 
 interface Props {
@@ -35,6 +35,8 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
     const [saving, setSaving] = useState(false);
     const isChanged = Object.keys(changed).length > 0;
     const going = routine && currentRun(routine);
+    const { accountApprovalMode } = usePage<{ accountApprovalMode: ApprovalMode }>().props;
+    const mode = nano.approval_mode ?? accountApprovalMode;
 
     function leave() {
         dropRoutineDraft(nano.id);
@@ -100,7 +102,7 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
                     )}
                 </div>
             )}
-            {routine?.unchecked && <UncheckedRoutine routine={routine} />}
+            {routine?.unchecked && <UncheckedRoutine routine={routine} mode={mode} />}
             <form onSubmit={save} className="space-y-4">
                 <Field label="Name" error={errors.name}>
                     {(control) => (
@@ -144,7 +146,7 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
             {routine && (
                 <>
                     <WebhookCard routine={routine} archived={nano.archived_at !== null} />
-                    <RunHistory routine={routine} />
+                    <RunHistory routine={routine} mode={mode} />
                     {errors.remove && (
                         <p role="alert" className="text-body-sm text-destructive">
                             {errors.remove}

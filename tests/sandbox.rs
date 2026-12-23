@@ -593,6 +593,7 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
             })
             .to_vec(),
         outside: false,
+        connected: Default::default(),
     };
 
     sandbox.run(&name, PAGES).await?;

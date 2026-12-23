@@ -5,13 +5,15 @@ import type { RefObject } from 'react';
 
 import ApprovalCard from '@/components/chat/ApprovalCard';
 import { Bubble, HiddenRuns, UserBubble } from '@/components/chat/Bubble';
+import SignInCard from '@/components/chat/SignInCard';
 import ToolBlock from '@/components/chat/ToolBlock';
 import { Button } from '@/components/ui/button';
 import { isHeld } from '@/lib/approvals';
 import { currentEntries } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
 import { useDraft } from '@/lib/feed';
-import type { Chat, Nano } from '@/lib/types';
+import { signInsNeeded } from '@/lib/tools';
+import type { Chat, Nano, Service } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 /** How close to the end still counts as reading the latest messages. */
@@ -20,10 +22,11 @@ const NEAR_END = 120;
 interface Props {
     nano: Nano;
     chat: Chat;
+    services: Service[];
     scroller: RefObject<HTMLDivElement | null>;
 }
 
-export default function Conversation({ nano, chat, scroller }: Props) {
+export default function Conversation({ nano, chat, services, scroller }: Props) {
     const entries = currentEntries(chat, useDraft(nano.id));
     const headings = dayHeadings(entries);
     const waiting = new Map(chat.approvals.map((asked) => [asked.id, asked]));
@@ -96,6 +99,7 @@ export default function Conversation({ nano, chat, scroller }: Props) {
                                 <ToolBlock
                                     nanoId={nano.id}
                                     use={entry}
+                                    services={services}
                                     asked={entry.output ? undefined : waiting.get(entry.id)}
                                     held={held.has(entry)}
                                     working={chat.working}
@@ -105,13 +109,17 @@ export default function Conversation({ nano, chat, scroller }: Props) {
                     ))}
                     {waiting.size > 0 && (
                         <ApprovalCard
-                            nanoId={nano.id}
+                            nano={nano}
                             messageId={chat.approvals_in}
                             asked={chat.approvals}
                             held={held.size}
                             offer={chat.approval_offer}
+                            services={services}
                         />
                     )}
+                    {signInsNeeded(entries, services).map((service) => (
+                        <SignInCard key={service.id} service={service} />
+                    ))}
                     {chat.queued.map(({ id, text, files }) => (
                         <UserBubble key={id} nanoId={nano.id} text={text} files={files} queued />
                     ))}

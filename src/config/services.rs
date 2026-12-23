@@ -47,6 +47,14 @@ pub struct RailwayConfig {
 }
 
 #[derive(Debug, Clone, Section)]
+pub struct Connections {
+    /// Whether the person who set up Nanocrew may connect servers on its own network, such as one
+    /// at home.
+    #[env("CONNECTIONS_ON_OWN_NETWORK", default = false)]
+    pub own_network: bool,
+}
+
+#[derive(Debug, Clone, Section)]
 pub struct Proxies {
     /// The reverse proxies in front of Nanocrew. Only they can say which address a request is from.
     #[env("TRUSTED_PROXIES", default = TrustedProxies::default())]

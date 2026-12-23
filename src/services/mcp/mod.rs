@@ -1,0 +1,346 @@
+//! Talks to MCP servers over Streamable HTTP. Everything a server says is untrusted: it's limited
+//! in size and time, and never logged.
+
+pub mod json_schema;
+mod meter;
+pub mod oauth;
+mod results;
+pub mod schemas;
+
+use std::error::Error;
+use std::sync::Arc;
+use std::time::Duration;
+
+use laravel::http::client::reqwest;
+use laravel::http::client::reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
+use rmcp::model::{CallToolRequestParams, CallToolResponse, ClientConfig, Implementation, JsonObject, ProtocolVersion};
+use rmcp::service::{ClientInitializeError, ClientLifecycleMode, ClientServiceExt, RunningService, ServiceError};
+use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::transport::streamable_http_client::{
+    AuthRequiredError, HttpStatusError, InsufficientScopeError, StreamableHttpClientTransportConfig,
+    StreamableHttpError,
+};
+use rmcp::{RoleClient, model::ClientCapabilities};
+
+use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
+use meter::{Meter, MeteredClient};
+use results::Results;
+use schemas::Offered;
+
+/// Long enough for a server that has to wake up first, and for an older one that ignores the
+/// first question it's asked.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
+const CALL_TIMEOUT: Duration = Duration::from_secs(180);
+const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_PAGES: usize = 20;
+pub const MAX_TOOLS: usize = 200;
+
+/// Headers the connection needs for itself.
+const RESERVED_HEADERS: [&str; 12] = [
+    "accept",
+    "accept-encoding",
+    "connection",
+    "content-encoding",
+    "content-length",
+    "content-type",
+    "expect",
+    "host",
+    "last-event-id",
+    "te",
+    "transfer-encoding",
+    "upgrade",
+];
+
+/// What proves who we are to one server.
+#[derive(Clone)]
+pub enum Credential {
+    None,
+    Bearer(String),
+    Header(String, String),
+}
+
+/// Why a server couldn't be used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    Address(&'static str),
+    NeedsSignIn,
+    /// The sign-in works, but doesn't allow this. Holds what would.
+    NeedsMore(Option<String>),
+    Unreachable,
+    TimedOut,
+    /// The answer stopped halfway, or was more than fits.
+    BrokeOff,
+    Redirects,
+    TooLarge,
+    NotMcp,
+    Status(u16),
+    /// The server answered, and turned this down in its own words.
+    Refused(String),
+}
+
+/// An open connection to a server, closed when it's dropped.
+pub struct Session {
+    running: RunningService<RoleClient, ClientConfig>,
+    meter: Meter,
+    /// The token it was opened with, to say which one was turned down.
+    token: Option<String>,
+    pub tools: Vec<Offered>,
+}
+
+/// What a tool sent back, for the model to read.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Returned {
+    pub text: String,
+    pub failed: bool,
+}
+
+impl Session {
+    pub async fn open(address: &Address, credential: &Credential) -> Result<Self, Failure> {
+        let meter = Meter::new();
+        let opened = tokio::select! {
+            biased;
+            () = meter.overflowed() => Err(Failure::TooLarge),
+            opened = Self::handshake(address, credential, meter.clone()) => opened,
+            () = tokio::time::sleep(CONNECT_TIMEOUT) => Err(Failure::TimedOut),
+        };
+
+        match opened {
+            // The protocol's own library leaves out that it wasn't allowed to connect...
+            Err(Failure::Unreachable) => Err(address.refusal().await.map_or(Failure::Unreachable, Failure::Address)),
+            opened => opened,
+        }
+    }
+
+    async fn handshake(address: &Address, credential: &Credential, meter: Meter) -> Result<Self, Failure> {
+        let client = address.transport().map_err(|_| Failure::Unreachable)?;
+        let client = MeteredClient::new(client, meter.clone());
+        let mut config = StreamableHttpClientTransportConfig::with_uri(address.url.as_str())
+            .max_json_response_size(MAX_RESPONSE_BYTES)
+            .max_sse_event_size(MAX_RESPONSE_BYTES)
+            .max_error_response_size(1024);
+
+        if let Some((name, value)) = credential.header()? {
+            config = config.custom_headers([(name, value)].into());
+        }
+
+        let me = ClientConfig::new(
+            ClientCapabilities::default(),
+            Implementation::new("nanocrew", env!("CARGO_PKG_VERSION")),
+        );
+        let running = me
+            .serve_with_lifecycle(
+                StreamableHttpClientTransport::with_client(client, config),
+                ClientLifecycleMode::Auto {
+                    preferred_versions: vec![ProtocolVersion::LATEST],
+                    legacy_version: Some(ProtocolVersion::LATEST_WITH_INITIALIZE),
+                },
+            )
+            .await
+            .map_err(|error| read_opening(&error))?;
+
+        let listed = running
+            .list_all_tools_with_max_pages(MAX_PAGES)
+            .await
+            .map_err(|error| read_error(&error))?;
+
+        Ok(Self {
+            running,
+            meter,
+            token: match credential {
+                Credential::Bearer(token) => Some(token.clone()),
+                _ => None,
+            },
+            tools: schemas::read(listed.items),
+        })
+    }
+
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+
+    pub async fn call(&self, tool: &str, arguments: JsonObject) -> Result<Returned, Failure> {
+        let request = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
+        self.meter.reset();
+
+        let answer = tokio::select! {
+            biased;
+            () = self.meter.overflowed() => return Err(Failure::TooLarge),
+            answer = self.running.call_tool_once(request) => answer.map_err(|error| read_error(&error))?,
+            () = tokio::time::sleep(CALL_TIMEOUT) => return Err(Failure::TimedOut),
+        };
+
+        Ok(match answer {
+            CallToolResponse::Complete(result) => Results::read(result),
+            CallToolResponse::InputRequired(_) => Returned {
+                text: "The server wants to ask your owner something first, and Nanocrew can't pass that on yet."
+                    .to_owned(),
+                failed: true,
+            },
+            _ => Returned {
+                text:
+                    "The server wants to finish this later, and Nanocrew can't wait for that yet. It may still do it."
+                        .to_owned(),
+                failed: true,
+            },
+        })
+    }
+}
+
+impl Credential {
+    fn header(&self) -> Result<Option<(HeaderName, HeaderValue)>, Failure> {
+        let (name, value) = match self {
+            Self::None => return Ok(None),
+            Self::Bearer(token) => (AUTHORIZATION, format!("Bearer {token}")),
+            Self::Header(name, value) => (read_header_name(name).ok_or(Failure::NeedsSignIn)?, value.clone()),
+        };
+        let mut value = HeaderValue::from_str(&value).map_err(|_| Failure::NeedsSignIn)?;
+        value.set_sensitive(true);
+
+        Ok(Some((name, value)))
+    }
+}
+
+pub fn read_header_name(name: &str) -> Option<HeaderName> {
+    let name: HeaderName = name.trim().parse().ok()?;
+    let taken = RESERVED_HEADERS.contains(&name.as_str()) || name.as_str().starts_with("mcp-");
+
+    (!taken).then_some(name)
+}
+
+impl Failure {
+    /// The same as [`Self::explain`], for a server that has no name yet.
+    pub fn explain_unnamed(&self) -> String {
+        let text = self.explain("this server");
+
+        match text.strip_prefix("this") {
+            Some(rest) => format!("This{rest}"),
+            None => text,
+        }
+    }
+
+    /// Say what went wrong, to the owner or to the nano. `name` is what the owner calls the server.
+    pub fn explain(&self, name: &str) -> String {
+        match self {
+            Self::Address(reason) => (*reason).to_owned(),
+            Self::NeedsSignIn => format!("{name} needs you to sign in again."),
+            Self::NeedsMore(_) => format!(
+                "{name} doesn't allow this with the current sign-in. Sign in again, or use a token that may do more."
+            ),
+            Self::Unreachable => format!("Nanocrew couldn't reach {name}. It may be down."),
+            Self::TimedOut => format!("{name} took too long to answer."),
+            Self::BrokeOff => format!("{name} broke off its answer, or sent back more than Nanocrew accepts."),
+            Self::Redirects => format!("{name} redirects somewhere else. Use the address it ends up at."),
+            Self::TooLarge => format!("{name} sent back more than Nanocrew accepts."),
+            Self::NotMcp => format!("{name} doesn't answer like an MCP server. Check the address."),
+            Self::Status(429) => format!("{name} is getting too many requests. Try again in a minute."),
+            Self::Status(404) => format!("There's no MCP server at the address of {name}."),
+            Self::Status(status) => {
+                format!("{name} isn't working properly right now. It answered with error {status}.")
+            }
+            Self::Refused(_) => format!("{name} turned the request down."),
+        }
+    }
+}
+
+fn read_opening(error: &ClientInitializeError) -> Failure {
+    match error {
+        // The older way of connecting is tried last, so its answer is the one that counts...
+        ClientInitializeError::LegacyFallbackFailed { discover, fallback } => match read_opening(fallback) {
+            Failure::NotMcp | Failure::Unreachable => read_opening(discover),
+            failure => failure,
+        },
+        ClientInitializeError::TransportError { error, .. } => read_chain(error.error.as_ref()),
+        ClientInitializeError::ConnectionClosed(_) => Failure::Unreachable,
+        ClientInitializeError::JsonRpcError(error) => Failure::Refused(shorten(&error.message)),
+        _ => Failure::NotMcp,
+    }
+}
+
+fn read_error(error: &ServiceError) -> Failure {
+    match error {
+        ServiceError::McpError(error) => Failure::Refused(shorten(&error.message)),
+        ServiceError::TransportSend(error) => read_chain(error.error.as_ref()),
+        ServiceError::Timeout { .. } => Failure::TimedOut,
+        ServiceError::TransportClosed | ServiceError::Cancelled { .. } => Failure::BrokeOff,
+        ServiceError::ListPaginationExceeded { .. } => Failure::TooLarge,
+        _ => Failure::NotMcp,
+    }
+}
+
+/// Find what went wrong among an error's causes.
+fn read_chain(error: &(dyn Error + 'static)) -> Failure {
+    let mut cause = Some(error);
+
+    while let Some(error) = cause {
+        if error.is::<AuthRequiredError>() {
+            return Failure::NeedsSignIn;
+        }
+
+        if let Some(error) = error.downcast_ref::<InsufficientScopeError>() {
+            return Failure::NeedsMore(error.required_scope.clone());
+        }
+
+        if let Some(error) = error.downcast_ref::<HttpStatusError>() {
+            return read_status(error.status);
+        }
+
+        if let Some(error) = error.downcast_ref::<StreamableHttpError<reqwest::Error>>() {
+            match error {
+                StreamableHttpError::ResponseBodyTooLarge { .. } => return Failure::TooLarge,
+                StreamableHttpError::UnexpectedContentType(_) | StreamableHttpError::Deserialize(_) => {
+                    return Failure::NotMcp;
+                }
+                StreamableHttpError::HttpStatus(error) => return read_status(error.status),
+                StreamableHttpError::UnexpectedServerResponse(text) => return read_unexpected(text),
+                StreamableHttpError::Sse(_) if error.to_string().contains("exceed") => return Failure::TooLarge,
+                _ => {}
+            }
+        }
+
+        if let Some(error) = error.downcast_ref::<reqwest::Error>()
+            && let Some(status) = error.status()
+        {
+            return read_status(status.as_u16());
+        }
+
+        let text = error.to_string();
+
+        if let Some(reason) = [NOT_YOURS, NEEDS_HTTPS].into_iter().find(|known| text == *known) {
+            return Failure::Address(reason);
+        }
+
+        cause = error.source();
+    }
+
+    Failure::Unreachable
+}
+
+/// A status without a challenge comes back as text that starts with it, such as `HTTP 401`.
+fn read_unexpected(text: &str) -> Failure {
+    let status = text
+        .split(|c: char| !c.is_ascii_digit())
+        .find(|part| part.len() == 3)
+        .and_then(|status| status.parse().ok());
+
+    match status {
+        Some(status) if text.starts_with("HTTP ") => read_status(status),
+        _ => Failure::NotMcp,
+    }
+}
+
+fn read_status(status: u16) -> Failure {
+    match status {
+        300..=399 => Failure::Redirects,
+        401 => Failure::NeedsSignIn,
+        403 => Failure::NeedsMore(None),
+        405 | 406 | 415 => Failure::NotMcp,
+        _ => Failure::Status(status),
+    }
+}
+
+fn shorten(text: &str) -> String {
+    text.chars().take(1000).collect()
+}
+
+/// Sessions are shared by calls that a nano makes at the same time.
+pub type SharedSession = Arc<Session>;
