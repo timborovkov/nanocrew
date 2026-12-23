@@ -11,6 +11,11 @@ use crate::models::{Nano, Run, RunStatus, Trigger};
 /// How many messages a nano gets of its conversation, besides what its routines did.
 const MAX_MESSAGES: u64 = 100;
 
+/// How many of them drop out at a time. With one at a time, the conversation would start somewhere else
+/// in each run, and no provider could use its cache. A run's own message stays in sight until its last
+/// step, because at least 81 are left.
+const DROPPED_AT_ONCE: u64 = 20;
+
 /// How much a nano gets of what its routines did: what a run was for, and what came of it.
 const RUNS_PER_ROUTINE: u64 = 3;
 const MAX_RUNS: u64 = 10;
@@ -89,6 +94,23 @@ struct Row {
     payload: String,
 }
 
+/// How many of a conversation's messages to load.
+fn in_sight(messages: u64) -> u64 {
+    let too_many = messages.saturating_sub(MAX_MESSAGES);
+
+    messages - too_many.next_multiple_of(DROPPED_AT_ONCE)
+}
+
+/// How many messages the framework should load by itself.
+pub async fn latest(nano: &Nano) -> laravel::Result<usize> {
+    let messages = db::table("agent_conversation_messages")
+        .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
+        .count()
+        .await?;
+
+    Ok(usize::try_from(in_sight(messages))?)
+}
+
 /// What came before a run. Empty if the nano has no routine runs, because then the framework
 /// loads the right messages by itself.
 pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> {
@@ -125,7 +147,8 @@ pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> 
     let twice = if own == 0 { last_is_loaded(nano).await? } else { 0 };
     let end = start.unwrap_or(i64::MAX as u64);
 
-    let mut rows = said(nano, end, MAX_MESSAGES.saturating_sub(own)).await?;
+    let room = in_sight(count_said(nano, end).await? + own).saturating_sub(own);
+    let mut rows = said(nano, end, room).await?;
     rows.extend(what_routines_did(nano, end).await?);
     rows.sort_by_key(|row| row.id);
 
@@ -154,6 +177,18 @@ async fn last_is_loaded(nano: &Nano) -> laravel::Result<usize> {
         .await?;
 
     Ok(usize::from(role.is_some_and(|role| role != "tool")))
+}
+
+async fn count_said(nano: &Nano, end: u64) -> laravel::Result<u64> {
+    let conversation_id = nano.conversation_id.as_str();
+    let count = db::query!(
+        "SELECT COUNT(*) FROM agent_conversation_messages
+        WHERE conversation_id = {conversation_id} AND id < {end} AND json_extract(meta, '$.routine') IS NULL"
+    )
+    .scalar::<u64>()
+    .await?;
+
+    Ok(count.unwrap_or_default())
 }
 
 /// The last messages that don't belong to a routine, oldest first.
@@ -376,4 +411,18 @@ async fn inline(image: &Attachment) -> laravel::Result<Attachment> {
         filename: image.filename.clone(),
         ..Attachment::from_bytes(&bytes, &image.media_type)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_conversation_starts_at_the_same_message_for_a_while() {
+        let start = |messages| messages - in_sight(messages);
+
+        assert_eq!((start(3), start(100)), (0, 0));
+        assert_eq!((start(101), start(120), start(121)), (20, 20, 40));
+        assert!((100..500).all(|messages| (81..=100).contains(&in_sight(messages))));
+    }
 }

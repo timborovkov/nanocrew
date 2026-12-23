@@ -6,6 +6,7 @@ use laravel::ai::{self, ContentPart, PendingStep, Role, ToolContext};
 use serde_json::{Value, json};
 
 use super::NanoAgent;
+use crate::actions::deliveries;
 use crate::actions::memories::{self, Author, Saved};
 use crate::models::{Memory, Nano, SkillBefore};
 
@@ -238,7 +239,9 @@ pub async fn include(agent: &NanoAgent, step: PendingStep) -> laravel::Result<Pe
     let mut messages = step.messages.clone();
 
     if let Some(latest) = messages.iter_mut().rfind(|message| message.role == Role::User) {
-        let query = latest.text();
+        let told = latest.text();
+        // Our own words around it, such as when it was sent, would find memories nobody meant...
+        let query = deliveries::words_in(nano, &told).await?.unwrap_or(told);
         let (own, shared) = (Selection::of(&own, &query), Selection::of(&shared, &query));
         show(agent, &[own.shown.as_slice(), &shared.shown].concat()).await?;
 

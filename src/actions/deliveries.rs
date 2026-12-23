@@ -12,6 +12,9 @@ use crate::services::sandbox::Sandbox;
 /// The status of a reply the provider never finished.
 const CUT_SHORT: &str = "cut_short";
 
+/// How far back to look for the message that a step answers.
+const LATEST: u64 = 10;
+
 const MESSAGES: &str = "agent_conversation_messages";
 
 /// Providers take images of up to 5 MB, counted after an encoding that adds a third.
@@ -183,6 +186,31 @@ fn as_forwarded(text: &str) -> String {
     )
 }
 
+/// What the owner wrote in a message, from what the model reads. If that's only a note that the server
+/// restarted, it's what they wrote before it. Nothing if the message isn't saved.
+pub async fn words_in(nano: &Nano, told: &str) -> laravel::Result<Option<String>> {
+    let conversation_id = nano.conversation_id.as_str();
+    let rows: Vec<Written> = db::query!(
+        "SELECT content, payload, COALESCE(json_extract(meta, '$.trigger') = 'recovery', FALSE) AS by_us
+        FROM agent_conversation_messages WHERE conversation_id = {conversation_id} AND role = 'user'
+        ORDER BY id DESC LIMIT {LATEST}"
+    )
+    .select_as()
+    .await?;
+
+    let mut found = false;
+
+    for row in rows {
+        found = found || serde_json::from_str::<Message>(&row.payload)?.text() == told;
+
+        if found && !row.by_us {
+            return Ok(Some(row.content));
+        }
+    }
+
+    Ok(None)
+}
+
 /// Whether a run's message is in the conversation already, because the server died before that
 /// was written down. If so, write it down now.
 pub async fn recognise(nano: &Nano, run: &Run) -> laravel::Result<bool> {
@@ -225,6 +253,14 @@ async fn mark_saved(run_id: u64) -> laravel::Result<()> {
         .await?;
 
     Ok(())
+}
+
+#[derive(db::FromRow)]
+struct Written {
+    content: String,
+    payload: String,
+    /// Whether it's a note to the nano rather than someone's message.
+    by_us: bool,
 }
 
 #[derive(db::FromRow)]

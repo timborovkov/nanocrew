@@ -4,11 +4,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, routine_cards, routine_runs, routines, runs};
+use app::actions::{chats, memories, routine_cards, routine_runs, routines, runs};
 use app::ai::{MAX_STEPS, NanoAgent};
 use app::models::{
-    ModelConnection, Nano, PushMessage, Run, RunStatus, TelegramAccount, TelegramOutgoing, TelegramRequest, Trigger,
-    UsageRecord, User,
+    ModelConnection, Nano, Provider, PushMessage, Run, RunStatus, TelegramAccount, TelegramOutgoing, TelegramRequest,
+    Trigger, UsageRecord, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -223,10 +223,15 @@ async fn the_last_turn_is_for_saying_how_far_it_got(app: Application) -> laravel
         let [.., before, last] = requests.as_slice() else {
             panic!("too few requests");
         };
-        assert_eq!(last["tool_choice"], json!({ "type": "none" }));
         assert_eq!(last["tools"], before["tools"]);
         assert!(last.to_string().contains("write “go on”"));
-        assert_ne!(before["tool_choice"], json!({ "type": "none" }));
+        // Forbidding its tools would throw the cache away, and this provider's models tend to say
+        // nothing then, or right after a result...
+        assert_eq!(last["tool_choice"], before["tool_choice"]);
+        let messages = last["messages"].as_array().expect("messages");
+        let roles: Vec<_> = messages.iter().rev().take(3).map(|message| &message["role"]).collect();
+        assert_eq!(roles, ["user", "assistant", "user"]);
+        assert_eq!(messages[messages.len() - 3]["content"][0]["type"], json!("tool_result"));
         assert!(!before.to_string().contains("write “go on”"));
     }
 
@@ -237,7 +242,7 @@ async fn the_last_turn_is_for_saying_how_far_it_got(app: Application) -> laravel
     let requests = requests.lock().expect("lock").clone();
     let next = requests.last().expect("a request").to_string();
     assert!(next.contains("Sort my files") && next.contains(SUMMARY));
-    assert!(!next.contains("automatic note"));
+    assert!(!next.contains("automatic note") && !next.contains("I have reached the limit"));
     assert!(!runs_of(&nano).await?[1].reached_limit);
 
     Ok(())
@@ -578,6 +583,139 @@ async fn the_model_reads_when_a_message_was_sent(app: Application) -> laravel::R
 
     // The owner only sees what they wrote...
     assert_eq!(chat(&nano).await?["entries"][0]["text"], json!("Hello"));
+
+    Ok(())
+}
+
+/// A provider that answers like OpenAI's, by calling `ls` until the last turn.
+fn compatible(last: client::FakeResponse) -> (client::HttpFake, Arc<Mutex<Vec<Value>>>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&requests);
+
+    let fake = client::fake().with("*", move |request: &Request| {
+        let mut seen = seen.lock().expect("lock");
+        seen.push(request.json::<Value>().expect("json"));
+
+        if seen.len() == MAX_STEPS {
+            return last.clone();
+        }
+
+        let call = json!({ "index": 0, "id": format!("call_{}", seen.len()), "type": "function",
+            "function": { "name": "run_command", "arguments": "{\"command\":\"ls\"}" } });
+        let chunks = [
+            json!({ "id": "c", "model": "m", "choices": [{ "index": 0, "delta": { "tool_calls": [call] } }] }),
+            json!({ "id": "c", "model": "m", "choices": [{ "index": 0, "delta": {}, "finish_reason": "tool_calls" }] }),
+        ];
+        let body: String = chunks.iter().map(|chunk| format!("data: {chunk}\n\n")).collect();
+
+        client::response()
+            .header("content-type", "text/event-stream")
+            .body(format!("{body}data: [DONE]\n\n"))
+    });
+
+    (fake, requests)
+}
+
+#[laravel::test]
+async fn an_error_on_the_last_turn_is_the_limit_too(app: Application) -> laravel::Result<()> {
+    let (user, mut nano) = nano(true).await?;
+    connect(&user, &mut nano).await?;
+    let connection = ModelConnection::query().first().await?.expect("a connection");
+    db::table("model_connections")
+        .filter(db::col("id").eq(connection.id))
+        .update(db::values! { provider: Provider::OpenRouter })
+        .await?;
+    app.swap(Sandbox::fake());
+    let refusal = json!({ "error": { "message": "Expected last role User or Tool", "code": 400 } });
+    let (_provider, requests) = compatible(client::response().status(400).json(refusal));
+
+    runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+    settle(&nano).await?;
+
+    let run = runs_of(&nano).await?.remove(0);
+    assert_eq!((run.status, run.reached_limit), (RunStatus::Failed, true));
+    assert!(run.error.expect("an error").contains("“go on”"));
+
+    // Others may not call a tool then, and none gets a message right after a result...
+    let requests = requests.lock().expect("lock");
+    assert_eq!(requests.len(), MAX_STEPS);
+    let last = requests.last().expect("a request");
+    assert_eq!(last["tool_choice"], json!("none"));
+    let messages = last["messages"].as_array().expect("messages");
+    let roles: Vec<_> = messages.iter().rev().take(3).map(|message| &message["role"]).collect();
+    assert_eq!(roles, ["user", "assistant", "tool"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn words_with_a_call_on_the_last_turn_are_not_called_silence(app: Application) -> laravel::Result<()> {
+    let (user, mut nano) = nano(true).await?;
+    connect(&user, &mut nano).await?;
+    app.swap(Sandbox::fake());
+    let mut answers: Vec<_> = (1..MAX_STEPS).map(calls_ls).collect();
+    let mut last = says("One more look.");
+    last.truncate(4);
+    last.extend(calls_ls(MAX_STEPS).into_iter().skip(1).map(|mut event| {
+        if event["index"].is_number() {
+            event["index"] = json!(1);
+        }
+        event
+    }));
+    answers.push(last);
+    let (_provider, _) = provider(answers);
+
+    runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+    settle(&nano).await?;
+
+    let shown = chat(&nano).await?;
+    let error = shown["error"].as_str().unwrap_or_default();
+    assert!(shown.to_string().contains("One more look."));
+    assert!(
+        error.contains("before it was finished") && error.contains("“go on”"),
+        "{error}"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_what_the_owner_wrote_decides_which_memories_are_shown(app: Application) -> laravel::Result<()> {
+    let (mut user, mut nano) = nano(true).await?;
+    update!(user {
+        timezone: Some("Europe/Berlin".to_owned())
+    })
+    .await?;
+    connect(&user, &mut nano).await?;
+    app.swap(Sandbox::fake());
+    let long = |text: &str| format!("{text} {}", "x".repeat(300));
+    let remembers = ["紅茶が好きです".to_owned()];
+    let berlin = (0..20).map(|number| format!("Desk {number} in the Berlin office"));
+    let others = (0..20).map(|number| format!("Note {number}"));
+
+    // The first ones are always shown, so nothing that counts is among them...
+    for text in (0..5)
+        .map(|number| format!("Opening {number}"))
+        .chain(remembers)
+        .chain(berlin)
+        .chain(others)
+    {
+        memories::save(user.id, Some(nano.id), None, &long(&text)).await?;
+    }
+
+    let (_provider, requests) = provider(vec![calls_ls(1), says("Done."), says("Yes.")]);
+    for message in ["Tidy up please", "紅茶"] {
+        runs::enqueue(&nano, Trigger::Message, message).await?;
+        settle(&nano).await?;
+    }
+
+    let requests = requests.lock().expect("lock");
+    let read = |request: usize| requests[request].to_string();
+    // The steps after the first too...
+    for request in [0, 1] {
+        assert!(read(request).contains("Note 19") && !read(request).contains("Berlin office"));
+    }
+    assert!(!read(0).contains("紅茶が好きです") && read(2).contains("紅茶が好きです"));
 
     Ok(())
 }

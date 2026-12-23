@@ -8,6 +8,7 @@ use laravel::container::Inject;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use super::caching::Caching;
 use super::connections::Connections;
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
 use super::skills as skill_list;
@@ -23,11 +24,12 @@ use crate::services::sandbox::{Browser, Sandbox};
 /// messages that the next run gets to see.
 pub const MAX_STEPS: usize = 40;
 
-/// What the model reads on its last turn. It isn't kept in the conversation.
+/// What the model reads on its last turn, after a line of its own. Neither is kept in the conversation.
 const LAST_TURN: &str = "This is an automatic note, not a message from your owner. You have reached the limit of what \
     you can do in one go, so you can't use your tools now. Reply with what you did and found, and with what is still \
     left. Don't say or suggest that something is done when it isn't. If anything is left, add that your owner can \
-    write “go on” to let you carry on.";
+    write “go on” to let you carry on. Write in the language your owner writes in.";
+const AT_THE_LIMIT: &str = "I have reached the limit of what I can do in one go.";
 
 pub struct NanoAgent {
     pub nano: Nano,
@@ -39,6 +41,7 @@ pub struct NanoAgent {
     /// Set when its owner's messages may join while it works.
     steering: Option<Steering>,
     connections: Connections,
+    caching: Caching,
     /// The conversation so far, when the framework can't tell which part to load.
     earlier: Slot,
     /// Whether this is a run of a routine, so nobody asked for it just now.
@@ -56,6 +59,7 @@ impl NanoAgent {
             gate: Gate::default(),
             steering: None,
             connections: Connections::default(),
+            caching: Caching::default(),
             earlier: Slot::default(),
             in_routine: false,
             on_last_turn: AtomicBool::new(false),
@@ -68,6 +72,10 @@ impl NanoAgent {
 
     pub fn connected_to(self, connections: Connections) -> Self {
         Self { connections, ..self }
+    }
+
+    pub fn cached_by(self, caching: Caching) -> Self {
+        Self { caching, ..self }
     }
 
     /// Carry on with what an earlier part of the same run was shown and decided.
@@ -220,18 +228,35 @@ impl Agent for NanoAgent {
         let step = memory::include(self, without_empty_replies(step)).await?;
 
         let step = skill_list::include(self, step).await?;
+        let step = self.caching.mark_answers(step);
 
-        Ok(if is_last { only_answer(step) } else { step })
+        Ok(if is_last {
+            only_answer(step, &self.caching)
+        } else {
+            step
+        })
     }
 }
 
 /// Have the model say how far it got. The tools stay in the request, because some providers refuse a
 /// conversation with calls in it when they're gone, and all of it would miss their cache.
-fn only_answer(step: PendingStep) -> PendingStep {
+fn only_answer(step: PendingStep, caching: &Caching) -> PendingStep {
     let mut messages = step.messages().to_vec();
-    messages.push(Message::user(LAST_TURN));
 
-    step.with_messages(messages).with_tool_choice(ToolChoice::None)
+    // Some models say nothing to a message right after a result, and some providers refuse it...
+    if messages.last().is_some_and(|message| message.role == Role::Tool) {
+        messages.push(Message::assistant(AT_THE_LIMIT));
+    }
+
+    messages.push(Message::user(LAST_TURN));
+    let step = step.with_messages(messages);
+
+    // A call wouldn't run anyway...
+    if caching.is_marked() {
+        step
+    } else {
+        step.with_tool_choice(ToolChoice::None)
+    }
 }
 
 /// Hold a call back unless the gate lets it through. What happens to it then is up to

@@ -1,3 +1,4 @@
+pub(crate) mod caching;
 pub mod chatgpt;
 pub mod chosen_model;
 pub mod connections;
