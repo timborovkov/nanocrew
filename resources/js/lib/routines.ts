@@ -1,12 +1,12 @@
 import { stricter } from '@/lib/approvals';
-import { describeWhen } from '@/lib/schedules';
+import { describeSchedules } from '@/lib/schedules';
 import { dateAndTime } from '@/lib/time';
 import type { ApprovalMode, Routine, RoutineRun, When } from '@/lib/types';
 
 export interface RoutineForm {
     name: string;
     instruction: string;
-    when: When;
+    when: When[];
     to_telegram: boolean;
 }
 
@@ -21,13 +21,11 @@ export function summarise(routine: Routine): string {
         return 'Paused after 5 failed runs in a row';
     }
 
-    const { kind } = routine.when;
-
-    if (kind === 'manual') {
+    if (routine.when.length === 0) {
         return routine.webhook_id ? 'When its webhook is called' : 'Only when you start it';
     }
 
-    const when = describeWhen(routine.when);
+    const when = describeSchedules(routine.when).replaceAll('\n', '; ');
 
     return routine.webhook_id ? `${when}, or by webhook` : when;
 }

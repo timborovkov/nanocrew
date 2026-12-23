@@ -637,7 +637,7 @@ async fn a_routine_keeps_to_the_timezone_of_who_it_is_for(app: Application) -> l
 
     // When it's changed...
     let change = Change {
-        when: Some(daily("10:30")?),
+        when: Some((&daily("10:30")?).into()),
         ..Change::default()
     };
     let Saved::Done(mut routine) = routines::change(&routine, &change, Author::Owner).await? else {
@@ -652,7 +652,7 @@ async fn a_routine_keeps_to_the_timezone_of_who_it_is_for(app: Application) -> l
     let birthday = cards
         .as_array()
         .and_then(|cards| cards.iter().find(|card| card["name"] == "Birthday"));
-    assert_eq!(birthday.expect("a card")["when"]["at"], "2099-06-01T08:00");
+    assert_eq!(birthday.expect("a card")["when"][0]["at"], "2099-06-01T08:00");
 
     // ...planned again after it started...
     let due = laravel::now().timestamp() - 1.minute();

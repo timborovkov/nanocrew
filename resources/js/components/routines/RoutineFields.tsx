@@ -4,7 +4,7 @@ import type { FormEvent } from 'react';
 
 import Field from '@/components/Field';
 import Problem from '@/components/Problem';
-import WhenFields from '@/components/routines/WhenFields';
+import Schedules from '@/components/routines/Schedules';
 import SwitchField from '@/components/SwitchField';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -76,7 +76,7 @@ export default function RoutineFields({ nano, routine, draft, canSave, onSaved }
                     />
                 )}
             </Field>
-            <WhenFields when={form.when} errors={errors} onChange={(when) => update({ when })} />
+            <Schedules when={form.when} errors={errors} onChange={(when) => update({ when })} />
             <SwitchField
                 label="Send what it says to Telegram"
                 hint="All of it, to the account you linked in Settings, under Messaging."

@@ -31,7 +31,7 @@ const routine: Routine = {
     instruction: 'Go.',
     unchecked: false,
     on_behalf: null,
-    when: switchTo('manual', NEW_WHEN),
+    when: [],
     active: true,
     to_telegram: false,
     next_run_at: null,
@@ -56,9 +56,15 @@ test('the summary says what starts it', () => {
         summarise({
             ...routine,
             webhook_id: 'a',
-            when: { ...routine.when, kind: 'hourly', minute: 0 },
+            when: [switchTo('hourly', NEW_WHEN)],
         }),
     ).toBe('Every hour, or by webhook');
+    expect(
+        summarise({
+            ...routine,
+            when: [switchTo('hourly', NEW_WHEN), switchTo('interval', NEW_WHEN)],
+        }),
+    ).toBe('Every hour; Every hour');
     expect(summarise({ ...routine, gave_up: true })).toStartWith('Paused');
 });
 
@@ -93,13 +99,13 @@ test('a webhook says when calls are refused', () => {
 });
 
 test('only what changed is saved', () => {
-    const before = { name: 'News', instruction: 'Go.', when: NEW_WHEN, to_telegram: false };
+    const before = { name: 'News', instruction: 'Go.', when: [NEW_WHEN], to_telegram: false };
 
-    expect(changes(before, { ...before, when: { ...NEW_WHEN } })).toEqual({});
+    expect(changes(before, { ...before, when: [{ ...NEW_WHEN }] })).toEqual({});
     expect(changes(before, { ...before, name: 'Weather' })).toEqual({ name: 'Weather' });
     expect(changes(before, { ...before, to_telegram: true })).toEqual({ to_telegram: true });
-    expect(changes(before, { ...before, when: { ...NEW_WHEN, time: '10:00' } })).toEqual({
-        when: { ...NEW_WHEN, time: '10:00' },
+    expect(changes(before, { ...before, when: [{ ...NEW_WHEN, time: '10:00' }] })).toEqual({
+        when: [{ ...NEW_WHEN, time: '10:00' }],
     });
 });
 

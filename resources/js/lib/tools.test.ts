@@ -134,6 +134,10 @@ describe('describeTool', () => {
             instruction: 'Remind me.',
             when: { kind: 'once', in_minutes: 20 },
         };
+        const twice = [
+            { kind: 'hourly', minute: 0 },
+            { kind: 'interval', minutes: 90 },
+        ];
         const saved = { active: true, next_run: 'Tuesday 2027-01-12T09:20, Europe/Paris' };
 
         expect(describeTool(use('create_routine', routine, saved))).toMatchObject({
@@ -146,6 +150,9 @@ describe('describeTool', () => {
                 use('change_routine', { current_name: 'Call', name: 'Ring', active: false }),
             ).title,
         ).toBe('Change the routine “Call”\nNew name: Ring\nPause it');
+        expect(
+            describeTool(use('change_routine', { current_name: 'Call', when: twice })).title,
+        ).toBe('Change the routine “Call”\nEvery hour\nEvery 90 minutes');
         expect(describeTool(use('delete_routine', { id: 4, name: 'Call' })).title).toBe(
             'Delete the routine “Call”',
         );

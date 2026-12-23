@@ -4,7 +4,9 @@ use laravel::time::tz::TimeZone;
 use laravel::time::{SignedDuration, Timestamp};
 
 use crate::actions::{routine_runs, webhooks};
-use crate::models::{BadSchedule, MIN_MINUTES, Nano, OnBehalf, Person, Routine, Schedule, User, When};
+use crate::models::{
+    BadSchedule, MAX_TIMERS, MIN_MINUTES, Nano, OnBehalf, Person, Routine, Schedule, Timer, Timers, User, Whens,
+};
 use crate::services::feed::Feed;
 
 /// How many routines one nano can have. Reminders that are over don't count.
@@ -79,7 +81,8 @@ impl Author {
 pub struct Change {
     pub name: Option<String>,
     pub instruction: Option<String>,
-    pub when: Option<When>,
+    /// All its schedules, also those that stay.
+    pub when: Option<Whens>,
     pub active: Option<bool>,
     pub to_telegram: Option<bool>,
 }
@@ -89,7 +92,24 @@ pub enum Saved {
     Done(Box<Routine>),
     /// The nano has as many as it can have.
     Full,
-    Refused(BadSchedule),
+    Refused(Refused),
+}
+
+/// Why a routine's schedules can't be used.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Refused {
+    /// Which field to fix, like `when.0.time`.
+    pub field: String,
+    pub message: &'static str,
+}
+
+impl Refused {
+    fn at(index: usize, bad: &BadSchedule) -> Self {
+        Self {
+            field: format!("when.{index}.{}", bad.field),
+            message: bad.message,
+        }
+    }
 }
 
 /// A nano's routines, oldest first.
@@ -113,23 +133,23 @@ pub async fn add(
     person: impl Into<Person>,
     name: &str,
     instruction: &str,
-    when: &When,
+    when: impl Into<Whens>,
     by: Author,
 ) -> laravel::Result<Saved> {
-    let person = person.into();
+    let (person, when) = (person.into(), when.into());
     let now = laravel::now().timestamp();
 
     let saved = db::transaction(async |_tx| {
         let zone = zone(person).await?;
-        let schedule = match when.read(&zone, now) {
-            Ok(schedule) => schedule,
+        let mut timers = match read(&when, &Timers::default(), &zone, now) {
+            Ok(timers) => timers,
             Err(refused) => return Ok(Saved::Refused(refused)),
         };
         let archived = Nano::find_or_fail(nano.id).await?.archived_at.is_some();
-        let next = match first_time(&schedule, &zone, now, &by, nano.id, None).await? {
-            Ok(next) => next.filter(|_| !archived),
-            Err(refused) => return Ok(Saved::Refused(refused)),
-        };
+
+        if let Err(refused) = set_times(&mut timers, &zone, now, &by, nano.id, None).await? {
+            return Ok(Saved::Refused(refused));
+        }
 
         if !make_room(nano.id, now).await? {
             return Ok(Saved::Full);
@@ -143,10 +163,10 @@ pub async fn add(
             written_by_nano: by.is_nano(),
             written_after_outside: by.is_marked(),
             named_after_outside: by.is_marked(),
-            next_run_at: next,
+            next_run_at: timers.first().filter(|_| !archived),
             planned_by_run: by.in_routine(),
             on_behalf: by.keeps(None, true),
-            schedule: schedule,
+            timers: timers,
             active: true,
         })
         .await?;
@@ -168,35 +188,45 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
         let zone = zone(&routine).await?;
         let archived = Nano::find_or_fail(routine.nano_id).await?.archived_at.is_some();
 
-        let schedule = match change.when.as_ref().map(|when| when.read(&zone, now)) {
-            Some(Ok(schedule)) => Some(schedule),
-            Some(Err(refused)) => return Ok(Saved::Refused(refused)),
-            None => None,
+        let rescheduled = change.when.is_some();
+        let mut timers = match &change.when {
+            Some(when) => match read(when, &routine.timers, &zone, now) {
+                Ok(timers) => timers,
+                Err(refused) => return Ok(Saved::Refused(refused)),
+            },
+            None => routine.timers.clone(),
         };
-        let rescheduled = schedule.is_some();
-        let schedule = schedule.unwrap_or_else(|| routine.schedule.clone());
         // A new time is all it takes to set a reminder again...
-        let again = rescheduled && routine.schedule.is_over(now);
+        let again = rescheduled && routine.timers.are_over(now);
         let active = change.active.unwrap_or(routine.active || again);
         let resumed = active && !routine.active;
         let paused = !active && routine.active;
         let planned = active && (resumed || rescheduled);
 
-        if resumed && routine.webhook_id.is_none() && schedule.is_over(now) {
-            return Ok(Saved::Refused(BadSchedule {
+        if resumed && !routine.takes_events() && timers.are_over(now) {
+            let passed = BadSchedule {
                 field: "at",
                 message: "That time has passed. Choose a new one.",
-            }));
+            };
+
+            return Ok(Saved::Refused(Refused::at(0, &passed)));
         }
 
         // Saving anything else doesn't disturb when it's due...
         let next = if !active || archived {
+            timers.forget_times();
+
             None
         } else if planned {
-            match first_time(&schedule, &zone, now, &by, routine.nano_id, Some(routine.id)).await? {
-                Ok(next) => next,
-                Err(refused) => return Ok(Saved::Refused(refused)),
+            if routine.next_run_at.is_none() {
+                timers.forget_times();
             }
+
+            if let Err(refused) = set_times(&mut timers, &zone, now, &by, routine.nano_id, Some(routine.id)).await? {
+                return Ok(Saved::Refused(refused));
+            }
+
+            timers.first()
         } else {
             routine.next_run_at
         };
@@ -228,7 +258,7 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
             .keeps(routine.on_behalf.clone(), instruction != routine.instruction);
         let failures = if resumed { 0 } else { routine.failures };
         let to_telegram = change.to_telegram.unwrap_or(routine.to_telegram);
-        let moved = routine.schedule.is_once() && schedule != routine.schedule;
+        let moved = routine.timers.lose_reminder(&timers);
 
         update!(routine {
             name: name,
@@ -236,7 +266,7 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
             written_by_nano: by_nano,
             written_after_outside: after_outside,
             named_after_outside: named_after_outside,
-            schedule: schedule,
+            timers: timers,
             active: active,
             next_run_at: next,
             planned_by_run: by_run,
@@ -292,7 +322,66 @@ pub async fn vouch(routine: &Routine, name: &str, instruction: &str) -> laravel:
     Ok(vouched)
 }
 
-/// When a routine that was just planned runs first.
+/// The schedules as they're written down. One that was there before stays as it is, so a change to
+/// another doesn't start its interval over.
+fn read(when: &Whens, before: &Timers, zone: &TimeZone, now: Timestamp) -> Result<Timers, Refused> {
+    let mut timers = Vec::new();
+
+    for (index, when) in when.each().enumerate() {
+        if index == MAX_TIMERS {
+            return Err(Refused {
+                field: "when".to_owned(),
+                message: "A routine can have 5 schedules.",
+            });
+        }
+
+        let open = |timer: &&Timer| timer.next.is_some() || !timer.schedule.is_over(now);
+        let same = before
+            .iter()
+            .filter(open)
+            .find(|timer| timer.schedule.written(zone) == *when);
+
+        if let Some(same) = same {
+            timers.push(same.clone());
+            continue;
+        }
+
+        let schedule = when.read(zone, now).map_err(|bad| Refused::at(index, &bad))?;
+        let next = before
+            .iter()
+            .find(|timer| timer.schedule == schedule)
+            .and_then(|timer| timer.next);
+
+        timers.push(Timer { schedule, next });
+    }
+
+    Ok(Timers(timers))
+}
+
+/// Plan the schedules that have no time yet.
+async fn set_times(
+    timers: &mut Timers,
+    zone: &TimeZone,
+    now: Timestamp,
+    by: &Author,
+    nano_id: u64,
+    routine_id: Option<u64>,
+) -> laravel::Result<Result<(), Refused>> {
+    for (index, timer) in timers.0.iter_mut().enumerate() {
+        if timer.next.is_none() {
+            match first_time(&timer.schedule, zone, now, by, nano_id, routine_id).await? {
+                Ok(next) => timer.next = next,
+                Err(bad) => return Ok(Err(Refused::at(index, &bad))),
+            }
+        }
+    }
+
+    timers.tidy(now);
+
+    Ok(Ok(()))
+}
+
+/// When a schedule that was just planned is due first.
 ///
 /// A run of a routine can't plan another to start sooner than any routine may run again. Nor can it
 /// fill the time in between with reminders.
@@ -330,7 +419,8 @@ async fn first_time(
         .await?
         .iter()
         .filter(|other| other.planned_by_run && Some(other.id) != routine_id)
-        .filter_map(|other| other.next_run_at)
+        .filter(|other| other.next_run_at.is_some())
+        .flat_map(|other| other.timers.iter().filter_map(|timer| timer.next))
         .any(|other| other.duration_since(at).abs() < GAP);
 
     Ok(if crowded {
@@ -364,7 +454,7 @@ pub async fn open_webhook(routine: &Routine) -> laravel::Result<webhooks::Opened
         let mut routine = Routine::find_or_fail(routine.id).await?;
         let opened = webhooks::Opened::new(routine.webhook_id.clone(), routine.webhook_version + 1);
         // A reminder that's over has a use again. One that was paused stays that way...
-        let revived = routine.webhook_id.is_none() && !routine.active && routine.schedule.is_over(now);
+        let revived = routine.webhook_id.is_none() && !routine.active && routine.timers.are_over(now);
         let failures = if revived { 0 } else { routine.failures };
         let active = routine.active || revived;
 
@@ -392,7 +482,7 @@ pub async fn close_webhook(routine: &Routine) -> laravel::Result<()> {
     db::transaction(async |_tx| {
         let mut routine = Routine::find_or_fail(routine.id).await?;
         // Without it, nothing can start a reminder whose time has passed. One that's due still runs...
-        let active = routine.active && (routine.next_run_at.is_some() || !routine.schedule.is_over(now));
+        let active = routine.active && (routine.next_run_at.is_some() || !routine.timers.are_over(now));
 
         update!(routine {
             webhook_id: None::<String>,
@@ -448,9 +538,17 @@ pub async fn move_to(user: &User, timezone: &str, detected: bool) -> laravel::Re
             .get()
             .await?;
 
-        for routine in planned {
-            if routine.schedule.follows_the_clock() {
-                plan(routine, &user.zone(), laravel::now().timestamp()).await?;
+        for mut routine in planned {
+            let mut timers = routine.timers.clone();
+            let next = timers.follow(&user.zone(), laravel::now().timestamp());
+
+            // One that doesn't go by the clock stays as it is, also when it's due and waits...
+            if timers != routine.timers {
+                update!(routine {
+                    timers: timers,
+                    next_run_at: next,
+                })
+                .await?;
             }
         }
 
@@ -468,10 +566,12 @@ async fn plan(mut routine: Routine, zone: &TimeZone, now: Timestamp) -> laravel:
         return Ok(());
     }
 
-    let next = routine.schedule.next(None, zone, now);
-    let active = routine.webhook_id.is_some() || !routine.schedule.is_over(now);
+    let mut timers = routine.timers.clone();
+    let next = timers.plan(zone, now);
+    let active = routine.takes_events() || !timers.are_over(now);
 
     update!(routine {
+        timers: timers,
         next_run_at: next,
         active: active,
     })
@@ -480,10 +580,7 @@ async fn plan(mut routine: Routine, zone: &TimeZone, now: Timestamp) -> laravel:
 
 /// Make sure there's room for one more, and clear out the oldest reminders that are over.
 async fn make_room(nano_id: u64, now: Timestamp) -> laravel::Result<bool> {
-    let (over, current): (Vec<_>, Vec<_>) = of(nano_id)
-        .await?
-        .into_iter()
-        .partition(|routine| !routine.active && routine.webhook_id.is_none() && routine.schedule.is_over(now));
+    let (over, current): (Vec<_>, Vec<_>) = of(nano_id).await?.into_iter().partition(|routine| routine.is_over(now));
     let extra = over.len().saturating_sub(MAX_OVER);
 
     for routine in over.into_iter().take(extra) {

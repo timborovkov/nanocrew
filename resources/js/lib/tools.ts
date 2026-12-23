@@ -1,6 +1,6 @@
 import { languageOf } from '@/lib/highlight';
 import { reveal } from '@/lib/reveal';
-import { describeWhen } from '@/lib/schedules';
+import { describeSchedules } from '@/lib/schedules';
 import { changedLines, skillNote, whoElse } from '@/lib/skills';
 import type { Entry, MemoryEntry, Service, SkillBefore, ToolUse } from '@/lib/types';
 
@@ -139,7 +139,7 @@ export function describeTool(
             return { title: 'Ask you to use its browser', input: text('reason'), output: plain };
         case 'create_routine':
             return {
-                title: `Set up a routine: ${text('name')}\n${reveal(describeWhen(use.arguments.when))}`,
+                title: `Set up a routine: ${text('name')}\n${reveal(describeSchedules(use.arguments.when))}`,
                 input: text('instruction'),
                 output: nextRun(result) || plain,
             };
@@ -446,7 +446,7 @@ function routineChanges({ name, when, active }: Record<string, unknown>): string
     }
 
     if (when !== undefined && when !== null) {
-        changes.push(reveal(describeWhen(when)));
+        changes.push(reveal(describeSchedules(when)));
     }
 
     if (typeof active === 'boolean') {
@@ -473,7 +473,10 @@ function routineNames(routines: unknown): string {
         ? 'None yet.'
         : routines
               .map(asRecord)
-              .map(({ name, when }) => `${asText(name)}: ${describeWhen(when)}`)
+              .map(
+                  ({ name, when }) =>
+                      `${asText(name)}: ${describeSchedules(when).replaceAll('\n', ', ')}`,
+              )
               .join('\n');
 }
 

@@ -547,7 +547,8 @@ export interface Routine {
     unchecked: boolean;
     /** The nano that asked for it. Its runs ask at least as often as that one's do. */
     on_behalf: { nano_id: number | null; name: string; mode: ApprovalMode } | null;
-    when: When;
+    /** Its schedules. Without any, only its owner or an event starts it. */
+    when: When[];
     active: boolean;
     /** Whether what it comes to also goes to Telegram. */
     to_telegram: boolean;

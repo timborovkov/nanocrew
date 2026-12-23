@@ -32,7 +32,7 @@ function asForm(routine: Routine | undefined): RoutineForm {
     const { name, instruction, when, to_telegram } = routine ?? {
         name: '',
         instruction: '',
-        when: NEW_WHEN,
+        when: [NEW_WHEN],
         to_telegram: false,
     };
 

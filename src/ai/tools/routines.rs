@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use super::super::NanoAgent;
 use crate::actions::delegation;
 use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved};
-use crate::models::{OnBehalf, Person, Routine, When};
+use crate::models::{OnBehalf, Person, Routine, Whens};
 
 /// Set up a routine: something you do by yourself later, once or again and again. Use it for
 /// requests like "every weekday at 8, summarise the news" and "remind me in 20 minutes".
@@ -19,8 +19,9 @@ pub async fn create_routine(
     /// What to do each time, with everything you need to know then.
     #[validate(min_length = 1, max_length = 10_000)]
     instruction: String,
-    /// When it runs, in your owner's timezone.
-    when: When,
+    /// When it runs, in your owner's timezone: up to 5 schedules, or an empty list for only when your
+    /// owner starts it.
+    when: Whens,
 ) -> laravel::Result<Value> {
     let approved = agent.check(&call, "create_routine", json!({})).await?;
 
@@ -33,7 +34,7 @@ pub async fn create_routine(
             agent.gate.person(),
             name,
             instruction,
-            &when,
+            when,
             author(agent, approved).await?,
         )
         .await?,
@@ -76,8 +77,8 @@ pub async fn change_routine(
     #[validate(max_length = 80)]
     name: Option<String>,
     #[validate(max_length = 10_000)] instruction: Option<String>,
-    /// The whole new schedule, in your owner's timezone.
-    when: Option<When>,
+    /// All its schedules from now on, in your owner's timezone, also those that stay.
+    when: Option<Whens>,
     /// False pauses it, and true starts it again.
     active: Option<bool>,
 ) -> laravel::Result<Value> {
@@ -193,7 +194,7 @@ async fn outcome(agent: &NanoAgent, saved: Saved) -> laravel::Result<Value> {
         )),
         Saved::Refused(refused) => Err(laravel::abort_with(
             422,
-            format!("Nothing was saved. {} (when.{})", refused.message, refused.field),
+            format!("Nothing was saved. {} ({})", refused.message, refused.field),
         )),
     }
 }
@@ -207,7 +208,7 @@ async fn describe(routine: &Routine) -> laravel::Result<Value> {
         "name": routine.name,
         "instruction": routine.instruction,
         "active": routine.active,
-        "when": routine.schedule.written(&zone),
+        "when": routine.timers.written(&zone),
         "next_run": routine
             .next_run_at
             .map(|next| next.to_zoned_datetime(zone.clone()).strftime("%A %Y-%m-%dT%H:%M, %Q").to_string()),

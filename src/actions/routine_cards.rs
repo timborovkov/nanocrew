@@ -25,7 +25,8 @@ pub struct Card {
     unchecked: bool,
     /// The nano that asked for it. Its runs go by what that one may do too.
     on_behalf: Option<Json<OnBehalf>>,
-    when: When,
+    /// Its schedules. Without any, only its owner or an event starts it.
+    when: Vec<When>,
     active: bool,
     to_telegram: bool,
     next_run_at: Option<Timestamp>,
@@ -81,13 +82,13 @@ pub async fn load(nano: &Nano) -> laravel::Result<Vec<Card>> {
 
     for routine in routines::of(nano.id).await? {
         cards.push(Card {
-            when: routine.schedule.written(&routines::zone(&routine).await?),
+            when: routine.timers.written(&routines::zone(&routine).await?),
             unchecked: routine.is_marked(),
+            over: routine.is_over(now),
             on_behalf: routine.on_behalf,
             webhook_version: routine.webhook_version,
             runs: history.remove(&routine.id).unwrap_or_default(),
             gave_up: !routine.active && routine.failures >= MAX_FAILURES,
-            over: !routine.active && routine.webhook_id.is_none() && routine.schedule.is_over(now),
             id: routine.id,
             name: routine.name,
             instruction: routine.instruction,

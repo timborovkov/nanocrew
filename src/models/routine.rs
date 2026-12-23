@@ -4,7 +4,7 @@ use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{ApprovalMode, Nano, Schedule, User};
+use super::{ApprovalMode, Nano, Timers, User};
 
 /// The nano that work is really for. That goes by what this one may do too, or a nano could get
 /// around its own limits by asking another.
@@ -35,9 +35,10 @@ pub struct Routine {
     pub named_after_outside: bool,
     /// Set when a request from another nano led to it.
     pub on_behalf: Option<Json<OnBehalf>>,
-    pub schedule: Schedule,
+    #[default]
+    pub timers: Timers,
     pub active: bool,
-    /// Empty when nothing is planned, such as while it's paused or its nano is archived.
+    /// The first time one of those is due. Empty when nothing is planned, such as while it's paused or its nano is archived.
     pub next_run_at: Option<Timestamp>,
     /// Whether a run of a routine set that time, instead of the owner or a chat with them.
     #[default]
@@ -70,6 +71,16 @@ impl Routine {
     pub fn is_marked(&self) -> bool {
         self.written_after_outside || self.named_after_outside
     }
+
+    /// Whether something outside Nanocrew can start it.
+    pub fn takes_events(&self) -> bool {
+        self.webhook_id.is_some()
+    }
+
+    /// Whether all its times have passed, and nothing else starts it either.
+    pub fn is_over(&self, now: Timestamp) -> bool {
+        !self.active && !self.takes_events() && self.timers.are_over(now)
+    }
 }
 
 pub struct RoutinePolicy;
@@ -95,7 +106,6 @@ impl RoutineFactory {
             nano: Nano::factory(),
             name: "Morning summary",
             instruction: "Summarise what happened.",
-            schedule: Schedule::Manual,
             active: true,
         })
     }

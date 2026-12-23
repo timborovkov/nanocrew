@@ -80,14 +80,16 @@ async fn start_if_due(routine_id: u64) -> laravel::Result<()> {
         let start = queue(&routine, &nano, Cause::Schedule).await?;
 
         // A reminder has no other time, so it waits until the run in its way is done...
-        if start == Start::Busy && routine.schedule.is_once() {
+        if start == Start::Busy && routine.timers.have_reminder_due(now) {
             return Ok(None);
         }
 
-        let next = routine.schedule.next(routine.next_run_at, &zone(&routine).await?, now);
-        let active = next.is_some() || routine.webhook_id.is_some();
+        let mut timers = routine.timers.clone();
+        let next = timers.advance(routine.next_run_at, &zone(&routine).await?, now);
+        let active = next.is_some() || routine.takes_events();
 
         update!(routine {
+            timers: timers,
             next_run_at: next,
             active: active,
         })
