@@ -92,7 +92,7 @@ impl FileStream {
                 &[],
                 DOWNLOAD_TIME_LIMIT,
                 (SCRIPT, arguments.as_slice()),
-                &[],
+                None,
                 None,
             )
             .await?;

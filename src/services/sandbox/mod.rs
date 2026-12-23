@@ -3,6 +3,7 @@
 //! The nano controls everything inside its container, even the programs our own scripts use there.
 //! So whatever comes out is untrusted, always limited in size, and never decides anything out here.
 
+mod bring;
 mod browser;
 mod docker;
 mod fake;
@@ -23,6 +24,7 @@ use serde::Serialize;
 use tokio::sync::OwnedMutexGuard;
 use tokio::time::timeout;
 
+pub use bring::Bringing;
 pub use browser::{Act, Browser, Page, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 pub use places::Key;
@@ -43,6 +45,8 @@ pub struct Sandbox {
     /// Whether computers are written down in the database, so they can always be found again.
     recorded: bool,
     changing: tokio::sync::Mutex<()>,
+    /// The old computers whose files are being brought over.
+    bringing: Arc<Mutex<HashSet<(Place, String)>>>,
     lifecycles: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Lifecycle>>>>,
     /// The hosts each nano's browser may not reach.
     blocked: Mutex<HashMap<String, Vec<String>>>,
@@ -151,6 +155,7 @@ impl Sandbox {
             places: RwLock::new(places),
             recorded,
             changing: tokio::sync::Mutex::default(),
+            bringing: Arc::default(),
             lifecycles: Mutex::default(),
             blocked: Mutex::default(),
         }

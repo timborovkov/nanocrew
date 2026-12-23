@@ -1,9 +1,10 @@
+use std::io::Cursor;
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::time::{Instant, timeout_at};
 
@@ -21,6 +22,8 @@ pub const MAX_ERROR_BYTES: usize = 4 * 1024;
 
 /// How long to keep waiting after `timeout` should have ended a command inside the container.
 const GRACE: Duration = Duration::from_secs(10);
+
+const EXPORT_LIMIT: Duration = Duration::from_hours(1);
 
 /// Keeps a container for each nano.
 pub struct Docker {
@@ -42,6 +45,9 @@ pub struct Process {
     pub output: Pin<Box<dyn AsyncRead + Send>>,
     pub end: End,
 }
+
+/// What a command reads while it runs.
+pub type Input = Pin<Box<dyn AsyncRead + Send>>;
 
 pub type End = Pin<Box<dyn Future<Output = laravel::Result<Exit>> + Send>>;
 
@@ -191,6 +197,45 @@ impl Docker {
         Ok(())
     }
 
+    /// Read everything in a nano's workspace as a tar archive, without starting its container. There's
+    /// none if it never had one here.
+    pub async fn export(&self, name: &str) -> laravel::Result<Option<Process>> {
+        if let Host::Railway(railway) = &self.host
+            && !railway.wake_existing(name).await?
+        {
+            return Ok(None);
+        }
+
+        let named = format!("name=^{name}$");
+        let container = self
+            .docker(name, &["ps", "--all", "--quiet", "--filter", &named])
+            .await?;
+
+        if container.trim().is_empty() {
+            let volume = self
+                .docker(name, &["volume", "ls", "--quiet", "--filter", &named])
+                .await?;
+
+            // Files without a container can't be read like this, and mustn't pass for none...
+            return if volume.trim().is_empty() {
+                Ok(None)
+            } else {
+                Err(unavailable(
+                    "its old container is gone, though its files are still there",
+                ))
+            };
+        }
+
+        // Whatever still runs there could change files while they're read...
+        self.kill(name).await?;
+
+        let workspace = format!("{name}:/workspace/.");
+
+        self.start(name, &["cp", &workspace, "-"], None, Some(EXPORT_LIMIT), None)
+            .await
+            .map(Some)
+    }
+
     /// Whether the image has a web browser. On Railway each nano's machine has its own images, so
     /// there's no one to ask.
     pub async fn has_browser(&self) -> bool {
@@ -210,7 +255,7 @@ impl Docker {
         let seconds = limit.as_secs().to_string();
         let arguments = ["exec", name, "sh", "-c", script, "sh", &seconds, command];
         let process = self
-            .start(name, &arguments, &[], Some(limit), Some(MAX_OUTPUT_BYTES))
+            .start(name, &arguments, None, Some(limit), Some(MAX_OUTPUT_BYTES))
             .await?;
 
         // `timeout` can't stop a detached child that keeps the pipe open, so stop waiting here too...
@@ -234,6 +279,7 @@ impl Docker {
         input: &[u8],
         max_output: usize,
     ) -> laravel::Result<(Option<i32>, Vec<u8>)> {
+        let input = (!input.is_empty()).then(|| Box::pin(Cursor::new(input.to_vec())) as Input);
         let process = self
             .start_script(name, options, limit, script, input, Some(max_output))
             .await?;
@@ -248,7 +294,7 @@ impl Docker {
         options: &[&str],
         limit: Duration,
         (script, arguments): (&str, &[&str]),
-        input: &[u8],
+        input: Option<Input>,
         max_output: Option<usize>,
     ) -> laravel::Result<Process> {
         let seconds = limit.as_secs().to_string();
@@ -280,7 +326,7 @@ impl Docker {
 
     async fn docker(&self, name: &str, arguments: &[&str]) -> laravel::Result<String> {
         let answer = self
-            .start(name, arguments, &[], None, Some(MAX_ANSWER_BYTES))
+            .start(name, arguments, None, None, Some(MAX_ANSWER_BYTES))
             .await?
             .answer()
             .await;
@@ -295,7 +341,7 @@ impl Docker {
         &self,
         name: &str,
         arguments: &[&str],
-        input: &[u8],
+        input: Option<Input>,
         limit: Option<Duration>,
         max_output: Option<usize>,
     ) -> laravel::Result<Process> {
@@ -309,7 +355,7 @@ impl Docker {
 impl Process {
     /// Read up to `max_bytes`, and say whether there was more. That has no exit code, and neither has
     /// a command that's still going after `limit`.
-    async fn finish(mut self, limit: Duration, max_bytes: usize) -> laravel::Result<(Option<i32>, Vec<u8>, bool)> {
+    pub async fn finish(mut self, limit: Duration, max_bytes: usize) -> laravel::Result<(Option<i32>, Vec<u8>, bool)> {
         let deadline = Instant::now() + limit + GRACE;
         let (bytes, truncated) = read_capped(&mut self.output, deadline, max_bytes).await?;
 
@@ -339,7 +385,7 @@ impl Process {
 }
 
 async fn local(arguments: &[&str]) -> laravel::Result<String> {
-    start_here(arguments, &[])?.answer().await.map_err(how_to_fix)
+    start_here(arguments, None)?.answer().await.map_err(how_to_fix)
 }
 
 /// Say how to fix what's wrong with Docker on this machine, if it's one of the usual things.
@@ -360,26 +406,20 @@ fn how_to_fix(error: laravel::Error) -> laravel::Error {
     }
 }
 
-fn start_here(arguments: &[&str], input: &[u8]) -> laravel::Result<Process> {
+fn start_here(arguments: &[&str], input: Option<Input>) -> laravel::Result<Process> {
     let mut child = Command::new("docker")
         .args(arguments)
-        .stdin(if input.is_empty() {
-            Stdio::null()
-        } else {
-            Stdio::piped()
-        })
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .map_err(did_not_start)?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        let input = input.to_vec();
-
+    if let (Some(mut stdin), Some(mut input)) = (child.stdin.take(), input) {
         tokio::spawn(async move {
             // A script that gives up early closes this, and its exit code says why...
-            let _ = stdin.write_all(&input).await;
+            let _ = tokio::io::copy(&mut input, &mut stdin).await;
         });
     }
 

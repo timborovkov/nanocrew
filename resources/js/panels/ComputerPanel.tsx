@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import DropZone from '@/components/chat/DropZone';
 import ConfirmButton from '@/components/ConfirmButton';
+import FilesFromBefore from '@/components/computer/FilesFromBefore';
 import FileBrowser from '@/components/computer/FileBrowser';
 import type { Place } from '@/components/computer/FileBrowser';
 import Screenshot from '@/components/Screenshot';
@@ -189,6 +190,14 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                         {error}
                     </p>
                 )}
+                {computer.before && !archived && (
+                    <FilesFromBefore
+                        nano={nano}
+                        before={computer.before}
+                        busy={busy}
+                        visit={visit}
+                    />
+                )}
                 {computer.state === 'on' && (
                     <FileBrowser
                         nano={nano}
@@ -211,7 +220,7 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
 
 function about({ state, browser }: Computer, archived: boolean): string {
     if (state === 'unavailable') {
-        return 'It isn’t answering. Check that Docker is running or, on Railway, that RAILWAY_SANDBOX_TOKEN is set.';
+        return 'It isn’t answering. Whoever runs this install can see why in Settings, under Computers.';
     }
 
     if (archived) {

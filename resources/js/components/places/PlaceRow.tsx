@@ -5,7 +5,7 @@ import KeyForm from '@/components/places/KeyForm';
 import PlaceActions from '@/components/places/PlaceActions';
 import type { Task } from '@/components/places/PlaceActions';
 import { Badge } from '@/components/ui/badge';
-import { countComputers, keyText, PLACES } from '@/lib/places';
+import { countComputers, filesText, keyText, PLACES } from '@/lib/places';
 import type { PlaceCard } from '@/lib/types';
 
 interface Props {
@@ -17,6 +17,7 @@ interface Props {
 const DONE: Record<Task, string> = {
     switch: '',
     test: 'It works. A test computer started, ran a command and was removed.',
+    bring: '',
     clear: 'The old computers are gone.',
     disconnect: '',
 };
@@ -48,6 +49,8 @@ export default function PlaceRow({ card, current }: Props) {
             form.put('/settings/computers', options);
         } else if (next === 'test') {
             form.post(`${url}/test`, options);
+        } else if (next === 'bring') {
+            form.post(`${url}/files`, options);
         } else {
             form.delete(next === 'clear' ? url : `${url}/key`, options);
         }
@@ -70,7 +73,8 @@ export default function PlaceRow({ card, current }: Props) {
                 )}
                 {left && (
                     <p className="mt-1 text-body-sm">
-                        {countComputers(card.computers)} from before, with files, still here.
+                        {countComputers(card.computers)} from before, with files, still here.{' '}
+                        {filesText(card)}
                     </p>
                 )}
             </div>

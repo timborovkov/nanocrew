@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::Notify;
 
+use super::bring::FOLDER;
 use super::docker::unavailable;
 use super::{CommandOutput, Entry, Folder, Kind, Page};
 
@@ -117,6 +118,28 @@ impl Fake {
 
     pub fn commands(&self) -> Vec<String> {
         lock(&self.commands).clone()
+    }
+
+    pub fn files(&self) -> BTreeMap<String, Vec<u8>> {
+        lock(&self.files).clone()
+    }
+
+    /// Add files from another computer, in a folder of their own if there are some already.
+    pub fn take_in(&self, brought: BTreeMap<String, Vec<u8>>) -> Option<String> {
+        let mut files = lock(&self.files);
+
+        if files.is_empty() {
+            *files = brought;
+            return None;
+        }
+
+        files.extend(
+            brought
+                .into_iter()
+                .map(|(path, bytes)| (format!("{FOLDER}/{path}"), bytes)),
+        );
+
+        Some(FOLDER.to_owned())
     }
 
     /// Like Docker, there's nothing to see while it's off.

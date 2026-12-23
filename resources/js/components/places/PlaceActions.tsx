@@ -1,10 +1,9 @@
 import ConfirmButton from '@/components/ConfirmButton';
-import SwitchButton from '@/components/places/SwitchButton';
 import { Button } from '@/components/ui/button';
-import { countComputers, hasKey } from '@/lib/places';
+import { bringWarning, countComputers, hasKey, removeWarning, switchWarning } from '@/lib/places';
 import type { PlaceCard } from '@/lib/types';
 
-export type Task = 'switch' | 'test' | 'clear' | 'disconnect';
+export type Task = 'switch' | 'test' | 'bring' | 'clear' | 'disconnect';
 
 interface Props {
     card: PlaceCard;
@@ -24,12 +23,17 @@ export default function PlaceActions({ card, current, busy, onStart, onEdit }: P
     return (
         <div className="flex flex-wrap gap-2">
             {!card.chosen && usable && (
-                <SwitchButton
-                    from={current}
-                    to={card}
+                <ConfirmButton
+                    label="Use this"
+                    title={`Use ${card.name} for every nano?`}
+                    action="Switch"
+                    variant="default"
+                    size="sm"
                     disabled={disabled}
                     onConfirm={() => onStart('switch')}
-                />
+                >
+                    {switchWarning(current, card)}
+                </ConfirmButton>
             )}
             {usable && (
                 <Button
@@ -65,6 +69,19 @@ function Cleanup({ card, usable, disabled, onStart }: CleanupProps) {
 
     return (
         <>
+            {card.files && card.files.waiting > 0 && usable && (
+                <ConfirmButton
+                    label="Bring files over"
+                    title="Bring files over?"
+                    action="Bring over"
+                    variant="outline"
+                    size="sm"
+                    disabled={disabled}
+                    onConfirm={() => onStart('bring')}
+                >
+                    {bringWarning(card)}
+                </ConfirmButton>
+            )}
             {left && usable && (
                 <ConfirmButton
                     label="Remove old computers"
@@ -74,7 +91,7 @@ function Cleanup({ card, usable, disabled, onStart }: CleanupProps) {
                     disabled={disabled}
                     onConfirm={() => onStart('clear')}
                 >
-                    This deletes their files for good. Nanos keep the computers they have now.
+                    {removeWarning(card)}
                 </ConfirmButton>
             )}
             {card.key.from === 'settings' && (

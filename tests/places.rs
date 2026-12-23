@@ -410,7 +410,7 @@ async fn computers_from_before_are_where_the_server_put_them(app: Application) -
             "DROP TABLE computer_places",
             "CREATE TABLE leftover_computers (id INTEGER PRIMARY KEY, sandbox TEXT NOT NULL)",
             "INSERT INTO leftover_computers (sandbox) VALUES ('nanocrew-gone')",
-            "DELETE FROM migrations WHERE migration LIKE '%create_computers_tables'",
+            "DELETE FROM migrations WHERE migration LIKE '2026_12_26_1%'",
         ] {
             tx.query(statement).statement().await?;
         }

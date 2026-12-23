@@ -26,6 +26,8 @@ export interface PlaceCard {
     problem: string | null;
     /** How many were made here and not removed. */
     computers: number;
+    /** How many nanos' files from here were brought over, unless nanos use these computers now. */
+    files: { waiting: number; moving: number; done: number; problem: string | null } | null;
 }
 
 export type ApprovalMode = 'ask' | 'auto' | 'never';
@@ -216,7 +218,16 @@ export interface Computer {
     folder: string;
     files: { entries: FileEntry[]; truncated: boolean } | null;
     preview: { path: string; text: string | null } | null;
+    /** Files it had somewhere else, before computers moved. */
+    before: FilesBefore | null;
     error: string | null;
+}
+
+export interface FilesBefore {
+    state: 'waiting' | 'moving' | 'done';
+    /** The folders they're in now, if they'd have been in the way of newer ones. */
+    folders: string[];
+    problem: string | null;
 }
 
 export type WhenKind =

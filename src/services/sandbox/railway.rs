@@ -17,11 +17,11 @@ use laravel::task;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tokio::io::{AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep};
 
-use super::docker::{Exit, MAX_ERROR_BYTES, Process, unavailable};
+use super::docker::{Exit, Input, MAX_ERROR_BYTES, Process, unavailable};
 
 const API: &str = "https://backboard.railway.com";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -181,8 +181,17 @@ impl Railway {
 
     /// Turn the machine on, creating it if there isn't one, and wait until Docker is ready.
     pub async fn wake(self: &Arc<Self>, name: &str) -> laravel::Result<()> {
+        self.wake_up(name, true).await.map(drop)
+    }
+
+    /// `wake`, unless there's no machine. Then it returns false and makes none.
+    pub async fn wake_existing(self: &Arc<Self>, name: &str) -> laravel::Result<bool> {
+        self.wake_up(name, false).await
+    }
+
+    async fn wake_up(self: &Arc<Self>, name: &str, may_create: bool) -> laravel::Result<bool> {
         if self.is_awake(name).await? {
-            return Ok(());
+            return Ok(true);
         }
 
         {
@@ -192,6 +201,8 @@ impl Railway {
 
             let mut found = match self.find(name, &mut machine).await? {
                 Some(found) if found.status != Status::Failed => found,
+                Some(_) if !may_create => return Err(unavailable("Railway says it failed")),
+                None if !may_create => return Ok(false),
                 Some(failed) => {
                     self.destroy(&failed.id).await?;
                     self.create(name).await?
@@ -222,10 +233,10 @@ impl Railway {
 
         // The first command wakes a sleeping machine. Docker needs a moment longer...
         let ready = "for _ in $(seq 120); do docker info >/dev/null 2>&1 && exit; sleep 0.5; done; exit 1";
-        let exit = self.execute(name, ready, &[]).await?.end.await?;
+        let exit = self.execute(name, ready, None).await?.end.await?;
 
         if exit.code == Some(0) {
-            Ok(())
+            Ok(true)
         } else {
             self.forget_awake(name).await;
             Err(unavailable("Docker didn't start on it"))
@@ -254,7 +265,7 @@ impl Railway {
         self: &Arc<Self>,
         name: &str,
         arguments: &[&str],
-        input: &[u8],
+        input: Option<Input>,
         limit: Option<Duration>,
         max_output: Option<usize>,
     ) -> laravel::Result<Process> {
@@ -264,13 +275,13 @@ impl Railway {
 
         self.execute(
             name,
-            &docker_script(arguments, !input.is_empty(), limit, max_output),
+            &docker_script(arguments, input.is_some(), limit, max_output),
             input,
         )
         .await
     }
 
-    async fn execute(self: &Arc<Self>, name: &str, script: &str, input: &[u8]) -> laravel::Result<Process> {
+    async fn execute(self: &Arc<Self>, name: &str, script: &str, input: Option<Input>) -> laravel::Result<Process> {
         // The same name again gives the same command, so this can be sent twice...
         let session = format!("n-{}", laravel::str::uuid7());
         let command = json!({
@@ -309,11 +320,10 @@ impl Railway {
             name: name.to_owned(),
             session,
         };
-        let input = input.to_vec();
 
         task::spawn(async move {
             let result = tokio::select! {
-                result = call.follow(&mut writer, &input) => result,
+                result = call.follow(&mut writer, input) => result,
                 // Nobody wants it any more...
                 () = ended.closed() => Err(unavailable("it was cut short")),
             };
@@ -533,9 +543,9 @@ struct Call {
 
 impl Call {
     /// Give the command its input and pass its output on, until it ends.
-    async fn follow(&self, output: &mut (impl AsyncWrite + Unpin), input: &[u8]) -> laravel::Result<Exit> {
+    async fn follow(&self, output: &mut (impl AsyncWrite + Unpin), input: Option<Input>) -> laravel::Result<Exit> {
         let feed = async {
-            if !input.is_empty()
+            if let Some(input) = input
                 && let Err(error) = self.feed(input).await
             {
                 // One that gives up early doesn't take it all, and its exit code says why...
@@ -552,14 +562,19 @@ impl Call {
         }
     }
 
-    async fn feed(&self, input: &[u8]) -> laravel::Result<()> {
-        let mut parts = input.chunks(INPUT_PART_BYTES).peekable();
+    async fn feed(&self, mut input: Input) -> laravel::Result<()> {
+        let mut part = next_part(&mut input).await?;
 
-        while let Some(part) = parts.next() {
-            self.send(part, parts.peek().is_none()).await?;
+        loop {
+            let next = next_part(&mut input).await?;
+            self.send(&part, next.is_empty()).await?;
+
+            if next.is_empty() {
+                return Ok(());
+            }
+
+            part = next;
         }
-
-        Ok(())
     }
 
     async fn send(&self, bytes: &[u8], close: bool) -> laravel::Result<()> {
@@ -684,6 +699,18 @@ impl Call {
             })
             .await;
     }
+}
+
+/// Nothing is left once this is empty.
+async fn next_part(input: &mut Input) -> laravel::Result<Vec<u8>> {
+    let mut part = Vec::new();
+    input
+        .take(INPUT_PART_BYTES as u64)
+        .read_to_end(&mut part)
+        .await
+        .map_err(unavailable)?;
+
+    Ok(part)
 }
 
 /// Lines of an answer that's still coming in. An error says whether it was only quiet for too long.

@@ -56,6 +56,38 @@ export function switchWarning(from: PlaceCard, to: PlaceCard): string {
             : 'Every nano starts with an empty computer.';
 
     return from.computers > 0
-        ? `${start} Files aren’t copied. The computers ${where(from)} are stopped and kept with what’s on them, and you can switch back until you remove them.`
+        ? `${start} Files aren’t copied by themselves, but you can bring them over after. The computers ${where(from)} are stopped and kept with what’s on them, and you can switch back until you remove them.`
         : start;
+}
+
+/** How far the files of a place's old computers are. */
+export function filesText({ files }: PlaceCard): string {
+    if (!files) {
+        return '';
+    }
+
+    const { waiting, moving, done, problem } = files;
+    const all = waiting + moving + done;
+
+    if (moving > 0) {
+        return `Bringing files over: ${done} of ${all} done.`;
+    }
+
+    if (problem) {
+        return `Files brought over from ${done} of ${all}. ${problem}`;
+    }
+
+    return done > 0 ? `Files brought over from ${done === all ? 'all' : `${done} of ${all}`}.` : '';
+}
+
+export function bringWarning(card: PlaceCard): string {
+    return `This copies what’s in each nano’s workspace ${where(card)} to its computer now, which can take a while. A nano can’t work while its files are copied. Nothing is replaced: if there are files already, the old ones go in a folder next to them. The old computers stay as they are.`;
+}
+
+export function removeWarning({ files }: PlaceCard): string {
+    const lost = files?.waiting
+        ? ` ${files.waiting === 1 ? 'One nano’s files weren’t' : `The files of ${files.waiting} nanos weren’t`} brought over.`
+        : '';
+
+    return `This deletes their files for good.${lost} Nanos keep the computers they have now.`;
 }

@@ -4,9 +4,9 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computer_places, computers,
-    connection_tests, feed, files, images, memories, messages, model_choices, model_connections, nanos,
-    place_computers, place_keys, place_tests, registrations, routine_runs, routine_webhooks, routines, screenshots,
-    sessions, settings, shared_memories, stops, timezones, uploads, usage, vouches,
+    connection_tests, feed, files, images, memories, messages, model_choices, model_connections, nanos, old_files,
+    place_computers, place_files, place_keys, place_tests, registrations, routine_runs, routine_webhooks, routines,
+    screenshots, sessions, settings, shared_memories, stops, timezones, uploads, usage, vouches,
 };
 use crate::services::chatgpt::CALLBACK_PATH;
 
@@ -46,6 +46,7 @@ pub fn routes(route: &mut Router) {
         route
             .delete("/nanos/{nano}/computer", computers::destroy)
             .middleware(Timeout::after(2.minutes()));
+        route.post("/nanos/{nano}/computer/files", old_files::store);
         route.get("/nanos/{nano}/files", files::show);
         route
             .post("/nanos/{nano}/files", files::store)
@@ -98,6 +99,7 @@ pub fn routes(route: &mut Router) {
         route
             .delete("/settings/computers/{place}", place_computers::destroy)
             .middleware(Timeout::after(5.minutes()));
+        route.post("/settings/computers/{place}/files", place_files::store);
         route.get("/settings/timezone", timezones::show);
         route.put("/settings/timezone", timezones::update);
         route.get("/settings/approvals", approval_settings::index);

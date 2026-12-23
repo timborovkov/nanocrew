@@ -19,8 +19,8 @@ export default function Computers({ places, chosenHere }: Props) {
                 Where computers run
             </h2>
             <p className="mb-4 text-body text-muted-foreground">
-                This counts for every nano on this install. Their files are on their computers, and
-                don’t move along when you change it.{' '}
+                This counts for every nano on this install. Their files are on their computers, so
+                bring them over after you change it.{' '}
                 {!chosenHere &&
                     'The server’s configuration decides now, until you choose a place here.'}
             </p>

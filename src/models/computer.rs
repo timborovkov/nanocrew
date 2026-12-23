@@ -35,6 +35,12 @@ pub struct Computer {
     /// What `Nano::sandbox` is, or was if the nano is gone.
     pub sandbox: String,
     pub place: Place,
+    /// When its files were brought over to where nanos have their computers now.
+    pub brought_over_at: Option<Timestamp>,
+    /// The folder they're in there, unless they're where they were.
+    pub brought_to: Option<String>,
+    /// Why they couldn't be brought over.
+    pub bring_problem: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

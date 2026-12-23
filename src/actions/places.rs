@@ -14,6 +14,7 @@ use laravel::{crypt, db};
 use serde::Serialize;
 use tokio::time::timeout;
 
+use super::bringing::{self, Progress};
 use crate::config::services::RailwayConfig;
 use crate::models::{Computer, ComputerPlace, Nano, Place, User};
 use crate::services::feed::Feed;
@@ -39,6 +40,8 @@ pub struct PlaceCard {
     problem: Option<String>,
     /// How many computers were made here and not removed.
     computers: u64,
+    /// How far their files are, unless nanos use them now.
+    files: Option<Progress>,
 }
 
 #[derive(Serialize)]
@@ -56,7 +59,7 @@ enum KeyCard {
 pub struct Refusal(pub String);
 
 impl Refusal {
-    fn new(reason: impl Into<String>) -> Self {
+    pub fn new(reason: impl Into<String>) -> Self {
         Self(reason.into())
     }
 }
@@ -158,6 +161,11 @@ pub async fn cards(sandbox: &Sandbox) -> laravel::Result<Vec<PlaceCard>> {
             problem: sandbox.problem(place).filter(|_| has_key),
             key,
             computers: computers_in(place).await?,
+            files: if sandbox.place() == place {
+                None
+            } else {
+                Some(bringing::progress(place, sandbox).await?)
+            },
         });
     }
 
@@ -241,6 +249,10 @@ pub async fn disconnect(place: Place, sandbox: &Sandbox, client: &Client) -> lar
         .exists()
         .await?;
 
+    if let Some(refusal) = still_bringing(sandbox) {
+        return Ok(Err(refusal));
+    }
+
     // Forgetting its computers would leave them running, and the key would be back at once...
     if !has_saved_key && sandbox.problem(place).is_none() {
         return Ok(Err(Refusal::new(
@@ -279,6 +291,10 @@ pub async fn choose(
         save_choice(place).await?;
 
         return Ok(Ok(()));
+    }
+
+    if let Some(refusal) = still_bringing(sandbox) {
+        return Ok(Err(refusal));
     }
 
     // Otherwise nobody notices until a nano needs its computer...
@@ -344,6 +360,8 @@ async fn switch(before: Place, place: Place, sandbox: &Sandbox) -> laravel::Resu
         tracing::warn!("some computers may still be running where they were before the switch");
     }
 
+    // Nanos have worked there since anything was last brought over from it...
+    bringing::start_over(before).await?;
     save_choice(place).await?;
     sandbox.choose(place);
 
@@ -369,6 +387,12 @@ pub async fn test(place: Place, sandbox: &Sandbox) -> Result<(), Refusal> {
     sandbox.try_out(place).await.map_err(|error| Refusal(explain(&error)))
 }
 
+fn still_bringing(sandbox: &Sandbox) -> Option<Refusal> {
+    sandbox
+        .is_bringing_any()
+        .then(|| Refusal::new("Files are still being brought over. Try again when that's done."))
+}
+
 /// Remove the computers a switch left in a place, with their files.
 pub async fn clear(place: Place, sandbox: &Sandbox) -> laravel::Result<Result<(), Refusal>> {
     let _changing = sandbox.changing().await;
@@ -377,6 +401,10 @@ pub async fn clear(place: Place, sandbox: &Sandbox) -> laravel::Result<Result<()
         return Ok(Err(Refusal::new(
             "Nanos use these computers now. Reset one from its own page.",
         )));
+    }
+
+    if let Some(refusal) = still_bringing(sandbox) {
+        return Ok(Err(refusal));
     }
 
     let old = Computer::query().filter(Computer::place.eq(place)).get().await?;
@@ -399,7 +427,7 @@ pub async fn clear(place: Place, sandbox: &Sandbox) -> laravel::Result<Result<()
 }
 
 /// What went wrong, for the owner. Our own faults are only logged.
-fn explain(error: &laravel::Error) -> String {
+pub fn explain(error: &laravel::Error) -> String {
     if error.status().is_server_error() {
         tracing::error!(%error, "couldn't use a place for computers");
 
