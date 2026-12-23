@@ -128,8 +128,8 @@ impl E2b {
 
                 client::response().json(json!({
                     "templateID": TEMPLATE,
-                    "names": ["team/nanocrew-docker-1"],
-                    "buildStatus": account.build.unwrap_or("waiting"),
+
+
                     "builds": builds.into_iter().collect::<Vec<_>>(),
                 }))
             }
