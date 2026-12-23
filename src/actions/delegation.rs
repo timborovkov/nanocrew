@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use laravel::db;
 use laravel::model::create;
@@ -251,13 +251,14 @@ pub async fn settle(run: &Run, nano: &Nano, status: RunStatus, ending: &Ending) 
 
     let name = &exchange.asked_name;
     let said = ending.said.trim();
-    // Why it failed is written for its owner, who's the only one who can do something about it...
+    // Why it failed is written for its owner, who's the only one who can do something about it. The
+    // page shows it with this answer. See `Mentioned`...
     let answer = match status {
         RunStatus::Stopped => format!("{name} was stopped before it answered."),
         _ if run.reached_limit => at_the_limit(name, said, ending.is_blocked),
         RunStatus::Completed if said.is_empty() => format!("{name} finished without an answer."),
         RunStatus::Completed => said.to_owned(),
-        _ => format!("{name} couldn't finish. Some of it may be done. Your owner can see why in {name}'s chat."),
+        _ => format!("{name} couldn't finish. Some of it may be done. Your owner can see why."),
     };
     let status = if status == RunStatus::Completed && !said.is_empty() {
         ExchangeStatus::Answered
@@ -599,11 +600,19 @@ async fn children(exchange: &Exchange) -> laravel::Result<Vec<Exchange>> {
 #[derive(Serialize, Default)]
 pub struct Teamwork {
     /// The exchanges the chat mentions, to read in full.
-    exchanges: Vec<Exchange>,
+    exchanges: Vec<Mentioned>,
     /// Who a nano in this chat waits for.
     waiting_for: Vec<String>,
     /// A nano somewhere else that needs the owner's answer before this can go on.
     stuck: Option<Stuck>,
+}
+
+#[derive(Serialize)]
+struct Mentioned {
+    #[serde(flatten)]
+    exchange: Exchange,
+    /// Why it failed, for the owner. Never tell a nano: it's about the owner's account or server.
+    problem: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -641,17 +650,45 @@ impl Teamwork {
 
         let ids: Vec<u64> = nanos.iter().map(|nano| nano.id).collect();
 
+        let exchanges = Exchange::query()
+            .filter(Exchange::asker_id.is_in(ids.clone()) | Exchange::asked_id.is_in(ids))
+            .filter(Exchange::id.is_in(mentioned))
+            .order_by(Exchange::id.asc())
+            .get()
+            .await?;
+
         Ok(Self {
-            exchanges: Exchange::query()
-                .filter(Exchange::asker_id.is_in(ids.clone()) | Exchange::asked_id.is_in(ids))
-                .filter(Exchange::id.is_in(mentioned))
-                .order_by(Exchange::id.asc())
-                .get()
-                .await?,
+            exchanges: with_problems(exchanges).await?,
             waiting_for: names,
             stuck,
         })
     }
+}
+
+async fn with_problems(exchanges: Vec<Exchange>) -> laravel::Result<Vec<Mentioned>> {
+    let failed = exchanges
+        .iter()
+        .filter(|exchange| exchange.status == ExchangeStatus::Failed)
+        .map(|exchange| Some(exchange.id));
+    // The answer already says when a nano reached its limit...
+    let mut problems: HashMap<_, _> = Run::query()
+        .filter(Run::exchange_id.is_in(failed))
+        .filter(Run::status.eq(RunStatus::Failed))
+        .filter(Run::reached_limit.eq(false))
+        .order_by(Run::id.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|run| (run.exchange_id, run.error))
+        .collect();
+
+    Ok(exchanges
+        .into_iter()
+        .map(|exchange| Mentioned {
+            problem: problems.remove(&Some(exchange.id)).flatten(),
+            exchange,
+        })
+        .collect())
 }
 
 /// The runs these requests can't go on without until the owner answers.

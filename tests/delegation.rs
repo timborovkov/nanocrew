@@ -519,13 +519,27 @@ async fn the_asker_hears_when_a_nano_fails_or_goes_away(app: Application) -> lar
 
     let last = Exchange::query().order_by(Exchange::id.desc()).first_or_fail().await?;
     assert_eq!(last.status, ExchangeStatus::Failed);
-    // Why is for its owner to read, in Scout's chat...
+    // Why is for its owner to read, with the answer...
     let answer = last.answer.expect("an answer");
     assert_eq!(
         answer,
-        "Scout couldn't finish. Some of it may be done. Your owner can see why in Scout's chat."
+        "Scout couldn't finish. Some of it may be done. Your owner can see why."
     );
-    assert!(chat(&scout).await?["error"].is_string());
+    let why = chat(&scout).await?["error"].as_str().expect("an error").to_owned();
+
+    // It stays there once Scout did something else...
+    let _fake = NanoAgent::fake().reply("Fine.").prevent_stray_prompts();
+    runs::enqueue(&scout, owner(&scout).await?, Trigger::Message, "How are you?").await?;
+    settle().await?;
+    assert!(chat(&scout).await?["error"].is_null());
+
+    let shown = chat(&pip).await?;
+    let exchanges = shown["teamwork"]["exchanges"].as_array().expect("exchanges");
+    let problems: Vec<_> = exchanges
+        .iter()
+        .filter_map(|exchange| exchange["problem"].as_str())
+        .collect();
+    assert_eq!(problems, [why.as_str()]);
 
     Ok(())
 }
