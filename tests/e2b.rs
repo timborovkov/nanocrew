@@ -549,7 +549,8 @@ async fn looking_does_not_keep_a_machine_on(_app: Application) -> laravel::Resul
     let _ = sandbox.view_file("nano-1", "a", 10).await;
     let _ = sandbox.stream_file("nano-1", "a").await;
     let _ = sandbox.screen("nano-1", false).await;
-    assert_eq!(count(&http, "POST", "/Start"), 5);
+    let _ = sandbox.browser_moved_at("nano-1").await;
+    assert_eq!(count(&http, "POST", "/Start"), 6);
     assert_eq!(count(&http, "POST", "/timeout"), 0);
 
     // What a nano does keeps it on...

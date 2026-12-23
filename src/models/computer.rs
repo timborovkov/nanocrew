@@ -54,6 +54,10 @@ pub struct Computer {
     pub brought_to: Option<String>,
     /// Why they couldn't be brought over.
     pub bring_problem: Option<String>,
+    /// Whether a copy began that may have left things on the nano's computer. False again once they were
+    /// cleared away, or that was tried.
+    #[default]
+    pub may_have_left: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
