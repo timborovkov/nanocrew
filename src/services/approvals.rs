@@ -1,10 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use laravel::http::client::reqwest::Url;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::actions::page_links;
 use crate::models::{ApprovalMode, Effect, Review, RuleKind, ToolRule};
 use crate::services::mcp::schemas::SEPARATOR;
 
@@ -248,6 +249,14 @@ impl Site {
             .is_some_and(|site| site.host.starts_with('[') || site.host.parse::<Ipv4Addr>().is_ok())
     }
 
+    /// Whether it's on the same machine as whoever opens it.
+    pub fn is_loopback(&self) -> bool {
+        self.host == "localhost"
+            || self.host.ends_with(".localhost")
+            || self.host == "[::1]"
+            || self.host.parse::<Ipv4Addr>().is_ok_and(|address| address.is_loopback())
+    }
+
     /// Every way the browser may write this host.
     fn spellings(&self) -> Vec<String> {
         match self.host.parse::<Ipv4Addr>() {
@@ -303,6 +312,8 @@ pub struct Standing {
     pub outside: bool,
     /// The tools its connections have for it, by the name models use.
     pub connected: HashMap<String, Connected>,
+    /// Where its owner opens Nanocrew.
+    pub own_sites: HashSet<Site>,
     /// Whether its owner was asked to use its browser and hasn't answered.
     pub awaits_takeover: bool,
 }
@@ -326,6 +337,11 @@ impl Standing {
             Reach::Visits(argument) => Some(arguments[argument].as_str().and_then(Site::of)),
             _ => None,
         };
+        // Anyone may read a shared page, wherever it is...
+        let is_shared = match declared.reach {
+            Reach::Visits(argument) => arguments[argument].as_str().is_some_and(is_shared_page),
+            _ => false,
+        };
         let connected = self.connected.get(tool);
         let rule = connected.map(|tool| tool.rule);
 
@@ -342,6 +358,9 @@ impl Standing {
         }
 
         match &site {
+            Some(Some(site)) if self.own_sites.contains(site) && !is_shared => {
+                return Verdict::Refuse(OWN_APP.into());
+            }
             Some(Some(site)) if self.blocks(site) => return Verdict::Refuse(blocked(site)),
             // It could lead to a blocked site...
             Some(None) if self.blocked_sites().next().is_some() => {
@@ -454,6 +473,17 @@ pub const GONE: &str = "You may not use this tool any more.";
 pub const CHANGED: &str = "This tool works differently now, so it wasn't used. Tell your owner. You get its new description \
                        with their next message, and then they have to say yes to it.";
 
+fn is_shared_page(address: &str) -> bool {
+    Url::parse(address).is_ok_and(|url| {
+        url.path()
+            .strip_prefix(page_links::PATH)
+            .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+pub const OWN_APP: &str = "This is Nanocrew itself, which only your owner uses. Don't try to reach it another way. Ask them \
+                       in the chat for what you need.";
+
 fn blocked(site: &Site) -> String {
     // The chat's `whyNotRun` in `resources/js/lib/tools.ts` goes by how these start...
     format!("Your owner blocked {site}. Don't try to reach it another way.")
@@ -479,6 +509,7 @@ mod tests {
             rules,
             outside,
             connected: HashMap::new(),
+            own_sites: HashSet::new(),
             awaits_takeover: false,
         }
     }
@@ -562,6 +593,52 @@ mod tests {
                 site.decide("open_page", &open("https://notexample.com")),
                 Verdict::Refuse(_)
             ));
+        }
+    }
+
+    #[test]
+    fn a_nano_does_not_use_nanocrew_itself() {
+        for mode in MODES {
+            let allowed = vec![rule(RuleKind::Site, "crew.example.com", Effect::Allow)];
+            let standing = Standing {
+                own_sites: ["https://crew.example.com", "http://192.168.1.5:8000"]
+                    .into_iter()
+                    .filter_map(Site::of)
+                    .collect(),
+                ..standing(mode, false, allowed)
+            };
+
+            for address in [
+                "https://crew.example.com/login",
+                "http://Crew.Example.com./",
+                "http://192.168.1.5:8000/pages/1",
+                "http://192.168.1.5:8000/p/../login",
+                "http://[::ffff:192.168.1.5]:8000",
+            ] {
+                for (tool, arguments) in [
+                    ("open_page", open(address)),
+                    ("click", json!({ "site": address })),
+                    ("type_text", json!({ "site": address })),
+                ] {
+                    assert_eq!(
+                        standing.decide(tool, &arguments),
+                        Verdict::Refuse(OWN_APP.into()),
+                        "{address}"
+                    );
+                }
+            }
+
+            // Something else on the same machine, or under the same name, or what anyone may read...
+            for address in [
+                "http://192.168.1.5:8123",
+                "https://example.com",
+                "https://crew.example.com/p/key",
+            ] {
+                assert!(!matches!(
+                    standing.decide("open_page", &open(address)),
+                    Verdict::Refuse(_)
+                ));
+            }
         }
     }
 
