@@ -3,15 +3,18 @@ import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 
 import PageHeader from '@/components/PageHeader';
+import type { SharedProps } from '@/lib/types';
 
 /** Add a settings page here, and its route in `src/routes/web.rs`. */
-const PAGES = [
+const PAGES: { href: string; label: string; forOwner?: boolean }[] = [
     { href: '/settings/appearance', label: 'Appearance' },
     { href: '/settings/space', label: 'Space' },
     { href: '/settings/connections', label: 'Connections' },
     { href: '/settings/memory', label: 'Memory' },
     { href: '/settings/skills', label: 'Skills' },
     { href: '/settings/models', label: 'Models' },
+    // It counts for the whole install, so only whoever runs that sees it...
+    { href: '/settings/computers', label: 'Computers', forOwner: true },
     { href: '/settings/usage', label: 'Usage' },
     { href: '/settings/approvals', label: 'Approvals' },
     { href: '/settings/messaging', label: 'Messaging' },
@@ -20,7 +23,8 @@ const PAGES = [
 ];
 
 export default function SettingsLayout({ children }: { children: ReactNode }) {
-    const { url } = usePage();
+    const { url, props } = usePage<SharedProps>();
+    const pages = PAGES.filter(({ forOwner }) => !forOwner || props.runsInstall);
     const tabs = useRef<HTMLElement>(null);
 
     useEffect(() => {
@@ -41,7 +45,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
                     aria-label="Settings"
                     className="flex gap-1 overflow-x-auto p-3 md:w-52 md:flex-col"
                 >
-                    {PAGES.map(({ href, label }) => (
+                    {pages.map(({ href, label }) => (
                         <Link
                             key={href}
                             href={href}

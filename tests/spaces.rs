@@ -354,6 +354,40 @@ async fn work_goes_on_after_nanos_move_into_spaces(app: Application) -> laravel:
     Ok(())
 }
 
+/// An install that already chooses where computers run, so what puts it in spaces comes late.
+#[laravel::test(app = with_a_database_with_places)]
+async fn spaces_can_come_after_newer_changes(app: Application) -> laravel::Result<()> {
+    fill(&[
+        include_str!("fixtures/before-spaces-groups.sql"),
+        include_str!("fixtures/before-spaces-places.sql"),
+    ])
+    .await?;
+    let places = async || {
+        db::table("computers")
+            .select(("sandbox", "place"))
+            .order_by(col("id").asc())
+            .get::<(String, String)>()
+            .await
+    };
+    let before = places().await?;
+    assert!(!before.is_empty());
+
+    move_into_spaces(
+        &app,
+        &[
+            (2, 3, Some(ApprovalMode::Never), Some(1), Some(Notify::Questions)),
+            (5, 4, None, Some(2), None),
+            (2, 6, None, None, Some(Notify::Nothing)),
+            (5, 8, Some(ApprovalMode::Auto), None, None),
+        ],
+    )
+    .await?;
+
+    assert_eq!(places().await?, before);
+
+    Ok(())
+}
+
 /// The same with groups, and with work that one nano did for another.
 #[laravel::test(app = with_a_database_with_groups)]
 async fn groups_move_to_where_their_nanos_are(app: Application) -> laravel::Result<()> {
@@ -432,6 +466,7 @@ async fn fill(statements: &[&'static str]) -> laravel::Result<()> {
 /// Migrate a filled database, and check that everything is still there and with the right person.
 async fn move_into_spaces(app: &Application, chosen: &[Chosen]) -> laravel::Result<()> {
     let before = counts().await?;
+    let computers = names_of_computers().await?;
     let owners: Vec<(u64, u64, String, String)> = db::table("nanos")
         .select(("id", "user_id", "name", "job"))
         .order_by(col("id").asc())
@@ -446,6 +481,7 @@ async fn move_into_spaces(app: &Application, chosen: &[Chosen]) -> laravel::Resu
     app.command("migrate --force").await.assert_successful();
 
     assert_eq!(counts().await?, before);
+    assert_eq!(names_of_computers().await?, computers);
     assert_eq!(broken_references().await?, 0);
 
     // Everyone has a space, also Kim, who never had a nano...
@@ -556,6 +592,10 @@ fn with_a_database_with_groups() -> Application {
     with_database("before-spaces-groups.sqlite")
 }
 
+fn with_a_database_with_places() -> Application {
+    with_database("before-spaces-places.sqlite")
+}
+
 fn with_database(name: &str) -> Application {
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::File::create(&path).expect("an empty file");
@@ -572,7 +612,6 @@ async fn counts() -> laravel::Result<Vec<(&'static str, u64)>> {
         "agent_conversation_messages",
         "agent_conversations",
         "approval_rules",
-        "leftover_computers",
         "mcp_server_nano",
         "mcp_servers",
         "mcp_tools",
@@ -595,6 +634,21 @@ async fn counts() -> laravel::Result<Vec<(&'static str, u64)>> {
     }
 
     Ok(counts)
+}
+
+/// The computers of nanos and deleted nanos, wherever this version writes them down.
+async fn names_of_computers() -> laravel::Result<Vec<String>> {
+    let is_old = db::default_connection()?
+        .schema()
+        .has_table("leftover_computers")
+        .await?;
+    let made = if is_old { "leftover_computers" } else { "computers" };
+    let mut names: Vec<String> = db::table("nanos").pluck("sandbox").await?;
+    names.extend(db::table(made).pluck::<String>("sandbox").await?);
+    names.sort();
+    names.dedup();
+
+    Ok(names)
 }
 
 async fn broken_references() -> laravel::Result<i64> {

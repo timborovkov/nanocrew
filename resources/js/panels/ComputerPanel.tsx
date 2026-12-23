@@ -2,13 +2,13 @@ import { router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 import DropZone from '@/components/chat/DropZone';
+import ComputerButtons from '@/components/computer/ComputerButtons';
 import ComputerStatus from '@/components/computer/ComputerStatus';
+import FilesFromBefore from '@/components/computer/FilesFromBefore';
 import FileBrowser from '@/components/computer/FileBrowser';
 import type { Place } from '@/components/computer/FileBrowser';
 import LiveScreen from '@/components/computer/LiveScreen';
-import ResetButton from '@/components/computer/ResetButton';
 import Screenshot from '@/components/Screenshot';
-import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useLiveProp } from '@/lib/feed';
 import type { Computer, Nano } from '@/lib/types';
@@ -57,7 +57,6 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
         },
         onFinish: () => setBusy(false),
     };
-    const url = `/nanos/${nano.id}/computer`;
     // An archived nano takes no new work, and neither does its computer...
     const archived = nano.archived_at !== null;
     const starting = isStarting(computer);
@@ -135,36 +134,14 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                 <Picture nano={nano} computer={computer} />
                 <div className="flex flex-wrap items-center gap-2">
                     <ComputerStatus computer={computer} archived={archived} />
-                    {computer.state === 'on' && (
-                        <Button
-                            variant="secondary"
-                            disabled={busy}
-                            onClick={() => router.put(url, { on: false }, visit)}
-                        >
-                            Stop
-                        </Button>
-                    )}
-                    {computer.state !== 'on' && !starting && !archived && (
-                        <Button
-                            variant="secondary"
-                            disabled={busy}
-                            onClick={() => router.put(url, { on: true }, visit)}
-                        >
-                            {busy ? 'Starting…' : 'Start'}
-                        </Button>
-                    )}
-                    {!archived && (
-                        <ResetButton
-                            nano={nano}
-                            disabled={busy || starting}
-                            onConfirm={() =>
-                                router.delete(url, {
-                                    ...visit,
-                                    onSuccess: () => setPlace({ folder: '' }),
-                                })
-                            }
-                        />
-                    )}
+                    <ComputerButtons
+                        nano={nano}
+                        computer={computer}
+                        archived={archived}
+                        busy={busy}
+                        visit={visit}
+                        onReset={() => setPlace({ folder: '' })}
+                    />
                 </div>
                 {computer.browser_moved && (
                     <p className="text-body text-muted-foreground">
@@ -176,6 +153,14 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                     <p role="alert" className="text-body text-destructive">
                         {error}
                     </p>
+                )}
+                {computer.before && !archived && (
+                    <FilesFromBefore
+                        nano={nano}
+                        before={computer.before}
+                        busy={busy}
+                        visit={visit}
+                    />
                 )}
                 {computer.state === 'on' && (
                     <FileBrowser

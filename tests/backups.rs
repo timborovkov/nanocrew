@@ -115,6 +115,43 @@ impl Install {
         Ok(name.expect("a nano"))
     }
 
+    /// Which computers it has written down, and where they are.
+    async fn computers(&self) -> laravel::Result<Vec<(String, String)>> {
+        let rows = db::query!(
+            self.database().await?,
+            "SELECT sandbox, place FROM computers ORDER BY sandbox, place"
+        )
+        .select()
+        .await?;
+
+        rows.iter().map(|row| Ok((row.try_get(0)?, row.try_get(1)?))).collect()
+    }
+
+    async fn write_down(&self, computers: &[(&str, &str)]) -> laravel::Result<()> {
+        self.app
+            .scope(async || {
+                for &(sandbox, place) in computers {
+                    db::query!("INSERT INTO computers (sandbox, place) VALUES ({sandbox}, {place})")
+                        .statement()
+                        .await?;
+                }
+
+                Ok(())
+            })
+            .await
+    }
+
+    async fn change(&self, sql: &'static str) -> laravel::Result<()> {
+        self.app
+            .scope(async || {
+                let database = laravel::resolve::<DatabaseManager>().await?.connection("sqlite")?;
+                database.query(sql).statement().await?;
+
+                Ok(())
+            })
+            .await
+    }
+
     fn only_backup(&self) -> PathBuf {
         let found: Vec<_> = fs::read_dir(self.at("backups"))
             .expect("the backups")
@@ -398,6 +435,247 @@ async fn without_their_files_nanos_keep_the_ones_they_have() -> laravel::Result<
     Ok(())
 }
 
+fn new_name() -> String {
+    format!("nanocrew-{}", laravel::str::uuid7())
+}
+
+fn at(computers: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut computers: Vec<_> = computers
+        .iter()
+        .map(|(sandbox, place)| ((*sandbox).to_owned(), (*place).to_owned()))
+        .collect();
+    computers.sort();
+
+    computers
+}
+
+#[tokio::test]
+async fn only_computers_a_restore_made_are_written_down() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    let nano = fill(&install).await?;
+    let (gone, trial) = (new_name(), format!("nanocrew-test-{}", laravel::str::uuid7()));
+    install
+        .write_down(&[
+            (&nano.sandbox, "local"),
+            (&nano.sandbox, "railway"),
+            (&gone, "local"),
+            (&trial, "railway"),
+        ])
+        .await?;
+    let backup = pack(&install, &changed(&install, "SELECT 1").await?, &[&nano.sandbox])?;
+    let docker = FakeDocker::new(&install, "")?;
+
+    let (worked, said) = docker.restore(&install, &["--replace", &backup]);
+
+    assert!(worked, "{said}");
+    let new = install.sandbox().await?;
+    assert_ne!(new, nano.sandbox);
+    assert_eq!(install.computers().await?, at(&[(&new, "local")]));
+    let (_, deleted) = made_and_deleted(&docker);
+    assert!(deleted.contains(&nano.sandbox) && deleted.contains(&gone), "{deleted}");
+
+    // Nothing here can delete those elsewhere, and they may cost money...
+    let elsewhere = said
+        .lines()
+        .find(|line| line.contains("at Railway"))
+        .expect("a warning");
+    assert!(
+        elsewhere.contains(&nano.sandbox) && elsewhere.contains(&trial),
+        "{said}"
+    );
+    assert!(!elsewhere.contains(&gone), "{said}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn computers_nanos_keep_stay_written_down() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    let nano = fill(&install).await?;
+    let (gone, trial) = (new_name(), format!("nanocrew-test-{}", laravel::str::uuid7()));
+    install
+        .write_down(&[(&nano.sandbox, "local"), (&trial, "local")])
+        .await?;
+    install.change("UPDATE computers SET created_at = 'long ago'").await?;
+    install
+        .app
+        .command("backup --without-workspaces")
+        .await
+        .assert_successful();
+    let backup = install.only_backup().to_string_lossy().into_owned();
+
+    // Made since, and nobody could find them again without these...
+    install
+        .write_down(&[(&nano.sandbox, "railway"), (&gone, "railway")])
+        .await?;
+    install
+        .app
+        .command_args(["restore", &backup, "--replace", "--without-workspaces"])
+        .await
+        .assert_successful()
+        .assert_error_output_missing("at Railway")
+        .assert_error_output_contains(&trial);
+    let kept = at(&[(&nano.sandbox, "local"), (&nano.sandbox, "railway"), (&gone, "railway")]);
+    assert_eq!(install.computers().await?, kept);
+    let known = db::query!(
+        install.database().await?,
+        "SELECT COUNT(*) FROM computers WHERE created_at = 'long ago'"
+    );
+    assert_eq!(known.scalar::<i64>().await?, Some(1));
+
+    // Another account's key couldn't reach them...
+    let mut install = install;
+    install.restart();
+    install
+        .change("INSERT INTO computer_places (place, chosen, account) VALUES ('railway', 0, 'another')")
+        .await?;
+    install
+        .app
+        .command_args(["restore", &backup, "--replace", "--without-workspaces"])
+        .await
+        .assert_successful()
+        .assert_error_output_contains("at Railway")
+        .assert_error_output_contains(&gone);
+    assert_eq!(install.computers().await?, at(&[(&nano.sandbox, "local")]));
+
+    // A copy has none yet, and one that takes over has them all but the trials...
+    for (options, computers) in [
+        (vec!["--without-workspaces"], vec![]),
+        (
+            vec!["--without-workspaces", "--keep-computers"],
+            at(&[(&nano.sandbox, "local")]),
+        ),
+    ] {
+        let other = Install::new().await?;
+        other
+            .app
+            .command_args([vec!["restore", &backup], options.clone()].concat())
+            .await
+            .assert_successful();
+        assert_eq!(other.computers().await?, computers, "{options:?}");
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn files_are_only_packed_where_nanos_have_them() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    fill(&install).await?;
+    install
+        .change("INSERT INTO computer_places (place, chosen) VALUES ('railway', 1)")
+        .await?;
+
+    install
+        .app
+        .command("backup")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("At Railway every nano's files");
+    install
+        .app
+        .command("backup --without-workspaces")
+        .await
+        .assert_successful();
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_database_from_before_places_were_saved_works_too() -> laravel::Result<()> {
+    let mut install = Install::new().await?;
+    let nano = fill(&install).await?;
+    for sql in [
+        "DROP TABLE computers",
+        "DROP TABLE computer_places",
+        "CREATE TABLE leftover_computers (id INTEGER PRIMARY KEY, sandbox TEXT, created_at TEXT, updated_at TEXT)",
+        "DELETE FROM migrations WHERE migration = '2026_12_26_100000_create_computers_tables'",
+    ] {
+        install.change(sql).await?;
+    }
+    install.restart();
+    let docker = FakeDocker::new(&install, r#"case "$*" in *volume\ ls*) echo there;; esac"#)?;
+
+    // Someone may do this right before the update...
+    let backed_up = docker.nanocrew(&install, &["backup"]).output()?;
+    assert!(
+        backed_up.status.success(),
+        "{}",
+        String::from_utf8_lossy(&backed_up.stderr)
+    );
+    let backup = install.only_backup().to_string_lossy().into_owned();
+
+    let (worked, said) = docker.restore(&install, &["--replace", &backup]);
+    assert!(worked, "{said}");
+    install.restart();
+    install.migrate().await;
+
+    let new = install.sandbox().await?;
+    assert_ne!(new, nano.sandbox);
+    assert_eq!(install.computers().await?, at(&[(&new, "local")]));
+
+    Ok(())
+}
+
+/// The tick that removes the computers of deleted nanos goes by these.
+#[tokio::test]
+async fn a_copy_never_removes_a_computer_of_the_install_it_came_from() -> laravel::Result<()> {
+    for is_old in [false, true] {
+        let mut install = Install::new().await?;
+        let nano = fill(&install).await?;
+        let gone = new_name();
+
+        if is_old {
+            for sql in [
+                "DROP TABLE computers",
+                "DROP TABLE computer_places",
+                "CREATE TABLE leftover_computers (id INTEGER PRIMARY KEY, sandbox TEXT, created_at TEXT, updated_at TEXT)",
+                "DELETE FROM migrations WHERE migration = '2026_12_26_100000_create_computers_tables'",
+            ] {
+                install.change(sql).await?;
+            }
+            let id = &gone;
+            install
+                .app
+                .scope(async || {
+                    db::query!("INSERT INTO leftover_computers (sandbox) VALUES ({id})")
+                        .statement()
+                        .await?;
+
+                    Ok::<_, laravel::Error>(())
+                })
+                .await?;
+            install.restart();
+        } else {
+            install
+                .write_down(&[(&nano.sandbox, "local"), (&nano.sandbox, "railway"), (&gone, "local")])
+                .await?;
+        }
+
+        let docker = FakeDocker::new(&install, r#"case "$*" in *volume\ ls*) echo there;; esac"#)?;
+        let backed_up = docker.nanocrew(&install, &["backup"]).output()?;
+        assert!(backed_up.status.success());
+        let backup = install.only_backup().to_string_lossy().into_owned();
+
+        let mut copy = Install::new().await?;
+        let (worked, said) = docker.restore(&copy, &[&backup]);
+        assert!(worked, "{said}");
+        copy.restart();
+        copy.migrate().await;
+
+        let new = copy.sandbox().await?;
+        assert_ne!(new, nano.sandbox);
+        assert_eq!(copy.computers().await?, at(&[(&new, "local")]), "old: {is_old}");
+        let (_, deleted) = made_and_deleted(&docker);
+        assert!(
+            !deleted.contains(&nano.sandbox) && !deleted.contains(&gone),
+            "{deleted}"
+        );
+    }
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_key_someone_set_is_never_overruled() -> laravel::Result<()> {
     let old = Install::new().await?;
@@ -626,6 +904,9 @@ async fn a_database_nanocrew_did_not_make_is_refused() -> laravel::Result<()> {
     // As a volume's name, this would hand Docker the whole machine...
     let machine = refusal("UPDATE nanos SET sandbox = '/'").await?;
     assert!(machine.contains("never names one like that"), "{machine}");
+
+    let trial = refusal("INSERT INTO computers (sandbox, place) VALUES ('nanocrew-test-../machine', 'local')").await?;
+    assert!(trial.contains("never names one like that"), "{trial}");
 
     let strange = refusal("DROP TABLE migrations").await?;
     assert!(strange.contains("isn't Nanocrew's"), "{strange}");

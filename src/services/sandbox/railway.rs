@@ -22,9 +22,9 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep};
 
 use super::docker::{Exit, Input, MAX_ERROR_BYTES, Process, unavailable};
-use crate::config::services::RailwayConfig;
 
 const API: &str = "https://backboard.railway.com";
+const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
 const SLEEP_AFTER_MINUTES: u32 = 5;
 /// How long after a command a machine is still awake for sure. Less than `SLEEP_AFTER_MINUTES`.
@@ -112,20 +112,57 @@ enum Record {
 }
 
 impl Railway {
-    pub fn new(config: &RailwayConfig, client: Client) -> laravel::Result<Option<Self>> {
-        let Some(token) = config.token.clone().filter(|token| !token.is_empty()) else {
-            return Ok(None);
-        };
-        let environment = config.environment.clone().ok_or_else(|| {
-            laravel::Error::msg("RAILWAY_SANDBOX_TOKEN needs RAILWAY_ENVIRONMENT_ID, which Railway sets by itself.")
-        })?;
-
-        Ok(Some(Self {
+    pub fn new(token: String, environment: String, client: Client) -> Self {
+        Self {
             token,
             environment,
             client,
             machines: Mutex::default(),
-        }))
+        }
+    }
+
+    /// Which environment a project token is for. The error is for whoever typed it in.
+    pub async fn environment_of(token: &str, client: &Client) -> Result<String, String> {
+        let query = "query { projectToken { environmentId } }";
+        let answer = client
+            .base_url(API)
+            .post("graphql/v2")
+            .header("Project-Access-Token", token)
+            .timeout(CHECK_TIMEOUT)
+            .json(json!({ "query": query }))
+            .await
+            .map_err(|_| "Couldn't reach Railway. Try again.".to_owned())?;
+
+        if answer.status() == 429 || answer.status().is_server_error() {
+            return Err("Railway can't answer now. Try again in a minute.".to_owned());
+        }
+
+        answer
+            .json::<Value>()
+            .ok()
+            .and_then(|answer| {
+                answer["data"]["projectToken"]["environmentId"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .ok_or_else(|| {
+                "Railway doesn't know this token. It has to be a project token, from the project's settings under \
+                 Tokens."
+                    .to_owned()
+            })
+    }
+
+    /// Whether Railway still takes the token.
+    pub async fn check(&self) -> laravel::Result<()> {
+        let environment = Self::environment_of(&self.token, &self.client)
+            .await
+            .map_err(unavailable)?;
+
+        if environment == self.environment {
+            Ok(())
+        } else {
+            Err(unavailable("the token is for another environment on Railway"))
+        }
     }
 
     /// Whether the machine is on. Asking never wakes it.
@@ -144,8 +181,17 @@ impl Railway {
 
     /// Turn the machine on, creating it if there isn't one, and wait until Docker is ready.
     pub async fn wake(self: &Arc<Self>, name: &str) -> laravel::Result<()> {
+        self.wake_up(name, true).await.map(drop)
+    }
+
+    /// `wake`, unless there's no machine. Then it returns false and makes none.
+    pub async fn wake_existing(self: &Arc<Self>, name: &str) -> laravel::Result<bool> {
+        self.wake_up(name, false).await
+    }
+
+    async fn wake_up(self: &Arc<Self>, name: &str, may_create: bool) -> laravel::Result<bool> {
         if self.is_awake(name).await? {
-            return Ok(());
+            return Ok(true);
         }
 
         {
@@ -155,6 +201,8 @@ impl Railway {
 
             let mut found = match self.find(name, &mut machine).await? {
                 Some(found) if found.status != Status::Failed => found,
+                Some(_) if !may_create => return Err(unavailable("Railway says it failed")),
+                None if !may_create => return Ok(false),
                 Some(failed) => {
                     self.destroy(&failed.id).await?;
                     self.create(name).await?
@@ -185,10 +233,10 @@ impl Railway {
 
         // The first command wakes a sleeping machine. Docker needs a moment longer...
         let ready = "for _ in $(seq 120); do docker info >/dev/null 2>&1 && exit; sleep 0.5; done; exit 1";
-        let exit = self.execute(name, ready, Input::Whole(Vec::new())).await?.end.await?;
+        let exit = self.execute(name, ready, None).await?.end.await?;
 
         if exit.code == Some(0) {
-            Ok(())
+            Ok(true)
         } else {
             self.forget_awake(name).await;
             Err(unavailable("Docker didn't start on it"))
@@ -218,7 +266,7 @@ impl Railway {
         self: &Arc<Self>,
         name: &str,
         arguments: &[&str],
-        input: Input,
+        input: Option<Input>,
         limit: Option<Duration>,
         max_output: Option<usize>,
     ) -> laravel::Result<Process> {
@@ -227,14 +275,14 @@ impl Railway {
         }
 
         let script = match &input {
-            Input::Whole(bytes) => docker_script(arguments, !bytes.is_empty(), limit, max_output),
-            Input::Live(_) => docker_command(arguments),
+            Some(Input::Live(_)) => docker_command(arguments),
+            _ => docker_script(arguments, input.is_some(), limit, max_output),
         };
 
         self.execute(name, &script, input).await
     }
 
-    async fn execute(self: &Arc<Self>, name: &str, script: &str, input: Input) -> laravel::Result<Process> {
+    async fn execute(self: &Arc<Self>, name: &str, script: &str, input: Option<Input>) -> laravel::Result<Process> {
         // The same name again gives the same command, so this can be sent twice...
         let session = format!("n-{}", laravel::str::uuid7());
         let command = json!({
@@ -402,6 +450,8 @@ impl Railway {
             .map_err(|_| unreadable())?;
 
         if let Some(error) = answer["errors"][0]["message"].as_str() {
+            // Nothing says it can't repeat the token...
+            let error = error.replace(&self.token, "[token]");
             return Err(unavailable(format!("Railway said: {error}")));
         }
 
@@ -494,10 +544,12 @@ struct Call {
 
 impl Call {
     /// Give the command its input and pass its output on, until it ends.
-    async fn follow(&self, output: &mut (impl AsyncWrite + Unpin), input: Input) -> laravel::Result<Exit> {
-        let is_live = matches!(input, Input::Live(_));
+    async fn follow(&self, output: &mut (impl AsyncWrite + Unpin), input: Option<Input>) -> laravel::Result<Exit> {
+        let is_live = matches!(input, Some(Input::Live(_)));
         let feed = async {
-            if let Err(error) = self.feed(input).await {
+            if let Some(input) = input
+                && let Err(error) = self.feed(input).await
+            {
                 // One that gives up early doesn't take it all, and its exit code says why...
                 sleep(LAST_WORDS).await;
                 return error;
@@ -512,30 +564,15 @@ impl Call {
         }
     }
 
-    async fn feed(&self, input: Input) -> laravel::Result<()> {
-        match input {
-            Input::Whole(bytes) => {
-                let mut parts = bytes.chunks(INPUT_PART_BYTES).peekable();
+    async fn feed(&self, mut input: Input) -> laravel::Result<()> {
+        loop {
+            let part = input.next(INPUT_PART_BYTES).await?;
+            self.send(&part, part.is_empty()).await?;
 
-                while let Some(part) = parts.next() {
-                    self.send(part, parts.peek().is_none()).await?;
-                }
-            }
-            Input::Live(mut input) => {
-                while let Some(mut bytes) = input.recv().await {
-                    // Each request takes a moment, so what came in during the last one goes together...
-                    while let Ok(more) = input.try_recv() {
-                        bytes.extend(more);
-                    }
-
-                    self.send(&bytes, false).await?;
-                }
-
-                self.send(&[], true).await?;
+            if part.is_empty() {
+                return Ok(());
             }
         }
-
-        Ok(())
     }
 
     async fn send(&self, bytes: &[u8], close: bool) -> laravel::Result<()> {

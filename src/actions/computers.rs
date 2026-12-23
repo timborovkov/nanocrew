@@ -6,6 +6,7 @@ use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 use tokio::time::{Instant, timeout_at};
 
+use super::bringing::Before;
 use crate::models::{Nano, Person, Screenshot};
 use crate::services::controls::Controls;
 use crate::services::feed::FeedEvent;
@@ -34,6 +35,8 @@ pub struct Computer {
     /// What's in the folder. Nothing while the computer is off.
     files: Option<Folder>,
     preview: Option<Preview>,
+    /// Files it had somewhere else, before computers moved.
+    before: Option<Before>,
     /// Why the folder or file couldn't be shown.
     error: Option<String>,
 }
@@ -102,6 +105,7 @@ pub async fn load(
         folder,
         files: None,
         preview: None,
+        before: super::bringing::before(nano, sandbox).await?,
         error: None,
     };
 
@@ -199,6 +203,7 @@ pub async fn take_screenshot(
 /// Throw the computer away, with its files and screenshots. The next one starts empty.
 pub async fn reset(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
     sandbox.destroy(&nano.sandbox).await?;
+    super::bringing::start_over_for(nano).await?;
 
     Screenshot::query()
         .filter(Screenshot::nano_id.eq(nano.id))

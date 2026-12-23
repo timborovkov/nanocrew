@@ -214,6 +214,7 @@ async fn pass_on(
 
 /// Pass on what the screen shows and what the person does, until either is gone or time is up.
 async fn relay(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, control: bool) -> laravel::Result<u16> {
+    let mut moves = sandbox.moves();
     let mut screen = sandbox.screen(&nano.sandbox, control).await?;
     let input = screen.input();
     let mut until = Instant::now() + if control { IDLE_FOR } else { WATCH_FOR };
@@ -263,6 +264,8 @@ async fn relay(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, control: 
                 }
             }
             () = sleep_until(until) => return Ok(PAUSED),
+            // It's the screen of a computer the nano no longer has, and watching would keep it awake...
+            _ = moves.changed() => return Ok(ENDED),
         }
     }
 }

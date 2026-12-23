@@ -196,7 +196,7 @@ impl ChosenModel {
 pub async fn access(connection: &ModelConnection) -> laravel::Result<Result<Access, Refusal>> {
     let address = match &connection.address {
         Some(address) => {
-            let trusted = is_install_owner(connection.user_id).await?;
+            let trusted = User::runs_install(connection.user_id).await?;
 
             match Address::parse(address, trusted) {
                 Ok(address) => Some(address),
@@ -236,16 +236,9 @@ pub async fn access(connection: &ModelConnection) -> laravel::Result<Result<Acce
     }))
 }
 
-/// Whether this person set up the install. They signed up first.
-pub async fn is_install_owner(user_id: u64) -> laravel::Result<bool> {
-    let first = User::query().order_by(User::id.asc()).first().await?;
-
-    Ok(first.is_some_and(|first| first.id == user_id))
-}
-
 /// Whether someone may use the server's own model: the person who set it up, and others if it's shared.
 async fn may_use_server(person: Person) -> laravel::Result<bool> {
-    Ok(laravel::config().section::<Registration>().shares_model || is_install_owner(person.id()).await?)
+    Ok(laravel::config().section::<Registration>().shares_model || User::runs_install(person.id()).await?)
 }
 
 /// The model in `.env`, if this person may use it.

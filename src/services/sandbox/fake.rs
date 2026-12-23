@@ -10,9 +10,10 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::sleep;
 
-use super::docker::{Exit, Process, unavailable};
+use super::docker::{Exit, Process, did_not_start, unavailable};
 use super::starting::{Stage, Start};
 use super::{CommandOutput, Entry, Folder, Kind, Page};
+use crate::models::Brought;
 
 /// Stands in for Docker in tests.
 #[derive(Default)]
@@ -24,9 +25,11 @@ pub struct Fake {
     running: AtomicBool,
     interrupted: AtomicBool,
     finished: Notify,
-    removals: tokio::sync::Mutex<()>,
-    starts: tokio::sync::Mutex<()>,
-    refuses_starts: AtomicBool,
+    removals: Arc<tokio::sync::Mutex<()>>,
+    starts: Arc<tokio::sync::Mutex<()>>,
+    broken: AtomicBool,
+    uninstalled: AtomicBool,
+    lost: AtomicBool,
     refuses_removals: AtomicBool,
     exposed: AtomicBool,
     browser_moved_at: Mutex<Option<Timestamp>>,
@@ -72,29 +75,42 @@ impl Fake {
         self.finished.notify_one();
     }
 
+    pub fn check(&self) -> laravel::Result<()> {
+        if self.uninstalled.load(Ordering::Relaxed) {
+            return Err(did_not_start(&std::io::ErrorKind::NotFound.into()));
+        }
+
+        if self.broken.load(Ordering::Relaxed) {
+            return Err(unavailable("nobody answers"));
+        }
+
+        Ok(())
+    }
+
     /// Like Docker, there's nothing to do when it's on.
     pub async fn start(&self, start: &Start<'_>) -> laravel::Result<()> {
         if self.is_running() {
-            return Ok(());
+            return self.check();
         }
 
         start.is(Stage::Starting);
         let _held = self.starts.lock().await;
-
-        if self.refuses_starts.load(Ordering::Relaxed) {
-            return Err(laravel::abort_with(503, "The computer can't start now."));
-        }
-
+        self.check()?;
         self.set_running(true);
+
         Ok(())
     }
 
-    pub async fn hold_starts(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.starts.lock().await
+    pub fn break_down(&self, broken: bool) {
+        self.broken.store(broken, Ordering::Relaxed);
     }
 
-    pub fn refuse_starts(&self, refuse: bool) {
-        self.refuses_starts.store(refuse, Ordering::Relaxed);
+    pub fn uninstall(&self) {
+        self.uninstalled.store(true, Ordering::Relaxed);
+    }
+
+    pub fn starts(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.starts)
     }
 
     fn set_running(&self, running: bool) {
@@ -114,8 +130,8 @@ impl Fake {
         self.interrupted.load(Ordering::Relaxed)
     }
 
-    pub async fn hold_removals(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.removals.lock().await
+    pub fn removals(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.removals)
     }
 
     pub fn refuse_removals(&self, refuse: bool) {
@@ -124,6 +140,7 @@ impl Fake {
 
     pub async fn destroy(&self) -> laravel::Result<()> {
         let _held = self.removals.lock().await;
+        self.check()?;
 
         if self.refuses_removals.load(Ordering::Relaxed) {
             return Err(laravel::abort_with(503, "The computer can't be removed now."));
@@ -153,6 +170,44 @@ impl Fake {
 
     pub fn commands(&self) -> Vec<String> {
         lock(&self.commands).clone()
+    }
+
+    /// Everything in its workspace, unless the computer isn't there any more.
+    pub fn files(&self) -> Option<BTreeMap<String, Vec<u8>>> {
+        (!self.lost.load(Ordering::Relaxed)).then(|| lock(&self.files).clone())
+    }
+
+    pub fn lose(&self) {
+        self.lost.store(true, Ordering::Relaxed);
+    }
+
+    /// Add files from another computer, in a folder of their own if there are some already.
+    pub fn take_in(&self, brought: Option<BTreeMap<String, Vec<u8>>>, folder: &str) -> (Brought, Option<String>) {
+        let Some(brought) = brought else {
+            return (Brought::Gone, None);
+        };
+        let mut files = lock(&self.files);
+
+        if brought.is_empty() {
+            return (Brought::Nothing, None);
+        }
+
+        if files.is_empty() {
+            *files = brought;
+            return (Brought::Files, None);
+        }
+
+        files.extend(
+            brought
+                .into_iter()
+                .map(|(path, bytes)| (format!("{folder}/{path}"), bytes)),
+        );
+
+        (Brought::Files, Some(folder.to_owned()))
+    }
+
+    pub fn discard_brought(&self) {
+        lock(&self.files).retain(|path, _| !path.starts_with(".nanocrew-before/"));
     }
 
     /// Like Docker, there's nothing to see while it's off.

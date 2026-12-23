@@ -780,7 +780,7 @@ async fn a_start_that_fails_is_over(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(true).await?;
     let mut starts = sandbox.starts();
-    sandbox.refuse_starts(true);
+    sandbox.break_down(sandbox.place(), true);
 
     app.put(format!("/nanos/{}/computer", nano.id))
         .acting_as(&user)

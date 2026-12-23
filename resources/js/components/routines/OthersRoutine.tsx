@@ -45,7 +45,7 @@ export default function OthersRoutine({ nano, routine, owner, onClose }: Props) 
                     timezone. Take it over to change it or start it.
                 </p>
                 <ConfirmButton
-                    safe
+                    variant="outline"
                     label="Take over"
                     title={`Take over “${routine.name}”?`}
                     action="Take over"

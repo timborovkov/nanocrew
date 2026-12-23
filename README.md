@@ -133,6 +133,14 @@ Memories saved before this version aren't marked as unchecked, even if a nano sa
 
 Known limit: a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
 
+### Choose where computers run
+
+Settings, under Computers, says where every nano on the install has its computer: in Docker on this machine, which is the default and costs nothing extra, or at a provider. Only the first account sees that page. Until something is chosen there, the server's configuration decides.
+
+After a switch, nanos start with empty computers, and the old ones are stopped but kept, so you can switch back. "Bring files over" copies each workspace to the new computer, up to 5 GB each. It waits for nanos that are working, and never replaces a file: what would be in the way goes in a folder like `files-from-railway`. What was installed outside `/workspace` stays behind, and so does what the browser is signed in to. Remove the old computers on the same page when you don't need them. A provider may charge for them until then.
+
+Another engine works if it comes with a `docker` command, like Podman with its `podman-docker` package. That was tried with Podman 4.9 as root, but not with rootless Podman.
+
 ### Run it on Railway
 
 [Railway](https://railway.com) services can't run Docker, so there each nano gets a [Railway Sandbox](https://docs.railway.com/sandboxes): a virtual machine of its own, with its usual container inside. The sandbox sleeps after 5 idle minutes, which costs nothing, and wakes when the nano needs it. This needs the Hobby or Pro plan, because on others Railway deletes idle sandboxes.
@@ -153,7 +161,7 @@ SANDBOX_NETWORK=bridge
 SANDBOX_MEMORY=1g
 ```
 
-4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`. Nanos can chat without it, but have no computer.
+4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`, or enter it in Settings, under Computers, once you've signed up. Nanos can chat without it, but have no computer.
 5. Give the service a domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
 
 [Back it up](docs/backups.md#on-railway) before you deploy a new version.
@@ -183,9 +191,9 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Signing in to a service sends you back to `APP_URL`, so set that to the address you open Nanocrew at.
 - What you and your nanos write in Telegram goes through Telegram's servers, where it isn't end-to-end encrypted. Whoever can open your Telegram can write to your nanos and answer their questions, so lock it and unlink it if you lose a device. What you forward there counts as a stranger's words. Files you send yourself count as yours, so say so or forward them if they aren't.
 - Notifications in a browser go through its maker's push service, encrypted so only your browser can read them.
-- On Railway, `RAILWAY_SANDBOX_TOKEN` can change everything in its environment, so give Nanocrew a project of its own. Nanos never get the token, and their sandboxes are kept off the project's private network.
+- On Railway, the project token can change everything in its environment, so give Nanocrew a project of its own. Nanos never get the token, and their sandboxes are kept off the project's private network.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
-- Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again, and turn on notifications again. A [backup](docs/backups.md) holds that key and everything else, so guard it like a password.
+- Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again and turn on notifications again, and the owner has to enter the key for the place computers run. A [backup](docs/backups.md) holds that key and everything else, so guard it like a password.
 - A ChatGPT sign-in is saved the same way, and only ever used for its owner's nanos. Remove it in Settings, under Models, or disconnect Nanocrew in ChatGPT's settings.
 - Only the first account can connect a model server on Nanocrew's own network, such as Ollama on localhost. Others need a public `https://` address.
 - Nanocrew controls Docker, which is effectively root on the machine it runs on. Don't expose it to the internet without HTTPS in front.

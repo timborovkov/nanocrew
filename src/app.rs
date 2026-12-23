@@ -6,7 +6,7 @@ use laravel::{Application, inertia, model};
 use serde_json::json;
 
 use crate::actions::telegram::{inbox, outbox};
-use crate::actions::{members, nanos, push, routine_runs, uploads, usage};
+use crate::actions::{bringing, members, nanos, push, routine_runs, uploads, usage};
 use crate::config::services::{Proxies, TrustedProxies};
 use crate::http::middleware::{HandleInertiaRequests, guard_shared_pages, refuse_nanos_browser};
 use crate::models::User;
@@ -95,6 +95,10 @@ pub fn configure() -> ApplicationBuilder {
                 .every(1.minute(), members::clear_deleted)
                 .name("clear-deleted-spaces")
                 .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(10.minutes(), bringing::clear_cut_off)
+                .name("clear-files-cut-off")
                 .when(|host| host.is_server());
         })
         .with_routing(|routing, _| {

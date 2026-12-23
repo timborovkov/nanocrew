@@ -167,7 +167,7 @@ pub async fn read_access(
         });
     }
 
-    let trusted = chosen_model::is_install_owner(user_id).await?;
+    let trusted = User::runs_install(user_id).await?;
 
     Ok(Address::parse(address.unwrap_or_default(), trusted)
         .map(|address| Access {

@@ -1,3 +1,4 @@
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
@@ -13,16 +14,21 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout, timeout_at};
 
 use super::railway::Railway;
-use super::starting::{Stage, Start};
+use super::starting::{Stage, Start, Starts};
 use super::{CommandOutput, STOP_LIMIT};
 use crate::config::services::SandboxConfig;
+
+/// Starts what Docker itself said when it refused to do something.
+const REFUSED: &str = "Docker said";
 
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;
 /// For what Docker itself says, like the ID of an image.
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
 pub const MAX_ERROR_BYTES: usize = 4 * 1024;
+const LOCAL_PART_BYTES: usize = 64 * 1024;
 
-const NOTHING: &[u8] = &[];
+const NOT_INSTALLED: &str = "Docker isn't installed on this machine. Install it as \
+    https://docs.docker.com/engine/install says, or choose another place in Settings, under Computers.";
 
 /// Marks a container whose commands run as `NANO`, away from the browser.
 const APART: &str = "apart";
@@ -39,9 +45,13 @@ const NANO_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:
 /// How long to keep waiting after `timeout` should have ended a command inside the container.
 const GRACE: Duration = Duration::from_secs(10);
 
+const EXPORT_LIMIT: Duration = Duration::from_hours(1);
+
 /// How long Docker here may take for something small, like starting a container. Otherwise one that hangs
 /// would keep a nano from ever doing anything again.
 const ANSWERS_WITHIN: Duration = Duration::from_mins(2);
+/// The same in a machine at a provider, which may have to wake first.
+const ANSWERS_FROM_AFAR_WITHIN: Duration = Duration::from_mins(10);
 const DOWNLOADS_WITHIN: Duration = Duration::from_hours(1);
 
 /// Keeps a container for each nano.
@@ -70,17 +80,40 @@ pub struct Process {
     pub end: End,
 }
 
-/// What a command reads.
+/// What a command reads while it runs.
 pub enum Input {
-    /// All of it, if there's any.
-    Whole(Vec<u8>),
+    /// Bytes that are there already, and as many as they are.
+    Whole(Pin<Box<dyn AsyncRead + Send>>),
     /// Whatever comes, until the sender is dropped.
     Live(mpsc::Receiver<Vec<u8>>),
 }
 
-impl From<&[u8]> for Input {
-    fn from(bytes: &[u8]) -> Self {
-        Self::Whole(bytes.to_vec())
+impl Input {
+    /// What to pass on next, or nothing at the end.
+    pub async fn next(&mut self, max: usize) -> laravel::Result<Vec<u8>> {
+        let mut part = Vec::new();
+
+        match self {
+            Self::Whole(bytes) => {
+                bytes
+                    .take(max as u64)
+                    .read_to_end(&mut part)
+                    .await
+                    .map_err(unavailable)?;
+            }
+            Self::Live(messages) => {
+                part.extend(messages.recv().await.into_iter().flatten());
+
+                // Passing one on takes a moment, so what came in meanwhile goes together...
+                while part.len() < max
+                    && let Ok(more) = messages.try_recv()
+                {
+                    part.extend(more);
+                }
+            }
+        }
+
+        Ok(part)
     }
 }
 
@@ -104,13 +137,31 @@ struct Image {
 
 impl Docker {
     pub fn new(config: SandboxConfig, host: Host) -> Self {
+        let answers_within = match host {
+            Host::Local => ANSWERS_WITHIN,
+            Host::Railway(_) => ANSWERS_FROM_AFAR_WITHIN,
+        };
+
         Self {
             config,
             host,
             lacks_browser: AtomicBool::new(false),
             program: "docker".into(),
-            answers_within: ANSWERS_WITHIN,
+            answers_within,
             downloads_within: DOWNLOADS_WITHIN,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_program(self, program: PathBuf) -> Self {
+        Self { program, ..self }
+    }
+
+    /// Whether the place answers, without starting anything.
+    pub async fn check(&self) -> laravel::Result<()> {
+        match &self.host {
+            Host::Local => self.docker("", &["ps", "--quiet", "--latest"]).await.map(drop),
+            Host::Railway(railway) => railway.check().await,
         }
     }
 
@@ -360,7 +411,8 @@ impl Docker {
                 start.is(Stage::Downloading);
                 timeout(self.downloads_within, self.wait_for(name, &["pull", "--quiet", image]))
                     .await
-                    .map_err(|_| unavailable("its image took too long to download"))??;
+                    .map_err(|_| unavailable("its image took too long to download"))?
+                    .map_err(|error| self.no_image(error))?;
                 self.docker(name, &inspect).await?
             }
             found => found?,
@@ -417,6 +469,50 @@ impl Docker {
         Ok(())
     }
 
+    /// Read everything in a nano's workspace as a tar archive, without starting its container. There's
+    /// none if it never had one here.
+    pub async fn export(&self, name: &str) -> laravel::Result<Option<Process>> {
+        if let Host::Railway(railway) = &self.host
+            && !railway.wake_existing(name).await?
+        {
+            return Ok(None);
+        }
+
+        let named = format!("name=^{name}$");
+        let container = self
+            .docker(name, &["ps", "--all", "--quiet", "--filter", &named])
+            .await?;
+
+        if container.trim().is_empty() {
+            let volume = self
+                .docker(name, &["volume", "ls", "--quiet", "--filter", &named])
+                .await?;
+
+            if volume.trim().is_empty() {
+                return Ok(None);
+            }
+
+            // `docker container prune` leaves the files behind, and only a container can read them. This one
+            // never starts, and has no settings, so the next command replaces it...
+            self.image(name, &self.config.image, &Starts::default().begin(name))
+                .await?;
+            let volume = format!("{name}:/workspace:nocopy");
+            let options = ["--name", name, "--label", "app=nanocrew", "--network", "none"];
+            let rest = ["--volume", &volume, &self.config.image, "true"];
+            self.docker(name, &[&["create"], options.as_slice(), &rest].concat())
+                .await?;
+        }
+
+        // Whatever still runs there could change files while they're read...
+        self.kill(name).await?;
+
+        let workspace = format!("{name}:/workspace/.");
+
+        self.start(name, &["cp", &workspace, "-"], None, Some(EXPORT_LIMIT), None)
+            .await
+            .map(Some)
+    }
+
     /// Whether the image has a web browser. On Railway each nano's machine has its own images, so
     /// there's no one to ask until a computer has started. Until then it counts as having one.
     pub async fn has_browser(&self) -> laravel::Result<bool> {
@@ -441,7 +537,7 @@ impl Docker {
         let seconds = limit.as_secs().to_string();
         let arguments = ["exec", name, "sh", "-c", script, "sh", &seconds, command];
         let process = self
-            .start(name, &arguments, NOTHING, Some(limit), Some(MAX_OUTPUT_BYTES))
+            .start(name, &arguments, None, Some(limit), Some(MAX_OUTPUT_BYTES))
             .await?;
 
         // `timeout` can't stop a detached child that keeps the pipe open, so stop waiting here too...
@@ -465,6 +561,7 @@ impl Docker {
         input: &[u8],
         max_output: usize,
     ) -> laravel::Result<(Option<i32>, Vec<u8>)> {
+        let input = (!input.is_empty()).then(|| Input::Whole(Box::pin(Cursor::new(input.to_vec()))));
         let process = self
             .start_script(name, options, limit, script, input, Some(max_output))
             .await?;
@@ -479,7 +576,7 @@ impl Docker {
         options: &[&str],
         limit: Duration,
         (script, arguments): (&str, &[&str]),
-        input: &[u8],
+        input: Option<Input>,
         max_output: Option<usize>,
     ) -> laravel::Result<Process> {
         let seconds = limit.as_secs().to_string();
@@ -487,6 +584,27 @@ impl Docker {
         let arguments = [&["exec", "--interactive"], options, &command, arguments].concat();
 
         self.start(name, &arguments, input, Some(limit), max_output).await
+    }
+
+    /// Say how to get an image that isn't on this machine and can't be downloaded.
+    fn no_image(&self, error: laravel::Error) -> laravel::Error {
+        let image = &self.config.image;
+
+        // Whatever is wrong with Docker itself comes first...
+        if !matches!(self.host, Host::Local) || !error.to_string().contains(REFUSED) {
+            return error;
+        }
+
+        let command = if image == "nanocrew-computer" {
+            format!("docker build --tag {image} docker/computer")
+        } else {
+            format!("docker pull {image}")
+        };
+
+        tracing::warn!(%error, image, "couldn't download the image");
+        unavailable(format!(
+            "The image {image} isn't on this machine and couldn't be downloaded. To get it, run: {command}"
+        ))
     }
 
     /// Run a script that reads and writes for as long as both sides want. It may only write text, which
@@ -501,7 +619,7 @@ impl Docker {
         let command = [name, "sh", "-c", script, "sh"];
         let arguments = [&["exec", "--interactive"], options, &command, arguments].concat();
 
-        self.start(name, &arguments, Input::Live(input), None, None).await
+        self.start(name, &arguments, Some(Input::Live(input)), None, None).await
     }
 
     async fn docker(&self, name: &str, arguments: &[&str]) -> laravel::Result<String> {
@@ -510,34 +628,32 @@ impl Docker {
 
     /// What Docker says, which may be that something isn't there. That's not the same as no answer.
     async fn ask(&self, name: &str, arguments: &[&str]) -> laravel::Result<laravel::Result<String>> {
-        let answer = self.wait_for(name, arguments);
-
-        match &self.host {
-            Host::Local => timeout(self.answers_within, answer)
-                .await
-                .map_err(|_| unavailable("Docker took too long to answer")),
-            // Its requests have limits of their own...
-            Host::Railway(_) => Ok(answer.await),
-        }
+        timeout(self.answers_within, self.wait_for(name, arguments))
+            .await
+            .map_err(|_| unavailable("Docker took too long to answer"))
     }
 
     async fn wait_for(&self, name: &str, arguments: &[&str]) -> laravel::Result<String> {
-        self.start(name, arguments, NOTHING, None, Some(MAX_ANSWER_BYTES))
+        let answer = self
+            .start(name, arguments, None, None, Some(MAX_ANSWER_BYTES))
             .await?
             .answer()
-            .await
+            .await;
+
+        match self.host {
+            Host::Local => answer.map_err(how_to_fix),
+            Host::Railway(_) => answer,
+        }
     }
 
     async fn start(
         &self,
         name: &str,
         arguments: &[&str],
-        input: impl Into<Input>,
+        input: Option<Input>,
         limit: Option<Duration>,
         max_output: Option<usize>,
     ) -> laravel::Result<Process> {
-        let input = input.into();
-
         match &self.host {
             Host::Local => start_here(&self.program, arguments, input),
             Host::Railway(railway) => railway.docker(name, arguments, input, limit, max_output).await,
@@ -548,7 +664,7 @@ impl Docker {
 impl Process {
     /// Read up to `max_bytes`, and say whether there was more. That has no exit code, and neither has
     /// a command that's still going after `limit`.
-    async fn finish(mut self, limit: Duration, max_bytes: usize) -> laravel::Result<(Option<i32>, Vec<u8>, bool)> {
+    pub async fn finish(mut self, limit: Duration, max_bytes: usize) -> laravel::Result<(Option<i32>, Vec<u8>, bool)> {
         let deadline = Instant::now() + limit + GRACE;
         let (bytes, truncated) = read_capped(&mut self.output, deadline, max_bytes).await?;
 
@@ -570,10 +686,28 @@ impl Process {
         let exit = self.end.await?;
 
         if exit.code != Some(0) {
-            return Err(unavailable(exit.errors.trim()));
+            return Err(unavailable(format!("{REFUSED}: {}", exit.errors.trim())));
         }
 
         Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+/// Say how to fix what's wrong with Docker on this machine, if it's one of the usual things.
+fn how_to_fix(error: laravel::Error) -> laravel::Error {
+    let reason = error.to_string().to_lowercase();
+
+    if reason.contains("permission denied") && reason.contains("connect") {
+        unavailable(
+            "The user Nanocrew runs as may not use Docker. Run: sudo usermod -aG docker <that user>. Then log in \
+             again and restart Nanocrew.",
+        )
+    } else if reason.contains("cannot connect to the docker daemon")
+        || reason.contains("failed to connect to the docker")
+    {
+        unavailable("Docker isn't running on this machine. Run: sudo systemctl start docker, or open Docker Desktop.")
+    } else {
+        error
     }
 }
 
@@ -592,37 +726,29 @@ pub(super) fn open_browser_volume(name: &str) -> String {
 
 /// Whether Docker said that an image isn't here, rather than that something else went wrong.
 fn is_missing_image(error: &laravel::Error) -> bool {
-    error.to_string().to_lowercase().contains("no such image")
+    let reason = error.to_string().to_lowercase();
+
+    // Podman's own words come second...
+    reason.contains("no such image") || reason.contains("image not known")
 }
 
-fn start_here(program: &Path, arguments: &[&str], input: Input) -> laravel::Result<Process> {
+fn start_here(program: &Path, arguments: &[&str], input: Option<Input>) -> laravel::Result<Process> {
     let mut child = Command::new(program)
         .args(arguments)
-        .stdin(match &input {
-            Input::Whole(bytes) if bytes.is_empty() => Stdio::null(),
-            _ => Stdio::piped(),
-        })
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(did_not_start)?;
+        .map_err(|error| did_not_start(&error))?;
 
-    if let Some(mut stdin) = child.stdin.take() {
+    if let (Some(mut stdin), Some(mut input)) = (child.stdin.take(), input) {
         tokio::spawn(async move {
             // A script that gives up early closes this, and its exit code says why...
-            match input {
-                Input::Whole(bytes) => {
-                    let _ = stdin.write_all(&bytes).await;
-                }
-                Input::Live(mut input) => {
-                    while let Some(bytes) = input.recv().await {
-                        if stdin.write_all(&bytes).await.is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
+            while let Ok(part) = input.next(LOCAL_PART_BYTES).await
+                && !part.is_empty()
+                && stdin.write_all(&part).await.is_ok()
+            {}
         });
     }
 
@@ -680,10 +806,15 @@ async fn read_capped(
     Ok((bytes, false))
 }
 
+/// Whether there's no Docker on this machine, so nothing can have been made.
+pub fn is_not_installed(error: &laravel::Error) -> bool {
+    error.to_string().ends_with(NOT_INSTALLED)
+}
+
 /// Log why Docker failed, and give the model a message it can pass on.
-fn did_not_start(error: std::io::Error) -> laravel::Error {
+pub fn did_not_start(error: &std::io::Error) -> laravel::Error {
     if error.kind() == std::io::ErrorKind::NotFound {
-        return unavailable("Docker isn't installed here. On Railway, set RAILWAY_SANDBOX_TOKEN instead.");
+        return unavailable(NOT_INSTALLED);
     }
 
     unavailable(error)
@@ -697,14 +828,67 @@ pub fn unavailable(reason: impl std::fmt::Display) -> laravel::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::super::starting::Starts;
     use super::*;
 
     #[test]
     fn without_docker_it_says_what_is_missing() {
-        let error = did_not_start(std::io::ErrorKind::NotFound.into()).to_string();
+        let error = did_not_start(&std::io::ErrorKind::NotFound.into());
+        assert!(is_not_installed(&error));
+        assert!(!is_not_installed(&unavailable("no route")));
+        let error = error.to_string();
 
-        assert!(error.contains("RAILWAY_SANDBOX_TOKEN"), "{error}");
+        assert!(error.contains("docs.docker.com/engine/install"), "{error}");
+    }
+
+    #[test]
+    fn the_usual_problems_come_with_a_command_that_fixes_them() {
+        // As Docker 29 and Podman's remote client say it...
+        for (said, fix) in [
+            (
+                "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+                "systemctl start docker",
+            ),
+            (
+                "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct",
+                "systemctl start docker",
+            ),
+            (
+                "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock",
+                "usermod -aG docker",
+            ),
+            ("no space left on device", "no space left"),
+        ] {
+            let told = how_to_fix(unavailable(format!("{REFUSED}: {said}"))).to_string();
+
+            assert!(told.contains(fix), "{told}");
+        }
+    }
+
+    #[test]
+    fn a_missing_image_comes_with_the_command_that_gets_it() {
+        for (image, command) in [
+            (
+                "nanocrew-computer",
+                "docker build --tag nanocrew-computer docker/computer",
+            ),
+            ("debian:trixie-slim", "docker pull debian:trixie-slim"),
+        ] {
+            let config = SandboxConfig {
+                image: image.to_owned(),
+                network: "none".to_owned(),
+                memory: "128m".to_owned(),
+                cpus: "1".to_owned(),
+                processes: 256,
+                command_timeout: 5,
+            };
+            let docker = Docker::new(config, Host::Local);
+
+            let refused = docker.no_image(unavailable(format!("{REFUSED}: pull access denied")));
+            assert!(refused.to_string().contains(command), "{refused}");
+
+            let down = docker.no_image(unavailable("Docker isn't running")).to_string();
+            assert!(!down.contains(command), "{down}");
+        }
     }
 
     /// Docker, except that `answers` is a shell script which decides what it does. Returns what it was
@@ -747,6 +931,17 @@ mod tests {
             started.expect("it never waits for good"),
             has_browser,
         )
+    }
+
+    #[test]
+    fn a_missing_image_is_told_from_other_problems() {
+        for (said, is_missing) in [
+            ("Error response from daemon: No such image: computer:latest", true),
+            ("Error: computer: image not known", true),
+            ("Cannot connect to the Docker daemon", false),
+        ] {
+            assert_eq!(is_missing_image(&unavailable(format!("{REFUSED}: {said}"))), is_missing);
+        }
     }
 
     #[tokio::test]

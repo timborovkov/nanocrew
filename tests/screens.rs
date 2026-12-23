@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use app::actions::{approvals, computers, members};
 use app::http::handlers::screens::{Purpose, attend, limited};
-use app::models::{Effect, Nano, RuleKind, Run, RunStatus, Screenshot, SpaceMember, Trigger, User};
+use app::models::{Effect, Nano, Place, RuleKind, Run, RunStatus, Screenshot, SpaceMember, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::{join, space_of};
@@ -403,6 +403,40 @@ async fn only_someone_in_control_can_type(app: Application) -> laravel::Result<(
             assert_eq!(typed(&sandbox, expected.len()).await, expected);
         }
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_watcher_never_keeps_a_computer_awake_that_the_nano_left(app: Application) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    sandbox.add_screen();
+    sandbox.start(&nano.sandbox).await?;
+    let (mut socket, mut page) = connection(false).await;
+    page.write_all(&framed(BINARY, START)).await?;
+    let moving = async {
+        typed(&sandbox, START.len()).await;
+        sandbox.choose(Place::Railway);
+    };
+
+    let watching = purpose(false);
+    let attended = attend(&mut socket, &user, &nano, &runner, &sandbox, &watching);
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(attended, moving).0
+    })
+    .await;
+
+    assert!(ended.expect("it ends").is_ok());
+    // In the new place it's asleep, and watching doesn't wake it...
+    assert!(
+        attend(&mut socket, &user, &nano, &runner, &sandbox, &purpose(false))
+            .await
+            .is_err()
+    );
+    assert!(!sandbox.is_running(&nano.sandbox).await?);
 
     Ok(())
 }

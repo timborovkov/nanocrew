@@ -30,7 +30,7 @@ export default function ComputerStatus({
 
 function about({ state, browser }: Computer, archived: boolean): string {
     if (state === 'unavailable') {
-        return 'It isn’t answering. Check that Docker is running or, on Railway, that RAILWAY_SANDBOX_TOKEN is set.';
+        return 'It isn’t answering. Whoever runs this install can see why in Settings, under Computers.';
     }
 
     if (state === 'downloading') {

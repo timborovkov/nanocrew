@@ -50,7 +50,7 @@ export default function People({ space, members }: Props) {
                                         title={`Make ${member.name} an owner?`}
                                         action="Make owner"
                                         size="sm"
-                                        safe
+                                        variant="outline"
                                         onConfirm={() =>
                                             router.put(`/members/${member.id}/owner`, {}, options)
                                         }

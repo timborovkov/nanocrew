@@ -66,6 +66,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("PUT /nanos/{nano}/model", Members),
     ("PUT /nanos/{nano}/computer", Members),
     ("DELETE /nanos/{nano}/computer", Members),
+    ("POST /nanos/{nano}/computer/files", Members),
     ("GET /nanos/{nano}/files", Members),
     ("POST /nanos/{nano}/files", Members),
     ("DELETE /nanos/{nano}/files", Members),
@@ -122,6 +123,13 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/skills/{skill}/vouch", Theirs),
     ("GET /settings/skills/{skill}/update", Theirs),
     ("PUT /settings/skills/{skill}/update", Theirs),
+    ("GET /settings/computers", Installer),
+    ("PUT /settings/computers", Installer),
+    ("PUT /settings/computers/{place}/key", Installer),
+    ("DELETE /settings/computers/{place}/key", Installer),
+    ("POST /settings/computers/{place}/test", Installer),
+    ("DELETE /settings/computers/{place}", Installer),
+    ("POST /settings/computers/{place}/files", Installer),
     ("GET /settings/usage", SignedIn),
     ("GET /settings/models", SignedIn),
     ("POST /settings/models", SignedIn),
@@ -403,6 +411,7 @@ impl World {
             .iter()
             .fold(path.to_owned(), |path, (name, id)| path.replace(name, &id.to_string()))
             .replace("{picture}", &self.picture)
+            .replace("{place}", "railway")
             .replace("starters/{name}", "starters/weekly-report");
         let path = if path.contains("/files") {
             path + "?path=a.txt"

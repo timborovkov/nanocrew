@@ -17,26 +17,26 @@ import { Button } from '@/components/ui/button';
 interface Props {
     label: string;
     title: string;
-    /** What will be lost. */
+    /** What will happen, or be lost. */
     children: ReactNode;
     /** What the button that goes ahead says. */
     action: string;
+    /** How the button looks. Only something that can't be undone is destructive. */
+    variant?: 'destructive' | 'default' | 'outline';
     size?: 'default' | 'sm';
     disabled?: boolean;
-    /** Whether it can be undone after all. */
-    safe?: boolean;
     onConfirm: () => void;
 }
 
-/** A button for something that can't be undone, so it asks first. */
+/** A button for something that needs a moment's thought, so it asks first. */
 export default function ConfirmButton({
     label,
     title,
     children,
     action,
+    variant = 'destructive',
     size,
     disabled,
-    safe = false,
     onConfirm,
 }: Props) {
     const [open, setOpen] = useState(false);
@@ -46,7 +46,7 @@ export default function ConfirmButton({
             <AlertDialogTrigger
                 render={
                     <Button
-                        variant={safe ? 'secondary' : 'destructive-secondary'}
+                        variant={variant === 'destructive' ? 'destructive-secondary' : variant}
                         size={size}
                         disabled={disabled}
                     />
@@ -62,7 +62,7 @@ export default function ConfirmButton({
                 <AlertDialogFooter>
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
-                        variant={safe ? 'default' : 'destructive'}
+                        variant={variant === 'destructive' ? 'destructive' : 'default'}
                         onClick={() => {
                             setOpen(false);
                             onConfirm();
