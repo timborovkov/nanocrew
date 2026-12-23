@@ -26,7 +26,7 @@ pub async fn store(
         invalid!("message" => refusal);
     }
 
-    feed.shared_changed(group.user_id);
+    feed.space_changed(group.space_id);
 
     Ok(Redirect::back())
 }

@@ -72,13 +72,21 @@ function RoutineRow({ routine, canRun, onOpen }: RowProps) {
                     </span>
                     <span>{summarise(routine)}</span>
                     <span>{whatIsNext(routine, timezone)}</span>
+                    {routine.owner && <span className="wrap-anywhere">For {routine.owner}</span>}
                     {routine.unchecked && (
                         <span className="text-warning">
-                            Not checked. Written after reading something from outside.
+                            Not checked.{' '}
+                            {routine.by_nano
+                                ? 'Written after reading something from outside.'
+                                : 'Written by someone else.'}
                         </span>
                     )}
                 </button>
-                <RunButton routine={routine} disabled={!canRun} onError={setProblem} />
+                <RunButton
+                    routine={routine}
+                    disabled={!canRun || routine.owner !== null}
+                    onError={setProblem}
+                />
                 <ActiveSwitch routine={routine} onError={setProblem} />
             </div>
             <Problem text={problem} className="pt-1" />

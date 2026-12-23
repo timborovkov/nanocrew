@@ -3,6 +3,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use super::computers::{computer_error, takes_work};
+use crate::actions::places;
 use crate::models::{Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
@@ -32,13 +33,17 @@ pub async fn show(
 ) -> laravel::Result<impl IntoResponse> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
-    let file = sandbox.stream_file(&nano.sandbox, &path).await?;
+    let file = match sandbox.stream_file(&nano.sandbox, &path).await {
+        Ok(file) => file,
+        Err(error) => return Err(places::told(error, &user).await),
+    };
     let name = path.rsplit('/').next().unwrap_or("file");
 
     Ok(Download::try_stream(name, file.chunks()).with_header("content-type", "application/octet-stream"))
 }
 
 pub async fn store(
+    Authenticated(user): Authenticated<User>,
     nano: Nano,
     sandbox: Inject<Sandbox>,
     feed: Inject<Feed>,
@@ -55,11 +60,15 @@ pub async fn store(
         invalid!(computer => "That file has no name.");
     }
 
-    sandbox
+    let added = sandbox
         .add_file(&nano.sandbox, path.trim_start_matches('/'), &bytes)
-        .await
-        .map_err(computer_error)?;
-    feed.changed(nano.user_id, nano.id);
+        .await;
+
+    if let Err(error) = added {
+        return Err(computer_error(error, &user).await);
+    }
+
+    feed.changed(&nano);
 
     Ok(Redirect::back())
 }
@@ -74,11 +83,11 @@ pub async fn destroy(
     user.authorize(NanoPolicy::manage, &nano).await?;
     takes_work(&nano).await?;
 
-    sandbox
-        .delete_file(&nano.sandbox, &path)
-        .await
-        .map_err(computer_error)?;
-    feed.changed(nano.user_id, nano.id);
+    if let Err(error) = sandbox.delete_file(&nano.sandbox, &path).await {
+        return Err(computer_error(error, &user).await);
+    }
+
+    feed.changed(&nano);
 
     Ok(Redirect::back())
 }

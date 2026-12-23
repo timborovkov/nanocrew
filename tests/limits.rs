@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, group_chats, groups, memories, routine_cards, routine_runs, routines, runs};
+use app::actions::{chats, group_chats, groups, memories, nano_choices, routine_cards, routine_runs, routines, runs};
 use app::ai::{MAX_STEPS, NanoAgent};
 use app::models::{
     Exchange, ExchangeStatus, GroupMessage, ModelConnection, Nano, Provider, PushMessage, Run, RunStatus,
@@ -12,7 +12,7 @@ use app::models::{
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{join, owner, space_of};
 use laravel::ai::{Agent, AgentFake, Reply, Usage};
 use laravel::db;
 use laravel::http::client::{self, Request};
@@ -38,7 +38,7 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
 
 async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let factory = Nano::factory().for_(Nano::user, &user);
+    let factory = Nano::factory().of(&user);
     let mut nano = if trusted { factory.trusted() } else { factory }.create().await?;
 
     update!(nano { name: "Ada" }).await?;
@@ -48,7 +48,7 @@ async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 async fn runs_of(nano: &Nano) -> laravel::Result<Vec<Run>> {
@@ -186,23 +186,19 @@ fn says(text: &str) -> Vec<Value> {
     )
 }
 
-async fn connect(user: &User, nano: &mut Nano) -> laravel::Result<()> {
+async fn connect(user: &User, nano: &Nano) -> laravel::Result<()> {
     let connection = ModelConnection::factory()
         .for_(ModelConnection::user, user)
         .create()
         .await?;
 
-    update!(nano {
-        model_connection_id: Some(connection.id),
-        model_name: Some("claude-a".to_owned()),
-    })
-    .await
+    nano_choices::set_model(nano, user, Some((connection.id, "claude-a".to_owned()))).await
 }
 
 #[laravel::test]
 async fn the_last_turn_is_for_saying_how_far_it_got(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(true).await?;
-    connect(&user, &mut nano).await?;
+    let (user, nano) = nano(true).await?;
+    connect(&user, &nano).await?;
     let sandbox = app.swap(Sandbox::fake());
     let mut answers: Vec<_> = (1..MAX_STEPS).map(calls_ls).collect();
     answers.push(says(SUMMARY));
@@ -509,7 +505,7 @@ async fn a_routine_at_its_limit_says_so_everywhere(app: Application) -> laravel:
     assert_eq!(notices().await?[0]["title"], json!("Ada: Tidy (reached its limit)"));
 
     // The newest first...
-    let cards = serde_json::to_value(routine_cards::load(&nano).await?)?;
+    let cards = serde_json::to_value(routine_cards::load(&nano, &user).await?)?;
     let runs = &cards[0]["runs"];
     assert_eq!(
         (&runs[1]["status"], &runs[1]["reached_limit"]),
@@ -556,12 +552,12 @@ async fn whoever_wrote_in_telegram_hears_about_the_limit(app: Application) -> la
 
 #[laravel::test]
 async fn the_model_reads_when_a_message_was_sent(app: Application) -> laravel::Result<()> {
-    let (mut user, mut nano) = nano(true).await?;
+    let (mut user, nano) = nano(true).await?;
     update!(user {
         timezone: Some("Asia/Tokyo".to_owned())
     })
     .await?;
-    connect(&user, &mut nano).await?;
+    connect(&user, &nano).await?;
     let (_provider, requests) = provider(vec![says("Hi."), says("Hi again.")]);
 
     let first = runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hello").await?;
@@ -626,8 +622,8 @@ fn compatible(last: client::FakeResponse) -> (client::HttpFake, Arc<Mutex<Vec<Va
 
 #[laravel::test]
 async fn an_error_on_the_last_turn_is_the_limit_too(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(true).await?;
-    connect(&user, &mut nano).await?;
+    let (user, nano) = nano(true).await?;
+    connect(&user, &nano).await?;
     let connection = ModelConnection::query().first().await?.expect("a connection");
     db::table("model_connections")
         .filter(db::col("id").eq(connection.id))
@@ -658,8 +654,8 @@ async fn an_error_on_the_last_turn_is_the_limit_too(app: Application) -> laravel
 
 #[laravel::test]
 async fn words_with_a_call_on_the_last_turn_are_not_called_silence(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(true).await?;
-    connect(&user, &mut nano).await?;
+    let (user, nano) = nano(true).await?;
+    connect(&user, &nano).await?;
     app.swap(Sandbox::fake());
     let mut answers: Vec<_> = (1..MAX_STEPS).map(calls_ls).collect();
     let mut last = says("One more look.");
@@ -689,12 +685,12 @@ async fn words_with_a_call_on_the_last_turn_are_not_called_silence(app: Applicat
 
 #[laravel::test]
 async fn only_what_the_owner_wrote_decides_which_memories_are_shown(app: Application) -> laravel::Result<()> {
-    let (mut user, mut nano) = nano(true).await?;
+    let (mut user, nano) = nano(true).await?;
     update!(user {
         timezone: Some("Europe/Berlin".to_owned())
     })
     .await?;
-    connect(&user, &mut nano).await?;
+    connect(&user, &nano).await?;
     app.swap(Sandbox::fake());
     let long = |text: &str| format!("{text} {}", "x".repeat(300));
     let remembers = ["紅茶が好きです".to_owned()];
@@ -708,7 +704,7 @@ async fn only_what_the_owner_wrote_decides_which_memories_are_shown(app: Applica
         .chain(berlin)
         .chain(others)
     {
-        memories::save(user.id, Some(nano.id), None, &long(&text)).await?;
+        memories::save(nano.space_id, Some(nano.id), &user, &long(&text)).await?;
     }
 
     let (_provider, requests) = provider(vec![calls_ls(1), says("Done."), says("Yes.")]);
@@ -836,6 +832,14 @@ async fn the_owner_hears_when_their_rules_stood_in_the_way(app: Application) -> 
             assert_eq!(says_so, shown_as == Some(place), "{calls} {place}");
             assert!(says_so || chat[place].is_null());
         }
+
+        // Someone else in the space isn't told about their rules...
+        let ben = User::factory().create().await?;
+        join(&ben, nano.space_id).await?;
+        let bens = serde_json::to_value(chats::load(&nano, &ben).await?)?;
+        assert!(bens["note"].is_null());
+        assert_eq!(bens["error"].is_null(), shown_as != Some("error"));
+        assert!(!bens.to_string().contains("under Approvals"));
     }
 
     Ok(())
@@ -867,19 +871,25 @@ async fn that_goes_with_what_a_routine_came_to(app: Application) -> laravel::Res
         "Ada: Tidy (reached its limit)\n{SUMMARY}\n\nMost of what it tried"
     )));
     assert_eq!(notices().await?[0]["title"], json!("Ada: Tidy (reached its limit)"));
-    let cards = serde_json::to_value(routine_cards::load(&nano).await?)?;
+    let cards = serde_json::to_value(routine_cards::load(&nano, &user).await?)?;
     let result = cards[0]["runs"][0]["result"].as_str().expect("a result").to_owned();
     assert!(
         result.contains("Most of what it tried") && !result.starts_with("Most"),
         "{result}"
     );
 
+    // Someone else in the space only reads what it came to...
+    let ben = User::factory().create().await?;
+    join(&ben, nano.space_id).await?;
+    let cards = serde_json::to_value(routine_cards::load(&nano, &ben).await?)?;
+    assert_eq!(cards[0]["runs"][0]["result"], json!(SUMMARY));
+
     Ok(())
 }
 
 /// Another nano of the same owner, which does everything without asking.
 async fn scout(user: &User) -> laravel::Result<Nano> {
-    let mut nano = Nano::factory().for_(Nano::user, user).trusted().create().await?;
+    let mut nano = Nano::factory().of(user).trusted().create().await?;
     update!(nano { name: "Scout" }).await?;
     open_conversation(&nano).await?;
 
@@ -893,7 +903,7 @@ async fn a_member_of_a_group_answers_at_its_limit(app: Application) -> laravel::
     app.swap(Sandbox::fake());
     block_commands(&app, &user).await;
     notify(&app, &mut user).await?;
-    let group = groups::start(&user, "Launch", &[ada.id, scout.id])
+    let group = groups::start(space_of(&user), &user, "Launch", &[ada.id, scout.id])
         .await?
         .expect("a group");
     let runner = laravel::resolve::<Runner>().await?;
@@ -914,7 +924,7 @@ async fn a_member_of_a_group_answers_at_its_limit(app: Application) -> laravel::
 
         // It read when that was sent, and nobody else does...
         assert!(fake.recorded()[0].text.contains("@Ada sort my files\n\n[Sent "));
-        let shown = serde_json::to_value(group_chats::load(&group).await?)?;
+        let shown = serde_json::to_value(group_chats::load(&group, &user).await?)?;
         assert!(!shown.to_string().contains("[Sent "));
 
         let member = &shown["members"][0];
@@ -940,11 +950,11 @@ async fn a_member_of_a_group_answers_at_its_limit(app: Application) -> laravel::
 
 #[laravel::test]
 async fn words_that_broke_off_at_the_limit_show_in_a_group(app: Application) -> laravel::Result<()> {
-    let (user, mut ada) = nano(true).await?;
+    let (user, ada) = nano(true).await?;
     let scout = scout(&user).await?;
-    connect(&user, &mut ada).await?;
+    connect(&user, &ada).await?;
     app.swap(Sandbox::fake());
-    let group = groups::start(&user, "Launch", &[ada.id, scout.id])
+    let group = groups::start(space_of(&user), &user, "Launch", &[ada.id, scout.id])
         .await?
         .expect("a group");
     let mut answers: Vec<_> = (1..MAX_STEPS).map(calls_ls).collect();
@@ -958,7 +968,7 @@ async fn words_that_broke_off_at_the_limit_show_in_a_group(app: Application) -> 
         .expect("sent");
     settle(&ada).await?;
 
-    let shown = serde_json::to_value(group_chats::load(&group).await?)?;
+    let shown = serde_json::to_value(group_chats::load(&group, &user).await?)?;
     assert_eq!(shown["lines"].to_string().matches("Half of it").count(), 1);
     assert!(
         shown["members"][0]["error"]
@@ -971,11 +981,11 @@ async fn words_that_broke_off_at_the_limit_show_in_a_group(app: Application) -> 
 
 /// What a group shows of Ada after an answer that broke off, to a message for her or for everyone.
 async fn group_after(app: &Application, message: &str, text: &str) -> laravel::Result<Value> {
-    let (user, mut ada) = nano(true).await?;
+    let (user, ada) = nano(true).await?;
     let scout = scout(&user).await?;
-    connect(&user, &mut ada).await?;
+    connect(&user, &ada).await?;
     app.swap(Sandbox::fake());
-    let group = groups::start(&user, "Launch", &[ada.id, scout.id])
+    let group = groups::start(ada.space_id, &user, "Launch", &[ada.id, scout.id])
         .await?
         .expect("a group");
     let mut answer = says(text);
@@ -987,7 +997,7 @@ async fn group_after(app: &Application, message: &str, text: &str) -> laravel::R
     groups::post(&group, &user, message, &[]).await?.expect("sent");
     settle(&ada).await?;
 
-    Ok(serde_json::to_value(group_chats::load(&group).await?)?)
+    Ok(serde_json::to_value(group_chats::load(&group, &user).await?)?)
 }
 
 #[laravel::test]
@@ -1025,10 +1035,10 @@ async fn a_pass_that_broke_off_is_nothing_a_nano_said(app: Application) -> larav
 
 #[laravel::test]
 async fn why_a_nano_failed_is_not_for_the_one_that_asked(app: Application) -> laravel::Result<()> {
-    let (user, mut ada) = nano(true).await?;
-    let mut scout = scout(&user).await?;
-    connect(&user, &mut ada).await?;
-    connect(&user, &mut scout).await?;
+    let (user, ada) = nano(true).await?;
+    let scout = scout(&user).await?;
+    connect(&user, &ada).await?;
+    connect(&user, &scout).await?;
     app.swap(Sandbox::fake());
     let mut broken = says("");
     broken.truncate(1);
@@ -1044,11 +1054,18 @@ async fn why_a_nano_failed_is_not_for_the_one_that_asked(app: Application) -> la
     runs::enqueue(&ada, owner(&ada).await?, Trigger::Message, "Why not?").await?;
     settle(&ada).await?;
 
-    let shown = serde_json::to_value(chats::load(&ada).await?)?;
+    let shown = serde_json::to_value(chats::load(&ada, &user).await?)?;
     let exchange = &shown["teamwork"]["exchanges"][0];
     let why = exchange["problem"].as_str().expect("a reason");
     let requests = requests.lock().expect("lock").clone();
     assert_eq!(requests.len(), 5);
+
+    // Someone else in the space isn't told either...
+    let ben = User::factory().create().await?;
+    join(&ben, ada.space_id).await?;
+    let others = serde_json::to_value(chats::load(&ada, &ben).await?)?;
+    assert_eq!(others["teamwork"]["exchanges"][0]["problem"], Value::Null);
+    assert!(!others.to_string().contains(why), "{others}");
 
     for request in &requests[3..] {
         assert!(request.to_string().contains("Scout couldn't finish."));
@@ -1078,10 +1095,10 @@ fn assert_is_for_a_nano(read: &str) {
 
 #[laravel::test]
 async fn a_nano_that_was_asked_tells_the_asker_about_its_limit(app: Application) -> laravel::Result<()> {
-    let (user, mut ada) = nano(true).await?;
-    let mut scout = scout(&user).await?;
-    connect(&user, &mut ada).await?;
-    connect(&user, &mut scout).await?;
+    let (user, ada) = nano(true).await?;
+    let scout = scout(&user).await?;
+    connect(&user, &ada).await?;
+    connect(&user, &scout).await?;
     app.swap(Sandbox::fake());
     let mut answers = vec![
         calls(0, "ask_nano", &json!({ "id": scout.id, "request": "Sort the files" })),
@@ -1171,8 +1188,8 @@ async fn a_helper_at_its_limit_is_unfinished(app: Application) -> laravel::Resul
         (vec![cut_off], "unfinished", "Too long to"),
         (vec![says("All sorted.")], "done", "All sorted."),
     ] {
-        let (user, mut nano) = nano(true).await?;
-        connect(&user, &mut nano).await?;
+        let (user, nano) = nano(true).await?;
+        connect(&user, &nano).await?;
         app.swap(Sandbox::fake());
         let asked = work.len();
         let split = json!({ "parts": [{ "name": "files", "task": "Sort the files" }] });

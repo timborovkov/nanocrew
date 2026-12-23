@@ -4,7 +4,7 @@ use laravel::time::SignedDuration;
 
 use crate::actions::delegation::Errand;
 use crate::actions::telegram::{self, cards, replies};
-use crate::actions::{delegation, previews, push};
+use crate::actions::{delegation, nano_choices, previews, push};
 use crate::models::{
     ChatId, Group, GroupMessage, Nano, Notify, Person, Routine, Run, RunStatus, TelegramAccount, Trigger, User,
 };
@@ -31,7 +31,7 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
         return cards::ask(account, &run, nano, false).await;
     }
 
-    if nano.notify == Notify::Nothing || is_open(run.chat()).await? {
+    if notify(&run, nano).await? == Notify::Nothing || is_open(&run, run.chat()).await? {
         return Ok(());
     }
 
@@ -142,7 +142,7 @@ async fn nano_done(
 
     let is_routine = first.trigger == Trigger::Routine;
 
-    if nano.notify != Notify::Everything || !(is_routine || is_long(first)) {
+    if !(is_routine || is_long(first)) || notify(first, nano).await? != Notify::Everything {
         return Ok(());
     }
 
@@ -187,6 +187,8 @@ async fn group_done(
         .filter(GroupMessage::group_id.eq(group_id))
         .filter(GroupMessage::id.gt(first.group_message_id.unwrap_or_default()))
         .filter(GroupMessage::nano_id.is_not_null())
+        // Nanos may have answered others there meanwhile...
+        .filter(GroupMessage::user_id.eq(first.user_id))
         .order_by(GroupMessage::id.desc())
         .limit(20)
         .get()
@@ -197,10 +199,11 @@ async fn group_done(
     replies.sort_by_key(|reply| !has_reached(reply.nano_id));
     let mut found = None;
 
-    // Each nano has its own choice of what its owner hears...
+    // Each nano has its own choice of what they hear...
     for reply in replies {
         if let Some(id) = reply.nano_id
-            && let Some(nano) = Nano::find(id).await?.filter(|nano| nano.notify == Notify::Everything)
+            && let Some(nano) = Nano::find(id).await?
+            && notify(first, &nano).await? == Notify::Everything
         {
             found = Some(if limited.contains(&id) {
                 (nano, reply.text, "reached its limit", LIMITED)
@@ -211,7 +214,8 @@ async fn group_done(
         }
     }
 
-    let failed = error.filter(|_| last.notify == Notify::Everything);
+    let hears_failures = notify(first, last).await? == Notify::Everything;
+    let failed = error.filter(|_| hears_failures);
     let found = found.or_else(|| failed.map(|error| (last.clone(), error.to_owned(), "couldn’t finish", FAILED)));
 
     let Some((nano, came_to, what, plainly)) = found else {
@@ -256,7 +260,7 @@ struct Done {
 }
 
 async fn tell(person: Person, nano: &Nano, account: Option<TelegramAccount>, done: &Done) -> laravel::Result<()> {
-    if is_open(done.chat).await? {
+    if is_open(person, done.chat).await? {
         return Ok(());
     }
 
@@ -327,8 +331,14 @@ fn title(name: &str, what: &str, is_private: bool) -> String {
     }
 }
 
-async fn is_open(chat: ChatId) -> laravel::Result<bool> {
-    Ok(laravel::resolve::<Watchers>().await?.is_watched(chat))
+/// What the run's person wants to hear about this nano.
+async fn notify(run: &Run, nano: &Nano) -> laravel::Result<Notify> {
+    Ok(nano_choices::of(nano, run).await?.notify)
+}
+
+/// Whether this person has a chat open.
+async fn is_open(person: impl Into<Person>, chat: ChatId) -> laravel::Result<bool> {
+    Ok(laravel::resolve::<Watchers>().await?.is_watched(person, chat))
 }
 
 async fn reports_to_telegram(run: &Run) -> laravel::Result<bool> {

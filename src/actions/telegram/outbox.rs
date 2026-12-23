@@ -163,5 +163,5 @@ async fn block(chat_id: i64) -> laravel::Result<()> {
 
     update!(account { blocked: true }).await?;
 
-    accounts::tell(account.user_id).await
+    accounts::tell(&account).await
 }

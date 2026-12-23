@@ -1,8 +1,9 @@
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 
+use crate::actions::spaces::{self, SpaceCard};
 use crate::actions::{crew, groups, models};
-use crate::models::User;
+use crate::models::{Group, Nano, User};
 use crate::services::own_sites;
 
 use super::is_shared_page;
@@ -22,16 +23,27 @@ impl inertia::Middleware for HandleInertiaRequests {
             own_sites::opened(user.id, &request.origin());
         }
 
-        let (crew, groups, archived) = match &user {
-            Some(user) => (
-                crew::load(user).await?,
-                groups::list(user).await?,
-                crew::archived(user).await?,
+        let spaces = match &user {
+            Some(user) => spaces::of(user).await?,
+            None => Vec::new(),
+        };
+        let space = match &user {
+            Some(user) => Some(shown(request, user).await?),
+            None => None,
+        };
+        let (crew, groups, archived) = match (&space, &user) {
+            (Some(space), Some(user)) => (
+                crew::load(space.id, user).await?,
+                groups::list(space.id, user).await?,
+                crew::archived(space.id).await?,
             ),
-            None => (Vec::new(), Vec::new(), Vec::new()),
+            _ => (Vec::new(), Vec::new(), Vec::new()),
         };
 
-        let main_model = user.as_ref().map(models::main_model);
+        let main_model = match &user {
+            Some(user) => Some(models::main_model(user).await?),
+            None => None,
+        };
 
         let runs_install = match &user {
             Some(user) => User::runs_install(user.id).await?,
@@ -42,7 +54,10 @@ impl inertia::Middleware for HandleInertiaRequests {
 
         Ok(props! {
             appName => laravel::config().app.name.clone(),
+            userId => inertia::always(user.as_ref().map(|user| user.id)),
             userName => user.map(|user| user.name),
+            space => space,
+            spaces => spaces,
             crew => crew,
             groups => groups,
             archived => archived,
@@ -56,4 +71,25 @@ impl inertia::Middleware for HandleInertiaRequests {
     fn error_page(&self) -> Option<&str> {
         Some("Error")
     }
+}
+
+/// The space a page is about: the one its nano or group is in, or the one they opened last.
+async fn shown(request: &Request, user: &User) -> laravel::Result<SpaceCard> {
+    let id = |name: &str| request.route(name).and_then(|id| id.parse::<u64>().ok());
+    // Two tabs can show nanos from two spaces...
+    let space_id = if let Some(id) = id("nano") {
+        Nano::find(id).await?.map(|nano| nano.space_id)
+    } else if let Some(id) = id("group") {
+        Group::find(id).await?.map(|group| group.space_id)
+    } else {
+        None
+    };
+
+    if let Some(space_id) = space_id
+        && let Some(space) = spaces::of(user).await?.into_iter().find(|space| space.id == space_id)
+    {
+        return Ok(space);
+    }
+
+    spaces::current(user).await
 }

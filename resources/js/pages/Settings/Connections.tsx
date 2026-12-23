@@ -13,15 +13,16 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { PRESETS, firstChoice, toolCount } from '@/lib/connections';
 import type { Preset } from '@/lib/connections';
-import type { Server, SharedProps } from '@/lib/types';
+import type { Pickable, Server, SharedProps } from '@/lib/types';
 
 interface Props {
     servers: Server[];
+    nanos: Pickable[];
     redirectAddress: string;
 }
 
-export default function Connections({ servers, redirectAddress }: Props) {
-    const { flash, props, url } = usePage<SharedProps>();
+export default function Connections({ servers, nanos, redirectAddress }: Props) {
+    const { flash, url } = usePage<SharedProps>();
     const [adding, setAdding] = useState<Preset | null>(null);
     // Kept, because the page reads its props again soon after it opens, and these are gone then...
     const [{ problem, nano_ids: picked }] = useState(flash);
@@ -34,7 +35,8 @@ export default function Connections({ servers, redirectAddress }: Props) {
             </h2>
             <p className="mb-4 text-body text-muted-foreground">
                 Give your nanos tools from other services, through MCP servers. Only connect ones
-                you trust: they see what your nanos send them.
+                you trust: they see what your nanos send them. In a shared space, only you see what
+                they return, but everyone reads what a nano writes from it.
             </p>
             {typeof problem === 'string' && <Problem text={problem} className="mb-4" />}
             {!adding && servers.length > 0 && (
@@ -49,7 +51,7 @@ export default function Connections({ servers, redirectAddress }: Props) {
                     key={adding.id}
                     preset={adding}
                     redirectAddress={redirectAddress}
-                    access={firstChoice(props.crew, url, picked)}
+                    access={firstChoice(nanos, url, picked)}
                     onClose={() => setAdding(null)}
                 />
             ) : (

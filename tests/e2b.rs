@@ -755,7 +755,7 @@ async fn a_machine_that_fell_asleep_unnoticed_wakes_for_the_next_command(_app: A
 
 async fn owner() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
 
     Ok((user, nano))
 }

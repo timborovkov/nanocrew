@@ -274,8 +274,8 @@ async fn note_problem(problem: Option<&str>, until: Option<Timestamp>) -> larave
 async fn tell_everyone() -> laravel::Result<()> {
     let feed = laravel::resolve::<Feed>().await?;
 
-    for user_id in User::query().pluck(User::id).await? {
-        feed.shared_changed(user_id);
+    for user in User::query().get().await? {
+        feed.person_changed(&user);
     }
 
     Ok(())

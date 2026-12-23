@@ -16,7 +16,7 @@ pub async fn nano(user: Option<Authenticated<User>>, nano: Nano) -> laravel::Res
 
     user.authorize(NanoPolicy::manage, &nano).await?;
 
-    watch(ChatId::Nano(nano.id)).await
+    watch(&user, ChatId::Nano(nano.id)).await
 }
 
 pub async fn group(user: Option<Authenticated<User>>, group: Group) -> laravel::Result<EventStream> {
@@ -26,12 +26,12 @@ pub async fn group(user: Option<Authenticated<User>>, group: Group) -> laravel::
 
     user.authorize(GroupPolicy::manage, &group).await?;
 
-    watch(ChatId::Group(group.id)).await
+    watch(&user, ChatId::Group(group.id)).await
 }
 
-/// Held open while a chat is in front of its owner, so nothing notifies them about it.
-async fn watch(chat: ChatId) -> laravel::Result<EventStream> {
-    let watching = laravel::resolve::<Watchers>().await?.watch(chat);
+/// Held open while a chat is in front of someone, so nothing notifies them about it.
+async fn watch(user: &User, chat: ChatId) -> laravel::Result<EventStream> {
+    let watching = laravel::resolve::<Watchers>().await?.watch(user, chat);
 
     Ok(EventStream::channel(async move |sender| {
         // Dropped when the page goes away, which ends it...

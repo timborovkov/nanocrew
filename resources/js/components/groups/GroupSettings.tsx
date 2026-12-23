@@ -17,10 +17,12 @@ interface Props {
 }
 
 export default function GroupSettings({ group, chat }: Props) {
+    const { mayDelete } = usePage<{ mayDelete: boolean }>().props;
+
     return (
         <div className="divide-y">
             <Details group={group} members={chat.members} />
-            <Removal group={group} busy={isBusy(chat)} />
+            {mayDelete && <Removal group={group} busy={isBusy(chat)} />}
         </div>
     );
 }
@@ -98,6 +100,7 @@ function Details({ group, members }: { group: Group; members: GroupChat['members
 }
 
 function Removal({ group, busy }: { group: Group; busy: boolean }) {
+    const { isShared } = usePage<{ isShared: boolean }>().props;
     const [wasBusy, setWasBusy] = useState(false);
 
     function remove() {
@@ -123,7 +126,7 @@ function Removal({ group, busy }: { group: Group; busy: boolean }) {
                 action="Delete group"
                 onConfirm={remove}
             >
-                Everything said in this group is lost.
+                Everything said in this group is lost{isShared && ', for everyone in the space'}.
             </ConfirmButton>
             {wasBusy && busy && (
                 <Problem text="Someone is still working here. Stop the group first." />

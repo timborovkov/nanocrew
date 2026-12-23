@@ -51,7 +51,7 @@ pub async fn update(
 
     if let Some(notices) = input.notices.present().copied() {
         update!(account { notices: notices }).await?;
-        accounts::tell(user.id).await?;
+        accounts::tell(&user).await?;
     }
 
     if let Some(nano_id) = input.nano_id.present().copied() {

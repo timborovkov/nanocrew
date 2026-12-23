@@ -5,6 +5,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use laravel::http::StatusCode;
 use laravel::time::Timestamp;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -43,6 +44,9 @@ const NANO_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:
 
 /// How long to keep waiting after `timeout` should have ended a command inside the container.
 const GRACE: Duration = Duration::from_secs(10);
+
+/// Says that a computer can't be reached or started. The reason may be the provider's.
+pub const UNAVAILABLE: StatusCode = StatusCode::FAILED_DEPENDENCY;
 
 const EXPORT_LIMIT: Duration = Duration::from_hours(1);
 
@@ -842,7 +846,7 @@ pub fn did_not_start(error: &std::io::Error) -> laravel::Error {
 pub fn unavailable(reason: impl std::fmt::Display) -> laravel::Error {
     tracing::debug!(%reason, "sandbox command failed");
 
-    laravel::abort_with(424, format!("The sandbox isn't available: {reason}"))
+    laravel::abort_with(UNAVAILABLE, format!("The sandbox isn't available: {reason}"))
 }
 
 #[cfg(test)]

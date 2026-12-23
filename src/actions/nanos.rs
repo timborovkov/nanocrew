@@ -6,7 +6,7 @@ use laravel::prelude::Inject;
 use laravel::time::Timestamp;
 
 use crate::actions::{delegation, groups, helpers, routine_runs, routines, runs, steering, uploads, waiting};
-use crate::models::{ApprovalMode, Color, Computer, Memory, Nano, Notify, Run, RunStatus, UsageRecord, User};
+use crate::models::{Color, Computer, Memory, Nano, Person, Run, RunStatus, UsageRecord, User};
 use crate::services::sandbox::Sandbox;
 
 /// The participant type stored conversations are filed under.
@@ -30,20 +30,22 @@ pub struct Edit {
     pub introduction: Option<String>,
     pub color: Option<Color>,
     pub glyph: Option<u32>,
-    /// `Some(None)` goes back to the account's choice.
-    pub approval_mode: Option<Option<ApprovalMode>>,
-    pub notify: Option<Notify>,
     /// What the text being changed said when the owner started on it.
     pub seen: String,
 }
 
-pub async fn hire(user: &User, profile: Profile) -> laravel::Result<Nano> {
+/// Hire a nano into a space. The caller makes sure it's one of theirs.
+pub async fn hire(user: &User, space_id: u64, profile: Profile) -> laravel::Result<Nano> {
     let conversation_id = laravel::str::uuid7().to_string();
     let sandbox = new_sandbox();
 
     db::transaction(async |_tx| {
         let nano = create!(Nano {
-            user: user,
+            space_id: space_id,
+            creator: user,
+            name_by: Some(user.id),
+            role_by: Some(user.id),
+            job_by: Some(user.id),
             name: &profile.name,
             role: &profile.role,
             job: &profile.job,
@@ -86,7 +88,9 @@ pub async fn open_conversation(nano: &Nano) -> laravel::Result<()> {
 /// Change parts of a profile.
 ///
 /// Returns false, and changes nothing, if a text has moved on from what the owner saw.
-pub async fn edit(nano: &Nano, edit: &Edit) -> laravel::Result<bool> {
+pub async fn edit(nano: &Nano, person: impl Into<Person>, edit: &Edit) -> laravel::Result<bool> {
+    let person = person.into();
+
     db::transaction(async |_tx| {
         let nano = Nano::find_or_fail(nano.id).await?;
 
@@ -109,17 +113,29 @@ pub async fn edit(nano: &Nano, edit: &Edit) -> laravel::Result<bool> {
         let mut nano = nano;
         let (name, role, job) = (nano.name.clone(), nano.role.clone(), nano.job.clone());
         let introduction = nano.introduction.clone();
-        let (color, glyph, approval_mode, notify) = (nano.color, nano.glyph, nano.approval_mode, nano.notify);
+        let (color, glyph) = (nano.color, nano.glyph);
+        let by = |new: &Option<String>, now: &str, by: Option<u64>| match new {
+            Some(new) if new != now => Some(person.id()),
+            _ => by,
+        };
+        let (name_by, role_by, job_by, introduction_by) = (
+            by(&edit.name, &name, nano.name_by),
+            by(&edit.role, &role, nano.role_by),
+            by(&edit.job, &job, nano.job_by),
+            by(&edit.introduction, &introduction, nano.introduction_by),
+        );
 
         update!(nano {
             name: edit.name.clone().unwrap_or(name),
             role: edit.role.clone().unwrap_or(role),
             job: edit.job.clone().unwrap_or(job),
             introduction: edit.introduction.clone().unwrap_or(introduction),
+            name_by: name_by,
+            role_by: role_by,
+            job_by: job_by,
+            introduction_by: introduction_by,
             color: edit.color.unwrap_or(color),
             glyph: edit.glyph.unwrap_or(glyph),
-            approval_mode: edit.approval_mode.unwrap_or(approval_mode),
-            notify: edit.notify.unwrap_or(notify),
         })
         .await?;
 

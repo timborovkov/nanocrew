@@ -6,7 +6,7 @@ import Problem from '@/components/Problem';
 import SkillSwitch from '@/components/skills/SkillSwitch';
 import { Button } from '@/components/ui/button';
 import { whoHas } from '@/lib/skills';
-import type { SharedProps, Skill, SkillChoice } from '@/lib/types';
+import type { Pickable, SharedProps, Skill, SkillChoice } from '@/lib/types';
 
 interface Props {
     skills: Skill[];
@@ -85,10 +85,10 @@ interface RowProps {
 }
 
 function SkillRow({ skill, onProblem }: RowProps) {
-    const { crew } = usePage<SharedProps>().props;
+    const { crew, nanos } = usePage<SharedProps & { nanos: Pickable[] }>().props;
     const author = crew.find(({ id }) => id === skill.author_id);
     const about = [
-        whoHas(skill, crew),
+        whoHas(skill, nanos),
         skill.source && `from ${skill.source.repository}`,
         author && `written by ${author.name}`,
     ];

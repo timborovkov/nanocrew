@@ -6,13 +6,16 @@ use laravel::config::ai::{Ai, ProviderConfig};
 use laravel::http::client::{self, ConnectionError};
 
 use super::caching::Caching;
-use crate::actions::chatgpt;
 use crate::actions::usage::Meter;
+use crate::actions::{chatgpt, nano_choices};
+use crate::config::services::Registration;
 use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, User};
 use crate::services::addresses::Address;
 use crate::services::providers::{self, Access, Refusal};
 
 const NO_MODEL: &str = "No model is connected yet. Connect one in Settings, under Models.";
+const NO_MODEL_OF_THEIR_OWN: &str = "You need a model of your own here. Connect one in Settings, under Models. The \
+    server has one too, but only whoever set the server up may use it. They can share it with SHARE_SERVER_MODEL.";
 const TURNED_DOWN: &str = "The model's provider turned the request down. Try again, or choose another model.";
 const UNKNOWN: &str = "Something went wrong. Check your AI provider settings and the server log.";
 
@@ -36,11 +39,8 @@ struct Connected {
 impl ChosenModel {
     pub async fn of(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Self> {
         let person = person.into();
-        let own = nano
-            .model_connection_id
-            .zip(nano.model_name.clone())
-            .filter(|_| person.set_up(nano));
-        let choice = match own {
+        let own = nano_choices::of(nano, person).await?;
+        let choice = match own.model_connection_id.zip(own.model_name) {
             Some(own) => Some(own),
             None => {
                 let user = User::find_or_fail(person.id()).await?;
@@ -48,17 +48,27 @@ impl ChosenModel {
             }
         };
 
-        let Some((connection_id, model)) = choice else {
-            return Ok(Self {
-                person,
-                connected: None,
-            });
-        };
+        if let Some((connection_id, model)) = choice
+            && let Some(connected) = Self::connected(person, connection_id, model).await?
+        {
+            return Ok(connected);
+        }
 
-        Ok(Self::connected(person, connection_id, model).await?.unwrap_or(Self {
+        // The server's own costs whoever set it up...
+        if !may_use_server(person).await? {
+            let reason = if server_model().is_some() {
+                NO_MODEL_OF_THEIR_OWN
+            } else {
+                NO_MODEL
+            };
+
+            return Err(RunFailure::new(reason, "this person may not use the server's model").into());
+        }
+
+        Ok(Self {
             person,
             connected: None,
-        }))
+        })
     }
 
     /// The model someone picked to check actions, or nothing if they haven't or it's gone. It's never
@@ -69,7 +79,7 @@ impl ChosenModel {
 
         match (user.approval_connection_id, user.approval_model_name) {
             (Some(connection_id), Some(model)) => Self::connected(person, connection_id, model).await,
-            (None, Some(model)) if server_model().as_ref() == Some(&model) => Ok(Some(Self {
+            (None, Some(model)) if server_model_for(person).await?.as_ref() == Some(&model) => Ok(Some(Self {
                 person,
                 connected: None,
             })),
@@ -226,6 +236,20 @@ pub async fn access(connection: &ModelConnection) -> laravel::Result<Result<Acce
     }))
 }
 
+/// Whether someone may use the server's own model: the person who set it up, and others if it's shared.
+async fn may_use_server(person: Person) -> laravel::Result<bool> {
+    Ok(laravel::config().section::<Registration>().shares_model || User::runs_install(person.id()).await?)
+}
+
+/// The model in `.env`, if this person may use it.
+pub async fn server_model_for(person: impl Into<Person>) -> laravel::Result<Option<String>> {
+    if may_use_server(person.into()).await? {
+        Ok(server_model())
+    } else {
+        Ok(None)
+    }
+}
+
 /// The model in `.env`, if it's ready to use.
 pub fn server_model() -> Option<String> {
     let config = laravel::config();
@@ -314,6 +338,13 @@ impl RunFailure {
             Some(404 | 422) => names_it,
             _ => false,
         }
+    }
+
+    pub fn no_longer_here() -> Self {
+        Self::new(
+            "This stopped because whoever it was for isn't in this space any more.",
+            "the run's person isn't in the nano's space",
+        )
     }
 
     pub fn out_of_time() -> Self {

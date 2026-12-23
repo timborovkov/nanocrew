@@ -2,7 +2,13 @@
 export interface SharedProps {
     [key: string]: unknown;
     appName: string;
+    /** Missing on a page that's the same for everyone. */
+    userId?: number | null;
     userName: string | null;
+    /** The one on screen. */
+    space: Space;
+    /** All the ones they're in. */
+    spaces: Space[];
     crew: Member[];
     groups: ListedGroup[];
     archived: Archived[];
@@ -49,6 +55,40 @@ export interface FilesProgress {
     /** There wasn't even a computer any more. */
     gone: number;
     problem: string | null;
+}
+
+/** A space, and what someone is in it. */
+export interface Space {
+    id: number;
+    name: string;
+    role: 'owner' | 'member';
+}
+
+/** Someone in a space. */
+export interface SpacePerson {
+    id: number;
+    name: string;
+    /** Only for owners. */
+    email: string | null;
+    role: Space['role'];
+    is_you: boolean;
+    joined_at: string;
+}
+
+/** A link that nobody used yet. The link itself can't be shown again. */
+export interface OpenInvite {
+    id: number;
+    inviter: string;
+    email: string | null;
+    created_at: string;
+    expires_at: string;
+}
+
+/** A nano to choose, from any of someone's spaces. */
+export interface Pickable {
+    id: number;
+    name: string;
+    space_id: number;
 }
 
 export type ApprovalMode = 'ask' | 'auto' | 'never';
@@ -147,7 +187,7 @@ export interface Nano {
     glyph: number;
     /** When it asks first, or null to follow the account. */
     approval_mode: ApprovalMode | null;
-    /** What its owner hears while they're not looking. */
+    /** What you hear while you're not looking. */
     notify: Notify;
     archived_at: string | null;
     model_connection_id: number | null;
@@ -160,6 +200,8 @@ export interface Memory {
     by_owner: boolean;
     /** Whether a nano saved it after reading something from outside, and nobody checked it. */
     unchecked: boolean;
+    /** Who wrote it, or for whom a nano did, if that's someone else. */
+    writer: string | null;
     author_id: number | null;
     updated_at: string;
 }
@@ -171,6 +213,8 @@ export interface MainModel {
     name: string | null;
     /** The one from the server's `.env`, if it can be used. */
     server: string | null;
+    /** Whether the server has one that only others may use. */
+    server_is_closed: boolean;
 }
 
 export type Provider =
@@ -208,13 +252,15 @@ export interface SentFile {
 export interface Quote {
     key: string;
     /** Null once it's gone. */
-    original: { by: Said['by']; forwarded: boolean; text: string } | null;
+    original: { by: Said['by']; writer: string | null; forwarded: boolean; text: string } | null;
 }
 
 export interface Said {
     kind: 'said';
     key: string;
     by: 'user' | 'assistant';
+    /** Who wrote it, if that's someone else. */
+    writer?: string | null;
     text: string;
     trigger: 'message' | 'recovery' | 'group' | 'request' | 'answer' | 'routine';
     /** The exchange with another nano that this is part of. */
@@ -242,6 +288,8 @@ export interface ToolUse {
     output: ToolOutput | null;
     failed: boolean;
     denied: boolean;
+    /** Whether it was for someone else, so what it says isn't here. */
+    private?: boolean;
 }
 
 export interface ToolOutput {
@@ -296,6 +344,8 @@ export interface Teamwork {
     exchanges: Exchange[];
     /** The names of the nanos that were asked and haven't answered. */
     waiting_for: string[];
+    /** Whether any of that is for you, so you can stop it. */
+    is_own: boolean;
     /** A nano in another chat that needs an OK before this can go on. */
     stuck: { nano_id: number; name: string; group_id: number | null } | null;
 }
@@ -313,6 +363,8 @@ export interface Errand {
 export interface Card {
     /** The message they're in. */
     message_id: number;
+    /** Who has to answer, if that's someone else. What they're asked isn't here then. */
+    person: string | null;
     questions: Question[];
     /** What “Always allow” would save. Null when these can only be allowed once. */
     offer: Offer | null;
@@ -351,6 +403,8 @@ export interface Chat {
     queued: {
         id: number;
         key: string;
+        /** Who wrote it, if that's someone else. */
+        writer: string | null;
         text: string;
         files: SentFile[];
         reply_to: Quote | null;
@@ -372,9 +426,9 @@ export interface Group {
 /** One thing in a group's chat, and whose it is. */
 export type Line = Entry & {
     nano_id: number | null;
-    /** Empty for the owner. */
+    /** Empty for a person. */
     author: string | null;
-    /** Who the owner's message went to. */
+    /** Who a person's message went to. */
     recipients: number[];
 };
 
@@ -479,6 +533,8 @@ export interface Computer {
     /** Downloading is a part of starting. */
     state: 'on' | 'starting' | 'downloading' | 'off' | 'unavailable';
     browser: 'ready' | 'offline' | 'missing';
+    /** The name of someone else who has control of its browser. There’s no picture until they’re done. */
+    used_by: string | null;
     /** It lost its sign-ins, not long ago. */
     browser_moved: boolean;
     screenshot: { id: number; address: string; created_at: string } | null;
@@ -557,10 +613,14 @@ export interface SkippedEvent {
 
 export interface Routine {
     id: number;
+    /** Who it's for, if that's someone else. */
+    owner: string | null;
     name: string;
     instruction: string;
-    /** Its nano wrote some of that after reading something from outside, and nobody checked it. */
+    /** Nobody checked it since its nano wrote it, after reading something from outside, or since it was
+     * someone else's. */
     unchecked: boolean;
+    by_nano: boolean;
     /** The nano that asked for it. Its runs ask at least as often as that one's do. */
     on_behalf: { nano_id: number | null; name: string; mode: ApprovalMode } | null;
     /** Its schedules. Without any, only its owner or an event starts it. */
@@ -575,6 +635,9 @@ export interface Routine {
     gave_up: boolean;
     /** Its only time has passed. */
     over: boolean;
+    has_webhook: boolean;
+    has_github: boolean;
+    /** This and what else its addresses need is only for whoever the routine is for. */
     webhook_id: string | null;
     /** How many keys its webhook has had. */
     webhook_version: number;
@@ -586,7 +649,7 @@ export interface Routine {
     /** How many events from GitHub wait until it's done. */
     waiting: number;
     runs: RoutineRun[];
-    /** The latest events that didn't start it. */
+    /** The latest events that didn't start it, only for whoever it's for. */
     skipped: SkippedEvent[];
 }
 
@@ -649,6 +712,7 @@ export type FeedEvent =
     | { type: 'connected' }
     | { type: 'changed'; nano_id: number }
     | { type: 'shared_changed' }
+    | { type: 'moved' }
     | { type: 'draft'; nano_id: number; group_id: number | null; draft: Draft };
 
 /** What some calls to models took. */

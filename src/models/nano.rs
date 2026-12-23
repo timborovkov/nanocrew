@@ -4,34 +4,35 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{ApprovalMode, User};
+use crate::actions::spaces;
+
+use super::{ApprovalMode, NanoChoice, Person, Role, Space, User};
 
 #[model]
 pub struct Nano {
     pub id: u64,
-    pub user_id: u64,
+    pub space_id: u64,
+    /// Who hired it, or who took it over from someone who left.
+    pub creator_id: u64,
     pub name: String,
     /// A few words shown under the name.
     #[default]
     pub role: String,
-    /// What this nano is for, in its owner's words.
+    /// What this nano is for, in someone's own words.
     pub job: String,
     /// One line that tells other nanos what to ask it for.
     #[default]
     pub introduction: String,
+    /// Who wrote each of those last.
+    pub name_by: Option<u64>,
+    pub role_by: Option<u64>,
+    pub job_by: Option<u64>,
+    pub introduction_by: Option<u64>,
     #[default]
     pub color: Color,
     /// Which pattern its face is drawn from.
     #[default]
     pub glyph: u32,
-    /// When it asks before it acts, or its owner's choice for the account if this is empty.
-    pub approval_mode: Option<ApprovalMode>,
-    /// The model it thinks with, or its owner's main model if this is empty.
-    pub model_connection_id: Option<u64>,
-    pub model_name: Option<String>,
-    /// What its owner hears about it while they're not looking.
-    #[default]
-    pub notify: Notify,
     #[serde(skip)]
     pub conversation_id: String,
     #[serde(skip)]
@@ -41,7 +42,9 @@ pub struct Nano {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]
-    pub user: BelongsTo<User>,
+    pub space: BelongsTo<Space>,
+    #[belongs_to]
+    pub creator: BelongsTo<User>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -67,16 +70,85 @@ pub enum Notify {
     Nothing,
 }
 
+impl Nano {
+    /// Whether anyone but this person wrote some of what it's told about itself.
+    pub fn is_described_by_others(&self, person: Person) -> bool {
+        [
+            (&self.name, self.name_by),
+            (&self.role, self.role_by),
+            (&self.job, self.job_by),
+            (&self.introduction, self.introduction_by),
+        ]
+        .into_iter()
+        .any(|(text, by)| !text.is_empty() && by != Some(person.id()))
+    }
+
+    /// The same, for what other nanos hear about it.
+    pub fn is_introduced_by_others(&self, person: Person) -> bool {
+        [(&self.name, self.name_by), (&self.about().to_owned(), self.about_by())]
+            .into_iter()
+            .any(|(text, by)| !text.trim().is_empty() && by != Some(person.id()))
+    }
+
+    /// What it tells other nanos to ask it for.
+    pub fn about(&self) -> &str {
+        if self.introduction.trim().is_empty() {
+            &self.role
+        } else {
+            &self.introduction
+        }
+    }
+
+    fn about_by(&self) -> Option<u64> {
+        if self.introduction.trim().is_empty() {
+            self.role_by
+        } else {
+            self.introduction_by
+        }
+    }
+}
+
+/// Allow everyone in a space. For anyone else, what's in it doesn't exist.
+pub async fn for_members(user: &User, space_id: u64) -> laravel::Result<Access> {
+    Ok(match spaces::role(user, space_id).await? {
+        Some(_) => Access::allow(),
+        None => Access::deny_as_not_found(),
+    })
+}
+
+/// Allow whoever made something, and the owners of its space. The others in the space hear why not.
+pub async fn for_maker_or_owners(
+    user: &User,
+    space_id: u64,
+    creator_id: u64,
+    why_not: &str,
+) -> laravel::Result<Access> {
+    Ok(match spaces::role(user, space_id).await? {
+        Some(Role::Owner) => Access::allow(),
+        Some(Role::Member) if creator_id == user.id => Access::allow(),
+        Some(Role::Member) => Access::deny(why_not),
+        None => Access::deny_as_not_found(),
+    })
+}
+
 pub struct NanoPolicy;
 
 #[policy]
 impl NanoPolicy {
-    pub fn manage(user: &User, nano: &Nano) -> Access {
-        if user.id == nano.user_id {
-            Access::allow()
-        } else {
-            Access::deny_as_not_found()
-        }
+    /// Everyone in its space may.
+    pub async fn manage(user: &User, nano: &Nano) -> laravel::Result<Access> {
+        for_members(user, nano.space_id).await
+    }
+
+    /// The others would lose it with everything in it.
+    pub async fn delete(user: &User, nano: &Nano) -> laravel::Result<Access> {
+        for_maker_or_owners(
+            user,
+            nano.space_id,
+            nano.creator_id,
+            "Only whoever hired this nano, or an owner of the space, can delete it.",
+        )
+        .await
     }
 }
 
@@ -86,7 +158,8 @@ pub struct NanoFactory;
 impl NanoFactory {
     fn definition(fake: &mut Faker) -> impl IntoCreate<Nano> {
         create!(Nano {
-            user: User::factory(),
+            space: Space::factory(),
+            creator: User::factory(),
             name: fake.name(),
             job: "Keep the workspace tidy.",
             conversation_id: laravel::str::uuid7().to_string(),
@@ -94,7 +167,32 @@ impl NanoFactory {
         })
     }
 
+    /// One that this person hired, in the first space they have.
+    pub fn of(self, user: &User) -> Self {
+        let space_id = crate::testing::space_of(user);
+        let user_id = user.id;
+
+        self.state(move |nano, _| {
+            nano.space_id(space_id)
+                .creator_id(user_id)
+                .name_by(Some(user_id))
+                .role_by(Some(user_id))
+                .job_by(Some(user_id))
+                .introduction_by(Some(user_id))
+        })
+    }
+
+    /// One that never asks the person who hired it.
     pub fn trusted(self) -> Self {
-        self.state(|nano, _| nano.approval_mode(ApprovalMode::Never))
+        self.after_creating(|nano| async move {
+            create!(NanoChoice {
+                user_id: nano.creator_id,
+                nano_id: nano.id,
+                approval_mode: Some(ApprovalMode::Never),
+            })
+            .await?;
+
+            Ok(())
+        })
     }
 }

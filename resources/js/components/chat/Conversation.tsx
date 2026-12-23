@@ -13,7 +13,7 @@ import Timeline from '@/components/chat/Timeline';
 import WaitingNote from '@/components/chat/WaitingNote';
 import Glyph from '@/components/Glyph';
 import { passedCard } from '@/lib/activity';
-import { currentEntries } from '@/lib/chat';
+import { currentEntries, ownCards } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
 import { LoadEarlier, useReach } from '@/lib/earlier';
 import { useDraft } from '@/lib/feed';
@@ -22,6 +22,7 @@ import { answered } from '@/lib/replies';
 import type { Answered } from '@/lib/replies';
 import { signInsNeeded } from '@/lib/tools';
 import type { Chat, Nano, Service } from '@/lib/types';
+import { firstOfWriter } from '@/lib/writers';
 
 interface Props {
     nano: Nano;
@@ -38,7 +39,9 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
     const { entries, runs, gapsBefore, jump } = reach;
     const { lines, keep, toggle } = useLines(entries, { cards, runs, gapsBefore });
     const headings = dayHeadings(entries);
-    const passed = queued.length > 0 ? cards[0] : passedCard(lines);
+    const first = firstOfWriter(lines, queued, headings);
+    const own = ownCards(cards);
+    const passed = queued.length > 0 ? own[0] : passedCard(lines);
     const actions = {
         nano,
         onJump: jump,
@@ -60,9 +63,7 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
             <Timeline
                 scroller={scroller}
                 loading={reach.loading}
-                notice={
-                    passed && <CardLink card={passed} count={cards.length} scroller={scroller} />
-                }
+                notice={passed && <CardLink card={passed} count={own.length} scroller={scroller} />}
             >
                 {lines.map((line) => (
                     <Fragment key={line.key}>
@@ -70,6 +71,7 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
                         <ChatLine
                             {...actions}
                             line={line}
+                            first={first.has(line.key)}
                             exchanges={teamwork.exchanges}
                             helpers={helpers}
                             services={services}
@@ -83,11 +85,13 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
                     <SignInCard key={service.id} service={service} />
                 ))}
                 {!working && <WaitingNote teamwork={teamwork} />}
-                {queued.map(({ key, text, files, reply_to: quote }) => (
+                {queued.map(({ key, writer, text, files, reply_to: quote }) => (
                     <UserBubble
                         {...actions}
                         key={key}
                         name={key}
+                        writer={writer}
+                        first={first.has(key)}
                         text={text}
                         files={files}
                         quote={quote}

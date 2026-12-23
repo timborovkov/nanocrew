@@ -1,10 +1,11 @@
 use laravel::db;
 use laravel::model::{create, update};
+use serde::Serialize;
 
-use crate::models::{Memory, Nano};
-use crate::services::feed::Feed;
+use crate::models::{Memory, Nano, Person, User};
+use crate::services::feed::{Audience, Feed, FeedEvent};
 
-/// How much one nano can keep, and how much all of a person's nanos can keep together.
+/// How much one nano can keep, and how much a space's nanos can keep together.
 const MAX_CHARS: usize = 16_000;
 
 /// How saving a memory went.
@@ -19,54 +20,88 @@ pub enum Saved {
     Stale,
 }
 
-/// Who writes a memory. The owner, unless it says which nano.
-#[derive(Clone, Copy, Debug, Default)]
+/// Who writes a memory. A person, unless it says which nano did it for them.
+#[derive(Clone, Copy, Debug)]
 pub struct Author {
+    pub person: Person,
     pub nano_id: Option<u64>,
     /// Whether it may be a stranger's words that nobody checked.
     pub unchecked: bool,
 }
 
-impl From<Option<u64>> for Author {
-    fn from(nano_id: Option<u64>) -> Self {
+impl<T: Into<Person>> From<T> for Author {
+    fn from(person: T) -> Self {
         Self {
-            nano_id,
+            person: person.into(),
+            nano_id: None,
             unchecked: false,
         }
     }
 }
 
+/// A memory, as a page shows it.
+#[derive(Serialize)]
+pub struct Card {
+    #[serde(flatten)]
+    memory: Memory,
+    /// Who wrote it, or for whom a nano did, if that's someone other than whoever is looking.
+    writer: Option<String>,
+}
+
+pub async fn cards(memories: Vec<Memory>, viewer: impl Into<Person>) -> laravel::Result<Vec<Card>> {
+    let viewer = viewer.into();
+    let ids: Vec<u64> = memories.iter().map(|memory| memory.writer_id).collect();
+    let writers = User::query().filter(User::id.is_in(ids)).get().await?;
+
+    Ok(memories
+        .into_iter()
+        .map(|memory| Card {
+            writer: writers
+                .iter()
+                .find(|user| user.id == memory.writer_id && user.id != viewer.id())
+                .map(|user| user.name.clone()),
+            memory,
+        })
+        .collect())
+}
+
 /// What a nano remembers by itself, oldest first.
 pub async fn own(nano: &Nano) -> laravel::Result<Vec<Memory>> {
-    kept(nano.user_id, Some(nano.id)).await
+    kept(nano.space_id, Some(nano.id)).await
 }
 
-/// What all of a person's nanos remember together, oldest first.
-pub async fn shared(user_id: u64) -> laravel::Result<Vec<Memory>> {
-    kept(user_id, None).await
+/// What all of a space's nanos remember together, oldest first.
+pub async fn shared(space_id: u64) -> laravel::Result<Vec<Memory>> {
+    kept(space_id, None).await
 }
 
-async fn kept(user_id: u64, nano_id: Option<u64>) -> laravel::Result<Vec<Memory>> {
+async fn kept(space_id: u64, nano_id: Option<u64>) -> laravel::Result<Vec<Memory>> {
     Memory::query()
-        .filter(Memory::user_id.eq(user_id))
+        .filter(Memory::space_id.eq(space_id))
         .filter(Memory::nano_id.eq(nano_id))
         .order_by(Memory::id.asc())
         .get()
         .await
 }
 
-/// Remember something, for one nano or for all of a person's nanos. An author of `None` means the owner.
-pub async fn save(user_id: u64, nano_id: Option<u64>, author: impl Into<Author>, text: &str) -> laravel::Result<Saved> {
+/// Remember something, for one nano or for all in its space.
+pub async fn save(
+    space_id: u64,
+    nano_id: Option<u64>,
+    author: impl Into<Author>,
+    text: &str,
+) -> laravel::Result<Saved> {
     let (author, text) = (author.into(), text.trim());
 
     let saved = db::transaction(async |_tx| {
-        let mut kept = kept(user_id, nano_id).await?;
+        let mut kept = kept(space_id, nano_id).await?;
 
         if let Some(known) = kept.iter_mut().find(|memory| memory.text == text) {
             // Said again by someone who can vouch for it...
             if known.unchecked && !author.unchecked {
                 update!(known {
                     unchecked: false,
+                    writer_id: author.person.id(),
                     author_id: author.nano_id,
                     by_owner: author.nano_id.is_none(),
                 })
@@ -83,7 +118,8 @@ pub async fn save(user_id: u64, nano_id: Option<u64>, author: impl Into<Author>,
         }
 
         create!(Memory {
-            user_id: user_id,
+            space_id: space_id,
+            writer_id: author.person.id(),
             nano_id: nano_id,
             author_id: author.nano_id,
             by_owner: author.nano_id.is_none(),
@@ -96,12 +132,12 @@ pub async fn save(user_id: u64, nano_id: Option<u64>, author: impl Into<Author>,
     })
     .await?;
 
-    announce(user_id, nano_id).await?;
+    announce(space_id, nano_id).await?;
 
     Ok(saved)
 }
 
-/// Rewrite a memory, unless it no longer says what the writer saw. An author of `None` means the owner.
+/// Rewrite a memory, unless it no longer says what the writer saw.
 pub async fn correct(
     memory: &Memory,
     author: impl Into<Author>,
@@ -118,7 +154,7 @@ pub async fn correct(
         }
 
         let (before, after) = (memory.text.chars().count(), text.chars().count());
-        let kept = chars(&kept(memory.user_id, memory.nano_id).await?);
+        let kept = chars(&kept(memory.space_id, memory.nano_id).await?);
 
         // Making a memory shorter always helps, even when there's too much...
         if after > before && kept - before + after > MAX_CHARS {
@@ -127,6 +163,7 @@ pub async fn correct(
 
         update!(memory {
             text: text,
+            writer_id: author.person.id(),
             author_id: author.nano_id,
             by_owner: author.nano_id.is_none(),
             unchecked: author.unchecked,
@@ -137,7 +174,7 @@ pub async fn correct(
     })
     .await?;
 
-    announce(memory.user_id, memory.nano_id).await?;
+    announce(memory.space_id, memory.nano_id).await?;
 
     Ok(saved)
 }
@@ -157,7 +194,7 @@ pub async fn forget(memory: &Memory, seen: Option<&str>) -> laravel::Result<Save
     })
     .await?;
 
-    announce(memory.user_id, memory.nano_id).await?;
+    announce(memory.space_id, memory.nano_id).await?;
 
     Ok(saved)
 }
@@ -166,19 +203,19 @@ pub async fn forget(memory: &Memory, seen: Option<&str>) -> laravel::Result<Save
 pub async fn fits_shared(nano: &Nano) -> laravel::Result<bool> {
     let moved = chars(&own(nano).await?);
 
-    Ok(moved == 0 || moved + chars(&shared(nano.user_id).await?) <= MAX_CHARS)
+    Ok(moved == 0 || moved + chars(&shared(nano.space_id).await?) <= MAX_CHARS)
 }
 
 fn chars(memories: &[Memory]) -> usize {
     memories.iter().map(|memory| memory.text.chars().count()).sum()
 }
 
-async fn announce(user_id: u64, nano_id: Option<u64>) -> laravel::Result<()> {
+async fn announce(space_id: u64, nano_id: Option<u64>) -> laravel::Result<()> {
     let feed = laravel::resolve::<Feed>().await?;
 
     match nano_id {
-        Some(nano_id) => feed.changed(user_id, nano_id),
-        None => feed.shared_changed(user_id),
+        Some(nano_id) => feed.publish(Audience::Space(space_id), FeedEvent::Changed { nano_id }),
+        None => feed.space_changed(space_id),
     }
 
     Ok(())

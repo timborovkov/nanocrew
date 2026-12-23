@@ -36,6 +36,7 @@ use tokio::time::timeout;
 
 pub use bring::Bringing;
 pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
+pub use docker::UNAVAILABLE;
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 pub use places::{Build, Key};
 pub use screen::{Screen, ScreenInput};
@@ -205,6 +206,14 @@ impl Sandbox {
     /// A fake sandbox with a web browser that shows the same page whatever it's asked.
     pub fn fake_with_browser() -> Self {
         Self::new_fake(Fake::with_browser)
+    }
+
+    /// One whose browser is on a screen that never stops changing.
+    pub fn fake_with_screen() -> Self {
+        let sandbox = Self::fake_with_browser();
+        sandbox.add_screen();
+
+        sandbox
     }
 
     fn new_fake(new: impl Fn() -> Fake) -> Self {

@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::container::{Inject, singleton};
@@ -8,8 +8,8 @@ use tokio::sync::Notify;
 
 use crate::actions::transcripts::Draft;
 use crate::actions::{runs, usage};
-use crate::models::{Nano, Run, RunStatus};
-use crate::services::feed::{Feed, FeedEvent};
+use crate::models::{Nano, Person, Run, RunStatus};
+use crate::services::feed::{Audience, Feed, FeedEvent};
 
 const MAX_ATTEMPTS: u32 = 3;
 
@@ -26,6 +26,8 @@ struct Active {
     /// The group the current run is in, or None for the nano's own chat.
     group_id: Option<u64>,
     stop: Arc<Notify>,
+    /// The runs that have to end. A stop can come so late that the next run has begun.
+    stopped: HashSet<u64>,
     draft: Draft,
     /// Another run was queued while the worker may have been finishing.
     look_again: bool,
@@ -38,6 +40,7 @@ impl Default for Active {
         Self {
             group_id: None,
             stop: Arc::default(),
+            stopped: HashSet::new(),
             // Newer than anything the last run sent, so a page drops that...
             draft: Draft::default().advance(),
             look_again: false,
@@ -50,9 +53,11 @@ impl Default for Active {
 pub struct Progress {
     runner: Runner,
     feed: Inject<Feed>,
-    user_id: u64,
-    nano_id: u64,
+    nano: Nano,
+    run_id: u64,
     group_id: Option<u64>,
+    /// Who the run is for.
+    person: Person,
 }
 
 /// The only one allowed to act on a nano. Dropping it frees the nano, even after a panic.
@@ -90,14 +95,15 @@ impl Runner {
         })
     }
 
-    /// End the run in progress. Queued runs still start afterwards, so use `runs::stop` for the owner.
-    pub fn stop(&self, nano_id: u64) -> bool {
+    /// End this run if it's still in progress, and no other. Queued runs start afterwards, so use
+    /// `runs::stop` for the owner.
+    pub fn stop(&self, nano_id: u64, run_id: u64) {
         self.with_active(|active| {
-            active
-                .get(&nano_id)
-                .inspect(|worker| worker.stop.notify_one())
-                .is_some()
-        })
+            if let Some(worker) = active.get_mut(&nano_id) {
+                worker.stopped.insert(run_id);
+                worker.stop.notify_one();
+            }
+        });
     }
 
     pub fn is_active(&self, nano_id: u64) -> bool {
@@ -179,21 +185,15 @@ impl Worker {
                 let progress = Progress {
                     runner: self.runner.clone(),
                     feed: laravel::resolve::<Feed>().await?,
-                    user_id: nano.user_id,
-                    nano_id: nano.id,
+                    nano: nano.clone(),
+                    run_id: run.id,
                     group_id: run.group_id,
+                    person: (&run).into(),
                 };
 
                 let done = runs::execute(run, nano, &progress).await;
                 usage::settle().await;
                 done?;
-
-                // A stop meant for this run shouldn't end the next one...
-                self.runner.with_active(|active| {
-                    if let Some(worker) = active.get_mut(&self.nano_id) {
-                        worker.stop = Arc::default();
-                    }
-                });
             }
 
             // A run queued since the last look would otherwise wait for the next recovery...
@@ -227,22 +227,27 @@ impl Drop for Worker {
 
 impl Progress {
     pub fn changed(&self) {
-        self.feed.changed(self.user_id, self.nano_id);
+        self.feed.changed(&self.nano);
     }
 
     /// `changed`, for a callback that outlives this borrow.
     pub fn announcer(&self) -> impl Fn() + Clone + Send + Sync + 'static {
-        let (feed, user_id, nano_id) = (self.feed.clone(), self.user_id, self.nano_id);
+        let (feed, nano) = (self.feed.clone(), self.nano.clone());
 
-        move || feed.changed(user_id, nano_id)
+        move || feed.changed(&nano)
     }
 
     pub fn publish_draft(&self, draft: Draft) {
+        let draft = Draft {
+            person: Some(self.person),
+            ..draft
+        };
+
         self.save_draft(draft.clone());
         self.feed.publish(
-            self.user_id,
+            Audience::Space(self.nano.space_id),
             FeedEvent::Draft {
-                nano_id: self.nano_id,
+                nano_id: self.nano.id,
                 group_id: self.group_id,
                 draft,
             },
@@ -252,21 +257,29 @@ impl Progress {
     /// Update the draft without sending it, for when saved messages have replaced it.
     pub fn save_draft(&self, draft: Draft) {
         self.runner.with_active(|active| {
-            if let Some(worker) = active.get_mut(&self.nano_id) {
-                worker.draft = draft;
+            if let Some(worker) = active.get_mut(&self.nano.id) {
+                worker.draft = Draft {
+                    person: Some(self.person),
+                    ..draft
+                };
             }
         });
     }
 
     /// Finishes when the owner asks this nano to stop.
     pub async fn stopped(&self) {
-        let stop = self
-            .runner
-            .with_active(|active| active.get(&self.nano_id).map(|worker| Arc::clone(&worker.stop)));
+        loop {
+            let worker = self.runner.with_active(|active| {
+                let worker = active.get(&self.nano.id)?;
 
-        match stop {
-            Some(stop) => stop.notified().await,
-            None => std::future::pending().await,
+                Some((Arc::clone(&worker.stop), worker.stopped.contains(&self.run_id)))
+            });
+
+            match worker {
+                Some((_, true)) => return,
+                Some((stop, false)) => stop.notified().await,
+                None => std::future::pending().await,
+            }
         }
     }
 }

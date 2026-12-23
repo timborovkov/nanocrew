@@ -6,6 +6,7 @@ use laravel::validation::{InvalidInput, Sometimes};
 use crate::actions::connection_names;
 use crate::actions::connections::{self, NewServer};
 use crate::actions::sign_ins::{self, Purpose};
+use crate::actions::spaces;
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
 use crate::models::{McpServer, McpServerPolicy, SignIn, User};
 use crate::services::mcp::{Credential, Failure, read_header_name};
@@ -49,6 +50,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         "Settings/Connections",
         props! {
             servers => connections::cards(&user).await?,
+            nanos => spaces::choices(&user).await?,
             redirectAddress => sign_ins::redirect_address(),
         },
     ))
@@ -136,6 +138,7 @@ pub async fn show(
                 Some(id) => connections::tool_text(&server, id).await,
                 None => Ok(None),
             }),
+            nanos => spaces::choices(&user).await?,
             server => connections::card(mcp_server).await?,
             redirectAddress => sign_ins::redirect_address(),
         },

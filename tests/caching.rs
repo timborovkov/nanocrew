@@ -4,14 +4,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{memories, runs, skills};
+use app::actions::{memories, nano_choices, runs, skills};
 use app::models::{ApprovalMode, ModelConnection, Nano, Provider, Trigger, UsageRecord, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::owner;
 use laravel::db;
 use laravel::http::client::{self, Request};
-use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
@@ -39,14 +38,10 @@ async fn nano(app: &Application, provider: Provider, model: &str) -> laravel::Re
     db::table("model_connections")
         .update(db::values! { provider: provider })
         .await?;
-    let mut nano = Nano::factory().for_(Nano::user, &user).trusted().create().await?;
-    update!(nano {
-        model_connection_id: Some(connection.id),
-        model_name: Some(model.to_owned()),
-    })
-    .await?;
+    let nano = Nano::factory().of(&user).trusted().create().await?;
+    nano_choices::set_model(&nano, &user, Some((connection.id, model.to_owned()))).await?;
     open_conversation(&nano).await?;
-    memories::save(user.id, Some(nano.id), None, "Likes oats").await?;
+    memories::save(nano.space_id, Some(nano.id), &user, "Likes oats").await?;
     app.post("/settings/skills")
         .acting_as(&user)
         .json(json!({
@@ -223,7 +218,7 @@ async fn the_next_message_finds_the_conversation_before_it(app: Application) -> 
         runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, message).await?;
         settle(&nano).await?;
         // What it remembers can change in between...
-        memories::save(user.id, Some(nano.id), None, &format!("After {message}")).await?;
+        memories::save(nano.space_id, Some(nano.id), &user, &format!("After {message}")).await?;
     }
 
     let requests = requests.lock().expect("lock");
@@ -283,11 +278,8 @@ async fn a_long_conversation_keeps_its_start(app: Application) -> laravel::Resul
 
 #[laravel::test]
 async fn a_check_on_the_way_changes_nothing_before_it(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, Provider::Anthropic, "claude-a").await?;
-    update!(nano {
-        approval_mode: Some(ApprovalMode::Auto)
-    })
-    .await?;
+    let (user, nano) = nano(&app, Provider::Anthropic, "claude-a").await?;
+    nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Auto)).await?;
     // Blocked, so each call ends the round, and the conversation is loaded again...
     app.post("/settings/approval-rules")
         .acting_as(&user)

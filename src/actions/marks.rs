@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::transcripts::Transcript;
 use crate::actions::unread_tools::{self, UnreadTool};
-use crate::actions::{approvals, history, uploads};
+use crate::actions::{approvals, history, people, uploads};
 use crate::models::{Nano, Run};
 
 /// How long a nano hands on what it only heard from others, counted from when it was first read.
@@ -59,6 +59,7 @@ impl Mark {
             .into_iter()
             .chain(files.into_iter().map(|file| file.created_at))
             .chain(in_sight.iter().filter(counts).map(Run::outside_since))
+            .chain(people::others_since(nano, run.into(), &transcript).await?)
             .max();
 
         let ids: HashSet<u64> = in_sight.iter().map(|seen| seen.id).collect();
@@ -69,6 +70,14 @@ impl Mark {
             outside_since,
             tools: unread_tools::in_sight(&ids, &same_request, repeats_since).await?,
         })
+    }
+
+    /// For words that someone else wrote then, or had a nano write.
+    pub fn since(at: Timestamp) -> Self {
+        Self {
+            outside_since: Some(at),
+            tools: Vec::new(),
+        }
     }
 }
 

@@ -51,6 +51,7 @@ const asked = {
 
 const card = (message_id: number, tool = 'run_command'): Card => ({
     message_id,
+    person: null,
     questions: [{ ...asked, tool }],
     offer: null,
     errand: null,
@@ -74,7 +75,7 @@ const chat = (members: Seated[], lines: Line[] = []): GroupChat => ({
     lines,
     runs: {},
     members,
-    teamwork: { exchanges: [], waiting_for: [], stuck: null },
+    teamwork: { exchanges: [], waiting_for: [], is_own: false, stuck: null },
     helpers: [],
     asking: null,
     quiet: false,
@@ -184,7 +185,10 @@ test('a group waiting for a nano elsewhere is busy', () => {
     const idle = chat([member(1, 'Pip')]);
 
     expect(isBusy(idle)).toBe(false);
-    expect(isBusy({ ...idle, teamwork: { ...idle.teamwork, waiting_for: ['Rex'] } })).toBe(true);
+    const waiting = { ...idle.teamwork, waiting_for: ['Rex'] };
+    expect(isBusy({ ...idle, teamwork: { ...waiting, is_own: true } })).toBe(true);
+    // What waits for someone else isn't yours to stop...
+    expect(isBusy({ ...idle, teamwork: waiting })).toBe(false);
     expect(isBusy(chat([member(1, 'Pip', { cards: [card(4)] })]))).toBe(true);
 });
 

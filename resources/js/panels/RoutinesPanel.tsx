@@ -1,6 +1,7 @@
 import { usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
+import OthersRoutine from '@/components/routines/OthersRoutine';
 import RoutineEditor from '@/components/routines/RoutineEditor';
 import RoutineList from '@/components/routines/RoutineList';
 import { Spinner } from '@/components/ui/spinner';
@@ -33,6 +34,17 @@ export default function RoutinesPanel({ nano }: { nano: Nano }) {
     }
 
     const routine = routines.find(({ id }) => id === open);
+
+    if (routine?.owner) {
+        return (
+            <OthersRoutine
+                nano={nano}
+                routine={routine}
+                owner={routine.owner}
+                onClose={() => setOpen(null)}
+            />
+        );
+    }
 
     if (open === 'new' || routine) {
         return (

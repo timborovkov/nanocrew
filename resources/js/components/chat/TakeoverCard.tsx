@@ -1,3 +1,5 @@
+import { usePage } from '@inertiajs/react';
+
 import ChatCard from '@/components/chat/ChatCard';
 import TakeControl from '@/components/computer/TakeControl';
 import { Button } from '@/components/ui/button';
@@ -16,6 +18,7 @@ interface Props {
 /** A nano that needs its owner to do something in its browser. */
 export default function TakeoverCard({ nano, card, note }: Props) {
     const { message_id: messageId, questions: asked } = card;
+    const { isShared } = usePage<{ isShared: boolean }>().props;
     const { answer, sending } = useAnswer(nano.id, messageId, asked);
     const request = asked.map((question) => reveal(String(question.arguments.reason))).join('\n');
     const answers = (
@@ -43,8 +46,9 @@ export default function TakeoverCard({ nano, card, note }: Props) {
         >
             {note && <p>{note}</p>}
             <p>
-                Take control, do your part, then press “I’m done”. {nano.name} can use whatever you
-                sign in to, so never sign in to Nanocrew there.
+                Take control, do your part, then press “I’m done”. {nano.name}
+                {isShared && ' and everyone in this space'} can use whatever you sign in to, so
+                never sign in to Nanocrew there.
             </p>
         </ChatCard>
     );

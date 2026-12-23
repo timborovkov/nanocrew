@@ -6,6 +6,7 @@ import FoldLine from '@/components/chat/FoldLine';
 import HelperLines from '@/components/chat/HelperLines';
 import TakeoverCard from '@/components/chat/TakeoverCard';
 import ToolBlock from '@/components/chat/ToolBlock';
+import WaitingCard from '@/components/chat/WaitingCard';
 import type { Line } from '@/lib/activity';
 import { wantsTakeover } from '@/lib/screen';
 import { approvalNote, exchangeIn, helpersOf } from '@/lib/teamwork';
@@ -23,9 +24,10 @@ interface Props extends Actions {
     onToggle: (runId: number, isOpen: boolean) => void;
 }
 
-/** One line of a chat: something said, something done, or something that waits for the owner. */
+/** One line of a chat: something said, something done, or something that waits for an answer. */
 export default function ChatLine({
     line,
+    first,
     nano,
     group,
     exchanges,
@@ -48,6 +50,7 @@ export default function ChatLine({
                     nano={nano}
                     author={group && nano.name}
                     entry={line.entry}
+                    first={first}
                     onReply={onReply}
                     onJump={onJump}
                 />
@@ -87,6 +90,10 @@ export default function ChatLine({
                 />
             );
         case 'card': {
+            if (line.card.person !== null) {
+                return <WaitingCard nano={nano} card={line.card} />;
+            }
+
             const note = approvalNote(nano.name, line.card.errand, group);
 
             return wantsTakeover(line.card.questions) ? (

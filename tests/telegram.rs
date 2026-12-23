@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::telegram::{accounts, bots, inbox};
-use app::actions::{chats, groups, page_links, routine_runs, routines, runs, skills};
+use app::actions::{chats, groups, nano_choices, page_links, routine_runs, routines, runs, skills};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, Exchange, ExchangeStatus, Nano, Page, Run, RunStatus, Skill, TelegramAccount, TelegramBot,
@@ -12,7 +12,7 @@ use app::models::{
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{owner, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
 use laravel::db;
@@ -219,7 +219,7 @@ async fn install(trusted: bool) -> laravel::Result<(User, Nano)> {
 }
 
 async fn add_nano(user: &User, name: &str, trusted: bool) -> laravel::Result<Nano> {
-    let factory = Nano::factory().for_(Nano::user, user);
+    let factory = Nano::factory().of(user);
     let mut nano = if trusted { factory.trusted() } else { factory }.create().await?;
 
     update!(nano { name: name.to_owned() }).await?;
@@ -230,7 +230,7 @@ async fn add_nano(user: &User, name: &str, trusted: bool) -> laravel::Result<Nan
 
 async fn link(nano: &Nano, telegram_id: i64) -> laravel::Result<TelegramAccount> {
     create!(TelegramAccount {
-        user_id: nano.user_id,
+        user_id: nano.creator_id,
         telegram_id: telegram_id,
         name: "@ada_l",
         nano_id: Some(nano.id),
@@ -285,7 +285,7 @@ async fn runs_of(nano: &Nano) -> laravel::Result<Vec<Run>> {
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 fn command(command: &str) -> Reply {
@@ -1558,6 +1558,7 @@ async fn a_card_goes_to_whoever_the_work_is_for(app: Application) -> laravel::Re
     })
     .await?;
     link(&add_nano(&bo, "Bo", false).await?, STRANGER).await?;
+    app::testing::join(&bo, nano.space_id).await?;
 
     runs::enqueue(&nano, &bo, Trigger::Message, "Read it").await?;
     settle(&nano).await?;
@@ -1566,12 +1567,10 @@ async fn a_card_goes_to_whoever_the_work_is_for(app: Application) -> laravel::Re
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["chat_id"], json!(STRANGER));
 
-    // A stop or a press from who hired the nano is no answer for Bo...
+    // A press from who hired the nano is no answer for Bo...
     let allow = telegram.button("Allow once");
     hear(&app, &nano, telegram.press(ADA, &allow)).await?;
-    hear(&app, &nano, telegram.text(ADA, "/stop")).await?;
     assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Waiting);
-    assert_eq!(telegram.last_text(), "Ada isn’t doing anything right now.");
 
     hear(&app, &nano, telegram.press(STRANGER, &allow)).await?;
     assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Completed);
@@ -1597,6 +1596,7 @@ async fn two_people_ask_the_same_nano_without_mixing(app: Application) -> larave
     })
     .await?;
     link(&add_nano(&bo, "Bo", false).await?, STRANGER).await?;
+    app::testing::join(&bo, nano.space_id).await?;
     let to = |id: i64| {
         let sent = telegram.calls("sendMessage").into_iter();
         let theirs = sent.filter(move |call| call["chat_id"] == json!(id));
@@ -2086,11 +2086,8 @@ async fn settle_all(app: &Application, nanos: &[&Nano]) -> laravel::Result<()> {
 /// Ada, who does everything without asking, and Scout, who asks first.
 async fn crew() -> laravel::Result<(User, Nano, Nano)> {
     let (user, ada) = install(true).await?;
-    let mut scout = add_nano(&user, "Scout", false).await?;
-    update!(scout {
-        approval_mode: Some(ApprovalMode::Ask)
-    })
-    .await?;
+    let scout = add_nano(&user, "Scout", false).await?;
+    nano_choices::set_mode(&scout, &user, Some(ApprovalMode::Ask)).await?;
 
     Ok((user, ada, scout))
 }
@@ -2200,7 +2197,7 @@ async fn a_card_in_a_group_can_be_answered_in_telegram(app: Application) -> lara
     })
     .await?;
     link(&ada, ADA).await?;
-    let group = groups::start(&user, "Launch", &[ada.id, scout.id])
+    let group = groups::start(space_of(&user), &user, "Launch", &[ada.id, scout.id])
         .await?
         .expect("a group");
 
@@ -2244,11 +2241,8 @@ async fn a_card_says_who_asked_first_and_who_passed_it_on(app: Application) -> l
     let telegram = Telegram::start();
     let _sandbox = app.swap(Sandbox::fake());
     let (user, ada, scout) = crew().await?;
-    let mut rex = add_nano(&user, "Rex", false).await?;
-    update!(rex {
-        approval_mode: Some(ApprovalMode::Ask)
-    })
-    .await?;
+    let rex = add_nano(&user, "Rex", false).await?;
+    nano_choices::set_mode(&rex, &user, Some(ApprovalMode::Ask)).await?;
     let _model = NanoAgent::fake()
         .script([asks(&scout, "Look for the hat"), Reply::text("I asked Scout.")])
         .script([asks(&rex, "Look in the attic"), Reply::text("I asked Rex.")])
@@ -2343,7 +2337,7 @@ async fn a_takeover_says_whose_browser_it_is_and_for_whom(app: Application) -> l
     settle_all(&app, &[&ada, &scout]).await?;
     assert_eq!(telegram.last_text(), "You have ten euros.");
 
-    let group = groups::start(&user, "Launch", &[ada.id, scout.id])
+    let group = groups::start(space_of(&user), &user, "Launch", &[ada.id, scout.id])
         .await?
         .expect("a group");
     groups::post(&group, &user, "@Scout get it again", &[scout.id])

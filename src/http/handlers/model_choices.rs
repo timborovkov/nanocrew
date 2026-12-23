@@ -2,7 +2,8 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
-use crate::ai::chosen_model::server_model;
+use crate::actions::nano_choices;
+use crate::ai::chosen_model::server_model_for;
 use crate::http::handlers::{approval_settings, model_connections, nanos};
 use crate::models::{ModelConnection, ModelConnectionPolicy, Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
@@ -40,7 +41,7 @@ pub async fn approvals(
     Valid(input): Valid<ModelChoice>,
 ) -> laravel::Result<Redirect> {
     let (connection_id, model) = match (input.connection_id, &input.model) {
-        (None, Some(model)) if server_model().as_ref() == Some(model) => (None, Some(model.clone())),
+        (None, Some(model)) if server_model_for(&user).await?.as_ref() == Some(model) => (None, Some(model.clone())),
         (None, Some(_)) => invalid!(model => "The server doesn't have this model any more."),
         _ => read(&user, input).await?.unzip(),
     };
@@ -50,28 +51,23 @@ pub async fn approvals(
         approval_model_name: model,
     })
     .await?;
-    feed.shared_changed(user.id);
+    feed.person_changed(&user);
 
     Ok(redirect!(approval_settings::index))
 }
 
-/// Give one nano its own model.
+/// Give one nano its own model, for whoever picks it.
 pub async fn nano(
     Authenticated(user): Authenticated<User>,
-    mut nano: Nano,
+    nano: Nano,
     feed: Inject<Feed>,
     Valid(input): Valid<ModelChoice>,
 ) -> laravel::Result<Redirect> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
-    let (connection_id, model) = read(&user, input).await?.unzip();
-
-    update!(nano {
-        model_connection_id: connection_id,
-        model_name: model,
-    })
-    .await?;
-    feed.changed(nano.user_id, nano.id);
+    let model = read(&user, input).await?;
+    nano_choices::set_model(&nano, &user, model).await?;
+    feed.changed(&nano);
 
     Ok(redirect!(nanos::show, &nano))
 }

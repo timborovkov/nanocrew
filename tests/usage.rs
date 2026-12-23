@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use app::actions::nanos::{open_conversation, retire};
-use app::actions::{runs, usage};
+use app::actions::{nano_choices, runs, usage};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{ApprovalMode, ModelConnection, Nano, Provider, Purpose, Trigger, UsageRecord, User};
 use app::services::runner::Runner;
@@ -17,7 +17,7 @@ const PRICES: &str = "https://models.dev/*";
 
 async fn nano() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
 
     open_conversation(&nano).await?;
 
@@ -26,7 +26,7 @@ async fn nano() -> laravel::Result<(User, Nano)> {
 
 async fn used(nano: &Nano, provider: Provider, model: &str, input: u64) -> laravel::Result<UsageRecord> {
     create!(UsageRecord {
-        user_id: nano.user_id,
+        user_id: nano.creator_id,
         nano_id: nano.id,
         nano_name: nano.name.clone(),
         connection_id: None::<u64>,
@@ -141,13 +141,9 @@ async fn every_step_is_written_down(_app: Application) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn an_answer_is_filed_under_its_connection(_app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano().await?;
+    let (user, nano) = nano().await?;
     let connection = connect(&user, Provider::Anthropic).await?;
-    update!(nano {
-        model_connection_id: Some(connection.id),
-        model_name: Some("claude-x".to_owned()),
-    })
-    .await?;
+    nano_choices::set_model(&nano, &user, Some((connection.id, "claude-x".to_owned()))).await?;
     let _http = client::fake().with("api.anthropic.com/v1/messages", anthropic_says());
 
     send(&nano).await?;
@@ -190,7 +186,7 @@ async fn checking_a_call_counts_too(app: Application) -> laravel::Result<()> {
 #[laravel::test]
 async fn work_counts_once_for_the_nano_that_did_it(_app: Application) -> laravel::Result<()> {
     let (user, pip) = nano().await?;
-    let scout = Nano::factory().for_(Nano::user, &user).create().await?;
+    let scout = Nano::factory().of(&user).create().await?;
     open_conversation(&scout).await?;
     let took = |reply: Reply, input_tokens| {
         reply.with_usage(Usage {
@@ -359,7 +355,7 @@ async fn prices_wait_until_the_list_can_be_reached(app: Application) -> laravel:
 #[laravel::test]
 async fn the_page_adds_up_only_your_own_usage(app: Application) -> laravel::Result<()> {
     let (user, pip) = nano().await?;
-    let other = Nano::factory().for_(Nano::user, &user).create().await?;
+    let other = Nano::factory().of(&user).create().await?;
     let (_, stranger) = nano().await?;
     let _http = fake_prices();
 

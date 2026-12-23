@@ -20,7 +20,7 @@ pub async fn store(
     };
 
     actions::nanos::archive(&nano, &sandbox).await?;
-    feed.changed(user.id, nano.id);
+    feed.changed(&nano);
 
     Ok(Redirect::back())
 }
@@ -33,7 +33,7 @@ pub async fn destroy(
     user.authorize(NanoPolicy::manage, &nano).await?;
 
     actions::nanos::restore(&mut nano).await?;
-    feed.changed(user.id, nano.id);
+    feed.changed(&nano);
 
     Ok(Redirect::back())
 }

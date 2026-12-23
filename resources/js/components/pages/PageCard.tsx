@@ -18,7 +18,7 @@ interface Props {
 
 /** A page in the chat, always as it is now. */
 export default function PageCard({ id, made }: Props) {
-    const { pages } = usePage<{ pages?: ListedPage[] }>().props;
+    const { pages, isShared } = usePage<{ pages?: ListedPage[]; isShared?: boolean }>().props;
     const page = pages?.find((one) => one.id === id);
 
     if (!page) {
@@ -61,8 +61,13 @@ export default function PageCard({ id, made }: Props) {
             }
         >
             <p>
-                Page · {page.shared ? 'Anyone with the link' : 'Only you'} ·{' '}
-                {shortTime(page.saved_at)}
+                Page ·{' '}
+                {page.shared
+                    ? 'Anyone with the link'
+                    : isShared
+                      ? 'Everyone in this space'
+                      : 'Only you'}{' '}
+                · {shortTime(page.saved_at)}
             </p>
             {page.preview && (
                 // Only to look at, so nothing in here can be used by itself...

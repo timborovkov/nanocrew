@@ -392,7 +392,7 @@ async fn wrote(api: &Api, rows: &[&Row], messages: &[Message], sender: &Person) 
 
     if account.blocked {
         update!(account { blocked: false }).await?;
-        accounts::tell(account.user_id).await?;
+        accounts::tell(&account).await?;
     }
 
     match command {
@@ -453,7 +453,7 @@ async fn start(rows: &[&Row], code: &str, sender: &Person) -> laravel::Result<()
         let answer = match accounts::link(code, sender.id, &sender.name()).await? {
             Linked::Done(linked) => {
                 let (user, nano) = *linked;
-                accounts::tell(user.id).await?;
+                accounts::tell(&user).await?;
 
                 format!(
                     "Linked to {}’s account. {} answers you here from now on.\n\n{HELP}",
@@ -504,7 +504,7 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
             return Ok(None);
         }
 
-        // Stopping ends the work in progress for whoever it is, and otherwise only what's theirs...
+        // Stopping ends what's in progress for whoever it is, and otherwise only what's theirs...
         let person = models::Person::from(account);
         let mut open = runs::unfinished(vec![nano.id]).await?;
         open.retain(|run| run.status == RunStatus::Running || models::Person::from(run) == person);
@@ -515,7 +515,7 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
         });
         // It may have asked another nano, and be waiting for the answer...
         let is_stopped = is_stopped || !delegation::open_for(&nano, None, person).await?.is_empty();
-        let aftermath = runs::record_stop(&nano, person).await?;
+        let aftermath = Box::pin(runs::record_stop(&nano, person)).await?;
         let still_waits = runs::unfinished(vec![nano.id])
             .await?
             .into_iter()

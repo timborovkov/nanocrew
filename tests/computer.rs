@@ -19,7 +19,7 @@ use tokio::time::timeout;
 
 async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let factory = Nano::factory().for_(Nano::user, &user);
+    let factory = Nano::factory().of(&user);
     let nano = if trusted { factory.trusted() } else { factory }.create().await?;
 
     app::actions::nanos::open_conversation(&nano).await?;
@@ -63,7 +63,7 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
 
 /// What the nano's tools answered, as the page gets it.
 async fn entries(nano: &Nano) -> laravel::Result<serde_json::Value> {
-    let chat = serde_json::to_value(app::actions::chats::load(nano).await?)?;
+    let chat = serde_json::to_value(app::actions::chats::load(nano, app::testing::owner(nano).await?).await?)?;
 
     Ok(chat["entries"].clone())
 }
@@ -602,7 +602,7 @@ async fn a_computer_that_hangs_does_not_hold_up_the_page(_app: Application) -> l
         processes: 256,
         command_timeout: 20,
     });
-    let (_, nano) = nano(true).await?;
+    let (user, nano) = nano(true).await?;
 
     // Every script of ours starts with this program...
     sandbox
@@ -613,7 +613,7 @@ async fn a_computer_that_hangs_does_not_hold_up_the_page(_app: Application) -> l
         .await?;
 
     let started = std::time::Instant::now();
-    let computer = computers::load(&nano, &sandbox, String::new(), Some("a.txt".to_owned())).await?;
+    let computer = computers::load(&nano, &user, &sandbox, String::new(), Some("a.txt".to_owned())).await?;
     let took = started.elapsed();
     sandbox.retire(&nano.sandbox).await?;
 
@@ -731,7 +731,7 @@ async fn change(starts: &mut Receiver<String>, nano: &Nano) {
 async fn a_computer_that_takes_long_to_start_says_so(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(true).await?;
-    let (stranger, _) = self::nano(true).await?;
+    let (_, elsewhere) = self::nano(true).await?;
     let mut starts = sandbox.starts();
     let _fake = NanoAgent::fake()
         .script([
@@ -753,10 +753,14 @@ async fn a_computer_that_takes_long_to_start_says_so(app: Application) -> larave
 
     assert_eq!(shown(&app, &user, &nano).await, ("starting".to_owned(), true));
 
-    // Only its owner's pages hear about it...
-    let told = computers::starting_changed(&nano.sandbox, user.id).await?;
+    // Only the pages of who's in its space hear about it...
+    let told = computers::starting_changed(&nano.sandbox, &[nano.space_id]).await?;
     assert!(matches!(told, Some(FeedEvent::Changed { nano_id }) if nano_id == nano.id));
-    assert!(computers::starting_changed(&nano.sandbox, stranger.id).await?.is_none());
+    assert!(
+        computers::starting_changed(&nano.sandbox, &[elsewhere.space_id])
+            .await?
+            .is_none()
+    );
 
     drop(held);
     change(&mut starts, &nano).await;
@@ -844,12 +848,7 @@ async fn a_second_start_joins_the_first(app: Application) -> laravel::Result<()>
 
 /// What an open page of this person's hears once it has connected, until it has been quiet for a moment.
 async fn hears(user: User) -> laravel::Result<impl Future<Output = String>> {
-    let stream = feed::show(
-        Some(Authenticated(user)),
-        laravel::resolve::<Feed>().await?,
-        laravel::resolve::<Sandbox>().await?,
-    )
-    .await?;
+    let stream = feed::show(Some(Authenticated(user)), laravel::resolve::<Feed>().await?).await?;
     let mut body = stream.into_response().into_http().into_body().into_data_stream();
 
     Ok(async move {
@@ -864,21 +863,25 @@ async fn hears(user: User) -> laravel::Result<impl Future<Output = String>> {
 }
 
 #[laravel::test]
-async fn only_the_owners_open_pages_hear_about_a_start(app: Application) -> laravel::Result<()> {
+async fn only_open_pages_of_the_space_hear_about_a_start(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(true).await?;
     let (stranger, _) = self::nano(true).await?;
-    let (own, other) = (hears(user).await?, hears(stranger).await?);
+    let member = User::factory().create().await?;
+    app::testing::join(&member, nano.space_id).await?;
+    let (own, shared, other) = (hears(user).await?, hears(member).await?, hears(stranger).await?);
 
     sandbox.start(&nano.sandbox).await?;
 
-    let (own, other) = tokio::join!(own, other);
+    let (own, shared, other) = tokio::join!(own, shared, other);
     let changed = format!(r#"{{"type":"changed","nano_id":{}}}"#, nano.id);
-    assert_eq!(
-        own.matches(&changed).count(),
-        2,
-        "when it begins and when it's done: {own}"
-    );
+    for heard in [own, shared] {
+        assert_eq!(
+            heard.matches(&changed).count(),
+            2,
+            "when it begins and when it's done: {heard}"
+        );
+    }
     assert!(other.contains("connected"), "{other}");
     assert!(!other.contains("changed"), "{other}");
 

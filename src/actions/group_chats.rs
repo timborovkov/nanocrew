@@ -8,8 +8,8 @@ use crate::actions::chats::{self, Card, Work};
 use crate::actions::delegation::Teamwork;
 use crate::actions::groups::{self, Face, PASS};
 use crate::actions::transcripts::{Draft, Entry, Transcript};
-use crate::actions::{helpers, runs};
-use crate::models::{Exchange, ExchangeStatus, Group, GroupMessage, Helper, Nano, Run, RunStatus, Trigger};
+use crate::actions::{helpers, people, runs};
+use crate::models::{Exchange, ExchangeStatus, Group, GroupMessage, Helper, Nano, Person, Run, RunStatus, Trigger};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
 
@@ -35,11 +35,11 @@ pub struct GroupChat {
 /// One thing in the chat, and whose it is.
 #[derive(Serialize)]
 struct Line {
-    /// None for the owner, and for a nano that was deleted.
+    /// None for a person, and for a nano that was deleted.
     nano_id: Option<u64>,
-    /// The nano's name when it said this. None for the owner.
+    /// The nano's name when it said this. None for a person.
     author: Option<String>,
-    /// Who the owner's message went to.
+    /// Who a person's message went to.
     recipients: Vec<u64>,
     #[serde(flatten)]
     entry: Entry,
@@ -72,7 +72,9 @@ impl GroupChat {
     }
 }
 
-pub async fn load(group: &Group) -> laravel::Result<GroupChat> {
+/// The group's chat as this person may see it, like `chats::load`.
+pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<GroupChat> {
+    let viewer = viewer.into();
     let runner = laravel::resolve::<Runner>().await?;
     let sandbox = laravel::resolve::<Sandbox>().await?;
     let unfinished = groups::unfinished(group).await?;
@@ -105,11 +107,19 @@ pub async fn load(group: &Group) -> laravel::Result<GroupChat> {
             .collect();
         let working = mine.iter().any(|run| run.status != RunStatus::Waiting);
         let latest = runs::latest(&nano, Some(group.id)).await?.filter(|_| !working);
-        let (error, note) = chats::how_it_went(latest);
+        let mut here_ids = transcript.every_run();
+        here_ids.extend(latest.as_ref().map(|run| run.id));
+        let writers = people::writers(&here_ids).await?;
+        let other = latest
+            .as_ref()
+            .and_then(|run| writers.get(&run.id))
+            .filter(|writer| writer.person_id != viewer.id())
+            .map(|writer| writer.name.clone());
+        let (error, note) = chats::how_it_went(latest, other);
 
         let shown = Run::query()
             .filter(Run::group_id.eq(group.id))
-            .filter(Run::id.is_in(transcript.all_run_ids()))
+            .filter(Run::id.is_in(here_ids))
             .get()
             .await?;
         let may_pass = shown.iter().filter(|run| run.may_pass).map(|run| run.id).collect();
@@ -120,7 +130,7 @@ pub async fn load(group: &Group) -> laravel::Result<GroupChat> {
         skills.extend(transcript.picked_skills());
         timeline.extend(
             transcript
-                .steps(&may_pass)
+                .steps(viewer, &writers, &may_pass)
                 .into_iter()
                 .filter(|(at, _)| start.is_some_and(|start| *at >= start))
                 .map(|(at, entry)| {
@@ -139,8 +149,8 @@ pub async fn load(group: &Group) -> laravel::Result<GroupChat> {
             archived: nano.archived_at.is_some(),
             working,
             starting_computer: sandbox.starting(&nano.sandbox).is_some(),
-            draft: runner.draft(nano.id, Some(group.id)),
-            cards: chats::cards(&here, &mine).await?,
+            draft: runner.draft(nano.id, Some(group.id)).seen_by(viewer),
+            cards: chats::cards(&here, &mine, viewer).await?,
             error,
             note,
             face: Face::from(nano.clone()),
@@ -149,10 +159,13 @@ pub async fn load(group: &Group) -> laravel::Result<GroupChat> {
     }
 
     let mut skills = by_message(skills).await?;
+    let writers = groups::writers(&messages).await?;
     timeline.extend(messages.into_iter().map(|message| {
         let skill = skills.remove(&message.id);
+        let is_others = message.author.is_none() && !message.is_theirs(viewer);
+        let writer = is_others.then(|| writers.name(&message).to_owned());
 
-        said(message, skill)
+        said(message, writer, skill)
     }));
     timeline.sort_by_key(|(at, order, _)| (*at, *order));
 
@@ -162,17 +175,17 @@ pub async fn load(group: &Group) -> laravel::Result<GroupChat> {
         runs,
         lines: timeline.into_iter().map(|(_, _, line)| line).collect(),
         members: seated,
-        teamwork: Teamwork::load(&nanos.iter().collect::<Vec<_>>(), Some(group.id), exchange_ids).await?,
-        helpers: helpers::of_calls(calls, nano_ids).await?,
-        asking: groups::asking(group).await?,
+        teamwork: Teamwork::load(&nanos.iter().collect::<Vec<_>>(), Some(group.id), exchange_ids, viewer).await?,
+        helpers: helpers::of_calls(calls, nano_ids, viewer).await?,
+        asking: groups::asking(group, viewer).await?,
         quiet,
         pass: PASS,
     })
 }
 
-/// A message in the group. On the same instant, the owner's comes before what it set off, and a
+/// A message in the group. On the same instant, a person's comes before what it set off, and a
 /// nano's comes after the steps that led to it.
-fn said(message: GroupMessage, skill: Option<String>) -> (Timestamp, u8, Line) {
+fn said(message: GroupMessage, writer: Option<String>, skill: Option<String>) -> (Timestamp, u8, Line) {
     let by_nano = message.author.is_some();
     let line = Line {
         nano_id: message.nano_id,
@@ -181,6 +194,7 @@ fn said(message: GroupMessage, skill: Option<String>) -> (Timestamp, u8, Line) {
         entry: Entry::Said {
             key: format!("message-{}", message.id),
             by: if by_nano { Role::Assistant } else { Role::User },
+            writer,
             text: message.text,
             trigger: Trigger::Group,
             exchange_id: None,

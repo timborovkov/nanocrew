@@ -1,0 +1,607 @@
+//! Who gets in where. Every route is in the table below, so a new one can't be forgotten.
+
+use std::collections::BTreeSet;
+
+use app::actions::nanos::open_conversation;
+use app::actions::{groups, invites, members, spaces};
+use app::ai::nano_agent::NanoAgent;
+use app::models::{
+    ApprovalRule, Effect, McpServer, Memory, ModelConnection, Nano, Page, PagePicture, PageRevision, Provider,
+    PushSubscription, Routine, RuleKind, Run, Screenshot, Skill, SpaceInvite, SpaceMember, TelegramAccount, Trigger,
+    Upload, User,
+};
+use app::services::sandbox::Sandbox;
+use app::testing::join;
+use laravel::ai::Agent;
+use laravel::db::Json;
+use laravel::model::create;
+use laravel::storage;
+use laravel::testing::TestResponse;
+use laravel::testing::prelude::*;
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Who {
+    /// Not about anyone's things: a guest may come too.
+    Anyone,
+    /// Someone's own page or their own new thing, so it names nobody else's.
+    SignedIn,
+    /// Everyone in the space. A routine they can only pause.
+    Members,
+    /// The space's owners.
+    Owners,
+    /// Whoever hired the nano, and the space's owners. The others know it's there.
+    MakerOrOwners,
+    /// Whoever set the install up.
+    Installer,
+    /// The one it belongs to, and nobody else in the space.
+    Theirs,
+    /// The one it belongs to. The others in the space may know it's there.
+    TheirsInSight,
+    /// The one it's about and the owners.
+    TheirsOrOwners,
+}
+use Who::*;
+
+const ROUTES: &[(&str, Who)] = &[
+    ("GET /invite", Anyone),
+    ("POST /invite", Anyone),
+    ("GET /login", Anyone),
+    ("POST /login", Anyone),
+    ("GET /register", Anyone),
+    ("POST /register", Anyone),
+    ("POST /invite/account", Anyone),
+    ("GET /feed", Anyone),
+    ("POST /logout", SignedIn),
+    ("POST /invite/join", SignedIn),
+    ("GET /", SignedIn),
+    ("GET /nanos/new", SignedIn),
+    ("POST /nanos", SignedIn),
+    ("GET /nanos/{nano}", Members),
+    ("PATCH /nanos/{nano}", Members),
+    ("POST /nanos/{nano}/messages", Members),
+    ("GET /nanos/{nano}/uploads/{upload}", Members),
+    ("POST /nanos/{nano}/approvals", Members),
+    ("POST /nanos/{nano}/stop", Members),
+    ("PUT /nanos/{nano}/model", Members),
+    ("PUT /nanos/{nano}/computer", Members),
+    ("DELETE /nanos/{nano}/computer", Members),
+    ("POST /nanos/{nano}/computer/files", Members),
+    ("GET /nanos/{nano}/files", Members),
+    ("POST /nanos/{nano}/files", Members),
+    ("DELETE /nanos/{nano}/files", Members),
+    ("GET /nanos/{nano}/files/image", Members),
+    ("GET /nanos/{nano}/screenshots/{screenshot}", Members),
+    ("GET /nanos/{nano}/screen", Members),
+    ("POST /nanos/{nano}/archive", Members),
+    ("DELETE /nanos/{nano}/archive", Members),
+    ("DELETE /nanos/{nano}", MakerOrOwners),
+    ("POST /nanos/{nano}/memories", Members),
+    ("PATCH /memories/{memory}", Members),
+    ("DELETE /memories/{memory}", Members),
+    ("POST /nanos/{nano}/routines", Members),
+    ("PATCH /routines/{routine}", Members),
+    ("POST /routines/{routine}/owner", Members),
+    ("DELETE /routines/{routine}/run", Members),
+    ("DELETE /routines/{routine}", Members),
+    ("POST /routines/{routine}/run", TheirsInSight),
+    ("POST /routines/{routine}/vouch", TheirsInSight),
+    ("POST /routines/{routine}/webhook", TheirsInSight),
+    ("DELETE /routines/{routine}/webhook", TheirsInSight),
+    ("POST /routines/{routine}/github", TheirsInSight),
+    ("DELETE /routines/{routine}/github", TheirsInSight),
+    ("GET /groups/new", SignedIn),
+    ("POST /groups", SignedIn),
+    ("GET /groups/{group}", Members),
+    ("PATCH /groups/{group}", Members),
+    ("DELETE /groups/{group}", MakerOrOwners),
+    ("POST /groups/{group}/messages", Members),
+    ("POST /groups/{group}/stop", Members),
+    ("GET /groups/{group}/watch", Members),
+    ("GET /pages/{page}", Members),
+    ("PATCH /pages/{page}", Members),
+    ("DELETE /pages/{page}", MakerOrOwners),
+    ("GET /pages/{page}/pictures/{picture}", Members),
+    ("POST /pages/{page}/versions", MakerOrOwners),
+    ("PUT /pages/{page}/link", MakerOrOwners),
+    ("DELETE /pages/{page}/link", MakerOrOwners),
+    ("GET /p/{key}", Anyone),
+    ("GET /p/{key}/pictures/{picture}", Anyone),
+    ("GET /settings", SignedIn),
+    ("GET /settings/appearance", SignedIn),
+    ("GET /settings/memory", SignedIn),
+    ("GET /settings/space", SignedIn),
+    ("GET /settings/skills", SignedIn),
+    ("POST /settings/skills", SignedIn),
+    ("GET /settings/skills/new", SignedIn),
+    ("GET /settings/skills/github", SignedIn),
+    ("POST /settings/skills/github", SignedIn),
+    ("GET /settings/skills/starters/{name}", SignedIn),
+    ("POST /settings/skills/starters/{name}", SignedIn),
+    ("GET /settings/skills/{skill}", Theirs),
+    ("PUT /settings/skills/{skill}", Theirs),
+    ("PATCH /settings/skills/{skill}", Theirs),
+    ("DELETE /settings/skills/{skill}", Theirs),
+    ("POST /settings/skills/{skill}/vouch", Theirs),
+    ("GET /settings/skills/{skill}/update", Theirs),
+    ("PUT /settings/skills/{skill}/update", Theirs),
+    ("GET /settings/computers", Installer),
+    ("PUT /settings/computers", Installer),
+    ("PUT /settings/computers/{place}/key", Installer),
+    ("DELETE /settings/computers/{place}/key", Installer),
+    ("POST /settings/computers/{place}/test", Installer),
+    ("DELETE /settings/computers/{place}", Installer),
+    ("POST /settings/computers/{place}/files", Installer),
+    ("GET /settings/usage", SignedIn),
+    ("GET /settings/models", SignedIn),
+    ("POST /settings/models", SignedIn),
+    ("GET /settings/chatgpt/sign-in", SignedIn),
+    ("POST /settings/chatgpt/sign-in", SignedIn),
+    ("PUT /settings/main-model", SignedIn),
+    ("GET /settings/timezone", SignedIn),
+    ("PUT /settings/timezone", SignedIn),
+    ("GET /settings/approvals", SignedIn),
+    ("PUT /settings/approvals", SignedIn),
+    ("PUT /settings/approval-model", SignedIn),
+    ("POST /settings/approval-rules", SignedIn),
+    ("GET /settings/connections", SignedIn),
+    ("POST /settings/connections", SignedIn),
+    ("GET /nanos/{nano}/watch", Members),
+    ("GET /settings/messaging", SignedIn),
+    ("POST /settings/messaging/code", SignedIn),
+    ("PATCH /settings/messaging/account", Theirs),
+    ("DELETE /settings/messaging/account", Theirs),
+    ("PUT /settings/messaging/bot", Installer),
+    ("DELETE /settings/messaging/bot", Installer),
+    ("GET /settings/notifications", SignedIn),
+    ("PUT /settings/notifications", SignedIn),
+    ("POST /settings/notifications/devices", SignedIn),
+    ("DELETE /settings/notifications/devices/{push_subscription}", Theirs),
+    ("POST /api/telegram", Anyone),
+    ("POST /spaces", SignedIn),
+    ("POST /spaces/{space}/memories", Members),
+    ("POST /spaces/{space}/open", Members),
+    ("PATCH /spaces/{space}", Owners),
+    ("POST /spaces/{space}/invites", Owners),
+    ("DELETE /spaces/{space}", Owners),
+    ("DELETE /invites/{space_invite}", Owners),
+    ("PUT /members/{space_member}/owner", Owners),
+    ("DELETE /members/{space_member}", TheirsOrOwners),
+    ("PUT /settings/models/{model_connection}", Theirs),
+    ("POST /settings/models/{model_connection}/test", Theirs),
+    ("DELETE /settings/models/{model_connection}", Theirs),
+    ("PATCH /settings/approval-rules/{approval_rule}", Theirs),
+    ("DELETE /settings/approval-rules/{approval_rule}", Theirs),
+    ("GET /settings/connections/{mcp_server}", Theirs),
+    ("PATCH /settings/connections/{mcp_server}", Theirs),
+    ("PUT /settings/connections/{mcp_server}/tools", Theirs),
+    ("POST /settings/connections/{mcp_server}/sign-in", Theirs),
+    ("POST /settings/connections/{mcp_server}/check", Theirs),
+    ("DELETE /settings/connections/{mcp_server}", Theirs),
+    ("POST /api/webhooks/{webhook}", Anyone),
+    ("POST /api/github/{github}", Anyone),
+    ("GET /api/version", Anyone),
+    ("GET /oauth/client.json", Anyone),
+    ("GET /auth/callback", Anyone),
+    ("GET /settings/connections/callback", SignedIn),
+    ("GET /{fallback}", Anyone),
+    ("GET /api/{fallback}", Anyone),
+    // The framework's own...
+    ("GET /_workflow/resume", Anyone),
+    ("POST /_workflow/resume", Anyone),
+    ("POST /broadcasting/auth", Anyone),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Visitor {
+    Guest,
+    Outsider,
+    /// Was in the space, and was removed.
+    Former,
+    Member,
+    /// The member whose routine, keys and membership the requests are about.
+    Holder,
+    Owner,
+}
+
+const VISITORS: [Visitor; 6] = [
+    Visitor::Guest,
+    Visitor::Outsider,
+    Visitor::Former,
+    Visitor::Member,
+    Visitor::Holder,
+    Visitor::Owner,
+];
+
+/// Where nothing answers, so no test talks to anyone.
+const NOWHERE: &str = "http://127.0.0.1:9";
+
+/// What someone sent along with a message.
+const FILE: &str = "uploads/1/a";
+
+/// How the key of a picture on a page starts.
+const PICTURE: &str = "a-picture-";
+
+/// One space with one of everything.
+struct World {
+    outsider: User,
+    former: User,
+    member: User,
+    holder: User,
+    owner: User,
+    picture: String,
+    ids: Vec<(&'static str, u64)>,
+}
+
+impl World {
+    async fn new() -> laravel::Result<Self> {
+        let owner = User::factory().create().await?;
+        let outsider = User::factory().create().await?;
+        let [former, member, holder] = [
+            User::factory().create().await?,
+            User::factory().create().await?,
+            User::factory().create().await?,
+        ];
+        let space = spaces::create("The house", &owner).await?;
+        let (space_id, holder_id) = (space.id, holder.id);
+
+        for person in [&former, &member, &holder] {
+            join(person, space.id).await?;
+        }
+
+        let nano = Nano::factory()
+            .state(move |made, _| made.creator_id(holder_id).space_id(space_id))
+            .create()
+            .await?;
+        open_conversation(&nano).await?;
+        let nano_id = nano.id;
+        let other = Nano::factory()
+            .state(move |made, _| made.creator_id(holder_id).space_id(space_id))
+            .create()
+            .await?;
+        let group = groups::start(space.id, &holder, "Launch", &[nano.id, other.id])
+            .await?
+            .expect("a group");
+        let run = create!(Run {
+            nano_id: nano.id,
+            user_id: holder.id,
+            prompt: "Hi",
+            prompt_saved: true,
+            attempts: 1,
+            trigger: Trigger::Message,
+            status: app::models::RunStatus::Completed,
+        })
+        .await?;
+        let upload = create!(Upload {
+            nano: &nano,
+            run: &run,
+            name: "a.txt",
+            media_type: "text/plain",
+            size: 2_u64,
+            path: FILE,
+        })
+        .await?;
+        let screenshot = create!(Screenshot {
+            nano_id: nano.id,
+            address: "https://news.example.com",
+            image: vec![1_u8],
+        })
+        .await?;
+        let page = create!(Page {
+            nano: &nano,
+            title: "Sales",
+            revision: 1,
+            preview: Json(Vec::new()),
+            saved_at: laravel::now().timestamp(),
+        })
+        .await?;
+        create!(PageRevision {
+            page_id: page.id,
+            number: 1,
+            blocks: Json(Vec::new()),
+            pictures: Json(vec![format!("{PICTURE}{}", page.id)]),
+        })
+        .await?;
+        create!(PagePicture {
+            page_id: page.id,
+            key: format!("{PICTURE}{}", page.id),
+            digest: "digest",
+            media_type: "image/png",
+            width: 1,
+            height: 1,
+            image: vec![1_u8],
+        })
+        .await?;
+        let memory = create!(Memory {
+            space_id: space.id,
+            nano_id: Some(nano.id),
+            writer_id: holder.id,
+            by_owner: true,
+            text: "Likes tea.",
+        })
+        .await?;
+        let routine = Routine::factory()
+            .state(move |made, _| made.user_id(holder_id).nano_id(nano_id))
+            .create()
+            .await?;
+        let connection = ModelConnection::factory()
+            .state(move |made, _| made.user_id(holder_id).provider(Provider::Compatible))
+            .create()
+            .await?;
+        let server = McpServer::factory()
+            .state(move |made, _| made.user_id(holder_id).name("Private notes").address(NOWHERE))
+            .create()
+            .await?;
+        let skill = Skill::factory()
+            .state(move |made, _| {
+                made.user_id(holder_id)
+                    .steps("Private steps")
+                    .repository(Some("ann/skills".to_owned()))
+                    .folder(Some(String::new()))
+                    .revision(Some("1".repeat(40)))
+            })
+            .create()
+            .await?;
+        let rule = create!(ApprovalRule {
+            user_id: holder.id,
+            kind: RuleKind::Tool,
+            value: "run_command",
+            effect: Effect::Ask,
+        })
+        .await?;
+        let device = create!(PushSubscription {
+            user_id: holder.id,
+            endpoint: format!("https://push.example.com/{}", holder.id),
+            public_key: "a-key",
+            encrypted_auth: "",
+            device: "Private laptop",
+        })
+        .await?;
+        create!(TelegramAccount {
+            user_id: holder.id,
+            telegram_id: i64::try_from(holder.id)?,
+            name: "@private",
+            nano_id: Some(nano.id),
+            notices: true,
+        })
+        .await?;
+        invites::invite(&space, &owner, None).await?;
+        let invite = SpaceInvite::query()
+            .filter(SpaceInvite::space_id.eq(space.id))
+            .first_or_fail()
+            .await?;
+        let membership = async |user: &User| {
+            SpaceMember::query()
+                .filter(SpaceMember::space_id.eq(space.id))
+                .filter(SpaceMember::user_id.eq(user.id))
+                .first_or_fail()
+                .await
+        };
+        let held = membership(&holder).await?;
+        assert!(members::remove(&membership(&former).await?, &owner).await?);
+
+        Ok(Self {
+            outsider,
+            former,
+            member,
+            holder,
+            owner,
+            picture: format!("{PICTURE}{}", page.id),
+            ids: vec![
+                ("{nano}", nano.id),
+                ("{group}", group.id),
+                ("{upload}", upload.id),
+                ("{screenshot}", screenshot.id),
+                ("{page}", page.id),
+                ("{memory}", memory.id),
+                ("{routine}", routine.id),
+                ("{model_connection}", connection.id),
+                ("{mcp_server}", server.id),
+                ("{skill}", skill.id),
+                ("{approval_rule}", rule.id),
+                ("{push_subscription}", device.id),
+                ("{space_invite}", invite.id),
+                ("{space_member}", held.id),
+                ("{space}", space.id),
+            ],
+        })
+    }
+
+    async fn visit(&self, app: &Application, route: &str, visitor: Visitor) -> TestResponse {
+        let person = match visitor {
+            Visitor::Guest => None,
+            Visitor::Outsider => Some(&self.outsider),
+            Visitor::Former => Some(&self.former),
+            Visitor::Member => Some(&self.member),
+            Visitor::Holder => Some(&self.holder),
+            Visitor::Owner => Some(&self.owner),
+        };
+
+        self.ask(app, route, person).await
+    }
+
+    async fn ask(&self, app: &Application, route: &str, person: Option<&User>) -> TestResponse {
+        let (method, path) = route.split_once(' ').expect("a method and a path");
+        let path = self
+            .ids
+            .iter()
+            .fold(path.to_owned(), |path, (name, id)| path.replace(name, &id.to_string()))
+            .replace("{picture}", &self.picture)
+            .replace("{place}", "railway")
+            .replace("starters/{name}", "starters/weekly-report");
+        let path = if path.contains("/files") {
+            path + "?path=a.txt"
+        } else {
+            path
+        };
+        let request = match method {
+            "GET" => app.get(&path),
+            "POST" => app.post(&path),
+            "PUT" => app.put(&path),
+            "PATCH" => app.patch(&path),
+            _ => app.delete(&path),
+        };
+        let request = match person {
+            Some(person) => request.acting_as(person),
+            None => request,
+        };
+
+        match route {
+            // Only our own pages may open one. This still isn't a WebSocket, so it ends there...
+            "GET /nanos/{nano}/screen" => request.header("Origin", &laravel::config().app.url).await,
+            "PATCH /routines/{routine}" => request.json(json!({ "active": false })).await,
+            _ if method == "GET" => request.await,
+            _ => request.json(json!({})).await,
+        }
+    }
+}
+
+/// Whether a route lets a visitor in, and if not, whether it may say what's there.
+fn may(who: Who, visitor: Visitor) -> bool {
+    match (who, visitor) {
+        (Anyone, _) => true,
+        (_, Visitor::Guest) => false,
+        (SignedIn, _) => true,
+        (_, Visitor::Outsider | Visitor::Former) => false,
+        (Members, _) => true,
+        (Installer, _) => false,
+        (Owners, visitor) => visitor == Visitor::Owner,
+        (Theirs | TheirsInSight, visitor) => visitor == Visitor::Holder,
+        (TheirsOrOwners | MakerOrOwners, visitor) => visitor != Visitor::Member,
+    }
+}
+
+#[laravel::test]
+async fn every_route_says_who_it_is_for(app: Application) {
+    let list = app.command("route:list --json").await;
+    let list: Vec<Value> = serde_json::from_str(list.output()).expect("the routes");
+    let routes: BTreeSet<String> = list
+        .iter()
+        .flat_map(|route| {
+            let methods = route["methods"].as_array().expect("methods");
+            let uri = route["uri"].as_str().expect("an address").to_owned();
+
+            methods
+                .iter()
+                .filter(|method| *method != "HEAD")
+                .map(move |method| format!("{} {uri}", method.as_str().expect("a method")))
+        })
+        .collect();
+    let table: BTreeSet<String> = ROUTES.iter().map(|(route, _)| (*route).to_owned()).collect();
+
+    assert_eq!(routes, table);
+}
+
+#[laravel::test]
+async fn nobody_gets_in_where_they_should_not(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    storage::disk("local")?.put(FILE, "Hi").await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake().reply_with(|_| "Done.".to_owned());
+    let mut wrong = Vec::new();
+
+    for (route, who) in ROUTES {
+        let shut = World::new().await?;
+
+        for visitor in VISITORS {
+            let inside = may(*who, visitor);
+
+            // These don't end for someone who gets in. What they do is tested in `spaces.rs` and
+            // `notifications.rs`...
+            if *route == "GET /feed" && visitor != Visitor::Guest || route.ends_with("/watch") && inside {
+                continue;
+            }
+
+            // Whoever gets in may change what the next one finds...
+            let own = if inside { Some(World::new().await?) } else { None };
+            sandbox.write_file("any", "a.txt", b"Hi").await?;
+            let answer = own.as_ref().unwrap_or(&shut).visit(&app, route, visitor).await;
+            let status = answer.status().as_u16();
+            let is_right = match visitor {
+                // Closed, or without what it takes. That's for everyone alike...
+                _ if *who == Anyone => status != 500,
+                _ if inside => !matches!(status, 401 | 403 | 404 | 500),
+                Visitor::Guest => status == 401 || answer.header("location").is_some_and(|to| to.ends_with("/login")),
+                Visitor::Member | Visitor::Owner if matches!(who, TheirsInSight | MakerOrOwners) => status == 403,
+                _ => status == 404,
+            };
+
+            if !is_right {
+                wrong.push(format!("{route} as {visitor:?}: {status}"));
+            }
+        }
+    }
+
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_runs_the_install_gets_in(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let first = User::factory().create().await?;
+    let world = World::new().await?;
+    let mut wrong = Vec::new();
+
+    for (route, _) in ROUTES.iter().filter(|(_, who)| *who == Installer) {
+        let status = world.ask(&app, route, Some(&first)).await.status().as_u16();
+
+        // Some lack what it takes, such as a key, but nobody was turned away...
+        if !matches!(status, 200 | 302 | 303 | 422) {
+            wrong.push(format!("{route}: {status}"));
+        }
+    }
+
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // The first is the only one, also when someone else owns a space...
+    app.get("/settings/computers")
+        .acting_as(&world.owner)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let world = World::new().await?;
+
+    for (route, who) in ROUTES {
+        if !route.starts_with("GET ") || route.ends_with("/watch") || !matches!(who, SignedIn | Members) {
+            continue;
+        }
+
+        for visitor in [Visitor::Member, Visitor::Owner] {
+            let page = world.visit(&app, route, visitor).await;
+
+            for secret in [
+                "127.0.0.1:9",
+                "Private notes",
+                "Private steps",
+                "Private laptop",
+                "@private",
+                "sk-ant",
+                "\"1234\"",
+            ] {
+                assert!(!page.text().contains(secret), "{route} shows {visitor:?} {secret}");
+            }
+        }
+    }
+
+    // They're there to be found, by the one they belong to...
+    for (route, secret) in [
+        ("GET /settings/connections", "Private notes"),
+        ("GET /settings/skills/{skill}", "Private steps"),
+        ("GET /settings/models", "\"1234\""),
+        ("GET /settings/notifications", "Private laptop"),
+        ("GET /settings/messaging", "@private"),
+    ] {
+        let page = world.visit(&app, route, Visitor::Holder).await;
+        assert!(page.text().contains(secret), "{route}");
+    }
+
+    Ok(())
+}

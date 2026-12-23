@@ -13,13 +13,18 @@ use serde::Serialize;
 use tokio::time::{Instant, sleep};
 
 use super::places::{Refusal, explain};
-use crate::models::{Brought, Computer, Nano, Place, User};
+use crate::models::{Brought, Computer, Nano, Person, Place, User};
 use crate::services::feed::Feed;
 use crate::services::runner::{Runner, Worker};
 use crate::services::sandbox::{Bringing, Sandbox};
 
 /// Saved before a copy starts, and replaced when it ends. So it's only seen if that never happened.
 const CUT_OFF: &str = "The server stopped before all of them were copied. Try again.";
+
+const BUSY: &str = "The nano was working all the time. Try again when it's done.";
+
+/// What everyone reads but whoever runs the install.
+const FAILED: &str = "The files couldn't be brought over. Whoever set up Nanocrew can see why.";
 
 /// How long the files of a nano that's working wait for it.
 const WAIT_LIMIT: Duration = Duration::from_mins(30);
@@ -100,7 +105,7 @@ pub async fn progress(place: Place, sandbox: &Sandbox) -> laravel::Result<Progre
 }
 
 /// What a nano left on old computers that can be reached, if anything.
-pub async fn before(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<Option<Before>> {
+pub async fn before(nano: &Nano, viewer: Person, sandbox: &Sandbox) -> laravel::Result<Option<Before>> {
     let computers = computers_before(nano, sandbox).await?;
 
     if computers.is_empty() {
@@ -121,7 +126,16 @@ pub async fn before(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<Option<Be
     } else {
         State::Done
     };
-    let problem = computers.iter().find_map(|computer| computer.bring_problem.clone());
+    let mut problem = computers.iter().find_map(|computer| computer.bring_problem.clone());
+
+    // What a provider said can be about the account...
+    if problem
+        .as_deref()
+        .is_some_and(|problem| ![CUT_OFF, BUSY].contains(&problem))
+        && !User::runs_install(viewer.id()).await?
+    {
+        problem = Some(FAILED.to_owned());
+    }
 
     Ok(Some(Before {
         problem: problem.filter(|_| matches!(state, State::Waiting)),
@@ -156,7 +170,14 @@ pub async fn start_all(
         return Ok(Err(Refusal(problem)));
     }
 
-    start(old_computers(place).await?, owner.id, &sandbox, &runner, &feed).await
+    start(
+        old_computers(place).await?,
+        Some(owner.into()),
+        &sandbox,
+        &runner,
+        &feed,
+    )
+    .await
 }
 
 /// Bring over what one nano left behind.
@@ -167,16 +188,16 @@ pub async fn start_one(
     feed: Inject<Feed>,
 ) -> laravel::Result<Result<(), Refusal>> {
     let _changing = sandbox.changing().await;
-    let owner_id = nano.user_id;
     let computers = computers_before(&nano, &sandbox).await?;
     let computers = computers.into_iter().map(|computer| (nano.clone(), computer)).collect();
 
-    start(computers, owner_id, &sandbox, &runner, &feed).await
+    start(computers, None, &sandbox, &runner, &feed).await
 }
 
+/// Whoever asked for all of them hears how it goes, also for nanos of spaces they aren't in.
 async fn start(
     computers: Vec<(Nano, Computer)>,
-    owner_id: u64,
+    owner: Option<Person>,
     sandbox: &Inject<Sandbox>,
     runner: &Inject<Runner>,
     feed: &Inject<Feed>,
@@ -211,7 +232,7 @@ async fn start(
     }
 
     for job in &jobs {
-        feed.changed(job.nano.user_id, job.nano.id);
+        feed.changed(&job.nano);
     }
 
     let (sandbox, runner, feed) = (sandbox.clone(), runner.clone(), feed.clone());
@@ -221,7 +242,8 @@ async fn start(
         let mut passed = 0;
 
         while let Some(mut job) = line.pop_front() {
-            let (user_id, nano_id) = (job.nano.user_id, job.nano.id);
+            let nano = job.nano.clone();
+            let nano_id = nano.id;
             let worker = if runner.is_active(nano_id) {
                 None
             } else {
@@ -243,16 +265,16 @@ async fn start(
 
             passed = 0;
             job.bringing.start();
-            feed.changed(user_id, nano_id);
+            feed.changed(&nano);
 
             if let Err(error) = job.run(worker, &sandbox, &runner).await {
                 tracing::error!(nano_id, %error, "couldn't save how bringing files over went");
             }
 
-            feed.changed(user_id, nano_id);
+            feed.changed(&nano);
 
-            if owner_id != user_id {
-                feed.changed(owner_id, nano_id);
+            if let Some(owner) = owner {
+                feed.person_changed(owner);
             }
         }
 
@@ -281,7 +303,7 @@ impl Job {
 
                 brought.map_err(|error| explain(&error))
             }
-            None => Err("The nano was working all the time. Try again when it's done.".to_owned()),
+            None => Err(BUSY.to_owned()),
         };
 
         match brought {
@@ -356,10 +378,11 @@ pub async fn start_over(place: Place) -> laravel::Result<()> {
     Ok(())
 }
 
-/// The same for one nano, whose new computer was thrown away with what was brought to it.
+/// Forget how it went for one nano, whose new computer was thrown away. What was brought to it counts as
+/// brought, or anyone in its space could undo a reset that was meant to get rid of those files. A switch
+/// there and back starts it over.
 pub async fn start_over_for(nano: &Nano) -> laravel::Result<()> {
     update!(Computer::query().filter(Computer::sandbox.eq(nano.sandbox.as_str())) {
-        brought: None,
         brought_to: None,
         bring_problem: None,
         may_have_left: false,

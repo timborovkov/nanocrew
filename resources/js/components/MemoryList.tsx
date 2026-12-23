@@ -160,7 +160,7 @@ function Unchecked({ memory }: { memory: Memory }) {
         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-muted px-3 py-2">
             <p className="min-w-48 flex-1 text-body-sm text-muted-foreground">
                 Nobody checked this. The nano saved it after reading something from outside, such as
-                a web page.
+                a web page, or from someone else.
             </p>
             <Button variant="secondary" size="sm" disabled={processing} onClick={keep}>
                 Looks right
@@ -170,14 +170,17 @@ function Unchecked({ memory }: { memory: Memory }) {
 }
 
 /** Who wrote it last. */
-function useAuthor({ by_owner, author_id }: Memory): string {
+function useAuthor({ by_owner, writer, author_id }: Memory): string {
     const { crew, archived } = usePage<SharedProps>().props;
 
     if (by_owner) {
-        return 'You';
+        return writer ?? 'You';
     }
 
-    return [...crew, ...archived].find(({ id }) => id === author_id)?.name ?? 'A deleted nano';
+    const nano =
+        [...crew, ...archived].find(({ id }) => id === author_id)?.name ?? 'A deleted nano';
+
+    return writer ? `${nano}, for ${writer}` : nano;
 }
 
 interface EditMemoryProps {

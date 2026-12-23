@@ -6,6 +6,7 @@ use app::actions::places;
 use app::models::{Computer, ComputerPlace, Nano, Place, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::join;
 use laravel::db;
 use laravel::http::client::{self, Client};
 use laravel::model::create;
@@ -17,7 +18,7 @@ const KEY: &str = "a-secret-railway-token-wxyz";
 /// The owner of the install, with a nano.
 async fn owner() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
 
     Ok((user, nano))
 }
@@ -192,7 +193,7 @@ async fn a_switch_waits_for_nanos_that_are_working(app: Application) -> laravel:
     let sandbox = app.swap(Sandbox::fake());
     let (owner, nano) = owner().await?;
     let stranger = User::factory().create().await?;
-    let theirs = Nano::factory().for_(Nano::user, &stranger).create().await?;
+    let theirs = Nano::factory().of(&stranger).create().await?;
     let runner = laravel::resolve::<Runner>().await?;
 
     let working = runner.reserve(theirs.id);
@@ -874,6 +875,44 @@ async fn the_owner_hears_when_computers_belong_to_others(app: Application) -> la
     let refused = save_key(&app, &owner, "another-token-1234").await;
     refused.assert_invalid(&["account"]);
     assert!(refused.text().contains("1 of them belongs to someone else's nano"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nanos_of_a_shared_space_are_no_strangers(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (owner, _) = owner().await?;
+    let (ben, theirs) = self::owner().await?;
+    let runner = laravel::resolve::<Runner>().await?;
+    {
+        let _http = railway("one");
+        save_key(&app, &owner, KEY).await.assert_redirect();
+    }
+    let others = async |count: u64| {
+        app.get("/settings/computers")
+            .acting_as(&owner)
+            .await
+            .assert_inertia()
+            .equals("places.0.others", count);
+    };
+    sandbox.start(&theirs.sandbox).await?;
+    let _working = runner.reserve(theirs.id);
+
+    // Its name is only for the people in its space...
+    others(1).await;
+    let refused = choose(&app, &owner, "railway").await;
+    refused.assert_invalid(&["place"]);
+    assert!(refused.text().contains("Someone else's nano is working"));
+    assert!(!refused.text().contains(&theirs.name));
+
+    join(&owner, theirs.space_id).await?;
+    others(0).await;
+    let refused = choose(&app, &owner, "railway").await;
+    assert!(refused.text().contains(&format!("{} is working", theirs.name)));
+
+    // Being in a space with whoever runs the install doesn't make someone run it...
+    app.get("/settings/computers").acting_as(&ben).await.assert_not_found();
 
     Ok(())
 }

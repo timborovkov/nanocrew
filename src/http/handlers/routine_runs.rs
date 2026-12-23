@@ -6,11 +6,12 @@ use crate::models::{Routine, RoutinePolicy, User};
 
 /// Run a routine now.
 pub async fn store(Authenticated(user): Authenticated<User>, routine: Routine) -> laravel::Result<Redirect> {
-    user.authorize(RoutinePolicy::manage, &routine).await?;
+    user.authorize(RoutinePolicy::work, &routine).await?;
 
     match routine_runs::start(&routine).await? {
         Start::Started => {}
         Start::Busy => invalid!("run" => "It’s still busy with the last one."),
+        Start::Alone => invalid!("run" => "Take this routine over first."),
         Start::Archived => invalid!("run" => "This nano is archived. Restore it first."),
     }
 

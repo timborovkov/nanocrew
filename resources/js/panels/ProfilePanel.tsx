@@ -354,6 +354,7 @@ function Problem({ id, text, onReload }: { id: string; text: string; onReload: (
 }
 
 function MoreActions({ nano }: { nano: Nano }) {
+    const { mayDelete } = usePage<{ mayDelete: boolean }>().props;
     const [deleting, setDeleting] = useState(false);
     const idle = useWhenIdle(nano);
     const { working, refused, setRefused, whenIdle } = idle;
@@ -383,17 +384,19 @@ function MoreActions({ nano }: { nano: Nano }) {
                                 Archive
                             </DropdownMenuItem>
                         )}
-                        <DropdownMenuItem
-                            disabled={working}
-                            variant="destructive"
-                            onClick={() => {
-                                setRefused(false);
-                                setDeleting(true);
-                            }}
-                        >
-                            <Trash2Icon />
-                            Delete
-                        </DropdownMenuItem>
+                        {mayDelete && (
+                            <DropdownMenuItem
+                                disabled={working}
+                                variant="destructive"
+                                onClick={() => {
+                                    setRefused(false);
+                                    setDeleting(true);
+                                }}
+                            >
+                                <Trash2Icon />
+                                Delete
+                            </DropdownMenuItem>
+                        )}
                     </DropdownMenuContent>
                 </DropdownMenu>
             </div>
@@ -453,7 +456,9 @@ function DeleteNano({
 }: DeleteNanoProps) {
     const id = useId();
     const [keepMemory, setKeepMemory] = useState(false);
-    const { memoryFitsShared } = usePage<SharedProps & { memoryFitsShared: boolean }>().props;
+    const { memoryFitsShared, isShared } = usePage<
+        SharedProps & { memoryFitsShared: boolean; isShared: boolean }
+    >().props;
 
     return (
         <AlertDialog open={open} onOpenChange={onOpenChange}>
@@ -461,8 +466,8 @@ function DeleteNano({
                 <AlertDialogHeader>
                     <AlertDialogTitle>Delete {nano.name}?</AlertDialogTitle>
                     <AlertDialogDescription>
-                        This deletes its chat, its pages, its computer’s files and its screenshots.
-                        You can’t undo it.
+                        This deletes its chat, its pages, its computer’s files and its screenshots
+                        {isShared && ', for everyone in the space'}. You can’t undo it.
                     </AlertDialogDescription>
                 </AlertDialogHeader>
                 <div className="space-y-2">

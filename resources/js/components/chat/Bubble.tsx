@@ -10,9 +10,13 @@ import { cn } from '@/lib/utils';
 export interface Actions {
     nano: Pick<Nano, 'id' | 'name'>;
     /** Left out where messages can't be answered. */
-    onReply?: (message: Pick<Said, 'key' | 'by' | 'text' | 'files' | 'forwarded'>) => void;
+    onReply?: (
+        message: Pick<Said, 'key' | 'by' | 'writer' | 'text' | 'files' | 'forwarded'>,
+    ) => void;
     /** Go to the message with this key. Left out where none answers another. */
     onJump?: (key: string) => void;
+    /** Whether someone else, or something, comes right before it. */
+    first?: boolean;
 }
 
 interface BubbleProps extends Actions {
@@ -21,9 +25,21 @@ interface BubbleProps extends Actions {
     author?: string;
 }
 
-/** Something that was said, by the owner or the nano. */
+/** Something that was said, by a person or the nano. */
 export function Bubble({ entry, author, ...actions }: BubbleProps) {
-    const { key, by, text, files, forwarded, trigger, routine, skill, at, reply_to: quote } = entry;
+    const {
+        key,
+        by,
+        writer,
+        text,
+        files,
+        forwarded,
+        trigger,
+        routine,
+        skill,
+        at,
+        reply_to: quote,
+    } = entry;
     const { onReply } = actions;
 
     if (by === 'assistant') {
@@ -52,6 +68,7 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
         <UserBubble
             {...actions}
             name={key}
+            writer={writer}
             text={text}
             files={files}
             quote={quote}
@@ -102,6 +119,8 @@ export function HiddenRuns({ routine, runs }: Hidden) {
 
 interface UserBubbleProps extends Actions {
     name: string;
+    /** Who wrote it, if that's someone else. */
+    writer?: string | null;
     text: string;
     files: SentFile[];
     quote: Quote | null;
@@ -114,7 +133,9 @@ interface UserBubbleProps extends Actions {
 
 export function UserBubble({
     nano,
+    first,
     name,
+    writer,
     text,
     files,
     quote,
@@ -131,10 +152,15 @@ export function UserBubble({
             name={name}
             from="owner"
             text={text}
-            heading={forwarded && 'Forwarded'}
+            label={writer ? `Message from ${writer}` : undefined}
+            first={first}
+            heading={[first && writer, forwarded && 'Forwarded'].filter(Boolean).join(' · ')}
             quote={quote && onJump && <QuoteLine quote={quote} nano={nano.name} onJump={onJump} />}
             note={notes.join(', ')}
-            onReply={onReply && (() => onReply({ key: name, by: 'user', text, files, forwarded }))}
+            onReply={
+                onReply &&
+                (() => onReply({ key: name, by: 'user', writer, text, files, forwarded }))
+            }
         >
             {files.length > 0 && <Files nanoId={nano.id} files={files} />}
             {text && (

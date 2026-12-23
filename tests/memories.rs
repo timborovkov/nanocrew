@@ -6,10 +6,10 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, runs};
 use app::ai::NanoAgent;
 use app::models::{Memory, Nano, Trigger, User};
-use app::services::feed::{Feed, FeedEvent};
+use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::{Browser, Sandbox};
-use app::testing::owner;
+use app::testing::{owner, space_of};
 use laravel::ai::{Agent, Message, Reply};
 use laravel::db;
 use laravel::testing::prelude::*;
@@ -18,7 +18,7 @@ use laravel::testing::prelude::*;
 mod create_memories_table;
 
 async fn nano_of(user: &User) -> laravel::Result<Nano> {
-    let nano = Nano::factory().for_(Nano::user, user).create().await?;
+    let nano = Nano::factory().of(user).create().await?;
 
     open_conversation(&nano).await?;
 
@@ -27,7 +27,7 @@ async fn nano_of(user: &User) -> laravel::Result<Nano> {
 
 async fn save(nano: &Nano, text: &str) -> laravel::Result<Memory> {
     assert_eq!(
-        memories::save(nano.user_id, Some(nano.id), None, text).await?,
+        memories::save(nano.space_id, Some(nano.id), owner(nano).await?, text).await?,
         Saved::Done
     );
 
@@ -51,13 +51,20 @@ async fn call(nano: &Nano, tool: &str, arguments: serde_json::Value) -> laravel:
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
 
-    let chat = serde_json::to_value(chats::load(nano).await?)?;
+    let chat = serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?;
     let entries = chat["entries"].as_array().cloned().unwrap_or_default();
 
     Ok(entries
         .into_iter()
         .rfind(|entry| entry["tool"] == tool)
         .expect("a tool call"))
+}
+
+async fn by_nano(nano: &Nano) -> laravel::Result<memories::Author> {
+    Ok(memories::Author {
+        nano_id: Some(nano.id),
+        ..owner(nano).await?.into()
+    })
 }
 
 #[laravel::test]
@@ -99,7 +106,7 @@ async fn an_edit_does_not_overwrite_a_newer_version(app: Application) -> laravel
     let nano = nano_of(&user).await?;
     let memory = save(&nano, "Likes oats.").await?;
 
-    memories::correct(&memory, Some(nano.id), None, "Likes barley.").await?;
+    memories::correct(&memory, by_nano(&nano).await?, None, "Likes barley.").await?;
 
     app.patch(format!("/memories/{}", memory.id))
         .acting_as(&user)
@@ -119,7 +126,7 @@ async fn other_people_cannot_reach_memories(app: Application) -> laravel::Result
     let memory = save(&nano, "Likes oats.").await?;
     let url = format!("/memories/{}", memory.id);
 
-    memories::save(nano.user_id, None, None, "Lives in Turku.").await?;
+    memories::save(nano.space_id, None, owner(&nano).await?, "Lives in Turku.").await?;
 
     app.post(format!("/nanos/{}/memories", nano.id))
         .acting_as(&stranger)
@@ -149,7 +156,7 @@ async fn shared_memory_is_announced_to_its_owner(app: Application) -> laravel::R
     let user = User::factory().create().await?;
     let mut events = laravel::resolve::<Feed>().await?.subscribe();
 
-    app.post("/settings/memory")
+    app.post(format!("/spaces/{}/memories", space_of(&user)))
         .acting_as(&user)
         .json(json!({ "text": "Lives in Turku." }))
         .await
@@ -157,9 +164,9 @@ async fn shared_memory_is_announced_to_its_owner(app: Application) -> laravel::R
 
     let event = events.try_recv().expect("an event");
 
-    assert_eq!(event.user_id, user.id);
+    assert_eq!(event.audience, Audience::Space(space_of(&user)));
     assert!(matches!(event.event, FeedEvent::SharedChanged));
-    assert_eq!(memories::shared(user.id).await?[0].text, "Lives in Turku.");
+    assert_eq!(memories::shared(space_of(&user)).await?[0].text, "Lives in Turku.");
 
     Ok(())
 }
@@ -167,17 +174,20 @@ async fn shared_memory_is_announced_to_its_owner(app: Application) -> laravel::R
 #[laravel::test]
 async fn memory_keeps_no_duplicates_and_has_a_limit(_app: Application) -> laravel::Result<()> {
     let nano = nano_of(&User::factory().create().await?).await?;
-    let (user, owner) = (nano.user_id, Some(nano.id));
+    let (space, keeper, author) = (nano.space_id, Some(nano.id), owner(&nano).await?);
 
     save(&nano, "Likes oats.").await?;
-    assert_eq!(memories::save(user, owner, None, " Likes oats. ").await?, Saved::Known);
+    assert_eq!(
+        memories::save(space, keeper, author, " Likes oats. ").await?,
+        Saved::Known
+    );
 
     for number in 0..15 {
         save(&nano, &format!("{number:0>1000}")).await?;
     }
 
     assert_eq!(
-        memories::save(user, owner, None, &"x".repeat(1_000)).await?,
+        memories::save(space, keeper, author, &"x".repeat(1_000)).await?,
         Saved::Full
     );
     assert_eq!(memories::own(&nano).await?.len(), 16);
@@ -195,7 +205,7 @@ async fn a_nano_keeps_its_memory_in_order(app: Application) -> laravel::Result<(
     call(&nano, "remember", json!({ "fact": "Lives in Turku.", "shared": true })).await?;
 
     let own = memories::own(&nano).await?.remove(0);
-    let shared = memories::shared(user.id).await?.remove(0);
+    let shared = memories::shared(space_of(&user)).await?.remove(0);
 
     assert_eq!((own.author_id, own.by_owner), (Some(nano.id), false));
 
@@ -205,7 +215,7 @@ async fn a_nano_keeps_its_memory_in_order(app: Application) -> laravel::Result<(
         json!({ "id": shared.id, "fact": "Lives in Oulu." }),
     )
     .await?;
-    assert_eq!(memories::shared(user.id).await?[0].text, "Lives in Oulu.");
+    assert_eq!(memories::shared(space_of(&user)).await?[0].text, "Lives in Oulu.");
 
     let found = call(&nano, "recall_memory", json!({ "query": "where in oulu" })).await?;
     assert_eq!(found["output"]["value"]["matches"][0]["text"], "Lives in Oulu.");
@@ -236,12 +246,13 @@ async fn a_nano_does_not_undo_what_its_owner_just_changed(_app: Application) -> 
             .prompt("Go on")
             .on_step_start({
                 let memory = memory.clone();
+                let author = owner(&nano).await?;
 
                 move |_| {
                     let memory = memory.clone();
 
                     async move {
-                        memories::correct(&memory, None, None, "Allergic to oats.")
+                        memories::correct(&memory, author, None, "Allergic to oats.")
                             .await
                             .expect("a change");
                     }
@@ -271,8 +282,8 @@ async fn a_nano_cannot_touch_memory_that_is_not_its_own(_app: Application) -> la
     let stranger = nano_of(&User::factory().create().await?).await?;
 
     let private = save(&colleague, "Likes oats.").await?;
-    memories::save(stranger.user_id, None, None, "Likes oats too.").await?;
-    let foreign = memories::shared(stranger.user_id).await?.remove(0);
+    memories::save(stranger.space_id, None, owner(&stranger).await?, "Likes oats too.").await?;
+    let foreign = memories::shared(stranger.space_id).await?.remove(0);
 
     for memory in [&private, &foreign] {
         let corrected = call(&nano, "correct_memory", json!({ "id": memory.id, "fact": "Changed." })).await?;
@@ -380,7 +391,7 @@ async fn entries_full_of_tags_still_keep_to_the_limit(_app: Application) -> lara
         save(&nano, &format!("{number}{}", "<".repeat(390))).await?;
     }
     for number in 0..100 {
-        memories::save(nano.user_id, None, None, &format!("n{number}")).await?;
+        memories::save(nano.space_id, None, owner(&nano).await?, &format!("n{number}")).await?;
     }
 
     let message = sent(nano, "What now?").await?.pop().expect("a message");
@@ -407,7 +418,7 @@ async fn deleting_a_nano_can_leave_its_memory_to_the_others(app: Application) ->
             .await
             .assert_redirect_to("/");
 
-        assert_eq!(memories::shared(user.id).await?.len(), left);
+        assert_eq!(memories::shared(space_of(&user)).await?.len(), left);
         assert_eq!(Memory::query().count().await?, left as u64);
     }
 
@@ -421,7 +432,7 @@ async fn the_page_knows_whether_memory_fits_in_the_shared_one(app: Application) 
     let url = format!("/nanos/{}", nano.id);
 
     for number in 0..16 {
-        memories::save(user.id, None, None, &format!("{number:0>1000}")).await?;
+        memories::save(space_of(&user), None, &user, &format!("{number:0>1000}")).await?;
     }
     app.get(&url)
         .acting_as(&user)
@@ -453,6 +464,7 @@ async fn old_memory_text_becomes_entries_without_losing_any(_app: Application) -
         tx.schema()
             .alter("nanos", |table| {
                 table.text("memory").default("");
+                table.rename_column("creator_id", "user_id");
             })
             .await?;
         db::table("nanos").update(db::values! { memory: &old }).await?;

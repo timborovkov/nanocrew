@@ -4,6 +4,7 @@ use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use super::nano::for_members;
 use super::{ApprovalMode, GithubEvents, Nano, Timers, User, Words};
 
 /// The nano that work is really for. That goes by what this one may do too, or a nano could get
@@ -25,7 +26,8 @@ pub struct Routine {
     pub nano_id: u64,
     pub name: String,
     pub instruction: String,
-    /// Whether the nano wrote the instruction, and if so, whether it had read words from outside.
+    /// Whether the nano wrote the instruction, and whether it had read words from outside then. A person's
+    /// text has the second one too, from when someone else takes the routine over until they check it.
     #[default]
     pub written_by_nano: bool,
     #[default]
@@ -106,12 +108,22 @@ pub struct RoutinePolicy;
 
 #[policy]
 impl RoutinePolicy {
-    pub fn manage(user: &User, routine: &Routine) -> Access {
-        if user.id == routine.user_id {
-            Access::allow()
+    /// Everyone in its nano's space may stop, pause, delete or take over a routine.
+    pub async fn manage(user: &User, routine: &Routine) -> laravel::Result<Access> {
+        let nano = Nano::find_or_fail(routine.nano_id).await?;
+
+        for_members(user, nano.space_id).await
+    }
+
+    /// Only the one whose accounts and rules it uses may start it, or say what it does.
+    pub async fn work(user: &User, routine: &Routine) -> laravel::Result<Access> {
+        let access = Self::manage(user, routine).await?;
+
+        Ok(if access.allowed() && user.id != routine.user_id {
+            Access::deny("Take this routine over first.")
         } else {
-            Access::deny_as_not_found()
-        }
+            access
+        })
     }
 }
 

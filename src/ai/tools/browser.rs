@@ -18,12 +18,9 @@ pub async fn open_page(
 ) -> laravel::Result<Value> {
     agent.check(&call, "open_page", json!({ "address": address })).await?;
 
-    untrusted(
-        agent,
-        browser(agent, &sandbox)
-            .open_page(&agent.nano.sandbox, &address)
-            .await?,
-    )
+    let page = browser(agent, &sandbox).open_page(&agent.nano.sandbox, &address).await;
+
+    untrusted(agent, agent.used(page)?)
 }
 
 /// Read the page that's open in your browser again. Lists what you can click or type in, each with
@@ -32,7 +29,9 @@ pub async fn open_page(
 pub async fn read_page(agent: &NanoAgent, call: ToolContext, sandbox: Inject<Sandbox>) -> laravel::Result<Value> {
     agent.check(&call, "read_page", json!({})).await?;
 
-    untrusted(agent, browser(agent, &sandbox).read_page(&agent.nano.sandbox).await?)
+    let page = browser(agent, &sandbox).read_page(&agent.nano.sandbox).await;
+
+    untrusted(agent, agent.used(page)?)
 }
 
 /// Click something on the open page, then read the page again.
@@ -61,9 +60,9 @@ pub async fn click(
     };
     let page = browser(agent, &sandbox)
         .use_control(&agent.nano.sandbox, &target, Act::Click)
-        .await?;
+        .await;
 
-    untrusted(agent, page)
+    untrusted(agent, agent.used(page)?)
 }
 
 /// Type in a field on the open page, replacing what's there, then read the page again.
@@ -102,9 +101,9 @@ pub async fn type_text(
     let act = Act::Type { text: &text, submit };
     let page = browser(agent, &sandbox)
         .use_control(&agent.nano.sandbox, &target, act)
-        .await?;
+        .await;
 
-    untrusted(agent, page)
+    untrusted(agent, agent.used(page)?)
 }
 
 /// Take a screenshot of the open page for your owner. They see it in the chat. You don't, so use
@@ -116,7 +115,8 @@ pub async fn take_screenshot(agent: &NanoAgent, call: ToolContext, sandbox: Inje
     let screenshot = keep_screenshot(&agent.nano, browser(agent, &sandbox), |address| {
         agent.gate.refuses_page(address)
     })
-    .await?;
+    .await;
+    let screenshot = agent.used(screenshot)?;
 
     Ok(json!({
         "screenshot": screenshot.id,

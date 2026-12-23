@@ -74,7 +74,17 @@ function isFrom(entry: Entry, { id, run_id }: ToolUse): entry is ToolUse & { kin
 function isSameCall(saved: ToolUse, drafted: ToolUse): boolean {
     const isOver = saved.output !== null && drafted.output === null;
 
+    // What it says only shows once it's done, so there may be nothing to compare...
+    if (saved.private || drafted.private) {
+        return !isOver && saved.tool === drafted.tool;
+    }
+
     return !isOver && JSON.stringify(saved.arguments) === JSON.stringify(drafted.arguments);
+}
+
+/** What waits for whoever is looking. Other people's are only theirs to answer. */
+export function ownCards(cards: Card[]): Card[] {
+    return cards.filter(({ person }) => person === null);
 }
 
 /** What a chat needs its owner for. */
@@ -84,8 +94,10 @@ export function cardStatus(cards: Card[]): string {
 
 /** How a chat stands, in a word or two. */
 export function chatStatus({ cards, working, teamwork }: Chat): string {
-    if (cards.length > 0) {
-        return cardStatus(cards);
+    const own = ownCards(cards);
+
+    if (own.length > 0) {
+        return cardStatus(own);
     }
 
     if (working) {

@@ -48,7 +48,7 @@ describe('sections', () => {
 });
 
 test('a nano with its own model needs no main one', () => {
-    const none = { connection_id: null, name: null, server: null };
+    const none = { connection_id: null, name: null, server: null, server_is_closed: false };
     const nano = {
         id: 1,
         name: 'Pip',

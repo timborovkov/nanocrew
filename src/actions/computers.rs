@@ -7,7 +7,8 @@ use serde::Serialize;
 use tokio::time::{Instant, timeout_at};
 
 use super::bringing::Before;
-use crate::models::{Nano, Screenshot};
+use crate::models::{Nano, Person, Screenshot};
+use crate::services::controls::Controls;
 use crate::services::feed::FeedEvent;
 use crate::services::sandbox::{Browser, Folder, Sandbox, Stage};
 
@@ -24,6 +25,8 @@ const MOVED_FOR_DAYS: i64 = 30;
 pub struct Computer {
     state: State,
     browser: Browser,
+    /// Who else is using its browser. Until they're done, there's no picture of it.
+    used_by: Option<String>,
     /// Whether the browser lost its sign-ins, because it moved to where commands can't get to it.
     browser_moved: bool,
     screenshot: Option<Latest>,
@@ -64,7 +67,15 @@ struct Preview {
     text: Option<String>,
 }
 
-pub async fn load(nano: &Nano, sandbox: &Sandbox, folder: String, file: Option<String>) -> laravel::Result<Computer> {
+pub async fn load(
+    nano: &Nano,
+    viewer: impl Into<Person>,
+    sandbox: &Sandbox,
+    folder: String,
+    file: Option<String>,
+) -> laravel::Result<Computer> {
+    let viewer = viewer.into();
+    let used_by = laravel::resolve::<Controls>().await?.other_than(viewer, nano);
     // A container that hangs shouldn't leave the panel loading...
     let deadline = Instant::now() + PATIENCE;
     let status = async { tokio::join!(sandbox.is_running(&nano.sandbox), sandbox.browser()) };
@@ -90,11 +101,12 @@ pub async fn load(nano: &Nano, sandbox: &Sandbox, folder: String, file: Option<S
         state,
         browser,
         browser_moved: false,
-        screenshot,
+        screenshot: screenshot.filter(|_| used_by.is_none()),
+        used_by,
         folder,
         files: None,
         preview: None,
-        before: super::bringing::before(nano, sandbox).await?,
+        before: super::bringing::before(nano, viewer, sandbox).await?,
         error: None,
     };
 
@@ -125,7 +137,7 @@ pub async fn load(nano: &Nano, sandbox: &Sandbox, folder: String, file: Option<S
 
     match listed {
         Ok(Ok(files)) => computer.files = Some(files),
-        Ok(Err(failed)) => computer.error = Some(failed.to_string()),
+        Ok(Err(failed)) => computer.error = Some(super::places::told(failed, viewer).await.to_string()),
         Err(_) => {}
     }
 
@@ -138,11 +150,11 @@ pub async fn load(nano: &Nano, sandbox: &Sandbox, folder: String, file: Option<S
 }
 
 /// What to tell someone's pages when a computer begins to start, or is done with it. Nothing if it isn't
-/// one of theirs.
-pub async fn starting_changed(name: &str, user_id: u64) -> laravel::Result<Option<FeedEvent>> {
+/// in one of the spaces they're in.
+pub async fn starting_changed(name: &str, space_ids: &[u64]) -> laravel::Result<Option<FeedEvent>> {
     let nano = Nano::query()
         .filter(Nano::sandbox.eq(name))
-        .filter(Nano::user_id.eq(user_id))
+        .filter(Nano::space_id.is_in(space_ids))
         .first()
         .await?;
 

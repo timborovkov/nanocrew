@@ -2,7 +2,8 @@ use laravel::db;
 use laravel::model::update;
 
 use super::pages::{self, announce};
-use crate::models::{Page, PagePicture, PageRevision};
+use crate::actions::spaces;
+use crate::models::{Nano, Page, PagePicture, PageRevision};
 
 /// Where people with a link read a page. The key comes after it.
 pub const PATH: &str = "/p";
@@ -17,7 +18,7 @@ pub struct Shared {
 }
 
 /// Let anyone with the link read a page. They see this revision until its owner shares another one, or
-/// always the newest one if its owner wants that. Only an owner's request may call this, never a tool.
+/// always the newest one if its owner wants that. Only a person's request may call this, never a tool.
 pub async fn share(page: &Page, number: u32, follows: bool) -> laravel::Result<()> {
     db::transaction(async |_tx| {
         let mut page = Page::find(page.id).await?.ok_or_else(|| laravel::abort(404))?;
@@ -73,6 +74,12 @@ pub async fn open(key: &str) -> laravel::Result<Shared> {
         .first()
         .await?
         .ok_or_else(missing)?;
+
+    // A deleted space can take a while to be cleared, but nothing in it is there any more...
+    if !spaces::exists(Nano::find_or_fail(page.nano_id).await?.space_id).await? {
+        return Err(missing());
+    }
+
     let number = page.shared_revision.unwrap_or(page.revision);
     let revision = pages::revision(&page, number).await?.ok_or_else(missing)?;
 

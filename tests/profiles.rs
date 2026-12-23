@@ -2,13 +2,13 @@ use app::actions::nanos::open_conversation;
 use app::actions::runs;
 use app::models::{Color, Nano, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
-use app::testing::owner;
+use app::testing::{owner, space_of};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
 async fn nano() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
 
     open_conversation(&nano).await?;
 
@@ -21,7 +21,7 @@ async fn a_new_nano_gets_its_whole_profile(app: Application) -> laravel::Result<
 
     app.post("/nanos")
         .acting_as(&user)
-        .json(json!({ "name": "Pip", "role": "Note keeper", "job": "", "color": "teal", "glyph": 4 }))
+        .json(json!({ "space_id": space_of(&user), "name": "Pip", "role": "Note keeper", "job": "", "color": "teal", "glyph": 4 }))
         .await
         .assert_redirect();
 
@@ -103,7 +103,7 @@ async fn an_archived_nano_takes_no_work(app: Application) -> laravel::Result<()>
 
     create!(Run {
         nano: &nano,
-        user_id: nano.user_id,
+        user_id: nano.creator_id,
         trigger: Trigger::Message,
         status: RunStatus::Waiting,
         prompt: "Hi",

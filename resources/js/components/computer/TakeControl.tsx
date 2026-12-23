@@ -1,3 +1,4 @@
+import { usePage } from '@inertiajs/react';
 import { CameraIcon, KeyboardIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { ComponentProps, ReactNode, SubmitEvent } from 'react';
@@ -66,6 +67,7 @@ interface ControlsProps extends Pick<Props, 'nano' | 'request' | 'actions'> {
 }
 
 function Controls({ nano, request, actions, onClose }: ControlsProps) {
+    const { isShared } = usePage<{ isShared: boolean }>().props;
     const [screen, setScreen] = useState<OpenScreen | null>(null);
     const [ending, setEnding] = useState<Ending | null>(null);
     const [typing, setTyping] = useState(false);
@@ -81,7 +83,7 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
                     </DialogTitle>
                     <DialogDescription className="text-body-sm wrap-anywhere text-muted-foreground">
                         {request ??
-                            `${nano.name} waits until you’re done, and can use whatever you sign in to.`}
+                            `${nano.name} waits until you’re done. ${isShared ? 'It and everyone in this space' : 'It'} can use whatever you sign in to.`}
                         <span className="block">Never sign in to Nanocrew here.</span>
                     </DialogDescription>
                 </div>
@@ -120,18 +122,14 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
             {typing && screen && <TextForm onSend={screen.paste} />}
             <div className="relative flex min-h-0 flex-1 items-center justify-center bg-muted">
                 {ending ? (
-                    <div className="max-w-sm space-y-3 p-4 text-center">
-                        <p role="alert">{ending.reason}</p>
-                        <Button
-                            variant="secondary"
-                            onClick={() => {
-                                setExposed(exposed || ending.exposed === true);
-                                setEnding(null);
-                            }}
-                        >
-                            {ending.exposed ? 'Take control anyway' : 'Try again'}
-                        </Button>
-                    </div>
+                    <Ended
+                        ending={ending}
+                        isShared={isShared}
+                        onRetry={() => {
+                            setExposed(exposed || ending.exposed === true);
+                            setEnding(null);
+                        }}
+                    />
                 ) : (
                     <Screen
                         label={`${nano.name}’s browser`}
@@ -152,6 +150,32 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
                 {!screen && !ending && <Spinner aria-label="Connecting" />}
             </div>
         </>
+    );
+}
+
+interface EndedProps {
+    ending: Ending;
+    isShared: boolean;
+    onRetry: () => void;
+}
+
+/** Why someone doesn’t have control, and the way to it. */
+function Ended({ ending, isShared, onRetry }: EndedProps) {
+    return (
+        <div className="max-w-sm space-y-3 p-4 text-center">
+            <div role="alert" className="space-y-3">
+                <p>{ending.reason}</p>
+                {ending.exposed && isShared && (
+                    <p>
+                        It runs commands for others in this space too, so they may get to see what
+                        you type.
+                    </p>
+                )}
+            </div>
+            <Button variant="secondary" onClick={onRetry}>
+                {ending.exposed ? 'Take control anyway' : 'Try again'}
+            </Button>
+        </div>
     );
 }
 

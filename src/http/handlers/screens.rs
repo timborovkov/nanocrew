@@ -9,8 +9,9 @@ use laravel::{task, url};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, interval, sleep_until, timeout};
 
-use crate::actions::{approvals, routine_runs, waiting};
+use crate::actions::{approvals, places, routine_runs, spaces, waiting};
 use crate::models::{Nano, NanoPolicy, User};
+use crate::services::controls::Controls;
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
 use crate::services::sandbox::{Sandbox, ViewOnly};
@@ -73,12 +74,12 @@ pub async fn show(
         let Ok(mut socket) = socket.await else { return };
         let (code, reason) = match attend(&mut socket, &user, &nano, &runner, &sandbox, &purpose).await {
             Ok(code) => (code, String::new()),
-            Err(error) => (REFUSED, error.to_string()),
+            Err(error) => (REFUSED, places::told(error, &user).await.to_string()),
         };
 
         // Using it may have turned the computer on...
         if purpose.control {
-            feed.changed(nano.user_id, nano.id);
+            feed.changed(&nano);
         }
 
         let end = reason.floor_char_boundary(MAX_REASON_BYTES);
@@ -138,13 +139,13 @@ pub async fn attend(
             return Err(laravel::abort_with(409, "The computer is asleep."));
         }
 
-        return pass_on(socket, nano, sandbox, false).await;
+        return pass_on(socket, user, nano, sandbox, false).await;
     }
 
     let Some(worker) = runner.reserve(nano.id) else {
         return Err(laravel::abort_with(
             409,
-            "It’s busy, or its browser is open in another window. Stop it first, or wait until that’s done.",
+            "It’s busy, or someone is using its browser already. Try again when that’s done.",
         ));
     };
     let ended = use_screen(socket, user, nano, sandbox, purpose.exposed).await;
@@ -170,6 +171,9 @@ async fn use_screen(
         return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
     }
 
+    let _control = laravel::resolve::<Controls>().await?.take(nano, user);
+    laravel::resolve::<Feed>().await?.changed(nano);
+
     // Otherwise the browser would start again without them, and once more for the nano's next step...
     sandbox.block_hosts(&nano.sandbox, approvals::blocked_hosts(nano, user).await?);
     sandbox.start(&nano.sandbox).await?;
@@ -179,11 +183,37 @@ async fn use_screen(
     }
 
     waiting::browser_taken(nano).await?;
-    pass_on(socket, nano, sandbox, true).await
+    pass_on(socket, user, nano, sandbox, true).await
+}
+
+/// Connect someone to the screen for as long as they may use the nano. Watching ends when someone else
+/// takes control.
+async fn pass_on(
+    socket: &mut WebSocket,
+    user: &User,
+    nano: &Nano,
+    sandbox: &Sandbox,
+    control: bool,
+) -> laravel::Result<u16> {
+    let controls = laravel::resolve::<Controls>().await?;
+
+    tokio::select! {
+        // First, so nothing more is shown once someone has control, or they have left...
+        biased;
+        name = controls.until_taken(user, nano), if !control => {
+            Err(laravel::abort_with(409, format!("{name} is using the browser.")))
+        }
+        left = spaces::until_they_leave(user, nano.space_id) => {
+            left?;
+
+            Err(laravel::abort_with(404, "You can’t use this nano any more."))
+        }
+        ended = relay(socket, nano, sandbox, control) => ended,
+    }
 }
 
 /// Pass on what the screen shows and what the person does, until either is gone or time is up.
-async fn pass_on(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, control: bool) -> laravel::Result<u16> {
+async fn relay(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, control: bool) -> laravel::Result<u16> {
     let mut moves = sandbox.moves();
     let mut screen = sandbox.screen(&nano.sandbox, control).await?;
     let input = screen.input();

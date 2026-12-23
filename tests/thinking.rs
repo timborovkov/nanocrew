@@ -7,15 +7,14 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::skills::{self, Contents};
-use app::actions::{chats, groups, memories, runs};
+use app::actions::{chats, groups, memories, nano_choices, runs};
 use app::ai::MAX_STEPS;
-use app::models::{ModelConnection, Nano, Run, RunStatus, Trigger, User};
+use app::models::{ApprovalMode, ModelConnection, Nano, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{join, owner, space_of};
 use laravel::db;
 use laravel::http::client::{self, Request};
-use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
@@ -249,7 +248,7 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
 
 async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let factory = Nano::factory().for_(Nano::user, &user);
+    let factory = Nano::factory().of(&user);
     let nano = if trusted { factory.trusted() } else { factory }.create().await?;
     open_conversation(&nano).await?;
 
@@ -269,13 +268,13 @@ async fn say(nano: &Nano, message: &str) -> laravel::Result<()> {
 }
 
 async fn remembers(nano: &Nano, fact: &str) -> laravel::Result<()> {
-    memories::save(nano.user_id, Some(nano.id), None, fact).await?;
+    memories::save(nano.space_id, Some(nano.id), owner(nano).await?, fact).await?;
 
     Ok(())
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 /// Wait until the chat has this many entries.
@@ -349,17 +348,13 @@ async fn thinking_is_kept_while_nothing_before_it_changes(app: Application) -> l
 #[laravel::test]
 async fn memories_move_on_with_the_latest_message(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
-    let (user, mut nano) = nano(true).await?;
+    let (user, nano) = nano(true).await?;
     // Someone's own key goes another way than the server's...
     let connection = ModelConnection::factory()
         .for_(ModelConnection::user, &user)
         .create()
         .await?;
-    update!(nano {
-        model_connection_id: Some(connection.id),
-        model_name: Some("claude-a".to_owned()),
-    })
-    .await?;
+    nano_choices::set_model(&nano, &user, Some((connection.id, "claude-a".to_owned()))).await?;
     remembers(&nano, "Likes oats").await?;
     let (_http, seen) = claude(Vec::new());
 
@@ -513,7 +508,8 @@ async fn the_server_restarts_during_the_work(app: Application) -> laravel::Resul
     reach(&nano, 3).await?;
 
     // As if it died, with the run left as it was...
-    laravel::resolve::<Runner>().await?.stop(nano.id);
+    let run = Run::query().first_or_fail().await?;
+    laravel::resolve::<Runner>().await?.stop(nano.id, run.id);
     settle(&nano).await?;
     db::table("runs").update(db::values! { status: "running" }).await?;
     app.swap(Sandbox::fake());
@@ -572,16 +568,44 @@ async fn a_chat_that_was_stuck_goes_on(app: Application) -> laravel::Result<()> 
     Ok(())
 }
 
+#[laravel::test]
+async fn two_people_take_turns_with_one_nano(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (ann, nano) = nano(true).await?;
+    let ben = User::factory().create().await?;
+    join(&ben, nano.space_id).await?;
+    let connection = ModelConnection::factory()
+        .for_(ModelConnection::user, &ben)
+        .create()
+        .await?;
+    nano_choices::set_model(&nano, &ben, Some((connection.id, "claude-a".to_owned()))).await?;
+    nano_choices::set_mode(&nano, &ben, Some(ApprovalMode::Never)).await?;
+    remembers(&nano, "Likes oats").await?;
+    let turn = [vec![Think, Command("ls")], vec![Think, Say("Done.")]];
+    let (_http, seen) = claude([turn.clone(), turn.clone(), turn].concat());
+
+    for person in [&ann, &ben, &ann] {
+        runs::enqueue(&nano, person, Trigger::Message, "What's there?").await?;
+        settle(&nano).await?;
+    }
+
+    // Each turn keeps its own thinking and none from before, whoever that was for...
+    assert_all_went_well(&nano).await?;
+    assert_eq!(seen.thinking(), [vec![], vec![0], vec![], vec![2], vec![], vec![4]]);
+
+    Ok(())
+}
+
 /// Nanos that work together each have thinking of their own, also when one asks the other.
 #[laravel::test]
 async fn work_in_a_group_keeps_each_nanos_own_thinking(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
     let (user, pip) = nano(true).await?;
-    let scout = Nano::factory().for_(Nano::user, &user).trusted().create().await?;
+    let scout = Nano::factory().of(&user).trusted().create().await?;
     open_conversation(&scout).await?;
     remembers(&pip, "Likes oats").await?;
     remembers(&scout, "Likes tea").await?;
-    let group = groups::start(&user, "Launch", &[pip.id, scout.id])
+    let group = groups::start(space_of(&user), &user, "Launch", &[pip.id, scout.id])
         .await?
         .expect("a group");
     let (_http, seen) = claude(vec![

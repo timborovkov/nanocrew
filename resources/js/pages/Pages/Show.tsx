@@ -25,9 +25,11 @@ interface Props {
     nano: Nano;
     chat: Chat;
     services: Service[];
+    /** Whether this person may share, rename, restore and delete it. */
+    mayManage: boolean;
 }
 
-export default function Show({ page, shown, versions, nano, chat, services }: Props) {
+export default function Show({ page, shown, versions, nano, chat, services, mayManage }: Props) {
     const [chatOpen, setChatOpen] = useState(false);
     const [error, setError] = useState<string>();
     const isOld = shown.number !== page.revision;
@@ -78,27 +80,31 @@ export default function Show({ page, shown, versions, nano, chat, services }: Pr
                         shown={shown.number}
                         newest={page.revision}
                     />
-                    <PageMenu page={page} onError={setError} />
-                    <ShareButton page={page} shown={shown.number} nanoName={nano.name} />
+                    <PageMenu page={page} mayManage={mayManage} onError={setError} />
+                    {mayManage && (
+                        <ShareButton page={page} shown={shown.number} nanoName={nano.name} />
+                    )}
                 </header>
                 <div className="min-h-0 flex-1 overflow-y-auto print:overflow-visible">
                     <Problem text={error} className="border-b px-5 py-3 print:hidden" />
                     {isOld && (
                         <div className="flex flex-wrap items-center gap-2 border-b bg-card px-5 py-3 text-body print:hidden">
                             <p className="min-w-40 flex-1">This is version {shown.number}.</p>
-                            <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() =>
-                                    router.post(
-                                        `/pages/${page.id}/versions`,
-                                        { revision: shown.number },
-                                        { ...orSay(setError), preserveState: true },
-                                    )
-                                }
-                            >
-                                Restore it
-                            </Button>
+                            {mayManage && (
+                                <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={() =>
+                                        router.post(
+                                            `/pages/${page.id}/versions`,
+                                            { revision: shown.number },
+                                            { ...orSay(setError), preserveState: true },
+                                        )
+                                    }
+                                >
+                                    Restore it
+                                </Button>
+                            )}
                             <Link
                                 href={`/pages/${page.id}`}
                                 preserveState

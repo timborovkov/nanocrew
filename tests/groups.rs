@@ -1,13 +1,14 @@
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, group_chats, groups, runs};
+use app::actions::{chats, group_chats, groups, nano_choices, runs};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, Finding, Group, GroupMessage, Nano, Reviewed, Run, RunStatus, Seat, Skill, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::space_of;
 use laravel::ai::{Agent, Message, Reply};
 use laravel::db;
 use laravel::model::{create, update};
@@ -22,7 +23,7 @@ struct Crew {
 }
 
 async fn named(user: &User, name: &str) -> laravel::Result<Nano> {
-    let mut nano = Nano::factory().for_(Nano::user, user).create().await?;
+    let mut nano = Nano::factory().of(user).create().await?;
 
     update!(nano { name: name }).await?;
     open_conversation(&nano).await?;
@@ -34,7 +35,7 @@ async fn crew() -> laravel::Result<Crew> {
     let user = User::factory().create().await?;
     let pip = named(&user, "Pip").await?;
     let scout = named(&user, "Scout").await?;
-    let group = groups::start(&user, "Launch", &[pip.id, scout.id])
+    let group = groups::start(space_of(&user), &user, "Launch", &[pip.id, scout.id])
         .await?
         .expect("a group");
 
@@ -80,7 +81,7 @@ impl Crew {
     }
 
     async fn chat(&self) -> laravel::Result<Value> {
-        Ok(serde_json::to_value(group_chats::load(&self.group).await?)?)
+        Ok(serde_json::to_value(group_chats::load(&self.group, &self.user).await?)?)
     }
 
     /// Who said what in the group, oldest first.
@@ -311,7 +312,7 @@ async fn a_group_and_a_nanos_own_chat_are_separate(app: Application) -> laravel:
     runs::enqueue(&crew.pip, &crew.user, Trigger::Message, "Hi Pip").await?;
     crew.settle().await?;
 
-    let own = serde_json::to_value(chats::load(&crew.pip).await?)?;
+    let own = serde_json::to_value(chats::load(&crew.pip, &crew.user).await?)?;
     assert_eq!(own["entries"].as_array().map(Vec::len), Some(2));
     assert_eq!(own["entries"][0]["text"], "Hi Pip");
 
@@ -413,7 +414,7 @@ async fn an_approval_in_a_group_names_the_nano_and_leaves_its_own_chat_free(app:
     // It can still talk elsewhere...
     runs::enqueue(&crew.scout, &crew.user, Trigger::Message, "Hi").await?;
     crew.settle().await?;
-    let own = serde_json::to_value(chats::load(&crew.scout).await?)?;
+    let own = serde_json::to_value(chats::load(&crew.scout, &crew.user).await?)?;
     assert_eq!(own["entries"][1]["text"], "Hello.");
     assert_eq!(own["cards"], json!([]));
 
@@ -606,7 +607,7 @@ async fn join_then_wait(app: &Application, crew: &Crew) -> laravel::Result<()> {
 
 /// Say yes to what Pip waits for in its own chat.
 async fn approve(app: &Application, crew: &Crew) -> laravel::Result<()> {
-    let own = serde_json::to_value(chats::load(&crew.pip).await?)?;
+    let own = serde_json::to_value(chats::load(&crew.pip, &crew.user).await?)?;
 
     app.post(format!("/nanos/{}/approvals", crew.pip.id))
         .acting_as(&crew.user)
@@ -674,11 +675,8 @@ async fn stopping_a_group_leaves_a_message_the_nano_took_in_elsewhere(app: Appli
     join_then_wait(&app, &crew).await?;
 
     // Pip is trusted from here on, so its command in the group just runs...
-    let mut pip = crew.pip.clone();
-    update!(pip {
-        approval_mode: Some(ApprovalMode::Never)
-    })
-    .await?;
+    let pip = &crew.pip;
+    nano_choices::set_mode(pip, &crew.user, Some(ApprovalMode::Never)).await?;
     crew.say(&app, "@Pip list your files", &[]).await;
 
     while !crew.chat().await?["lines"].to_string().contains("run_command") {
@@ -743,7 +741,7 @@ async fn a_group_is_not_quiet_while_someone_waits_for_an_answer(app: Application
     assert_eq!(chat["quiet"], false);
 
     app.swap(Sandbox::fake());
-    let own = serde_json::to_value(chats::load(&rex).await?)?;
+    let own = serde_json::to_value(chats::load(&rex, &crew.user).await?)?;
     app.post(format!("/nanos/{}/approvals", rex.id))
         .acting_as(&crew.user)
         .json(json!({
@@ -807,10 +805,7 @@ async fn a_group_says_whose_computer_is_starting(app: Application) -> laravel::R
         .prevent_stray_prompts();
     let held = sandbox.hold_starts().await;
     let scout = &mut crew.scout;
-    update!(scout {
-        approval_mode: Some(ApprovalMode::Never)
-    })
-    .await?;
+    nano_choices::set_mode(scout, &crew.user, Some(ApprovalMode::Never)).await?;
 
     crew.say(&app, "@Scout list your files", &[]).await;
     tokio::time::timeout(Duration::from_secs(5), starts.recv())
@@ -910,7 +905,7 @@ async fn a_nano_whose_browser_is_in_use_starts_nothing_in_a_group(app: Applicati
     let runner = laravel::resolve::<Runner>().await?;
     let control = runner.reserve(crew.scout.id).expect("nobody else has it");
     crew.say(&app, "Hello everyone", &[]).await;
-    let other = groups::start(&crew.user, "Trip", &[crew.scout.id, rex.id])
+    let other = groups::start(space_of(&crew.user), &crew.user, "Trip", &[crew.scout.id, rex.id])
         .await?
         .expect("a group");
     assert_eq!(groups::members(&other).await?.len(), 2);
@@ -995,7 +990,7 @@ async fn one_nano_can_wait_in_several_places(app: Application) -> laravel::Resul
     crew.settle().await?;
 
     let here = crew.chat().await?["members"][1]["cards"].clone();
-    let own = serde_json::to_value(chats::load(&crew.scout).await?)?["cards"].clone();
+    let own = serde_json::to_value(chats::load(&crew.scout, &crew.user).await?)?["cards"].clone();
     let asks_for = |card: &Value| card["questions"][0]["arguments"]["command"].clone();
     assert_eq!(
         (asks_for(&here[0]), asks_for(&here[1]), asks_for(&own[0])),
@@ -1024,10 +1019,7 @@ async fn one_nano_can_wait_in_several_places(app: Application) -> laravel::Resul
 async fn a_page_made_in_a_group_shows_there(app: Application) -> laravel::Result<()> {
     let mut crew = crew().await?;
     let scout = &mut crew.scout;
-    update!(scout {
-        approval_mode: Some(ApprovalMode::Never)
-    })
-    .await?;
+    nano_choices::set_mode(scout, &crew.user, Some(ApprovalMode::Never)).await?;
     let page = json!({ "title": "Costs", "blocks": [{ "kind": "text", "text": "Ten euros." }] });
     let _fake = NanoAgent::fake()
         .script([Reply::call("make_page", page.clone()), Reply::text("Here it is.")])

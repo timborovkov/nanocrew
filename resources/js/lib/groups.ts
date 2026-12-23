@@ -1,5 +1,5 @@
 import type { Line as Shown } from '@/lib/activity';
-import { cardStatus, currentEntries, newestDraft } from '@/lib/chat';
+import { cardStatus, currentEntries, newestDraft, ownCards } from '@/lib/chat';
 import { addressed } from '@/lib/mentions';
 import { listNames } from '@/lib/teamwork';
 import type { Card, Draft, GroupChat, Line, Seated } from '@/lib/types';
@@ -52,14 +52,14 @@ export function isPassing(text: string, pass: string): boolean {
     return whole === pass || (started !== '' && pass.startsWith(started));
 }
 
-/** Everything a group needs its owner for, oldest first. */
+/** Everything a group needs someone for, oldest first. */
 export function cardsOf(members: Seated[]): Card[] {
     return members
         .flatMap(({ cards }) => cards)
         .toSorted((one, other) => one.message_id - other.message_id);
 }
 
-/** The nano behind each line that's shown, by the line's key. The owner's own have none. */
+/** The nano behind each line that's shown, by the line's key. What people wrote has none. */
 export function nanosOf(shown: Shown[], lines: Line[], members: Seated[]): Map<string, number> {
     const byEntry = new Map(lines.map(({ key, nano_id: id }) => [key, id]));
     const byRun = new Map(
@@ -162,16 +162,16 @@ export function reseat(members: number[], wanted: number[]): Reseating {
     };
 }
 
-/** Whether something is still going on, here or elsewhere for this group. */
+/** Whether something is going on that you can stop, here or elsewhere for this group. */
 export function isBusy({ members, teamwork }: GroupChat): boolean {
     return (
-        teamwork.waiting_for.length > 0 ||
-        members.some(({ working, cards }) => working || cards.length > 0)
+        teamwork.is_own ||
+        members.some(({ working, cards }) => working || ownCards(cards).length > 0)
     );
 }
 
 export function groupStatus({ members, teamwork }: GroupChat): string {
-    const cards = cardsOf(members);
+    const cards = ownCards(cardsOf(members));
 
     if (cards.length > 0) {
         return cardStatus(cards);

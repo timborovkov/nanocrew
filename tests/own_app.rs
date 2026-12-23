@@ -1,13 +1,13 @@
 use app::actions::nanos::open_conversation;
-use app::actions::runs;
+use app::actions::{chats, runs};
 use app::ai::NanoAgent;
 use app::models::{ApprovalMode, Nano, Trigger, User};
 use app::services::approvals::Site;
 use app::services::own_sites;
 use app::services::runner::Runner;
 use app::services::sandbox::{BROWSER_MARK, Sandbox};
+use app::testing::join;
 use laravel::ai::{self, Reply};
-use laravel::model::update;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 
@@ -65,8 +65,8 @@ async fn nobody_signs_in_from_a_nanos_browser(app: Application) -> laravel::Resu
 
 #[laravel::test]
 async fn a_sign_in_from_before_does_not_work_there(app: Application) -> laravel::Result<()> {
-    let nano = Nano::factory().create().await?;
-    let user = User::find_or_fail(nano.user_id).await?;
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
     let address = format!("/nanos/{}", nano.id);
 
     for path in [
@@ -92,43 +92,54 @@ async fn a_sign_in_from_before_does_not_work_there(app: Application) -> laravel:
 }
 
 #[laravel::test]
-async fn a_nano_is_told_not_to_open_nanocrew_where_its_owner_does(app: Application) -> laravel::Result<()> {
+async fn a_nano_is_told_not_to_open_nanocrew_where_anyone_in_its_space_does(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake_with_browser());
-    let mut user = User::factory().create().await?;
-    update!(user {
-        approval_mode: ApprovalMode::Never
-    })
-    .await?;
-    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let ann = User::factory()
+        .state(|user, _| user.approval_mode(ApprovalMode::Never))
+        .create()
+        .await?;
+    let (ben, stranger) = (User::factory().create().await?, User::factory().create().await?);
+    let nano = Nano::factory().of(&ann).create().await?;
+    join(&ben, nano.space_id).await?;
     open_conversation(&nano).await?;
-
-    // Not at `APP_URL`, but on their own network...
-    app.get("/")
-        .acting_as(&user)
-        .header("Host", "192.168.1.5:8000")
-        .await
-        .assert_ok();
-
-    let _fake = ai::fake()
-        .script::<NanoAgent>([
-            Reply::call("open_page", json!({ "address": "http://192.168.1.5:8000/login" })),
-            Reply::text("I can't."),
-        ])
-        .prevent_stray_prompts();
-    runs::enqueue(&nano, &user, Trigger::Message, "Hi").await?;
     let runner = laravel::resolve::<Runner>().await?;
-    for _ in 0..1500 {
-        if !runner.is_active(nano.id) {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
 
-    app.get(format!("/nanos/{}", nano.id))
-        .acting_as(&user)
-        .await
-        .assert_ok()
-        .assert_see("This is Nanocrew itself");
+    // Not at `APP_URL`, but on their own networks...
+    for (person, host, is_refused) in [
+        (&ann, "192.168.1.5:8000", true),
+        (&ben, "192.168.1.6:8000", true),
+        (&stranger, "192.168.1.7:8000", false),
+    ] {
+        app.get("/")
+            .acting_as(person)
+            .header("Host", host)
+            .follow_redirects()
+            .await
+            .assert_ok();
+
+        let _fake = ai::fake()
+            .script::<NanoAgent>([
+                Reply::call("open_page", json!({ "address": format!("http://{host}/login") })),
+                Reply::text("OK."),
+            ])
+            .prevent_stray_prompts();
+        runs::enqueue(&nano, &ann, Trigger::Message, "Hi").await?;
+        for _ in 0..1500 {
+            if !runner.is_active(nano.id) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        let chat = serde_json::to_value(chats::load(&nano, &ann).await?)?;
+        let entries = chat["entries"].as_array().expect("a list");
+        let used = entries.iter().rfind(|entry| entry["kind"] == "used").expect("a tool");
+        assert_eq!(
+            used.to_string().contains("This is Nanocrew itself"),
+            is_refused,
+            "{host}: {used}"
+        );
+    }
 
     Ok(())
 }
@@ -161,12 +172,12 @@ async fn everyone_has_their_own_addresses(_app: Application) {
     }
 
     assert_eq!(
-        own_sites::of(one),
+        own_sites::of(&[one]),
         [own.clone(), site("http://192.168.1.5:8000")].into()
     );
-    assert_eq!(own_sites::of(other), [own.clone()].into());
+    assert_eq!(own_sites::of(&[other]), [own.clone()].into());
 
-    let sites = own_sites::of(many);
+    let sites = own_sites::of(&[many]);
     assert_eq!(sites.len(), 21, "20 and the one in `APP_URL`");
     assert!(sites.contains(&own) && sites.contains(&site("http://10.0.0.0")));
 }

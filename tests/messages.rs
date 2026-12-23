@@ -4,12 +4,12 @@ use std::time::{Duration, Instant};
 use app::actions::memories;
 use app::actions::nanos::{Profile, hire, open_conversation};
 use app::actions::transcripts::Transcript;
-use app::actions::{chats, crew, runs};
+use app::actions::{chats, crew, nano_choices, runs};
 use app::ai::NanoAgent;
 use app::models::{ModelConnection, Nano, Run, RunStatus, Trigger, Upload, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::owner;
+use app::testing::{owner, space_of};
 use futures_util::StreamExt;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
@@ -35,7 +35,7 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
 
 async fn nano() -> laravel::Result<(User, Nano)> {
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).trusted().create().await?;
+    let nano = Nano::factory().of(&user).trusted().create().await?;
 
     open_conversation(&nano).await?;
 
@@ -50,7 +50,7 @@ fn called(name: &str) -> Profile {
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 /// Who said what, oldest first, leaving out commands.
@@ -122,14 +122,13 @@ async fn restore(app: &Application, user: &User, nano: &Nano) -> laravel::Result
 
 /// Pretend the server died. Whatever was running is left as it was.
 async fn crash(nano: &Nano, run: usize) -> laravel::Result<()> {
-    laravel::resolve::<Runner>().await?.stop(nano.id);
-    settle(nano).await?;
-
     let runs = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .order_by(Run::id.asc())
         .get()
         .await?;
+    laravel::resolve::<Runner>().await?.stop(nano.id, runs[run].id);
+    settle(nano).await?;
 
     db::table("runs")
         .filter(db::col("id").eq(runs[run].id))
@@ -333,7 +332,7 @@ async fn giving_up_on_a_run_releases_its_unanswered_messages(app: Application) -
 #[laravel::test]
 async fn messages_sent_during_an_approval_are_answered_right_away(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
     open_conversation(&nano).await?;
     app.swap(Sandbox::fake());
     let _fake = NanoAgent::fake()
@@ -439,17 +438,13 @@ fn answer_with(answers: Vec<client::FakeResponse>) -> (client::HttpFake, Arc<Mut
     (fake, requests)
 }
 
-async fn connect(user: &User, nano: &mut Nano) -> laravel::Result<()> {
+async fn connect(user: &User, nano: &Nano) -> laravel::Result<()> {
     let connection = ModelConnection::factory()
         .for_(ModelConnection::user, user)
         .create()
         .await?;
 
-    update!(nano {
-        model_connection_id: Some(connection.id),
-        model_name: Some("claude-a".to_owned()),
-    })
-    .await
+    nano_choices::set_model(nano, user, Some((connection.id, "claude-a".to_owned()))).await
 }
 
 async fn stop(app: &Application, user: &User, nano: &Nano) -> laravel::Result<()> {
@@ -617,16 +612,16 @@ async fn an_image_the_provider_refuses_is_not_sent_again(app: Application) -> la
 
 #[laravel::test]
 async fn an_image_a_connected_model_refuses_is_not_sent_again(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano().await?;
-    connect(&user, &mut nano).await?;
+    let (user, nano) = nano().await?;
+    connect(&user, &nano).await?;
 
     refuse_an_image(&app, &user, &nano).await
 }
 
 #[laravel::test]
 async fn a_wrong_key_is_not_blamed_on_an_image(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano().await?;
-    connect(&user, &mut nano).await?;
+    let (user, nano) = nano().await?;
+    connect(&user, &nano).await?;
     let _disk = storage::fake("local")?;
     app.swap(Sandbox::fake());
     let (_http, _) = answer_with(vec![refuses("API key not valid.")]);
@@ -671,8 +666,8 @@ async fn a_command_alone_does_not_answer_a_joined_message(app: Application) -> l
 
 #[laravel::test]
 async fn a_reply_that_breaks_off_does_not_answer_a_joined_message(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano().await?;
-    connect(&user, &mut nano).await?;
+    let (user, nano) = nano().await?;
+    connect(&user, &nano).await?;
     let sandbox = app.swap(Sandbox::fake_that_never_finishes());
     let (_http, _) = answer_with(vec![
         events(&calls_ls()),
@@ -702,7 +697,7 @@ async fn memory_goes_with_a_message_that_just_joined(app: Application) -> larave
         let subject = if number == 30 { "Zebras are named Zoe" } else { "Note" };
         let text = format!("{subject} {number}: {}", "something else ".repeat(12));
 
-        memories::save(nano.user_id, Some(nano.id), None, &text).await?;
+        memories::save(nano.space_id, Some(nano.id), owner(&nano).await?, &text).await?;
     }
 
     start_command(&nano).await?;
@@ -754,7 +749,9 @@ async fn archiving_holds_messages_until_the_owner_writes_again(app: Application)
         .reply("Back.")
         .prevent_stray_prompts();
 
-    db::table("nanos").update(db::values! { approval_mode: "ask" }).await?;
+    db::table("nano_choices")
+        .update(db::values! { approval_mode: "ask" })
+        .await?;
     start_command(&nano).await?;
     settle(&nano).await?;
 
@@ -900,13 +897,13 @@ async fn a_failure_after_a_stop_does_not_start_the_stopped_messages(app: Applica
 
 #[laravel::test]
 async fn a_message_without_a_model_waits_for_one(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano().await?;
+    let (user, nano) = nano().await?;
     let _disk = storage::fake("local")?;
     app.swap(Sandbox::fake());
     let (_http, requests) = answer_with(vec![events(&says("Hello!")), events(&says("Sure."))]);
 
     // Its key can't be read, as after a lost APP_KEY, so the run ends before it starts...
-    connect(&user, &mut nano).await?;
+    connect(&user, &nano).await?;
     let key = db::table("model_connections").value::<String>("encrypted_key").await?;
     db::table("model_connections")
         .update(db::values! { encrypted_key: "unreadable" })
@@ -1005,7 +1002,7 @@ async fn a_run_that_fails_during_a_stop_counts_as_stopped(app: Application) -> l
 #[laravel::test]
 async fn a_stopped_run_does_not_ask_for_approval(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
     open_conversation(&nano).await?;
     let sandbox = app.swap(Sandbox::fake());
     let _fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
@@ -1029,7 +1026,7 @@ async fn a_stopped_run_does_not_ask_for_approval(app: Application) -> laravel::R
 #[laravel::test]
 async fn held_messages_are_read_before_newer_ones(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
     open_conversation(&nano).await?;
     let sandbox = app.swap(Sandbox::fake_that_never_finishes());
     let fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
@@ -1232,8 +1229,8 @@ async fn files_have_limits(app: Application) -> laravel::Result<()> {
 #[laravel::test]
 async fn only_the_owner_gets_files_and_never_as_a_page(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let nano = hire(&user, called("Pip")).await?;
-    let other = hire(&user, called("Dot")).await?;
+    let nano = hire(&user, space_of(&user), called("Pip")).await?;
+    let other = hire(&user, space_of(&user), called("Dot")).await?;
     let stranger = User::factory().create().await?;
     let _disk = storage::fake("local")?;
     app.swap(Sandbox::fake());
@@ -1363,9 +1360,10 @@ async fn the_crew_list_takes_no_longer_as_chats_grow(_app: Application) -> larav
 
     for messages in [1_000, 50_000] {
         let user = User::factory().create().await?;
+        let space = space_of(&user);
 
         for _ in 0..3 {
-            let nano = Nano::factory().for_(Nano::user, &user).create().await?;
+            let nano = Nano::factory().of(&user).create().await?;
             open_conversation(&nano).await?;
             talk_long(&nano, messages).await?;
         }
@@ -1374,7 +1372,7 @@ async fn the_crew_list_takes_no_longer_as_chats_grow(_app: Application) -> larav
 
         for _ in 0..10 {
             let start = Instant::now();
-            let crew = serde_json::to_value(crew::load(&user).await?)?;
+            let crew = serde_json::to_value(crew::load(space, &user).await?)?;
             best = best.min(start.elapsed());
 
             assert_eq!(crew[2]["preview"], format!("Message {messages}"));

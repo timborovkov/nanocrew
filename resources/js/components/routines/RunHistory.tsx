@@ -19,7 +19,7 @@ export default function RunHistory({ routine, mode }: Props) {
             <h3 id="run-history" className="text-body font-medium">
                 Run history
             </h3>
-            {asksMore(routine, mode) && (
+            {!routine.owner && asksMore(routine, mode) && (
                 <p className="text-muted-foreground">
                     Nobody checked this routine, so it asks you for what Auto would normally allow.
                 </p>
@@ -27,7 +27,7 @@ export default function RunHistory({ routine, mode }: Props) {
             {routine.runs.length > 0 ? (
                 <ol className="divide-y border-y">
                     {routine.runs.map((run) => (
-                        <Run key={run.id} run={run} timezone={timezone} />
+                        <Run key={run.id} run={run} owner={routine.owner} timezone={timezone} />
                     ))}
                 </ol>
             ) : (
@@ -35,6 +35,13 @@ export default function RunHistory({ routine, mode }: Props) {
             )}
         </section>
     );
+}
+
+interface RunProps {
+    run: RoutineRun;
+    /** Whose routine it is, if that's someone else. */
+    owner: string | null;
+    timezone: string | null;
 }
 
 function startedBy({ webhook, github_event: event }: RoutineRun): string | undefined {
@@ -45,7 +52,7 @@ function startedBy({ webhook, github_event: event }: RoutineRun): string | undef
     return webhook ? 'Webhook' : undefined;
 }
 
-function Run({ run, timezone }: { run: RoutineRun; timezone: string | null }) {
+function Run({ run, owner, timezone }: RunProps) {
     const { started_at: start, status, expired, reached_limit: atLimit, result } = run;
     const state = atLimit && status === 'completed' ? 'Reached its limit' : RUN_STATES[status];
 
@@ -64,7 +71,7 @@ function Run({ run, timezone }: { run: RoutineRun; timezone: string | null }) {
             </div>
             {expired && (
                 <p className="text-warning">
-                    It asked for your OK, and stopped waiting after 30 minutes.
+                    It asked for {owner ? 'an' : 'your'} OK, and stopped waiting after 30 minutes.
                 </p>
             )}
             {result && <p className="line-clamp-4 wrap-anywhere text-muted-foreground">{result}</p>}

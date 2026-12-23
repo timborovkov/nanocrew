@@ -166,7 +166,6 @@ pub async fn make(
         }
 
         let mut page = create!(Page {
-            user_id: nano.user_id,
             nano: &nano,
             title: title,
             titled_after_outside: outside,
@@ -291,11 +290,11 @@ pub async fn pin(page: &Page, pinned: bool) -> laravel::Result<()> {
 }
 
 pub async fn delete(page: Page) -> laravel::Result<()> {
-    let (user_id, nano_id) = (page.user_id, page.nano_id);
+    let nano = Nano::find_or_fail(page.nano_id).await?;
 
     page.delete().await?;
 
-    tell(user_id, nano_id).await
+    tell(&nano).await
 }
 
 /// Add a revision, in the caller's transaction.
@@ -607,11 +606,11 @@ fn refused(reason: String) -> laravel::Error {
 }
 
 pub(super) async fn announce(page: &Page) -> laravel::Result<()> {
-    tell(page.user_id, page.nano_id).await
+    tell(&Nano::find_or_fail(page.nano_id).await?).await
 }
 
-async fn tell(user_id: u64, nano_id: u64) -> laravel::Result<()> {
-    laravel::resolve::<Feed>().await?.changed(user_id, nano_id);
+async fn tell(nano: &Nano) -> laravel::Result<()> {
+    laravel::resolve::<Feed>().await?.changed(nano);
 
     Ok(())
 }

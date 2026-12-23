@@ -10,6 +10,7 @@ pub mod mcp_tool;
 pub mod memory;
 pub mod model_connection;
 pub mod nano;
+pub mod nano_choice;
 pub mod page;
 pub mod person;
 pub mod push_subscription;
@@ -18,6 +19,7 @@ pub mod run;
 pub mod schedule;
 pub mod screenshot;
 pub mod skill;
+pub mod space;
 pub mod telegram;
 pub mod timer;
 pub mod upload;
@@ -37,6 +39,7 @@ pub use mcp_tool::{McpTool, Review, ToolRule};
 pub use memory::{Memory, MemoryPolicy};
 pub use model_connection::{ListedModel, ModelConnection, ModelConnectionPolicy, Provider};
 pub use nano::{Color, Nano, NanoPolicy, Notify};
+pub use nano_choice::NanoChoice;
 pub use page::{Page, PagePicture, PagePolicy, PageRevision};
 pub use person::Person;
 pub use push_subscription::{PushKey, PushMessage, PushSubscription, PushSubscriptionPolicy};
@@ -45,6 +48,7 @@ pub use run::{ChatId, Entry, Finding, Reviewed, Run, RunStatus, SkillBefore, Tri
 pub use schedule::{BadSchedule, Kind, MIN_MINUTES, Schedule, When};
 pub use screenshot::Screenshot;
 pub use skill::{Skill, SkillFile, SkillPolicy};
+pub use space::{Role, Space, SpaceInvite, SpaceInvitePolicy, SpaceMember, SpaceMemberPolicy, SpacePolicy};
 pub use telegram::{
     TelegramAccount, TelegramBot, TelegramBotPolicy, TelegramCard, TelegramCode, TelegramOutgoing, TelegramRequest,
 };

@@ -1,20 +1,18 @@
-use super::{ApprovalRule, Exchange, McpServer, Nano, Routine, Run, TelegramAccount, User};
+use super::{
+    ApprovalRule, Exchange, McpServer, ModelConnection, PushSubscription, Routine, Run, SpaceMember, TelegramAccount,
+    UsageRecord, User,
+};
 
 /// Whose models, keys, connections, rules and timezone count, and whose yes.
 ///
 /// It only comes from someone who is signed in, or from something that is theirs, such as a run. A nano
 /// doesn't have one, because more than one person may ask it for something.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Person(u64);
 
 impl Person {
     pub fn id(self) -> u64 {
         self.0
-    }
-
-    /// Whether what the nano itself is set to, such as its model, is this person's choice.
-    pub fn set_up(self, nano: &Nano) -> bool {
-        self.0 == nano.user_id
     }
 }
 
@@ -28,6 +26,12 @@ impl From<&User> for Person {
 impl From<&Run> for Person {
     fn from(run: &Run) -> Self {
         Self(run.user_id)
+    }
+}
+
+impl From<&SpaceMember> for Person {
+    fn from(member: &SpaceMember) -> Self {
+        Self(member.user_id)
     }
 }
 
@@ -53,6 +57,24 @@ impl From<&McpServer> for Person {
 impl From<&ApprovalRule> for Person {
     fn from(rule: &ApprovalRule) -> Self {
         Self(rule.user_id)
+    }
+}
+
+impl From<&UsageRecord> for Person {
+    fn from(record: &UsageRecord) -> Self {
+        Self(record.user_id)
+    }
+}
+
+impl From<&ModelConnection> for Person {
+    fn from(connection: &ModelConnection) -> Self {
+        Self(connection.user_id)
+    }
+}
+
+impl From<&PushSubscription> for Person {
+    fn from(subscription: &PushSubscription) -> Self {
+        Self(subscription.user_id)
     }
 }
 

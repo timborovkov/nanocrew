@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::{previews, runs};
-use crate::models::{Color, Nano, Run, RunStatus, User};
+use crate::models::{Color, Nano, Person, Run, RunStatus};
 
 const PREVIEW_CHARS: usize = 120;
 
@@ -42,16 +42,20 @@ pub struct Archived {
 pub enum Status {
     Ready,
     Working,
-    /// Its owner has to answer something.
+    /// For an answer from whoever is looking.
     Waiting,
     /// All it waits for is that its owner uses its browser.
     Takeover,
 }
 
 impl Status {
-    /// What these unfinished runs come to.
-    pub fn of<'a>(unfinished: impl IntoIterator<Item = &'a Run>) -> Self {
+    /// What these unfinished runs come to, for whoever is looking.
+    pub fn of<'a>(unfinished: impl IntoIterator<Item = &'a Run>, viewer: Person) -> Self {
         let mut found = Self::Ready;
+        // Someone else's card doesn't keep it from working...
+        let unfinished = unfinished
+            .into_iter()
+            .filter(|run| run.status != RunStatus::Waiting || Person::from(*run) == viewer);
 
         for run in unfinished {
             found = match (run.status, found) {
@@ -101,11 +105,10 @@ impl Latest {
     }
 }
 
-pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
-    let user_id = user.id;
-
+pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<Vec<Member>> {
+    let viewer = viewer.into();
     let nanos = Nano::query()
-        .filter(Nano::user_id.eq(user_id))
+        .filter(Nano::space_id.eq(space_id))
         .filter(Nano::archived_at.is_null())
         .order_by(Nano::id.asc())
         .get()
@@ -127,7 +130,7 @@ pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
                 WHERE messages.conversation_id = nanos.conversation_id
                     AND messages.role IN ('user', 'assistant') AND messages.content != ''
                 ORDER BY messages.id DESC LIMIT 1
-            ) FROM nanos WHERE nanos.user_id = {user_id}
+            ) FROM nanos WHERE nanos.space_id = {space_id}
         )"
     )
     .select_as()
@@ -153,7 +156,7 @@ pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
                 role: nano.role,
                 color: nano.color,
                 glyph: nano.glyph,
-                status: Status::of(runs),
+                status: Status::of(runs, viewer),
                 at: latest.as_ref().map(|message| message.created_at),
                 preview: latest.map_or_else(String::new, |message| message.preview()),
             }
@@ -161,9 +164,9 @@ pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
         .collect())
 }
 
-pub async fn archived(user: &User) -> laravel::Result<Vec<Archived>> {
+pub async fn archived(space_id: u64) -> laravel::Result<Vec<Archived>> {
     let nanos = Nano::query()
-        .filter(Nano::user_id.eq(user.id))
+        .filter(Nano::space_id.eq(space_id))
         .filter(!Nano::archived_at.is_null())
         .order_by(Nano::archived_at.desc())
         .get()

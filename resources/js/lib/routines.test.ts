@@ -32,7 +32,9 @@ const routine: Routine = {
     id: 1,
     name: 'News',
     instruction: 'Go.',
+    owner: null,
     unchecked: false,
+    by_nano: false,
     on_behalf: null,
     when: [],
     only_when: [],
@@ -41,6 +43,8 @@ const routine: Routine = {
     next_run_at: null,
     gave_up: false,
     over: false,
+    has_webhook: false,
+    has_github: false,
     webhook_id: null,
     webhook_version: 0,
     webhook_has_key: false,
@@ -62,14 +66,14 @@ test('a routine is on the run that has not ended', () => {
 
 test('the summary says what starts it', () => {
     expect(summarise(routine)).toBe('Only when you start it');
-    expect(summarise({ ...routine, webhook_id: 'a' })).toBe('Started by webhook');
-    expect(summarise({ ...routine, webhook_id: 'a', github_id: 'b' })).toBe(
+    expect(summarise({ ...routine, has_webhook: true })).toBe('Started by webhook');
+    expect(summarise({ ...routine, has_webhook: true, has_github: true })).toBe(
         'Started by webhook or GitHub',
     );
     expect(
         summarise({
             ...routine,
-            webhook_id: 'a',
+            has_webhook: true,
             when: [switchTo('hourly', NEW_WHEN)],
         }),
     ).toBe('Every hour, or by webhook');

@@ -3,7 +3,8 @@ import { SlidersHorizontalIcon } from 'lucide-react';
 import BarButton from '@/components/chat/BarButton';
 import ChatBar from '@/components/chat/ChatBar';
 import GroupFace from '@/components/groups/GroupFace';
-import { groupStatus } from '@/lib/groups';
+import { ownCards } from '@/lib/chat';
+import { cardsOf, groupStatus } from '@/lib/groups';
 import type { Group, GroupChat } from '@/lib/types';
 
 interface Props {
@@ -19,7 +20,7 @@ export default function GroupHeader({ group, chat, settingsOpen, onToggleSetting
             face={<GroupFace members={chat.members} className="size-6" />}
             name={group.name}
             status={groupStatus(chat)}
-            needsOwner={chat.members.some(({ cards }) => cards.length > 0)}
+            needsOwner={ownCards(cardsOf(chat.members)).length > 0}
         >
             <BarButton
                 icon={SlidersHorizontalIcon}

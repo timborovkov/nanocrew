@@ -8,6 +8,7 @@ import type { SharedProps } from '@/lib/types';
 /** Add a settings page here, and its route in `src/routes/web.rs`. */
 const PAGES: { href: string; label: string; forOwner?: boolean }[] = [
     { href: '/settings/appearance', label: 'Appearance' },
+    { href: '/settings/space', label: 'Space' },
     { href: '/settings/connections', label: 'Connections' },
     { href: '/settings/memory', label: 'Memory' },
     { href: '/settings/skills', label: 'Skills' },

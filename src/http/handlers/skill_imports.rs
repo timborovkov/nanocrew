@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use super::skills::{refuse, saved};
 use crate::actions::skill_imports::{self, Looked};
 use crate::actions::skills::{self, Author, Source};
+use crate::actions::spaces;
 use crate::models::User;
 
 const NOT_WHAT_YOU_SAW: &str = "This isn’t what you looked at. Look at it again first.";
@@ -36,7 +37,7 @@ pub struct NewImport {
 }
 
 /// Show what's behind a link. Nothing is saved.
-pub async fn create(Query(looking): Query<Looking>) -> laravel::Result<Page> {
+pub async fn create(Authenticated(user): Authenticated<User>, Query(looking): Query<Looking>) -> laravel::Result<Page> {
     let address = looking.address.unwrap_or_default();
     let link = address.clone();
 
@@ -44,6 +45,7 @@ pub async fn create(Query(looking): Query<Looking>) -> laravel::Result<Page> {
         "Settings/ImportSkill",
         props! {
             address => address,
+            nanos => spaces::choices(&user).await?,
             // Only when it's asked for, because the feed reloads other props often...
             looked => inertia::lazy(async move || look(link, looking.folder).await),
         },

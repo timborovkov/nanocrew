@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 
 use crate::actions::history;
 use crate::actions::skills::{self, Contents, read_name};
-use crate::actions::transcripts::Transcript;
+use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
-use crate::actions::{connections, delegation, unread_tools, uploads};
+use crate::actions::{connections, delegation, nano_choices, people, spaces, unread_tools, uploads};
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
@@ -93,6 +93,7 @@ impl Gate {
 
         // Within one run it never goes back, however much comes after it...
         now.outside |= kept.as_ref().is_some_and(|kept| kept.outside);
+        now.others |= kept.as_ref().is_some_and(|kept| kept.others);
 
         if let Some(told) = self.told.get() {
             for (name, tool) in &mut now.connected {
@@ -123,7 +124,7 @@ impl Gate {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&call.tool_call_id);
 
-        match (verdict, yes) {
+        let owner_said_yes = match (verdict, yes) {
             (Verdict::Refuse(reason), _) => Err(laravel::abort_with(403, reason)),
             (_, Some(Yes::Owner)) => {
                 self.visited
@@ -135,7 +136,12 @@ impl Gate {
             }
             (Verdict::Allow, _) | (Verdict::Review, Some(Yes::Model)) => Ok(false),
             (Verdict::Ask | Verdict::Review, _) => Err(laravel::abort_with(403, ASK_AGAIN)),
-        }
+        }?;
+
+        // If the server stops now, only this says that it began...
+        transcripts::started(nano, &call.tool_call_id).await?;
+
+        Ok(owner_said_yes)
     }
 
     /// Hold the run to the connected tools as the model was told about them. The `unread` ones, which
@@ -268,9 +274,9 @@ pub async fn mode(nano: &Nano, person: Person, run: Option<&Run>) -> laravel::Re
     }
 }
 
-/// A nano's own mode is the choice of whoever set it up, so anyone else gets the one of their account.
+/// The mode this person chose for a nano, or else for all of theirs.
 pub async fn own_mode(nano: &Nano, person: Person) -> laravel::Result<ApprovalMode> {
-    match nano.approval_mode.filter(|_| person.set_up(nano)) {
+    match nano_choices::of(nano, person).await?.approval_mode {
         Some(mode) => Ok(mode),
         None => Ok(User::find_or_fail(person.id()).await?.approval_mode),
     }
@@ -288,6 +294,13 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
         conversation_id: nano.conversation_id.clone(),
         ..Nano::find_or_fail(nano.id).await?
     };
+
+    // They may have left, or been removed, since the last step...
+    if spaces::role(person, nano.space_id).await?.is_none() {
+        return Err(RunFailure::no_longer_here().into());
+    }
+
+    let others = people::others_wrote(&nano, person, &Transcript::load(&nano).await?).await?;
     let run = match run_id {
         Some(id) => Run::find(id).await?,
         None => None,
@@ -304,9 +317,11 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
                 effect: rule.effect,
             })
             .collect(),
-        outside: has_outside_content(&nano).await?,
+        outside: others || has_outside_content(&nano).await?,
+        others: others || spaces::has_been_shared(nano.space_id).await?,
         connected: connected_tools(&nano, person, run.as_ref()).await?,
-        own_sites: own_sites::of(person.id()),
+        // Its browser is everyone's here, so it could be signed in as any of them...
+        own_sites: own_sites::of(&spaces::member_ids(nano.space_id).await?),
         awaits_takeover: waiting::has_takeover(&nano).await?,
     })
 }
@@ -341,7 +356,8 @@ async fn connected_tools(
     Ok(connected)
 }
 
-/// Whether a stranger may have written anything the model is about to read.
+/// Whether a stranger may have written anything the model is about to read. What someone else who
+/// uses the nano wrote depends on who it works for, so `people::others_wrote` says that.
 ///
 /// This is worked out from the saved conversation each time, so a restart can't lose it. It clears
 /// only once outside content is out of the model's sight. The transcript covers twice as many
@@ -492,6 +508,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
     }
 
     let pending = transcript.pending_approvals();
+    let writers = people::writers(&transcript.every_run()).await?;
     let elsewhere = waiting::elsewhere(nano, run).await?;
     let standing = gate.refresh(nano).await?;
     let mut reviewed = Vec::with_capacity(pending.len());
@@ -504,7 +521,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
         let finding = match verdict {
             Verdict::Allow => Finding::Allowed,
             Verdict::Refuse(reason) => Finding::Refused(reason),
-            _ if transcript.was_refused(&call.tool, &call.arguments, TURNED_DOWN) => {
+            _ if transcript.was_refused(&call.tool, &call.arguments, TURNED_DOWN, run.into(), &writers) => {
                 Finding::Refused(TURNED_DOWN_BEFORE.into())
             }
             _ if same.iter().any(|other| other.is_owners) => Finding::Refused(ALREADY_ASKED.into()),
@@ -621,6 +638,7 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhe
         }
     };
     let words = OwnerWords {
+        described_by_others: nano.is_described_by_others(run.into()),
         unanswered: elsewhere
             .iter()
             .map(|other| json!({ "tool": other.call.tool, "arguments": other.call.arguments }))
@@ -665,9 +683,11 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
     let mut started: Vec<u64> = Vec::new();
 
     // What the owner wrote for a routine is what they ask of its run, and what they wrote to one nano
-    // is what they ask of those it asks...
+    // is what they ask of those it asks. A routine they took over from someone else says what that
+    // person wanted, until they've checked it...
     for source in &origin {
-        let is_asked = source.is_owners_words() || source.trigger == Trigger::Routine && !source.written_by_nano;
+        let is_theirs = !source.written_by_nano && !source.written_after_outside;
+        let is_asked = source.is_owners_words() || source.trigger == Trigger::Routine && is_theirs;
 
         if is_asked {
             started.push(source.id);
@@ -1171,6 +1191,7 @@ mod tests {
                 mode,
                 rules: Vec::new(),
                 outside: false,
+                others: false,
                 connected: HashMap::new(),
                 own_sites: HashSet::new(),
                 awaits_takeover: false,

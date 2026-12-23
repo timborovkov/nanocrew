@@ -13,7 +13,7 @@ interface Props {
     mode: ApprovalMode;
 }
 
-/** What a nano wrote that may be a stranger's idea or another nano's, for its owner to read and vouch for. */
+/** What may be a stranger's idea, someone else's or another nano's, for its owner to read and vouch for. */
 export default function UncheckedRoutine({ routine, mode }: Props) {
     const { id, name, instruction, only_when, github_events: github } = routine;
     const { transform, post, processing, errors, setError } = useForm({ instruction: '' });
@@ -34,8 +34,10 @@ export default function UncheckedRoutine({ routine, mode }: Props) {
         <section aria-label="Not checked" className="space-y-3 rounded-xl border p-3 text-body-sm">
             {routine.unchecked && (
                 <p className="text-muted-foreground">
-                    Nobody checked this. The nano wrote it after reading something from outside,
-                    such as a web page. {UNTIL_CHECKED[mode]}
+                    {routine.by_nano
+                        ? 'Nobody checked this. The nano wrote it after reading something from outside, such as a web page, or from someone else.'
+                        : 'You haven’t checked this. Someone else wrote it before you took it over.'}{' '}
+                    {UNTIL_CHECKED[mode]}
                 </p>
             )}
             {routine.on_behalf && (
