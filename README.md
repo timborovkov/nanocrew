@@ -61,7 +61,7 @@ To use a ChatGPT plan, choose ChatGPT plan under Add provider and sign in. This 
 
 Everyone has a space of their own, with its nanos, chats and memory. In Settings, under Space, an owner can invite people with a link. A link lets one person in, for seven days, and they can make an account with it while sign-up is closed.
 
-Everyone in a space can use its nanos and see their chats, files and what their browsers are signed in to. What someone writes goes to the AI provider of whoever the nano works for next. A nano works with the key, connected services and rules of the person who wrote to it, and only they can answer what it asks.
+Everyone in a space can use its nanos and see their chats, files and what their browsers are signed in to. What someone writes goes to the AI provider of whoever the nano works for next. A nano works with the key, connected services and rules of the person who wrote to it, and only they can answer what it asks. Memory is per space: what a nano saves for one person, the others' work there sees too, marked as someone else's.
 
 Set up [email](https://laravel.com/rust/docs/mail) with `MAIL_MAILER` to send invites from Nanocrew too.
 
