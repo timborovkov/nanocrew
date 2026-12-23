@@ -24,5 +24,6 @@ pub mod shared_memories;
 pub mod stops;
 pub mod timezones;
 pub mod uploads;
+pub mod usage;
 pub mod vouches;
 pub mod webhooks;
