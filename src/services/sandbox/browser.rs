@@ -4,12 +4,13 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use laravel::http::client::reqwest::Url;
+use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::docker::{Docker, unavailable};
-use super::screen::SCREEN;
+use super::screen::{SCREEN, SCREEN_TAKEN, TAKEN};
 use super::{Mode, Sandbox};
 
 /// Goes with everything a page may have written, because whoever made the page wrote it.
@@ -21,7 +22,16 @@ pub const UNTRUSTED: &str =
 pub const BROWSER_MARK: &str = "NanocrewComputer";
 
 /// Chromium runs as its own user, away from the nano's files. See `docker/computer/Dockerfile`.
-pub(super) const AS_BROWSER: [&str; 4] = ["--user", "browser", "--workdir", "/home/browser"];
+///
+/// What a nano installs is never looked for, or a command could put its own program in the place of ours.
+pub(super) const AS_BROWSER: [&str; 6] = [
+    "--user",
+    "browser",
+    "--workdir",
+    "/home/browser",
+    "--env",
+    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+];
 
 /// Get ready to use agent-browser, with a screen of its own that `screen.rs` shows.
 ///
@@ -33,27 +43,44 @@ pub(super) const AS_BROWSER: [&str; 4] = ["--user", "browser", "--workdir", "/ho
 /// form, image or socket. It takes them only when it starts, so when they change, agent-browser
 /// starts it again and the open page is gone. The same goes for `BROWSER_MARK`, so one that was open
 /// from before it had that starts again too.
+///
+/// Any program on the computer could use a port, so nothing here may open one. `docker/computer` has what
+/// takes care of that, for Chromium and for agent-browser. An older image doesn't. Never put an address on
+/// a command line either, because commands can see those.
 const PREPARE: &str = "\
     pid=$(cat .agent-browser/default.pid 2>/dev/null)
     if [ \"$(cat \"/proc/$pid/comm\" 2>/dev/null)\" != agent-browser ]; then
         pkill -KILL -x -u browser chromium
-        rm -f profile/Singleton*
+        rm -rf profile/Singleton* .tmp
         # Or it would ask whether to open its old pages again...
         sed -i 's/\"exit_type\":\"Crashed\"/\"exit_type\":\"Normal\"/' profile/Default/Preferences 2>/dev/null
     fi
     [ -z \"$BLOCKED\" ] || export AGENT_BROWSER_ARGS=\"${AGENT_BROWSER_ARGS:+$AGENT_BROWSER_ARGS,}--host-resolver-rules=$BLOCKED\"
+    # An image may have set this, and it would go before ours...
+    unset AGENT_BROWSER_USER_AGENT
     version=$(\"${AGENT_BROWSER_EXECUTABLE_PATH:-chromium}\" --version 2>/dev/null | grep -oE '[0-9]+' | head -n 1)
     agent=\"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)\"
     agent=\"$agent Chrome/${version:-150}.0.0.0 Safari/537.36 $MARK/1\"
     export AGENT_BROWSER_ARGS=\"${AGENT_BROWSER_ARGS:+$AGENT_BROWSER_ARGS,}--user-agent=$agent\"
-    export AGENT_BROWSER_PROFILE=/home/browser/profile";
+    export AGENT_BROWSER_PROFILE=/home/browser/profile
+    mkdir -p -m 700 .tmp
+    export TMPDIR=/home/browser/.tmp
+    ours=/usr/local/lib/nanocrew
+    [ ! -d $ours ] || export AGENT_BROWSER_EXECUTABLE_PATH=$ours/chromium LD_PRELOAD=$ours/no_ports.so";
+
+/// Only one script at a time gets the browser ready or uses it, or they'd close it for each other. Commands
+/// can't get to this file, so none can keep it. Whatever a script starts must let go of it (`8>&-`), because
+/// agent-browser stays.
+const TAKE_TURNS: &str = "\
+    exec 8>.turn
+    flock 8";
 
 /// Does what's asked, and remembers the page. A browser that isn't used for a while closes, and its
 /// owner may only take over after that.
 const BROWSE: &str = "\
-    agent-browser batch \"$@\" --json --omit-command
+    agent-browser batch \"$@\" --json --omit-command 8>&-
     code=$?
-    page=$(timeout 5 agent-browser get url 2>/dev/null </dev/null)
+    page=$(timeout 5 agent-browser get url 2>/dev/null </dev/null 8>&-)
     case $page in http*) printf %s \"$page\" >.last-page ;; esac
     exit $code";
 
@@ -543,7 +570,7 @@ impl Sandbox {
         let blocked = self.browser_rules(name);
         let settings = [AS_BROWSER.as_slice(), &["--env", &blocked]].concat();
         let script = using_browser(BROWSE);
-        let (_, answer) = docker
+        let (code, answer) = docker
             .run_script(
                 name,
                 &settings,
@@ -554,6 +581,10 @@ impl Sandbox {
             )
             .await?;
 
+        if answer.is_empty() && code == Some(SCREEN_TAKEN) {
+            return Err(laravel::abort_with(409, TAKEN));
+        }
+
         serde_json::from_slice(&answer).map_err(|error| {
             tracing::debug!(%error, "the browser's answer made no sense");
             laravel::abort_with(
@@ -561,6 +592,23 @@ impl Sandbox {
                 "The browser didn't answer. The page may be too heavy for this computer.",
             )
         })
+    }
+
+    /// Whether the nano's commands are kept away from its browser, on a computer that was started. With an
+    /// older image they can see and use it, whatever its owner types there included.
+    pub async fn keeps_browser_apart(&self, name: &str) -> laravel::Result<bool> {
+        match &self.mode {
+            Mode::Docker(docker) => docker.is_apart(name).await,
+            Mode::Fake(fake) => Ok(!fake.is_exposed()),
+        }
+    }
+
+    /// When the browser of a computer that's on left its old sign-ins behind, if it did.
+    pub async fn browser_moved_at(&self, name: &str) -> laravel::Result<Option<Timestamp>> {
+        match &self.mode {
+            Mode::Docker(docker) => docker.browser_moved_at(name).await,
+            Mode::Fake(fake) => Ok(fake.browser_moved_at()),
+        }
     }
 
     pub(super) async fn with_browser(&self) -> laravel::Result<&Docker> {
@@ -583,7 +631,7 @@ impl Sandbox {
 
 /// A script that uses the browser.
 pub(super) fn using_browser(script: &str) -> String {
-    format!("MARK={BROWSER_MARK}\n{SCREEN}\n{PREPARE}\n{script}")
+    format!("MARK={BROWSER_MARK}\n{SCREEN}\n{TAKE_TURNS}\n{PREPARE}\n{script}")
 }
 
 fn digest(parts: &[&str]) -> String {

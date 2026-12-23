@@ -187,11 +187,20 @@ async fn open(nano: &Nano) -> laravel::Result<Vec<Run>> {
         .await
 }
 
+/// Whether a nano's browser may have been used since its owner was asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moved {
+    No,
+    /// Only a command ran, and whether that gets to the browser depends on the computer's image.
+    IfCommandsCan,
+    Yes,
+}
+
 /// Make room for `run` in the conversation: set aside every other step that waits, and bring its own
 /// back if its owner answered it. Call it in the transaction that uses up the answer.
 ///
-/// Returns whether anyone may have used the browser since its owner was asked.
-pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<bool> {
+/// Returns what may have used the browser since its owner was asked.
+pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<Moved> {
     let others: Vec<_> = open(nano)
         .await?
         .into_iter()
@@ -216,17 +225,24 @@ pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<bool> {
         && let Some(step) = Step::load(nano, message_id).await?
     {
         let hands_over = step.message.tool_calls().any(|call| call.name == "request_takeover");
-        let browser_moved = run.browser_taken || hands_over || used_browser_since(nano, message_id).await?;
+        let moved =
+            if run.browser_taken || hands_over || called_since(nano, message_id, &Declared::MOVE_THE_BROWSER).await? {
+                Moved::Yes
+            } else if called_since(nano, message_id, &[Declared::COMMAND]).await? {
+                Moved::IfCommandsCan
+            } else {
+                Moved::No
+            };
 
         // Otherwise nothing came after it, so it's the latest step already...
         if step.set_aside().is_some() {
             step.move_to_the_end(nano).await?;
         }
 
-        return Ok(browser_moved);
+        return Ok(moved);
     }
 
-    Ok(false)
+    Ok(Moved::No)
 }
 
 /// Remember that a nano's owner takes control of its browser. Call it before they can do anything
@@ -242,10 +258,10 @@ pub async fn browser_taken(nano: &Nano) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn used_browser_since(nano: &Nano, message_id: u64) -> laravel::Result<bool> {
+async fn called_since(nano: &Nano, message_id: u64, tools: &[&str]) -> laravel::Result<bool> {
     let conversation_id = nano.conversation_id.as_str();
     // A call has its tool's name in quotes. Text can't, because the quotes would be escaped there...
-    let tools = Declared::MOVE_THE_BROWSER.map(|tool| format!("\"{tool}\"")).to_vec();
+    let tools: Vec<_> = tools.iter().map(|tool| format!("\"{tool}\"")).collect();
     let tools = serde_json::to_string(&tools)?;
     let calls = db::query!(
         "SELECT COUNT(*) FROM agent_conversation_messages AS messages, json_each({tools}) AS tools

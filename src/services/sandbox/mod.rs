@@ -1,7 +1,8 @@
 //! Each nano's computer: a Docker container it runs commands in, keeps files in and browses with.
 //!
-//! The nano controls everything inside its container, even the programs our own scripts use there.
-//! So whatever comes out is untrusted, always limited in size, and never decides anything out here.
+//! The nano controls its files and what it runs, and with an image that doesn't keep its browser apart,
+//! even the programs our own scripts use there. So whatever comes out is untrusted, always limited in
+//! size, and never decides anything out here.
 
 mod browser;
 mod docker;
@@ -21,6 +22,7 @@ use laravel::config::Section;
 use laravel::container::singleton;
 use laravel::http::client::Client;
 use laravel::prelude::Inject;
+use laravel::time::Timestamp;
 use serde::Serialize;
 
 pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
@@ -203,6 +205,20 @@ impl Sandbox {
     pub fn show_page(&self, page: Page) {
         if let Mode::Fake(fake) = &self.mode {
             fake.show_page(page);
+        }
+    }
+
+    /// Make a fake computer one with an older image, whose commands can get to its browser.
+    pub fn expose_browser(&self) {
+        if let Mode::Fake(fake) = &self.mode {
+            fake.expose_browser();
+        }
+    }
+
+    /// Make it look like a fake computer moved to an image that keeps its browser apart.
+    pub fn move_browser(&self, at: Timestamp) {
+        if let Mode::Fake(fake) = &self.mode {
+            fake.move_browser(at);
         }
     }
 

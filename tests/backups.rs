@@ -873,7 +873,9 @@ async fn a_restore_that_fails_says_why_and_cleans_up() -> laravel::Result<()> {
     assert_eq!(made.len(), 2, "{calls}");
     for volume in made {
         assert!(
-            calls.contains(&format!("volume rm --force {volume} {volume}-browser\n")),
+            calls.contains(&format!(
+                "volume rm --force {volume} {volume}-browser {volume}-profile\n"
+            )),
             "{calls}"
         );
     }
@@ -936,9 +938,10 @@ async fn computers_of_nanos_that_are_not_in_the_backup_stay() -> laravel::Result
     assert!(said.contains(&later.sandbox), "{said}");
     assert!(!docker.calls().contains(&later.sandbox), "{}", docker.calls());
     assert!(
-        docker
-            .calls()
-            .contains(&format!("volume rm --force {0} {0}-browser\n", nano.sandbox)),
+        docker.calls().contains(&format!(
+            "volume rm --force {0} {0}-browser {0}-profile\n",
+            nano.sandbox
+        )),
         "{}",
         docker.calls()
     );
@@ -1335,7 +1338,14 @@ struct Volume(String);
 impl Drop for Volume {
     fn drop(&mut self) {
         let _ = Command::new("docker")
-            .args(["volume", "rm", "--force", &self.0, &format!("{}-browser", self.0)])
+            .args([
+                "volume",
+                "rm",
+                "--force",
+                &self.0,
+                &format!("{}-browser", self.0),
+                &format!("{}-profile", self.0),
+            ])
             .output();
     }
 }
