@@ -84,6 +84,7 @@ pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> larave
                     .status(RunStatus::Steered)
                     .prompt_saved(true)
                     .message_id(Some(message_id))
+                    .joined(Some(steering.run_id))
                     .await?;
             }
         }
@@ -120,6 +121,7 @@ pub async fn release(nano: &Nano) -> laravel::Result<()> {
             .status(RunStatus::Queued)
             .prompt_saved(false)
             .message_id(None::<u64>)
+            .joined(None::<u64>)
             .await?;
     }
 

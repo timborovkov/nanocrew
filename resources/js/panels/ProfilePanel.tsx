@@ -40,7 +40,7 @@ import { MODE_IDS, MODES } from '@/lib/approvals';
 import { afterSave, isChanged, isStale, type } from '@/lib/edit';
 import type { Edit } from '@/lib/edit';
 import { inBackground, inTurn } from '@/lib/saves';
-import type { ApprovalMode, Nano, SharedProps } from '@/lib/types';
+import type { ApprovalMode, Nano, Notify, SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 const stay = { preserveScroll: true, preserveState: true };
@@ -89,6 +89,7 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
                 />
             </div>
             <Approvals nano={nano} />
+            <Notifications nano={nano} />
             <NanoModel nano={nano} />
             <NanoUsage nano={nano} />
             <Instructions nano={nano} />
@@ -124,6 +125,40 @@ function Approvals({ nano }: { nano: Nano }) {
                     </SelectTrigger>
                     <SelectContent>
                         {Object.entries(choices).map(([id, label]) => (
+                            <SelectItem key={id} value={id}>
+                                {label}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+            )}
+        </Field>
+    );
+}
+
+const NOTIFY: Record<Notify, string> = {
+    everything: 'Everything',
+    questions: 'Only when it needs me',
+    nothing: 'Nothing',
+};
+
+function Notifications({ nano }: { nano: Nano }) {
+    return (
+        <Field
+            label="Notifications"
+            hint="Never about a chat you’re looking at. Turn them on in Settings, under Notifications."
+        >
+            {(control) => (
+                <Select
+                    items={NOTIFY}
+                    value={nano.notify}
+                    onValueChange={(next) => next && saveChoice(nano, { notify: next })}
+                >
+                    <SelectTrigger {...control} className="w-full">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {Object.entries(NOTIFY).map(([id, label]) => (
                             <SelectItem key={id} value={id}>
                                 {label}
                             </SelectItem>

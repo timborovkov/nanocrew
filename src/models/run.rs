@@ -31,6 +31,8 @@ pub struct Run {
     pub steers: bool,
     /// Where the message is in the conversation, once an earlier run has taken it in.
     pub message_id: Option<u64>,
+    /// The run that did.
+    pub joined: Option<u64>,
     /// The owner said stop, but the run hasn't ended yet. A restart shouldn't pick it up again.
     #[default]
     pub stopping: bool,
@@ -47,6 +49,9 @@ pub struct Run {
     /// Only because it could see something that did, and may repeat it.
     #[default]
     pub repeats_outside: bool,
+    /// The owner passed on a message that someone else wrote.
+    #[default]
+    pub forwarded: bool,
     pub attempts: u32,
     /// The routine it belongs to, and what that was called at the time.
     pub routine_id: Option<u64>,
@@ -80,6 +85,13 @@ pub struct Run {
     pub updated_at: Timestamp,
     #[belongs_to]
     pub nano: BelongsTo<Nano>,
+}
+
+impl Run {
+    /// Whether its message is what the owner wrote. One they passed on is a stranger's.
+    pub fn is_owners_words(&self) -> bool {
+        self.trigger.is_owner() && !self.forwarded
+    }
 }
 
 /// What asked for a run.

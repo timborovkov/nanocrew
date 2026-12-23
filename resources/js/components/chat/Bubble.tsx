@@ -10,14 +10,14 @@ import { cn } from '@/lib/utils';
 interface Actions {
     nano: Nano;
     /** Left out while the nano can't be written to. */
-    onReply?: (message: Pick<Said, 'key' | 'by' | 'text' | 'files'>) => void;
+    onReply?: (message: Pick<Said, 'key' | 'by' | 'text' | 'files' | 'forwarded'>) => void;
     /** Go to the message with this key. */
     onJump: (key: string) => void;
 }
 
 /** Something that was said, by the owner or the nano. */
 export function Bubble({ entry, ...actions }: Actions & { entry: Said }) {
-    const { key, by, text, files, trigger, routine, at, reply_to: quote } = entry;
+    const { key, by, text, files, forwarded, trigger, routine, at, reply_to: quote } = entry;
     const { onReply } = actions;
 
     if (by === 'assistant') {
@@ -42,7 +42,14 @@ export function Bubble({ entry, ...actions }: Actions & { entry: Said }) {
     return trigger === 'recovery' ? (
         <p className="chat-note">The server restarted, so it picked up where it left off.</p>
     ) : (
-        <UserBubble {...actions} name={key} text={text} files={files} quote={quote} />
+        <UserBubble
+            {...actions}
+            name={key}
+            text={text}
+            files={files}
+            quote={quote}
+            forwarded={forwarded}
+        />
     );
 }
 
@@ -90,6 +97,7 @@ interface UserBubbleProps extends Actions {
     text: string;
     files: SentFile[];
     quote: Quote | null;
+    forwarded?: boolean;
     /** Whether the nano hasn't read it yet. It's an outline until then. */
     queued?: boolean;
 }
@@ -100,6 +108,7 @@ export function UserBubble({
     text,
     files,
     quote,
+    forwarded = false,
     queued = false,
     onReply,
     onJump,
@@ -109,9 +118,10 @@ export function UserBubble({
             name={name}
             from="owner"
             text={text}
+            heading={forwarded && 'Forwarded'}
             quote={quote && <QuoteLine quote={quote} nano={nano.name} onJump={onJump} />}
             note={queued ? 'Not read yet' : undefined}
-            onReply={onReply && (() => onReply({ key: name, by: 'user', text, files }))}
+            onReply={onReply && (() => onReply({ key: name, by: 'user', text, files, forwarded }))}
         >
             {files.length > 0 && <Files nanoId={nano.id} files={files} />}
             {text && (

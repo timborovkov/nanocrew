@@ -13,7 +13,8 @@ interface Props {
 
 /** Which message the one being written answers, with a way out. */
 export default function ReplyChip({ id, reply, nano, onCancel }: Props) {
-    const who = reply.by === 'user' ? 'yourself' : writer(reply.by, nano);
+    const own = reply.forwarded ? 'a forwarded message' : 'yourself';
+    const who = reply.by === 'user' ? own : writer(reply.by, nano);
 
     return (
         <div className="flex items-center gap-2 px-1.5 pt-1 pb-1.5 text-body-sm text-muted-foreground">

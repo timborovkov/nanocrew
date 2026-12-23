@@ -12,6 +12,8 @@ export interface SharedProps {
 
 export type ApprovalMode = 'ask' | 'auto' | 'never';
 
+export type Notify = 'everything' | 'questions' | 'nothing';
+
 /** What a rule is about: a tool by its name, or a site. */
 export interface RuleTarget {
     kind: 'tool' | 'site';
@@ -73,6 +75,8 @@ export interface Nano {
     glyph: number;
     /** When it asks first, or null to follow the account. */
     approval_mode: ApprovalMode | null;
+    /** What its owner hears while they're not looking. */
+    notify: Notify;
     archived_at: string | null;
     model_connection_id: number | null;
     model_name: string | null;
@@ -132,7 +136,7 @@ export interface SentFile {
 export interface Quote {
     key: string;
     /** Null once it's gone. */
-    original: { by: Said['by']; text: string } | null;
+    original: { by: Said['by']; forwarded: boolean; text: string } | null;
 }
 
 export interface Said {
@@ -143,6 +147,8 @@ export interface Said {
     trigger: 'message' | 'recovery' | 'routine';
     /** The routine it belongs to. */
     routine?: string | null;
+    /** Someone else wrote it, and its owner passed it on. */
+    forwarded?: boolean;
     files: SentFile[];
     /** The message this one answers. */
     reply_to: Quote | null;
@@ -355,6 +361,8 @@ export interface Routine {
     unchecked: boolean;
     when: When;
     active: boolean;
+    /** Whether what it comes to also goes to Telegram. */
+    to_telegram: boolean;
     next_run_at: string | null;
     /** It was paused because it kept failing. */
     gave_up: boolean;

@@ -5,6 +5,7 @@ import { useState } from 'react';
 import Chat from '@/components/chat/Chat';
 import { Button } from '@/components/ui/button';
 import type { Chat as ChatData, Nano, Service } from '@/lib/types';
+import { useWatching } from '@/lib/watching';
 import { PANELS } from '@/panels';
 
 export default function Show({
@@ -17,6 +18,7 @@ export default function Show({
     services: Service[];
 }) {
     const [openPanel, setOpenPanel] = useState<string | null>(null);
+    useWatching(nano.id);
     const panel = PANELS.find(({ id }) => id === openPanel);
 
     return (

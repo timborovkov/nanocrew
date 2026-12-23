@@ -330,7 +330,7 @@ pub async fn elsewhere(nano: &Nano, run: &Run) -> laravel::Result<Vec<Elsewhere>
     for other in open(nano).await?.into_iter().filter(|other| other.id != run.id) {
         if let Some(step) = Step::load(nano, other.waits_in.unwrap_or_default()).await? {
             let is_marked = other.outside || unread_tools::were_told(&[other.id]).await?;
-            let is_owners = other.trigger.is_owner() && !is_marked;
+            let is_owners = other.is_owners_words() && !is_marked;
 
             calls.extend(step.pending().into_iter().map(|call| Elsewhere {
                 version: approvals::version_asked_about(&other, &call.id),

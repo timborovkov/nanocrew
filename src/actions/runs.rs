@@ -14,6 +14,7 @@ use crate::actions::approvals::{self, Gate, Settled, Sight};
 use crate::actions::deliveries::{self, Delivery};
 use crate::actions::history;
 use crate::actions::nanos::PARTICIPANT;
+use crate::actions::notices;
 use crate::actions::replies::Original;
 use crate::actions::routine_runs;
 use crate::actions::steering::{self, Steering};
@@ -69,12 +70,10 @@ pub async fn enqueue(nano: &Nano, trigger: Trigger, prompt: &str) -> laravel::Re
 /// follows the words. A nano's tool gets it from `Gate::has_outside`, and anything else from
 /// `approvals::has_outside_content`.
 pub async fn enqueue_carrying(nano: &Nano, trigger: Trigger, prompt: &str, outside: bool) -> laravel::Result<Run> {
-    let seen = Sight {
-        outside,
-        ..Sight::default()
-    };
+    let mut work = Work::new(trigger, prompt);
+    work.seen.outside = outside;
 
-    queue(nano, trigger, prompt, &[], seen, None).await
+    queue(nano, &work, &[]).await
 }
 
 pub async fn enqueue_with_files(
@@ -83,7 +82,7 @@ pub async fn enqueue_with_files(
     prompt: &str,
     files: &[UploadedFile],
 ) -> laravel::Result<Run> {
-    queue(nano, trigger, prompt, files, Sight::default(), None).await
+    queue(nano, &Work::new(trigger, prompt), files).await
 }
 
 /// `enqueue_with_files`, for a message from the owner that answers another one in the chat. If that
@@ -94,46 +93,69 @@ pub async fn enqueue_reply(
     files: &[UploadedFile],
     original: &Original,
 ) -> laravel::Result<Run> {
-    let seen = original.sight(nano).await?;
+    let work = Work {
+        seen: original.sight(nano).await?,
+        reply_to: Some(&original.key),
+        ..Work::new(Trigger::Message, prompt)
+    };
 
-    queue(nano, Trigger::Message, prompt, files, seen, Some(&original.key)).await
+    queue(nano, &work, files).await
 }
 
-async fn queue(
-    nano: &Nano,
-    trigger: Trigger,
-    prompt: &str,
-    files: &[UploadedFile],
-    seen: Sight,
-    reply_to: Option<&str>,
-) -> laravel::Result<Run> {
-    let kept = uploads::keep(nano, files).await?;
+/// What a run is for.
+pub struct Work<'a> {
+    pub trigger: Trigger,
+    pub prompt: &'a str,
+    /// What was in sight of whoever wrote the prompt, so it may hold a stranger's words.
+    pub seen: Sight,
+    /// Whether the prompt is a message someone else wrote and the owner passed on.
+    pub forwarded: bool,
+    /// The key of the message it answers.
+    pub reply_to: Option<&'a str>,
+}
 
-    let queued = db::transaction(async |_tx| {
-        // It may have been archived since the caller loaded it...
-        if Nano::find_or_fail(nano.id).await?.archived_at.is_some() {
-            return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
+impl<'a> Work<'a> {
+    pub fn new(trigger: Trigger, prompt: &'a str) -> Self {
+        Self {
+            trigger,
+            prompt,
+            seen: Sight::default(),
+            forwarded: false,
+            reply_to: None,
         }
+    }
+}
 
-        let run = create!(Run {
-            nano: nano,
-            trigger: trigger,
-            status: RunStatus::Queued,
-            prompt: prompt,
-            prompt_saved: false,
-            steers: trigger == Trigger::Message && steering::allowed(nano).await?,
-            outside: seen.outside,
-            reply_to: reply_to.map(ToOwned::to_owned),
-            attempts: 0,
-        })
-        .await?;
+/// Save work together with its files. Do it in a transaction, and call `start` once that's done.
+pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> laravel::Result<Run> {
+    // It may have been archived since the caller loaded it...
+    if Nano::find_or_fail(nano.id).await?.archived_at.is_some() {
+        return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
+    }
 
-        uploads::attach(nano, &run, &kept).await?;
-        unread_tools::carry_over(&run, &seen.runs).await?;
-
-        Ok(run)
+    let run = create!(Run {
+        nano: nano,
+        trigger: work.trigger,
+        status: RunStatus::Queued,
+        prompt: work.prompt,
+        prompt_saved: false,
+        steers: work.trigger == Trigger::Message && steering::allowed(nano).await?,
+        outside: work.seen.outside || work.forwarded,
+        forwarded: work.forwarded,
+        reply_to: work.reply_to.map(ToOwned::to_owned),
+        attempts: 0,
     })
-    .await;
+    .await?;
+
+    uploads::attach(nano, &run, kept).await?;
+    unread_tools::carry_over(&run, &work.seen.runs).await?;
+
+    Ok(run)
+}
+
+async fn queue(nano: &Nano, work: &Work<'_>, files: &[UploadedFile]) -> laravel::Result<Run> {
+    let kept = uploads::keep(nano, files).await?;
+    let queued = db::transaction(async |_tx| save(nano, work, &kept).await).await;
 
     if queued.is_err() {
         uploads::discard(&kept).await;
@@ -155,8 +177,23 @@ pub async fn answer(
     answer: impl Into<Answer>,
 ) -> laravel::Result<bool> {
     let answer = answer.into();
+    let answered = record_answer(nano, message_id, calls, answer).await?;
 
-    let answered = db::transaction(async |_tx| {
+    if answered {
+        // Other pages show the rules too...
+        if answer == Answer::Always {
+            connections::tell(nano.user_id).await?;
+        }
+
+        start(nano).await?;
+    }
+
+    Ok(answered)
+}
+
+/// The part of `answer` that belongs in a transaction. Call `start` once that's done.
+pub async fn record_answer(nano: &Nano, message_id: u64, calls: &[String], answer: Answer) -> laravel::Result<bool> {
+    db::transaction(async |_tx| {
         let waiting = Run::query()
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::status.eq(RunStatus::Waiting))
@@ -195,18 +232,7 @@ pub async fn answer(
 
         Ok(true)
     })
-    .await?;
-
-    if answered {
-        // Other pages show the rules too...
-        if answer == Answer::Always {
-            connections::tell(nano.user_id).await?;
-        }
-
-        start(nano).await?;
-    }
-
-    Ok(answered)
+    .await
 }
 
 /// A nano's runs that haven't ended yet, oldest first.
@@ -224,6 +250,14 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
 ///
 /// Messages the nano hasn't read stay in the chat. It reads them when the owner writes again.
 pub async fn stop(nano: &Nano) -> laravel::Result<()> {
+    let is_running = record_stop(nano).await?;
+
+    end_stopped(nano, is_running).await
+}
+
+/// The part of `stop` that belongs in a transaction. Returns whether a run has to end, for
+/// `end_stopped` once that's done.
+pub async fn record_stop(nano: &Nano) -> laravel::Result<bool> {
     let running = db::transaction(async |_tx| {
         // These may have joined a run that a restart put back in the queue...
         steering::let_go(nano).await?;
@@ -252,8 +286,12 @@ pub async fn stop(nano: &Nano) -> laravel::Result<()> {
     })
     .await?;
 
+    Ok(running > 0)
+}
+
+pub async fn end_stopped(nano: &Nano, is_running: bool) -> laravel::Result<()> {
     // Without a run to end, the stop would hit the next one instead...
-    if running > 0 {
+    if is_running {
         laravel::resolve::<Runner>().await?.stop(nano.id);
     }
 
@@ -294,10 +332,16 @@ pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
         // Without a time, a routine's would wait forever...
         let waiting_since = run.waiting_since.or_else(|| Some(laravel::now().timestamp()));
 
-        return update!(run {
-            status: RunStatus::Waiting,
-            approved: None,
-            waiting_since,
+        return db::transaction(async |_tx| {
+            update!(run {
+                status: RunStatus::Waiting,
+                approved: None,
+                waiting_since,
+            })
+            .await?;
+
+            // Nobody heard about it if the server died just before that...
+            notices::asked(run.id, &nano).await
         })
         .await;
     }
@@ -344,10 +388,13 @@ async fn finish(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str>) 
         routine_runs::ended(run, status).await?;
 
         if stopping || status == RunStatus::Stopped {
-            steering::let_go(nano).await
+            steering::let_go(nano).await?;
         } else {
-            steering::release(nano).await
+            steering::release(nano).await?;
         }
+
+        // Last, because by now it's clear which messages this run has answered...
+        notices::ended(run, nano, status, error).await
     })
     .await
 }
@@ -385,12 +432,21 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
     match outcome {
         Some(Ok(Outcome::Finished)) => finish(&run, &nano, RunStatus::Completed, None).await?,
         Some(Ok(Outcome::NeedsApproval)) => {
-            let waiting = Run::query()
-                .filter(Run::id.eq(run.id))
-                .filter(Run::stopping.eq(false))
-                .update()
-                .status(RunStatus::Waiting)
-                .await?;
+            let waiting = db::transaction(async |_tx| {
+                let waiting = Run::query()
+                    .filter(Run::id.eq(run.id))
+                    .filter(Run::stopping.eq(false))
+                    .update()
+                    .status(RunStatus::Waiting)
+                    .await?;
+
+                if waiting > 0 {
+                    notices::asked(run.id, &nano).await?;
+                }
+
+                Ok(waiting)
+            })
+            .await?;
 
             // Stopped a moment ago, so there's nothing left to ask...
             if waiting == 0 {
@@ -551,7 +607,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 /// What to save with each message of a run, also after an answer, so the chat can tell where it came
 /// from.
 fn meta(run: &Run, trigger: Trigger) -> Value {
-    json!({ "trigger": trigger, "run_id": run.id, "routine": run.routine_name })
+    json!({ "trigger": trigger, "run_id": run.id, "routine": run.routine_name, "forwarded": run.forwarded })
 }
 
 /// Lets the owner's messages join the run between its steps. Only their own work takes them in.

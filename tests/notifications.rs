@@ -1,0 +1,502 @@
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use app::actions::nanos::open_conversation;
+use app::actions::{nanos, routine_runs, routines, runs};
+use app::ai::NanoAgent;
+use app::models::{
+    Nano, Notify, PushKey, PushMessage, PushSubscription, Routine, TelegramAccount, TelegramOutgoing, Trigger, User,
+};
+use app::services::runner::Runner;
+use app::services::sandbox::Sandbox;
+use app::services::watchers::Watchers;
+use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
+use laravel::ai::{Agent, Reply};
+use laravel::http::client::{self, Request};
+use laravel::model::{create, update};
+use laravel::testing::prelude::*;
+use serde_json::Value;
+
+/// A browser's address at a push service, and its keys.
+const ENDPOINT: &str = "https://push.test/send/abc";
+const KEY: &str = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+const AUTH: &str = "BTBZMqHH6r4Tts7J_aSIgg";
+
+async fn settle(nano: &Nano) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+
+    for _ in 0..500 {
+        if !runner.is_active(nano.id) {
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("the nano never finished");
+}
+
+async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
+    let user = User::factory().create().await?;
+    let factory = Nano::factory().for_(Nano::user, &user);
+    let mut nano = if trusted { factory.trusted() } else { factory }.create().await?;
+
+    update!(nano { name: "Ada" }).await?;
+    open_conversation(&nano).await?;
+
+    Ok((user, nano))
+}
+
+fn browser(endpoint: &str) -> Value {
+    json!({ "endpoint": endpoint, "key": KEY, "auth": AUTH, "device": "Firefox on Linux" })
+}
+
+async fn subscribe(app: &Application, user: &User) -> laravel::Result<PushSubscription> {
+    app.post("/settings/notifications/devices")
+        .acting_as(user)
+        .json(browser(ENDPOINT))
+        .await
+        .assert_redirect();
+
+    PushSubscription::query()
+        .filter(PushSubscription::user_id.eq(user.id))
+        .first_or_fail()
+        .await
+}
+
+/// Work that takes a while, so it counts as long.
+async fn long_work(app: &Application, nano: &Nano) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let held = runner.reserve(nano.id);
+    runs::enqueue(nano, Trigger::Message, "Take your time").await?;
+    app.travel(2.minutes());
+    drop(held);
+    runs::start(nano).await?;
+
+    settle(nano).await
+}
+
+async fn queued() -> laravel::Result<Vec<Value>> {
+    let messages = PushMessage::query().order_by(PushMessage::id.asc()).get().await?;
+
+    messages
+        .iter()
+        .map(|message| Ok(serde_json::from_str(&message.payload)?))
+        .collect()
+}
+
+/// A push service that answers with these, and then takes everything.
+fn push_service(answers: &[u16]) -> (client::HttpFake, Arc<Mutex<Vec<Request>>>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&requests);
+    let answers = Mutex::new(Vec::from(answers).into_iter());
+
+    let fake = client::fake()
+        .with("push.test/*", move |request: &Request| {
+            seen.lock().expect("lock").push(request.clone());
+            let status = answers.lock().expect("lock").next().unwrap_or(201);
+
+            client::response().status(status)
+        })
+        .prevent_stray_requests();
+
+    (fake, requests)
+}
+
+#[laravel::test]
+async fn a_long_task_that_is_done_reaches_the_browser(app: Application) -> laravel::Result<()> {
+    let (_push, requests) = push_service(&[]);
+    let _model = NanoAgent::fake()
+        .reply("Quick.")
+        .reply("**All** sorted.")
+        .prevent_stray_prompts();
+    let (user, nano) = nano(true).await?;
+    subscribe(&app, &user).await?;
+
+    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    settle(&nano).await?;
+    assert!(queued().await?.is_empty());
+
+    long_work(&app, &nano).await?;
+
+    // It doesn't say who or what, until its owner turns that on...
+    let notice = queued().await?.remove(0);
+    assert_eq!(notice["body"], json!("A nano is done."));
+    assert!(!notice.to_string().contains("Ada"));
+    assert_eq!(notice["url"], json!(format!("/nanos/{}", nano.id)));
+
+    app.tick("send-notifications").await?;
+    assert!(queued().await?.is_empty());
+
+    let requests = requests.lock().expect("lock");
+    let [request] = requests.as_slice() else {
+        panic!("{} requests", requests.len());
+    };
+    assert!(request.has_header("content-encoding", "aes128gcm"));
+    assert!(!String::from_utf8_lossy(request.body()).contains("nano"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn names_and_messages_show_only_when_turned_on(app: Application) -> laravel::Result<()> {
+    let _model = NanoAgent::fake().reply("**All** sorted.").prevent_stray_prompts();
+    let (user, nano) = nano(true).await?;
+    subscribe(&app, &user).await?;
+
+    app.put("/settings/notifications")
+        .acting_as(&user)
+        .json(json!({ "private": false }))
+        .await
+        .assert_redirect();
+    long_work(&app, &nano).await?;
+
+    let notice = queued().await?.remove(0);
+    assert_eq!(notice["title"], json!("Ada: done"));
+    assert_eq!(notice["body"], json!("All sorted."));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn each_nano_has_its_own_choice(app: Application) -> laravel::Result<()> {
+    let ask = || Reply::call("run_command", json!({ "command": "ls" }));
+    let _model = NanoAgent::fake()
+        .reply("One.")
+        .script([ask()])
+        .script([ask()])
+        .prevent_stray_prompts();
+    let (user, nano) = nano(false).await?;
+    subscribe(&app, &user).await?;
+    let choose = async |choice: &str| {
+        app.patch(format!("/nanos/{}", nano.id))
+            .acting_as(&user)
+            .json(json!({ "notify": choice }))
+            .await
+    };
+
+    choose("sometimes").await.assert_invalid(&["notify"]);
+    choose("questions").await.assert_redirect();
+    long_work(&app, &nano).await?;
+    assert!(queued().await?.is_empty());
+
+    long_work(&app, &nano).await?;
+    assert_eq!(queued().await?[0]["body"], json!("A nano needs your answer."));
+
+    PushMessage::query().delete().await?;
+    runs::stop(&nano).await?;
+    choose("nothing").await.assert_redirect();
+    let quiet = Nano::find_or_fail(nano.id).await?;
+    assert_eq!(quiet.notify, Notify::Nothing);
+    long_work(&app, &quiet).await?;
+    assert!(queued().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_open_chat_needs_no_notification(app: Application) -> laravel::Result<()> {
+    let _model = NanoAgent::fake().reply("One.").reply("Two.").prevent_stray_prompts();
+    let (user, nano) = nano(true).await?;
+    subscribe(&app, &user).await?;
+
+    let watching = laravel::resolve::<Watchers>().await?.watch(nano.id);
+    long_work(&app, &nano).await?;
+    assert!(queued().await?.is_empty());
+
+    drop(watching);
+    long_work(&app, &nano).await?;
+    assert_eq!(queued().await?.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_the_owner_can_say_a_chat_is_open(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano(true).await?;
+    let other = User::factory().create().await?;
+    let watch = format!("/nanos/{}/watch", nano.id);
+
+    app.get(&watch).await.assert_unauthorized();
+    app.get(&watch).acting_as(&other).await.assert_not_found();
+    assert!(!laravel::resolve::<Watchers>().await?.is_watched(nano.id));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_browser_that_is_gone_is_forgotten(app: Application) -> laravel::Result<()> {
+    let (_push, _) = push_service(&[410]);
+    let _model = NanoAgent::fake().reply("Done.").prevent_stray_prompts();
+    let (user, nano) = nano(true).await?;
+    subscribe(&app, &user).await?;
+
+    long_work(&app, &nano).await?;
+    app.tick("send-notifications").await?;
+
+    assert_eq!(PushSubscription::query().count().await?, 0);
+    assert!(queued().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_key_that_cannot_work_holds_up_nobody(app: Application) -> laravel::Result<()> {
+    let (_push, requests) = push_service(&[]);
+    let _model = NanoAgent::fake().reply("Done.").prevent_stray_prompts();
+    let (user, nano) = nano(true).await?;
+    // The right length, but not a point on the curve...
+    let nowhere = BASE64_URL_SAFE_NO_PAD.encode([&[4][..], &[1; 64]].concat());
+
+    let mut wrong = browser("https://push.test/send/wrong");
+    wrong["key"] = json!(nowhere);
+    app.post("/settings/notifications/devices")
+        .acting_as(&user)
+        .json(wrong)
+        .await
+        .assert_invalid(&["endpoint"]);
+
+    // Even if one is there already...
+    let mut broken = subscribe(&app, &user).await?;
+    update!(broken {
+        endpoint: "https://push.test/send/wrong",
+        public_key: nowhere
+    })
+    .await?;
+    subscribe(&app, &user).await?;
+    long_work(&app, &nano).await?;
+    assert_eq!(queued().await?.len(), 2);
+    app.tick("send-notifications").await?;
+
+    assert_eq!(requests.lock().expect("lock").len(), 1);
+    assert!(queued().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_browser_goes_to_the_next_person_who_signs_in(app: Application) -> laravel::Result<()> {
+    let _model = NanoAgent::fake().reply("Done.").prevent_stray_prompts();
+    let (before, nano) = nano(true).await?;
+    let after = User::factory().create().await?;
+    subscribe(&app, &before).await?;
+    let theirs = subscribe(&app, &after).await?;
+
+    assert_eq!(
+        PushSubscription::query().pluck(PushSubscription::id).await?,
+        [theirs.id]
+    );
+    assert_eq!(theirs.user_id, after.id);
+    long_work(&app, &nano).await?;
+    assert!(queued().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nothing_is_sent_about_a_deleted_nano(app: Application) -> laravel::Result<()> {
+    let _model = NanoAgent::fake().reply("Done.").prevent_stray_prompts();
+    let (user, nano) = nano(true).await?;
+    subscribe(&app, &user).await?;
+    long_work(&app, &nano).await?;
+    assert_eq!(queued().await?.len(), 1);
+
+    nanos::retire(nano, &Sandbox::fake(), false).await?;
+    assert!(queued().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn keys_from_another_app_key_are_replaced(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    app.get("/settings/notifications").acting_as(&user).await.assert_ok();
+    subscribe(&app, &user).await?;
+    let mut key = PushKey::query().first_or_fail().await?;
+    update!(key {
+        encrypted_private_key: "from another APP_KEY"
+    })
+    .await?;
+
+    app.get("/settings/notifications")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_dont_see("Firefox on Linux");
+    assert_eq!(PushSubscription::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_push_service_that_is_down_is_tried_again(app: Application) -> laravel::Result<()> {
+    let (_push, requests) = push_service(&[503]);
+    let _model = NanoAgent::fake().reply("Done.").prevent_stray_prompts();
+    let (user, nano) = nano(true).await?;
+    subscribe(&app, &user).await?;
+
+    long_work(&app, &nano).await?;
+    app.tick("send-notifications").await?;
+    app.tick("send-notifications").await?;
+    assert_eq!(requests.lock().expect("lock").len(), 1);
+
+    app.travel(11.seconds());
+    app.tick("send-notifications").await?;
+    assert_eq!(requests.lock().expect("lock").len(), 2);
+    assert!(queued().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_browser_cannot_point_the_server_inside(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for endpoint in [
+        "http://push.test/x",
+        "https://127.0.0.1/x",
+        "https://192.168.1.4/x",
+        "https://169.254.169.254/latest",
+        "nonsense",
+    ] {
+        app.post("/settings/notifications/devices")
+            .acting_as(&user)
+            .json(browser(endpoint))
+            .await
+            .assert_invalid(&["endpoint"]);
+    }
+
+    let mut wrong = browser(ENDPOINT);
+    wrong["key"] = json!("AAAA");
+    app.post("/settings/notifications/devices")
+        .acting_as(&user)
+        .json(wrong)
+        .await
+        .assert_invalid(&["endpoint"]);
+
+    assert_eq!(PushSubscription::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_name_that_points_inside_is_never_called(app: Application) -> laravel::Result<()> {
+    let _model = NanoAgent::fake().reply("Done.").prevent_stray_prompts();
+    let (user, nano) = nano(true).await?;
+    let inside = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("https://localhost:{}/x", inside.local_addr()?.port());
+
+    app.post("/settings/notifications/devices")
+        .acting_as(&user)
+        .json(browser(&endpoint))
+        .await
+        .assert_redirect();
+    long_work(&app, &nano).await?;
+    app.tick("send-notifications").await?;
+
+    assert_eq!(PushMessage::query().first_or_fail().await?.attempts, 1);
+    let called = tokio::time::timeout(Duration::from_millis(100), inside.accept()).await;
+    assert!(called.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn people_only_reach_their_own_browsers(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let device = subscribe(&app, &user).await?;
+    let url = format!("/settings/notifications/devices/{}", device.id);
+
+    app.delete(&url).acting_as(&other).await.assert_not_found();
+    app.get("/settings/notifications")
+        .acting_as(&other)
+        .await
+        .assert_dont_see("Firefox on Linux");
+    // The address is all it takes to reach the browser, so the page never has it...
+    app.get("/settings/notifications")
+        .acting_as(&user)
+        .await
+        .assert_see("Firefox on Linux")
+        .assert_dont_see("push.test")
+        .assert_dont_see(AUTH);
+
+    app.delete(&url).acting_as(&user).await.assert_redirect();
+    assert_eq!(PushSubscription::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn logging_out_ends_the_notifications_in_that_browser(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let elsewhere = browser("https://push.test/send/phone");
+    app.post("/settings/notifications/devices")
+        .acting_as(&user)
+        .json(elsewhere)
+        .await
+        .assert_redirect();
+    let here = app
+        .post("/settings/notifications/devices")
+        .acting_as(&user)
+        .json(browser(ENDPOINT))
+        .await;
+
+    app.post("/logout")
+        .acting_as(&user)
+        .with_cookies_from(&here)
+        .await
+        .assert_redirect();
+
+    let left = PushSubscription::query().pluck(PushSubscription::endpoint).await?;
+    assert_eq!(left, ["https://push.test/send/phone"]);
+
+    Ok(())
+}
+
+async fn routine(app: &Application, user: &User, nano: &Nano, to_telegram: bool) -> laravel::Result<Routine> {
+    app.post(format!("/nanos/{}/routines", nano.id))
+        .acting_as(user)
+        .json(json!({
+            "name": "News", "instruction": "Summarise the news.", "when": { "kind": "manual" },
+            "to_telegram": to_telegram,
+        }))
+        .await
+        .assert_redirect();
+
+    Ok(routines::of(nano.id).await?.pop().expect("a routine"))
+}
+
+#[laravel::test]
+async fn a_routine_can_report_to_telegram(app: Application) -> laravel::Result<()> {
+    let _model = NanoAgent::fake()
+        .reply("**Rain** today.")
+        .reply("Sun today.")
+        .prevent_stray_prompts();
+    let (user, nano) = nano(true).await?;
+    subscribe(&app, &user).await?;
+    create!(TelegramAccount {
+        user_id: user.id,
+        telegram_id: 7001_i64,
+        name: "@ada_l",
+        nano_id: Some(nano.id),
+        notices: false,
+    })
+    .await?;
+
+    routine_runs::start(&routine(&app, &user, &nano, true).await?).await?;
+    settle(&nano).await?;
+
+    let sent = TelegramOutgoing::query().get().await?;
+    assert_eq!(sent.len(), 1);
+    let body: Value = serde_json::from_str(&sent[0].body)?;
+    assert_eq!(body["text"], json!("Ada: News\nRain today."));
+    assert_eq!(queued().await?[0]["body"], json!("A routine has something for you."));
+
+    TelegramOutgoing::query().delete().await?;
+    routine_runs::start(&routine(&app, &user, &nano, false).await?).await?;
+    settle(&nano).await?;
+    assert_eq!(TelegramOutgoing::query().count().await?, 0);
+
+    Ok(())
+}

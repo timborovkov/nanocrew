@@ -79,11 +79,17 @@ pub struct Quote {
 #[derive(Clone, Debug, Serialize)]
 struct Excerpt {
     by: Role,
+    /// Someone else wrote it, and the owner passed it on.
+    forwarded: bool,
     /// Its first words, or the names of its files.
     text: String,
 }
 
 impl Original {
+    fn is_forwarded(&self) -> bool {
+        self.run.as_ref().is_some_and(|run| run.forwarded)
+    }
+
     fn excerpt(&self) -> Excerpt {
         let start: String = self.text.chars().take(READ_CHARS).collect();
         let words = match self.by {
@@ -94,6 +100,7 @@ impl Original {
 
         Excerpt {
             by: self.by,
+            forwarded: self.is_forwarded(),
             text: words.chars().take(EXCERPT_CHARS).collect(),
         }
     }
@@ -103,7 +110,11 @@ impl Original {
     fn framed(&self) -> String {
         let text: String = self.text.chars().take(MAX_QUOTED_CHARS).collect();
         let quoted = json!({
-            "written_by": if self.by == Role::Assistant { "you" } else { "your owner" },
+            "written_by": match self.by {
+                Role::Assistant => "you",
+                _ if self.is_forwarded() => "someone else, and your owner forwarded it",
+                _ => "your owner",
+            },
             "cut_short": text.len() < self.text.len(),
             "text": text,
             "files": self.files,

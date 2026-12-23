@@ -47,7 +47,12 @@ export default function Message({
             className={cn('chat-message group/message', isOwn && 'self-end')}
         >
             {heading && (
-                <p className="mb-1 flex items-center gap-1.5 px-1 text-label text-muted-foreground">
+                <p
+                    className={cn(
+                        'mb-1 flex items-center gap-1.5 px-1 text-label text-muted-foreground',
+                        isOwn && 'justify-end',
+                    )}
+                >
                     {heading}
                 </p>
             )}

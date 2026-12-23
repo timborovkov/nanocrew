@@ -41,6 +41,8 @@ pub enum Entry {
         trigger: Trigger,
         /// The routine it belongs to.
         routine: Option<String>,
+        /// Someone else wrote it, and the owner passed it on.
+        forwarded: bool,
         files: Vec<Sent>,
         /// The message this one answers.
         reply_to: Option<Quote>,
@@ -103,6 +105,7 @@ struct Meta {
     trigger: Option<Trigger>,
     run_id: Option<u64>,
     routine: Option<String>,
+    forwarded: Option<bool>,
 }
 
 struct Saved {
@@ -116,6 +119,7 @@ struct Saved {
     set_aside: bool,
     awaiting_approval: bool,
     routine: Option<String>,
+    forwarded: bool,
     at: Timestamp,
 }
 
@@ -537,6 +541,7 @@ impl Transcript {
                     text: saved.said.clone(),
                     trigger: saved.trigger,
                     routine: saved.routine.clone(),
+                    forwarded: saved.forwarded,
                     files: run_id.and_then(|id| files.get(&id).cloned()).unwrap_or_default(),
                     reply_to: run_id.and_then(|id| quotes.get(&id).cloned()),
                     at: saved.at,
@@ -553,6 +558,7 @@ impl Transcript {
                         text: text.clone(),
                         trigger: saved.trigger,
                         routine: saved.routine.clone(),
+                        forwarded: false,
                         files: Vec::new(),
                         reply_to: None,
                         at: saved.at,
@@ -701,6 +707,7 @@ fn saved(rows: Vec<Row>) -> laravel::Result<Vec<Saved>> {
             awaiting_approval: row.status == "awaiting_approval",
             trigger: meta.trigger.unwrap_or(Trigger::Message),
             routine: meta.routine,
+            forwarded: meta.forwarded.unwrap_or(false),
             at: row.created_at,
             message,
         });

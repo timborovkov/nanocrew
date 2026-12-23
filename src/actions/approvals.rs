@@ -536,7 +536,7 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
 
     for other in recent
         .into_iter()
-        .filter(|other| other.trigger.is_owner() || asks(other))
+        .filter(|other| other.is_owners_words() || asks(other))
     {
         // It may have waited while they wrote more. A routine keeps to its own task...
         let since_asked = other.id > run.id && (run.trigger.is_owner() || other.status == RunStatus::Steered);
@@ -685,16 +685,16 @@ fn answer(
 #[derive(Serialize)]
 pub struct Question {
     pub id: String,
-    tool: String,
-    arguments: Value,
+    pub tool: String,
+    pub arguments: Value,
     /// Why this one needs them, if there's more to say than that.
-    reason: Option<String>,
+    pub reason: Option<String>,
     /// The memory entry it changes.
-    entry: Option<Entry>,
+    pub entry: Option<Entry>,
     /// Whether it can't run any more, even with a yes, because its server's tool changed or went away.
-    outdated: bool,
+    pub outdated: bool,
     #[serde(skip)]
-    connected: Option<Connected>,
+    pub connected: Option<Connected>,
 }
 
 /// The waiting calls the owner has to answer. The others are settled already.
