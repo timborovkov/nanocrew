@@ -129,7 +129,7 @@ pub async fn create(
         let mut packed = 0;
 
         if let Some(workspaces) = workspaces {
-            for sandbox in &contents.sandboxes {
+            for sandbox in contents.nanos.keys() {
                 if workspaces.exists(sandbox)? {
                     tar.add(&archive::workspace(sandbox), |out| workspaces.pack(sandbox, out))?;
                     packed += 1;
@@ -186,7 +186,7 @@ pub async fn restore(
     }
 
     // Nothing else restores here now, so any that are left were killed...
-    clear_leftovers(&home, sandbox.workspaces(), own.sandboxes.clone()).await?;
+    clear_leftovers(&home, sandbox.workspaces(), own.sandboxes()).await?;
 
     let unfinished = Unfinished::new(&home)?;
     let staged = unfinished.0.join("backup");
@@ -214,7 +214,7 @@ pub async fn restore(
         .filter_map(|path| Some(path.file_name()?.to_str()?.strip_suffix(".tar")?.to_owned()))
         .collect();
 
-    if let Some(stranger) = packed.difference(&contents.sandboxes).next() {
+    if let Some(stranger) = packed.iter().find(|name| !contents.nanos.contains_key(*name)) {
         return Err(Error::msg(format!(
             "This backup has files for {stranger}, but no such nano."
         )));
@@ -229,63 +229,70 @@ pub async fn restore(
         warnings.push("The nanos' own files weren't restored.".to_owned());
     }
 
-    // Going back in time without the files, nanos keep the computers they have. Otherwise they never
-    // share one with whatever the backup was made of, which may be on this machine too...
-    let new_names: BTreeMap<String, String> = if options.replace && without_workspaces {
-        BTreeMap::new()
+    // Every nano gets new names for its files, so it never shares them with whatever the backup was made
+    // of, which may be on this machine too. Only without the files, a nano that's still here keeps them...
+    let keeps_files = options.replace && without_workspaces;
+    let new_names: BTreeMap<String, String> = contents
+        .nanos
+        .iter()
+        .map(|(old, nano)| {
+            let current = own.nanos.iter().find(|(_, own)| keeps_files && *own == nano);
+            let new = current.map_or_else(nanos::new_sandbox, |(name, _)| name.clone());
+
+            (old.clone(), new)
+        })
+        .collect();
+    let leftovers = if keeps_files {
+        own.leftovers.clone()
     } else {
-        contents
-            .sandboxes
-            .iter()
-            .map(|old| (old.clone(), nanos::new_sandbox()))
-            .collect()
+        BTreeSet::new()
     };
 
     adjust(
         &open(database, &new_database, "rw")?,
         &new_names,
+        &leftovers,
         options.pause_routines,
     )
     .await?;
 
+    // These stay, in case someone still wants them...
+    let strangers: Vec<String> = own
+        .nanos
+        .iter()
+        .filter(|(_, nano)| !contents.nanos.values().any(|known| known == *nano))
+        .map(|(name, _)| name.clone())
+        .collect();
+
     if workspaces.is_some() {
-        // Those the backup doesn't know stay, in case someone still wants them...
-        let known = contents.sandboxes.iter().filter(|_| options.replace);
-        let volumes: Vec<&str> = new_names.values().chain(known).map(String::as_str).collect();
+        // Only this install's own. Names in the backup could be those of another install...
+        let replaced = own.sandboxes().into_iter().filter(|name| !strangers.contains(name));
+        let volumes: Vec<String> = new_names.values().cloned().chain(replaced).collect();
         fs::write(unfinished.0.join(VOLUMES), volumes.join("\n"))?;
     }
 
+    if !strangers.is_empty() {
+        warnings.push(format!(
+            "These computers belong to nanos that aren't in the backup. Once you're sure, delete them with \
+             `docker volume rm`, or in your Railway project: {}",
+            strangers.join(" ")
+        ));
+    }
+
     let restored = workspaces.as_ref().map_or(0, |_| packed.len());
-    let strangers: Vec<String> = own.sandboxes.difference(&contents.sandboxes).cloned().collect();
 
     let switched = async {
         if let Some(workspaces) = workspaces {
             let staged = staged.clone();
 
-            let kept = task::spawn_blocking(move || -> laravel::Result<Vec<String>> {
+            task::spawn_blocking(move || -> laravel::Result<()> {
                 for (old, new) in new_names.iter().filter(|(old, _)| packed.contains(*old)) {
                     workspaces.unpack(new, File::open(staged.join(archive::workspace(old)))?)?;
                 }
 
-                let mut kept = Vec::new();
-
-                for name in strangers {
-                    if workspaces.exists(&name)? {
-                        kept.push(name);
-                    }
-                }
-
-                Ok(kept)
+                Ok(())
             })
             .await??;
-
-            if !kept.is_empty() {
-                warnings.push(format!(
-                    "These volumes belong to nanos that aren't in the backup. Delete them with `docker volume rm` \
-                     once you're sure: {}",
-                    kept.join(" ")
-                ));
-            }
         }
 
         // Only more files, whose names are never used twice. The server's own sweep removes them if the
@@ -299,7 +306,7 @@ pub async fn restore(
     // Whichever database is in place now says what's still needed...
     let now = Contents::read(&open(database, &live, "ro")?).await?;
     unfinished.keep();
-    clear_leftovers(&home, sandbox.workspaces(), now.sandboxes).await?;
+    clear_leftovers(&home, sandbox.workspaces(), now.sandboxes()).await?;
     switched?;
 
     for path in files_in(&uploads)? {
@@ -364,6 +371,7 @@ async fn clear_leftovers(home: &Path, workspaces: Option<Workspaces>, used: BTre
 async fn adjust(
     database: &Connection,
     new_names: &BTreeMap<String, String>,
+    leftovers: &BTreeSet<String>,
     pause_routines: bool,
 ) -> laravel::Result<()> {
     for (old, new) in new_names {
@@ -372,9 +380,15 @@ async fn adjust(
             .await?;
     }
 
-    // What's still to be deleted there isn't here...
-    if !new_names.is_empty() {
+    // What's still to be deleted is this install's, not the backup's...
+    if has_table(database, "leftover_computers").await? {
         database.query("DELETE FROM leftover_computers").delete().await?;
+
+        for sandbox in leftovers {
+            db::query!(database, "INSERT INTO leftover_computers (sandbox) VALUES ({sandbox})")
+                .statement()
+                .await?;
+        }
     }
 
     if pause_routines {
@@ -390,21 +404,28 @@ async fn adjust(
 /// What an install's database says it has besides the database.
 struct Contents {
     has_users: bool,
-    /// The names of the volumes with nanos' files.
-    sandboxes: BTreeSet<String>,
+    /// Where each nano's files are, and which nano it is, however often a restore renamed those.
+    nanos: BTreeMap<String, String>,
+    /// Computers of deleted nanos that are still to be removed.
+    leftovers: BTreeSet<String>,
     /// The sent files, as paths in a backup.
     uploads: BTreeSet<String>,
     migrations: Vec<String>,
 }
 
 impl Contents {
+    fn sandboxes(&self) -> BTreeSet<String> {
+        self.nanos.keys().chain(&self.leftovers).cloned().collect()
+    }
+
     async fn read(database: &Connection) -> laravel::Result<Self> {
         let tables = names(database, "SELECT name FROM sqlite_master WHERE type = 'table'").await?;
         let has = |table: &str| tables.iter().any(|name| name == table);
 
         let mut contents = Self {
             has_users: false,
-            sandboxes: BTreeSet::new(),
+            nanos: BTreeMap::new(),
+            leftovers: BTreeSet::new(),
             uploads: BTreeSet::new(),
             migrations: Vec::new(),
         };
@@ -412,13 +433,20 @@ impl Contents {
         if has("users") {
             contents.has_users = !names(database, "SELECT email FROM users LIMIT 1").await?.is_empty();
         }
-        for (table, sql) in [
-            ("nanos", "SELECT sandbox FROM nanos"),
-            ("leftover_computers", "SELECT sandbox FROM leftover_computers"),
-        ] {
-            if has(table) {
-                contents.sandboxes.extend(names(database, sql).await?);
+        if has("nanos") {
+            let rows = database
+                .query("SELECT sandbox, id || ' ' || created_at FROM nanos")
+                .select()
+                .await?;
+
+            for row in rows {
+                contents.nanos.insert(row.try_get(0)?, row.try_get(1)?);
             }
+        }
+        if has("leftover_computers") {
+            contents
+                .leftovers
+                .extend(names(database, "SELECT sandbox FROM leftover_computers").await?);
         }
         if has("uploads") {
             contents
@@ -430,13 +458,19 @@ impl Contents {
         }
 
         // Docker gets these, and there "/" would mean the whole machine...
-        match contents.sandboxes.iter().find(|name| !is_sandbox(name)) {
+        match contents.sandboxes().iter().find(|name| !is_sandbox(name)) {
             Some(name) => Err(Error::msg(format!(
                 "The database has a nano whose computer is called {name:?}. Nanocrew never names one like that."
             ))),
             None => Ok(contents),
         }
     }
+}
+
+async fn has_table(database: &Connection, table: &str) -> laravel::Result<bool> {
+    let tables = names(database, "SELECT name FROM sqlite_master WHERE type = 'table'").await?;
+
+    Ok(tables.iter().any(|name| name == table))
 }
 
 /// The first column of every row.

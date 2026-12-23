@@ -241,6 +241,43 @@ async fn existing_data_is_only_replaced_when_asked() -> laravel::Result<()> {
 }
 
 #[tokio::test]
+async fn without_their_files_nanos_keep_the_ones_they_have() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    let nano = fill(&install).await?;
+    install
+        .app
+        .command("backup --without-workspaces")
+        .await
+        .assert_successful();
+    let backup = install.only_backup().to_string_lossy().into_owned();
+
+    // As if another backup was restored since...
+    let current = format!("nanocrew-{}", laravel::str::uuid7());
+    install
+        .app
+        .scope(async || {
+            db::query!("UPDATE nanos SET sandbox = {current} WHERE id = {nano.id}")
+                .update()
+                .await
+        })
+        .await?;
+
+    install
+        .app
+        .command_args(["restore", &backup, "--replace", "--without-workspaces"])
+        .await
+        .assert_successful();
+    assert_eq!(install.sandbox().await?, current);
+
+    // On another machine they start empty, and leave these alone...
+    let copy = Install::new().await?;
+    copy.app.command_args(["restore", &backup]).await.assert_successful();
+    assert_ne!(copy.sandbox().await?, nano.sandbox);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_key_someone_set_is_never_overruled() -> laravel::Result<()> {
     let old = Install::new().await?;
     fill(&old).await?;
@@ -399,13 +436,41 @@ async fn a_nanos_own_files_come_back_as_they_were() -> laravel::Result<()> {
     assert_eq!(volumes(&volume.0), "");
 
     // A copy of the install on the same machine has files of its own...
-    let copy = Install::new().await?;
+    let mut copy = Install::new().await?;
     copy.app.command_args(["restore", &path]).await.assert_successful();
     let copied = Volume(copy.sandbox().await?);
     assert_eq!(look(&copied.0), before);
     assert_eq!(look(&replaced.0), before);
     assert!(is_tidy(&install) && is_tidy(&copy));
 
+    install.restart();
+
+    // Again, over what the last one restored. Nothing of that is left, and the copy keeps its files...
+    install
+        .app
+        .command_args(["restore", &path, "--replace"])
+        .await
+        .assert_successful()
+        .assert_error_output_missing("aren't in the backup");
+    assert_eq!(volumes(&replaced.0), "");
+    let replaced = Volume(install.sandbox().await?);
+    assert_eq!(look(&replaced.0), before);
+    assert_eq!(look(&copied.0), before);
+    install.restart();
+
+    // The copy's backup names the copy's files, which aren't this install's to delete...
+    copy.restart();
+    copy.app.command("backup").await.assert_successful();
+    let theirs = copy.only_backup().to_string_lossy().into_owned();
+    install
+        .app
+        .command_args(["restore", &theirs, "--replace"])
+        .await
+        .assert_successful();
+    assert_eq!(volumes(&replaced.0), "");
+    let replaced = Volume(install.sandbox().await?);
+    assert_eq!(look(&replaced.0), before);
+    assert_eq!(look(&copied.0), before);
     install.restart();
 
     // One that was killed left a volume behind, a container that holds on to it, and a copy of the backup...
