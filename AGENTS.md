@@ -35,8 +35,12 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - A step's calls are answered together: a no covers all of them, and calls with an empty or repeated ID never run. Calls that need no check have already run by then.
 - What counts as a hidden character is written down twice, in `services/hidden.rs` and `resources/js/lib/reveal.ts`. Change both, and add the case to `tests/fixtures/hidden-characters.json`.
 - Only `serve` and `restore` hold the server lock. `migrate` and `backup` work beside a running server, so they never take it. A server that starts during a restore fails at once, before it migrates.
-- A killed restore leaves the old data or the new, never a mix. Everything is staged first, in volumes with new names, and moving the database into place is the one step that switches over. `docker/start.sh` finishes moving the key, and the next restore clears the leftovers.
+- A killed restore leaves the old data or the new, never a mix. Everything is staged first, in volumes with new names, and moving the database into place is the one step that switches over. `docker/start.sh` finishes moving the key, and the next restore clears the leftovers. A starting server only deletes the copies in `.unfinished-…`, never the list of volumes or `.restoring`. Nothing deletes a `.restoring` that has a key but no database.
 - A backup has the database, uploads, the key and the nanos' workspaces. If you save anything anywhere else, add it to `actions::backups` and to the layout `services::archive` allows. An archive is a stranger's file until it's checked.
+- Everything from Telegram goes through `actions::telegram::inbox`. The transaction that acts on an update also marks it as handled, and `telegram::accounts` alone decides who a sender is. Files are fetched in a tick of their own, so `is_urgent` updates, a stop or an answer to a card, never wait for one. Messages leave through `telegram::replies`, which queues them, never straight through `Api`. An address of Telegram's API holds the bot's token, so it's never logged.
+- A forwarded message is a stranger's words: its run is `outside` and `forwarded`, so ask `Run::is_owners_words`, not only for the trigger. A file someone sends without forwarding it counts as their own, as in the app.
+- A Telegram card shows all of a call, with hidden characters spelled out, or it has no buttons. Pressing one goes through `runs::record_answer`, like an answer in the app.
+- `actions::notices` is the one place that decides who hears about a run, and what the text gives away.
 - After saving something a page shows, call `Feed::changed`. Add the prop's name to `LIVE_PROPS` in `resources/js/lib/feed.ts`.
 - A provider key never leaves the server. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
 - Requests to an address someone typed in must carry `Address::guard` or use the client from `Address::transport`, so they stay where that person may go. An address a server points to goes through `Address::follow` first.
@@ -63,8 +67,10 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 ## Frontend
 
 - Pages get their data as Inertia props and change it with Inertia visits. Don't add a client-side data store or `fetch` calls.
-- Use `components/ui/` for controls and `Field` for labelled ones. Copy a missing control from Rakazo's `packages/ui-web`.
-- Use the colours and text sizes in `resources/css/`, never raw values, so both themes work.
+- Use `components/ui/` for controls and `Field` for labelled ones. Start a missing one from shadcn/ui's Base UI version (`https://ui.shadcn.com/r/styles/base-nova/<name>.json`), with the first line the others have.
+- Use the colours and text sizes from `resources/css/tokens.css`, never raw values, so both themes work. Text keeps a contrast of 4.5:1. A new text size also goes in `SIZES` in `lib/utils.ts`.
+- What a chat shows is built from a few parts in `components/chat/`: `Message` (one message, its bubbles and its copy button), `ToolLine` (one line for something done), `ChatCard` (something that waits for its owner) and `Timeline` (the scrolling part). Anything new in a chat uses them, or says in `data-from` what it is. `chat.css` sets the space and corners from that. No shadows, and no colour beyond the faces, links, the main button, a status and code.
+- Code goes through `CodeText`, which gets the highlighter and the language only when they're needed. A new language is a line in `lib/highlighter.ts`. Code that waits for its owner's OK stays plain.
 - Something that opens beside a chat is a panel: add it to `resources/js/panels/index.ts`. A settings page goes in `layouts/SettingsLayout.tsx`. `Settings/Appearance` is a small example.
 - React Doctor must report nothing. Never disable a rule, inline or in config. Fix the code.
 - Put logic in `lib/` with a `bun test` beside it.
@@ -77,7 +83,7 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
-- `src/actions/` — Hiring, archiving and retiring nanos, their memory, connecting servers and signing in to them, doing runs, taking in messages and files, reading chats and transcripts.
+- `src/actions/` — Hiring, archiving and retiring nanos, their memory, connecting servers and signing in to them, doing runs, Telegram, notifications, taking in messages and files, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
 - `src/services/` — The Docker sandbox, here or on Railway, the runner, the feed, model providers, and MCP servers.
 - `src/config/` — Application configuration structs.

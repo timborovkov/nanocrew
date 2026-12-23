@@ -22,7 +22,7 @@ It's saved in the same volume as Nanocrew's data, so copy it off the machine:
 docker compose cp nanocrew:/app/storage/backups/nanocrew-0.1.0-20270101-080000.tar .
 ```
 
-The command says how big it is, and what all of them take up. It refuses when there isn't enough room, and never replaces an older one. Old backups aren't deleted for you. `docker compose exec nanocrew ls -lh storage/backups` lists them, and `docker compose exec nanocrew rm storage/backups/FILE` deletes one.
+The command says how big it is, and what all of them take up. It refuses when there isn't enough room, and never replaces an older one. Old backups aren't deleted for you. `docker compose exec nanocrew ls -lh storage/backups` lists them, and `docker compose exec nanocrew rm storage/backups/FILE` deletes one. A backup that was killed leaves a copy of the database in a folder called `.unfinished-…`, which the next one into the same folder deletes.
 
 Not in the file:
 
@@ -51,7 +51,7 @@ It has the same key and the same connections, so it goes on where the backup was
 
 To look around first, add `--pause-routines` to `restore`. It switches every routine off, and you turn on the ones you want. Work that wasn't finished still goes on.
 
-Only one Nanocrew can use a ChatGPT sign-in, because it changes whenever it's used. If nanos can't use it after a restore, sign in again in Settings, under Models.
+A Telegram bot should also only be used by one, or each misses some of your messages. Only one Nanocrew can use a ChatGPT sign-in, because it changes whenever it's used. If nanos can't use it after a restore, sign in again in Settings, under Models.
 
 ### Over an install that has data
 
@@ -65,11 +65,15 @@ docker compose up --detach --wait
 
 Nanos you created after the backup are gone then, but the volumes with their files aren't. The command lists them, so you can delete them yourself.
 
+This also works when the database is damaged. The damaged one is kept beside the new one, as `database.sqlite.damaged-…`. Nanocrew can't tell then which computers its nanos had, so it leaves them all alone and says how to find them.
+
 ### If it's cut off
 
 You have either everything from before or everything from the backup, never a mix. Nanocrew doesn't start while a restore runs. After one that was killed, it starts with whichever is in place.
 
-What a killed restore leaves behind only takes up space: a folder called `.unfinished-…` or `.restoring` in `storage/app`, and volumes for the nanos it was unpacking. The next restore removes them. Don't delete the folders yourself: they say which volumes to remove, and `.restoring` can hold the key.
+Restore again if it didn't get that far. What was left behind is in `storage/app`: a folder called `.unfinished-…` or `.restoring`, which can hold a copy of your data. There can also be volumes for the nanos it was unpacking. The next restore removes all of it, and Nanocrew already deletes the copy in `.unfinished-…` when it starts. Don't delete the folders yourself: they say which volumes to remove, and `.restoring` can hold the key.
+
+If `restore` says the key isn't in place, saved keys can't be read yet. Start Nanocrew again, which tries once more, or move the file as it says.
 
 If the backup is in place but something it replaced couldn't be deleted, `restore` says so, with the commands to delete it. The next restore tries again.
 
@@ -81,9 +85,9 @@ If you set `APP_KEY` yourself and it isn't the backup's, nothing is restored. Ta
 
 ### Railway's own backups
 
-Start here, because it needs no commands. Railway can [back up the volume](https://docs.railway.com/volumes/backups), which holds the database, the files you sent and the key. In the service, open the Backups tab and turn on a schedule. Nothing is scheduled until you do. Daily backups are kept for 6 days, weekly ones for 27 and monthly ones for 89, and you can also make one by hand before you deploy a new version. Railway bills them like volume storage.
+Start here, because it needs no commands. Railway can [back up the volume](https://docs.railway.com/volumes/backups), which holds the database, the files you sent and the key. In the service, open the Backups tab and turn on a schedule. Nothing is scheduled until you do. Daily backups are kept for 6 days, weekly ones for 27 and monthly ones for 89, and you can also make one by hand before you deploy a new version. Railway bills them like volume storage. It keeps up to 10 made by hand, and refuses to make one by hand of more than half the volume's size.
 
-To go back, choose Restore on a backup in that tab, and deploy the change Railway prepares.
+To go back, choose Restore on a backup in that tab, and deploy the change Railway prepares. The old volume stays in your project, no longer connected to the service, with any backups newer than the one you restored. It's billed until you delete it, so do that once everything works.
 
 > [!WARNING]
 > Don't use "Restore into new service" while Nanocrew runs. The copy gets the same variables, so you'd have two that both do your nanos' work, on the same computers.
@@ -96,7 +100,11 @@ What they don't cover:
 
 ### A copy of your own
 
-To have one outside Railway, you need the [Railway CLI](https://docs.railway.com/cli), linked to your project and Nanocrew's service. Make a backup while Nanocrew runs, and download it from the volume:
+To have one outside Railway, you need the [Railway CLI](https://docs.railway.com/cli), linked to your project and Nanocrew's service, and an SSH key that's [registered with Railway](https://docs.railway.com/cli/ssh). The first `railway ssh` offers to register one.
+
+These commands need to run as root and see your service's variables, and Railway's docs don't say whether they do. So run `railway ssh` once and check: `id -u` should print 0. If you set `APP_KEY` yourself, `printenv APP_KEY | wc -c` should print more than 0. Otherwise the backup would hold another key than the one you use.
+
+Make a backup while Nanocrew runs, and download it from the volume:
 
 ```sh
 railway ssh -- /app/start.sh backup --without-workspaces

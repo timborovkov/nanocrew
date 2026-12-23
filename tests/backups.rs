@@ -3,10 +3,11 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use app::models::{Nano, Routine, Run, RunStatus, Trigger, Upload, User};
-use app::services::archive::{About, Writer};
+use app::services::archive::{self, About, Writer};
 use app::services::server_lock;
 use laravel::Application;
 use laravel::config::database::ConnectionConfig;
@@ -75,7 +76,11 @@ impl Install {
 
     /// The database as it's on disk now, because the app has the old one open after a restore.
     async fn database(&self) -> laravel::Result<Connection> {
-        let url = format!("sqlite://{}?mode=ro", self.at("app/database.sqlite").display());
+        self.open(&self.at("app/database.sqlite")).await
+    }
+
+    async fn open(&self, database: &Path) -> laravel::Result<Connection> {
+        let url = format!("sqlite://{}?mode=ro", database.display());
 
         self.app
             .scope(async || {
@@ -354,10 +359,8 @@ async fn a_damaged_backup_changes_nothing() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Restore a backup whose database was changed first.
-async fn refusal(sql: &'static str) -> laravel::Result<String> {
-    let install = Install::new().await?;
-    fill(&install).await?;
+/// A copy of an install's database, with something changed.
+async fn changed(install: &Install, sql: &'static str) -> laravel::Result<PathBuf> {
     let changed = install.at("changed.sqlite");
     let target = changed.to_string_lossy().into_owned();
 
@@ -374,20 +377,105 @@ async fn refusal(sql: &'static str) -> laravel::Result<String> {
         })
         .await?;
 
+    Ok(changed)
+}
+
+/// A backup put together by hand.
+fn pack(install: &Install, database: &Path, sandboxes: &[&str]) -> laravel::Result<String> {
     let backup = install.at("changed.tar");
     let mut tar = Writer::new(fs::File::create(&backup)?, &About::new(true))?;
     tar.add("app.key", |out| out.write_all(&fs::read(install.at("app/app.key"))?))?;
-    tar.add("database.sqlite", |out| out.write_all(&fs::read(&changed)?))?;
+    tar.add("database.sqlite", |out| out.write_all(&fs::read(database)?))?;
+
+    for sandbox in sandboxes {
+        tar.add(&archive::workspace(sandbox), |out| out.write_all(b"files"))?;
+    }
+
     tar.finish()?;
 
-    let result = install
-        .app
-        .command_args(["restore", "--replace", &backup.to_string_lossy()])
-        .await;
+    Ok(backup.to_string_lossy().into_owned())
+}
+
+/// Restore a backup whose database was changed first.
+async fn refusal(sql: &'static str) -> laravel::Result<String> {
+    let install = Install::new().await?;
+    fill(&install).await?;
+    let backup = pack(&install, &changed(&install, sql).await?, &[])?;
+
+    refused(&install, &backup).await
+}
+
+async fn refused(install: &Install, backup: &str) -> laravel::Result<String> {
+    let result = install.app.command_args(["restore", "--replace", backup]).await;
     result.assert_failed();
     assert_eq!(install.emails().await?, ["owner@example.com"]);
 
     Ok(result.error_output().to_owned())
+}
+
+/// Overwrite where a table or index starts, which its file's header still says is fine.
+fn ruin(database: &Path, page: i64) -> std::io::Result<()> {
+    let start = usize::try_from(page - 1).expect("a page") * 4096;
+    let mut bytes = fs::read(database)?;
+    bytes[start..start + 4096].fill(0xff);
+
+    fs::write(database, bytes)
+}
+
+/// A nano's volumes are Docker's, and this one does as it's told and writes down what that was.
+struct FakeDocker(PathBuf);
+
+impl FakeDocker {
+    /// `script` can fail with `exit 1`, after looking at its arguments in `$*`.
+    fn new(install: &Install, script: &str) -> std::io::Result<Self> {
+        let folder = install.at("bin");
+        fs::create_dir_all(&folder)?;
+        let program = folder.join("docker");
+        let log = folder.join("log");
+        fs::write(
+            &program,
+            format!("#!/bin/sh\necho \"$*\" >> {}\n{script}\nexit 0\n", log.display()),
+        )?;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
+
+        Ok(Self(folder))
+    }
+
+    fn calls(&self) -> String {
+        fs::read_to_string(self.0.join("log")).unwrap_or_default()
+    }
+
+    /// Nanocrew itself, as a program of its own.
+    fn nanocrew(&self, install: &Install, arguments: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_nanocrew"));
+        let path = std::env::var("PATH").unwrap_or_default();
+        let key = fs::read_to_string(install.at("app/app.key")).expect("the key");
+
+        command
+            .args(arguments)
+            .current_dir(&install.folder)
+            .env("PATH", format!("{}:{path}", self.0.display()))
+            .env("APP_KEY", key.trim())
+            .env("DB_CONNECTION", "sqlite")
+            .env(
+                "DATABASE_URL",
+                "sqlite://storage/app/database.sqlite?mode=rwc&journal_mode=wal&busy_timeout=5000",
+            )
+            .env("RAILWAY_SANDBOX_TOKEN", "");
+
+        command
+    }
+
+    /// Whether it worked, and what it said.
+    fn restore(&self, install: &Install, arguments: &[&str]) -> (bool, String) {
+        let arguments = [&["restore"], arguments].concat();
+        let output = self.nanocrew(install, &arguments).output().expect("nanocrew");
+
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
 }
 
 #[tokio::test]
@@ -401,6 +489,331 @@ async fn a_database_nanocrew_did_not_make_is_refused() -> laravel::Result<()> {
 
     let strange = refusal("DROP TABLE migrations").await?;
     assert!(strange.contains("isn't Nanocrew's"), "{strange}");
+
+    // Nothing reads this index during a restore, so only a full check finds it...
+    let install = Install::new().await?;
+    fill(&install).await?;
+    let database = changed(&install, "SELECT 1").await?;
+    let page = db::query!(
+        install.open(&database).await?,
+        "SELECT rootpage FROM sqlite_master WHERE type = 'index' AND tbl_name = 'runs' ORDER BY rootpage DESC"
+    )
+    .scalar::<i64>()
+    .await?
+    .expect("an index");
+    ruin(&database, page)?;
+    let damaged = refused(&install, &pack(&install, &database, &[])?).await?;
+    assert!(damaged.contains("is damaged"), "{damaged}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_damaged_database_can_be_replaced() -> laravel::Result<()> {
+    let mut install = Install::new().await?;
+    fill(&install).await?;
+    install
+        .app
+        .command("backup --without-workspaces")
+        .await
+        .assert_successful();
+    let backup = install.only_backup().to_string_lossy().into_owned();
+    let database = install.at("app/database.sqlite");
+    for damage in ["garbage", "cut", "a bad page"] {
+        install
+            .app
+            .scope(async || db::query!("PRAGMA wal_checkpoint(TRUNCATE)").statement().await)
+            .await?;
+        let page = db::query!(
+            install.database().await?,
+            "SELECT rootpage FROM sqlite_master WHERE name = 'nanos'"
+        )
+        .scalar::<i64>()
+        .await?
+        .expect("a table");
+        let whole = fs::read(&database)?;
+
+        match damage {
+            "garbage" => fs::write(&database, [7; 9000])?,
+            "cut" => fs::write(&database, &whole[..whole.len() / 2])?,
+            _ => ruin(&database, page)?,
+        }
+        let broken = fs::read(&database)?;
+        // A volume that a killed restore made. It could be in use, and the database can't say...
+        let maybe_used = format!("nanocrew-{}", laravel::str::uuid7());
+        fs::create_dir(install.at("app/.unfinished-1"))?;
+        fs::write(install.at("app/.unfinished-1/volumes"), &maybe_used)?;
+        let docker = FakeDocker::new(&install, "")?;
+
+        let (worked, said) = docker.restore(&install, &[&backup]);
+        assert!(!worked && said.contains("add --replace"), "{damage}: {said}");
+        assert_eq!(fs::read(&database)?, broken, "{damage}");
+
+        let (worked, said) = docker.restore(&install, &["--replace", &backup]);
+        assert!(worked, "{damage}: {said}");
+        assert!(said.contains("can't tell which computers"), "{damage}: {said}");
+        assert!(!docker.calls().contains(&maybe_used), "{damage}: {}", docker.calls());
+        assert_eq!(install.emails().await?, ["owner@example.com"], "{damage}");
+        assert!(is_tidy(&install), "{damage}");
+
+        let aside: Vec<_> = fs::read_dir(install.at("app"))?
+            .map(|file| file.expect("a file").path())
+            .filter(|path| path.to_string_lossy().contains(".damaged-") && !path.to_string_lossy().ends_with("-wal"))
+            .collect();
+        assert_eq!(aside.len(), 1, "{damage}: {aside:?}");
+        assert_eq!(fs::read(&aside[0])?, broken, "{damage}");
+        fs::remove_file(&aside[0])?;
+        let _ = fs::remove_file(format!("{}-wal", aside[0].display()));
+        install.restart();
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restore_that_fails_says_why_and_cleans_up() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    let first = fill(&install).await?;
+    let second = install
+        .app
+        .scope(async || {
+            let user = User::query().first().await?.expect("a user");
+            Nano::factory().for_(Nano::user, &user).create().await
+        })
+        .await?;
+    let database = changed(&install, "SELECT 1").await?;
+    let backup = pack(&install, &database, &[&first.sandbox, &second.sandbox])?;
+    let docker = FakeDocker::new(
+        &install,
+        r#"case "$*" in run*) [ "$(grep -c ^run "$(dirname "$0")/log")" -lt 2 ] || exit 1;; esac"#,
+    )?;
+
+    // The app is still open, as another program could be...
+    let (worked, said) = docker.restore(&install, &["--replace", &backup]);
+
+    assert!(!worked);
+    assert!(said.contains("Couldn't restore the files of"), "{said}");
+    assert!(!said.contains("locked"), "{said}");
+    let calls = docker.calls();
+    let made: Vec<&str> = calls
+        .lines()
+        .filter(|call| call.starts_with("run"))
+        .filter_map(|call| call.split("--volume ").nth(1)?.split(':').next())
+        .collect();
+    assert_eq!(made.len(), 2, "{calls}");
+    for volume in made {
+        assert!(calls.contains(&format!("volume rm --force {volume}\n")), "{calls}");
+    }
+    for nano in [&first, &second] {
+        assert!(!calls.contains(&nano.sandbox), "{calls}");
+    }
+    assert!(is_tidy(&install));
+    assert_eq!(install.emails().await?, ["owner@example.com"]);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_volume_that_stays_is_in_nobodys_way() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    let nano = fill(&install).await?;
+    let backup = pack(&install, &changed(&install, "SELECT 1").await?, &[&nano.sandbox])?;
+    let stuck = format!("nanocrew-{}", laravel::str::uuid7());
+    let left = install.at("app/.unfinished-1");
+    fs::create_dir_all(left.join("backup"))?;
+    fs::write(left.join("backup/database.sqlite"), "private")?;
+    fs::write(left.join("volumes"), &stuck)?;
+
+    let down = FakeDocker::new(&install, "exit 1")?;
+    let (worked, said) = down.restore(&install, &["--replace", "--without-workspaces", &backup]);
+    assert!(worked, "{said}");
+    assert!(
+        said.contains("not everything it replaced is gone") && said.contains(&stuck),
+        "{said}"
+    );
+    assert_eq!(fs::read_to_string(left.join("volumes"))?, stuck);
+    assert!(!left.join("backup").exists());
+
+    let docker = FakeDocker::new(&install, "")?;
+    let (worked, said) = docker.restore(&install, &["--replace", &backup]);
+    assert!(worked, "{said}");
+    assert!(docker.calls().contains(&format!("volume rm --force {stuck}")));
+    assert!(is_tidy(&install));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn computers_of_nanos_that_are_not_in_the_backup_stay() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    let nano = fill(&install).await?;
+    let backup = pack(&install, &changed(&install, "SELECT 1").await?, &[&nano.sandbox])?;
+    let later = install
+        .app
+        .scope(async || {
+            let user = User::query().first().await?.expect("a user");
+            Nano::factory().for_(Nano::user, &user).create().await
+        })
+        .await?;
+    let docker = FakeDocker::new(&install, "")?;
+
+    let (worked, said) = docker.restore(&install, &["--replace", &backup]);
+
+    assert!(worked, "{said}");
+    assert!(said.contains(&later.sandbox), "{said}");
+    assert!(!docker.calls().contains(&later.sandbox), "{}", docker.calls());
+    assert!(
+        docker.calls().contains(&format!("volume rm --force {}", nano.sandbox)),
+        "{}",
+        docker.calls()
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restore_that_was_cut_off_can_be_done_again() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    fill(&old).await?;
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let backup = old.only_backup().to_string_lossy().into_owned();
+
+    // The files are in place by then, but not the database...
+    let new = Install::new().await?;
+    fs::create_dir_all(new.at("app/private/uploads/1"))?;
+    fs::write(new.at("app/private/uploads/1/0193-ab"), "sent")?;
+    fs::create_dir(new.at("app/.unfinished-1"))?;
+
+    new.app.command_args(["restore", &backup]).await.assert_successful();
+    assert_eq!(new.emails().await?, ["owner@example.com"]);
+    assert!(is_tidy(&new));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_key_that_is_not_in_place_yet_is_never_lost() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    fill(&old).await?;
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let backup = old.only_backup().to_string_lossy().into_owned();
+    let new = Install::new().await?;
+    fs::create_dir(new.at("app/.restoring"))?;
+    fs::write(new.at("app/.restoring/app.key"), "the last one's\n")?;
+
+    // Even a restore that fails puts it in place first...
+    fs::write(new.at("nonsense.tar"), "nonsense")?;
+    new.app
+        .command_args(["restore", &new.at("nonsense.tar").to_string_lossy()])
+        .await
+        .assert_failed();
+    assert_eq!(fs::read_to_string(new.at("app/app.key"))?, "the last one's\n");
+
+    let new = Install::new().await?;
+    fs::create_dir(new.at("app/.restoring"))?;
+    fs::write(new.at("app/.restoring/app.key"), "the last one's\n")?;
+    new.app.command_args(["restore", &backup]).await.assert_successful();
+    assert_eq!(
+        fs::read_to_string(new.at("app/app.key"))?.trim(),
+        old.app.config().app.key.as_deref().unwrap_or_default()
+    );
+    assert!(is_tidy(&new));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_a_killed_backup_left_goes_with_the_next_one() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    fill(&install).await?;
+    let killed = install.at("backups/.unfinished-1");
+    let running = install.at("backups/.unfinished-2");
+
+    for folder in [&killed, &running] {
+        fs::create_dir_all(folder)?;
+        fs::write(folder.join("database.sqlite"), "private")?;
+    }
+    let held = fs::File::open(&running)?;
+    held.lock()?;
+
+    let back_up = async || install.app.command("backup --without-workspaces").await;
+    back_up().await.assert_successful();
+    assert!(!killed.exists() && running.join("database.sqlite").exists());
+
+    drop(held);
+    fs::remove_dir_all(&running)?;
+    install.only_backup();
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_backup_needs_room() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    fill(&install).await?;
+    // It takes none itself, but its copy would...
+    fs::File::create(install.at("app/private/uploads/1/huge"))?.set_len(8 << 40)?;
+
+    install
+        .app
+        .command("backup --without-workspaces")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("There isn't enough room")
+        // All of it, so it stopped before it wrote anything...
+        .assert_error_output_contains("It needs at least 87961");
+    assert_eq!(fs::read_dir(install.at("backups"))?.count(), 0);
+
+    Ok(())
+}
+
+#[test]
+fn backups_stay_out_of_git() {
+    let ignored = include_str!("../.gitignore");
+    let left_out = include_str!("../.dockerignore");
+
+    assert!(ignored.lines().any(|line| line == "/storage/backups/"));
+    assert!(left_out.lines().any(|line| line == "/storage"));
+}
+
+#[tokio::test]
+async fn a_server_deletes_copies_a_killed_restore_left() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    install.migrate().await;
+    let volume = format!("nanocrew-{}", laravel::str::uuid7());
+    let with_volumes = install.at("app/.unfinished-1");
+    let without = install.at("app/.unfinished-2");
+    let ready = install.at("app/.restoring");
+    let backup = install.at("backups/.unfinished-3");
+
+    for folder in [&with_volumes, &without, &ready, &backup] {
+        fs::create_dir_all(folder.join("backup"))?;
+        fs::write(folder.join("backup/database.sqlite"), "private")?;
+    }
+    fs::write(with_volumes.join("volumes"), &volume)?;
+    fs::write(without.join("volumes"), "\n")?;
+
+    let docker = FakeDocker::new(&install, "")?;
+    let mut server = docker
+        .nanocrew(&install, &["serve", "--port", "0"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    for _ in 0..100 {
+        if !without.exists() && !with_volumes.join("backup").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let still_runs = server.try_wait()?.is_none();
+    server.kill()?;
+    server.wait()?;
+
+    assert!(still_runs);
+    assert!(!without.exists() && !with_volumes.join("backup").exists());
+    assert_eq!(fs::read_to_string(with_volumes.join("volumes"))?, volume);
+    assert!(ready.join("backup/database.sqlite").exists() && backup.join("backup/database.sqlite").exists());
+    assert!(!docker.calls().contains("volume rm"), "{}", docker.calls());
 
     Ok(())
 }
@@ -596,6 +1009,23 @@ async fn it_stays_away_from_a_database_in_use() -> laravel::Result<()> {
     // Unlike a migration...
     install.app.command("migrate --force").await.assert_successful();
     drop(server);
+
+    // Another program that reads it keeps changes in the log...
+    let reader = install.database().await?;
+    let mut reading = reader.begin().await?;
+    db::query!(reading, "SELECT COUNT(*) FROM users")
+        .scalar::<i64>()
+        .await?;
+    install.app.scope(async || user("later@example.com").await).await?;
+    install
+        .app
+        .command_args(["restore", &backup, "--replace"])
+        .await
+        .assert_failed()
+        .assert_error_output_contains("Something else is using the database");
+    drop(reading);
+    assert_eq!(install.emails().await?, ["later@example.com", "owner@example.com"]);
+    assert!(is_tidy(&install));
 
     Ok(())
 }

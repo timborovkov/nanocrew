@@ -105,10 +105,10 @@ impl Workspaces {
             .args(["ps", "--all", "--quiet", "--filter", &format!("volume={name}")])
             .stderr(Stdio::inherit())
             .output()
-            .map_err(|error| unavailable(&error))?;
+            .map_err(|error| no_answer(&error))?;
 
         if !users.status.success() {
-            return Err(unavailable(&users.status));
+            return Err(no_answer(&users.status));
         }
 
         let users = String::from_utf8_lossy(&users.stdout).into_owned();
@@ -150,13 +150,19 @@ fn docker(arguments: &[&str], names: &[&str]) -> laravel::Result<ExitStatus> {
         .args(names)
         .stdout(Stdio::null())
         .status()
-        .map_err(|error| unavailable(&error))
+        .map_err(|error| no_answer(&error))
+}
+
+fn no_answer(reason: &dyn std::fmt::Display) -> Error {
+    Error::msg(format!(
+        "Docker isn't answering, and it has the nanos' files: {reason}."
+    ))
 }
 
 fn unavailable(reason: &dyn std::fmt::Display) -> Error {
     Error::msg(format!(
-        "Docker isn't answering, and it has the nanos' files: {reason}. To go on without their files, add \
-         --without-workspaces."
+        "{} To go on without their files, add --without-workspaces.",
+        no_answer(reason)
     ))
 }
 

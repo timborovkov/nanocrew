@@ -48,6 +48,38 @@ pub fn has_hidden(text: &str) -> bool {
     })
 }
 
+/// Spell out what `has_hidden` finds, as the page does.
+pub fn reveal(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    let mut last = 0;
+
+    for found in PATTERN.captures_iter(text) {
+        let hidden = found.name("hidden").map(|part| part.range()).or_else(|| {
+            let is_out_of_place =
+                is_followed(&found, "joined", text, &FORMAT) || is_followed(&found, "varied", text, &IGNORABLE);
+            let whole = found.get_match();
+
+            // The letter before it can be seen, so only the last character counts...
+            is_out_of_place.then(|| {
+                let start = whole.as_str().char_indices().next_back().map_or(0, |(at, _)| at);
+                whole.start() + start..whole.end()
+            })
+        });
+
+        if let Some(hidden) = hidden {
+            shown.push_str(&text[last..hidden.start]);
+
+            for char in text[hidden.clone()].chars() {
+                shown.push_str(&format!("⟨U+{:04X}⟩", u32::from(char)));
+            }
+
+            last = hidden.end;
+        }
+    }
+
+    shown + &text[last..]
+}
+
 fn is_followed(found: &Captures, name: &str, text: &str, by: &Regex) -> bool {
     found.name(name).is_some_and(|part| by.is_match(&text[part.end()..]))
 }
@@ -77,6 +109,7 @@ mod tests {
 
         for (text, revealed) in cases {
             assert_eq!(has_hidden(&text), text != revealed, "{revealed}");
+            assert_eq!(reveal(&text), revealed);
         }
     }
 

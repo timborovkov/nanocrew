@@ -36,9 +36,7 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
                 <ArchivedNotice nano={nano} />
             ) : (
                 <>
-                    <div className="relative z-10 pb-7 empty:hidden">
-                        <ModelHint nano={nano} />
-                    </div>
+                    <ModelHint nano={nano} />
                     <Composer nano={nano} working={chat.working} message={message} />
                 </>
             )}

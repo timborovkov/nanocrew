@@ -14,9 +14,7 @@ export default function Screenshot({ nanoId, id, className }: Props) {
 
     if (gone) {
         return (
-            <p className="border-t px-4 py-3 text-muted-foreground">
-                This screenshot isn’t kept any more.
-            </p>
+            <p className="px-3 py-2 text-muted-foreground">This screenshot isn’t kept any more.</p>
         );
     }
 

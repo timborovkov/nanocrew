@@ -89,7 +89,7 @@ export default function ConnectionForm({ provider, connection, onClose }: Props)
                         href={`https://${keyPage}`}
                         target="_blank"
                         rel="noreferrer"
-                        className="underline underline-offset-4 hover:text-foreground"
+                        className="text-link hover:underline"
                     >
                         {keyPage}
                     </a>

@@ -5,7 +5,8 @@ use laravel::validation::InvalidInput;
 use laravel::{Application, inertia, model};
 use serde_json::json;
 
-use crate::actions::{nanos, routine_runs, uploads, usage};
+use crate::actions::telegram::{inbox, outbox};
+use crate::actions::{nanos, push, routine_runs, uploads, usage};
 use crate::config::services::{Proxies, TrustedProxies};
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
@@ -27,7 +28,7 @@ pub fn configure() -> ApplicationBuilder {
         })
         // A provider's key has no business in the session. People paste them into the address too...
         .with_errors(|errors, _| {
-            errors.dont_flash(["key", "address", "secret", "client_secret"]);
+            errors.dont_flash(["key", "address", "secret", "client_secret", "token", "auth"]);
 
             // Otherwise a refusal waits in the session for the next page load, which can be another
             // tab's, and the save looks like it worked. `lib/refusals.ts` reads the answer...
@@ -60,6 +61,31 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.hour(), uploads::sweep)
                 .name("sweep-uploads")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.second(), inbox::ask)
+                .name("ask-telegram")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.second(), inbox::handle)
+                .name("handle-telegram")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.second(), inbox::fetch)
+                .name("fetch-telegram")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.second(), outbox::send)
+                .name("send-telegram")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.hour(), inbox::sweep)
+                .name("sweep-telegram")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(1.second(), push::deliver)
+                .name("send-notifications")
                 .when(|host| host.is_server());
             ticks
                 .every(10.minutes(), nanos::remove_leftover_computers)

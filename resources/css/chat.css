@@ -1,177 +1,208 @@
-/* Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew. */
-/* The chat's header floats over the messages. The fade behind it, the space above the first
-   message and the scroll padding all use this one height. */
-:root {
-    --chat-top-clearance: 5rem;
+/*
+ * The parts of a chat. What goes in a `chat-log` says who it's from in `data-from`: `nano`, `owner`,
+ * `tool` or `card`. The space around it and the corners of its bubbles follow from that.
+ */
+@utility chat-column {
+    @apply mx-auto w-full max-w-(--chat-column) px-4;
 }
 
-.header-fade {
-    background: linear-gradient(
-        to bottom,
-        var(--background) 0%,
-        color-mix(in srgb, var(--background) 60%, transparent) 35%,
-        transparent 100%
-    );
-}
+@layer components {
+    .chat-log {
+        @apply flex flex-col items-start;
 
-.header-fade::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    backdrop-filter: blur(20px);
-    mask-image: linear-gradient(to bottom, #000, transparent 50%);
-}
+        > * + * {
+            @apply mt-4;
+        }
 
-@media (prefers-reduced-transparency: reduce) {
-    .header-fade::before {
-        backdrop-filter: none;
+        > :is([data-from='nano'], [data-from='tool']) + :is([data-from='tool'], [data-from='nano']),
+        > [data-from='tool'] + [data-from='card'] {
+            @apply mt-2;
+        }
+
+        > [data-from='nano'] + [data-from='nano'],
+        > [data-from='owner'] + [data-from='owner'],
+        > [data-from='tool'] + [data-from='tool'] {
+            @apply mt-1;
+        }
+    }
+
+    /* Leaves room beside it for its copy button. */
+    .chat-message {
+        @apply max-w-[min(100%-2.75rem,var(--chat-measure))];
+    }
+
+    .chat-copy {
+        [data-from='nano'] & {
+            @apply left-full ml-1;
+        }
+
+        [data-from='owner'] & {
+            @apply right-full mr-1;
+        }
+    }
+
+    /* Beside the last bubble, where a browser can do that. Otherwise it's beside the widest. */
+    @supports (anchor-scope: --last-bubble) {
+        .chat-message {
+            anchor-scope: --last-bubble;
+        }
+
+        .bubble:last-child {
+            anchor-name: --last-bubble;
+        }
+
+        .chat-copy {
+            position-anchor: --last-bubble;
+
+            [data-from='nano'] & {
+                left: anchor(right);
+            }
+
+            [data-from='owner'] & {
+                right: anchor(left);
+            }
+        }
+    }
+
+    .bubbles {
+        @apply flex flex-col items-start gap-1;
+
+        [data-from='owner'] & {
+            @apply items-end;
+        }
+    }
+
+    .bubble {
+        @apply max-w-full rounded-2xl bg-chat-nano px-3 py-2 text-body wrap-anywhere;
+
+        [data-from='owner'] & {
+            @apply bg-chat-user text-chat-user-foreground;
+        }
+    }
+
+    /* Bubbles in a row are tight where they meet, on the side they come from. */
+    [data-from='nano'] .bubble:not(:first-child),
+    [data-from='nano'] + [data-from='nano'] .bubble:first-child {
+        @apply rounded-tl-sm;
+    }
+
+    [data-from='nano'] .bubble:not(:last-child),
+    [data-from='nano']:has(+ [data-from='nano']) .bubble:last-child {
+        @apply rounded-bl-sm;
+    }
+
+    [data-from='owner'] .bubble:not(:first-child),
+    [data-from='owner'] + [data-from='owner'] .bubble:first-child {
+        @apply rounded-tr-sm;
+    }
+
+    [data-from='owner']:has(+ [data-from='owner']) .bubble:last-child {
+        @apply rounded-br-sm;
+    }
+
+    /* A line in the middle that nobody said: a day, or something that happened. */
+    .chat-note {
+        @apply w-full py-1 text-center text-label wrap-anywhere text-muted-foreground;
+    }
+
+    .chat-tool {
+        @apply w-full max-w-(--chat-measure) text-body-sm text-muted-foreground;
+    }
+
+    .chat-tool-body {
+        @apply mt-1.5 space-y-1 text-foreground;
+    }
+
+    .chat-card {
+        @apply w-full max-w-(--chat-measure) rounded-2xl border p-3 text-body;
+    }
+
+    /* Where a message is written, or why it can't be. */
+    .chat-box {
+        @apply rounded-2xl border border-input p-1.5 dark:bg-card;
     }
 }
 
-.markdown {
-    min-width: 0;
-    overflow-wrap: anywhere;
-}
+/* What a nano wrote, already turned into HTML. */
+@layer components {
+    .markdown {
+        @apply space-y-2 wrap-anywhere;
 
-.markdown strong {
-    font-weight: 600;
-}
+        :is(h1, h2, h3, h4, h5, h6) {
+            @apply font-semibold;
+        }
 
-.markdown > :first-child {
-    margin-top: 0;
-}
+        :is(h1, h2) {
+            @apply text-heading3;
+        }
 
-.markdown > :last-child {
-    margin-bottom: 0;
-}
+        a {
+            @apply rounded-sm text-link underline underline-offset-3 outline-none hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring;
+        }
 
-.markdown :is(p, blockquote, table, ul, ol) {
-    margin: 0.65em 0;
-}
+        :is(ul, ol) {
+            @apply space-y-1 ps-5 marker:text-muted-foreground;
+        }
 
-.markdown :is(h1, h2, h3, h4, h5, h6) {
-    margin: 0.9em 0 0.35em;
-    font-size: 1.05em;
-    font-weight: 650;
-    line-height: 1.25;
-}
+        ul {
+            @apply list-disc;
+        }
 
-.markdown h1 {
-    font-size: 1.35em;
-}
+        ol {
+            @apply list-decimal;
+        }
 
-.markdown h2 {
-    font-size: 1.2em;
-}
+        li > :is(ul, ol) {
+            @apply mt-1;
+        }
 
-.markdown ul {
-    list-style: disc;
-}
+        .contains-task-list {
+            @apply list-none ps-0;
+        }
 
-.markdown ol {
-    list-style: decimal;
-}
+        .task-list-item > input {
+            @apply me-1.5 align-middle accent-foreground;
+        }
 
-.markdown li::marker {
-    color: var(--faint-foreground);
-}
+        blockquote {
+            @apply space-y-2 border-s-2 border-input ps-3 text-muted-foreground;
+        }
 
-.markdown li + li {
-    margin-top: 0.25em;
-}
+        code {
+            @apply rounded-sm bg-foreground/8 px-1 py-px font-mono text-label;
+        }
 
-.markdown :is(ul, ol):not(.contains-task-list) > li {
-    margin-inline-start: 1.45em;
-}
+        pre {
+            @apply overflow-x-auto rounded-lg bg-background px-3 py-2 leading-4.5 whitespace-pre;
+        }
 
-.markdown li > p {
-    margin: 0.2em 0;
-}
+        pre code {
+            @apply bg-transparent p-0 leading-4.5;
+        }
 
-.markdown :is(.contains-task-list, .task-list-item) {
-    list-style: none;
-}
+        /* A wide table scrolls inside the message... */
+        table {
+            @apply block w-fit max-w-full overflow-x-auto text-body-sm;
+        }
 
-.markdown input[type='checkbox'] {
-    margin-inline-end: 0.4em;
-    accent-color: var(--primary);
-}
+        :is(th, td) {
+            @apply min-w-16 border-b border-input px-2 py-1 text-start align-top wrap-normal first:ps-0 last:pe-0;
+        }
 
-.markdown a {
-    color: var(--link);
-    text-decoration: underline;
-    text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent);
-    text-underline-offset: 0.15em;
-}
+        th {
+            @apply font-medium text-muted-foreground;
+        }
 
-.markdown a:focus-visible {
-    border-radius: 2px;
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
+        tr:last-child > td {
+            @apply border-b-0;
+        }
 
-.markdown code {
-    border: 1px solid var(--border);
-    border-radius: 0.35em;
-    background: var(--secondary);
-    padding: 0.08em 0.32em;
-    font-family: var(--font-mono);
-    font-size: var(--text-body-sm);
-}
+        hr {
+            @apply my-3 border-input;
+        }
 
-.markdown pre {
-    max-width: 100%;
-    overflow-x: auto;
-    border: 1px solid var(--border);
-    border-radius: 0.75em;
-    background: var(--secondary);
-    padding: 0.8em 0.9em;
-}
-
-.markdown pre code {
-    border: 0;
-    background: transparent;
-    padding: 0;
-    line-height: var(--text-body-sm--line-height);
-    white-space: pre;
-}
-
-.markdown blockquote {
-    border-inline-start: 3px solid var(--faint-foreground);
-    padding-inline-start: 0.85em;
-    color: var(--muted-foreground);
-}
-
-.markdown table {
-    display: block;
-    max-width: 100%;
-    overflow-x: auto;
-    border-collapse: collapse;
-    font-size: 0.92em;
-}
-
-.markdown :is(th, td) {
-    border: 1px solid var(--input);
-    padding: 0.4em 0.6em;
-    text-align: start;
-    /* `anywhere` would let columns shrink to one letter instead of scrolling. */
-    overflow-wrap: break-word;
-}
-
-.markdown th {
-    font-weight: 600;
-}
-
-.markdown td {
-    color: var(--muted-foreground);
-}
-
-.markdown hr {
-    margin: 0.9em 0;
-    border-top: 1px solid var(--border);
-}
-
-.markdown img {
-    max-width: 100%;
-    border-radius: 0.65em;
+        img {
+            @apply max-h-96 max-w-full rounded-lg;
+        }
+    }
 }
