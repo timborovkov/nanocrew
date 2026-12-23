@@ -92,6 +92,9 @@ A backup from an older version works too. Its database is updated when Nanocrew 
 
 It doesn't restore over data. `--replace` deletes what's there, so make a backup of that first, and stop the server. Nanos you created after the backup are gone then, but their computers aren't. The command lists those, so you can delete them yourself. The replaced computers are deleted, and with them what their browsers were signed in to.
 
+> [!WARNING]
+> Nanocrew only looks for other databases in the same folder. If you copied this install, or keep an old database elsewhere, their nanos lose their files too.
+
 This also works when the database is damaged. The damaged one is kept beside the new one, as `database.sqlite.damaged-…`, and so is its key. Nanocrew can't tell then which computers its nanos had, so it leaves them all alone and says how to find them. As long as the damaged one is there, later restores keep the computers they replace too, and name them.
 
 ### The new machine takes over

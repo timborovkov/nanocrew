@@ -1,7 +1,7 @@
 //! Backing up and restoring a whole install. Each test has folders of its own, with real files.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -377,6 +377,22 @@ async fn without_their_files_nanos_keep_the_ones_they_have() -> laravel::Result<
         .assert_successful();
     assert_eq!(successor.sandbox().await?, nano.sandbox);
 
+    // The ones it had until then stay, and somebody has to know...
+    install
+        .app
+        .command_args([
+            "restore",
+            &backup,
+            "--replace",
+            "--without-workspaces",
+            "--keep-computers",
+        ])
+        .await
+        .assert_successful()
+        .assert_error_output_contains("were in use here")
+        .assert_error_output_contains(&current);
+    assert_eq!(install.sandbox().await?, nano.sandbox);
+
     Ok(())
 }
 
@@ -504,6 +520,32 @@ fn ruin(database: &Path, page: i64) -> std::io::Result<()> {
     bytes[start..start + 4096].fill(0xff);
 
     fs::write(database, bytes)
+}
+
+/// Damage a table's page so that SQLite reads it without an error and finds nothing in it.
+async fn hide_rows(install: &Install, database: &Path, table: &str) -> laravel::Result<()> {
+    let page = install
+        .app
+        .scope(async || {
+            let database = laravel::resolve::<DatabaseManager>()
+                .await?
+                .connect(ConnectionConfig::new(format!(
+                    "sqlite://{}?mode=ro",
+                    database.display()
+                )))?;
+
+            db::query!(database, "SELECT rootpage FROM sqlite_master WHERE name = {table}")
+                .scalar::<i64>()
+                .await
+        })
+        .await?
+        .expect("a table");
+    let count = usize::try_from(page - 1).expect("a page") * 4096 + 3;
+    let mut bytes = fs::read(database)?;
+    bytes[count..count + 2].fill(0);
+    fs::write(database, bytes)?;
+
+    Ok(())
 }
 
 /// A nano's volumes are Docker's, and this one does as it's told and writes down what that was.
@@ -986,28 +1028,43 @@ async fn computers_a_backup_brought_stay_once_it_is_in_place() -> laravel::Resul
 async fn computers_another_database_may_name_stay() -> laravel::Result<()> {
     for (name, reason) in [
         ("copy.sqlite", "names it"),
+        ("link.sqlite", "names it"),
+        ("broken-link", "can't be read"),
+        ("ruined.sqlite", "can't be read"),
         ("database.sqlite.damaged-1", "can't be read"),
     ] {
         let install = Install::new().await?;
         let nano = fill(&install).await?;
         let copy = changed(&install, "SELECT 1").await?;
         let backup = pack(&install, &copy, &[&nano.sandbox])?;
-        if name == "copy.sqlite" {
-            fs::rename(&copy, install.at("app/copy.sqlite"))?;
-        } else {
-            fs::write(install.at("app").join(name), "garbage")?;
+        let other = install.at("app").join(name);
+        match name {
+            "copy.sqlite" => fs::rename(&copy, &other)?,
+            "link.sqlite" => symlink(&copy, &other)?,
+            "broken-link" => symlink(install.at("nowhere"), &other)?,
+            "ruined.sqlite" => {
+                fs::rename(&copy, &other)?;
+                hide_rows(&install, &other, "nanos").await?;
+            }
+            _ => fs::write(&other, "garbage")?,
         }
+        // What a killed restore made could be in one that can't be read, whatever its list says...
+        let made = format!("nanocrew-{}", laravel::str::uuid7());
+        fs::create_dir(install.at("app/.unfinished-1"))?;
+        fs::write(install.at("app/.unfinished-1/volumes"), &made)?;
 
         let docker = FakeDocker::new(&install, "")?;
         let (worked, said) = docker.restore(&install, &["--replace", &backup]);
 
-        assert!(worked, "{said}");
+        assert!(worked, "{name}: {said}");
         assert!(
             said.contains(&nano.sandbox) && said.contains(name) && said.contains(reason),
-            "{said}"
+            "{name}: {said}"
         );
-        assert!(!said.contains("docker volume rm"), "{said}");
-        assert_eq!(made_and_deleted(&docker).1, "");
+        assert!(!said.contains("docker volume rm"), "{name}: {said}");
+        let (_, deleted) = made_and_deleted(&docker);
+        assert!(!deleted.contains(&nano.sandbox), "{name}: {deleted}");
+        assert_eq!(deleted.contains(&made), reason == "names it", "{name}: {deleted}");
 
         // The list stays, so it's done once that file is gone...
         fs::remove_file(install.at("app").join(name))?;
@@ -1016,6 +1073,44 @@ async fn computers_another_database_may_name_stay() -> laravel::Result<()> {
         assert!(made_and_deleted(&docker).1.contains(&nano.sandbox));
         assert!(is_tidy(&install));
     }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refusal_says_what_would_be_deleted_and_what_to_do() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    let nano = fill(&install).await?;
+    let backup = pack(&install, &changed(&install, "SELECT 1").await?, &[&nano.sandbox])?;
+    let docker = FakeDocker::new(&install, "")?;
+
+    let (worked, said) = docker.restore(&install, &[&backup]);
+    assert!(!worked && said.contains("nanos have here (1)"), "{said}");
+
+    // SQLite's own words don't say what to do...
+    install
+        .app
+        .scope(async || {
+            db::query!("ALTER TABLE nanos RENAME COLUMN sandbox TO other")
+                .statement()
+                .await
+        })
+        .await?;
+    let (worked, said) = docker.restore(&install, &["--replace", &backup]);
+    assert!(
+        !worked && said.contains("no such column") && said.contains("rename"),
+        "{said}"
+    );
+
+    for ending in ["", "-wal", "-shm"] {
+        let _ = fs::rename(
+            install.at(&format!("app/database.sqlite{ending}")),
+            install.at(&format!("app/old.sqlite{ending}")),
+        );
+    }
+    let (worked, said) = docker.restore(&install, &[&backup]);
+    assert!(worked, "{said}");
+    assert!(!made_and_deleted(&docker).1.contains(&nano.sandbox));
 
     Ok(())
 }
@@ -1324,7 +1419,7 @@ async fn a_nanos_own_files_come_back_as_they_were() -> laravel::Result<()> {
         .command_args(["restore", &path, "--replace"])
         .await
         .assert_successful()
-        .assert_error_output_missing("aren't in the backup")
+        .assert_error_output_missing("were in use here")
         .assert_error_output_missing("cleaning up");
     assert_eq!(volumes(&replaced.0), "");
     let replaced = Volume(install.sandbox().await?);
