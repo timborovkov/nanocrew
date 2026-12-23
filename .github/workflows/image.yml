@@ -7,6 +7,8 @@ on:
             - Dockerfile
             - .dockerignore
             - docker/start.sh
+            - compose.yaml
+            - compose.build.yaml
             - Cargo.toml
             - Cargo.lock
             - build.rs
@@ -55,3 +57,15 @@ jobs:
             - name: Show its log
               if: failure()
               run: docker logs nanocrew
+
+            - name: Install it with Compose, and move that to an empty machine
+              env:
+                  COMPOSE_FILE: compose.yaml:compose.build.yaml
+              run: |
+                  docker rm --force nanocrew
+                  docker compose up --build --detach --wait
+                  docker compose exec -T nanocrew nanocrew backup
+                  docker compose cp nanocrew:/app/storage/backups/. backups
+                  docker compose down --volumes
+                  docker compose run --rm -T nanocrew nanocrew restore - < backups/*.tar
+                  docker compose up --detach --wait

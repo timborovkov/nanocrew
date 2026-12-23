@@ -42,8 +42,18 @@ fi
 chown -R nanocrew: storage
 export SERVER_PORT="${PORT:-8000}"
 
-if [ $# -gt 0 ]; then
-    exec setpriv --reuid nanocrew --regid nanocrew --init-groups ./nanocrew "$@"
+# With the machine's Docker handed in, nanocrew needs the group its socket belongs to there.
+groups=--init-groups
+if [ $# -eq 0 ] && [ -d /var/run/docker.sock ]; then
+    echo "There's no Docker socket where DOCKER_SOCKET says, so nanos can't have computers. Docker made an empty folder there instead. Delete it, correct DOCKER_SOCKET in .env, and start again. \`docker context inspect\` shows where the socket is." >&2
+    exit 1
+fi
+if [ -S /var/run/docker.sock ]; then
+    groups="--groups=$(stat --format %g /var/run/docker.sock)"
 fi
 
-exec setpriv --reuid nanocrew --regid nanocrew --init-groups sh -c './nanocrew migrate --force && exec ./nanocrew serve'
+if [ $# -gt 0 ]; then
+    exec setpriv --reuid nanocrew --regid nanocrew "$groups" ./nanocrew "$@"
+fi
+
+exec setpriv --reuid nanocrew --regid nanocrew "$groups" sh -c './nanocrew migrate --force && exec ./nanocrew serve'
