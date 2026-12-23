@@ -328,12 +328,13 @@ export function lineCount(text: string): string | null {
 }
 
 function page(value: unknown): string {
-    const { address, title, text, dismissed } = asRecord(value);
+    const { address, title, text, note, dismissed } = asRecord(value);
 
     return [
         asText(address),
         asText(title),
         dismissed ? `Closed a pop-up: ${asText(dismissed)}` : '',
+        asText(note),
         asText(text),
     ]
         .filter(Boolean)

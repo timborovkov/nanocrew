@@ -859,6 +859,7 @@ async fn a_yes_only_presses_a_button_on_the_page_it_was_for(app: Application) ->
         title: "Shop".to_owned(),
         controls: controls.to_owned(),
         text: String::new(),
+        note: None,
         dismissed: None,
     };
     let cart = "- button \"Buy\" [ref=e1]\n- textbox \"Amount\" [ref=e2]: 1\n- button \"5 left\" [ref=e3]";

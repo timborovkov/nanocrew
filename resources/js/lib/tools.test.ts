@@ -107,6 +107,19 @@ describe('describeTool', () => {
         });
     });
 
+    test('says why an empty page has nothing to read', () => {
+        const page = {
+            address: 'https://a.test/',
+            title: '',
+            text: '',
+            note: 'This page is empty.',
+        };
+
+        expect(describeTool(use('read_page', {}, { page })).output).toBe(
+            'https://a.test/\nThis page is empty.',
+        );
+    });
+
     test('shows all of a routine before it is allowed', () => {
         const routine = {
             name: 'Call\u202E',
