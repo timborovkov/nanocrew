@@ -9,8 +9,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::time::{Instant, timeout_at};
 
-use super::CommandOutput;
 use super::railway::Railway;
+use super::{CommandOutput, STOP_LIMIT};
 use crate::config::services::SandboxConfig;
 
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;
@@ -177,7 +177,11 @@ impl Docker {
         if self.is_running(name).await? {
             self.docker(name, &["kill", name]).await?;
             // Docker may answer before it's over, and the next command would go to a dying container...
-            self.docker(name, &["wait", name]).await?;
+            let stopped = tokio::time::timeout(STOP_LIMIT, self.docker(name, &["wait", name])).await;
+            stopped.unwrap_or_else(|_| {
+                tracing::warn!(name, "a computer takes long to stop");
+                Ok(String::new())
+            })?;
         }
 
         Ok(())

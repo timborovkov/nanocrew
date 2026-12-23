@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{approvals, chats, runs};
-use app::models::{Effect, ModelConnection, Nano, Provider, RuleKind, Run, RunStatus, Trigger, User};
+use app::actions::{approvals, chats, routine_runs, routines, runs, unread_tools};
+use app::models::{ApprovalMode, Effect, ModelConnection, Nano, Provider, RuleKind, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::{Page, Sandbox};
 use laravel::db;
@@ -810,7 +810,13 @@ async fn what_gemini_said_and_thought_is_sent_back_once(app: Application) -> lar
 
     say(&nano, "What's there?").await?;
     let card = chat(&nano).await?["cards"][0].clone();
-    say(&nano, "And say hi").await?;
+    let entries = chat(&nano).await?["entries"].clone();
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .json(json!({ "message": "And say hi", "reply_to": entries[1]["key"] }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
     answer(&app, &user, &nano, &card, true).await.assert_redirect();
     settle(&nano).await?;
 
@@ -837,7 +843,11 @@ async fn what_gemini_said_and_thought_is_sent_back_once(app: Application) -> lar
     );
     // What it signed goes back unchanged, next to the calls it belongs to...
     assert_eq!((&sent[4], &sent[5]), (&thought, &call));
-    assert_eq!(last.to_string().matches("Let me look.").count(), 1);
+    // What it said is there once itself, and once as what the reply is about...
+    assert_eq!(last.to_string().matches("Let me look.").count(), 2);
+    let after = chat(&nano).await?["entries"].clone();
+    assert_eq!(after[1]["key"], entries[1]["key"]);
+    assert_eq!(after[2]["reply_to"]["original"]["text"], "Let me look.");
 
     Ok(())
 }
@@ -851,20 +861,39 @@ async fn a_yes_only_presses_a_button_on_the_page_it_was_for(app: Application) ->
         text: String::new(),
         dismissed: None,
     };
-    let (cart, more) = ("- button \"Buy\" [ref=e1]", "- textbox \"Amount\" [ref=e2]: 9");
-    let filled = format!("{cart}\n{more}");
+    let cart = "- button \"Buy\" [ref=e1]\n- textbox \"Amount\" [ref=e2]: 1\n- button \"5 left\" [ref=e3]";
+    let ticked = cart.replace("5 left", "4 left");
+    let filled = cart.replace(": 1", ": 9");
+    let renamed = cart.replace("Buy", "Delete");
+    let reopened = cart.replace("e1", "e4");
+    let counted = Page {
+        title: "(1) Shop".to_owned(),
+        ..page("/cart?at=2", &ticked)
+    };
+    let elsewhere = |tool: &str, arguments: Value| vec![answers(&[call(tool, &arguments)], "tool_use")];
+    let opens = || elsewhere("open_page", json!({ "address": "https://example.com/other" }));
+    let runs = || elsewhere("run_command", json!({ "command": "agent-browser open example.com" }));
+    let lists = || elsewhere("list_files", json!({}));
 
-    // What's open once the owner answers, whether the nano did something else, and whether it's done...
-    for (now, busy, done) in [
-        (page("/cart", cart), false, true),
-        (page("/cart", cart), true, true),
-        // A page can change by itself, but not while the nano was busy elsewhere...
-        (page("/cart", &filled), false, true),
-        (page("/cart", &filled), true, false),
-        (page("/other", cart), false, false),
-        (page("/other", cart), true, false),
+    // What's open once the owner answers, what the nano did meanwhile if anything, and whether it's done...
+    for (now, meanwhile, done) in [
+        (page("/cart", cart), None, true),
+        (page("/cart", cart), Some(vec![]), true),
+        (page("/cart", cart), Some(opens()), true),
+        // A page changes by itself all the time, and that's fine if nobody else used the browser...
+        (counted.clone(), None, true),
+        (counted.clone(), Some(vec![]), true),
+        (counted.clone(), Some(lists()), true),
+        (counted.clone(), Some(opens()), false),
+        (counted, Some(runs()), false),
+        // What the click would send is what they said yes to, and so is what it's on.
+        (page("/cart", &filled), None, false),
+        (page("/cart", &filled), Some(vec![]), false),
+        (page("/cart", &renamed), None, false),
+        (page("/cart", &reopened), None, false),
+        (page("/other", "- link \"Home\" [ref=e9]"), None, false),
     ] {
-        let case = format!("{} {} {busy}", now.address, now.controls);
+        let case = format!("{now:?} {}", meanwhile.as_ref().map_or(0, |calls| calls.len() + 1));
 
         for tool in ["click", "type_text"] {
             let sandbox = app.swap(Sandbox::fake_with_browser());
@@ -877,7 +906,11 @@ async fn a_yes_only_presses_a_button_on_the_page_it_was_for(app: Application) ->
             }
 
             let mut script = vec![answers(&[call(tool, &call_with)], "tool_use")];
-            script.extend(busy.then(|| says("Hi.")));
+            if let Some(calls) = &meanwhile {
+                script.extend(calls.iter().cloned());
+                script.push(says("Hi."));
+            }
+
             script.push(says("Okay."));
             let (_http, _) = provider(script);
 
@@ -885,8 +918,10 @@ async fn a_yes_only_presses_a_button_on_the_page_it_was_for(app: Application) ->
             say(&nano, "Buy it").await?;
             let card = chat(&nano).await?["cards"][0].clone();
 
-            if busy {
+            if meanwhile.is_some() {
+                set_mode(&nano, ApprovalMode::Never).await?;
                 say(&nano, "Hello").await?;
+                set_mode(&nano, ApprovalMode::Ask).await?;
             }
 
             sandbox.show_page(now.clone());
@@ -894,9 +929,10 @@ async fn a_yes_only_presses_a_button_on_the_page_it_was_for(app: Application) ->
             settle(&nano).await?;
 
             let entries = chat(&nano).await?["entries"].clone();
-            let used = entries
-                .as_array()
-                .and_then(|all| all.iter().find(|entry| entry["kind"] == "used"));
+            let used = entries.as_array().and_then(|all| {
+                all.iter()
+                    .find(|entry| entry["kind"] == "used" && entry["tool"] == tool)
+            });
             let used = used.expect("a call");
             assert_eq!(used["denied"], !done, "{tool} {case}");
             assert_eq!(
@@ -906,6 +942,346 @@ async fn a_yes_only_presses_a_button_on_the_page_it_was_for(app: Application) ->
             );
         }
     }
+
+    Ok(())
+}
+
+/// Whether each call is followed by its result, or a provider refuses the whole request.
+fn is_whole(request: &Value) -> bool {
+    let messages = request["messages"].as_array().cloned().unwrap_or_default();
+    let ids = |message: Option<&Value>, kind: &str, id: &str| -> Vec<String> {
+        let parts = message.and_then(|message| message["content"].as_array()).into_iter();
+
+        parts
+            .flatten()
+            .filter(|part| part["type"] == kind)
+            .map(|part| part[id].to_string())
+            .collect()
+    };
+
+    (0..=messages.len()).all(|next| {
+        let calls = next.checked_sub(1).and_then(|last| messages.get(last));
+
+        ids(calls, "tool_use", "id") == ids(messages.get(next), "tool_result", "tool_use_id")
+    })
+}
+
+/// Every saved message, and what's noted about it.
+async fn rows(nano: &Nano) -> laravel::Result<Vec<(Value, Value)>> {
+    let column = async |name: &str| {
+        db::table("agent_conversation_messages")
+            .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
+            .order_by(db::col("id").asc())
+            .pluck::<String>(name)
+            .await
+    };
+    let read = |text: String| serde_json::from_str(&text).expect("JSON");
+    let (messages, meta) = (column("payload").await?, column("meta").await?);
+
+    Ok(messages.into_iter().map(read).zip(meta.into_iter().map(read)).collect())
+}
+
+async fn set_mode(nano: &Nano, mode: ApprovalMode) -> laravel::Result<()> {
+    let mut nano = Nano::find_or_fail(nano.id).await?;
+
+    update!(nano {
+        approval_mode: Some(mode)
+    })
+    .await
+}
+
+#[laravel::test]
+async fn a_command_that_was_cut_off_never_breaks_the_chat(app: Application) -> laravel::Result<()> {
+    for case in ["stopped", "restarted", "gave up"] {
+        let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+        let (user, nano) = nano().await?;
+        let again = case == "restarted";
+        let (_http, requests) = provider(vec![
+            runs_command("ls"),
+            runs_command("sleep 9"),
+            says("One."),
+            says("Two."),
+            says("Three."),
+        ]);
+
+        if case == "stopped" {
+            // A routine's card, which ends by itself...
+            app.post(format!("/nanos/{}/routines", nano.id))
+                .acting_as(&user)
+                .json(json!({ "name": "Files", "instruction": "Look.", "when": { "kind": "manual" } }))
+                .await
+                .assert_redirect();
+            let routine = routines::of(nano.id).await?.pop().expect("a routine");
+            routine_runs::start(&routine).await?;
+            settle(&nano).await?;
+        } else {
+            say(&nano, "What's there?").await?;
+        }
+
+        let card = chat(&nano).await?["cards"][0].clone();
+        set_mode(&nano, ApprovalMode::Never).await?;
+        runs::enqueue(&nano, Trigger::Message, "Take your time").await?;
+        wait_until("the command", async || {
+            Ok(lines(&nano).await?.iter().any(|line| line.starts_with("sleep 9")))
+        })
+        .await?;
+        let runner = laravel::resolve::<Runner>().await?;
+
+        if case == "stopped" {
+            runs::stop(&nano).await?;
+            settle(&nano).await?;
+            app.travel(31.minutes());
+            app.tick("expire-approvals").await?;
+        } else {
+            // The server dies in the middle of it, and the owner answers before it's looked after...
+            runner.stop(nano.id);
+            settle(&nano).await?;
+            let busy = runner.reserve(nano.id).expect("a free nano");
+            let attempts = if again { 1 } else { 3 };
+            db::query!(
+                "UPDATE runs SET status = 'running', stopping = 0, attempts = {attempts}
+                WHERE nano_id = {nano.id} AND prompt = 'Take your time'"
+            )
+            .statement()
+            .await?;
+            answer(&app, &user, &nano, &card, false).await.assert_redirect();
+            drop(busy);
+            app.tick("recover-runs").await?;
+        }
+
+        settle(&nano).await?;
+        say(&nano, "Hello").await?;
+        assert!(chat(&nano).await?["cards"] == json!([]), "{case}");
+
+        let sent = requests.lock().expect("lock").clone();
+        assert_eq!(sent.len(), 4 + usize::from(again), "{case}");
+        for request in &sent {
+            assert!(is_whole(request), "{case} {:#?}", shape(request));
+        }
+
+        // The chat doesn't show it as if it's still going...
+        let shown = lines(&nano).await?;
+        assert!(shown.contains(&"sleep 9: ran".to_owned()), "{case} {shown:?}");
+        assert!(sandbox.commands().iter().all(|command| command == "sleep 9"));
+
+        // An older version may have left a chat like that.
+        db::table("agent_conversation_messages")
+            .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
+            .filter(db::col("role").eq("tool"))
+            .delete()
+            .await?;
+        let (_http, requests) = provider(vec![says("Four.")]);
+        say(&nano, "Still there?").await?;
+        let request = requests.lock().expect("lock")[0].clone();
+        assert!(is_whole(&request), "{case} {:#?}", shape(&request));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_reply_keeps_what_it_answers_when_a_step_moves(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let thought = (
+        json!({ "type": "thinking", "thinking": "", "signature": "signed" }),
+        json!({ "type": "thinking_delta", "thinking": "Hm." }),
+    );
+    let steps = [
+        thought,
+        text("Let me look."),
+        call("run_command", &json!({ "command": "ls" })),
+    ];
+    let (_http, _) = provider(vec![answers(&steps, "tool_use"), says("Sure."), says("Done.")]);
+
+    say(&nano, "What's there?").await?;
+    let before = chat(&nano).await?;
+    let said = &before["entries"][1];
+    assert_eq!(said["text"], "Let me look.");
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .json(json!({ "message": "Please do", "reply_to": said["key"] }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+    answer(&app, &user, &nano, &before["cards"][0], true)
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    let after = chat(&nano).await?["entries"].clone();
+    assert_eq!(after[1]["key"], said["key"]);
+    assert_eq!(after[2]["reply_to"]["key"], said["key"]);
+    assert_eq!(after[2]["reply_to"]["original"]["text"], "Let me look.");
+    // Every entry still has a key of its own...
+    let keys: std::collections::HashSet<_> = after
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| &entry["key"])
+        .collect();
+    assert_eq!(Some(keys.len()), after.as_array().map(Vec::len));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_routines_card_expires_after_a_crash_too(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let (_http, _) = provider(vec![runs_command("ls"), says("Nobody answered.")]);
+    app.post(format!("/nanos/{}/routines", nano.id))
+        .acting_as(&user)
+        .json(json!({ "name": "Files", "instruction": "Look.", "when": { "kind": "manual" } }))
+        .await
+        .assert_redirect();
+    let routine = routines::of(nano.id).await?.pop().expect("a routine");
+    routine_runs::start(&routine).await?;
+    settle(&nano).await?;
+
+    // It died after it saved what it asks, and before it said that it waits...
+    db::query!("UPDATE runs SET status = 'running', waiting_since = NULL WHERE nano_id = {nano.id}")
+        .statement()
+        .await?;
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting]);
+
+    app.travel(31.minutes());
+    app.tick("expire-approvals").await?;
+    settle(&nano).await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_a_step_had_done_already_moves_with_it(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let mut calls = [
+        call("list_files", &json!({})),
+        call("run_command", &json!({ "command": "ls" })),
+    ];
+    calls[1].0["id"] = json!("call_2");
+    let (_http, requests) = provider(vec![answers(&calls, "tool_use"), says("Hi."), says("Done.")]);
+
+    say(&nano, "What's there?").await?;
+    let run = Run::query().filter(Run::nano_id.eq(nano.id)).first_or_fail().await?;
+    let card = chat(&nano).await?["cards"][0].clone();
+    assert_eq!(card["questions"].as_array().map(Vec::len), Some(1));
+    let before = rows(&nano).await?;
+    let listed = before[2].0["content"][0].clone();
+    assert_eq!(listed["id"], "call_1", "{before:#?}");
+
+    say(&nano, "Hello").await?;
+    answer(&app, &user, &nano, &card, true).await.assert_redirect();
+    settle(&nano).await?;
+
+    let sent = requests.lock().expect("lock")[2].clone();
+    assert_eq!(sent.to_string().matches("\"tool_use\"").count(), 2);
+    let results: Vec<_> = sent["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|message| message["content"].as_array().cloned().unwrap_or_default())
+        .filter(|part| part["type"] == "tool_result")
+        .map(|part| part["tool_use_id"].clone())
+        .collect();
+    assert_eq!(results, ["call_1", "call_2"]);
+
+    // It's the same result, and all of it still belongs to its own run.
+    let after = rows(&nano).await?;
+    assert!(after.iter().any(|(message, _)| message["content"][0] == listed));
+    for (message, meta) in after.iter().skip(3) {
+        assert_eq!(meta["run_id"], run.id, "{message}");
+    }
+
+    Ok(())
+}
+
+/// Note that a run was told about a tool nobody has looked at.
+async fn tell_about_a_tool(nano: &Nano, run: &Run) -> laravel::Result<()> {
+    db::query!(
+        "INSERT INTO unread_tools (nano_id, run_id, mcp_tool_id, fingerprint) VALUES ({nano.id}, {run.id}, 1, 'new')"
+    )
+    .statement()
+    .await
+    .map(drop)
+}
+
+async fn run_with(nano: &Nano, prompt: &str) -> laravel::Result<Run> {
+    Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::prompt.eq(prompt))
+        .first_or_fail()
+        .await
+}
+
+#[laravel::test]
+async fn a_waiting_run_keeps_the_mark_of_a_tool_nobody_looked_at(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (_, nano) = nano().await?;
+    let (_http, _) = provider(vec![says("Hi."), runs_command("ls"), says("Sure.")]);
+
+    say(&nano, "Hello").await?;
+    tell_about_a_tool(&nano, &run_with(&nano, "Hello").await?).await?;
+    say(&nano, "What's there?").await?;
+    say(&nano, "And now?").await?;
+
+    // Only the first run was told, and by the time there's an answer it may be out of sight...
+    let waiting = run_with(&nano, "What's there?").await?;
+    assert_eq!(waiting.status, RunStatus::Waiting);
+    assert!(unread_tools::were_told(&[waiting.id]).await?);
+    assert!(!waiting.outside, "it ends once someone looks");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_request_shaped_by_an_unread_tool_never_stands_in_the_owners_way(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (_, nano) = nano().await?;
+    let (_http, _) = provider(vec![runs_command("ls"), runs_command("ls")]);
+
+    say(&nano, "What's there?").await?;
+    tell_about_a_tool(&nano, &run_with(&nano, "What's there?").await?).await?;
+    say(&nano, "List my files").await?;
+
+    assert_eq!(chat(&nano).await?["cards"].as_array().map(Vec::len), Some(2));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_a_waiting_run_read_is_not_answered_twice(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (_, nano) = nano().await?;
+    let (_http, _) = provider(vec![runs_command("ls")]);
+
+    say(&nano, "What's there?").await?;
+    let first = run_with(&nano, "What's there?").await?;
+
+    // This one joined it before it asked...
+    let busy = laravel::resolve::<Runner>()
+        .await?
+        .reserve(nano.id)
+        .expect("a free nano");
+    runs::enqueue(&nano, Trigger::Message, "Hidden ones too").await?;
+    let read = first.waits_in.expect("a step") - 1;
+    db::query!(
+        "UPDATE runs SET status = 'steered', prompt_saved = 1, message_id = {read}
+        WHERE nano_id = {nano.id} AND prompt = 'Hidden ones too'"
+    )
+    .statement()
+    .await?;
+    drop(busy);
+
+    // ...and the next run ends without saying anything.
+    say(&nano, "Hello").await?;
+    assert_eq!(run_with(&nano, "Hello").await?.status, RunStatus::Failed);
+    assert_eq!(run_with(&nano, "Hidden ones too").await?.status, RunStatus::Steered);
+    assert_eq!(run_with(&nano, "What's there?").await?.status, RunStatus::Waiting);
 
     Ok(())
 }

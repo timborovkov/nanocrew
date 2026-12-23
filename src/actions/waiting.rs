@@ -11,6 +11,7 @@ use crate::actions::approvals;
 use crate::actions::transcripts::{SET_ASIDE, Transcript, declined};
 use crate::actions::unread_tools;
 use crate::models::{Nano, Run, RunStatus};
+use crate::services::approvals::Declared;
 
 const MESSAGES: &str = "agent_conversation_messages";
 
@@ -186,13 +187,23 @@ async fn open(nano: &Nano) -> laravel::Result<Vec<Run>> {
 /// Make room for `run` in the conversation: set aside every other step that waits, and bring its own
 /// back if its owner answered it. Call it in the transaction that uses up the answer.
 ///
-/// Returns whether its step was set aside, so something else was done since.
+/// Returns whether another run used the browser while it waited.
 pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<bool> {
     let others: Vec<_> = open(nano)
         .await?
         .into_iter()
         .filter(|other| other.id != run.id)
         .collect();
+
+    // A run may have been cut off in the middle of a step. Once anything comes after that, its calls
+    // can't get their results any more...
+    let mut transcript = Transcript::load(nano).await?;
+    let latest = transcript.latest_reply();
+    let is_open = |run: &Run| run.waits_in.is_some() && run.waits_in == latest;
+
+    if !is_open(run) && !others.iter().any(is_open) {
+        transcript.settle_interrupted_calls(nano).await?;
+    }
 
     for other in others {
         set_aside(nano, &other).await?;
@@ -203,12 +214,29 @@ pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<bool> {
         // Otherwise nothing came after it, so it's the latest step already...
         && step.set_aside().is_some()
     {
+        let browser_moved = used_browser_since(nano, message_id).await?;
         step.move_to_the_end(nano).await?;
 
-        return Ok(true);
+        return Ok(browser_moved);
     }
 
     Ok(false)
+}
+
+async fn used_browser_since(nano: &Nano, message_id: u64) -> laravel::Result<bool> {
+    let conversation_id = nano.conversation_id.as_str();
+    // A call has its tool's name in quotes. Text can't, because the quotes would be escaped there...
+    let tools = Declared::MOVE_THE_BROWSER.map(|tool| format!("\"{tool}\"")).to_vec();
+    let tools = serde_json::to_string(&tools)?;
+    let calls = db::query!(
+        "SELECT COUNT(*) FROM agent_conversation_messages AS messages, json_each({tools}) AS tools
+        WHERE messages.conversation_id = {conversation_id} AND messages.id > {message_id}
+        AND messages.role = 'assistant' AND instr(messages.payload, tools.value) > 0"
+    )
+    .scalar::<i64>()
+    .await?;
+
+    Ok(calls.unwrap_or_default() > 0)
 }
 
 async fn set_aside(nano: &Nano, run: &Run) -> laravel::Result<()> {

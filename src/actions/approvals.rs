@@ -7,7 +7,7 @@ use laravel::db;
 use laravel::model::create;
 use laravel::time::Timestamp;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::actions::history;
 use crate::actions::transcripts::Transcript;
@@ -23,7 +23,7 @@ use crate::models::{
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected,
 };
-use crate::services::sandbox::{PageMark, Sandbox, UNTRUSTED};
+use crate::services::sandbox::{OpenPage, PageMark, Sandbox, UNTRUSTED};
 
 /// How many of the owner's earlier messages the checking model reads, and how old they may be.
 const EARLIER_MESSAGES: usize = 3;
@@ -399,7 +399,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
                     connected: standing.connected.get(&call.tool),
                 };
 
-                check(run, nano, &action).await?
+                check(run, nano, &action, &elsewhere).await?
             }
         };
 
@@ -426,7 +426,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
             let page = open_page(nano, gate).await;
 
             for item in reviewed.iter_mut().filter(|item| Declared::uses_page(&item.tool)) {
-                item.page.clone_from(&page);
+                item.page = mark(page.as_ref(), &item.arguments);
             }
         }
 
@@ -487,7 +487,7 @@ fn needs_owner(item: &Reviewed) -> bool {
     matches!(item.finding, Finding::Asked(_))
 }
 
-async fn check(run: &Run, nano: &Nano, action: &Action<'_>) -> laravel::Result<Finding> {
+async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhere]) -> laravel::Result<Finding> {
     let model = match ChosenModel::for_approvals(nano.user_id).await {
         Ok(model) => model,
         Err(error) => {
@@ -497,7 +497,13 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>) -> laravel::Result<F
             return Ok(Finding::Asked(Some(reason)));
         }
     };
-    let words = owner_words(run).await?;
+    let words = OwnerWords {
+        unanswered: elsewhere
+            .iter()
+            .map(|other| json!({ "tool": other.call.tool, "arguments": other.call.arguments }))
+            .collect(),
+        ..owner_words(run).await?
+    };
 
     Ok(match reviewer::review(model.as_ref(), nano, &words, action).await {
         Some(reason) => Finding::Asked(Some(reason)),
@@ -574,7 +580,7 @@ pub async fn resolve(
     reviewed: Option<&[Reviewed]>,
     pending: &[PendingApproval],
     gate: &Gate,
-    was_set_aside: bool,
+    browser_moved: bool,
     offers: impl Fn(&str) -> bool,
 ) -> laravel::Result<Decisions> {
     // Runs that waited before this was checked...
@@ -594,8 +600,8 @@ pub async fn resolve(
             .and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id))
             .and_then(|item| item.page.as_ref());
 
-        then.zip(page_now.as_ref())
-            .is_some_and(|(then, now)| then.is_still(now, !was_set_aside))
+        then.zip(mark(page_now.as_ref(), &call.arguments))
+            .is_some_and(|(then, now)| then.is_still(&now, browser_moved))
     };
 
     Ok(pending.iter().fold(Decisions::new(), |decisions, call| {
@@ -618,18 +624,22 @@ pub async fn resolve(
 }
 
 /// What the browser has open. If that can't be told, a call that uses it can't count on it either.
-async fn open_page(nano: &Nano, gate: &Gate) -> Option<PageMark> {
+async fn open_page(nano: &Nano, gate: &Gate) -> Option<OpenPage> {
     let look = async {
         let sandbox = laravel::resolve::<Sandbox>().await?;
         sandbox.block_hosts(&nano.sandbox, gate.blocked_hosts());
 
-        sandbox.page_mark(&nano.sandbox).await
+        sandbox.page_now(&nano.sandbox).await
     };
 
     look.await.unwrap_or_else(|error| {
         laravel::report(error);
         None
     })
+}
+
+fn mark(page: Option<&OpenPage>, arguments: &Value) -> Option<PageMark> {
+    page?.mark(arguments["target"].as_str()?)
 }
 
 /// What was found about a waiting call. Nothing if this isn't the call that was looked at.

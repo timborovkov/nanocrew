@@ -73,26 +73,67 @@ pub struct Page {
     pub dismissed: Option<String>,
 }
 
-/// What the open page was like when a nano asked to use it, to tell later whether it's still there.
+/// What kind of controls hold something that a click may send.
+const FIELDS: [&str; 10] = [
+    "textbox",
+    "searchbox",
+    "combobox",
+    "listbox",
+    "option",
+    "checkbox",
+    "radio",
+    "switch",
+    "slider",
+    "spinbutton",
+];
+
+/// The page that's open, with what's on it to click or type in.
+pub struct OpenPage {
+    address: String,
+    title: String,
+    controls: String,
+}
+
+/// What a page was like when a nano asked to use something on it, to tell later whether that's still
+/// what it was. Only hashes, because a page may be private.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageMark {
-    address: String,
-    /// Its title, and what's on it to click or type in, with what the fields say.
-    looks: String,
+    page: String,
+    target: String,
+    fields: String,
+}
+
+impl OpenPage {
+    /// Nothing if what the nano wants to use isn't there.
+    pub fn mark(&self, reference: &str) -> Option<PageMark> {
+        let reference = reference.trim_start_matches('@');
+        let marks = [format!("ref={reference}]"), format!("ref={reference},")];
+        let lines = || self.controls.lines().map(str::trim);
+        let target: Vec<_> = lines()
+            .filter(|line| marks.iter().any(|mark| line.contains(mark)))
+            .collect();
+        let fields: Vec<_> = lines()
+            .filter(|line| {
+                let role = line.trim_start_matches("- ").split([' ', ':']).next();
+
+                role.is_some_and(|role| FIELDS.contains(&role))
+            })
+            .collect();
+
+        (!target.is_empty()).then(|| PageMark {
+            page: digest(&[&self.address, &self.title, &self.controls]),
+            target: digest(&target),
+            fields: digest(&fields),
+        })
+    }
 }
 
 impl PageMark {
-    fn of(address: &str, title: &str, controls: &str) -> Self {
-        Self {
-            address: digest(&[address]),
-            looks: digest(&[title, controls]),
-        }
-    }
-
-    /// Pages change by themselves too, so how it looks only counts if the nano did something else
-    /// since. Its address always does.
-    pub fn is_still(&self, now: &Self, left_alone: bool) -> bool {
-        self.address == now.address && (left_alone || self.looks == now.looks)
+    /// Pages also change by themselves: a counter, an ad, an address that keeps up. That's no reason to
+    /// turn down a yes, as long as what it's for and what the fields say are the same. Once something
+    /// else has used the browser, the whole page has to be.
+    pub fn is_still(&self, now: &Self, browser_moved: bool) -> bool {
+        self.target == now.target && self.fields == now.fields && (!browser_moved || self.page == now.page)
     }
 }
 
@@ -213,13 +254,17 @@ impl Sandbox {
         Err(restless())
     }
 
-    /// What to know the open page by. Nothing if there's none, or it can't be told. It never starts a
+    /// What's open now. Nothing if there's no page, or it can't be told. It never starts a
     /// computer that's off, because then no page is open.
-    pub async fn page_mark(&self, name: &str) -> laravel::Result<Option<PageMark>> {
+    pub async fn page_now(&self, name: &str) -> laravel::Result<Option<OpenPage>> {
         if let Mode::Fake(fake) = &self.mode {
             let page = fake.page();
 
-            return Ok(Some(PageMark::of(&page.address, &page.title, &page.controls)));
+            return Ok(Some(OpenPage {
+                address: page.address,
+                title: page.title,
+                controls: page.controls,
+            }));
         }
 
         if !self.is_running(name).await? {
@@ -248,7 +293,11 @@ impl Sandbox {
 
         Ok(title
             .filter(|_| is_whole && !address.is_empty() && address != "about:blank")
-            .map(|title| PageMark::of(&address, title, &controls.text("snapshot"))))
+            .map(|title| OpenPage {
+                address: address.clone(),
+                title: title.to_owned(),
+                controls: controls.text("snapshot"),
+            }))
     }
 
     /// Click or type in something on the page, and read what it became.

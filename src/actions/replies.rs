@@ -49,9 +49,9 @@ pub fn key_of_run(run_id: u64) -> String {
     format!("run-{run_id}")
 }
 
-/// The key of one part of a saved message.
-pub fn key_of_part(row: u64, part: usize) -> String {
-    format!("{row}-{part}")
+/// The key of one text in a saved message, counting only its texts.
+pub fn key_of_text(row: u64, text: usize) -> String {
+    format!("{row}-{text}")
 }
 
 /// A message someone answered.
@@ -275,16 +275,20 @@ async fn of_rows(nano: &Nano, parts: &HashMap<u64, Vec<usize>>) -> laravel::Resu
                 Role::User if part == 0 && matches!(row.trigger.as_deref(), None | Some("message")) => {
                     Some(&row.content)
                 }
-                Role::Assistant => message.content.get(part).and_then(|part| match part {
-                    ContentPart::Text { text } if !text.is_empty() => Some(text),
-                    _ => None,
-                }),
+                Role::Assistant => message
+                    .content
+                    .iter()
+                    .filter_map(|part| match part {
+                        ContentPart::Text { text } if !text.is_empty() => Some(text),
+                        _ => None,
+                    })
+                    .nth(part),
                 _ => None,
             };
 
             if let Some(text) = text {
                 found.push(Original {
-                    key: key_of_part(row.id, part),
+                    key: key_of_text(row.id, part),
                     by: message.role,
                     row: Some(row.id),
                     text: text.clone(),
@@ -305,7 +309,7 @@ mod tests {
 
     fn original(text: &str) -> Original {
         Original {
-            key: key_of_part(4, 0),
+            key: key_of_text(4, 0),
             by: Role::Assistant,
             row: Some(4),
             text: text.to_owned(),
@@ -318,7 +322,7 @@ mod tests {
     #[test]
     fn a_key_says_where_a_message_is() {
         assert_eq!(Place::parse(&key_of_run(12)), Some(Place::Run(12)));
-        assert_eq!(Place::parse(&key_of_part(7, 1)), Some(Place::Row { id: 7, part: 1 }));
+        assert_eq!(Place::parse(&key_of_text(7, 1)), Some(Place::Row { id: 7, part: 1 }));
 
         for key in ["", "draft", "run-", "run--1", "7", "7-x", "-1-0", "1-2-3"] {
             assert_eq!(Place::parse(key), None, "{key}");

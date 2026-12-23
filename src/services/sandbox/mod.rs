@@ -11,6 +11,7 @@ mod railway;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use laravel::config::Section;
 use laravel::container::singleton;
@@ -18,13 +19,16 @@ use laravel::http::client::Client;
 use laravel::prelude::Inject;
 use serde::Serialize;
 
-pub use browser::{Act, Browser, Page, PageMark, Target, UNTRUSTED};
+pub use browser::{Act, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 
 use crate::config::services::{RailwayConfig, SandboxConfig};
 use docker::{Docker, Host};
 use fake::Fake;
 use railway::Railway;
+
+/// How long stopping waits for a computer, so it never hangs.
+const STOP_LIMIT: Duration = Duration::from_secs(10);
 
 /// Runs each nano's computer.
 pub struct Sandbox {
@@ -127,6 +131,11 @@ impl Sandbox {
     ///
     /// Dropping `run` only disconnects from the command, which carries on inside the container.
     pub async fn interrupt(&self, name: &str) -> laravel::Result<()> {
+        // Nothing may start it before it's known to have stopped. But whoever holds this could take
+        // long, and Stop shouldn't...
+        let lifecycle = self.lifecycle(name);
+        let _held = tokio::time::timeout(STOP_LIMIT, lifecycle.lock()).await;
+
         match &self.mode {
             Mode::Docker(docker) => docker.kill(name).await?,
             Mode::Fake(fake) => fake.interrupt(),

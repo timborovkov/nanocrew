@@ -291,9 +291,13 @@ pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
     // It only had to be written down that it waits. An answer is still there if nothing was done with
     // it, so that one gets another try below...
     if run.waits_in.is_some() && !(retry && run.approved.is_some()) {
+        // Without a time, a routine's would wait forever...
+        let waiting_since = run.waiting_since.or_else(|| Some(laravel::now().timestamp()));
+
         return update!(run {
             status: RunStatus::Waiting,
             approved: None,
+            waiting_since,
         })
         .await;
     }
@@ -386,7 +390,6 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
                 .filter(Run::stopping.eq(false))
                 .update()
                 .status(RunStatus::Waiting)
-                .waiting_since(Some(laravel::now()))
                 .await?;
 
             // Stopped a moment ago, so there's nothing left to ask...
@@ -419,8 +422,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let (shown, gate) = (Shown::default(), Gate::of(run));
 
     // An answer counts once. If this stops partway, asking again beats running something twice...
-    let was_set_aside = db::transaction(async |_tx| {
-        let was_set_aside = waiting::make_way(&nano, run).await?;
+    let browser_moved = db::transaction(async |_tx| {
+        let browser_moved = waiting::make_way(&nano, run).await?;
 
         update!(run {
             approved: None,
@@ -429,7 +432,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         })
         .await?;
 
-        Ok(was_set_aside)
+        Ok(browser_moved)
     })
     .await?;
 
@@ -472,7 +475,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             let offers = |tool: &str| tools.find(tool).is_some();
             let reviewed = reviewed.as_ref().map(|items| items.0.as_slice());
 
-            approvals::resolve(&nano, approved, reviewed, &pending, &gate, was_set_aside, offers).await?
+            approvals::resolve(&nano, approved, reviewed, &pending, &gate, browser_moved, offers).await?
         };
 
         begin().approvals(decisions).meta(meta(run, run.trigger))
@@ -526,6 +529,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                     .update()
                     .review(Some(Json(reviewed)))
                     .waits_in(step)
+                    .waiting_since(Some(laravel::now()))
                     .await?;
 
                 return Ok(Outcome::NeedsApproval);

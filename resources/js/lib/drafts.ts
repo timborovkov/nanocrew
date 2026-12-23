@@ -20,6 +20,8 @@ export interface MessageDraft extends Written {
 
 const EMPTY: MessageDraft = { text: '', picks: [], preparing: 0 };
 
+const PREFIX = 'draft-';
+
 // Kept outside the chat, so a draft survives a look at another nano...
 const drafts = new Map<number, MessageDraft>();
 const listeners = new Set<() => void>();
@@ -87,7 +89,7 @@ function joined(...texts: (string | undefined)[]): string {
 }
 
 function nameOf(nanoId: number): string {
-    return `draft-${nanoId}`;
+    return `${PREFIX}${nanoId}`;
 }
 
 /** Keep the words through a reload of the page, in this tab only. Files can't be kept that way. */
@@ -121,12 +123,20 @@ function restored(nanoId: number): MessageDraft {
 
 /** Nothing someone was writing stays behind for the next person in this tab. */
 export function forgetDrafts(): void {
-    for (const [nanoId, { picks }] of drafts) {
+    for (const { picks } of drafts.values()) {
         picks.forEach(release);
-        remember(nanoId, EMPTY);
     }
 
     drafts.clear();
+
+    try {
+        // Also of chats nobody opened since the page was loaded...
+        Object.keys(sessionStorage)
+            .filter((name) => name.startsWith(PREFIX))
+            .forEach((name) => sessionStorage.removeItem(name));
+    } catch {
+        // Nothing was kept without permission for it...
+    }
 }
 
 /** Let go of picked files. The text stays, and so does a message that's being sent. */

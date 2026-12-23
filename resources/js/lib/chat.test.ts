@@ -94,6 +94,22 @@ describe('currentEntries', () => {
         ).toHaveLength(2);
     });
 
+    test('never takes a call of another run for its own', () => {
+        const waiting = { kind: 'used', ...tool('call_0'), run_id: 7 } as const;
+        const entries = currentEntries(chat([waiting]), draft(2, '', [tool('call_0', 'new')]));
+
+        expect(entries).toMatchObject([
+            { run_id: 7, output: null },
+            { run_id: 1, output: { value: 'new' } },
+        ]);
+
+        const older = { ...waiting, run_id: null };
+
+        expect(currentEntries(chat([older]), draft(2, '', [tool('call_0', 'new')]))).toHaveLength(
+            1,
+        );
+    });
+
     test('never replaces a saved result', () => {
         const entries = currentEntries(
             chat([{ kind: 'used', ...tool('a', 'saved') }]),

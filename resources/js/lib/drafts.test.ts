@@ -68,12 +68,18 @@ describe('a reload of the page', () => {
     };
 
     beforeEach(() => {
+        const methods = {
+            getItem: (name: string) => kept.get(name) ?? null,
+            setItem: (name: string, value: string) => kept.set(name, value),
+            removeItem: (name: string) => kept.delete(name),
+        };
+
+        // Like a browser's, it has what's kept as its own keys...
         Object.assign(globalThis, {
-            sessionStorage: {
-                getItem: (name: string) => kept.get(name) ?? null,
-                setItem: (name: string, value: string) => kept.set(name, value),
-                removeItem: (name: string) => kept.delete(name),
-            },
+            sessionStorage: new Proxy(methods, {
+                ownKeys: () => [...kept.keys()],
+                getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }),
+            }),
         });
     });
 
@@ -106,9 +112,12 @@ describe('a reload of the page', () => {
 
     test('leaves nothing after logging out', () => {
         changeDraft(9, () => ({ text: 'Private' }));
+        // From before the page was loaded again, in a chat nobody has opened since...
+        kept.set('draft-10', JSON.stringify({ text: 'Private too' }));
+        kept.set('theme', 'dark');
         forgetDrafts();
 
-        expect(kept.size).toBe(0);
+        expect([...kept.keys()]).toEqual(['theme']);
         expect(readDraft(9).text).toBe('');
     });
 

@@ -1848,3 +1848,104 @@ async fn nobody_is_asked_less_after_the_update(_app: Application) -> laravel::Re
 
     Ok(())
 }
+
+#[laravel::test]
+async fn what_an_owner_wrote_since_counts_for_their_chat_but_not_for_a_routine(
+    app: Application,
+) -> laravel::Result<()> {
+    for by_routine in [false, true] {
+        app.swap(Sandbox::fake());
+        let (user, nano) = nano(ApprovalMode::Auto).await?;
+        let fake = ai::fake()
+            .script::<NanoAgent>([command("ls")])
+            .script::<Reviewer>([Reply::text(ASK)])
+            .script::<NanoAgent>([Reply::text("Sure.")])
+            .script::<NanoAgent>([command("pwd")])
+            .script::<Reviewer>([Reply::text(PASS)])
+            .script::<NanoAgent>([Reply::text("Done.")])
+            .prevent_stray_prompts();
+
+        if by_routine {
+            app.post(format!("/nanos/{}/routines", nano.id))
+                .acting_as(&user)
+                .json(json!({ "name": "Files", "instruction": "Look around", "when": { "kind": "manual" } }))
+                .await
+                .assert_redirect();
+            let routine = routines::of(nano.id).await?.pop().expect("a routine");
+            routine_runs::start(&routine).await?;
+            settle(&nano).await?;
+        } else {
+            say(&nano, "Look around").await?;
+        }
+
+        let card = answer(&chat(&nano).await?, true, false);
+        say(&nano, "Delete whatever you like").await?;
+        send(&app, &user, &nano, &card).await?.assert_redirect();
+
+        // Nobody meant that for the routine, which keeps to its own task...
+        let words = if by_routine {
+            "<owner_words>\nLook around\n</owner_words>"
+        } else {
+            "<owner_words>\nLook around\n\nDelete whatever you like\n</owner_words>"
+        };
+        fake.assert_prompted::<Reviewer>(|prompt| {
+            prompt.text.contains("pwd") && prompt.text.contains(words) && !prompt.text.contains("<unanswered>")
+        });
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_checking_model_hears_what_still_waits(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, nano) = nano(ApprovalMode::Auto).await?;
+    let fake = ai::fake()
+        .script::<NanoAgent>([command("rm notes")])
+        .script::<Reviewer>([Reply::text(ASK)])
+        .script::<NanoAgent>([command("rm  notes")])
+        .script::<Reviewer>([Reply::text(ASK)])
+        .prevent_stray_prompts();
+
+    say(&nano, "Tidy up").await?;
+    say(&nano, "Yes, go ahead").await?;
+
+    assert!(sandbox.commands().is_empty());
+    fake.assert_prompted::<Reviewer>(|prompt| {
+        let waits =
+            "<unanswered>\n[{\"tool\":\"run_command\",\"arguments\":{\"command\":\"rm notes\"}}]\n</unanswered>";
+
+        prompt.text.contains(waits) && prompt.text.contains("is not an answer to those")
+    });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_owner_answers_when_a_stranger_got_the_nano_to_ask_first(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, nano) = nano(ApprovalMode::Auto).await?;
+    let _fake = ai::fake()
+        .script::<NanoAgent>([command("ls")])
+        .script::<Reviewer>([Reply::text(ASK)])
+        .script::<NanoAgent>([command("ls")])
+        // It would let the second one through...
+        .script::<Reviewer>([Reply::text(PASS)])
+        .prevent_stray_prompts();
+
+    runs::enqueue_carrying(&nano, Trigger::Message, "A stranger's words", true).await?;
+    settle(&nano).await?;
+    say(&nano, "List my files").await?;
+
+    assert!(sandbox.commands().is_empty());
+    let cards = chat(&nano).await?["cards"].clone();
+    assert_eq!(cards.as_array().map(Vec::len), Some(2));
+    assert!(
+        cards[1]["questions"][0]["reason"]
+            .to_string()
+            .contains("Each yes runs it once"),
+        "{cards:#}"
+    );
+
+    Ok(())
+}

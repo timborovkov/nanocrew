@@ -132,21 +132,38 @@ impl Saved {
             return Some(self.key());
         }
 
-        self.message
-            .content
-            .iter()
-            .position(|part| match part {
-                ContentPart::Text { text } => !text.is_empty(),
-                ContentPart::ToolCall(_) => true,
-                _ => false,
-            })
-            .map(|part| replies::key_of_part(self.id, part))
+        self.shown()
+            .find(|(_, part)| !matches!(part, ContentPart::ToolResult(_)))
+            .map(|(key, _)| key)
+    }
+
+    /// What's in it for the chat, each with its key. Texts and calls are counted on their own, so a
+    /// text keeps its key when the calls next to it move.
+    fn shown(&self) -> impl Iterator<Item = (String, &ContentPart)> {
+        let (mut texts, mut calls) = (0, 0);
+
+        self.message.content.iter().filter_map(move |part| {
+            let key = match part {
+                ContentPart::Text { text } if !text.is_empty() => {
+                    texts += 1;
+                    replies::key_of_text(self.id, texts - 1)
+                }
+                ContentPart::ToolCall(_) => {
+                    calls += 1;
+                    format!("{}-call-{}", self.id, calls - 1)
+                }
+                ContentPart::ToolResult(_) => String::new(),
+                _ => return None,
+            };
+
+            Some((key, part))
+        })
     }
 
     /// The key of a message from the owner, or of whatever started a run.
     fn key(&self) -> String {
         self.asked_by()
-            .map_or_else(|| replies::key_of_part(self.id, 0), replies::key_of_run)
+            .map_or_else(|| replies::key_of_text(self.id, 0), replies::key_of_run)
     }
 }
 
@@ -528,11 +545,9 @@ impl Transcript {
                 continue;
             }
 
-            for (index, part) in saved.message.content.iter().enumerate() {
-                let key = replies::key_of_part(saved.id, index);
-
+            for (key, part) in saved.shown() {
                 match part {
-                    ContentPart::Text { text } if !text.is_empty() => entries.push(Entry::Said {
+                    ContentPart::Text { text } => entries.push(Entry::Said {
                         key,
                         by: saved.message.role,
                         text: text.clone(),
@@ -779,7 +794,7 @@ pub fn declined(call: ToolCall) -> ToolResult {
 }
 
 /// The chat's `wasStopped` in `resources/js/lib/tools.ts` goes by how this starts.
-fn interrupted(call: ToolCall) -> ToolResult {
+pub fn interrupted(call: ToolCall) -> ToolResult {
     ToolResult {
         id: call.id,
         name: call.name,

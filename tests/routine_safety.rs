@@ -1511,6 +1511,57 @@ async fn what_routines_did_meanwhile_stays_short_for_a_run_that_waited(app: Appl
 }
 
 #[laravel::test]
+async fn a_run_that_waited_long_is_not_sent_everything_since(app: Application) -> laravel::Result<()> {
+    let (user, mut nano) = nano(&app, false).await?;
+    app.swap(Sandbox::fake());
+    let routine = plan(&app, &user, &nano, "Files", json!({ "kind": "manual" })).await?;
+    let fake = NanoAgent::fake()
+        .reply("Looked.")
+        .script([Reply::call("run_command", json!({ "command": "ls" }))])
+        .reply("Hi.")
+        .prevent_stray_prompts();
+    run_now(&routine, &nano).await?;
+    for message in ["What's there?", "Hello"] {
+        runs::enqueue(&nano, Trigger::Message, message).await?;
+        settle(&nano).await?;
+    }
+    let card = chat(&nano).await?["cards"][0].clone();
+    drop(fake);
+
+    for index in 0..150 {
+        db::table("agent_conversation_messages")
+            .insert(db::values! {
+                conversation_id: nano.conversation_id.as_str(),
+                agent: "NanoAgent",
+                role: "user",
+                status: "completed",
+                content: "",
+                payload: serde_json::to_string(&laravel::ai::Message::user(format!("Message {index}.")))?,
+                created_at: laravel::now(),
+            })
+            .await?;
+    }
+
+    let (_http, requests) = provider(&user, &mut nano).await?;
+    app.post(format!("/nanos/{}/approvals", nano.id))
+        .acting_as(&user)
+        .json(json!({
+            "message_id": card["message_id"], "calls": [card["questions"][0]["id"]], "approve": true
+        }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    let sent = last(&requests);
+    let count = (0..150)
+        .filter(|index| sent.contains(&format!("Message {index}.")))
+        .count();
+    assert!(sent.contains("Message 149.") && (90..=100).contains(&count), "{count}");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn an_older_run_can_still_be_found_and_answered(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(&app, true).await?;
     app.swap(Sandbox::fake());
