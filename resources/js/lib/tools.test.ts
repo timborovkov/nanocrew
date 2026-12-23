@@ -333,6 +333,39 @@ test('whyNotRun knows a block or a stop while the step ran, and leaves real fail
     expect(whyNotRun(failed("That isn't a text file."))).toBeUndefined();
 });
 
+test('shows all of a skill before it is saved, and only what changes later', () => {
+    const steps = 'Read it.\nSend it.';
+    const saved = use('save_skill', { name: 'report', description: 'For reports.', steps });
+
+    expect(describeTool(saved)).toMatchObject({
+        title: 'Save a skill for itself: report',
+        input: `When to use it: For reports.\n\n${steps}`,
+    });
+    expect(describeTool(use('save_skill', { ...saved.arguments, shared: true })).title).toContain(
+        'all your nanos',
+    );
+
+    const before = { name: 'report', description: 'For reports.', steps, shared: true };
+    const change = use('change_skill', { name: 'report', steps: 'Read it.\nSend\u200B it.' });
+
+    expect(describeTool(change, [], null, before)).toMatchObject({
+        title: 'Change the skill “report” for all your nanos',
+        input: '…\n  \n  Read it.\n- Send it.\n+ Send⟨U+200B⟩ it.',
+    });
+    expect(
+        describeTool(change, [], null, { ...before, shared: false, also: ['Ada', 'B\u200Bo'] })
+            .title,
+    ).toBe('Change the skill “report”, also used by Ada, B⟨U+200B⟩o');
+    expect(describeTool(change, [], null, { ...before, shared: false }).title).toBe(
+        'Change the skill “report”',
+    );
+    expect(
+        describeTool(use('change_skill', { name: 'report', steps }), [], null, before).input,
+    ).toBe('Everything stays the same.');
+    // Without what was there, all that was sent shows...
+    expect(describeTool(change).input).toBe('Read it.\nSend⟨U+200B⟩ it.');
+});
+
 test('wasStopped knows a call that was cut off from one that failed', () => {
     const failed = (answer: string, tool = 'run_command') => ({
         ...use(tool, {}, answer),

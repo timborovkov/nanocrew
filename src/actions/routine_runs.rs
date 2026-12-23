@@ -269,6 +269,7 @@ pub async fn stop(routine: &Routine) -> laravel::Result<()> {
 
 /// Answer for the owner when a routine has waited too long. What it asked for isn't done.
 pub async fn expire_approvals() -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
     let late = Run::query()
         .filter(Run::status.eq(RunStatus::Waiting))
         .filter(Run::trigger.eq(Trigger::Routine))
@@ -277,6 +278,11 @@ pub async fn expire_approvals() -> laravel::Result<()> {
         .await?;
 
     for run in late {
+        // They may be doing what it asked for right now, in its browser...
+        if runner.is_active(run.nano_id) && !is_working(run.nano_id).await? {
+            continue;
+        }
+
         // The owner may have answered a moment ago...
         let expired = Run::query()
             .filter(Run::id.eq(run.id))
@@ -294,6 +300,17 @@ pub async fn expire_approvals() -> laravel::Result<()> {
     }
 
     Ok(())
+}
+
+/// Whether a nano is on a run now. If something else keeps it busy, that may be its owner.
+async fn is_working(nano_id: u64) -> laravel::Result<bool> {
+    let running = Run::query()
+        .filter(Run::nano_id.eq(nano_id))
+        .filter(Run::status.eq(RunStatus::Running))
+        .first()
+        .await?;
+
+    Ok(running.is_some())
 }
 
 /// Count how a routine's run ended. Call it in the transaction that ends the run.

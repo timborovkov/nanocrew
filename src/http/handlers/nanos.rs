@@ -103,6 +103,7 @@ pub async fn show(
     let memories = actions::memories::own(&nano).await?;
     let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
     let services = actions::connections::labels(user.id).await?;
+    let skills = actions::skills::choices(&nano).await?;
 
     Ok(inertia::render(
         "Nanos/Show",
@@ -110,6 +111,7 @@ pub async fn show(
             nano => &nano,
             chat => chat,
             services => services,
+            skills => skills,
             // Asks Docker, so only for a page with the panel open...
             computer => inertia::optional(async move || {
                 actions::computers::load(&looked_at, &sandbox, place.folder, place.file).await

@@ -11,7 +11,7 @@ use app::actions::nanos;
 use app::config::services::SandboxConfig;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
 use app::services::approvals::{Rule, Standing};
-use app::services::sandbox::{Act, Kind, PageMark, Sandbox, Target};
+use app::services::sandbox::{Act, Kind, PageMark, Sandbox, Screen, Target};
 use laravel::stream::{StreamExt, TryStreamExt};
 use laravel::testing::prelude::*;
 
@@ -426,13 +426,15 @@ async fn stopping_ends_the_browser_and_it_can_start_again() -> laravel::Result<(
     let processes = sandbox.run(&name, "cat /proc/[0-9]*/comm").await?;
     sandbox.run(&name, SITE).await?;
     sandbox.open_page(&name, "http://127.0.0.1:8000/").await?;
-    let profiles = sandbox.run(&name, "ls -d /tmp/agent-browser-chrome-* | wc -l").await?;
+    let browsers = sandbox
+        .run(&name, "pgrep -x agent-browser | wc -l; pgrep -x Xtigervnc | wc -l")
+        .await?;
     sandbox.destroy(&name).await?;
 
     assert_eq!(zombies.output, "");
     assert!(!on);
     assert!(!processes.output.contains("chrom"), "{}", processes.output);
-    assert_eq!(profiles.output, "1\n");
+    assert_eq!(browsers.output, "1\n1\n");
 
     Ok(())
 }
@@ -1020,6 +1022,156 @@ async fn a_page_with_a_long_address_can_be_used() -> laravel::Result<()> {
 
     assert_eq!(page.address, address);
     clicked?;
+
+    Ok(())
+}
+
+/// Signs someone in for a day at `/in`, and shows what they typed.
+const LOGIN: &str = "cat >/tmp/login.py <<'END'
+import http.server
+class Site(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        if self.path == '/in':
+            self.send_header('Set-Cookie', 'user=ana; Max-Age=86400')
+        self.send_header('Content-Type', 'text/html')
+        self.end_headers()
+        who = self.headers.get('Cookie', 'nobody')
+        self.wfile.write(f'<p>Hello {who}</p><input autofocus oninput=\"typed.append(event.data)\"><p id=typed>'.encode())
+    def log_message(self, *_): pass
+http.server.ThreadingHTTPServer(('127.0.0.1', 8000), Site).serve_forever()
+END
+setsid python3 /tmp/login.py >/dev/null 2>&1 </dev/null &
+for _ in $(seq 100); do python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", 8000))' 2>/dev/null && break; sleep 0.1; done";
+
+async fn receive(screen: &mut Screen, waiting: &mut Vec<u8>, bytes: usize) -> laravel::Result<Vec<u8>> {
+    while waiting.len() < bytes {
+        waiting.extend(screen.read().await?.expect("the screen stays"));
+    }
+
+    Ok(waiting.drain(..bytes).collect())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn an_owner_can_use_the_screen_and_a_command_cannot() -> laravel::Result<()> {
+    const KEY: u8 = 4;
+
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let name = new_name();
+
+    sandbox.run(&name, LOGIN).await?;
+    sandbox.open_page(&name, "http://127.0.0.1:8000/").await?;
+
+    let mut screen = sandbox.screen(&name, true).await?;
+    let input = screen.input();
+    let mut waiting = Vec::new();
+
+    let version = receive(&mut screen, &mut waiting, 12).await?;
+    input.send(&version).await?;
+    let ways_in = receive(&mut screen, &mut waiting, 2).await?;
+    input.send(&[1]).await?;
+    let let_in = receive(&mut screen, &mut waiting, 4).await?;
+    input.send(&[1]).await?;
+    let about = receive(&mut screen, &mut waiting, 24).await?;
+    let title = u32::from_be_bytes([about[20], about[21], about[22], about[23]]) as usize;
+    receive(&mut screen, &mut waiting, title).await?;
+
+    // Every pixel as it is, which is more than goes out at once...
+    input.send(&[2, 0, 0, 1, 0, 0, 0, 0]).await?;
+    input.send(&[3, 0, 0, 0, 0, 0, 5, 0, 3, 32]).await?;
+    let update = receive(&mut screen, &mut waiting, 16 + 1280 * 800 * 4).await?;
+
+    for letter in *b"hi" {
+        input.send(&[KEY, 1, 0, 0, 0, 0, 0, letter]).await?;
+        input.send(&[KEY, 0, 0, 0, 0, 0, 0, letter]).await?;
+    }
+
+    laravel::task::sleep(Duration::from_secs(1)).await;
+    let page = sandbox.read_page(&name).await?;
+
+    let around = sandbox
+        .run(
+            &name,
+            "DISPLAY=:1 timeout 5 matchbox-window-manager >/dev/null 2>&1 && echo in
+             python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect(\"/home/browser/.screen/socket\")' \
+                 2>&1 | grep -o PermissionError
+             ls /home/browser/profile 2>&1 | grep -o 'Permission denied'",
+        )
+        .await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!(version, b"RFB 003.008\n");
+    assert_eq!((ways_in, let_in), (vec![1, 1], vec![0; 4]));
+    assert_eq!(about[..4], [5, 0, 3, 32]);
+    assert_eq!(update[0], 0);
+    assert!(update[16..].iter().any(|byte| *byte != update[16]));
+    assert!(page.text.contains("hi"), "{}", page.text);
+    assert_eq!(around.output, "PermissionError\nPermission denied\n");
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_browser_stays_signed_in_until_the_computer_is_reset() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let name = new_name();
+    let home = "http://127.0.0.1:8000/";
+
+    sandbox.run(&name, LOGIN).await?;
+    sandbox.open_page(&name, "http://127.0.0.1:8000/in").await?;
+    // Chromium saves its cookies every 30 seconds, and when it closes...
+    let closed = sandbox.run(&name, "sleep 0; pkill -x agent-browser; echo $?").await?;
+    laravel::task::sleep(Duration::from_secs(33)).await;
+
+    sandbox.interrupt(&name).await?;
+    sandbox.run(&name, LOGIN).await?;
+    let again = sandbox.open_page(&name, home).await?;
+
+    sandbox.destroy(&name).await?;
+    sandbox.run(&name, LOGIN).await?;
+    let fresh = sandbox.open_page(&name, home).await?;
+    sandbox.destroy(&name).await?;
+
+    let left = std::process::Command::new("docker")
+        .args(["volume", "ls", "--quiet", "--filter", &format!("name={name}")])
+        .output()?;
+
+    assert_ne!(closed.output, "0\n", "a command can't end the browser");
+    assert!(again.text.contains("Hello user=ana"), "{}", again.text);
+    assert!(fresh.text.contains("Hello nobody"), "{}", fresh.text);
+    assert!(left.stdout.is_empty());
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn an_owner_who_comes_late_gets_the_page_back() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let name = new_name();
+
+    sandbox.run(&name, LOGIN).await?;
+    sandbox.open_page(&name, "http://127.0.0.1:8000/later").await?;
+
+    // Its machine went to sleep meanwhile...
+    sandbox.interrupt(&name).await?;
+    sandbox.run(&name, LOGIN).await?;
+    let _screen = sandbox.screen(&name, true).await?;
+
+    // It opens while the screen is already there, and until then no page is open...
+    let mut address = None;
+    for _ in 0..40 {
+        if let Ok(page) = sandbox.read_page(&name).await {
+            address = Some(page.address);
+            break;
+        }
+        laravel::task::sleep(Duration::from_millis(250)).await;
+    }
+    sandbox.destroy(&name).await?;
+
+    assert_eq!(address.as_deref(), Some("http://127.0.0.1:8000/later"));
 
     Ok(())
 }

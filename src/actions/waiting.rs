@@ -18,6 +18,9 @@ const MESSAGES: &str = "agent_conversation_messages";
 const STILL_OPEN: &str = "Your owner hasn't answered this yet, so it hasn't run. They still can, and it runs if they \
     say yes. Don't ask for it again, and don't try to get the same result another way.";
 
+const LEAVE_THE_PAGE: &str = "They need the page that's open in your browser, so don't use it until then unless they \
+    ask you to.";
+
 /// More than one step can have after it.
 const MAX_RESULT_ROWS: u64 = 10;
 
@@ -369,8 +372,14 @@ async fn write_results(nano: &Nano, step: &Row, results: Vec<ToolResult>, status
 }
 
 fn still_open(call: ToolCall) -> ToolResult {
+    let output = if call.name == "request_takeover" {
+        format!("{STILL_OPEN} {LEAVE_THE_PAGE}")
+    } else {
+        STILL_OPEN.to_owned()
+    };
+
     ToolResult {
-        output: ToolOutput::text(STILL_OPEN),
+        output: ToolOutput::text(output),
         ..declined(call)
     }
 }

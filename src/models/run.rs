@@ -37,8 +37,8 @@ pub struct Run {
     #[default]
     pub stopping: bool,
     /// It brought words from outside that the conversation doesn't show: its message was passed on by
-    /// something that had read some, or the nano was shown an unchecked memory or routine. For a routine's
-    /// run it's all it read, because its calls don't stay in sight.
+    /// something that had read some, or the nano was shown an unchecked memory, routine or skill. For a
+    /// routine's run it's all it read, because its calls don't stay in sight.
     #[default]
     pub outside: bool,
     /// The message this one answers, by its key in the chat.
@@ -140,6 +140,9 @@ pub struct Reviewed {
     /// The page it's about, for a call that uses the one that's open.
     #[serde(default)]
     pub page: Option<PageMark>,
+    /// The skill it changes, as the nano saw it.
+    #[serde(default)]
+    pub skill: Option<SkillBefore>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +162,19 @@ pub struct Entry {
     pub id: u64,
     pub text: String,
     pub shared: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillBefore {
+    pub name: String,
+    pub description: String,
+    pub steps: String,
+    /// Whether all of its owner's nanos have it.
+    pub shared: bool,
+    /// The other nanos that have it, when it's only for some.
+    #[serde(default)]
+    pub also: Vec<String>,
+    pub fingerprint: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]

@@ -4,8 +4,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
+use app::actions::skills::{self, Contents};
 use app::actions::{approvals, chats, routine_runs, routines, runs, unread_tools};
-use app::models::{ApprovalMode, Effect, ModelConnection, Nano, Provider, RuleKind, Run, RunStatus, Trigger, User};
+use app::models::{
+    ApprovalMode, Effect, ModelConnection, Nano, Provider, RuleKind, Run, RunStatus, Skill, Trigger, User,
+};
 use app::services::runner::Runner;
 use app::services::sandbox::{Page, Sandbox};
 use laravel::db;
@@ -1326,6 +1329,306 @@ async fn a_message_a_waiting_run_read_is_not_answered_twice(app: Application) ->
     assert_eq!(run_with(&nano, "Hello").await?.status, RunStatus::Failed);
     assert_eq!(run_with(&nano, "Hidden ones too").await?.status, RunStatus::Steered);
     assert_eq!(run_with(&nano, "What's there?").await?.status, RunStatus::Waiting);
+
+    Ok(())
+}
+
+/// Every text in the last message the model got.
+fn last_said(request: &Value) -> String {
+    let parts = request["messages"].as_array().and_then(|all| all.last()).cloned();
+
+    parts.unwrap_or_default()["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[laravel::test]
+async fn only_a_messages_own_words_pick_a_skill_while_a_card_waits(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let mut skill = Skill::factory().for_(Skill::user, &user).create().await?;
+    update!(skill {
+        steps: "Write five lines."
+    })
+    .await?;
+    let (_http, requests) = provider(vec![
+        runs_command("ls"),
+        says("Here's your report."),
+        says("A report."),
+        says("Another one."),
+    ]);
+    let send = async |message: Value| {
+        app.post(format!("/nanos/{}/messages", nano.id))
+            .acting_as(&user)
+            .json(message)
+            .await
+            .assert_redirect();
+        settle(&nano).await
+    };
+
+    say(&nano, "What's there?").await?;
+    let card = chat(&nano).await?["cards"][0].clone();
+    send(json!({ "message": "/weekly-report for May" })).await?;
+    let picked = chat(&nano).await?["entries"][2].clone();
+    assert_eq!(picked["skill"], "weekly-report", "{picked}");
+
+    // What it quotes starts with the skill's name, but nobody is asking for it now...
+    send(json!({ "message": "What was that?", "reply_to": picked["key"] })).await?;
+    send(json!({ "message": "/weekly-report again", "reply_to": picked["key"] })).await?;
+
+    let requests = requests.lock().expect("lock").clone();
+    for (request, picks, quotes) in [(1, true, false), (2, false, true), (3, true, true)] {
+        let said = last_said(&requests[request]);
+        assert_eq!(said.contains("Write five lines."), picks, "{said}");
+        assert_eq!(said.contains("<answered_message>"), quotes, "{said}");
+    }
+
+    let chat = chat(&nano).await?;
+    let skills: Vec<_> = chat["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["by"] == "user")
+        .map(|entry| (entry["skill"].as_str(), entry["reply_to"].is_object()))
+        .collect();
+    assert_eq!(
+        skills,
+        [
+            (None, false),
+            (Some("weekly-report"), false),
+            (None, true),
+            (Some("weekly-report"), true)
+        ]
+    );
+    assert_eq!(chat["cards"], json!([card]));
+    assert!(sandbox.commands().is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_change_to_a_skill_waits_beside_other_cards(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let skill = Skill::factory().for_(Skill::user, &user).create().await?;
+    let step = |tool: &str, arguments: Value| answers(&[call(tool, &arguments)], "tool_use");
+    let change = |steps: &str| step("change_skill", json!({ "name": "weekly-report", "steps": steps }));
+    let load = || step("use_skill", json!({ "name": "weekly-report" }));
+    let (_http, _) = provider(vec![
+        runs_command("ls"),
+        // After a file, what lasts goes to the owner...
+        step("list_files", json!({})),
+        load(),
+        change("First."),
+        load(),
+        change("Second."),
+        says("Changed."),
+        says("Couldn't."),
+    ]);
+
+    for message in ["What's there?", "Improve the report", "Improve it more"] {
+        say(&nano, message).await?;
+    }
+
+    let cards = chat(&nano).await?["cards"].clone();
+    let tools: Vec<_> = (0..3).map(|at| cards[at]["questions"][0]["tool"].clone()).collect();
+    assert_eq!(tools, ["run_command", "change_skill", "change_skill"]);
+    assert_eq!(cards[1]["questions"][0]["skill"]["steps"], skill.steps);
+
+    // The second one was for the skill as it was before the first...
+    for (card, steps) in [(&cards[1], "First."), (&cards[2], "First.")] {
+        answer(&app, &user, &nano, card, true).await.assert_redirect();
+        settle(&nano).await?;
+        let now = skills::of(user.id).await?.pop().expect("a skill");
+        assert_eq!(Contents::of(&now).await?.steps, steps);
+    }
+
+    assert_eq!(chat(&nano).await?["cards"], json!([cards[0]]));
+    assert!(sandbox.commands().is_empty());
+
+    Ok(())
+}
+
+fn asks_for_a_takeover() -> client::FakeResponse {
+    answers(
+        &[call("request_takeover", &json!({ "reason": "Sign in to the bank." }))],
+        "tool_use",
+    )
+}
+
+#[laravel::test]
+async fn a_takeover_waits_through_messages_and_restarts(app: Application) -> laravel::Result<()> {
+    for done in [true, false] {
+        app.swap(Sandbox::fake_with_browser());
+        let (user, nano) = nano().await?;
+        let (_http, requests) = provider(vec![asks_for_a_takeover(), says("Hi."), says("Okay.")]);
+
+        say(&nano, "Get my statement").await?;
+        let card = chat(&nano).await?["cards"][0].clone();
+        assert_eq!(card["questions"][0]["tool"], "request_takeover");
+        db::query!("UPDATE runs SET status = 'running' WHERE nano_id = {nano.id}")
+            .statement()
+            .await?;
+        app.tick("recover-runs").await?;
+        settle(&nano).await?;
+        assert_eq!(chat(&nano).await?["cards"], json!([card]));
+
+        say(&nano, "I'm done, go on").await?;
+        assert_eq!(chat(&nano).await?["cards"], json!([card]));
+        let told = requests.lock().expect("lock")[1].to_string();
+        assert!(told.contains("so don't use it until then"), "{told}");
+
+        answer(&app, &user, &nano, &card, done).await.assert_redirect();
+        settle(&nano).await?;
+        let after = chat(&nano).await?;
+        assert_eq!(after["cards"], json!([]));
+        assert_eq!(after.to_string().contains("gave the browser back"), done, "{after}");
+        answer(&app, &user, &nano, &card, true).await.assert_status(409);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_does_nothing_while_its_owner_uses_the_browser(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano().await?;
+    set_mode(&nano, ApprovalMode::Never).await?;
+    let opens = answers(
+        &[call("open_page", &json!({ "address": "https://example.com" }))],
+        "tool_use",
+    );
+    let (_http, requests) = provider(vec![asks_for_a_takeover(), opens, says("Opened."), says("Got it.")]);
+
+    say(&nano, "Get my statement").await?;
+    let card = chat(&nano).await?["cards"][0].clone();
+
+    // What `screens` does for as long as they have control...
+    let runner = laravel::resolve::<Runner>().await?;
+    let control = runner.reserve(nano.id).expect("nobody else has it");
+    runs::enqueue(&nano, Trigger::Message, "Open the news").await?;
+    answer(&app, &user, &nano, &card, true).await.assert_redirect();
+    app.tick("recover-runs").await?;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(requests.lock().expect("lock").len(), 1);
+    assert_eq!(statuses(&nano).await?, [RunStatus::Queued; 2]);
+
+    drop(control);
+    runner.wake(nano.id)?;
+    settle(&nano).await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed; 2]);
+    assert!(chat(&nano).await?.to_string().contains("gave the browser back"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn stopping_ends_a_takeover_without_touching_the_screen(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano().await?;
+    let (_http, _) = provider(vec![asks_for_a_takeover(), says("Hi.")]);
+
+    say(&nano, "Get my statement").await?;
+    say(&nano, "Hello").await?;
+    let card = chat(&nano).await?["cards"][0].clone();
+    let control = laravel::resolve::<Runner>().await?.reserve(nano.id);
+    app.post(format!("/nanos/{}/stop", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    assert!(!sandbox.was_interrupted());
+    assert_eq!(chat(&nano).await?["cards"], json!([]));
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped, RunStatus::Completed]);
+    answer(&app, &user, &nano, &card, true).await.assert_status(409);
+    drop(control);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_routines_takeover_expires_unless_its_owner_is_at_it(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (user, nano) = nano().await?;
+    let (_http, _) = provider(vec![
+        asks_for_a_takeover(),
+        runs_command("sleep 9"),
+        says("Slept."),
+        says("Nobody came."),
+    ]);
+    app.post(format!("/nanos/{}/routines", nano.id))
+        .acting_as(&user)
+        .json(json!({ "name": "Bank", "instruction": "Look.", "when": { "kind": "manual" } }))
+        .await
+        .assert_redirect();
+    let routine = routines::of(nano.id).await?.pop().expect("a routine");
+    routine_runs::start(&routine).await?;
+    settle(&nano).await?;
+    app.travel(31.minutes());
+
+    let control = laravel::resolve::<Runner>().await?.reserve(nano.id);
+    app.tick("expire-approvals").await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting]);
+    drop(control);
+
+    // Being busy with something else is no reason to keep it any longer...
+    set_mode(&nano, ApprovalMode::Never).await?;
+    runs::enqueue(&nano, Trigger::Message, "Sleep").await?;
+    wait_until("the command", async || sandbox.is_running(&nano.sandbox).await).await?;
+    app.tick("expire-approvals").await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Queued, RunStatus::Running]);
+
+    sandbox.finish_command();
+    settle(&nano).await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed; 2]);
+    assert!(!chat(&nano).await?.to_string().contains("gave the browser back"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_yes_to_a_click_is_strict_after_a_takeover(app: Application) -> laravel::Result<()> {
+    let shop = |title: &str| Page {
+        address: "https://example.com/cart".to_owned(),
+        title: title.to_owned(),
+        controls: "- button \"Buy\" [ref=e1]".to_owned(),
+        text: String::new(),
+        note: None,
+        dismissed: None,
+    };
+
+    for changed in [false, true] {
+        let sandbox = app.swap(Sandbox::fake_with_browser());
+        let (user, nano) = nano().await?;
+        let buy = call(
+            "click",
+            &json!({ "site": "https://example.com", "target": "e1", "label": "Buy" }),
+        );
+        let (_http, _) = provider(vec![
+            answers(&[buy], "tool_use"),
+            asks_for_a_takeover(),
+            says("Thanks."),
+            says("Okay."),
+        ]);
+
+        sandbox.show_page(shop("Shop"));
+        say(&nano, "Buy it").await?;
+        say(&nano, "Get my statement").await?;
+        let cards = chat(&nano).await?["cards"].clone();
+        answer(&app, &user, &nano, &cards[1], true).await.assert_redirect();
+        settle(&nano).await?;
+
+        // On its own a title may change, but its owner was somewhere else in between...
+        sandbox.show_page(shop(if changed { "Another shop" } else { "Shop" }));
+        answer(&app, &user, &nano, &cards[0], true).await.assert_redirect();
+        settle(&nano).await?;
+        let after = chat(&nano).await?.to_string();
+        assert_eq!(after.contains("Read the page again before"), changed, "{after}");
+    }
 
     Ok(())
 }
