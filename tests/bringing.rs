@@ -17,8 +17,21 @@ async fn moved(app: &Application, sandbox: &Sandbox, owner: &User) -> laravel::R
     Ok(nano)
 }
 
-/// Choose a place, once the last switch has let go of every nano.
+/// Choose a place while every nano rests, and wait until the switch has let go of them.
 async fn choose(app: &Application, owner: &User, place: &str) -> TestResponse {
+    rest().await;
+
+    let response = app
+        .put("/settings/computers")
+        .acting_as(owner)
+        .json(json!({ "place": place }))
+        .await;
+
+    rest().await;
+    response
+}
+
+async fn rest() {
     let runner = laravel::resolve::<Runner>().await.expect("a runner");
 
     for nano in Nano::query().get().await.expect("the nanos") {
@@ -30,11 +43,6 @@ async fn choose(app: &Application, owner: &User, place: &str) -> TestResponse {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
-
-    app.put("/settings/computers")
-        .acting_as(owner)
-        .json(json!({ "place": place }))
-        .await
 }
 
 async fn bring(app: &Application, owner: &User, nano: &Nano) -> TestResponse {
