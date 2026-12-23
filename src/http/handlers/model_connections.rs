@@ -3,6 +3,7 @@ use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 
 use crate::actions::models;
+use crate::http::handlers::chatgpt_sign_ins;
 use crate::models::{ModelConnection, ModelConnectionPolicy, Provider, User};
 use crate::services::providers::{Access, Connected, Refusal};
 
@@ -25,7 +26,11 @@ pub struct EditConnection {
     pub key: Option<String>,
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    request: Request,
+) -> laravel::Result<Page> {
     let user_id = user.id;
     let connections = models::cards(user_id).await?;
 
@@ -33,10 +38,15 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         "Settings/Models",
         props! {
             connections => connections,
+            chatGptReturnsHere => chatgpt_sign_ins::returns_here(&request),
+            chatGptRefusal => session.get::<String>(chatgpt_sign_ins::REFUSAL),
             modelGroups => inertia::optional(async move || models::groups(user_id).await),
         },
     ))
 }
+
+const NOT_SIGNED_OUT: &str = "It's removed here, but OpenAI didn't confirm that Nanocrew is signed out. \
+    To be sure, disconnect Nanocrew in ChatGPT's settings.";
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
@@ -54,6 +64,10 @@ pub async fn update(
     model_connection: ModelConnection,
     Valid(input): Valid<EditConnection>,
 ) -> laravel::Result<Redirect> {
+    if model_connection.provider == Provider::ChatGpt {
+        return Err(refused(Refusal::key("Sign in with ChatGPT again instead.")));
+    }
+
     let key = read_key(input.key)?;
     let access = models::read_edit(&model_connection, input.address.as_deref(), key).await?;
 
@@ -72,9 +86,14 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     user.authorize(ModelConnectionPolicy::manage, &model_connection).await?;
 
-    models::remove(model_connection).await?;
+    let signed_out = models::remove(model_connection).await?;
+    let page = redirect!(index);
 
-    Ok(redirect!(index))
+    Ok(if signed_out {
+        page
+    } else {
+        page.with(chatgpt_sign_ins::REFUSAL, NOT_SIGNED_OUT)
+    })
 }
 
 /// Nothing is saved until the provider has answered.
@@ -87,7 +106,7 @@ pub async fn connect(access: Result<Access, Refusal>) -> laravel::Result<Connect
     connected.map_err(refused)
 }
 
-fn refused(Refusal { field, message }: Refusal) -> laravel::Error {
+pub fn refused(Refusal { field, message }: Refusal) -> laravel::Error {
     InvalidInput::new().with(field, message).into()
 }
 
