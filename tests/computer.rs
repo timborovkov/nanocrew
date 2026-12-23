@@ -4,10 +4,12 @@ use app::actions::computers;
 use app::actions::transcripts::Transcript;
 use app::ai::NanoAgent;
 use app::config::services::SandboxConfig;
+use app::http::handlers::feed;
 use app::models::{Nano, Screenshot, User};
-use app::services::feed::FeedEvent;
+use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use futures_util::StreamExt;
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::Attachment;
 use laravel::testing::prelude::*;
@@ -806,6 +808,49 @@ async fn a_second_start_joins_the_first(app: Application) -> laravel::Result<()>
     assert_eq!(shown(&app, &user, &nano).await.0, "on");
     change(&mut starts, &nano).await;
     assert!(starts.try_recv().is_err(), "it only started once");
+
+    Ok(())
+}
+
+/// What an open page of this person's hears once it has connected, until it has been quiet for a moment.
+async fn hears(user: User) -> laravel::Result<impl Future<Output = String>> {
+    let stream = feed::show(
+        Some(Authenticated(user)),
+        laravel::resolve::<Feed>().await?,
+        laravel::resolve::<Sandbox>().await?,
+    )
+    .await?;
+    let mut body = stream.into_response().into_http().into_body().into_data_stream();
+
+    Ok(async move {
+        let mut heard = String::new();
+
+        while let Ok(Some(Ok(part))) = timeout(Duration::from_millis(500), body.next()).await {
+            heard.push_str(&String::from_utf8_lossy(&part));
+        }
+
+        heard
+    })
+}
+
+#[laravel::test]
+async fn only_the_owners_open_pages_hear_about_a_start(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(true).await?;
+    let (stranger, _) = self::nano(true).await?;
+    let (own, other) = (hears(user).await?, hears(stranger).await?);
+
+    sandbox.start(&nano.sandbox).await?;
+
+    let (own, other) = tokio::join!(own, other);
+    let changed = format!(r#"{{"type":"changed","nano_id":{}}}"#, nano.id);
+    assert_eq!(
+        own.matches(&changed).count(),
+        2,
+        "when it begins and when it's done: {own}"
+    );
+    assert!(other.contains("connected"), "{other}");
+    assert!(!other.contains("changed"), "{other}");
 
     Ok(())
 }
