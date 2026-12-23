@@ -15,8 +15,7 @@ pub const AT_ONCE: usize = 50;
 const NAMED: usize = 5;
 /// How much of a value that would be replaced is shown. What takes its place is always whole.
 const MAX_NOW: usize = 300;
-/// How many records the checking model gets with what they say now, and how much of the other titles.
-const SEEN_BY_MODEL: usize = 10;
+/// How much of a record's title the checking model gets.
 const MAX_TITLE: usize = 60;
 
 const BY_OTHERS: &str = " (written by someone else, or from outside)";
@@ -326,27 +325,18 @@ pub fn first_few(change: &ListChange) -> (String, Option<String>) {
     )
 }
 
-/// The same for the checking model. The call it goes with has everything that would be written, but not whose
-/// words the records are or what they say now. The first few come whole, and the others by name.
+/// The same for the checking model, with shorter titles. No record is left out, because the nano chose which
+/// come first.
 pub fn for_model(change: &ListChange) -> Value {
-    let mut records = 0;
-    let mut what = Vec::new();
-    let mut others = Vec::new();
-
-    for line in change.what.lines() {
-        let is_record = !line.starts_with("  ");
-        records += usize::from(is_record);
-
-        let line = if is_record { briefly(line) } else { line.to_owned() };
-
-        if records <= SEEN_BY_MODEL {
-            what.push(line);
-        } else if is_record {
-            others.push(line);
+    let lines = change.what.lines().map(|line| {
+        if line.starts_with("  ") {
+            line.to_owned()
+        } else {
+            briefly(line)
         }
-    }
+    });
 
-    json!({ "title": change.title, "what": what.join("\n"), "other_records": others.join("\n") })
+    json!({ "title": change.title, "what": lines.collect::<Vec<_>>().join("\n") })
 }
 
 /// A record's line, with a short title and mark.
@@ -381,13 +371,9 @@ mod tests {
     }
 
     #[test]
-    fn the_checking_model_gets_a_few_whole_records_and_every_title() {
-        let records = |records| vec!["“A”\n  - Note: a\n      b\n  + Note: c"; records].join("\n");
-
-        assert_eq!(for_model(&change(records(10)))["what"], records(10));
-        assert_eq!(for_model(&change(records(10)))["other_records"], "");
-        assert_eq!(for_model(&change(records(13)))["what"], records(10));
-        assert_eq!(for_model(&change(records(13)))["other_records"], "“A”\n“A”\n“A”");
+    fn the_checking_model_gets_every_record() {
+        let records = vec!["“A”\n  - Note: a\n      b\n  + Note: c"; 50].join("\n");
+        assert_eq!(for_model(&change(records.clone()))["what"], records);
 
         let long = format!("- “{}”{BY_OTHERS}", "ü".repeat(200));
         let shown = for_model(&change(vec![long; 50].join("\n"))).to_string();
