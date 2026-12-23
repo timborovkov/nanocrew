@@ -567,8 +567,8 @@ async fn a_nano_cannot_be_asked_what_someone_elses_connection_returned(app: Appl
         send(&app, &ann, &nano).await?;
         send(&app, &ann, &nano).await?;
     }
-    // Some providers want what they thought back in a form of their own...
-    let blocks = json!([{ "data": { "type": "thinking", "thinking": "secret-block", "signature": "x" } }]).to_string();
+    // Some providers want something of their own back. Claude's thinking would be left out for everyone...
+    let blocks = json!([{ "data": { "type": "reasoning", "summary": "secret-block" } }]).to_string();
     db::query!(
         "UPDATE agent_conversation_messages SET payload = json_set(payload, '$.replay_provider', 'anthropic',
             '$.replay_blocks', json({blocks}))
