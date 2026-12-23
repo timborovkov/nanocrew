@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
     changeDraft,
     finishSending,
+    forgetDrafts,
     leaveDraft,
     readDraft,
     returnSending,
@@ -101,6 +102,14 @@ describe('a reload of the page', () => {
         startSending(7);
         finishSending(7);
         expect(kept.has('draft-7')).toBe(false);
+    });
+
+    test('leaves nothing after logging out', () => {
+        changeDraft(9, () => ({ text: 'Private' }));
+        forgetDrafts();
+
+        expect(kept.size).toBe(0);
+        expect(readDraft(9).text).toBe('');
     });
 
     test('shrugs off something it can’t read', () => {

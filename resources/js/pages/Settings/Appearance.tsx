@@ -1,4 +1,5 @@
 import { Head } from '@inertiajs/react';
+import { useId } from 'react';
 import { MonitorIcon, MoonIcon, SunIcon } from 'lucide-react';
 
 import { Label } from '@/components/ui/label';
@@ -26,21 +27,27 @@ export default function Appearance() {
 }
 
 function Folding() {
+    const id = useId();
     const [folds, setFolds] = useFolding();
 
     return (
         <section>
             <h2 className="mb-3 text-heading3 font-medium">Chats</h2>
-            <Label className="flex items-start justify-between gap-4 text-body font-normal">
-                <span>
-                    Fold what a nano did
-                    <span className="mt-0.5 block text-muted-foreground">
+            <div className="flex items-start justify-between gap-4">
+                <div className="space-y-1">
+                    <Label htmlFor={id}>Fold what a nano did</Label>
+                    <p id={`${id}-more`} className="text-body text-muted-foreground">
                         Shows one line for all its steps. What failed or needs you always shows.
                         Saved in this browser.
-                    </span>
-                </span>
-                <Switch checked={folds} onCheckedChange={setFolds} />
-            </Label>
+                    </p>
+                </div>
+                <Switch
+                    id={id}
+                    aria-describedby={`${id}-more`}
+                    checked={folds}
+                    onCheckedChange={setFolds}
+                />
+            </div>
         </section>
     );
 }

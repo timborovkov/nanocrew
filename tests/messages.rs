@@ -157,8 +157,16 @@ async fn a_message_sent_during_a_command_joins_the_next_step(app: Application) -
 
     assert_eq!(queued(&nano).await?, 2);
 
+    tokio::time::sleep(Duration::from_millis(20)).await;
     sandbox.finish_command();
     settle(&nano).await?;
+
+    let worked = Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .first_or_fail()
+        .await?
+        .worked_ms;
+    assert!((20..60_000).contains(&worked), "it worked for {worked} ms");
 
     assert_eq!(
         statuses(&nano).await?,

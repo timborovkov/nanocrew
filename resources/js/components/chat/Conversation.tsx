@@ -1,15 +1,15 @@
-import { ArrowUpIcon, CircleAlertIcon } from 'lucide-react';
+import { CircleAlertIcon } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import type { RefObject } from 'react';
 
 import ApprovalCard from '@/components/chat/ApprovalCard';
 import { Bubble, UserBubble } from '@/components/chat/Bubble';
+import CardLink from '@/components/chat/CardLink';
 import DayHeading from '@/components/chat/DayHeading';
 import FoldLine from '@/components/chat/FoldLine';
 import Timeline from '@/components/chat/Timeline';
 import ToolBlock from '@/components/chat/ToolBlock';
 import Glyph from '@/components/Glyph';
-import { Button } from '@/components/ui/button';
 import { linesOf, passedCard } from '@/lib/activity';
 import type { Line } from '@/lib/activity';
 import { currentEntries } from '@/lib/chat';
@@ -17,7 +17,6 @@ import { dayHeadings } from '@/lib/days';
 import { LoadEarlier, useReach } from '@/lib/earlier';
 import { useDraft } from '@/lib/feed';
 import { useFolding } from '@/lib/folding';
-import { cardId, jumpTo } from '@/lib/jump';
 import { answered } from '@/lib/replies';
 import type { Answered } from '@/lib/replies';
 import type { Chat, Nano } from '@/lib/types';
@@ -101,7 +100,13 @@ export default function Conversation({ nano, chat, scroller, onReply }: Props) {
     return (
         <>
             {reach.around && <LoadEarlier around={reach.around} />}
-            <Timeline scroller={scroller} loading={reach.loading}>
+            <Timeline
+                scroller={scroller}
+                loading={reach.loading}
+                notice={
+                    passed && <CardLink card={passed} count={cards.length} scroller={scroller} />
+                }
+            >
                 {lines.map((line) => (
                     <Fragment key={line.key}>{show(line)}</Fragment>
                 ))}
@@ -123,21 +128,6 @@ export default function Conversation({ nano, chat, scroller, onReply }: Props) {
                     </p>
                 )}
             </Timeline>
-            {passed && (
-                <div className="chat-column pb-2">
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-warning hover:text-warning"
-                        onClick={() => jumpTo(cardId(passed.message_id))}
-                    >
-                        <ArrowUpIcon />
-                        {cards.length === 1
-                            ? 'Something waits for your OK'
-                            : `${cards.length} things wait for your OK`}
-                    </Button>
-                </div>
-            )}
         </>
     );
 }

@@ -15,7 +15,9 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Nanos remember facts between chats, on their own or shared by the whole crew, and you can edit what they remember
 - Archive a nano you don't need now, and restore it later with everything it had
 - A nano keeps working if you close the tab, and picks up again if the server restarts
-- Send more messages while it works and it reads them at its next step, or stop it
+- Send more messages while it works and it reads them at its next step, or stop it. You can go on chatting while it waits for your OK
+- Reply to an earlier message, yours or a nano's
+- See what a nano did in one line, and open it for every step
 - Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
 

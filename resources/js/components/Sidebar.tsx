@@ -10,6 +10,7 @@ import {
 import Glyph from '@/components/Glyph';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
+import { forgetDrafts } from '@/lib/drafts';
 import { shortTime } from '@/lib/time';
 import type { Archived, Member, SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -62,6 +63,7 @@ export default function Sidebar({ className }: { className?: string }) {
                     method="post"
                     as="button"
                     aria-label="Log out"
+                    onSuccess={forgetDrafts}
                     className={iconLink}
                 >
                     <LogOutIcon />

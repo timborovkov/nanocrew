@@ -300,16 +300,24 @@ async fn an_original_out_of_reach_comes_with_what_is_around_it(app: Application)
     let oldest = key(&nano, "The oldest.").await?;
     fill(&nano, 230).await?;
 
-    let earlier = |around: String| {
+    let earlier = async |around: &str| -> Value {
+        let mut earlier = Value::Null;
         app.get(format!("/nanos/{}?around={around}", nano.id))
             .acting_as(&user)
-            .header("X-Inertia", "true")
-            .header("X-Inertia-Partial-Component", "Nanos/Show")
-            .header("X-Inertia-Partial-Data", "earlier")
+            .await
+            .assert_inertia()
+            .reload_only(&["earlier"])
+            .await
+            .satisfies("earlier", |part: Value| {
+                earlier = part;
+
+                true
+            });
+
+        earlier
     };
 
-    let page: Value = earlier(oldest.clone()).await.assert_ok().json();
-    let part = &page["props"]["earlier"];
+    let part = earlier(&oldest).await;
     let entries = part["entries"].as_array().expect("entries");
 
     assert_eq!(entries[0]["text"], "Hello");
@@ -321,8 +329,7 @@ async fn an_original_out_of_reach_comes_with_what_is_around_it(app: Application)
 
     // What the page has already isn't loaded twice, and nothing is what an unknown key gets...
     for key in [key(&nano, "Filler 229").await?, "9999-0".to_owned()] {
-        let page: Value = earlier(key).await.assert_ok().json();
-        assert_eq!(page["props"]["earlier"], Value::Null);
+        assert_eq!(earlier(&key).await, Value::Null);
     }
 
     Ok(())

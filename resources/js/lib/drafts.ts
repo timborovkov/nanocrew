@@ -119,6 +119,16 @@ function restored(nanoId: number): MessageDraft {
     }
 }
 
+/** Nothing someone was writing stays behind for the next person in this tab. */
+export function forgetDrafts(): void {
+    for (const [nanoId, { picks }] of drafts) {
+        picks.forEach(release);
+        remember(nanoId, EMPTY);
+    }
+
+    drafts.clear();
+}
+
 /** Let go of picked files. The text stays, and so does a message that's being sent. */
 export function leaveDraft(nanoId: number): void {
     readDraft(nanoId).picks.forEach(release);

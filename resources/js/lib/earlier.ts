@@ -37,7 +37,7 @@ export function useReach(chat: Chat, latest: Entry[]): Reach {
     const before = shown?.entries.filter(({ key }) => !has.has(key)) ?? [];
 
     useEffect(() => {
-        if (wanted.current && jumpTo(messageId(wanted.current))) {
+        if (wanted.current && jumpTo(messageId(wanted.current), false)) {
             wanted.current = undefined;
         }
     }, [shown]);

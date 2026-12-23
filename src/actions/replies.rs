@@ -303,7 +303,7 @@ mod tests {
             text: text.to_owned(),
             files: Vec::new(),
             run: None,
-            at: Timestamp::from(laravel::now()),
+            at: Timestamp::UNIX_EPOCH,
         }
     }
 

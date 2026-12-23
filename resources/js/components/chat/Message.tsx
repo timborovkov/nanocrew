@@ -31,7 +31,7 @@ export default function Message({ name, from, text, quote, note, onReply, childr
         <article
             id={messageId(name)}
             tabIndex={-1}
-            aria-label={isOwn ? 'Your message' : 'Reply'}
+            aria-label={isOwn ? 'Your message' : 'Nano’s message'}
             data-from={from}
             className={cn('chat-message group/message', isOwn && 'self-end')}
         >
