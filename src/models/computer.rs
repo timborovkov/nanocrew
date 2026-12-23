@@ -11,16 +11,18 @@ pub enum Place {
     Local,
     Railway,
     E2b,
+    Daytona,
 }
 
 impl Place {
-    pub const ALL: [Self; 3] = [Self::Local, Self::Railway, Self::E2b];
+    pub const ALL: [Self; 4] = [Self::Local, Self::Railway, Self::E2b, Self::Daytona];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Local => "This machine",
             Self::Railway => "Railway",
             Self::E2b => "E2B",
+            Self::Daytona => "Daytona",
         }
     }
 

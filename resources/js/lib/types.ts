@@ -12,7 +12,7 @@ export interface SharedProps {
     runsInstall: boolean;
 }
 
-export type Place = 'local' | 'railway' | 'e2b';
+export type Place = 'local' | 'railway' | 'e2b' | 'daytona';
 
 /** Somewhere nanos' computers can be. */
 export interface PlaceCard {

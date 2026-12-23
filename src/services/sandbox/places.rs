@@ -6,11 +6,12 @@ use std::sync::Arc;
 use laravel::http::client::Client;
 
 use super::Mode;
+use super::daytona::Daytona;
 use super::docker::{Docker, Host};
-pub use super::e2b::Build;
 use super::e2b::E2b;
 use super::fake::Fake;
 use super::railway::Railway;
+pub use super::remote::Build;
 use super::remote::Remote;
 use crate::config::services::SandboxConfig;
 use crate::models::Place;
@@ -20,7 +21,7 @@ use crate::models::Place;
 pub struct Key {
     pub place: Place,
     pub secret: String,
-    /// Whose it is: on Railway, the environment it's for. At E2B, the template Nanocrew made there, as
+    /// Whose it is: on Railway, the environment it's for, and at Daytona, the organization. At E2B, the template Nanocrew made there, as
     /// keys say nothing about their account. Empty if there's none yet.
     pub account: String,
 }
@@ -42,6 +43,7 @@ impl Key {
                 .find_template()
                 .await?
                 .unwrap_or_default(),
+            Place::Daytona => Daytona::new(secret.clone(), client.clone()).organization_of().await?,
         };
 
         Ok(Self { place, secret, account })
@@ -50,7 +52,7 @@ impl Key {
     /// Whether any of these computers is in this key's account, for when `account` can't tell.
     pub async fn reaches_any(&self, names: &HashSet<String>, client: &Client) -> Result<bool, String> {
         match self.place {
-            Place::Local | Place::Railway => Ok(false),
+            Place::Local | Place::Railway | Place::Daytona => Ok(false),
             Place::E2b => self.e2b(client).has_any(names).await,
         }
     }
@@ -58,14 +60,17 @@ impl Key {
     /// Make what computers need in the account, unless it's there. Returns the ID of the work that goes
     /// on after this, if there's any.
     pub async fn prepare(mut self, client: &Client) -> Result<(Self, Option<String>), String> {
-        if self.place != Place::E2b || !self.account.is_empty() {
-            return Ok((self, None));
-        }
+        let work = match self.place {
+            Place::E2b if self.account.is_empty() => {
+                let (template, build) = self.e2b(client).build_template().await?;
+                self.account = template;
+                Some(build)
+            }
+            Place::Daytona => self.daytona(client).prepare_snapshot().await?,
+            Place::Local | Place::Railway | Place::E2b => None,
+        };
 
-        let (template, build) = self.e2b(client).build_template().await?;
-        self.account = template;
-
-        Ok((self, Some(build)))
+        Ok((self, work))
     }
 
     /// How far the work that `prepare` began is.
@@ -73,11 +78,16 @@ impl Key {
         match self.place {
             Place::Local | Place::Railway => Ok(Build::Ready),
             Place::E2b => self.e2b(client).follow_build(build).await,
+            Place::Daytona => self.daytona(client).follow_snapshot().await,
         }
     }
 
     fn e2b(&self, client: &Client) -> E2b {
         E2b::new(self.secret.clone(), self.account.clone(), client.clone())
+    }
+
+    fn daytona(&self, client: &Client) -> Daytona {
+        Daytona::new(self.secret.clone(), client.clone())
     }
 
     pub(super) fn open(self, config: SandboxConfig, client: Client) -> Mode {
@@ -88,6 +98,7 @@ impl Key {
                 Host::Remote(Remote::Railway(Arc::new(railway)))
             }
             Place::E2b => Host::Remote(Remote::E2b(Arc::new(self.e2b(&client)))),
+            Place::Daytona => Host::Remote(Remote::Daytona(Arc::new(self.daytona(&client)))),
         };
 
         Mode::Docker(Docker::new(config, host))

@@ -5,6 +5,7 @@
 
 mod bring;
 mod browser;
+mod daytona;
 mod docker;
 mod e2b;
 mod fake;

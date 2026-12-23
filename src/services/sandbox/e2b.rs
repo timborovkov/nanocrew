@@ -24,7 +24,7 @@ use tokio::sync::{OwnedMutexGuard, oneshot, watch};
 use tokio::time::{Instant, sleep};
 
 use super::docker::{Exit, Input, MAX_ERROR_BYTES, Process, unavailable};
-use super::remote::{docker_line, fits};
+use super::remote::{Build, docker_line, fits, quoted};
 use frames::{Event, Frames};
 
 const API: &str = "https://api.e2b.app";
@@ -57,7 +57,6 @@ const QUIET_FOR: Duration = Duration::from_secs(PING_SECONDS * 2);
 const INPUT_PART_BYTES: u64 = 1024 * 1024;
 /// How long a command that stopped taking its input has to say why.
 const LAST_WORDS: Duration = Duration::from_secs(5);
-const MAX_QUOTED_CHARS: usize = 300;
 
 /// What a machine is marked with, to find it again whatever happened after it was made.
 const MARK: &str = "nanocrew";
@@ -67,13 +66,6 @@ pub struct E2b {
     template: String,
     client: Client,
     machines: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Machine>>>>,
-}
-
-/// How far the template is.
-pub enum Build {
-    Ready,
-    Going,
-    Failed(String),
 }
 
 /// What's known about a nano's machine.
@@ -691,11 +683,6 @@ fn read<T: DeserializeOwned>(response: &Response) -> Result<T, Refused> {
         said: "something that made no sense".to_owned(),
         ..Refused::silent()
     })
-}
-
-/// Nothing says E2B can't repeat the key.
-fn quoted(said: &str, key: &str) -> String {
-    said.replace(key, "[key]").chars().take(MAX_QUOTED_CHARS).collect()
 }
 
 fn mark(name: &str) -> String {

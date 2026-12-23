@@ -5,17 +5,27 @@ use std::time::Duration;
 
 use futures_util::FutureExt;
 
+use super::daytona::Daytona;
 use super::docker::{Input, Process, unavailable};
 use super::e2b::E2b;
 use super::railway::Railway;
 
 /// Linux takes less than this in one argument.
 const MAX_COMMAND_BYTES: usize = 128 * 1024;
+const MAX_QUOTED_CHARS: usize = 300;
+
+/// How far a provider is with what machines start from.
+pub enum Build {
+    Ready,
+    Going,
+    Failed(String),
+}
 
 /// What each one does is boxed, because its steps nest deeper than the compiler follows in a run.
 pub enum Remote {
     Railway(Arc<Railway>),
     E2b(Arc<E2b>),
+    Daytona(Arc<Daytona>),
 }
 
 impl Remote {
@@ -24,6 +34,7 @@ impl Remote {
         match self {
             Self::Railway(railway) => railway.check().boxed().await,
             Self::E2b(e2b) => e2b.check().boxed().await,
+            Self::Daytona(daytona) => daytona.check().boxed().await,
         }
     }
 
@@ -32,6 +43,7 @@ impl Remote {
         match self {
             Self::Railway(railway) => railway.is_awake(name).boxed().await,
             Self::E2b(e2b) => e2b.is_awake(name).boxed().await,
+            Self::Daytona(daytona) => daytona.is_awake(name).boxed().await,
         }
     }
 
@@ -40,6 +52,7 @@ impl Remote {
         match self {
             Self::Railway(railway) => railway.wake(name).boxed().await,
             Self::E2b(e2b) => e2b.wake(name).boxed().await,
+            Self::Daytona(daytona) => daytona.wake(name).boxed().await,
         }
     }
 
@@ -48,6 +61,7 @@ impl Remote {
         match self {
             Self::Railway(railway) => railway.wake_existing(name).boxed().await,
             Self::E2b(e2b) => e2b.wake_existing(name).boxed().await,
+            Self::Daytona(daytona) => daytona.wake_existing(name).boxed().await,
         }
     }
 
@@ -56,6 +70,7 @@ impl Remote {
         match self {
             Self::Railway(railway) => railway.remove(name).boxed().await,
             Self::E2b(e2b) => e2b.remove(name).boxed().await,
+            Self::Daytona(daytona) => daytona.remove(name).boxed().await,
         }
     }
 
@@ -71,6 +86,7 @@ impl Remote {
         match self {
             Self::Railway(railway) => railway.docker(name, arguments, input, limit, max_output).boxed().await,
             Self::E2b(e2b) => e2b.docker(name, arguments, input, limit, max_output).boxed().await,
+            Self::Daytona(daytona) => daytona.docker(name, arguments, input, limit, max_output).boxed().await,
         }
     }
 }
@@ -98,6 +114,11 @@ pub fn docker_line(arguments: &[&str], has_input: bool, limit: Option<Duration>,
 
 pub fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// What a provider said, without the key, as nothing says it can't repeat that.
+pub fn quoted(said: &str, key: &str) -> String {
+    said.replace(key, "[key]").chars().take(MAX_QUOTED_CHARS).collect()
 }
 
 /// Refuse a command that a machine couldn't start.

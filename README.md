@@ -119,6 +119,12 @@ Another engine works if it comes with a `docker` command, like Podman with its `
 
 E2B charges while a machine is awake. It's paused after 10 idle minutes, which keeps its files but stops the programs in it, and wakes when the nano needs it. E2B also pauses a machine that has been awake for an hour on the free plan, or a day on others, even in the middle of a command.
 
+#### Daytona
+
+[Daytona](https://www.daytona.io) gives each nano a virtual machine of its own too. Make an API key there that may write and delete sandboxes and snapshots, and enter it in Settings, under Computers. Connecting makes a snapshot called `nanocrew-docker-1` in your Daytona account, which can take a few minutes. It stays there when you disconnect, and you can delete it once no nano has a computer at Daytona.
+
+Each machine has 2 processors, 4 GB of memory and a 10 GB disk. It's stopped after 10 idle minutes, which keeps its files, and wakes when the nano needs it. Daytona charges for the whole machine while it's awake, and for its disk while it's stopped. The tier of your account limits how many can be awake at once. Below tier 3, machines only reach the sites on [Daytona's list](https://www.daytona.io/docs/en/network-limits), also when `SANDBOX_NETWORK` gives nanos the internet.
+
 ### Run it on Railway
 
 [Railway](https://railway.com) services can't run Docker, so there each nano gets a [Railway Sandbox](https://docs.railway.com/sandboxes): a virtual machine of its own, with its usual container inside. The sandbox sleeps after 5 idle minutes, which costs nothing, and wakes when the nano needs it. This needs the Hobby or Pro plan, because on others Railway deletes idle sandboxes.

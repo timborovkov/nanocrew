@@ -2,6 +2,7 @@
 //! one, and takes about a quarter of an hour, because it waits until the machine falls asleep:
 //!
 //!     E2B_TEST_KEY=… cargo test --test real_places -- --nocapture
+//!     DAYTONA_TEST_KEY=… cargo test --test real_places -- --nocapture
 //!     RAILWAY_TEST_TOKEN=… cargo test --test real_places -- --nocapture
 
 use std::env;
@@ -145,6 +146,11 @@ async fn try_place(place: Place, variable: &str) -> laravel::Result<()> {
 #[laravel::test]
 async fn e2b(_app: Application) -> laravel::Result<()> {
     try_place(Place::E2b, "E2B_TEST_KEY").await
+}
+
+#[laravel::test]
+async fn daytona(_app: Application) -> laravel::Result<()> {
+    try_place(Place::Daytona, "DAYTONA_TEST_KEY").await
 }
 
 #[laravel::test]

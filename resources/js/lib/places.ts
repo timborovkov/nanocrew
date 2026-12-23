@@ -25,6 +25,12 @@ export const PLACES: Record<Place, Details> = {
         keyHelp:
             'Copy an API key from E2B’s dashboard. Connecting makes a template called nanocrew-docker-1 in your account, which nanos’ computers start from. It costs nothing by itself, and it stays there when you disconnect.',
     },
+    daytona: {
+        about: 'A virtual machine for each nano, also when this server can’t run Docker. Daytona charges for them while they’re awake, and for their disks while they sleep.',
+        keyLabel: 'API key',
+        keyHelp:
+            'Make an API key in Daytona’s dashboard that may write and delete sandboxes and snapshots. Connecting makes a snapshot called nanocrew-docker-1 in your account, which nanos’ computers start from. It stays there when you disconnect.',
+    },
 };
 
 export function hasKey({ needs_key, key }: PlaceCard): boolean {
@@ -39,7 +45,7 @@ export function keyText(card: PlaceCard): string {
     }
 
     if (card.setting_up) {
-        return `${name} is making a template with Docker. This takes a few minutes, and you can leave this page.`;
+        return `${name} is getting ready for nanos’ computers. This takes a few minutes, and you can leave this page.`;
     }
 
     if (key.from === 'settings') {
