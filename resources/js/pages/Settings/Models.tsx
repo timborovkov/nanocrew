@@ -2,6 +2,7 @@ import { Head, usePage } from '@inertiajs/react';
 import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import ChatGptSignIn from '@/components/models/ChatGptSignIn';
 import ConnectionForm from '@/components/models/ConnectionForm';
 import ConnectionRow from '@/components/models/ConnectionRow';
 import ModelPicker from '@/components/models/ModelPicker';
@@ -15,7 +16,13 @@ import {
 import { PROVIDER_IDS, PROVIDERS } from '@/lib/providers';
 import type { Connection, Provider, SharedProps } from '@/lib/types';
 
-export default function Models({ connections }: { connections: Connection[] }) {
+interface Props {
+    connections: Connection[];
+    /** Why the last ChatGPT sign-in didn't work. */
+    chatGptRefusal: string | null;
+}
+
+export default function Models({ connections, chatGptRefusal }: Props) {
     const { mainModel } = usePage<SharedProps>().props;
     const [adding, setAdding] = useState<Provider | null>(null);
     const server = mainModel?.server;
@@ -43,7 +50,7 @@ export default function Models({ connections }: { connections: Connection[] }) {
                     Providers
                 </h2>
                 <p className="mb-4 text-body text-muted-foreground">
-                    Connect one with your own key. Only your nanos use it.
+                    Connect one with your own key, or your ChatGPT plan. Only your nanos use it.
                 </p>
                 {connections.length > 0 && (
                     <ul className="mb-3 space-y-3">
@@ -52,7 +59,14 @@ export default function Models({ connections }: { connections: Connection[] }) {
                         ))}
                     </ul>
                 )}
-                {adding ? (
+                {chatGptRefusal && (
+                    <p role="alert" className="mb-3 text-body-sm text-destructive">
+                        {chatGptRefusal}
+                    </p>
+                )}
+                {adding === 'chat_gpt' ? (
+                    <ChatGptSignIn onClose={() => setAdding(null)} />
+                ) : adding ? (
                     <ConnectionForm
                         key={adding}
                         provider={adding}

@@ -6,8 +6,10 @@ use laravel::config::ai::{Anthropic, Gemini, OpenAi, OpenAiCompatible, Xai};
 use laravel::http::client::{self, ConnectionError, PendingRequest};
 use serde_json::Value;
 
+use crate::ai::chatgpt::ChatGpt;
 use crate::models::{ListedModel, Provider};
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
+use crate::services::chatgpt::{self, Account};
 
 const OPENROUTER: &str = "https://openrouter.ai/api/v1";
 
@@ -43,6 +45,8 @@ pub struct Access {
     /// Only for a [`Provider::Compatible`] server.
     pub address: Option<Address>,
     pub key: Option<String>,
+    /// Whose plan it is. Only for a [`Provider::ChatGpt`] sign-in that isn't saved yet.
+    pub account: Option<Account>,
 }
 
 /// Why a provider couldn't be connected, and the form field to say it next to.
@@ -77,12 +81,13 @@ impl Refusal {
 
 impl Access {
     /// The provider to run a nano with, filed under `name` in its conversation.
-    pub fn target(&self, name: String) -> ProviderTarget {
+    pub fn target(&self, name: String, connection_id: u64) -> ProviderTarget {
         let key = self.key.clone().unwrap_or_default();
 
         let target = match self.provider {
             Provider::Anthropic => ProviderTarget::from(Anthropic::with_api_key(key)),
             Provider::OpenAi => OpenAi::with_api_key(key).into(),
+            Provider::ChatGpt => ProviderTarget::custom(ChatGpt { connection_id }),
             Provider::Gemini => Gemini::with_api_key(key).into(),
             Provider::Xai => Xai::with_api_key(key).into(),
             Provider::OpenRouter => OpenAiCompatible::new(OPENROUTER).api_key(key).into(),
@@ -110,7 +115,7 @@ impl Access {
             Provider::OpenAi => Some(OpenAi::default().default_model),
             Provider::Gemini => Some(Gemini::default().default_model),
             Provider::Xai => Some(Xai::default().default_model),
-            Provider::OpenRouter | Provider::Compatible => None,
+            Provider::ChatGpt | Provider::OpenRouter | Provider::Compatible => None,
         }
     }
 
@@ -176,6 +181,7 @@ impl Access {
         match self.provider {
             Provider::Anthropic => format!("{}/models?limit=1000", Anthropic::default().base_url),
             Provider::OpenAi => format!("{}/models", OpenAi::default().base_url),
+            Provider::ChatGpt => format!("{}/models", chatgpt::API),
             Provider::Gemini => format!("{}/models?pageSize=1000", Gemini::default().base_url),
             Provider::Xai => format!("{}/models", Xai::default().base_url),
             Provider::OpenRouter => format!("{OPENROUTER}/models"),
@@ -268,6 +274,10 @@ impl Answer {
             300..=399 if custom => Err(Refusal::address(
                 "That address redirects somewhere else. Use the one it ends up at.",
             )),
+            401 if access.provider == Provider::ChatGpt => Err(Refusal::key(chatgpt::ENDED)),
+            403 if access.provider == Provider::ChatGpt => Err(Refusal::key(
+                "OpenAI doesn't let this ChatGPT plan be used in other apps.",
+            )),
             401 if access.key.is_none() => Err(Refusal::key("This server needs a key.")),
             401 => Err(Refusal::key("That key didn't work. Check it and try again.")),
             400 if self.blames_the_key() => Err(Refusal::key("That key didn't work. Check it and try again.")),
@@ -332,6 +342,8 @@ fn can_chat(entry: &Value, provider: Provider) -> bool {
         // Nanos can't work without tools...
         Provider::OpenRouter => includes("supported_parameters", "tools"),
         Provider::Gemini => includes("supportedGenerationMethods", "generateContent") && is_named_for_chat(entry),
+        // It lists some that only its own apps show...
+        Provider::ChatGpt => entry["visibility"] == "list",
         Provider::OpenAi | Provider::Xai => is_named_for_chat(entry),
         Provider::Anthropic | Provider::Compatible => true,
     }
@@ -344,7 +356,11 @@ fn is_named_for_chat(entry: &Value) -> bool {
 }
 
 fn model_id(entry: &Value) -> Option<&str> {
-    let id = entry.get("id").or_else(|| entry.get("name"))?.as_str()?;
+    let id = entry
+        .get("id")
+        .or_else(|| entry.get("slug"))
+        .or_else(|| entry.get("name"))?
+        .as_str()?;
 
     // Gemini lists `models/gemini-…` and takes `gemini-…`...
     Some(id.strip_prefix("models/").unwrap_or(id))

@@ -1,6 +1,7 @@
 import { router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 
+import ChatGptSignIn from '@/components/models/ChatGptSignIn';
 import ConnectionForm from '@/components/models/ConnectionForm';
 import {
     AlertDialog,
@@ -14,22 +15,34 @@ import {
     AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import type { Connection } from '@/lib/types';
+import { buttonVariants } from '@/components/ui/button-variants';
+import { CHATGPT_USAGE } from '@/lib/providers';
+import type { Connection, Provider } from '@/lib/types';
+
+const EDIT: Partial<Record<Provider, string>> = {
+    compatible: 'Change',
+    chat_gpt: 'Sign in again',
+};
 
 /** One connected provider, with what you can do to it. */
 export default function ConnectionRow({ connection }: { connection: Connection }) {
     const [editing, setEditing] = useState(false);
     const test = useForm({ address: '', key: '' });
+    const isChatGpt = connection.provider === 'chat_gpt';
     const problem = test.errors.key ?? test.errors.address;
 
     if (editing) {
         return (
             <li>
-                <ConnectionForm
-                    provider={connection.provider}
-                    connection={connection}
-                    onClose={() => setEditing(false)}
-                />
+                {isChatGpt ? (
+                    <ChatGptSignIn connection={connection} onClose={() => setEditing(false)} />
+                ) : (
+                    <ConnectionForm
+                        provider={connection.provider}
+                        connection={connection}
+                        onClose={() => setEditing(false)}
+                    />
+                )}
             </li>
         );
     }
@@ -40,7 +53,17 @@ export default function ConnectionRow({ connection }: { connection: Connection }
                 <p className="truncate text-body font-medium">{connection.label}</p>
                 <p className="text-body-sm text-muted-foreground">{keyText(connection)}</p>
             </div>
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1">
+                {isChatGpt && (
+                    <a
+                        href={CHATGPT_USAGE}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+                    >
+                        Manage usage
+                    </a>
+                )}
                 <Button
                     variant="ghost"
                     size="sm"
@@ -55,7 +78,7 @@ export default function ConnectionRow({ connection }: { connection: Connection }
                     {test.processing ? 'Testing' : 'Test'}
                 </Button>
                 <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
-                    {connection.provider === 'compatible' ? 'Change' : 'Replace key'}
+                    {EDIT[connection.provider] ?? 'Replace key'}
                 </Button>
                 <RemoveConnection connection={connection} />
             </div>
@@ -79,7 +102,10 @@ function RemoveConnection({ connection }: { connection: Connection }) {
                 <AlertDialogHeader>
                     <AlertDialogTitle>Remove {connection.label}?</AlertDialogTitle>
                     <AlertDialogDescription>
-                        This deletes the saved key. Nanos that use it go back to the default model.
+                        {connection.provider === 'chat_gpt'
+                            ? 'This signs Nanocrew out of your ChatGPT account.'
+                            : 'This deletes the saved key.'}{' '}
+                        Nanos that use it go back to the default model.
                     </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -110,7 +136,15 @@ function testResult({ checked, has_key }: Connection): string {
         : 'It connected, but this server doesn’t list its models. Type a model ID to use one.';
 }
 
-function keyText({ has_key, key_hint, checked }: Connection): string {
+function keyText({ provider, has_key, key_hint, checked }: Connection): string {
+    if (provider === 'chat_gpt') {
+        const account = key_hint ?? 'your account';
+
+        return checked
+            ? `Uses the ChatGPT plan of ${account}`
+            : `Signed out of ${account}. Sign in again to use it.`;
+    }
+
     if (!has_key) {
         return 'No key';
     }
