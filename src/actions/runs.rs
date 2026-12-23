@@ -54,8 +54,8 @@ const CUT_OFF_AT_LIMIT: &str = "It reached the limit of what it can do in one go
     on” to let it carry on.";
 
 /// Goes with its answer too, because only the owner can do something about this.
-const BLOCKED_TO_THE_LIMIT: &str = "Most of what it tried was blocked, and it reached the limit of what it can do in one \
-    go. Check your rules in Settings, under Approvals. Then write “go on” to let it carry on.";
+const BLOCKED_TO_THE_LIMIT: &str = "Most of what it tried wasn't allowed, and it reached the limit of what it can do in \
+    one go. Your rules are in Settings, under Approvals. Write “go on” to let it carry on.";
 
 /// What a run did and thought since it started or its owner last answered.
 #[derive(Default)]
