@@ -33,17 +33,17 @@ Not built yet: chats with several nanos.
 
 ## Install it
 
-You need [Docker](https://docs.docker.com/get-started/get-docker/), and an API key for a model provider, a ChatGPT plan, or a server such as [Ollama](https://ollama.com).
+You need [Docker](https://docs.docker.com/get-started/get-docker/), and an API key for a model provider, a ChatGPT plan, or a server such as [Ollama](https://ollama.com). `docker compose version` has to say 2.24 or newer. On Windows, run the commands in [WSL](https://docs.docker.com/desktop/features/wsl/), not in PowerShell.
 
-There's no release to download yet, so for now you build it from source. That takes a while the first time:
+There's no release to download yet, so for now you build it from source. That needs 4 GB of free memory and 10 GB of disk space, and takes about 10 minutes on four cores.
 
 ```sh
 git clone https://github.com/timborovkov/nanocrew && cd nanocrew
-echo COMPOSE_FILE=compose.yaml:compose.build.yaml >> .env
+printf 'COMPOSE_FILE=compose.yaml:compose.build.yaml\nCOMPOSE_PATH_SEPARATOR=:\n' >> .env
 docker compose up --build --detach --wait
 ```
 
-The line in `.env` makes every `docker compose` command use your own build. On Windows, write `;` instead of `:` in it.
+The lines in `.env` make every `docker compose` command use your own build.
 
 Once there's a release, this is all it takes. Until then, it fails because there's nothing to download:
 
@@ -63,7 +63,9 @@ Nanocrew controls Docker on your machine, to give each nano a container. **That 
 - [Update it](docs/updates.md)
 - [Run it from source](#develop)
 
-Settings go in a file called `.env` beside `compose.yaml`. After you change it, run `docker compose up --detach --wait` again.
+Settings go in a file called `.env` beside `compose.yaml`. After you change it, run `docker compose up --detach --wait` again. If something else uses port 8000, set `NANOCREW_PORT` to another one there.
+
+Install it once per machine. A second folder with the same `compose.yaml` controls the same Nanocrew, not another one.
 
 To use a ChatGPT plan, choose ChatGPT plan under Add provider and sign in. This uses OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source), which is a preview. OpenAI only sends you back to `127.0.0.1`, so if Nanocrew runs on another machine, your browser ends up at a page that can't load. Copy that page's address into Nanocrew to finish. A paid or hosted service built on Nanocrew needs OpenAI's approval first.
 
@@ -128,14 +130,14 @@ Known limit: a page can lay an invisible frame from another site over its own bu
 ```sh
 APP_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
 TRUSTED_PROXIES=*
+# Something long and random that only you know. Without it, nobody can sign up.
+SIGN_UP_CODE=
 # Optional, for nanos with more tools and a browser.
 SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
 # Optional, to give nanos internet access, which the browser needs.
 SANDBOX_NETWORK=bridge
 SANDBOX_MEMORY=1g
 ```
-
-Add `SIGN_UP_CODE` too, with something long and random that only you know.
 
 4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`. Nanos can chat without it, but have no computer.
 5. Give the service a domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.

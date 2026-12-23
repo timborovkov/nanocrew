@@ -14,8 +14,35 @@ env:
     IMAGE: ghcr.io/${{ github.repository_owner }}/nanocrew
 
 jobs:
+    check:
+        name: Check the commit
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            contents: read
+            checks: read
+        env:
+            GH_TOKEN: ${{ github.token }}
+            REPOSITORY: repos/${{ github.repository }}
+        steps:
+            - name: Check that it's on main
+              run: |
+                  status=$(gh api "$REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+                  echo "Compared with main, it's $status."
+                  [[ "$status" == identical || "$status" == behind ]]
+
+            - name: Check that CI passed there
+              run: |
+                  for name in Rust Frontend Dependencies Spelling; do
+                      result=$(gh api "$REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=$name&app_id=15368" \
+                          --jq '.check_runs[0].conclusion // "not finished"')
+                      echo "$name: $result"
+                      [[ "$result" == success ]]
+                  done
+
     build:
         name: Build for ${{ matrix.arch }}
+        needs: check
         strategy:
             matrix:
                 include:
@@ -69,20 +96,35 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions:
+            contents: read
             packages: write
         steps:
+            # Not after an older one, like a fix for 0.1 once there's a 0.2, or when an old one runs again.
+            - name: Find out whether this is the newest version
+              id: newest
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref')
+                  newest=$(sed 's|^refs/tags/v||' <<< "$tags" | grep --extended-regexp '^[0-9]+\.[0-9]+\.[0-9]+$' |
+                      sort --version-sort | tail -1 || true)
+                  echo "The newest version is ${newest:-a test version}."
+                  echo "version=$newest" >> "$GITHUB_OUTPUT"
+
             - name: Log in
               env:
                   TOKEN: ${{ github.token }}
               run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
             - name: Join both into one tag
+              env:
+                  NEWEST: ${{ steps.newest.outputs.version }}
               run: |
                   version="${GITHUB_REF_NAME#v}"
                   tags=(--tag "$IMAGE:$version")
 
-                  # A test version like 1.2.0-beta.1 isn't what people without a version get.
-                  if [[ "$version" != *-* ]]; then
+                  # What people without a version get. A test version like 1.2.0-beta.1 is never the newest.
+                  if [[ "$version" == "$NEWEST" ]]; then
                       tags+=(--tag "$IMAGE:latest")
                   fi
 

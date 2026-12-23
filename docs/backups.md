@@ -35,7 +35,7 @@ A file that a nano is writing during the backup may be half written in it. If th
 
 ## Restore
 
-On a new machine, put `compose.yaml`, your `.env` and the backup in one folder. Stop the old Nanocrew first if it's still running, or both will do your nanos' work. Then:
+On a new machine, put `compose.yaml`, your `.env` and the backup in one folder. If you build Nanocrew from source, that's a copy of the repository, at the same commit or a newer one, and `docker compose build` comes first. Stop the old Nanocrew first if it's still running, or both will do your nanos' work. Then:
 
 ```sh
 docker compose run --rm -T nanocrew nanocrew restore - < nanocrew-0.1.0-20270101-080000.tar

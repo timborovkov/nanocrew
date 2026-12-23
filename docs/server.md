@@ -1,18 +1,18 @@
 # Run Nanocrew on a server
 
-You need a server with [Docker](https://docs.docker.com/engine/install/), and a domain that points to it. Ports 80 and 443 must be open. Do these steps before you start Nanocrew for the first time, so that nobody else can claim it.
+You need a server with [Docker](https://docs.docker.com/engine/install/), and a domain that points to it. Ports 80 and 443 must be open. `docker compose version` has to say 2.24 or newer. Do these steps before you start Nanocrew for the first time, so that nobody else can claim it.
 
 > [!WARNING]
 > Nanocrew uses the server's Docker, through its socket. The app doesn't run as root in its container, but its user can open that socket, and whoever can do that has root on the server. So someone who breaks into Nanocrew has the whole machine. Give it a server of its own, without anything else you care about.
 
 ## Set it up
 
-There's no release to download yet, so for now you need a copy of the repository, and build Nanocrew from it:
+There's no release to download yet, so for now you need a copy of the repository, and build Nanocrew from it. That needs 4 GB of free memory and 10 GB of disk space, and takes about 10 minutes on four cores.
 
 ```sh
 git clone https://github.com/timborovkov/nanocrew && cd nanocrew
-(umask 077 && echo "SIGN_UP_CODE=$(openssl rand -hex 16)" > .env)
-echo COMPOSE_FILE=compose.yaml:compose.build.yaml >> .env
+(umask 077 && echo "SIGN_UP_CODE=$(head -c 16 /dev/urandom | base64)" >> .env)
+printf 'COMPOSE_FILE=compose.yaml:compose.build.yaml\nCOMPOSE_PATH_SEPARATOR=:\n' >> .env
 ```
 
 Once there's a release, you only need one file from it:
@@ -20,10 +20,10 @@ Once there's a release, you only need one file from it:
 ```sh
 mkdir nanocrew && cd nanocrew
 curl -fsSLO https://raw.githubusercontent.com/timborovkov/nanocrew/main/compose.yaml
-(umask 077 && echo "SIGN_UP_CODE=$(openssl rand -hex 16)" > .env)
+(umask 077 && echo "SIGN_UP_CODE=$(head -c 16 /dev/urandom | base64)" >> .env)
 ```
 
-Add your domain to `.env`:
+Look into `.env`: there has to be a long code after `SIGN_UP_CODE=`. Then add your domain to that file, without anything after it, not even a `/`:
 
 ```sh
 APP_URL=https://nanos.example.com
@@ -36,7 +36,9 @@ COMPOSE_PROFILES=https
 docker compose up --build --detach --wait
 ```
 
-Open your domain and sign up with the code from `.env`. The first account owns the install. After that the code no longer matters, and nobody else can sign up.
+This only waits for Nanocrew, not for the certificate. If your domain doesn't open, `docker compose logs caddy` says why. Usually the domain doesn't point to this server yet, or a firewall blocks port 80 or 443.
+
+Open your domain and sign up with the code from `.env`. With an `https://` address, nobody can sign up first without one. The first account owns the install. After that the code no longer matters, and nobody else can sign up.
 
 Nanocrew itself is only published on `127.0.0.1`. Keep it that way: Docker opens the ports it publishes past firewalls like `ufw`.
 
@@ -47,7 +49,7 @@ Put them in `.env`, and run `docker compose up --detach --wait` again.
 | Setting                                              | What it does                                                                                                        |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `APP_URL`                                            | The address people open. Webhook addresses start with it, and with `https://` the login cookie is only sent safely. |
-| `SIGN_UP_CODE`                                       | What the first person has to enter to sign up.                                                                      |
+| `SIGN_UP_CODE`                                       | What the first person has to enter to sign up. Needed when `APP_URL` starts with `https://`.                        |
 | `ALLOW_REGISTRATION`                                 | `true` lets anyone who finds the page sign up. Turn it on, let your people sign up, and take it out again.          |
 | `TRUSTED_PROXIES`                                    | The proxies in front, if you use your own instead of the Caddy that comes with it.                                  |
 | `NANOCREW_VERSION`                                   | The version to run, like `0.1.0`. Without it you get the newest one.                                                |
@@ -72,7 +74,7 @@ If something on your network already uses `10.213.47.0/24`, change the addresses
 
 ## Nanos with internet access
 
-Nanos start out offline. If you connect them to the internet, they can also reach the server, everything on its private network, and on a cloud server the address `169.254.169.254`, which can hand out the server's credentials. So give them a network of their own first, and block those.
+Nanos start out offline. If you connect them to the internet, they can also reach the server, everything on its private network, and on a cloud server addresses like `169.254.169.254`, which can hand out the server's credentials. So give them a network of their own first, and block those.
 
 1. Make the network. Nanos on it can't reach each other:
 
@@ -90,7 +92,7 @@ Nanos start out offline. If you connect them to the internet, they can also reac
     set -eu
 
     iptables -N NANOS 2>/dev/null || iptables -F NANOS
-    for network in 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16; do
+    for network in 10.0.0.0/8 100.64.0.0/10 168.63.129.16 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16; do
         iptables -A NANOS -d "$network" -j DROP
     done
 
@@ -119,11 +121,12 @@ Nanos start out offline. If you connect them to the internet, they can also reac
 
     Then `sudo systemctl enable --now nanos-firewall`.
 
-4. Check it. The first command has to print a page, and the second has to fail:
+4. Check it. The first command has to print a page, and the other two have to fail:
 
     ```sh
     docker run --rm --network nanos busybox wget -T 5 -qO- http://example.com
     docker run --rm --network nanos busybox wget -T 5 -qO- http://$(hostname -I | cut -d' ' -f1):22
+    docker run --rm --network nanos busybox wget -T 5 -qO- http://169.254.169.254
     ```
 
 5. Only now, set `SANDBOX_NETWORK=nanos` in `.env`, and run `docker compose up --detach --wait`.
@@ -132,6 +135,7 @@ This is for Docker's usual `iptables` rules and IPv4. If you turned on IPv6 for 
 
 ## Look after it
 
+- Install it once per server. A second folder with the same `compose.yaml` controls the same Nanocrew, not another one.
 - `docker compose logs --follow nanocrew` shows what it's doing.
 - `docker compose down` stops it and keeps everything. Adding `--volumes` deletes the database, the key and the backups.
 - Nanos' computers are containers and volumes of their own, called `nanocrew-` and an ID. `docker compose down` leaves them alone.
