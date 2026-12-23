@@ -16,6 +16,7 @@ use laravel::http::client::reqwest::header::{ACCEPT, CONTENT_TYPE, USER_AGENT};
 use laravel::http::client::reqwest::{Client, Method, Response, Url};
 use laravel::task;
 use serde_json::{Map, Value};
+use tokio::sync::Semaphore;
 
 pub use request::Operation;
 use secrets::without_secret;
@@ -29,6 +30,9 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(90);
 /// One of the biggest that people use, for Stripe, is just over eight megabytes.
 const MAX_DESCRIPTION_BYTES: usize = 10 * 1024 * 1024;
 const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
+
+/// How many answers may be cleaned at once. One that's full of keys takes a lot of memory.
+static CLEANING: Semaphore = Semaphore::const_new(2);
 
 const NAME: &str = concat!("nanocrew/", env!("CARGO_PKG_VERSION"));
 
@@ -137,18 +141,11 @@ impl Api {
     async fn read(&self, status: u16, kind: &str, body: Vec<u8>) -> Result<Returned, Failure> {
         let size = body.len();
         let text = match String::from_utf8(body) {
-            Ok(text) if !is_binary(kind) => {
-                let credential = self.credential.clone();
+            Ok(text) if !is_binary(kind) => clean(text, self.credential.clone()).await.map_err(|error| {
+                laravel::report(error);
 
-                // A few megabytes take a while, and would hold up others...
-                task::spawn_blocking(move || cut(&without_secret(text, &credential)))
-                    .await
-                    .map_err(|error| {
-                        laravel::report(error);
-
-                        Failure::BrokeOff
-                    })?
-            }
+                Failure::BrokeOff
+            })?,
             _ => format!("[It sent back a file of {size} bytes, which you can't see.]"),
         };
 
@@ -168,6 +165,20 @@ impl Api {
             },
         })
     }
+}
+
+/// Take the key out of an answer, and what's too much of it.
+async fn clean(text: String, credential: Credential) -> laravel::Result<String> {
+    let room = CLEANING.acquire().await?;
+
+    // A few megabytes take a while, and would hold up others. Nothing stops this once it has started,
+    // so it keeps its place even if whoever asked is gone...
+    Ok(task::spawn_blocking(move || {
+        let _room = room;
+
+        cut(&without_secret(text, &credential))
+    })
+    .await?)
 }
 
 fn is_binary(kind: &str) -> bool {
@@ -229,4 +240,30 @@ fn method(name: &str) -> Option<Method> {
 /// An address as others compare it, without a `/` at the end.
 fn plain(url: &Url) -> &str {
     url.as_str().trim_end_matches('/')
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::testing::prelude::*;
+
+    use super::*;
+
+    #[laravel::test(app = crate::testing::create)]
+    async fn only_a_few_answers_are_cleaned_at_once(_app: Application) {
+        let answer = || {
+            clean(
+                "It's s3cret-key.".to_owned(),
+                Credential::Bearer("s3cret-key".to_owned()),
+            )
+        };
+        let room = CLEANING.acquire_many(2).await.expect("room");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(500), answer())
+                .await
+                .is_err()
+        );
+
+        drop(room);
+        assert_eq!(answer().await.expect("an answer"), "It's [your owner's key].");
+    }
 }
