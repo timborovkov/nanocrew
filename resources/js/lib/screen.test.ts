@@ -6,11 +6,14 @@ import type { Question } from '@/lib/types';
 const asks = (tool: string) => ({ id: tool, tool, arguments: {} }) as Question;
 
 test('a screen is on the same server as the page, over the same kind of connection', () => {
-    expect(screenAddress(7, true, 'https://nano.example/nanos/7?folder=a')).toBe(
-        'wss://nano.example/nanos/7/screen?control=true',
-    );
-    expect(screenAddress(7, false, 'http://localhost:8000/nanos/7')).toBe(
-        'ws://localhost:8000/nanos/7/screen?control=false',
+    expect(
+        screenAddress(
+            { nanoId: 7, control: true, exposed: true },
+            'https://nano.example/nanos/7?folder=a',
+        ),
+    ).toBe('wss://nano.example/nanos/7/screen?control=true&exposed=true');
+    expect(screenAddress({ nanoId: 7, control: false }, 'http://localhost:8000/nanos/7')).toBe(
+        'ws://localhost:8000/nanos/7/screen?control=false&exposed=false',
     );
 });
 
@@ -20,6 +23,7 @@ test('the page says why a screen went away', () => {
         reason: 'The computer is asleep.',
     });
     expect(endingOf({ code: 4001, reason: '' }).paused).toBe(true);
+    expect(endingOf({ code: 4002, reason: '' }).exposed).toBe(true);
     expect(endingOf({ code: 1006, reason: '' }).reason).toBe('The connection was lost.');
 });
 

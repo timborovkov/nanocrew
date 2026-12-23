@@ -331,6 +331,8 @@ export interface Computer {
     /** Downloading is a part of starting. */
     state: 'on' | 'starting' | 'downloading' | 'off' | 'unavailable';
     browser: 'ready' | 'offline' | 'missing';
+    /** It lost its sign-ins, not long ago. */
+    browser_moved: boolean;
     screenshot: { id: number; address: string; created_at: string } | null;
     folder: string;
     files: { entries: FileEntry[]; truncated: boolean } | null;

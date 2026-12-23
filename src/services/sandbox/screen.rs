@@ -20,21 +20,45 @@ use super::{Mode, Sandbox};
 /// It only listens on a socket in the browser's own folder, and takes only programs that know its
 /// secret. So a nano's commands can't use the browser that way, around its owner's rules. What's selected
 /// or copied stays there, or everyone who watches would get it too.
+///
+/// Programs find a screen by a number that anyone may take first, and a nano's own programs do take the
+/// usual ones. So pick one nobody would, and before anything is shown there, make sure that who answers is
+/// ours. Nobody else can have the number while that one runs. An agent-browser that's left from another
+/// screen would look for its number, so it goes. And Chromium shares its pictures with a screen in memory
+/// that every user can read, so this one doesn't take any.
 pub(super) const SCREEN: &str = "\
+    IS_OURS='
+import os, socket, struct, sys
+screen = socket.socket(socket.AF_UNIX)
+screen.connect(\"\\0/tmp/.X11-unix/X\" + sys.argv[1])
+_, user, _ = struct.unpack(\"3i\", screen.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+raise SystemExit(user != os.getuid())'
     if command -v Xtigervnc >/dev/null; then
-        export DISPLAY=:1 XAUTHORITY=/home/browser/.screen/secret
+        export XAUTHORITY=/home/browser/.screen/secret
         mkdir -p -m 700 .screen
         exec 9>.screen/lock
         flock 9
         if ! pgrep -x -u browser Xtigervnc >/dev/null; then
-            rm -f /tmp/.X1-lock /tmp/.X11-unix/X1 .screen/socket .screen/secret
-            (umask 077; : >.screen/secret)
-            xauth -q add :1 . \"$(od -An -N16 -tx1 /dev/urandom | tr -d ' \\n')\"
-            setsid Xtigervnc :1 -geometry 1280x800 -depth 24 -auth \"$XAUTHORITY\" -nolisten tcp \
-                -rfbport -1 -rfbunixpath /home/browser/.screen/socket -rfbunixmode 0600 \
-                -SecurityTypes None -AlwaysShared -SendCutText=0 >/dev/null 2>&1 </dev/null 9>&- &
-            for _ in $(seq 100); do [ -S .screen/socket ] && break; sleep 0.1; done
+            pkill -KILL -x -u browser agent-browser
+            for number in $(shuf -i 100-999 -n 3) none; do
+                [ $number != none ] || exit 4
+                rm -f .screen/socket .screen/secret
+                (umask 077; : >.screen/secret)
+                xauth -q add :$number . \"$(od -An -N16 -tx1 /dev/urandom | tr -d ' \\n')\"
+                setsid Xtigervnc :$number -geometry 1280x800 -depth 24 -auth \"$XAUTHORITY\" -nolisten tcp \
+                    -extension MIT-SHM -rfbport -1 -rfbunixpath /home/browser/.screen/socket -rfbunixmode 0600 \
+                    -SecurityTypes None -AlwaysShared -SendCutText=0 >/dev/null 2>&1 </dev/null 9>&- &
+                for _ in $(seq 100); do
+                    [ -S .screen/socket ] || ! grep -qs ') [^Z] ' /proc/$!/stat && break
+                    sleep 0.1
+                done
+                python3 -I -c \"$IS_OURS\" $number 2>/dev/null && break
+                pkill -KILL -x -u browser Xtigervnc
+            done
+            echo $number >.screen/number
         fi
+        # One from before there was a choice has the first...
+        export DISPLAY=:$(cat .screen/number 2>/dev/null || echo 1)
         pgrep -x -u browser matchbox-window >/dev/null \
             || setsid matchbox-window-manager -use_titlebar no >/dev/null 2>&1 </dev/null 9>&- &
         exec 9>&-
@@ -43,25 +67,51 @@ pub(super) const SCREEN: &str = "\
 /// Someone who uses it needs a browser, even if the nano hasn't opened one yet. One that closed
 /// meanwhile gets its last page back.
 ///
-/// A browser whose page doesn't say `BROWSER_MARK` is closed first, before its owner signs in to
-/// anything: it's from before there was one, or a command interfered with it.
+/// A browser that doesn't say `BROWSER_MARK` is closed first, before its owner signs in to anything:
+/// it's from before there was one, or a command interfered with it. If the next one doesn't either, the
+/// image is in the way, and nobody uses it.
+///
+/// A page can change what its own window says, so ask a new one. If it doesn't answer, go by what Chromium
+/// was started with. A page that gives a false answer even so is closed once, and loses only itself.
+///
+/// The nano may look at the page at once, so that waits until the last one is back.
 const OPEN: &str = "\
-    page=$(agent-browser get url 2>/dev/null </dev/null)
-    case $(agent-browser eval navigator.userAgent 2>/dev/null </dev/null) in
-        '' | *\"$MARK\"*) ;;
-        *)
-            agent-browser close >/dev/null 2>&1 </dev/null
-            page=$(agent-browser get url 2>/dev/null </dev/null) ;;
-    esac
+    says_mark() {
+        said=$(timeout 5 agent-browser 8>&- eval \"(() => {
+            const frame = document.documentElement.appendChild(document.createElement('iframe'));
+            const said = frame.contentWindow.navigator.userAgent;
+            frame.remove();
+            return said;
+        })()\" 2>/dev/null </dev/null)
+        case $said in
+            *\"$MARK\"*) ;;
+            '') pgrep -u browser -f \"^[^ ]*chromium .*--user-agent=.*$MARK\" >/dev/null ;;
+            *) false ;;
+        esac
+    }
+    page=$(timeout 45 agent-browser get url 2>/dev/null </dev/null 8>&-)
+    if ! says_mark; then
+        timeout 45 agent-browser close >/dev/null 2>&1 </dev/null 8>&-
+        page=$(timeout 45 agent-browser get url 2>/dev/null </dev/null 8>&-)
+        [ -n \"$page\" ] || exit 6
+        says_mark || exit 5
+    fi
     case $page in
         '' | about:blank)
-            [ ! -s .last-page ] || agent-browser open \"$(cat .last-page)\" >/dev/null 2>&1 </dev/null & ;;
-    esac";
+            [ ! -s .last-page ] || python3 -I -c 'import json; print(json.dumps([[\"open\", open(\".last-page\").read()]]))' \
+                | timeout 45 agent-browser batch >/dev/null 2>&1 8>&- & ;;
+    esac
+    exec 8>&-";
 
 const SHOW: &str = "\
     [ -S .screen/socket ] || exit 3
     exec python3 -c \"$2\" \"$1\"";
 const NO_SCREEN: i32 = 3;
+pub(super) const SCREEN_TAKEN: i32 = 4;
+const UNMARKED: i32 = 5;
+const NO_BROWSER: i32 = 6;
+pub(super) const TAKEN: &str =
+    "Another program on this computer is in the way of its screen. Stop the computer, then try again.";
 
 /// Passes the screen on as lines of Base64, because Railway's gateway only takes text, and stops once
 /// `WINDOW` bytes are on their way. An empty line says that `PART` more were read, and `-` that
@@ -226,6 +276,15 @@ impl Screen {
                     Some(NO_SCREEN) => Err(laravel::abort_with(
                         422,
                         "This computer's image has no screen to show. It needs a newer one.",
+                    )),
+                    Some(SCREEN_TAKEN) => Err(laravel::abort_with(409, TAKEN)),
+                    Some(UNMARKED) => Err(laravel::abort_with(
+                        422,
+                        "Its image changes what this browser says it is, so Nanocrew couldn't keep it out of your account.",
+                    )),
+                    Some(NO_BROWSER) => Err(laravel::abort_with(
+                        422,
+                        "Its browser couldn't start. Stop the computer, then try again.",
                     )),
                     _ => Ok(None),
                 };

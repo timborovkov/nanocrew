@@ -172,6 +172,12 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                         </ConfirmButton>
                     )}
                 </div>
+                {computer.browser_moved && (
+                    <p className="text-body text-muted-foreground">
+                        Its browser moved to a place that programs on the computer can’t reach,
+                        which signed it out everywhere. Take control to sign in again.
+                    </p>
+                )}
                 {error && (
                     <p role="alert" className="text-body text-destructive">
                         {error}
