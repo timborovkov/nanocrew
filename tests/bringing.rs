@@ -133,6 +133,7 @@ async fn newer_files_are_never_replaced(app: Application) -> laravel::Result<()>
         .acting_as(&owner)
         .await
         .assert_redirect();
+    rest().await;
     bring(&app, &owner, &nano).await.assert_redirect();
     done(&sandbox).await;
     assert_eq!(sandbox.read_file(&nano.sandbox, "a.txt", 10).await?, b"old");

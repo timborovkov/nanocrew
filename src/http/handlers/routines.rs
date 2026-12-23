@@ -13,6 +13,7 @@ pub struct NewRoutine {
     #[validate(required, max_length(10000))]
     pub instruction: String,
     pub when: When,
+    pub to_telegram: Option<bool>,
 }
 
 /// Only what changed is sent, so a save never puts back an old copy of anything else.
@@ -25,10 +26,23 @@ pub struct EditRoutine {
     pub instruction: Sometimes<String>,
     pub when: Sometimes<When>,
     pub active: Sometimes<bool>,
+    pub to_telegram: Sometimes<bool>,
 }
 
 pub async fn store(nano: Nano, Valid(input): Valid<NewRoutine>) -> laravel::Result<Redirect> {
-    reply(routines::add(&nano, &input.name, &input.instruction, &input.when, Author::Owner).await?)
+    let saved = routines::add(&nano, &input.name, &input.instruction, &input.when, Author::Owner).await?;
+
+    // A nano can't choose this, so it isn't part of adding one...
+    if let (Saved::Done(routine), Some(true)) = (&saved, input.to_telegram) {
+        let change = Change {
+            to_telegram: Some(true),
+            ..Change::default()
+        };
+
+        return reply(routines::change(routine, &change, Author::Owner).await?);
+    }
+
+    reply(saved)
 }
 
 pub async fn update(routine: Routine, Valid(input): Valid<EditRoutine>) -> laravel::Result<Redirect> {
@@ -37,6 +51,7 @@ pub async fn update(routine: Routine, Valid(input): Valid<EditRoutine>) -> larav
         instruction: input.instruction.present().cloned(),
         when: input.when.present().cloned(),
         active: input.active.present().copied(),
+        to_telegram: input.to_telegram.present().copied(),
     };
 
     reply(routines::change(&routine, &change, Author::Owner).await?)

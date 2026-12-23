@@ -15,6 +15,8 @@ const PAGES: { href: string; label: string; forOwner?: boolean }[] = [
     { href: '/settings/computers', label: 'Computers', forOwner: true },
     { href: '/settings/usage', label: 'Usage' },
     { href: '/settings/approvals', label: 'Approvals' },
+    { href: '/settings/messaging', label: 'Messaging' },
+    { href: '/settings/notifications', label: 'Notifications' },
     { href: '/settings/timezone', label: 'Timezone' },
 ];
 
