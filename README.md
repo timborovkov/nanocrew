@@ -18,7 +18,7 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Send more messages while it works and it reads them at its next step, or stop it
 - Give a nano routines: work it does on a schedule, or when another app calls a webhook. Set them up yourself or ask in the chat
 - Nanos make pages: reports, dashboards and status boards that they keep up to date, also from a routine. Go back to an older version, print one, or share it with a link that you can turn off
-- Write skills: steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`. Ask a nano to save what it just did as a skill, or add one from a public GitHub repository after reading all of it
+- Write skills: steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`. Start with one of the five that come along, ask a nano to save what it just did, or add one from a public GitHub repository after reading all of it
 - Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
 - Connect other services through MCP servers, such as GitHub, Linear and Notion. Choose which nanos may use them, and when they ask you first
