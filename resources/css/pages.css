@@ -1,0 +1,23 @@
+.page-text .markdown {
+    font-size: var(--text-body-lg);
+    line-height: 1.6;
+}
+
+.page-text .markdown h2 {
+    font-size: var(--text-heading3);
+}
+
+.page-text .markdown :is(h3, h4, h5, h6) {
+    font-size: var(--text-body-lg);
+}
+
+@page {
+    margin: 16mm;
+}
+
+@media print {
+    /* Browsers leave out colours that a chart is made of. */
+    .page-blocks {
+        print-color-adjust: exact;
+    }
+}

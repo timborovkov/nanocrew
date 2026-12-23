@@ -114,6 +114,7 @@ test('loading a skill takes one line', () => {
         key: 'a',
         id: 'a',
         tool: 'use_skill',
+        run_id: null,
         arguments: { name: 'report' },
         output: null,
         failed: false,

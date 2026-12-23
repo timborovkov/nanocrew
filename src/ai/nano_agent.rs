@@ -12,9 +12,9 @@ use super::caching::Caching;
 use super::connections::Connections;
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
 use super::skills as skill_list;
-use super::tools::{browser, files, routines, skills};
+use super::tools::{browser, files, pages, routines, skills};
 use crate::actions::approvals::Gate;
-use crate::actions::history::Slot;
+use crate::actions::history::{Slot, complete};
 use crate::actions::steering::{self, Steering};
 use crate::models::{Nano, Run, Trigger};
 use crate::services::sandbox::{Browser, Sandbox};
@@ -115,10 +115,19 @@ impl NanoAgent {
             routines::list_routines,
             routines::change_routine,
             routines::delete_routine,
+            pages::make_page,
+            pages::change_page,
+            pages::list_pages,
+            pages::look_at_page,
             skills::use_skill,
             skills::save_skill,
             skills::change_skill,
         ];
+
+        // The server gets the picture, so a nano without a network mustn't have this one...
+        if self.browser != Browser::Offline {
+            tools.push(pages::save_picture::tool());
+        }
 
         if self.browser == Browser::Ready {
             tools.push(browser::open_page::tool());
@@ -212,13 +221,11 @@ impl Agent for NanoAgent {
         let is_last = step.is_final();
         self.on_last_turn.store(is_last, Ordering::Relaxed);
 
-        let step = match self.earlier.take() {
-            Some(earlier) => {
-                let messages = earlier.before(step.messages());
-                step.replace_history(messages)
-            }
-            None => step,
+        let messages = match self.earlier.take() {
+            Some(earlier) => earlier.before(step.messages()),
+            None => complete(step.messages().to_vec()),
         };
+        let step = step.replace_history(messages);
 
         // Messages join next. The others only change what this step sends, so nothing they do
         // may end up in the history that this keeps...

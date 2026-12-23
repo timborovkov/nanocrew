@@ -2,7 +2,7 @@ import { reveal } from '@/lib/reveal';
 import { serviceCall } from '@/lib/tools';
 import type {
     ApprovalMode,
-    Chat,
+    Card,
     Offer,
     Question,
     Rule,
@@ -53,6 +53,11 @@ const TOOLS: Record<string, string> = {
     change_routine: 'Change its routines',
     delete_routine: 'Delete its routines',
     list_routines: 'Look at its routines',
+    make_page: 'Make pages',
+    change_page: 'Change its pages',
+    list_pages: 'List pages',
+    look_at_page: 'Read pages',
+    save_picture: 'Save pictures from the web',
     use_skill: 'Load skills',
     save_skill: 'Save skills',
     change_skill: 'Change skills',
@@ -190,6 +195,9 @@ const QUESTIONS: Record<string, string> = {
     create_routine: 'Set up this routine?',
     change_routine: 'Change this routine?',
     delete_routine: 'Delete this routine?',
+    make_page: 'Make this page?',
+    change_page: 'Change this page?',
+    save_picture: 'Save this picture?',
     save_skill: 'Save this skill?',
     change_skill: 'Change this skill?',
 };
@@ -199,11 +207,13 @@ const ROUTINES = new Set(['create_routine', 'change_routine', 'delete_routine'])
 const SKILLS = new Set(['save_skill', 'change_skill']);
 
 /**
- * Whether a call waits because its step does. Nothing in a step runs until its owner answers. Without
- * an open card nothing waits, and a call without a result is running or was stopped.
+ * The card a call waits for. Nothing in a step runs until its owner answers, so that may be a card about
+ * another call. Without one, a call that has no result is running or was stopped.
  */
-export function isHeld(use: ToolUse, chat: Pick<Chat, 'approvals' | 'approvals_in'>): boolean {
-    return chat.approvals.length > 0 && !use.output && use.key.startsWith(`${chat.approvals_in}-`);
+export function cardOf(use: ToolUse, cards: Card[]): Card | undefined {
+    return use.output
+        ? undefined
+        : cards.find(({ message_id: id }) => use.key.startsWith(`${id}-`));
 }
 
 /** What else the answer decides. */

@@ -5,6 +5,7 @@ use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message, Role, Tool
 use laravel::db;
 use laravel::model::update;
 
+use crate::actions::transcripts::interrupted;
 use crate::actions::{approvals, unread_tools};
 use crate::models::{Nano, Run, RunStatus, Trigger};
 
@@ -52,38 +53,48 @@ impl Earlier {
     pub fn before(self, loaded: &[Message]) -> Vec<Message> {
         let own = loaded.iter().skip(self.twice).cloned();
 
-        with_calls(self.messages.into_iter().chain(own))
+        complete(self.messages.into_iter().chain(own))
     }
 }
 
-/// Leave out every result whose call isn't there. Providers reject them.
-fn with_calls(messages: impl Iterator<Item = Message>) -> Vec<Message> {
-    let mut called = Vec::new();
+/// Leave out every result whose call isn't there, and answer every call without a result. Providers
+/// reject both. Only for a history in which nothing is still going.
+pub fn complete(messages: impl IntoIterator<Item = Message>) -> Vec<Message> {
+    let mut open: Vec<ToolCall> = Vec::new();
     let mut kept = Vec::new();
 
     for mut message in messages {
-        if message.role == Role::Assistant {
-            called = message
-                .content
-                .iter()
-                .filter_map(|part| match part {
-                    ContentPart::ToolCall(call) => Some(call.id.clone()),
-                    _ => None,
-                })
-                .collect();
+        if message.role != Role::Tool {
+            kept.extend(cut_off(&mut open));
         }
 
         message.content.retain(|part| match part {
-            ContentPart::ToolResult(result) => called.contains(&result.id),
+            ContentPart::ToolResult(result) => {
+                let call = open.iter().position(|call| call.id == result.id);
+
+                call.map(|call| open.remove(call)).is_some()
+            }
             _ => true,
         });
+
+        if message.role == Role::Assistant {
+            open = message.tool_calls().cloned().collect();
+        }
 
         if message.role != Role::Tool || !message.content.is_empty() {
             kept.push(message);
         }
     }
 
+    kept.extend(cut_off(&mut open));
+
     kept
+}
+
+fn cut_off(open: &mut Vec<ToolCall>) -> Option<Message> {
+    let results: Vec<_> = open.drain(..).map(interrupted).collect();
+
+    (!results.is_empty()).then(|| Message::tool_results(results))
 }
 
 #[derive(db::FromRow)]
@@ -124,14 +135,8 @@ pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> 
         return Ok(None);
     }
 
-    let (conversation_id, run_id) = (nano.conversation_id.as_str(), run.id);
-    let start = db::query!(
-        "SELECT MIN(id) FROM agent_conversation_messages
-        WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.run_id') = {run_id}"
-    )
-    .scalar::<Option<u64>>()
-    .await?
-    .flatten();
+    let conversation_id = nano.conversation_id.as_str();
+    let start = start_of(nano, run).await?;
 
     let own = match start {
         Some(start) => {
@@ -166,6 +171,44 @@ pub async fn before(nano: &Nano, run: &Run) -> laravel::Result<Option<Earlier>> 
         own: usize::try_from(own)?,
         twice,
     }))
+}
+
+/// Where a run's own messages begin, if it has any. The framework loads everything from there on.
+///
+/// A run that waited for its owner may have had a lot happen in between. Whatever routines did then
+/// should stay as short as ever, and what was said shouldn't be more than usual. A routine's own
+/// messages are only in there, and it never waits for long.
+async fn start_of(nano: &Nano, run: &Run) -> laravel::Result<Option<u64>> {
+    let (conversation_id, run_id) = (nano.conversation_id.as_str(), run.id);
+    let first = db::query!(
+        "SELECT MIN(id) FROM agent_conversation_messages
+        WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.run_id') = {run_id}"
+    )
+    .scalar::<Option<u64>>()
+    .await?
+    .flatten();
+
+    let Some(first) = first.filter(|_| run.trigger != Trigger::Routine) else {
+        return Ok(first);
+    };
+
+    if run.waiting_since.is_none() {
+        return Ok(Some(first));
+    }
+
+    db::query!(
+        "SELECT MIN(id) FROM (
+            SELECT id FROM agent_conversation_messages
+            WHERE conversation_id = {conversation_id} AND id >= {first} AND id > COALESCE((
+                SELECT MAX(id) FROM agent_conversation_messages
+                WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.routine') IS NOT NULL
+            ), 0)
+            ORDER BY id DESC LIMIT {MAX_MESSAGES}
+        )"
+    )
+    .scalar::<Option<u64>>()
+    .await
+    .map(Option::flatten)
 }
 
 /// The framework leaves out the result of a tool when it hasn't loaded the call.

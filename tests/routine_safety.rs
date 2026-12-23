@@ -549,6 +549,9 @@ async fn guessing_only_holds_up_whoever_guesses(app: Application) -> laravel::Re
             .await
     };
 
+    // The limit gives a try back every second...
+    app.freeze_time();
+
     for _ in 0..60 {
         post("203.0.113.7", "wrong").await.assert_status(401);
     }
@@ -563,6 +566,9 @@ async fn guessing_only_holds_up_whoever_guesses(app: Application) -> laravel::Re
 
 #[laravel::test]
 async fn nobody_can_make_up_an_address(app: Application) -> laravel::Result<()> {
+    // The limit gives a try back every second...
+    app.freeze_time();
+
     for number in 0..60 {
         app.post("/api/webhooks/nothing-here")
             .header("x-forwarded-for", format!("203.0.113.{number}"))
@@ -1372,6 +1378,263 @@ async fn what_a_routine_read_in_the_chat_counts_once_the_chat_has_moved_on(app: 
     assert_eq!(marks().await?[1..], [(false, false); 3]);
     chat_for_long().await?;
     assert!(!app::actions::approvals::has_outside_content(&nano).await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_routines_card_expires_while_the_chat_goes_on(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, false).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake()
+        .script([Reply::call("run_command", json!({ "command": "ls" }))])
+        .reply("Hello!")
+        .reply("It wasn't done.")
+        .prevent_stray_prompts();
+    let routine = plan(&app, &user, &nano, "Files", json!({ "kind": "manual" })).await?;
+    run_now(&routine, &nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    settle(&nano).await?;
+
+    let statuses = async || -> laravel::Result<Vec<RunStatus>> {
+        Ok(all_runs(&nano).await?.into_iter().map(|run| run.status).collect())
+    };
+
+    assert_eq!(statuses().await?, [RunStatus::Waiting, RunStatus::Completed]);
+    let card = chat(&nano).await?["cards"][0].clone();
+    // A result that only says it still waits brought nothing in...
+    assert!(!app::actions::approvals::has_outside_content(&nano).await?);
+
+    app.travel(29.minutes());
+    app.tick("expire-approvals").await?;
+    assert_eq!(chat(&nano).await?["cards"], json!([card]));
+
+    app.travel(2.minutes());
+    app.tick("expire-approvals").await?;
+    settle(&nano).await?;
+
+    assert_eq!(statuses().await?, [RunStatus::Completed, RunStatus::Completed]);
+    assert!(sandbox.commands().is_empty());
+
+    // It ends where the conversation is now, and still belongs to its routine...
+    let chat = chat(&nano).await?;
+    let entries = chat["entries"].as_array().expect("entries");
+    let told: Vec<_> = entries.iter().filter_map(|entry| entry["text"].as_str()).collect();
+    assert_eq!(told, ["Summarise the news.", "Hi", "Hello!", "It wasn't done."]);
+    assert_eq!(entries[3]["denied"], true);
+    assert!(
+        entries[3]["output"]
+            .to_string()
+            .contains("Nobody answered within 30 minutes")
+    );
+    assert_eq!(entries[4]["routine"], "Files");
+    assert_eq!(chat["cards"], json!([]));
+
+    let rows = db::table("agent_conversation_messages")
+        .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
+        .filter(db::raw!("json_extract(meta, '$.routine') IS NULL"))
+        .count()
+        .await?;
+    assert_eq!(rows, 2, "only what was said in the chat");
+
+    // A late yes changes nothing.
+    app.post(format!("/nanos/{}/approvals", nano.id))
+        .acting_as(&user)
+        .json(json!({
+            "message_id": card["message_id"], "calls": [card["questions"][0]["id"]], "approve": true
+        }))
+        .await
+        .assert_status(409);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_routine_never_stands_in_the_way_of_the_same_request(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, false).await?;
+    app.swap(Sandbox::fake());
+    let ask = || Reply::call("run_command", json!({ "command": "ls" }));
+    let _fake = NanoAgent::fake()
+        .script([ask()])
+        .script([ask()])
+        .prevent_stray_prompts();
+    let routine = plan(&app, &user, &nano, "Files", json!({ "kind": "manual" })).await?;
+    let webhook = open_webhook(&app, &user, &routine).await?;
+
+    call(&app, &webhook, "Run ls").await.assert_status(202);
+    settle(&nano).await?;
+    runs::enqueue(&nano, Trigger::Message, "List my files").await?;
+    settle(&nano).await?;
+
+    assert_eq!(chat(&nano).await?["cards"].as_array().map(Vec::len), Some(2));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_routines_did_meanwhile_stays_short_for_a_run_that_waited(app: Application) -> laravel::Result<()> {
+    let (user, mut nano) = nano(&app, true).await?;
+    app.swap(Sandbox::fake());
+    let routine = plan(&app, &user, &nano, "Busy", json!({ "kind": "manual" })).await?;
+    let ask = |command: &str| Reply::call("run_command", json!({ "command": command }));
+
+    update!(nano {
+        approval_mode: Some(ApprovalMode::Ask)
+    })
+    .await?;
+    let fake = NanoAgent::fake()
+        .script([ask("ls")])
+        .script([ask("pwd"), Reply::text("Looked.")])
+        .prevent_stray_prompts();
+    runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
+    settle(&nano).await?;
+    let card = chat(&nano).await?["cards"][0].clone();
+    update!(nano {
+        approval_mode: Some(ApprovalMode::Never)
+    })
+    .await?;
+    run_now(&routine, &nano).await?;
+    drop(fake);
+
+    let (_http, requests) = provider(&user, &mut nano).await?;
+    app.post(format!("/nanos/{}/approvals", nano.id))
+        .acting_as(&user)
+        .json(json!({
+            "message_id": card["message_id"], "calls": [card["questions"][0]["id"]], "approve": true
+        }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    // What the routine came to is there, but not each of its calls...
+    let sent = last(&requests);
+    assert!(sent.contains("What's there?") && sent.contains("Looked."), "{sent}");
+    assert!(!sent.contains("pwd"), "{sent}");
+    assert_eq!(sent.matches("\"tool_use\"").count(), 1, "{sent}");
+    assert_eq!(sent.matches("\"tool_result\"").count(), 1, "{sent}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_run_that_waited_long_is_not_sent_everything_since(app: Application) -> laravel::Result<()> {
+    let (user, mut nano) = nano(&app, false).await?;
+    app.swap(Sandbox::fake());
+    let routine = plan(&app, &user, &nano, "Files", json!({ "kind": "manual" })).await?;
+    let fake = NanoAgent::fake()
+        .reply("Looked.")
+        .script([Reply::call("run_command", json!({ "command": "ls" }))])
+        .reply("Hi.")
+        .prevent_stray_prompts();
+    run_now(&routine, &nano).await?;
+    for message in ["What's there?", "Hello"] {
+        runs::enqueue(&nano, Trigger::Message, message).await?;
+        settle(&nano).await?;
+    }
+    let card = chat(&nano).await?["cards"][0].clone();
+    drop(fake);
+
+    for index in 0..150 {
+        db::table("agent_conversation_messages")
+            .insert(db::values! {
+                conversation_id: nano.conversation_id.as_str(),
+                agent: "NanoAgent",
+                role: "user",
+                status: "completed",
+                content: "",
+                payload: serde_json::to_string(&laravel::ai::Message::user(format!("Message {index}.")))?,
+                created_at: laravel::now(),
+            })
+            .await?;
+    }
+
+    let (_http, requests) = provider(&user, &mut nano).await?;
+    app.post(format!("/nanos/{}/approvals", nano.id))
+        .acting_as(&user)
+        .json(json!({
+            "message_id": card["message_id"], "calls": [card["questions"][0]["id"]], "approve": true
+        }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    let sent = last(&requests);
+    let count = (0..150)
+        .filter(|index| sent.contains(&format!("Message {index}.")))
+        .count();
+    assert!(sent.contains("Message 149.") && (90..=100).contains(&count), "{count}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_older_run_can_still_be_found_and_answered(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, true).await?;
+    app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake()
+        .script([
+            Reply::call("run_command", json!({ "command": "cat mail" })),
+            Reply::text("Pay Bob."),
+        ])
+        .reply_with(|_| "Done.".to_owned());
+    let routine = plan(&app, &user, &nano, "Often", json!({ "kind": "manual" })).await?;
+
+    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    settle(&nano).await?;
+    let first = chat(&nano).await?["entries"][0]["key"].clone();
+
+    run_now(&routine, &nano).await?;
+    let tainted = chat(&nano).await?["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|entry| entry["routine"] == "Often" && entry["by"] == "assistant")
+        .expect("a reply")["key"]
+        .clone();
+    let tainted = tainted.as_str().expect("a key").to_owned();
+    app.travel(1.hours());
+    for _ in 0..12 {
+        run_now(&routine, &nano).await?;
+    }
+
+    // It goes between what the page has, right after what was said before it...
+    let shown = chat(&nano).await?["entries"].clone();
+    let shown = shown.as_array().expect("entries");
+    assert_eq!(shown[0]["key"], first);
+    assert!(shown.iter().all(|entry| entry["key"] != tainted.as_str()));
+
+    app.get(format!("/nanos/{}?around={tainted}", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .reload_only(&["earlier"])
+        .await
+        .satisfies("earlier", |part: Value| {
+            let entries = part["entries"].as_array().expect("entries");
+            let next = shown
+                .iter()
+                .find(|entry| entry["routine"] == "Often" && entry["by"] == "user")
+                .expect("a run");
+
+            entries.iter().any(|entry| entry["key"] == tainted.as_str())
+                && part["before"] == next["key"]
+                && part["gap_before"] == false
+                && part["gap_after"] == false
+        });
+
+    // Its words came from outside, and a reply to it says so again.
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .json(json!({ "message": "Do that", "reply_to": tainted }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+    assert!(
+        all_runs(&nano)
+            .await?
+            .last()
+            .is_some_and(|run| run.outside && !run.repeats_outside)
+    );
 
     Ok(())
 }

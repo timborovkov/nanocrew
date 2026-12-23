@@ -184,7 +184,7 @@ async fn each_nano_has_its_own_choice(app: Application) -> laravel::Result<()> {
     assert_eq!(queued().await?[0]["body"], json!("A nano needs your answer."));
 
     PushMessage::query().delete().await?;
-    runs::drop_question(&nano).await?;
+    runs::stop(&nano).await?;
     choose("nothing").await.assert_redirect();
     let quiet = Nano::find_or_fail(nano.id).await?;
     assert_eq!(quiet.notify, Notify::Nothing);
@@ -470,7 +470,13 @@ async fn routine(app: &Application, user: &User, nano: &Nano, to_telegram: bool)
 #[laravel::test]
 async fn a_routine_can_report_to_telegram(app: Application) -> laravel::Result<()> {
     let _model = NanoAgent::fake()
-        .reply("**Rain** today.")
+        .script([
+            Reply::call(
+                "make_page",
+                json!({ "title": "Rain", "blocks": [{ "kind": "text", "text": "Wet" }] }),
+            ),
+            Reply::text("**Rain** today."),
+        ])
         .reply("Sun today.")
         .prevent_stray_prompts();
     let (user, nano) = nano(true).await?;
@@ -488,9 +494,14 @@ async fn a_routine_can_report_to_telegram(app: Application) -> laravel::Result<(
     settle(&nano).await?;
 
     let sent = TelegramOutgoing::query().get().await?;
-    assert_eq!(sent.len(), 1);
-    let body: Value = serde_json::from_str(&sent[0].body)?;
-    assert_eq!(body["text"], json!("Ada: News\nRain today."));
+    let texts: Vec<_> = sent
+        .iter()
+        .map(|sent| serde_json::from_str::<Value>(&sent.body).expect("JSON")["text"].clone())
+        .collect();
+    assert_eq!(texts[0], "Ada: News\nRain today.");
+    let page = texts[1].as_str().expect("a text");
+    assert!(page.starts_with("http") && page.ends_with("/pages/1\n“Rain”"), "{page}");
+    assert_eq!(texts.len(), 2);
     assert_eq!(queued().await?[0]["body"], json!("A routine has something for you."));
 
     TelegramOutgoing::query().delete().await?;

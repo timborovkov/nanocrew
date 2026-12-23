@@ -1,18 +1,19 @@
 import ChatCard from '@/components/chat/ChatCard';
 import TakeControl from '@/components/computer/TakeControl';
 import { Button } from '@/components/ui/button';
+import { cardId } from '@/lib/jump';
 import { reveal } from '@/lib/reveal';
-import type { Nano, Question } from '@/lib/types';
+import type { Card, Nano } from '@/lib/types';
 import { useAnswer } from '@/lib/use-answer';
 
 interface Props {
     nano: Nano;
-    messageId: number | null;
-    asked: Question[];
+    card: Card;
 }
 
 /** A nano that needs its owner to do something in its browser. */
-export default function TakeoverCard({ nano, messageId, asked }: Props) {
+export default function TakeoverCard({ nano, card }: Props) {
+    const { message_id: messageId, questions: asked } = card;
     const { answer, sending } = useAnswer(nano.id, messageId, asked);
     const request = asked.map((question) => reveal(String(question.arguments.reason))).join('\n');
     const answers = (
@@ -28,6 +29,7 @@ export default function TakeoverCard({ nano, messageId, asked }: Props) {
 
     return (
         <ChatCard
+            id={cardId(messageId)}
             label="Needs you"
             title={`${nano.name} needs you in its browser`}
             actions={

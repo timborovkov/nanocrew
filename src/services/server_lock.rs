@@ -1,5 +1,6 @@
 use std::ffi::OsString;
-use std::fs::{File, TryLockError};
+use std::fs::{self, File, TryLockError};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,6 +17,20 @@ const RETRY: Duration = Duration::from_millis(200);
 /// The system holds the lock, not the file. It lets go when the process ends, however that happens.
 #[derive(Debug)]
 pub struct ServerLock(#[expect(dead_code, reason = "dropping it lets go of the lock")] File);
+
+/// What's in the file while a backup is being restored. `docker/start.sh` looks for it too.
+const RESTORING: &str = "restoring";
+
+/// Keeps servers off a database while a backup takes its place.
+#[derive(Debug)]
+pub struct RestoreLock(File);
+
+impl Drop for RestoreLock {
+    fn drop(&mut self) {
+        // Left behind, it says nothing once nobody holds the lock...
+        let _ = self.0.set_len(0);
+    }
+}
 
 /// Whether these arguments, without the program's name, start the server. It's also what happens
 /// without a command.
@@ -57,6 +72,44 @@ pub async fn hold() -> laravel::Result<Option<ServerLock>> {
     wait_for(&beside(Path::new(&database)), PATIENCE).await.map(Some)
 }
 
+/// Keep every server off a database, or fail at once if there's one on it.
+pub fn hold_for_restore(database: &Path) -> laravel::Result<RestoreLock> {
+    let path = beside(database);
+    let mut file = open(&path)?;
+
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) if is_restoring(&path) => {
+            return Err(laravel::Error::msg("Another backup is being restored here already."));
+        }
+        Err(TryLockError::WouldBlock) => {
+            return Err(laravel::Error::msg(
+                "Nanocrew is still running. Stop it first, so nothing changes while the backup is restored.",
+            ));
+        }
+        Err(TryLockError::Error(error)) => return Err(unusable(&path, &error)),
+    }
+
+    file.set_len(0)
+        .and_then(|()| file.write_all(RESTORING.as_bytes()))
+        .map_err(|error| unusable(&path, &error))?;
+
+    Ok(RestoreLock(file))
+}
+
+fn is_restoring(path: &Path) -> bool {
+    fs::read(path).is_ok_and(|said| said == RESTORING.as_bytes())
+}
+
+fn open(path: &Path) -> laravel::Result<File> {
+    File::options()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|error| unusable(path, &error))
+}
+
 fn beside(database: &Path) -> PathBuf {
     let mut path = OsString::from(database);
     path.push(".server-lock");
@@ -65,18 +118,22 @@ fn beside(database: &Path) -> PathBuf {
 }
 
 async fn wait_for(path: &Path, patience: Duration) -> laravel::Result<ServerLock> {
-    let file = File::options()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(path)
-        .map_err(|error| unusable(path, &error))?;
+    let file = open(path)?;
     let give_up = Instant::now() + patience;
     let mut said = false;
 
     loop {
         match file.try_lock() {
-            Ok(()) => return Ok(ServerLock(file)),
+            Ok(()) => {
+                // A restore that was killed may have left its word...
+                file.set_len(0).map_err(|error| unusable(path, &error))?;
+                return Ok(ServerLock(file));
+            }
+            Err(TryLockError::WouldBlock) if is_restoring(path) => {
+                return Err(laravel::Error::msg(
+                    "A backup is being restored into this database. Start Nanocrew again once that's done.",
+                ));
+            }
             Err(TryLockError::WouldBlock) => {}
             Err(TryLockError::Error(error)) => return Err(unusable(path, &error)),
         }
@@ -141,6 +198,30 @@ mod tests {
         assert!(second.is_ok());
 
         std::fs::remove_file(path).expect("the lock file");
+    }
+
+    #[tokio::test]
+    async fn a_restore_and_a_server_keep_each_other_out() {
+        let database = std::env::temp_dir().join(format!("nanocrew-restore-{}", std::process::id()));
+        let path = beside(&database);
+        let patience = Duration::from_secs(60);
+
+        let server = wait_for(&path, patience).await.expect("a free database");
+        let refused = hold_for_restore(&database).expect_err("a server");
+        assert!(refused.to_string().contains("still running"), "{refused}");
+        drop(server);
+
+        let restore = hold_for_restore(&database).expect("a free database");
+        let refused = wait_for(&path, patience).await.expect_err("a restore");
+        assert!(refused.to_string().contains("being restored"), "{refused}");
+        drop(restore);
+
+        // One that was killed doesn't get to clean up, and is in nobody's way...
+        fs::write(&path, RESTORING).expect("the lock file");
+        assert!(wait_for(&path, Duration::ZERO).await.is_ok());
+        assert!(!is_restoring(&path));
+
+        fs::remove_file(path).expect("the lock file");
     }
 
     #[tokio::test]

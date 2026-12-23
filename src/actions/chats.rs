@@ -1,11 +1,13 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
 use crate::actions::approvals::{self, Offer, Question};
+use crate::actions::replies::{self, Quote};
 use crate::actions::runs;
-use crate::actions::transcripts::{Draft, Entry, Transcript};
+use crate::actions::transcripts::{Draft, Entry, ToolUse, Transcript};
 use crate::actions::uploads::{self, Sent};
+use crate::actions::waiting::Step;
 use crate::models::{Nano, Run, RunStatus, Trigger};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -14,11 +16,10 @@ use crate::services::sandbox::Sandbox;
 #[derive(Serialize)]
 pub struct Chat {
     entries: Vec<Entry>,
-    approvals: Vec<Question>,
-    /// What "Always allow" would save for them.
-    approval_offer: Option<Offer>,
-    /// The message those calls are in, to send back with an answer.
-    approvals_in: Option<u64>,
+    /// How the runs behind the entries went, by their ID.
+    runs: HashMap<u64, Work>,
+    /// What waits for the owner, oldest first. The nano may have moved on to something else.
+    cards: Vec<Card>,
     /// Messages the nano hasn't read yet.
     queued: Vec<Queued>,
     draft: Draft,
@@ -29,11 +30,54 @@ pub struct Chat {
     error: Option<String>,
 }
 
+/// The calls of one step that wait for one answer.
+#[derive(Serialize)]
+struct Card {
+    /// The message they're in, to send back with the answer.
+    message_id: u64,
+    questions: Vec<Question>,
+    /// What "Always allow" would save for them.
+    offer: Option<Offer>,
+}
+
 #[derive(Serialize)]
 struct Queued {
     id: u64,
+    key: String,
     text: String,
     files: Vec<Sent>,
+    reply_to: Option<Quote>,
+}
+
+#[derive(Serialize)]
+struct Work {
+    status: RunStatus,
+    /// How long the nano worked, without the time it waited for an answer.
+    worked_ms: u64,
+}
+
+/// Part of a chat that the page doesn't show, around one message.
+#[derive(Serialize)]
+pub struct Earlier {
+    entries: Vec<Entry>,
+    runs: HashMap<u64, Work>,
+    /// The key of the entry it comes before.
+    before: Option<String>,
+    /// Whether there are messages between this part and what's around it that aren't here.
+    gap_before: bool,
+    gap_after: bool,
+}
+
+impl Chat {
+    /// The pages it shows a card for.
+    pub fn pages(&self) -> HashSet<u64> {
+        let used = self.entries.iter().filter_map(|entry| match entry {
+            Entry::Used(tool) => Some(tool),
+            _ => None,
+        });
+
+        used.chain(&self.draft.tools).filter_map(ToolUse::made_page).collect()
+    }
 }
 
 pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
@@ -46,12 +90,8 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
     let held = runs::held(nano).await?;
     let transcript = Transcript::load(nano).await?;
     let read = transcript.run_ids();
-    let questions = match unfinished.iter().find(|run| run.status == RunStatus::Waiting) {
-        Some(run) => Some(approvals::questions(nano, run, transcript.pending_approvals()).await?),
-        None => None,
-    };
-
-    let working = questions.is_none() && !unfinished.is_empty();
+    let cards = cards(nano, &unfinished).await?;
+    let working = unfinished.iter().any(|run| run.status != RunStatus::Waiting);
 
     // Held messages are older than any that still wait for their turn...
     let unread: Vec<Run> = held
@@ -62,31 +102,35 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
         .filter(|run| !run.prompt_saved && !read.contains(&run.id))
         .collect();
     let mut files = files_of(&read, &unread).await?;
+    let (runs, mut quotes) = runs_of(nano, &transcript, &unread).await?;
 
     let latest = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.ne(RunStatus::Steered))
+        // One that waited for an answer may have ended after newer ones...
+        .order_by(Run::updated_at.desc())
         .order_by(Run::id.desc())
         .first()
         .await?;
 
     Ok(Chat {
-        approvals_in: transcript.latest_reply(),
-        entries: transcript.entries(nano, &files).await?,
-        approval_offer: questions.as_deref().and_then(approvals::offer),
-        approvals: questions.unwrap_or_default(),
+        entries: transcript.entries(&files, &quotes, &transcript.hidden(nano).await?),
+        runs,
+        cards,
         working,
         starting_computer: sandbox.starting(&nano.sandbox).is_some(),
         queued: unread
             .into_iter()
             .map(|run| Queued {
                 id: run.id,
+                key: replies::key_of_run(run.id),
+                reply_to: quotes.remove(&run.id),
                 text: run.prompt,
                 files: files.remove(&run.id).unwrap_or_default(),
             })
             .collect(),
         draft: runner.draft(nano.id),
-        error: latest.and_then(why_it_failed),
+        error: latest.filter(|_| !working).and_then(why_it_failed),
     })
 }
 
@@ -97,6 +141,85 @@ fn why_it_failed(run: Run) -> Option<String> {
         Some(name) => format!("The routine “{name}” failed. {error}"),
         None => error,
     })
+}
+
+/// The chat around a message that `load` leaves out. Nothing if it's gone, or `load` has it.
+pub async fn around(nano: &Nano, key: &str) -> laravel::Result<Option<Earlier>> {
+    let Some(row) = replies::find(nano, key).await?.and_then(|original| original.row) else {
+        return Ok(None);
+    };
+    let Some(part) = Transcript::load(nano).await?.around(nano, row).await? else {
+        return Ok(None);
+    };
+    let files = files_of(&part.transcript.run_ids(), &[]).await?;
+    let (runs, quotes) = runs_of(nano, &part.transcript, &[]).await?;
+
+    Ok(Some(Earlier {
+        entries: part.transcript.entries(&files, &quotes, &[]),
+        runs,
+        before: part.before,
+        gap_before: part.gap_before,
+        gap_after: part.gap_after,
+    }))
+}
+
+/// How the runs behind a part of the chat went, and which messages theirs answer.
+async fn runs_of(
+    nano: &Nano,
+    transcript: &Transcript,
+    unread: &[Run],
+) -> laravel::Result<(HashMap<u64, Work>, HashMap<u64, Quote>)> {
+    let runs = Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::id.is_in(transcript.all_run_ids()))
+        .get()
+        .await?;
+    let answers: Vec<_> = runs
+        .iter()
+        .chain(unread)
+        .filter_map(|run| Some((run.id, run.reply_to.as_deref()?)))
+        .collect();
+    let quotes = replies::quotes(nano, answers.iter().map(|(_, key)| *key)).await?;
+
+    let answers = answers
+        .into_iter()
+        .filter_map(|(id, key)| Some((id, quotes.get(key)?.clone())))
+        .collect();
+    let work = runs
+        .into_iter()
+        .map(|run| {
+            let work = Work {
+                status: run.status,
+                worked_ms: run.worked_ms,
+            };
+
+            (run.id, work)
+        })
+        .collect();
+
+    Ok((work, answers))
+}
+
+async fn cards(nano: &Nano, unfinished: &[Run]) -> laravel::Result<Vec<Card>> {
+    let mut cards = Vec::new();
+
+    for run in unfinished.iter().filter(|run| run.status == RunStatus::Waiting) {
+        let Some(message_id) = run.waits_in else { continue };
+        let Some(step) = Step::load(nano, message_id).await? else {
+            continue;
+        };
+        let questions = approvals::questions(nano, run, step.pending()).await?;
+
+        cards.push(Card {
+            message_id,
+            offer: approvals::offer(&questions),
+            questions,
+        });
+    }
+
+    cards.sort_by_key(|card| card.message_id);
+
+    Ok(cards)
 }
 
 /// The files each message came with, by run.

@@ -42,7 +42,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 22] = [
+const TOOLS: [&str; 27] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -62,6 +62,11 @@ const TOOLS: [&str; 22] = [
     "change_routine",
     "delete_routine",
     "list_routines",
+    "make_page",
+    "change_page",
+    "list_pages",
+    "look_at_page",
+    "save_picture",
     "use_skill",
     "save_skill",
     "change_skill",
@@ -100,10 +105,15 @@ impl Declared {
     pub fn of(tool: &str) -> Self {
         match tool {
             "recall_memory" | "list_routines" | "take_screenshot" | "use_skill" => Self::LOOKS,
+            // A page is only for its owner's eyes until they share it, which no tool can do. The ones
+            // that show a page tell the gate when a stranger may have written some of it...
+            "make_page" | "change_page" | "list_pages" | "look_at_page" => Self::LOOKS,
             "list_files" | "read_file" | "read_page" => Self::READS,
             "run_command" => Self::new(Reach::Acts, true),
             "write_file" | "edit_file" => Self::new(Reach::Acts, false),
             "open_page" => Self::new(Reach::Visits("address"), true),
+            // It only says where the picture is, in our own words...
+            "save_picture" => Self::new(Reach::Visits("address"), false),
             "click" | "type_text" => Self::new(Reach::Visits("site"), true),
             "request_takeover" => Self::new(Reach::HandsOver, false),
             "remember" | "correct_memory" | "forget_memory" => Self::new(Reach::Lasts(Lasting::Memory), false),
@@ -112,6 +122,16 @@ impl Declared {
             _ if is_connected(tool) => Self::EXTERNAL,
             _ => Self::new(Reach::Unknown, true),
         }
+    }
+
+    /// The tools that can leave the browser on another page, or change the one it's on. A command can,
+    /// because the browser is a program on the same computer. So can the owner, when they take over.
+    pub const MOVE_THE_BROWSER: [&'static str; 5] =
+        ["open_page", "click", "type_text", "request_takeover", "run_command"];
+
+    /// Whether a call uses something on the page that's open, so it means nothing on another one.
+    pub fn uses_page(tool: &str) -> bool {
+        matches!(tool, "click" | "type_text")
     }
 
     /// The site a call goes to, if it goes to one.
@@ -271,6 +291,9 @@ pub struct Rule {
     pub effect: Effect,
 }
 
+const IN_THEIR_HANDS: &str = "Your owner was asked to use your browser, so its page stays as it is until they answer. Do \
+    what you can without it, or tell them that you're waiting.";
+
 /// What applies to a nano's actions right now.
 #[derive(Clone, Debug)]
 pub struct Standing {
@@ -280,6 +303,8 @@ pub struct Standing {
     pub outside: bool,
     /// The tools its connections have for it, by the name models use.
     pub connected: HashMap<String, Connected>,
+    /// Whether its owner was asked to use its browser and hasn't answered.
+    pub awaits_takeover: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -323,6 +348,11 @@ impl Standing {
                 return Verdict::Refuse("That isn't a full web address.".into());
             }
             _ => {}
+        }
+
+        // They may be about to type a password there, so it has to stay on the page they were asked about...
+        if self.awaits_takeover && matches!(declared.reach, Reach::Visits(_) | Reach::HandsOver) {
+            return Verdict::Refuse(IN_THEIR_HANDS.into());
         }
 
         let site = site.flatten();
@@ -449,6 +479,7 @@ mod tests {
             rules,
             outside,
             connected: HashMap::new(),
+            awaits_takeover: false,
         }
     }
 
@@ -470,6 +501,7 @@ mod tests {
     fn connected(mode: ApprovalMode, tool: Connected, rules: Vec<Rule>) -> Verdict {
         let standing = Standing {
             connected: HashMap::from([(SEARCH.to_owned(), tool)]),
+            awaits_takeover: false,
             ..standing(mode, false, rules)
         };
 

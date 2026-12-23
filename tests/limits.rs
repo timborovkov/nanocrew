@@ -294,7 +294,7 @@ async fn nobody_is_asked_about_a_call_on_the_last_turn(app: Application) -> lara
     settle(&nano).await?;
 
     assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Failed);
-    assert_eq!(chat(&nano).await?["approvals"], json!([]));
+    assert_eq!(chat(&nano).await?["cards"], json!([]));
     assert!(sandbox.commands().is_empty());
 
     Ok(())
@@ -318,8 +318,11 @@ async fn an_answer_from_the_owner_gives_new_steps(app: Application) -> laravel::
         .script([recall(), recall(), Reply::text("All sorted.")])
         .prevent_stray_prompts();
     let asked = chat(&nano).await?;
-    let call = asked["approvals"][0]["id"].as_str().expect("a call").to_owned();
-    let message = asked["approvals_in"].as_u64().expect("a message");
+    let call = asked["cards"][0]["questions"][0]["id"]
+        .as_str()
+        .expect("a call")
+        .to_owned();
+    let message = asked["cards"][0]["message_id"].as_u64().expect("a message");
     assert!(runs::answer(&nano, message, &[call], true).await?);
     settle(&nano).await?;
 
@@ -716,6 +719,38 @@ async fn only_what_the_owner_wrote_decides_which_memories_are_shown(app: Applica
         assert!(read(request).contains("Note 19") && !read(request).contains("Berlin office"));
     }
     assert!(!read(0).contains("紅茶が好きです") && read(2).contains("紅茶が好きです"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_run_gets_one_lot_of_time_and_says_when_it_is_up(app: Application) -> laravel::Result<()> {
+    let _fake = NanoAgent::fake().reply("All sorted.").prevent_stray_prompts();
+    let (_, nano) = nano(true).await?;
+    app.swap(Sandbox::fake());
+    let minute: u64 = 60_000;
+
+    // What it worked before its owner answered counts, however long they took...
+    for (worked, status) in [(30 * minute, RunStatus::Failed), (29 * minute, RunStatus::Completed)] {
+        let held = laravel::resolve::<Runner>().await?.reserve(nano.id);
+        let run = runs::enqueue(&nano, Trigger::Message, "Sort my files").await?;
+        db::table("runs")
+            .filter(db::col("id").eq(run.id))
+            .update(db::values! { worked_ms: worked })
+            .await?;
+        app.travel(3.hours());
+        drop(held);
+        runs::start(&nano).await?;
+        settle(&nano).await?;
+
+        let run = Run::find_or_fail(run.id).await?;
+        assert_eq!(run.status, status);
+        assert_eq!(
+            run.error
+                .is_some_and(|error| error.contains("ran out of time") && error.contains("“go on”")),
+            status == RunStatus::Failed
+        );
+    }
 
     Ok(())
 }
