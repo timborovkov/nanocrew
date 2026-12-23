@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::Notify;
 
-use super::docker::unavailable;
+use super::docker::{did_not_start, unavailable};
 use super::{CommandOutput, Entry, Folder, Kind, Page};
 
 /// Stands in for Docker in tests.
@@ -18,7 +18,9 @@ pub struct Fake {
     interrupted: AtomicBool,
     finished: Notify,
     removals: Arc<tokio::sync::Mutex<()>>,
+    starts: Arc<tokio::sync::Mutex<()>>,
     broken: AtomicBool,
+    uninstalled: AtomicBool,
     refuses_removals: AtomicBool,
 }
 
@@ -59,6 +61,10 @@ impl Fake {
     }
 
     pub fn check(&self) -> laravel::Result<()> {
+        if self.uninstalled.load(Ordering::Relaxed) {
+            return Err(did_not_start(&std::io::ErrorKind::NotFound.into()));
+        }
+
         if self.broken.load(Ordering::Relaxed) {
             return Err(unavailable("nobody answers"));
         }
@@ -66,8 +72,9 @@ impl Fake {
         Ok(())
     }
 
-    pub fn start(&self) -> laravel::Result<()> {
+    pub async fn start(&self) -> laravel::Result<()> {
         self.check()?;
+        let _held = self.starts.lock().await;
         self.set_running(true);
 
         Ok(())
@@ -75,6 +82,14 @@ impl Fake {
 
     pub fn break_down(&self, broken: bool) {
         self.broken.store(broken, Ordering::Relaxed);
+    }
+
+    pub fn uninstall(&self) {
+        self.uninstalled.store(true, Ordering::Relaxed);
+    }
+
+    pub fn starts(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.starts)
     }
 
     fn set_running(&self, running: bool) {
@@ -104,6 +119,7 @@ impl Fake {
 
     pub async fn destroy(&self) -> laravel::Result<()> {
         let _held = self.removals.lock().await;
+        self.check()?;
 
         if self.refuses_removals.load(Ordering::Relaxed) {
             return Err(laravel::abort_with(503, "The computer can't be removed now."));

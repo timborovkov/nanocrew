@@ -292,7 +292,7 @@ async fn another_accounts_key_is_refused_while_computers_are_there(app: Applicat
         let _http = railway("two");
         save_key(&app, &owner, "another-token-1234")
             .await
-            .assert_invalid(&["key"]);
+            .assert_invalid(&["account"]);
     }
     {
         let _http = railway("one");
@@ -355,8 +355,10 @@ async fn a_test_uses_a_computer_and_leaves_none(app: Application) -> laravel::Re
     app::actions::nanos::remove_leftover_computers(laravel::resolve().await?).await?;
     assert_eq!(Computer::query().count().await?, 0);
 
+    // Nor is one written down that a place which doesn't answer could never remove...
     sandbox.break_down(Place::Local, true);
     test().await.assert_invalid(&["place"]);
+    assert_eq!(Computer::query().count().await?, 0);
 
     Ok(())
 }
@@ -410,11 +412,8 @@ async fn a_test_on_this_server_runs_a_real_container(_app: Application) -> larav
     Ok(())
 }
 
-#[laravel::test]
-async fn computers_from_before_are_where_the_server_put_them(app: Application) -> laravel::Result<()> {
-    let (_, nano) = owner().await?;
-
-    // Back to how it was before the migration, and through it again...
+/// Take the database back to how it was before the migration, and through it again.
+async fn migrate_again(app: &Application) -> laravel::Result<()> {
     db::transaction(async |tx| {
         for statement in [
             "DROP TABLE computers",
@@ -431,8 +430,249 @@ async fn computers_from_before_are_where_the_server_put_them(app: Application) -
     .await?;
     app.command("migrate --force").await.assert_successful();
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn computers_from_before_are_where_the_server_put_them(app: Application) -> laravel::Result<()> {
+    let (_, nano) = owner().await?;
+
+    migrate_again(&app).await?;
+
     assert_eq!(places_of(&nano).await?, [Place::Local]);
     assert_eq!(Computer::query().count().await?, 2);
+
+    Ok(())
+}
+
+/// An install whose server has a Railway token, for the environment "one".
+fn on_railway() -> Application {
+    app::testing::configure()
+        .with_env("RAILWAY_SANDBOX_TOKEN", "the-servers-token")
+        .with_env("RAILWAY_ENVIRONMENT_ID", "one")
+        .create()
+}
+
+#[laravel::test(app = on_railway)]
+async fn computers_from_before_are_on_railway_with_a_token(app: Application) -> laravel::Result<()> {
+    let (_, nano) = owner().await?;
+
+    migrate_again(&app).await?;
+
+    assert_eq!(places_of(&nano).await?, [Place::Railway]);
+    assert_eq!(
+        Computer::query()
+            .filter(Computer::place.eq(Place::Railway))
+            .count()
+            .await?,
+        2
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = on_railway)]
+async fn the_servers_token_decides_until_someone_chooses(_app: Application) -> laravel::Result<()> {
+    let sandbox = laravel::resolve::<Sandbox>().await?;
+    assert_eq!(
+        (sandbox.place(), sandbox.problem(Place::Railway)),
+        (Place::Railway, None)
+    );
+
+    create!(ComputerPlace {
+        place: Place::Local,
+        chosen: true,
+    })
+    .await?;
+    places::open(&sandbox, &Client::new()).await?;
+    assert_eq!(sandbox.place(), Place::Local);
+
+    Ok(())
+}
+
+#[laravel::test(app = on_railway)]
+async fn disconnecting_a_key_keeps_what_the_servers_own_still_reaches(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (owner, nano) = owner().await?;
+    let disconnect = async || {
+        app.delete("/settings/computers/railway/key")
+            .acting_as(&owner)
+            .await
+            .assert_redirect();
+    };
+    let also_server = async || {
+        let page = app.get("/settings/computers").acting_as(&owner).await.assert_inertia();
+        page.prop("places.1.key.also_server").cloned()
+    };
+    choose_next(&app, &owner, "railway").await.assert_redirect();
+    sandbox.start(&nano.sandbox).await?;
+    {
+        let _http = railway("one");
+        save_key(&app, &owner, KEY).await.assert_redirect();
+    }
+    choose_next(&app, &owner, "local").await.assert_redirect();
+
+    assert_eq!(also_server().await, Some(json!(true)));
+    disconnect().await;
+    assert_eq!(places_of(&nano).await?, [Place::Railway]);
+    assert!(
+        ComputerPlace::query()
+            .filter(ComputerPlace::encrypted_key.is_not_null())
+            .first()
+            .await?
+            .is_none()
+    );
+
+    // One for another account does take its computers with it...
+    Computer::query().delete().await?;
+    {
+        let _http = railway("two");
+        save_key(&app, &owner, KEY).await.assert_redirect();
+    }
+    create!(Computer {
+        sandbox: nano.sandbox.clone(),
+        place: Place::Railway,
+    })
+    .await?;
+    assert_eq!(also_server().await, Some(json!(false)));
+    disconnect().await;
+    assert!(places_of(&nano).await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_install_in_use_can_leave_an_account_behind(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (owner, nano) = owner().await?;
+    let runner = laravel::resolve::<Runner>().await?;
+    let forget = async |forget: bool| {
+        app.put("/settings/computers/railway/key")
+            .acting_as(&owner)
+            .json(json!({ "key": "another-token-1234", "forget": forget }))
+            .await
+    };
+    {
+        let _http = railway("one");
+        save_key(&app, &owner, KEY).await.assert_redirect();
+    }
+    choose_next(&app, &owner, "railway").await.assert_redirect();
+    sandbox.start(&nano.sandbox).await?;
+    idle(&runner, &nano).await;
+    let _http = railway("two");
+
+    let refused = forget(false).await;
+    refused.assert_invalid(&["account"]);
+    assert!(refused.text().contains("1 computer with files"));
+
+    // Not under a nano that's working...
+    let working = runner.reserve(nano.id);
+    assert!(working.is_some());
+    forget(true).await.assert_invalid(&["account"]);
+    assert_eq!(places_of(&nano).await?, [Place::Railway]);
+    drop(working);
+    idle(&runner, &nano).await;
+
+    forget(true).await.assert_redirect();
+    assert!(places_of(&nano).await?.is_empty());
+    assert!(sandbox.was_interrupted());
+    assert_eq!(sandbox.place(), Place::Railway);
+    let saved = ComputerPlace::query().first_or_fail().await?;
+    assert_eq!((saved.account.as_deref(), saved.chosen), (Some("two"), true));
+
+    Ok(())
+}
+
+/// Wait until a computer that's still starting is written down.
+async fn written_down(nano: &Nano) -> laravel::Result<()> {
+    for _ in 0..500 {
+        if !places_of(nano).await?.is_empty() {
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("it isn't written down");
+}
+
+#[laravel::test]
+async fn a_computer_is_written_down_first_and_does_not_start_after_a_move(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, nano) = owner().await?;
+    let held = sandbox.hold_starts().await;
+    let moving = async {
+        written_down(&nano).await?;
+        assert!(!sandbox.is_running(&nano.sandbox).await?, "it isn't made yet");
+        sandbox.choose(Place::Railway);
+        drop(held);
+
+        Ok::<_, laravel::Error>(())
+    };
+
+    let (started, moved) = tokio::join!(sandbox.start(&nano.sandbox), moving);
+    moved?;
+
+    assert_eq!(started.expect_err("it moved").status(), 409);
+    sandbox.choose(Place::Local);
+    assert!(!sandbox.is_running(&nano.sandbox).await?);
+    assert!(sandbox.was_interrupted());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn computers_are_written_down_again_after_they_were_forgotten(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, nano) = owner().await?;
+    let (_, other) = owner().await?;
+    sandbox.start(&other.sandbox).await?;
+    sandbox.interrupt(&other.sandbox).await?;
+    let held = sandbox.hold_starts().await;
+    let forgetting = async {
+        written_down(&nano).await?;
+        // It doesn't wait for one that's starting...
+        tokio::time::timeout(Duration::from_secs(5), sandbox.forget_all(Place::Local))
+            .await
+            .expect("it was quick")?;
+        drop(held);
+
+        Ok::<_, laravel::Error>(())
+    };
+
+    let (started, forgot) = tokio::join!(sandbox.start(&nano.sandbox), forgetting);
+    forgot?;
+    assert!(started.is_err(), "it was forgotten while it started");
+    assert_eq!(Computer::query().count().await?, 0);
+
+    sandbox.start(&nano.sandbox).await?;
+    sandbox.start(&other.sandbox).await?;
+    assert_eq!(Computer::query().count().await?, 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn without_docker_no_computer_is_written_down(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (owner, nano) = owner().await?;
+    let (_, earlier) = self::owner().await?;
+    sandbox.start(&earlier.sandbox).await?;
+    sandbox.uninstall(Place::Local);
+
+    let tested = app
+        .post("/settings/computers/local/test")
+        .acting_as(&owner)
+        .json(json!({}))
+        .await;
+    tested.assert_invalid(&["place"]);
+    assert!(tested.text().contains("isn't installed"));
+    assert!(sandbox.start(&nano.sandbox).await.is_err());
+    assert!(places_of(&nano).await?.is_empty());
+
+    // One that was made before may still be there when Docker is back...
+    assert!(sandbox.start(&earlier.sandbox).await.is_err());
+    assert_eq!(places_of(&earlier).await?, [Place::Local]);
 
     Ok(())
 }

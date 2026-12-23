@@ -21,6 +21,9 @@ const MAX_OUTPUT_BYTES: usize = 16 * 1024;
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
 pub const MAX_ERROR_BYTES: usize = 4 * 1024;
 
+const NOT_INSTALLED: &str = "Docker isn't installed on this machine. Install it as \
+    https://docs.docker.com/engine/install says, or choose another place in Settings, under Computers.";
+
 /// How long to keep waiting after `timeout` should have ended a command inside the container.
 const GRACE: Duration = Duration::from_secs(10);
 
@@ -388,7 +391,7 @@ fn start_here(arguments: &[&str], input: &[u8]) -> laravel::Result<Process> {
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(did_not_start)?;
+        .map_err(|error| did_not_start(&error))?;
 
     if let Some(mut stdin) = child.stdin.take() {
         let input = input.to_vec();
@@ -453,13 +456,15 @@ async fn read_capped(
     Ok((bytes, false))
 }
 
+/// Whether there's no Docker on this machine, so nothing can have been made.
+pub fn is_not_installed(error: &laravel::Error) -> bool {
+    error.to_string().ends_with(NOT_INSTALLED)
+}
+
 /// Log why Docker failed, and give the model a message it can pass on.
-fn did_not_start(error: std::io::Error) -> laravel::Error {
+pub fn did_not_start(error: &std::io::Error) -> laravel::Error {
     if error.kind() == std::io::ErrorKind::NotFound {
-        return unavailable(
-            "Docker isn't installed on this machine. Install it as https://docs.docker.com/engine/install says, or \
-             choose another place in Settings, under Computers.",
-        );
+        return unavailable(NOT_INSTALLED);
     }
 
     unavailable(error)
@@ -477,7 +482,10 @@ mod tests {
 
     #[test]
     fn without_docker_it_says_what_is_missing() {
-        let error = did_not_start(std::io::ErrorKind::NotFound.into()).to_string();
+        let error = did_not_start(&std::io::ErrorKind::NotFound.into());
+        assert!(is_not_installed(&error));
+        assert!(!is_not_installed(&unavailable("no route")));
+        let error = error.to_string();
 
         assert!(error.contains("docs.docker.com/engine/install"), "{error}");
     }

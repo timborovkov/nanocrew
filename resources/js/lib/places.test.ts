@@ -42,7 +42,7 @@ test('only a place that needs a key can lack one', () => {
     expect(keyText(local)).toBe('');
     expect(hasKey(railway)).toBe(false);
     expect(hasKey({ ...railway, key: { from: 'server' } })).toBe(true);
-    expect(keyText({ ...railway, key: { from: 'settings', hint: 'wxyz' } })).toBe(
-        'Key ending in wxyz',
-    );
+    expect(
+        keyText({ ...railway, key: { from: 'settings', hint: 'wxyz', also_server: false } }),
+    ).toBe('Key ending in wxyz');
 });
