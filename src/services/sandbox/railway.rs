@@ -22,6 +22,7 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep};
 
 use super::docker::{Exit, Input, MAX_ERROR_BYTES, Process, unavailable};
+use super::remote::{InUse, Looks, docker_line, fits, quote};
 
 const API: &str = "https://backboard.railway.com";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -41,8 +42,6 @@ const MAX_RECONNECTS: u32 = 5;
 /// the next part waits until it's been read. A multiple of 3, so its Base64 has no padding.
 const PART_BYTES: usize = 3 * 1024 * 1024;
 const PART_CHARS: usize = PART_BYTES / 3 * 4;
-/// Linux takes less than this in one argument, and Railway takes 256 KiB for the whole request.
-const MAX_COMMAND_BYTES: usize = 128 * 1024;
 /// How long a command that stopped taking its input has to say why.
 const LAST_WORDS: Duration = Duration::from_secs(5);
 const INPUT_PART_BYTES: usize = 4 * 1024 * 1024;
@@ -52,6 +51,7 @@ pub struct Railway {
     environment: String,
     client: Client,
     machines: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Machine>>>>,
+    looks: Arc<Looks>,
 }
 
 /// What's known about a nano's machine.
@@ -118,6 +118,7 @@ impl Railway {
             environment,
             client,
             machines: Mutex::default(),
+            looks: Looks::new(Duration::from_mins(SLEEP_AFTER_MINUTES.into())),
         }
     }
 
@@ -165,8 +166,12 @@ impl Railway {
         }
     }
 
-    /// Whether the machine is on. Asking never wakes it.
-    pub async fn is_awake(&self, name: &str) -> laravel::Result<bool> {
+    /// Whether the machine is on. Asking never wakes it. For looks alone, it's off once those are over.
+    pub async fn is_awake(&self, name: &str, is_used: bool) -> laravel::Result<bool> {
+        if !is_used && self.looks.are_over(name) {
+            return Ok(false);
+        }
+
         let machine = self.machine(name);
         let mut machine = machine.lock().await;
 
@@ -190,7 +195,7 @@ impl Railway {
     }
 
     async fn wake_up(self: &Arc<Self>, name: &str, may_create: bool) -> laravel::Result<bool> {
-        if self.is_awake(name).await? {
+        if self.is_awake(name, true).await? {
             return Ok(true);
         }
 
@@ -233,7 +238,7 @@ impl Railway {
 
         // The first command wakes a sleeping machine. Docker needs a moment longer...
         let ready = "for _ in $(seq 120); do docker info >/dev/null 2>&1 && exit; sleep 0.5; done; exit 1";
-        let exit = self.execute(name, ready, None).await?.end.await?;
+        let exit = self.execute(name, ready, None, true).await?.end.await?;
 
         if exit.code == Some(0) {
             Ok(true)
@@ -269,20 +274,28 @@ impl Railway {
         input: Option<Input>,
         limit: Option<Duration>,
         max_output: Option<usize>,
+        is_used: bool,
     ) -> laravel::Result<Process> {
-        if !self.is_awake(name).await? {
+        if !self.is_awake(name, is_used).await? {
             return Err(unavailable("the computer is asleep"));
         }
 
         let script = match &input {
-            Some(Input::Live(_)) => docker_command(arguments),
+            Some(Input::Live(_)) => docker_line(arguments, true, limit, max_output),
             _ => docker_script(arguments, input.is_some(), limit, max_output),
         };
 
-        self.execute(name, &script, input).await
+        self.execute(name, &script, input, is_used).await
     }
 
-    async fn execute(self: &Arc<Self>, name: &str, script: &str, input: Option<Input>) -> laravel::Result<Process> {
+    async fn execute(
+        self: &Arc<Self>,
+        name: &str,
+        script: &str,
+        input: Option<Input>,
+        is_used: bool,
+    ) -> laravel::Result<Process> {
+        let in_use = is_used.then(|| self.looks.use_it(name));
         // The same name again gives the same command, so this can be sent twice...
         let session = format!("n-{}", laravel::str::uuid7());
         let command = json!({
@@ -320,6 +333,7 @@ impl Railway {
             railway: Arc::clone(self),
             name: name.to_owned(),
             session,
+            _in_use: in_use,
         };
 
         task::spawn(async move {
@@ -512,13 +526,7 @@ impl Railway {
 }
 
 fn bash(script: &str) -> laravel::Result<String> {
-    let command = format!("bash -c {}", quote(script));
-
-    if command.len() >= MAX_COMMAND_BYTES {
-        return Err(unavailable("the command is too long, so put it in a file first"));
-    }
-
-    Ok(command)
+    fits(format!("bash -c {}", quote(script)))
 }
 
 /// Its status is all that's said about a refusal.
@@ -540,6 +548,7 @@ struct Call {
     railway: Arc<Railway>,
     name: String,
     session: String,
+    _in_use: Option<InUse>,
 }
 
 impl Call {
@@ -754,20 +763,7 @@ impl Decoder {
 
 /// Output goes out as Base64, because the gateway only passes on text.
 fn docker_script(arguments: &[&str], has_input: bool, limit: Option<Duration>, max_output: Option<usize>) -> String {
-    let mut docker = docker_command(arguments);
-
-    // A detached child can keep `docker exec` open for good. End it, so its output still arrives...
-    if let Some(limit) = limit {
-        docker = format!("timeout -k 1 {} {docker}", limit.as_secs() + 6);
-    }
-
-    if !has_input {
-        docker.push_str(" </dev/null");
-    }
-
-    if let Some(max) = max_output {
-        docker = format!("{docker} | head -c {}", max + 1);
-    }
+    let docker = docker_line(arguments, has_input, limit, max_output);
 
     if has_input {
         format!("set -o pipefail; {docker} | base64 -w0")
@@ -779,20 +775,8 @@ fn docker_script(arguments: &[&str], has_input: bool, limit: Option<Duration>, m
     }
 }
 
-fn docker_command(arguments: &[&str]) -> String {
-    let arguments: Vec<_> = arguments.iter().map(|argument| quote(argument)).collect();
-
-    format!("docker {}", arguments.join(" "))
-}
-
-fn quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
-}
-
 #[cfg(test)]
 mod tests {
-    use std::process::{Command, Stdio};
-
     use super::*;
 
     #[test]
@@ -818,17 +802,5 @@ mod tests {
         bytes.extend(decoder.finish().expect("the end"));
 
         assert_eq!((bytes.as_slice(), parts), (b"hello world".as_slice(), 1));
-    }
-
-    #[test]
-    fn a_quoted_argument_reaches_the_command_as_it_was() {
-        let odd = "it's $HOME `id` \"x\"\n\\ $(id) *";
-        let output = Command::new("bash")
-            .args(["-c", &format!("printf %s {}", quote(odd))])
-            .stdin(Stdio::null())
-            .output()
-            .expect("bash runs");
-
-        assert_eq!(String::from_utf8_lossy(&output.stdout), odd);
     }
 }

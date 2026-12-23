@@ -640,6 +640,23 @@ async fn a_computer_is_written_down_first_and_does_not_start_after_a_move(app: A
 }
 
 #[laravel::test]
+async fn a_computer_that_moves_while_it_is_written_down_never_starts(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, nano) = owner().await?;
+    let mut starting = Box::pin(sandbox.start(&nano.sandbox));
+
+    // It gets as far as the database, and a whole change of the key fits in there...
+    assert!(futures_util::poll!(&mut starting).is_pending());
+    sandbox.choose(Place::Local);
+
+    assert_eq!(starting.await.expect_err("it moved").status(), 409);
+    assert!(!sandbox.was_interrupted(), "it started in the old account");
+    assert!(places_of(&nano).await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn computers_are_written_down_again_after_they_were_forgotten(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let (_, nano) = owner().await?;
@@ -789,6 +806,43 @@ async fn a_test_removes_its_computer_whatever_happens_to_its_place(app: Applicat
 
     tested.assert_redirect();
     assert_eq!(Computer::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_test_computer_nobody_can_remove_any_more_is_named(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (owner, _) = owner().await?;
+    let test = async || {
+        app.post("/settings/computers/local/test")
+            .acting_as(&owner)
+            .json(json!({}))
+            .await
+    };
+    sandbox.refuse_removals(true);
+
+    let held = sandbox.hold_starts().await;
+    let forgetting = async {
+        while Computer::query().count().await? == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        let name = Computer::query().first().await?.expect("it's written down").sandbox;
+        sandbox.forget_all(Place::Local).await?;
+        drop(held);
+
+        Ok::<_, laravel::Error>(name)
+    };
+    let (tested, name) = tokio::join!(test(), forgetting);
+    let said = tested.text();
+
+    assert!(said.contains(&name?), "{said}");
+    assert!(!said.contains("keep trying"), "{said}");
+
+    // One that's still written down is tried again...
+    assert!(test().await.text().contains("will keep trying"));
+    assert_eq!(Computer::query().count().await?, 1);
 
     Ok(())
 }

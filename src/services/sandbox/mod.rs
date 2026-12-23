@@ -6,11 +6,14 @@
 
 mod bring;
 mod browser;
+mod daytona;
 mod docker;
+mod e2b;
 mod fake;
 mod files;
 mod places;
 mod railway;
+mod remote;
 mod screen;
 mod starting;
 mod view_only;
@@ -34,7 +37,7 @@ use tokio::time::timeout;
 pub use bring::Bringing;
 pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
-pub use places::Key;
+pub use places::{Build, Key};
 pub use screen::{Screen, ScreenInput};
 pub use starting::Stage;
 pub use view_only::ViewOnly;
@@ -125,6 +128,10 @@ impl Drop for Trial<'_> {
     fn drop(&mut self) {
         lock(self.all).remove(&self.name);
     }
+}
+
+fn moved() -> laravel::Error {
+    laravel::abort_with(409, "This nano's computer just moved. Try again.")
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -260,12 +267,12 @@ impl Sandbox {
         let place = self.place();
         let mode = self.at(place)?;
 
-        self.start_recorded(&mode, place, name).await?;
+        self.start_recorded(&mode, place, name, Some(moves)).await?;
 
         // Starting takes a moment, and computers may be somewhere else by now...
         if *self.moves.borrow() != moves {
             mode.interrupt(name).await?;
-            return Err(laravel::abort_with(409, "This nano's computer just moved. Try again."));
+            return Err(moved());
         }
 
         Ok(mode)
@@ -283,7 +290,7 @@ impl Sandbox {
 
     pub async fn is_running(&self, name: &str) -> laravel::Result<bool> {
         match &*self.here()? {
-            Mode::Docker(docker) => docker.is_running(name).await,
+            Mode::Docker(docker) => docker.for_looking().is_running(name).await,
             Mode::Fake(fake) => Ok(fake.is_running()),
         }
     }
@@ -347,20 +354,30 @@ impl Sandbox {
     }
 
     /// Start a computer. It's written down before it's made, so it can be removed whatever happens
-    /// next. The caller holds its lifecycle.
-    async fn start_recorded(&self, mode: &Mode, place: Place, name: &str) -> laravel::Result<()> {
+    /// next. The caller holds its lifecycle, and says how many `moves` there were when it took `mode`,
+    /// unless it wants this place whatever happens.
+    async fn start_recorded(&self, mode: &Mode, place: Place, name: &str, moves: Option<u64>) -> laravel::Result<()> {
         let is_new = self.recorded && self.write_down(place, name).await?;
 
         // Whoever closed it counts the computers after that, so either they see this one or this sees them...
-        if self.closed.load(Ordering::SeqCst) {
+        let refusal = if self.closed.load(Ordering::SeqCst) {
+            Some(laravel::abort_with(
+                409,
+                "Computers are being moved. Try again in a moment.",
+            ))
+        } else if moves.is_some_and(|moves| *self.moves.borrow() != moves) {
+            // All of that can be over by now, and `mode` may be for an account that was left...
+            Some(moved())
+        } else {
+            None
+        };
+
+        if let Some(refusal) = refusal {
             if is_new {
                 self.cross_out(place, name).await?;
             }
 
-            return Err(laravel::abort_with(
-                409,
-                "Computers are being moved. Try again in a moment.",
-            ));
+            return Err(refusal);
         }
 
         let started = mode.start(name, &self.starts.begin(name)).await;
@@ -375,15 +392,20 @@ impl Sandbox {
 
     /// Returns whether it wasn't written down before.
     async fn write_down(&self, place: Place, name: &str) -> laravel::Result<bool> {
-        let this = || Computer::sandbox.eq(name) & Computer::place.eq(place);
-
-        if Computer::query().filter(this()).exists().await? {
+        if self.is_written_down(place, name).await? {
             return Ok(false);
         }
 
-        Computer::first_or_create(this(), create!(Computer { .. })).await?;
+        let this = Computer::sandbox.eq(name) & Computer::place.eq(place);
+        Computer::first_or_create(this, create!(Computer { .. })).await?;
 
         Ok(true)
+    }
+
+    async fn is_written_down(&self, place: Place, name: &str) -> laravel::Result<bool> {
+        let this = Computer::sandbox.eq(name) & Computer::place.eq(place);
+
+        Computer::query().filter(this).exists().await
     }
 
     fn lifecycle(&self, name: &str) -> Arc<tokio::sync::Mutex<Lifecycle>> {
@@ -485,7 +507,7 @@ impl Sandbox {
         mode.check().await?;
 
         let trial = async {
-            self.start_recorded(&mode, place, &name).await?;
+            self.start_recorded(&mode, place, &name, None).await?;
             mode.run(&name, "echo ready").await
         };
         let tried = match timeout(TRIAL_LIMIT, trial).await {
@@ -504,6 +526,17 @@ impl Sandbox {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&name);
+
+        if let Err(error) = &removed
+            && self.recorded
+            && !self.is_written_down(place, &name).await?
+        {
+            tracing::warn!(name, %error, "couldn't remove a test computer, and its key is gone");
+            return Err(unavailable(format!(
+                "the test computer couldn't be removed, and its key is gone. Delete {name} at {} yourself",
+                place.label()
+            )));
+        }
 
         tried?;
         removed.map_err(|error| {

@@ -5,6 +5,7 @@ import KeyForm from '@/components/places/KeyForm';
 import PlaceActions from '@/components/places/PlaceActions';
 import type { Task } from '@/components/places/PlaceActions';
 import { Badge } from '@/components/ui/badge';
+import { Spinner } from '@/components/ui/spinner';
 import { countComputers, filesText, keyText, PLACES } from '@/lib/places';
 import type { PlaceCard } from '@/lib/types';
 
@@ -74,7 +75,13 @@ export default function PlaceRow({ card, current }: Props) {
                     {PLACES[card.place].about}
                 </p>
                 {card.needs_key && (
-                    <p className="mt-1 text-body-sm text-muted-foreground">{keyText(card)}</p>
+                    <p
+                        role="status"
+                        className="mt-1 flex items-center gap-2 text-body-sm text-muted-foreground"
+                    >
+                        {card.setting_up && <Spinner aria-hidden className="shrink-0" />}
+                        {keyText(card)}
+                    </p>
                 )}
                 {left && (
                     <p className="mt-1 text-body-sm">
