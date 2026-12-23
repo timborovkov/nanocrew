@@ -1,11 +1,12 @@
 import Screenshot from '@/components/Screenshot';
 import { describeTool, lineCount, memoryNote, wasStopped, whyNotRun } from '@/lib/tools';
 import type { ToolView } from '@/lib/tools';
-import type { Question, ToolUse } from '@/lib/types';
+import type { Question, Service, ToolUse } from '@/lib/types';
 
 interface Props {
     nanoId: number;
     use: ToolUse;
+    services: Service[];
     /** Set while its owner has to answer it. */
     asked?: Question;
     /** Whether it waits because something else in its step does. */
@@ -14,8 +15,8 @@ interface Props {
     working: boolean;
 }
 
-export default function ToolBlock({ nanoId, use, asked, held, working }: Props) {
-    const view = describeTool(use, asked?.entry);
+export default function ToolBlock({ nanoId, use, services, asked, held, working }: Props) {
+    const view = describeTool(use, services, asked?.entry);
     const note = asked || held ? undefined : memoryNote(use);
 
     if (note) {
@@ -31,6 +32,9 @@ export default function ToolBlock({ nanoId, use, asked, held, working }: Props) 
                     {view.command && <span className="text-faint-foreground select-none">$ </span>}
                     {view.title}
                     {lines && <span className="text-muted-foreground"> ({lines})</span>}
+                    {(asked || held) && view.call && (
+                        <span className="block text-muted-foreground">{view.call}</span>
+                    )}
                 </code>
                 <span className="shrink-0 text-muted-foreground">
                     {asked ? 'waiting for you' : held ? 'waiting' : statusOf(use, view, working)}

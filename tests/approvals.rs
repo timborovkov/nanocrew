@@ -1575,15 +1575,7 @@ async fn always_allow_adds_nothing_under_an_ip_address(_app: Application) -> lar
 
     for host in ["127.0.0.1", "[::1]"] {
         rule(&user, RuleKind::Site, host, Effect::Ask).await?;
-        let kind = RuleKind::Site;
-        approvals::always_allow(
-            user.id,
-            Offer {
-                kind,
-                value: host.to_owned(),
-            },
-        )
-        .await?;
+        approvals::always_allow(user.id, Offer::Site { value: host.to_owned() }).await?;
     }
 
     let rules = approvals::rules(user.id).await?;

@@ -4,10 +4,18 @@ import { useState } from 'react';
 
 import Chat from '@/components/chat/Chat';
 import { Button } from '@/components/ui/button';
-import type { Chat as ChatData, Nano } from '@/lib/types';
+import type { Chat as ChatData, Nano, Service } from '@/lib/types';
 import { PANELS } from '@/panels';
 
-export default function Show({ nano, chat }: { nano: Nano; chat: ChatData }) {
+export default function Show({
+    nano,
+    chat,
+    services,
+}: {
+    nano: Nano;
+    chat: ChatData;
+    services: Service[];
+}) {
     const [openPanel, setOpenPanel] = useState<string | null>(null);
     const panel = PANELS.find(({ id }) => id === openPanel);
 
@@ -18,6 +26,7 @@ export default function Show({ nano, chat }: { nano: Nano; chat: ChatData }) {
                 key={nano.id}
                 nano={nano}
                 chat={chat}
+                services={services}
                 openPanel={openPanel}
                 onOpenPanel={setOpenPanel}
             />

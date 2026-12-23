@@ -1,4 +1,4 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import { Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
@@ -70,7 +70,15 @@ export default function Approvals({
                     Rules
                 </h2>
                 <p className="mb-4 text-body text-muted-foreground">
-                    These count for all your nanos. A block wins in every mode.
+                    These count for all your nanos. A block wins in every mode. Tools of connected
+                    services have their rules in{' '}
+                    <Link
+                        href="/settings/connections"
+                        className="underline underline-offset-4 hover:text-foreground"
+                    >
+                        Connections
+                    </Link>
+                    .
                 </p>
                 {approvalRules.length > 0 && (
                     <ul className="mb-4 space-y-3">
