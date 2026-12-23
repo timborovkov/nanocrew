@@ -36,6 +36,8 @@ const EXPORT_LIMIT: Duration = Duration::from_hours(1);
 /// How long Docker here may take for something small, like starting a container. Otherwise one that hangs
 /// would keep a nano from ever doing anything again.
 const ANSWERS_WITHIN: Duration = Duration::from_mins(2);
+/// The same in a machine at a provider, which may have to wake first.
+const ANSWERS_FROM_AFAR_WITHIN: Duration = Duration::from_mins(10);
 const DOWNLOADS_WITHIN: Duration = Duration::from_hours(1);
 
 /// Keeps a container for each nano.
@@ -111,12 +113,17 @@ pub struct Exit {
 
 impl Docker {
     pub fn new(config: SandboxConfig, host: Host) -> Self {
+        let answers_within = match host {
+            Host::Local => ANSWERS_WITHIN,
+            Host::Railway(_) => ANSWERS_FROM_AFAR_WITHIN,
+        };
+
         Self {
             config,
             host,
             lacks_browser: AtomicBool::new(false),
             program: "docker".into(),
-            answers_within: ANSWERS_WITHIN,
+            answers_within,
             downloads_within: DOWNLOADS_WITHIN,
         }
     }
@@ -437,15 +444,9 @@ impl Docker {
 
     /// What Docker says, which may be that something isn't there. That's not the same as no answer.
     async fn ask(&self, name: &str, arguments: &[&str]) -> laravel::Result<laravel::Result<String>> {
-        let answer = self.wait_for(name, arguments);
-
-        match &self.host {
-            Host::Local => timeout(self.answers_within, answer)
-                .await
-                .map_err(|_| unavailable("Docker took too long to answer")),
-            // Its requests have limits of their own...
-            Host::Railway(_) => Ok(answer.await),
-        }
+        timeout(self.answers_within, self.wait_for(name, arguments))
+            .await
+            .map_err(|_| unavailable("Docker took too long to answer"))
     }
 
     async fn wait_for(&self, name: &str, arguments: &[&str]) -> laravel::Result<String> {
