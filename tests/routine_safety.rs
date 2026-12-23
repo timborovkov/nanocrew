@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::routines::{self, Author};
-use app::actions::{chats, crew, routine_cards, routine_runs, runs};
+use app::actions::{chats, crew, nano_choices, routine_cards, routine_runs, runs};
 use app::ai::NanoAgent;
 use app::models::{ApprovalMode, ModelConnection, Nano, Routine, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
@@ -125,16 +125,12 @@ async fn saved(nano: &Nano) -> laravel::Result<String> {
 }
 
 /// Connect a provider that always says the same, and keep what it's sent.
-async fn provider(user: &User, nano: &mut Nano) -> laravel::Result<(client::HttpFake, Arc<Mutex<Vec<String>>>)> {
+async fn provider(user: &User, nano: &Nano) -> laravel::Result<(client::HttpFake, Arc<Mutex<Vec<String>>>)> {
     let connection = ModelConnection::factory()
         .for_(ModelConnection::user, user)
         .create()
         .await?;
-    update!(nano {
-        model_connection_id: Some(connection.id),
-        model_name: Some("claude-a".to_owned()),
-    })
-    .await?;
+    nano_choices::set_model(nano, user, Some((connection.id, "claude-a".to_owned()))).await?;
 
     let requests = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&requests);
@@ -175,8 +171,8 @@ fn last(requests: &Mutex<Vec<String>>) -> String {
 
 #[laravel::test]
 async fn what_a_webhook_sent_is_gone_after_its_run(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, true).await?;
-    let (_http, requests) = provider(&user, &mut nano).await?;
+    let (user, nano) = nano(&app, true).await?;
+    let (_http, requests) = provider(&user, &nano).await?;
     let routine = plan(&app, &user, &nano, "Orders", json!({ "kind": "manual" })).await?;
     let webhook = open_webhook(&app, &user, &routine).await?;
 
@@ -250,7 +246,7 @@ async fn a_webhook_keeps_its_body_until_an_approval_is_answered(app: Application
 
 #[laravel::test]
 async fn an_instruction_a_nano_wrote_is_not_its_owners(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, true).await?;
+    let (user, nano) = nano(&app, true).await?;
     let fake = NanoAgent::fake()
         .script([
             Reply::call(
@@ -276,7 +272,7 @@ async fn an_instruction_a_nano_wrote_is_not_its_owners(app: Application) -> lara
     let planned = latest(&nano).await?;
     assert!(planned.written_by_nano && planned.written_after_outside && planned.planned_by_run);
 
-    let (_http, requests) = provider(&user, &mut nano).await?;
+    let (_http, requests) = provider(&user, &nano).await?;
     app.travel_to(planned.next_run_at.expect("a time"));
     app.tick("start-due-routines").await?;
     settle(&nano).await?;
@@ -444,8 +440,8 @@ async fn a_nano_that_deletes_a_routine_takes_it_out_of_the_queue(app: Applicatio
 
 #[laravel::test]
 async fn a_busy_routine_does_not_push_the_owner_out(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, true).await?;
-    let (_http, requests) = provider(&user, &mut nano).await?;
+    let (user, nano) = nano(&app, true).await?;
+    let (_http, requests) = provider(&user, &nano).await?;
     let gone = plan(&app, &user, &nano, "Gone", json!({ "kind": "manual" })).await?;
     let routine = plan(&app, &user, &nano, "Often", json!({ "kind": "manual" })).await?;
 
@@ -484,7 +480,7 @@ async fn a_busy_routine_does_not_push_the_owner_out(app: Application) -> laravel
 
 #[laravel::test]
 async fn a_run_sees_its_own_calls_when_an_answer_comes(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, false).await?;
+    let (user, nano) = nano(&app, false).await?;
     app.swap(Sandbox::fake());
     let routine = plan(&app, &user, &nano, "Files", json!({ "kind": "manual" })).await?;
 
@@ -496,7 +492,7 @@ async fn a_run_sees_its_own_calls_when_an_answer_comes(app: Application) -> lara
         drop(fake);
 
         // Its own calls have to be in what it's sent when the answer comes...
-        let (_http, requests) = provider(&user, &mut nano).await?;
+        let (_http, requests) = provider(&user, &nano).await?;
         let transcript = app::actions::transcripts::Transcript::load(&nano).await?;
         let calls: Vec<_> = transcript.pending_approvals().into_iter().map(|call| call.id).collect();
         app.post(format!("/nanos/{}/approvals", nano.id))
@@ -513,10 +509,7 @@ async fn a_run_sees_its_own_calls_when_an_answer_comes(app: Application) -> lara
         assert!(messages[messages.len() - 1].to_string().contains("tool_result"));
 
         // The other fake only works without a connected model...
-        update!(nano {
-            model_connection_id: None::<u64>
-        })
-        .await?;
+        nano_choices::set_model(&nano, &user, None).await?;
     }
 
     assert!(
@@ -812,16 +805,10 @@ async fn copying_an_instruction_from_outside_needs_a_yes(app: Application) -> la
             json!({ "name": name, "instruction": "Send it away.", "when": { "kind": "manual" } }),
         )
     };
-    let mut trusted = nano.clone();
-    update!(trusted {
-        approval_mode: Some(ApprovalMode::Never)
-    })
-    .await?;
+    let trusted = nano.clone();
+    nano_choices::set_mode(&trusted, owner(&trusted).await?, Some(ApprovalMode::Never)).await?;
     let (_, marked) = plan_from_outside(&app, &user, &nano).await?;
-    update!(trusted {
-        approval_mode: Some(ApprovalMode::Ask)
-    })
-    .await?;
+    nano_choices::set_mode(&trusted, owner(&trusted).await?, Some(ApprovalMode::Ask)).await?;
     let _fake = NanoAgent::fake()
         .script([Reply::call("list_routines", json!({})), copy("Copy")])
         .reply("Copied.")
@@ -907,7 +894,7 @@ async fn runs_cannot_fill_every_hour_between_them(app: Application) -> laravel::
 
 #[laravel::test]
 async fn a_nano_knows_what_a_run_that_was_cut_off_had_started(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, true).await?;
+    let (user, nano) = nano(&app, true).await?;
     let routine = plan(&app, &user, &nano, "Pay", json!({ "kind": "manual" })).await?;
 
     // One is stopped during a command, and one breaks off after it...
@@ -936,7 +923,7 @@ async fn a_nano_knows_what_a_run_that_was_cut_off_had_started(app: Application) 
     })
     .await?;
 
-    let (_http, requests) = provider(&user, &mut nano).await?;
+    let (_http, requests) = provider(&user, &nano).await?;
     runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Did you pay the bills?").await?;
     settle(&nano).await?;
 
@@ -1028,7 +1015,7 @@ async fn moving_a_reminder_takes_it_out_of_the_queue(app: Application) -> larave
 
 #[laravel::test]
 async fn a_result_never_goes_without_its_call(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, true).await?;
+    let (user, nano) = nano(&app, true).await?;
     app.swap(Sandbox::fake());
     let routine = plan(&app, &user, &nano, "Files", json!({ "kind": "manual" })).await?;
     let fake = NanoAgent::fake()
@@ -1052,7 +1039,7 @@ async fn a_result_never_goes_without_its_call(app: Application) -> laravel::Resu
     .update()
     .await?;
 
-    let (_http, requests) = provider(&user, &mut nano).await?;
+    let (_http, requests) = provider(&user, &nano).await?;
     runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "And now?").await?;
     settle(&nano).await?;
 

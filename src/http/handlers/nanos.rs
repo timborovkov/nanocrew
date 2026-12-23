@@ -35,7 +35,7 @@ pub struct EditNano {
     pub job: Sometimes<Option<String>>,
     pub color: Sometimes<Color>,
     pub glyph: Sometimes<u32>,
-    /// Null follows the account.
+    /// Only for whoever sends it. Null follows their account.
     pub approval_mode: Sometimes<Option<ApprovalMode>>,
     /// What the text said when the owner started editing it. Texts are sent one at a time.
     pub seen: Option<String>,
@@ -105,7 +105,7 @@ pub async fn show(
     Ok(inertia::render(
         "Nanos/Show",
         props! {
-            nano => &nano,
+            nano => actions::nano_choices::card(&nano, &user).await?,
             chat => chat,
             services => services,
             // Asks Docker, so only for a page with the panel open...
@@ -121,7 +121,12 @@ pub async fn show(
     ))
 }
 
-pub async fn update(nano: Nano, feed: Inject<Feed>, Valid(input): Valid<EditNano>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    nano: Nano,
+    feed: Inject<Feed>,
+    Valid(input): Valid<EditNano>,
+) -> laravel::Result<Redirect> {
     let field = if input.name.is_missing() {
         if input.role.is_missing() { "job" } else { "role" }
     } else {
@@ -134,12 +139,15 @@ pub async fn update(nano: Nano, feed: Inject<Feed>, Valid(input): Valid<EditNano
         job: input.job.present().map(|job| job.clone().unwrap_or_default()),
         color: input.color.present().copied(),
         glyph: input.glyph.present().copied(),
-        approval_mode: input.approval_mode.present().copied(),
         seen: input.seen.unwrap_or_default(),
     };
 
     if !actions::nanos::edit(&nano, &edit).await? {
         invalid!(field.to_owned() => "This changed while you were editing.");
+    }
+
+    if let Some(mode) = input.approval_mode.present() {
+        actions::nano_choices::set_mode(&nano, &user, *mode).await?;
     }
 
     feed.changed(nano.user_id, nano.id);

@@ -2,6 +2,7 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use crate::actions::nano_choices;
 use crate::ai::chosen_model::server_model;
 use crate::http::handlers::{approval_settings, model_connections, nanos};
 use crate::models::{ModelConnection, ModelConnectionPolicy, Nano, NanoPolicy, User};
@@ -55,22 +56,17 @@ pub async fn approvals(
     Ok(redirect!(approval_settings::index))
 }
 
-/// Give one nano its own model.
+/// Give one nano its own model, for whoever picks it.
 pub async fn nano(
     Authenticated(user): Authenticated<User>,
-    mut nano: Nano,
+    nano: Nano,
     feed: Inject<Feed>,
     Valid(input): Valid<ModelChoice>,
 ) -> laravel::Result<Redirect> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
-    let (connection_id, model) = read(&user, input).await?.unzip();
-
-    update!(nano {
-        model_connection_id: connection_id,
-        model_name: model,
-    })
-    .await?;
+    let model = read(&user, input).await?;
+    nano_choices::set_model(&nano, &user, model).await?;
     feed.changed(nano.user_id, nano.id);
 
     Ok(redirect!(nanos::show, &nano))

@@ -6,7 +6,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::routine_runs::{self, Cause};
 use app::actions::routines::{self, Author, Saved};
 use app::actions::transcripts::Transcript;
-use app::actions::{chats, runs};
+use app::actions::{chats, nano_choices, runs};
 use app::ai::{ChosenModel, NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, Effect, ModelConnection, Nano, Person, Provider, RuleKind, Run, RunStatus, Trigger,
@@ -14,6 +14,7 @@ use app::models::{
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::owner;
 use laravel::ai::{self, Agent, Reply};
 use laravel::db::{self, values};
 use laravel::http::client;
@@ -130,7 +131,7 @@ fn anthropic_says(text: &str) -> String {
 
 #[laravel::test(app = with_a_server_key)]
 async fn everyone_pays_with_their_own_key(_app: Application) -> laravel::Result<()> {
-    let (mut ann, mut ben, mut nano) = shared().await?;
+    let (mut ann, mut ben, nano) = shared().await?;
     let anns = key(&ann, "sk-ant-ann").await?;
     let bens = key(&ben, "sk-ant-ben").await?;
     let http = client::fake().with("api.anthropic.com/v1/messages", anthropic_says("Hello."));
@@ -151,11 +152,7 @@ async fn everyone_pays_with_their_own_key(_app: Application) -> laravel::Result<
         model_name: Some("anns-main".to_owned())
     })
     .await?;
-    update!(nano {
-        model_connection_id: Some(anns.id),
-        model_name: Some("anns-choice".to_owned())
-    })
-    .await?;
+    nano_choices::set_model(&nano, &ann, Some((anns.id, "anns-choice".to_owned()))).await?;
 
     say(&nano, &ann, "Hi").await?;
     say(&nano, &ben, "Hi").await?;
@@ -166,10 +163,16 @@ async fn everyone_pays_with_their_own_key(_app: Application) -> laravel::Result<
     .await?;
     say(&nano, &ben, "Hi").await?;
 
+    nano_choices::set_model(&nano, &ben, Some((bens.id, "bens-choice".to_owned()))).await?;
+    say(&nano, &ben, "Hi").await?;
+    say(&nano, &ann, "Hi").await?;
+
     let used = used();
     assert_eq!(used[0], ("sk-ant-ann".to_owned(), "anns-choice".to_owned()));
     assert_eq!(used[1].0, "sk-ant-from-the-server-5555");
     assert_eq!(used[2], ("sk-ant-ben".to_owned(), "bens-main".to_owned()));
+    assert_eq!(used[3], ("sk-ant-ben".to_owned(), "bens-choice".to_owned()));
+    assert_eq!(used[4], used[0]);
 
     // The one who checks what the nano does is each person's own choice too...
     update!(ann {
@@ -186,13 +189,10 @@ async fn everyone_pays_with_their_own_key(_app: Application) -> laravel::Result<
 #[laravel::test]
 async fn everyone_has_their_own_mode_and_rules(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
-    let (ann, ben, mut nano) = shared().await?;
-    update!(nano {
-        approval_mode: Some(ApprovalMode::Never)
-    })
-    .await?;
+    let (ann, ben, nano) = shared().await?;
+    nano_choices::set_mode(&nano, owner(&nano).await?, Some(ApprovalMode::Never)).await?;
 
-    // Ann's nano never asks her. That's not Ben's choice...
+    // The nano never asks Ann. That's not Ben's choice...
     let fake = NanoAgent::fake().script([command("ls")]).prevent_stray_prompts();
     say(&nano, &ben, "Look around").await?;
     assert_eq!(statuses(&nano).await?, [RunStatus::Waiting]);
@@ -259,11 +259,8 @@ async fn nobodys_words_are_a_reason_to_do_something_for_someone_else(app: Applic
 #[laravel::test]
 async fn a_message_never_joins_work_for_someone_else(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake_that_never_finishes());
-    let (ann, ben, mut nano) = shared().await?;
-    update!(nano {
-        approval_mode: Some(ApprovalMode::Never)
-    })
-    .await?;
+    let (ann, ben, nano) = shared().await?;
+    nano_choices::set_mode(&nano, owner(&nano).await?, Some(ApprovalMode::Never)).await?;
     let _fake = NanoAgent::fake()
         .script([command("ls"), Reply::text("For Ann.")])
         .script([Reply::text("For Ben.")])
@@ -296,11 +293,8 @@ async fn a_message_never_joins_work_for_someone_else(app: Application) -> larave
 #[laravel::test]
 async fn stopping_and_catching_up_keep_to_ones_own_messages(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake_that_never_finishes());
-    let (ann, ben, mut nano) = shared().await?;
-    update!(nano {
-        approval_mode: Some(ApprovalMode::Never)
-    })
-    .await?;
+    let (ann, ben, nano) = shared().await?;
+    nano_choices::set_mode(&nano, owner(&nano).await?, Some(ApprovalMode::Never)).await?;
     let _fake = NanoAgent::fake()
         .script([command("ls")])
         .script([Reply::text("For Ben.")])

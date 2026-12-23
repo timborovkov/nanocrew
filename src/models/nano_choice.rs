@@ -1,0 +1,19 @@
+use laravel::model::model;
+use laravel::time::Timestamp;
+
+use super::ApprovalMode;
+
+/// What one person chose for one nano. It only counts when the nano works for them.
+#[model]
+pub struct NanoChoice {
+    pub id: u64,
+    pub user_id: u64,
+    pub nano_id: u64,
+    /// When it asks before it acts, or their choice for the account if this is empty.
+    pub approval_mode: Option<ApprovalMode>,
+    /// The model it thinks with, or their main model if this is empty.
+    pub model_connection_id: Option<u64>,
+    pub model_name: Option<String>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}

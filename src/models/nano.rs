@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{ApprovalMode, User};
+use super::{ApprovalMode, NanoChoice, User};
 
 #[model]
 pub struct Nano {
@@ -21,11 +21,6 @@ pub struct Nano {
     /// Which pattern its face is drawn from.
     #[default]
     pub glyph: u32,
-    /// When it asks before it acts, or its owner's choice for the account if this is empty.
-    pub approval_mode: Option<ApprovalMode>,
-    /// The model it thinks with, or its owner's main model if this is empty.
-    pub model_connection_id: Option<u64>,
-    pub model_name: Option<String>,
     #[serde(skip)]
     pub conversation_id: String,
     #[serde(skip)]
@@ -77,7 +72,17 @@ impl NanoFactory {
         })
     }
 
+    /// One that never asks the person who hired it.
     pub fn trusted(self) -> Self {
-        self.state(|nano, _| nano.approval_mode(ApprovalMode::Never))
+        self.after_creating(|nano| async move {
+            create!(NanoChoice {
+                user_id: nano.user_id,
+                nano_id: nano.id,
+                approval_mode: Some(ApprovalMode::Never),
+            })
+            .await?;
+
+            Ok(())
+        })
     }
 }

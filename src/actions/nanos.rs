@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 
 use crate::actions::transcripts::Transcript;
 use crate::actions::{routine_runs, routines, runs, steering, uploads};
-use crate::models::{ApprovalMode, Color, LeftoverComputer, Memory, Nano, Run, RunStatus, User};
+use crate::models::{Color, LeftoverComputer, Memory, Nano, Run, RunStatus, User};
 use crate::services::sandbox::Sandbox;
 
 /// The participant type stored conversations are filed under.
@@ -28,8 +28,6 @@ pub struct Edit {
     pub job: Option<String>,
     pub color: Option<Color>,
     pub glyph: Option<u32>,
-    /// `Some(None)` goes back to the account's choice.
-    pub approval_mode: Option<Option<ApprovalMode>>,
     /// What the text being changed said when the owner started on it.
     pub seen: String,
 }
@@ -99,7 +97,7 @@ pub async fn edit(nano: &Nano, edit: &Edit) -> laravel::Result<bool> {
 
         let mut nano = nano;
         let (name, role, job) = (nano.name.clone(), nano.role.clone(), nano.job.clone());
-        let (color, glyph, approval_mode) = (nano.color, nano.glyph, nano.approval_mode);
+        let (color, glyph) = (nano.color, nano.glyph);
 
         update!(nano {
             name: edit.name.clone().unwrap_or(name),
@@ -107,7 +105,6 @@ pub async fn edit(nano: &Nano, edit: &Edit) -> laravel::Result<bool> {
             job: edit.job.clone().unwrap_or(job),
             color: edit.color.unwrap_or(color),
             glyph: edit.glyph.unwrap_or(glyph),
-            approval_mode: edit.approval_mode.unwrap_or(approval_mode),
         })
         .await?;
 

@@ -112,7 +112,6 @@ async fn a_user_hires_a_nano(app: Application) -> laravel::Result<()> {
     let nano = Nano::query().first_or_fail().await?;
 
     assert_eq!((nano.user_id, nano.name.as_str()), (user.id, "Pip"));
-    assert_eq!(nano.approval_mode, None);
 
     Ok(())
 }

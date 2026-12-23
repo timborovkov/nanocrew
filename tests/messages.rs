@@ -4,7 +4,7 @@ use std::time::Duration;
 use app::actions::memories;
 use app::actions::nanos::{Profile, hire, open_conversation};
 use app::actions::transcripts::Transcript;
-use app::actions::{chats, runs};
+use app::actions::{chats, nano_choices, runs};
 use app::ai::NanoAgent;
 use app::models::{ModelConnection, Nano, Run, RunStatus, Trigger, Upload, User};
 use app::services::runner::Runner;
@@ -14,7 +14,6 @@ use futures_util::StreamExt;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::http::client::{self, Attachment, Request};
-use laravel::model::update;
 use laravel::storage;
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -433,17 +432,13 @@ fn answer_with(answers: Vec<client::FakeResponse>) -> (client::HttpFake, Arc<Mut
     (fake, requests)
 }
 
-async fn connect(user: &User, nano: &mut Nano) -> laravel::Result<()> {
+async fn connect(user: &User, nano: &Nano) -> laravel::Result<()> {
     let connection = ModelConnection::factory()
         .for_(ModelConnection::user, user)
         .create()
         .await?;
 
-    update!(nano {
-        model_connection_id: Some(connection.id),
-        model_name: Some("claude-a".to_owned()),
-    })
-    .await
+    nano_choices::set_model(nano, user, Some((connection.id, "claude-a".to_owned()))).await
 }
 
 async fn stop(app: &Application, user: &User, nano: &Nano) -> laravel::Result<()> {
@@ -611,16 +606,16 @@ async fn an_image_the_provider_refuses_is_not_sent_again(app: Application) -> la
 
 #[laravel::test]
 async fn an_image_a_connected_model_refuses_is_not_sent_again(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano().await?;
-    connect(&user, &mut nano).await?;
+    let (user, nano) = nano().await?;
+    connect(&user, &nano).await?;
 
     refuse_an_image(&app, &user, &nano).await
 }
 
 #[laravel::test]
 async fn a_wrong_key_is_not_blamed_on_an_image(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano().await?;
-    connect(&user, &mut nano).await?;
+    let (user, nano) = nano().await?;
+    connect(&user, &nano).await?;
     let _disk = storage::fake("local")?;
     app.swap(Sandbox::fake());
     let (_http, _) = answer_with(vec![refuses("API key not valid.")]);
@@ -665,8 +660,8 @@ async fn a_command_alone_does_not_answer_a_joined_message(app: Application) -> l
 
 #[laravel::test]
 async fn a_reply_that_breaks_off_does_not_answer_a_joined_message(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano().await?;
-    connect(&user, &mut nano).await?;
+    let (user, nano) = nano().await?;
+    connect(&user, &nano).await?;
     let sandbox = app.swap(Sandbox::fake_that_never_finishes());
     let (_http, _) = answer_with(vec![
         events(&calls_ls()),
@@ -748,7 +743,9 @@ async fn archiving_holds_messages_until_the_owner_writes_again(app: Application)
         .reply("Back.")
         .prevent_stray_prompts();
 
-    db::table("nanos").update(db::values! { approval_mode: "ask" }).await?;
+    db::table("nano_choices")
+        .update(db::values! { approval_mode: "ask" })
+        .await?;
     start_command(&nano).await?;
     settle(&nano).await?;
 
@@ -890,13 +887,13 @@ async fn a_failure_after_a_stop_does_not_start_the_stopped_messages(app: Applica
 
 #[laravel::test]
 async fn a_message_without_a_model_waits_for_one(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano().await?;
+    let (user, nano) = nano().await?;
     let _disk = storage::fake("local")?;
     app.swap(Sandbox::fake());
     let (_http, requests) = answer_with(vec![events(&says("Hello!")), events(&says("Sure."))]);
 
     // Its key can't be read, as after a lost APP_KEY, so the run ends before it starts...
-    connect(&user, &mut nano).await?;
+    connect(&user, &nano).await?;
     let key = db::table("model_connections").value::<String>("encrypted_key").await?;
     db::table("model_connections")
         .update(db::values! { encrypted_key: "unreadable" })

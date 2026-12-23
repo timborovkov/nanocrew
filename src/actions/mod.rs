@@ -8,6 +8,7 @@ pub mod deliveries;
 pub mod history;
 pub mod memories;
 pub mod models;
+pub mod nano_choices;
 pub mod nanos;
 pub mod previews;
 pub mod routine_cards;

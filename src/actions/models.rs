@@ -3,7 +3,7 @@ use laravel::model::{create, update};
 use serde::Serialize;
 
 use crate::ai::chosen_model::{self, access};
-use crate::models::{ListedModel, ModelConnection, Nano, Provider, User};
+use crate::models::{ListedModel, ModelConnection, NanoChoice, Provider, User};
 use crate::services::addresses::Address;
 use crate::services::providers::{Access, Connected, Refusal};
 
@@ -279,8 +279,8 @@ pub async fn remove(connection: ModelConnection) -> laravel::Result<()> {
             .approval_model_name(None::<String>)
             .await?;
 
-        Nano::query()
-            .filter(Nano::model_connection_id.eq(connection.id))
+        NanoChoice::query()
+            .filter(NanoChoice::model_connection_id.eq(connection.id))
             .update()
             .model_connection_id(None::<u64>)
             .model_name(None::<String>)

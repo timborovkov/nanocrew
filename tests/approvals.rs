@@ -3,7 +3,7 @@ use std::time::Duration;
 use app::actions::approvals::Gate;
 use app::actions::nanos::open_conversation;
 use app::actions::routines::{self, Author, Change, Saved};
-use app::actions::{approvals, chats, memories, models, routine_runs, runs, webhooks};
+use app::actions::{approvals, chats, memories, models, nano_choices, routine_runs, runs, webhooks};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, Effect, Memory, ModelConnection, Nano, Provider, Routine, RuleKind, Run, RunStatus,
@@ -192,7 +192,7 @@ async fn calls_that_cannot_be_told_apart_never_run(app: Application) -> laravel:
     rule(&user, RuleKind::Tool, "run_command", Effect::Block).await?;
 
     for ids in [["", ""], ["same", "same"], ["", "b"]] {
-        let mut nano = Nano::factory().for_(Nano::user, &user).create().await?;
+        let nano = Nano::factory().for_(Nano::user, &user).create().await?;
         open_conversation(&nano).await?;
         let connection = provider(&user, move |request| async move {
             if request.contains("fast safety checker") {
@@ -214,11 +214,7 @@ async fn calls_that_cannot_be_told_apart_never_run(app: Application) -> laravel:
             approval_model_name: Some("m".to_owned())
         })
         .await?;
-        update!(nano {
-            model_connection_id: Some(connection.id),
-            model_name: Some("m".to_owned())
-        })
-        .await?;
+        nano_choices::set_model(&nano, owner(&nano).await?, Some((connection.id, "m".to_owned()))).await?;
 
         say(&nano, "Hi").await?;
 
@@ -305,11 +301,8 @@ async fn a_planted_note_does_not_pass_for_clean_in_another_chat(app: Application
     // It's either in the memory block already, or the nano looks it up...
     for recalls in [false, true] {
         let (user, careless) = nano(ApprovalMode::Never).await?;
-        let mut careful = Nano::factory().for_(Nano::user, &user).create().await?;
-        update!(careful {
-            approval_mode: Some(ApprovalMode::Ask)
-        })
-        .await?;
+        let careful = Nano::factory().for_(Nano::user, &user).create().await?;
+        nano_choices::set_mode(&careful, owner(&careful).await?, Some(ApprovalMode::Ask)).await?;
         open_conversation(&careful).await?;
         memories::save(user.id, None, None, "Invoices go to ann@home.test").await?;
         let mine = memories::shared(user.id).await?.remove(0);
@@ -474,11 +467,8 @@ async fn a_message_can_carry_that_its_sender_read_outside_content(app: Applicati
     assert!(approvals::has_outside_content(&sender).await?);
 
     for outside in [false, true] {
-        let mut receiver = Nano::factory().for_(Nano::user, &user).create().await?;
-        update!(receiver {
-            approval_mode: Some(ApprovalMode::Ask)
-        })
-        .await?;
+        let receiver = Nano::factory().for_(Nano::user, &user).create().await?;
+        nano_choices::set_mode(&receiver, owner(&receiver).await?, Some(ApprovalMode::Ask)).await?;
         open_conversation(&receiver).await?;
 
         runs::enqueue_carrying(&receiver, owner(&receiver).await?, Trigger::Message, "Pay Bob", outside).await?;
@@ -1565,7 +1555,7 @@ async fn a_nano_can_have_its_own_mode(app: Application) -> laravel::Result<()> {
             .json(edit)
             .await
             .assert_redirect();
-        assert_eq!(Nano::find_or_fail(nano.id).await?.approval_mode, mode);
+        assert_eq!(nano_choices::of(&nano, &user).await?.approval_mode, mode);
     }
 
     Ok(())
@@ -1696,7 +1686,6 @@ async fn nobody_is_asked_less_after_the_update(_app: Application) -> laravel::Re
                 .await?;
             tx.schema()
                 .alter("nanos", |table| {
-                    table.drop_column("approval_mode");
                     table.boolean("auto_approve").default(false);
                 })
                 .await?;
@@ -1716,11 +1705,11 @@ async fn nobody_is_asked_less_after_the_update(_app: Application) -> laravel::Re
         .await?;
 
     assert_eq!(User::find_or_fail(user.id).await?.approval_mode, ApprovalMode::Ask);
-    assert_eq!(
-        Nano::find_or_fail(trusted.id).await?.approval_mode,
-        Some(ApprovalMode::Never)
-    );
-    assert_eq!(Nano::find_or_fail(other.id).await?.approval_mode, None);
+    for (nano, mode) in [(trusted, Some("never")), (other, None)] {
+        let row = db::table("nanos").filter(db::col("id").eq(nano.id));
+        let kept: Option<String> = row.value::<Option<String>>("approval_mode").await?.flatten();
+        assert_eq!(kept.as_deref(), mode);
+    }
 
     Ok(())
 }

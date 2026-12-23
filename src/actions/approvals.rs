@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::actions::history;
 use crate::actions::transcripts::Transcript;
-use crate::actions::{connections, unread_tools, uploads};
+use crate::actions::{connections, nano_choices, unread_tools, uploads};
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
@@ -201,7 +201,7 @@ impl Gate {
 /// caller loaded it.
 async fn standing(nano: &Nano, person: Person) -> laravel::Result<Standing> {
     let nano = Nano::find_or_fail(nano.id).await?;
-    let mode = match nano.approval_mode.filter(|_| person.set_up(&nano)) {
+    let mode = match nano_choices::of(&nano, person).await?.approval_mode {
         Some(mode) => mode,
         None => User::find_or_fail(person.id()).await?.approval_mode,
     };

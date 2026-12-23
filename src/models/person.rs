@@ -1,4 +1,4 @@
-use super::{ApprovalRule, McpServer, Nano, Routine, Run, User};
+use super::{ApprovalRule, McpServer, Routine, Run, User};
 
 /// Whose models, keys, connections, rules and timezone count, and whose yes.
 ///
@@ -10,11 +10,6 @@ pub struct Person(u64);
 impl Person {
     pub fn id(self) -> u64 {
         self.0
-    }
-
-    /// Whether what the nano itself is set to, such as its model, is this person's choice.
-    pub fn set_up(self, nano: &Nano) -> bool {
-        self.0 == nano.user_id
     }
 }
 

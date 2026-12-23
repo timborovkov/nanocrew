@@ -5,6 +5,7 @@ use laravel::ai::{Agent, InsufficientCredits, Overloaded, PendingPrompt, Provide
 use laravel::config::ai::{Ai, ProviderConfig};
 use laravel::http::client::{self, ConnectionError};
 
+use crate::actions::nano_choices;
 use crate::models::{ModelConnection, Nano, Person, Provider, User};
 use crate::services::addresses::Address;
 use crate::services::providers::{self, Access, Refusal};
@@ -30,11 +31,8 @@ struct Connected {
 impl ChosenModel {
     pub async fn of(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Self> {
         let person = person.into();
-        let own = nano
-            .model_connection_id
-            .zip(nano.model_name.clone())
-            .filter(|_| person.set_up(nano));
-        let choice = match own {
+        let own = nano_choices::of(nano, person).await?;
+        let choice = match own.model_connection_id.zip(own.model_name) {
             Some(own) => Some(own),
             None => {
                 let user = User::find_or_fail(person.id()).await?;
