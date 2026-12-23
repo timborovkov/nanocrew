@@ -13,7 +13,7 @@ use crate::http::handlers::{
     skill_vouches, skills, starter_skills, stops, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads,
     usage, vouches, watches,
 };
-use crate::http::middleware::{limit_pictures, limit_visits};
+use crate::http::middleware::{limit_pictures, limit_visits, refuse_nanos_browser};
 use crate::services::chatgpt::CALLBACK_PATH;
 
 pub fn routes(route: &mut Router) {
@@ -172,6 +172,7 @@ pub fn routes(route: &mut Router) {
     route
         .without_middleware::<PreventRequestForgery>()
         .without_middleware::<StartSession>()
+        .without_middleware::<refuse_nanos_browser>()
         .group(|route| {
             route.get("/p/{key}", page_links::show).middleware(limit_visits);
             route
