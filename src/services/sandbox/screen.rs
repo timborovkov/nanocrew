@@ -229,9 +229,16 @@ impl Sandbox {
             ("watch", format!("{SCREEN}\n{SHOW}"))
         };
 
-        docker
-            .converse(name, &settings, (&script, &[purpose, BRIDGE]), typed)
-            .await
+        let script = (script.as_str(), [purpose, BRIDGE]);
+
+        if use_it {
+            docker.converse(name, &settings, (script.0, &script.1), typed).await
+        } else {
+            docker
+                .for_looking()
+                .converse(name, &settings, (script.0, &script.1), typed)
+                .await
+        }
     }
 }
 

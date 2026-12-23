@@ -11,6 +11,7 @@ use futures_util::{StreamExt, stream};
 use laravel::http::client::Client;
 use laravel::model::{create, update};
 use laravel::prelude::Inject;
+use laravel::time::Timestamp;
 use laravel::{crypt, db};
 use serde::Serialize;
 use tokio::time::timeout;
@@ -28,6 +29,8 @@ const MIN_HINTED_KEY: usize = 12;
 const STOP_LIMIT: Duration = Duration::from_secs(30);
 const CHECK_LIMIT: Duration = Duration::from_secs(20);
 const AT_ONCE: usize = 8;
+/// Setting up a place takes a few minutes, so after this it never will be.
+const SETUP_LIMIT: Duration = Duration::from_mins(30);
 const SETTING_UP: &str = "It's still being set up. That takes a few minutes.";
 
 /// A place as the page shows it. Its key never leaves the server.
@@ -404,22 +407,30 @@ pub async fn follow_setups(
         .await?;
 
     for place in unfinished {
-        let (Some(Ok(key)), Some(setup)) = (read_key(&place), &place.setup) else {
+        let (Some(key), Some(setup)) = (read_key(&place), &place.setup) else {
             continue;
         };
+        let label = place.place.label();
+        let is_late = place.updated_at < Timestamp::now() - SETUP_LIMIT;
 
-        let problem = match key.follow(setup, &client).await {
-            Ok(Build::Ready) => None,
-            Ok(Build::Going) => continue,
-            Ok(Build::Failed(reason)) => Some(format!(
-                "{} couldn't set it up. Enter the key again to try once more. It said: {reason}",
-                place.place.label()
-            )),
-            Err(error) => {
-                tracing::warn!(place = place.place.label(), %error, "couldn't see how far a place is");
-                continue;
-            }
+        let done = match key {
+            Err(problem) => Err(problem.to_owned()),
+            Ok(key) => match key.follow(setup, &client).await {
+                Ok(Build::Ready) => Ok(key),
+                Ok(Build::Failed(reason)) => Err(format!(
+                    "{label} couldn't set it up. Enter the key again to try once more. {reason}"
+                )),
+                Ok(Build::Going) | Err(_) if is_late => Err(format!(
+                    "{label} took too long to set it up. Enter the key again to try once more."
+                )),
+                Ok(Build::Going) => continue,
+                Err(error) => {
+                    tracing::warn!(place = label, %error, "couldn't see how far a place is");
+                    continue;
+                }
+            },
         };
+        let problem = done.as_ref().err().cloned();
 
         // Someone may have entered another key meanwhile...
         let _changing = sandbox.changing().await;
@@ -437,9 +448,9 @@ pub async fn follow_setups(
             continue;
         }
 
-        match problem {
-            Some(problem) => sandbox.block(place.place, &problem),
-            None => sandbox.connect(key, Client::clone(&client)),
+        match done {
+            Ok(key) => sandbox.connect(key, Client::clone(&client)),
+            Err(problem) => sandbox.block(place.place, &problem),
         }
 
         if let Some(user_id) = place.set_up_by {

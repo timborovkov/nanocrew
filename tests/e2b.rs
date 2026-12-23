@@ -6,12 +6,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use app::actions::places;
 use app::config::services::SandboxConfig;
 use app::models::{Computer, ComputerPlace, Nano, Place, User};
+use app::services::runner::Runner;
 use app::services::sandbox::{Key, Sandbox};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use laravel::http::client::{self, Client, FakeResponse, HttpFake, Request};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use serde_json::Value;
 
 const KEY: &str = "e2b_a-secret-key-wxyz";
@@ -31,6 +33,7 @@ struct Account {
     machines: Vec<Machine>,
     /// The state of our template's build, once there is one.
     build: Option<&'static str>,
+    built_at: String,
     /// Answers that come before the usual ones, for a request whose method and address end like this.
     refusals: VecDeque<(&'static str, FakeResponse)>,
     /// What commands say, one after another. Without any, they say nothing and end well.
@@ -118,13 +121,25 @@ impl E2b {
                 ))
             }
             ("GET", ["templates", TEMPLATE]) => {
-                client::response().json(json!({ "templateID": TEMPLATE, "builds": [] }))
+                let account = self.account();
+                let builds = account
+                    .build
+                    .map(|status| json!({ "buildID": "build-1", "status": status, "createdAt": account.built_at }));
+
+                client::response().json(json!({
+                    "templateID": TEMPLATE,
+                    "names": ["team/nanocrew-docker-1"],
+                    "buildStatus": account.build.unwrap_or("waiting"),
+                    "builds": builds.into_iter().collect::<Vec<_>>(),
+                }))
             }
             ("POST", ["v3", "templates"]) => client::response()
                 .status(202)
                 .json(json!({ "templateID": TEMPLATE, "buildID": "build-1", "names": [], "tags": [] })),
             ("POST", ["v2", "templates", TEMPLATE, "builds", "build-1"]) => {
-                self.account().build = Some("building");
+                let mut account = self.account();
+                account.build = Some("building");
+                account.built_at = Timestamp::now().to_string();
                 client::response().status(202)
             }
             ("GET", ["templates", TEMPLATE, "builds", "build-1", "status"]) => {
@@ -464,14 +479,13 @@ async fn a_machine_whose_answer_got_lost_is_found_and_removed(_app: Application)
     let http = e2b.fake();
     let sandbox = sandbox();
 
-    assert!(sandbox.start("nano-1").await.is_err());
-    assert_eq!(
-        count(&http, "POST", "e2b.app/v2/sandboxes"),
-        1,
-        "it's never asked for twice"
-    );
-
     sandbox.start("nano-1").await?;
+    let asked = http
+        .sent()
+        .iter()
+        .filter(|request| request.url().ends_with("/v2/sandboxes"))
+        .count();
+    assert_eq!(asked, 1, "it's never asked for twice");
     assert_eq!(e2b.states().len(), 1);
 
     // Someone else's stay...
@@ -486,6 +500,93 @@ async fn a_machine_whose_answer_got_lost_is_found_and_removed(_app: Application)
         .collect();
     assert_eq!(left, ["nano-2"]);
     sandbox.destroy("nano-1").await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_request_that_is_still_going_is_asked_for_with_the_same_key(_app: Application) -> laravel::Result<()> {
+    let e2b = E2b::ready();
+    let going = client::response().status(409).json(json!({
+        "code": 409, "message": "still going", "error_code": "idempotency_in_progress",
+    }));
+    e2b.refuse("POST /v2/sandboxes", going);
+    e2b.refuse("POST /v2/sandboxes", refusal(400, "no"));
+    let http = e2b.fake();
+    let sandbox = sandbox();
+
+    assert!(sandbox.start("nano-1").await.is_err());
+    assert!(sandbox.start("nano-1").await.is_err());
+    sandbox.start("nano-1").await?;
+
+    let keys: Vec<_> = http
+        .sent()
+        .iter()
+        .filter(|request| request.method().as_str() == "POST" && request.url().ends_with("/v2/sandboxes"))
+        .map(|request| {
+            request
+                .header("idempotency-key")
+                .map(ToString::to_string)
+                .expect("a key")
+        })
+        .collect();
+    assert_eq!(keys.len(), 3);
+    assert_eq!(keys[0], keys[1]);
+    // That one was refused for good, and E2B would only say so again...
+    assert_ne!(keys[1], keys[2]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn looking_does_not_keep_a_machine_on(_app: Application) -> laravel::Result<()> {
+    let e2b = E2b::with_machine("nano-1", "running");
+    let http = e2b.fake();
+    let sandbox = sandbox();
+
+    assert!(!sandbox.is_running("nano-1").await?);
+    let _ = sandbox.view_folder("nano-1", "").await;
+    let _ = sandbox.view_file("nano-1", "a", 10).await;
+    let _ = sandbox.stream_file("nano-1", "a").await;
+    let _ = sandbox.screen("nano-1", false).await;
+    assert_eq!(count(&http, "POST", "/Start"), 5);
+    assert_eq!(count(&http, "POST", "/timeout"), 0);
+
+    // What a nano does keeps it on...
+    sandbox.run("nano-1", "true").await?;
+    assert!(count(&http, "POST", "/timeout") > 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_machine_that_takes_no_commands_boots_again(_app: Application) -> laravel::Result<()> {
+    let e2b = E2b::with_machine("nano-1", "running");
+    let http = e2b.fake();
+    let sandbox = sandbox();
+
+    for _ in 0..3 {
+        e2b.refuse("POST /Start", client::response().status(500));
+        assert!(sandbox.run("nano-1", "true").await.is_err());
+    }
+
+    assert_eq!(count(&http, "POST", "/timeout"), 0, "it isn't kept on for nothing");
+    assert_eq!(count(&http, "POST", "/pause"), 0);
+
+    // The machine stays on without having been paused properly, so that comes first next time...
+    e2b.refuse("POST /pause", client::response().status(204));
+    e2b.refuse("POST /pause", refusal(500, "no"));
+    assert!(sandbox.run("nano-1", "true").await.is_err());
+    let before = http.sent().len();
+    sandbox.run("nano-1", "true").await?;
+
+    let asked: Vec<_> = http.sent()[before..]
+        .iter()
+        .filter(|request| request.method().as_str() == "POST")
+        .map(|request| request.url().rsplit('/').next().unwrap_or_default().to_owned())
+        .take(3)
+        .collect();
+    assert_eq!(asked, ["pause", "connect", "Start"]);
 
     Ok(())
 }
@@ -822,6 +923,109 @@ async fn an_account_is_known_by_its_template_or_its_computers(app: Application) 
     assert_eq!(count(&http, "POST", "/v3/templates"), 1);
     assert_eq!(Computer::query().count().await?, 1);
     assert!(sandbox.problem(Place::E2b).is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_build_that_goes_on_already_is_followed(app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner().await?;
+    let e2b = E2b::default();
+    let http = e2b.fake();
+    let _sandbox = real(&app).await?;
+    save_key(&app, &owner, false).await.assert_redirect();
+
+    save_key(&app, &owner, false).await.assert_redirect();
+    assert_eq!(count(&http, "POST", "/v3/templates"), 1);
+    assert_eq!(card(&app, &owner).await["setting_up"], true);
+
+    // One that got stuck long ago isn't...
+    e2b.account().built_at = "2026-01-01T00:00:00Z".to_owned();
+    save_key(&app, &owner, false).await.assert_redirect();
+    assert_eq!(count(&http, "POST", "/v3/templates"), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn setting_up_never_goes_on_for_good(app: Application) -> laravel::Result<()> {
+    let (owner, _) = owner().await?;
+    let e2b = E2b::default();
+    let _http = e2b.fake();
+    let sandbox = real(&app).await?;
+    let problem = async || -> laravel::Result<String> {
+        follow().await?;
+        let shown = card(&app, &owner).await;
+        assert_eq!(shown["setting_up"], false);
+        assert!(sandbox.problem(Place::E2b).is_some());
+
+        Ok(shown["problem"].as_str().unwrap_or_default().to_owned())
+    };
+
+    for (status, told) in [(401, "Replace it"), (403, "credit"), (404, "E2B said: gone")] {
+        save_key(&app, &owner, false).await.assert_redirect();
+        e2b.refuse("GET /status?logsOffset=0&limit=1", refusal(status, "gone"));
+        let problem = problem().await?;
+        assert!(
+            problem.contains("Enter the key again") && problem.contains(told),
+            "{problem}"
+        );
+    }
+
+    // It may only be down for a moment...
+    save_key(&app, &owner, false).await.assert_redirect();
+    e2b.refuse("GET /status?logsOffset=0&limit=1", refusal(500, "oops"));
+    follow().await?;
+    assert_eq!(card(&app, &owner).await["setting_up"], true);
+
+    let long_ago = Timestamp::now() - std::time::Duration::from_mins(31);
+    let setup = ComputerPlace::query().first_or_fail().await?;
+    let age = async |encrypted_key: Option<String>| {
+        laravel::db::table("computer_places")
+            .update(laravel::db::values! { updated_at: long_ago, encrypted_key: encrypted_key })
+            .await
+    };
+    age(setup.encrypted_key.clone()).await?;
+    let late = problem().await?;
+    assert!(late.contains("took too long"), "{late}");
+
+    // Nor can a key be used that nobody can read...
+    save_key(&app, &owner, false).await.assert_redirect();
+    age(Some("not a key".to_owned())).await?;
+    let unreadable = problem().await?;
+    assert!(unreadable.contains("Enter it again"), "{unreadable}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_key_that_is_turned_down_makes_nothing_at_e2b(app: Application) -> laravel::Result<()> {
+    let (owner, nano) = owner().await?;
+    let e2b = E2b::ready();
+    let http = e2b.fake();
+    let _sandbox = real(&app).await?;
+    save_key(&app, &owner, false).await.assert_redirect();
+    laravel::model::create!(Computer {
+        sandbox: nano.sandbox.clone(),
+        place: Place::E2b,
+        ..
+    })
+    .await?;
+
+    // Another account, while the nano works...
+    e2b.account().build = None;
+    let runner = laravel::resolve::<Runner>().await?;
+    let working = runner.reserve(nano.id);
+    let refused = save_key(&app, &owner, true).await;
+    refused.assert_invalid(&["account"]);
+    assert!(refused.text().contains("is working"));
+    assert_eq!(count(&http, "POST", "/v3/templates"), 0);
+    assert_eq!(Computer::query().count().await?, 1);
+
+    drop(working);
+    save_key(&app, &owner, true).await.assert_redirect();
+    assert_eq!(count(&http, "POST", "/v3/templates"), 1);
+    assert_eq!(Computer::query().count().await?, 0);
 
     Ok(())
 }

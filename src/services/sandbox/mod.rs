@@ -277,7 +277,7 @@ impl Sandbox {
 
     pub async fn is_running(&self, name: &str) -> laravel::Result<bool> {
         match &*self.here()? {
-            Mode::Docker(docker) => docker.is_running(name).await,
+            Mode::Docker(docker) => docker.for_looking().is_running(name).await,
             Mode::Fake(fake) => Ok(fake.is_running()),
         }
     }

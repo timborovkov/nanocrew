@@ -62,9 +62,12 @@ pub struct Docker {
     program: PathBuf,
     answers_within: Duration,
     downloads_within: Duration,
+    /// Whether nothing done with this counts as using a computer.
+    only_looks: bool,
 }
 
 /// Where the containers are.
+#[derive(Clone)]
 pub enum Host {
     /// On this machine, all of them together.
     Local,
@@ -148,6 +151,20 @@ impl Docker {
             program: "docker".into(),
             answers_within,
             downloads_within: DOWNLOADS_WITHIN,
+            only_looks: false,
+        }
+    }
+
+    /// The same computers, for someone who only looks at them. A machine that costs money while it's on
+    /// isn't kept on for that.
+    pub fn for_looking(&self) -> Self {
+        Self {
+            config: self.config.clone(),
+            host: self.host.clone(),
+            lacks_browser: AtomicBool::new(self.lacks_browser.load(Ordering::Relaxed)),
+            program: self.program.clone(),
+            only_looks: true,
+            ..*self
         }
     }
 
@@ -655,7 +672,10 @@ impl Docker {
     ) -> laravel::Result<Process> {
         match &self.host {
             Host::Local => start_here(&self.program, arguments, input),
-            Host::Remote(remote) => remote.docker(name, arguments, input, limit, max_output).await,
+            Host::Remote(remote) => {
+                let is_used = !self.only_looks;
+                remote.docker(name, arguments, input, limit, max_output, is_used).await
+            }
         }
     }
 }

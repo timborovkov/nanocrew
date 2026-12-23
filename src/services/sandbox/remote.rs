@@ -13,6 +13,7 @@ use super::railway::Railway;
 const MAX_COMMAND_BYTES: usize = 128 * 1024;
 
 /// What each one does is boxed, because its steps nest deeper than the compiler follows in a run.
+#[derive(Clone)]
 pub enum Remote {
     Railway(Arc<Railway>),
     E2b(Arc<E2b>),
@@ -59,7 +60,8 @@ impl Remote {
         }
     }
 
-    /// Run `docker` on a machine that's awake. With `input`, `max_output` has to be modest.
+    /// Run `docker` on a machine that's awake. Unless it `is_used`, that doesn't keep the machine on for
+    /// longer. Railway has no way to leave that out. With `input`, `max_output` has to be modest.
     pub async fn docker(
         &self,
         name: &str,
@@ -67,10 +69,15 @@ impl Remote {
         input: Option<Input>,
         limit: Option<Duration>,
         max_output: Option<usize>,
+        is_used: bool,
     ) -> laravel::Result<Process> {
         match self {
             Self::Railway(railway) => railway.docker(name, arguments, input, limit, max_output).boxed().await,
-            Self::E2b(e2b) => e2b.docker(name, arguments, input, limit, max_output).boxed().await,
+            Self::E2b(e2b) => {
+                e2b.docker(name, arguments, input, limit, max_output, is_used)
+                    .boxed()
+                    .await
+            }
         }
     }
 }

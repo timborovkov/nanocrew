@@ -1,8 +1,8 @@
-//! What only a real account can prove. Each test does nothing without its key, costs a few cents with
-//! one, and takes about a quarter of an hour, because it waits until the machine falls asleep:
+//! What only a real account can prove. Each test costs a few cents, and takes about a quarter of an hour,
+//! because it waits until the machine falls asleep. Without its key it does nothing:
 //!
-//!     E2B_TEST_KEY=… cargo test --test real_places -- --nocapture
-//!     RAILWAY_TEST_TOKEN=… cargo test --test real_places -- --nocapture
+//!     E2B_TEST_KEY=… cargo test --test real_places -- --ignored --nocapture
+//!     RAILWAY_TEST_TOKEN=… cargo test --test real_places -- --ignored --nocapture
 
 use std::env;
 use std::panic::{AssertUnwindSafe, resume_unwind};
@@ -128,6 +128,7 @@ async fn try_place(place: Place, variable: &str) -> laravel::Result<()> {
 
     let (_, sandbox) = connect(place, secret).await?;
     let name = format!("nanocrew-test-{}", laravel::str::uuid7());
+    println!("the machine is called {name}, in case it has to be removed by hand");
     let started = Instant::now();
     let trial = async {
         sandbox.start(&name).await?;
@@ -136,19 +137,47 @@ async fn try_place(place: Place, variable: &str) -> laravel::Result<()> {
     };
     let result = AssertUnwindSafe(trial).catch_unwind().await;
 
-    // Whatever went wrong, nobody should pay for it...
-    sandbox.destroy(&name).await?;
-    assert!(!sandbox.is_running(&name).await?);
+    // What went wrong first matters most, whatever else does...
+    match &result {
+        Ok(Err(error)) => println!("it failed: {error}"),
+        Err(_) => println!("it failed, as said above"),
+        Ok(Ok(())) => {}
+    }
 
-    result.unwrap_or_else(|panic| resume_unwind(panic))
+    // Nobody should pay for it any longer...
+    let removed = remove(&sandbox, &name).await;
+
+    if let Err(error) = &removed {
+        println!("{name} may still be there, so remove it at {}: {error}", place.label());
+    }
+
+    result.unwrap_or_else(|panic| resume_unwind(panic))?;
+    removed
+}
+
+async fn remove(sandbox: &Sandbox, name: &str) -> laravel::Result<()> {
+    let mut wait = Duration::from_secs(2);
+
+    loop {
+        let removed = sandbox.destroy(name).await;
+
+        if removed.is_ok() || wait > Duration::from_mins(1) {
+            return removed;
+        }
+
+        sleep(wait).await;
+        wait *= 2;
+    }
 }
 
 #[laravel::test]
+#[ignore = "costs money at a provider"]
 async fn e2b(_app: Application) -> laravel::Result<()> {
     try_place(Place::E2b, "E2B_TEST_KEY").await
 }
 
 #[laravel::test]
+#[ignore = "costs money at a provider"]
 async fn railway(_app: Application) -> laravel::Result<()> {
     try_place(Place::Railway, "RAILWAY_TEST_TOKEN").await
 }
