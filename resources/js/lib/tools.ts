@@ -290,6 +290,24 @@ export function wasStopped(use: ToolUse): boolean {
     return use.failed && asText(use.output?.value).startsWith('Interrupted before finishing.');
 }
 
+const ON_THE_COMPUTER = new Set([
+    'run_command',
+    'list_files',
+    'read_file',
+    'write_file',
+    'edit_file',
+    'open_page',
+    'read_page',
+    'click',
+    'type_text',
+    'take_screenshot',
+]);
+
+/** What a call without a result is doing. The first one that needs the computer waits for it. */
+export function whileRunning(use: ToolUse, startingComputer: boolean): string {
+    return startingComputer && ON_THE_COMPUTER.has(use.tool) ? 'starting its computer' : 'running';
+}
+
 /** A path the way the nano's own shell would write it. */
 export function workspacePath(path: string): string {
     const inside = path.replace(/^\/workspace(?=\/|$)/, '').replace(/^(\.?\/)+/, '');

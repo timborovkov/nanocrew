@@ -183,6 +183,8 @@ export interface Chat {
     queued: { id: number; text: string; files: SentFile[] }[];
     draft: Draft;
     working: boolean;
+    /** Whether its computer is starting, which can take minutes. */
+    starting_computer: boolean;
     error: string | null;
 }
 
@@ -260,7 +262,8 @@ export interface FileEntry {
 
 /** A nano's computer, as its panel shows it. */
 export interface Computer {
-    state: 'on' | 'off' | 'unavailable';
+    /** Downloading is a part of starting. */
+    state: 'on' | 'starting' | 'downloading' | 'off' | 'unavailable';
     browser: 'ready' | 'offline' | 'missing';
     screenshot: { id: number; address: string; created_at: string } | null;
     folder: string;

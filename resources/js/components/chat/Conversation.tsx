@@ -103,6 +103,7 @@ export default function Conversation({ nano, chat, services, scroller }: Props) 
                                     asked={entry.output ? undefined : waiting.get(entry.id)}
                                     held={held.has(entry)}
                                     working={chat.working}
+                                    startingComputer={chat.starting_computer}
                                 />
                             )}
                         </Fragment>

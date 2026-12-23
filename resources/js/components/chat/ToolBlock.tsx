@@ -1,5 +1,12 @@
 import Screenshot from '@/components/Screenshot';
-import { describeTool, lineCount, memoryNote, wasStopped, whyNotRun } from '@/lib/tools';
+import {
+    describeTool,
+    lineCount,
+    memoryNote,
+    wasStopped,
+    whileRunning,
+    whyNotRun,
+} from '@/lib/tools';
 import type { ToolView } from '@/lib/tools';
 import type { Question, Service, ToolUse } from '@/lib/types';
 
@@ -13,9 +20,18 @@ interface Props {
     held: boolean;
     /** Whether the nano is still at it. A call left without a result is over once it stops. */
     working: boolean;
+    startingComputer: boolean;
 }
 
-export default function ToolBlock({ nanoId, use, services, asked, held, working }: Props) {
+export default function ToolBlock({
+    nanoId,
+    use,
+    services,
+    asked,
+    held,
+    working,
+    startingComputer,
+}: Props) {
     const view = describeTool(use, services, asked?.entry);
     const note = asked || held ? undefined : memoryNote(use);
 
@@ -37,7 +53,11 @@ export default function ToolBlock({ nanoId, use, services, asked, held, working 
                     )}
                 </code>
                 <span className="shrink-0 text-muted-foreground">
-                    {asked ? 'waiting for you' : held ? 'waiting' : statusOf(use, view, working)}
+                    {asked
+                        ? 'waiting for you'
+                        : held
+                          ? 'waiting'
+                          : statusOf(use, view, working, startingComputer)}
                 </span>
             </figcaption>
             {view.input && (
@@ -61,7 +81,12 @@ export default function ToolBlock({ nanoId, use, services, asked, held, working 
     );
 }
 
-function statusOf(use: ToolUse, view: ToolView, working: boolean): string {
+function statusOf(
+    use: ToolUse,
+    view: ToolView,
+    working: boolean,
+    startingComputer: boolean,
+): string {
     const reason = whyNotRun(use);
 
     if (reason) {
@@ -77,7 +102,7 @@ function statusOf(use: ToolUse, view: ToolView, working: boolean): string {
     }
 
     if (!use.output) {
-        return working ? 'running' : 'stopped';
+        return working ? whileRunning(use, startingComputer) : 'stopped';
     }
 
     if (view.exitCode === null) {
