@@ -9,6 +9,7 @@ mod fake;
 mod files;
 mod places;
 mod railway;
+mod starting;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,12 +28,15 @@ use tokio::time::timeout;
 pub use browser::{Act, Browser, Page, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 pub use places::Key;
+pub use starting::Stage;
 
 use crate::config::services::SandboxConfig;
 use crate::models::{Computer, Place};
 use docker::{Docker, unavailable};
 use fake::Fake;
 use places::Places;
+use starting::{Start, Starts};
+use tokio::sync::broadcast::Receiver;
 
 /// A new machine has to start and download the image.
 const TRIAL_LIMIT: Duration = Duration::from_mins(4);
@@ -47,6 +51,7 @@ pub struct Sandbox {
     /// How many times computers went somewhere else, so a start can tell that it's too late.
     moves: AtomicU64,
     lifecycles: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Lifecycle>>>>,
+    starts: Starts,
     /// The hosts each nano's browser may not reach.
     blocked: Mutex<HashMap<String, Vec<String>>>,
 }
@@ -80,10 +85,10 @@ impl Mode {
         }
     }
 
-    async fn start(&self, name: &str) -> laravel::Result<()> {
+    async fn start(&self, name: &str, start: &Start<'_>) -> laravel::Result<()> {
         match self {
-            Self::Docker(docker) => docker.ensure_running(name).await,
-            Self::Fake(fake) => fake.start().await,
+            Self::Docker(docker) => docker.ensure_running(name, start).await,
+            Self::Fake(fake) => fake.start(start).await,
         }
     }
 
@@ -161,6 +166,7 @@ impl Sandbox {
             changing: tokio::sync::Mutex::default(),
             moves: AtomicU64::default(),
             lifecycles: Mutex::default(),
+            starts: Starts::default(),
             blocked: Mutex::default(),
         }
     }
@@ -197,6 +203,16 @@ impl Sandbox {
         }
 
         Ok(mode)
+    }
+
+    /// What a computer that's starting is doing. Nothing while it's on or off.
+    pub fn starting(&self, name: &str) -> Option<Stage> {
+        self.starts.stage(name)
+    }
+
+    /// The names of computers whose `starting` changes, as it does.
+    pub fn starts(&self) -> Receiver<String> {
+        self.starts.subscribe()
     }
 
     pub async fn is_running(&self, name: &str) -> laravel::Result<bool> {
@@ -268,7 +284,7 @@ impl Sandbox {
     /// next. The caller holds its lifecycle.
     async fn start_recorded(&self, mode: &Mode, place: Place, name: &str) -> laravel::Result<()> {
         let is_new = self.recorded && self.write_down(place, name).await?;
-        let started = mode.start(name).await;
+        let started = mode.start(name, &self.starts.begin(name)).await;
 
         // Without Docker nothing was made, and nothing could ever remove it...
         if is_new && started.as_ref().is_err_and(docker::is_not_installed) {

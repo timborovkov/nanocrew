@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::Notify;
 
 use super::docker::{did_not_start, unavailable};
+use super::starting::{Stage, Start};
 use super::{CommandOutput, Entry, Folder, Kind, Page};
 
 /// Stands in for Docker in tests.
@@ -72,9 +73,15 @@ impl Fake {
         Ok(())
     }
 
-    pub async fn start(&self) -> laravel::Result<()> {
-        self.check()?;
+    /// Like Docker, there's nothing to do when it's on.
+    pub async fn start(&self, start: &Start<'_>) -> laravel::Result<()> {
+        if self.is_running() {
+            return self.check();
+        }
+
+        start.is(Stage::Starting);
         let _held = self.starts.lock().await;
+        self.check()?;
         self.set_running(true);
 
         Ok(())
