@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
+import { keep, kept } from '@/lib/kept';
+
 export const THEMES = ['system', 'light', 'dark'] as const;
 
 export type Theme = (typeof THEMES)[number];
@@ -7,7 +9,7 @@ export type Theme = (typeof THEMES)[number];
 const listeners = new Set<() => void>();
 
 function read(): Theme {
-    const saved = localStorage.getItem('theme');
+    const saved = kept('localStorage', 'theme');
 
     return THEMES.find((theme) => theme === saved) ?? 'system';
 }
@@ -41,7 +43,7 @@ export function useTheme(): [Theme, (theme: Theme) => void] {
     return [
         theme,
         (choice) => {
-            localStorage.setItem('theme', choice);
+            keep('localStorage', 'theme', choice);
             apply();
         },
     ];
