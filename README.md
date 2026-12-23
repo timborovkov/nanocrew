@@ -20,12 +20,14 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
 - Connect other services through MCP servers, such as GitHub, Linear and Notion. Choose which nanos may use them, and when they ask you first
+- Or sign in with ChatGPT and let your nanos use your Go, Plus, Pro or Business plan
+- See which models your nanos used, how many tokens, and about what it cost, and what's left on an OpenRouter key
 
 Not built yet: chats with several nanos.
 
 ## Run it
 
-You need [Rust](https://rustup.rs), [Bun 1.5](https://bun.com), Docker, and an API key for a model provider or a server such as [Ollama](https://ollama.com).
+You need [Rust](https://rustup.rs), [Bun 1.5](https://bun.com), Docker, and an API key for a model provider, a ChatGPT plan, or a server such as [Ollama](https://ollama.com).
 
 ```sh
 git clone https://github.com/timborovkov/nanocrew && cd nanocrew
@@ -44,6 +46,16 @@ cargo run -- serve
 Open <http://localhost:8000> and sign up. The first account owns the install, and sign-up closes after that.
 
 Connect a model in Settings, under Models. For a default that everyone on the install can use, put a key in `.env` as `ANTHROPIC_API_KEY`, or change `AI_PROVIDER`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
+
+To use a ChatGPT plan, choose ChatGPT plan under Add provider and sign in. This uses OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source), which is a preview. OpenAI only sends you back to `127.0.0.1`, so if Nanocrew runs on another machine, your browser ends up at a page that can't load. Copy that page's address into Nanocrew to finish. A paid or hosted service built on Nanocrew needs OpenAI's approval first.
+
+### What it costs
+
+Settings, under Usage, counts every answer from a model. It starts with this version, so earlier work isn't there. An answer that was stopped or failed halfway may be missing or only partly counted, because the provider often doesn't say what it took.
+
+Costs are estimates. Nanocrew gets the public price list from [models.dev](https://models.dev) at most once a day and keeps the price an answer got. A model that isn't on the list yet is tried again for two weeks. Your provider's bill is what counts. What a ChatGPT plan covers is shown apart from what you spend.
+
+OpenRouter tells Nanocrew what's left on a key. The other providers don't tell a normal API key, and OpenAI doesn't let other apps see what's left of a ChatGPT plan, so for those you see what your nanos used.
 
 ### Give nanos more tools
 
@@ -128,6 +140,7 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - On Railway, `RAILWAY_SANDBOX_TOKEN` can change everything in its environment, so give Nanocrew a project of its own. Nanos never get the token, and their sandboxes are kept off the project's private network.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
 - Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again.
+- A ChatGPT sign-in is saved the same way, and only ever used for its owner's nanos. Remove it in Settings, under Models, or disconnect Nanocrew in ChatGPT's settings.
 - Only the first account can connect a model server on Nanocrew's own network, such as Ollama on localhost. Others need a public `https://` address.
 - Nanocrew controls Docker, which is effectively root on the machine it runs on. Don't expose it to the internet without HTTPS in front.
 
