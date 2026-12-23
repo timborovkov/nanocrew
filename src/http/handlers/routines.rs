@@ -29,8 +29,20 @@ pub struct EditRoutine {
     pub to_telegram: Sometimes<bool>,
 }
 
-pub async fn store(nano: Nano, Valid(input): Valid<NewRoutine>) -> laravel::Result<Redirect> {
-    let saved = routines::add(&nano, &input.name, &input.instruction, &input.when, Author::Owner).await?;
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    nano: Nano,
+    Valid(input): Valid<NewRoutine>,
+) -> laravel::Result<Redirect> {
+    let saved = routines::add(
+        &nano,
+        &user,
+        &input.name,
+        &input.instruction,
+        &input.when,
+        Author::Owner,
+    )
+    .await?;
 
     // A nano can't choose this, so it isn't part of adding one...
     if let (Saved::Done(routine), Some(true)) = (&saved, input.to_telegram) {

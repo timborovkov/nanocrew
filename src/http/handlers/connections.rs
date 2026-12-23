@@ -48,7 +48,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     Ok(inertia::render(
         "Settings/Connections",
         props! {
-            servers => connections::cards(user.id).await?,
+            servers => connections::cards(&user).await?,
             redirectAddress => sign_ins::redirect_address(),
         },
     ))
@@ -65,7 +65,7 @@ pub async fn store(
         .map_err(|reason| refused("address", reason))?;
     let name = input.name.unwrap_or_else(|| address.host.clone());
 
-    if connection_names::is_taken(user.id, &name, None).await? {
+    if connection_names::is_taken((&user).into(), &name, None).await? {
         return Err(refused("name", NAME_IS_TAKEN));
     }
 

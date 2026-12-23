@@ -10,7 +10,7 @@ use laravel::db::{self, values};
 use crate::actions::approvals;
 use crate::actions::transcripts::{SET_ASIDE, Transcript, declined};
 use crate::actions::unread_tools;
-use crate::models::{Nano, Run, RunStatus};
+use crate::models::{Nano, Person, Run, RunStatus};
 use crate::services::approvals::Declared;
 
 const MESSAGES: &str = "agent_conversation_messages";
@@ -342,11 +342,14 @@ pub struct Elsewhere {
     pub version: Option<String>,
 }
 
-/// The calls other runs of this nano still wait on.
+/// The calls that this nano's other runs for the same person still wait on. What it asked someone else
+/// says nothing about this person's answer, and isn't for the model that checks for them.
 pub async fn elsewhere(nano: &Nano, run: &Run) -> laravel::Result<Vec<Elsewhere>> {
     let mut calls = Vec::new();
 
-    for other in open(nano).await?.into_iter().filter(|other| other.id != run.id) {
+    let theirs = |other: &Run| other.id != run.id && Person::from(other) == Person::from(run);
+
+    for other in open(nano).await?.into_iter().filter(theirs) {
         if let Some(step) = Step::load(nano, other.waits_in.unwrap_or_default()).await? {
             let is_marked = other.outside || unread_tools::were_told(&[other.id]).await?;
             let is_owners = other.is_owners_words() && !is_marked;
