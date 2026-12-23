@@ -158,7 +158,7 @@ async fn a_refusal_is_never_quoted(_app: Application) {
             client::response().status(403).body("something private")
         })
         .prevent_stray_requests();
-    let sandbox = railway(Some(TOKEN)).expect("on");
+    let sandbox = railway();
 
     let error = sandbox.start("nano-1").await.expect_err("it was refused").to_string();
 
@@ -173,7 +173,7 @@ async fn a_token_that_stopped_working_is_replaced(_app: Application) -> laravel:
             .body("{\"type\":\"stdout\",\"seq\":1,\"data\":\"Y29udGFpbmVy\"}\n{\"type\":\"exit\",\"exitCode\":0}\n"),
     );
     let http = fake("RUNNING", logs);
-    let sandbox = railway(Some(TOKEN)).expect("on");
+    let sandbox = railway();
 
     assert!(sandbox.is_running("nano-1").await?);
 
