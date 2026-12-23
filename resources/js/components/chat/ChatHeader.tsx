@@ -57,13 +57,15 @@ export default function ChatHeader({ nano, chat, openPanel, onOpenPanel }: Props
     );
 }
 
-function statusOf(nano: Nano, { approvals, working }: Chat): Status {
+function statusOf(nano: Nano, { cards, working }: Chat): Status {
     if (nano.archived_at) {
         return 'Archived';
     }
 
-    if (approvals.length > 0) {
-        return wantsTakeover(approvals) ? 'Needs you' : 'Needs your OK';
+    if (cards.length > 0) {
+        return cards.every(({ questions }) => wantsTakeover(questions))
+            ? 'Needs you'
+            : 'Needs your OK';
     }
 
     return working ? 'Working' : 'Ready';

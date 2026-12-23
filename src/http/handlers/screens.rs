@@ -9,7 +9,7 @@ use laravel::{task, url};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, interval, sleep_until, timeout};
 
-use crate::actions::approvals;
+use crate::actions::{approvals, waiting};
 use crate::models::{Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
@@ -146,6 +146,7 @@ async fn use_screen(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox) -> l
     // Otherwise the browser would start again without them, and once more for the nano's next step...
     sandbox.block_hosts(&nano.sandbox, approvals::blocked_hosts(nano).await?);
     sandbox.start(&nano.sandbox).await?;
+    waiting::browser_taken(nano).await?;
 
     pass_on(socket, nano, sandbox, true).await
 }

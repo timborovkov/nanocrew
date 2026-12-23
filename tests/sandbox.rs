@@ -11,7 +11,7 @@ use app::actions::nanos;
 use app::config::services::SandboxConfig;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
 use app::services::approvals::{Rule, Standing};
-use app::services::sandbox::{Act, Kind, Sandbox, Screen, Target};
+use app::services::sandbox::{Act, Kind, PageMark, Sandbox, Screen, Target};
 use laravel::stream::{StreamExt, TryStreamExt};
 use laravel::testing::prelude::*;
 
@@ -479,6 +479,80 @@ async fn an_approved_action_stays_on_the_site_it_was_for() -> laravel::Result<()
 
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
+async fn stopping_never_hangs_when_something_starts_meanwhile() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let name = new_name();
+    sandbox.run(&name, "true").await?;
+
+    // Not through the sandbox, which wouldn't start it before it has stopped...
+    let start_again = || async {
+        loop {
+            let _ = tokio::process::Command::new("docker")
+                .args(["start", &name])
+                .output()
+                .await;
+        }
+    };
+    let stopped = tokio::select! {
+        stopped = tokio::time::timeout(Duration::from_secs(30), sandbox.interrupt(&name)) => stopped,
+        () = async { tokio::join!(start_again(), start_again(), start_again()); } => unreachable!("they never end"),
+    };
+    let after = sandbox.run(&name, "true").await;
+    sandbox.destroy(&name).await?;
+    stopped.expect("stopping hung")?;
+    after?;
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_page_is_known_by_its_address_and_what_is_on_it() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let name = new_name();
+    let home = "http://127.0.0.1:8000/";
+
+    let off = sandbox.page_now(&name).await?;
+    let was_started = sandbox.is_running(&name).await?;
+    sandbox.run(&name, SITE).await?;
+    let blank = sandbox.page_now(&name).await?;
+
+    let page = sandbox.open_page(&name, home).await?;
+    let reference = target(&page.controls, "Search");
+    let look = async || -> laravel::Result<Option<PageMark>> {
+        Ok(sandbox.page_now(&name).await?.and_then(|page| page.mark(&reference)))
+    };
+    let first = look().await?;
+    let again = look().await?;
+
+    let search = Target {
+        site: home,
+        reference: &reference,
+        label: "Search",
+    };
+    let typing = Act::Type {
+        text: "words",
+        submit: false,
+    };
+    sandbox.use_control(&name, &search, typing).await?;
+    let filled = look().await?;
+    sandbox.open_page(&name, "http://127.0.0.1:8000/next").await?;
+    let other = look().await?;
+    // Opening it again gives everything on it a new ref, so what was asked about is gone...
+    sandbox.open_page(&name, home).await?;
+    let back = look().await?;
+    sandbox.destroy(&name).await?;
+
+    assert!(off.is_none() && !was_started && blank.is_none());
+    assert!(first.is_some() && first == again);
+    assert!(!first.expect("a page").is_still(&filled.expect("a page"), false));
+    assert_eq!((other, back), (None, None));
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
 async fn enter_is_not_pressed_when_typing_fails() -> laravel::Result<()> {
     let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
     let name = new_name();
@@ -608,6 +682,7 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
             .to_vec(),
         outside: false,
         connected: Default::default(),
+        awaits_takeover: false,
     };
 
     sandbox.run(&name, PAGES).await?;

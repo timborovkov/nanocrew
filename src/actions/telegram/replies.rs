@@ -117,7 +117,25 @@ async fn open(account: &TelegramAccount, nano: &Nano) -> laravel::Result<Vec<Ope
 impl Open {
     /// Whether this run is what answers it, by itself or because the message joined it.
     fn is_answered_by(&self, run: &Run) -> bool {
-        self.run.id == run.id || self.run.status == RunStatus::Steered
+        // Before that was written down, a nano had only one run at work...
+        let joined = || self.run.status == RunStatus::Steered && self.run.joined.is_none_or(|id| id == run.id);
+
+        self.run.id == run.id || joined()
+    }
+
+    /// Whether its answer may still come, even though `ended` is over.
+    async fn is_going(&self, ended: &Run) -> laravel::Result<bool> {
+        let status = match self.run.joined {
+            Some(id) if self.run.status == RunStatus::Steered && id != ended.id => {
+                Run::find(id).await?.map(|run| run.status)
+            }
+            _ => Some(self.run.status),
+        };
+
+        Ok(matches!(
+            status,
+            Some(RunStatus::Queued | RunStatus::Running | RunStatus::Waiting)
+        ))
     }
 
     /// The message in the chat that this joined a run with, or zero if it started the run.
@@ -151,13 +169,13 @@ pub async fn answer(
     status: RunStatus,
     error: Option<&str>,
 ) -> laravel::Result<bool> {
-    let (going, over): (Vec<_>, Vec<_>) = open(account, nano).await?.into_iter().partition(|open| {
-        matches!(
-            open.run.status,
-            RunStatus::Queued | RunStatus::Running | RunStatus::Waiting
-        )
-    });
-    drop(going);
+    let mut over = Vec::new();
+
+    for open in open(account, nano).await? {
+        if !open.is_going(run).await? {
+            over.push(open);
+        }
+    }
 
     let ids: Vec<_> = over.iter().map(|open| open.request.id).collect();
     let answered: Vec<_> = over.into_iter().filter(|open| open.is_answered_by(run)).collect();

@@ -10,7 +10,7 @@ use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, r
 use super::skills as skill_list;
 use super::tools::{browser, files, pages, routines, skills};
 use crate::actions::approvals::Gate;
-use crate::actions::history::Slot;
+use crate::actions::history::{Slot, complete};
 use crate::actions::steering::{self, Steering};
 use crate::models::{Nano, Run, Trigger};
 use crate::services::sandbox::{Browser, Sandbox};
@@ -193,13 +193,11 @@ impl Agent for NanoAgent {
     }
 
     async fn prepare_step(&self, step: PendingStep) -> laravel::Result<PendingStep> {
-        let step = match self.earlier.take() {
-            Some(earlier) => {
-                let messages = earlier.before(step.messages());
-                step.replace_history(messages)
-            }
-            None => step,
+        let messages = match self.earlier.take() {
+            Some(earlier) => earlier.before(step.messages()),
+            None => complete(step.messages().to_vec()),
         };
+        let step = step.replace_history(messages);
 
         // Messages join next. The others only change what this step sends, so nothing they do
         // may end up in the history that this keeps...

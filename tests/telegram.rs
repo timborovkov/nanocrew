@@ -748,7 +748,10 @@ async fn a_stop_after_a_waiting_switch_is_for_both(app: Application) -> laravel:
 #[laravel::test]
 async fn a_stop_says_that_a_routine_still_waits(app: Application) -> laravel::Result<()> {
     let telegram = Telegram::start();
-    let _model = NanoAgent::fake().script([command("ls")]).prevent_stray_prompts();
+    let _model = NanoAgent::fake()
+        .script([command("ls")])
+        .script([command("pwd")])
+        .prevent_stray_prompts();
     let (user, nano) = install(false).await?;
     link(&nano, ADA).await?;
     app.post(format!("/nanos/{}/routines", nano.id))
@@ -764,7 +767,7 @@ async fn a_stop_says_that_a_routine_still_waits(app: Application) -> laravel::Re
     assert_eq!(telegram.last_text(), nothing);
     assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Waiting);
 
-    // A message that waits behind it does stop...
+    // What they asked for themselves does stop...
     hear(&app, &nano, telegram.text(ADA, "And then?")).await?;
     hear(&app, &nano, telegram.text(ADA, "/stop")).await?;
     assert_eq!(
@@ -1558,6 +1561,140 @@ async fn a_card_only_answers_the_calls_it_showed(app: Application) -> laravel::R
 }
 
 #[laravel::test]
+async fn cards_wait_side_by_side(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([command("one")])
+        .reply("Hi.")
+        .script([command("two")])
+        .reply("Did one.")
+        .reply("Not two.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Do one")).await?;
+    let one = telegram.button("Allow once");
+
+    // It goes on with something else, and nothing they write is a yes...
+    hear(&app, &nano, telegram.text(ADA, "yes")).await?;
+    assert_eq!(telegram.last_text(), "Hi.");
+    assert!(sandbox.commands().is_empty());
+
+    hear(&app, &nano, telegram.text(ADA, "Do two")).await?;
+    let two = telegram.button("Deny");
+    assert!(telegram.last_text().contains("two") && !telegram.last_text().contains("one"));
+    assert!(telegram.calls("editMessageReplyMarkup").is_empty());
+
+    // Each button is for its own card, also the older one's...
+    hear(&app, &nano, telegram.press(ADA, &one)).await?;
+    assert_eq!(sandbox.commands(), ["one"]);
+    assert_eq!(telegram.last_text(), "Did one.");
+    let statuses: Vec<_> = runs_of(&nano).await?.iter().map(|run| run.status).collect();
+    assert_eq!(
+        statuses,
+        [RunStatus::Completed, RunStatus::Completed, RunStatus::Waiting]
+    );
+
+    hear(&app, &nano, telegram.press(ADA, &one)).await?;
+    hear(&app, &nano, telegram.press(ADA, &two)).await?;
+    assert_eq!(sandbox.commands(), ["one"]);
+    assert_eq!(telegram.last_text(), "Not two.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_that_joined_waiting_work_gets_that_works_answer(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let _model = NanoAgent::fake()
+        .script([
+            command("ls"),
+            Reply::call("remember", json!({ "fact": "Ada likes tea" })),
+        ])
+        .reply("Something else.")
+        .script([Reply::call("remember", json!({ "fact": "Bo likes milk" }))])
+        .reply("Both done.")
+        .prevent_stray_prompts();
+    let (user, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+    app::actions::approvals::set_rule(
+        user.id,
+        app::models::RuleKind::Tool,
+        "run_command",
+        app::models::Effect::Allow,
+    )
+    .await?;
+
+    runs::enqueue(&nano, Trigger::Message, "Look around").await?;
+    for _ in 0..500 {
+        if chat(&nano).await?["entries"].as_array().map_or(0, Vec::len) >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    deliver(&app, &telegram.text(ADA, "And say hi")).await;
+    app.tick("handle-telegram").await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+    send_all(&app).await?;
+    let runs = runs_of(&nano).await?;
+    assert_eq!(
+        [runs[0].status, runs[1].status],
+        [RunStatus::Waiting, RunStatus::Steered]
+    );
+    let allow = telegram.button("Allow once");
+
+    // Other work that ends first has nothing to do with it...
+    runs::enqueue(&nano, Trigger::Message, "And something else").await?;
+    settle(&nano).await?;
+    send_all(&app).await?;
+    assert!(!telegram.texts().contains(&"Something else.".to_owned()));
+
+    // ...and neither does what other work asks, so that card comes covered.
+    runs::enqueue(&nano, Trigger::Message, "And Bo").await?;
+    settle(&nano).await?;
+    send_all(&app).await?;
+    assert_eq!(telegram.last_text(), "A nano needs your answer.");
+
+    hear(&app, &nano, telegram.press(ADA, &allow)).await?;
+    assert_eq!(telegram.last_text(), "Both done.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_question_cut_off_by_a_restart_still_arrives(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([command("ls")])
+        .reply("Done.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+
+    deliver(&app, &telegram.text(ADA, "Look around")).await;
+    take_in(&app).await?;
+    settle(&nano).await?;
+    // The server died before it was written down that the run waits, and that it asked...
+    db::table("runs").update(db::values! { status: "running" }).await?;
+    TelegramOutgoing::query().delete().await?;
+    db::table("telegram_cards").delete().await?;
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+    send_all(&app).await?;
+
+    hear(&app, &nano, telegram.press(ADA, &telegram.button("Allow once"))).await?;
+    assert_eq!(sandbox.commands(), ["ls"]);
+    assert_eq!(telegram.last_text(), "Done.");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_card_closes_when_it_is_answered_in_the_app(app: Application) -> laravel::Result<()> {
     let telegram = Telegram::start();
     let _sandbox = app.swap(Sandbox::fake());
@@ -1573,7 +1710,7 @@ async fn a_card_closes_when_it_is_answered_in_the_app(app: Application) -> larav
     app.post(format!("/nanos/{}/approvals", nano.id))
         .acting_as(&user)
         .json(json!({
-            "message_id": asked["approvals_in"], "calls": [asked["approvals"][0]["id"]],
+            "message_id": asked["cards"][0]["message_id"], "calls": [asked["cards"][0]["questions"][0]["id"]],
             "approve": true, "always": false,
         }))
         .await

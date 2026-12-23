@@ -6,7 +6,7 @@ import { MESSAGE_BOX } from '@/lib/message';
 import type { Question } from '@/lib/types';
 
 /** Answers what a nano waits for. `messageId` is the message the calls are in. */
-export function useAnswer(nanoId: number, messageId: number | null, asked: Question[]) {
+export function useAnswer(nanoId: number, messageId: number, asked: Question[]) {
     const [sending, setSending] = useState(false);
 
     function answer(event: MouseEvent, approve: boolean, always = false) {
@@ -14,6 +14,7 @@ export function useAnswer(nanoId: number, messageId: number | null, asked: Quest
 
         router.post(
             `/nanos/${nanoId}/approvals`,
+            // A provider can use the calls' IDs again later, so say which message they're in...
             { message_id: messageId, calls: asked.map(({ id }) => id), approve, always },
             {
                 preserveScroll: true,

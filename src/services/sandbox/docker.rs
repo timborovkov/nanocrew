@@ -10,9 +10,9 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout_at};
 
-use super::CommandOutput;
 use super::railway::Railway;
 use super::starting::{Stage, Start};
+use super::{CommandOutput, STOP_LIMIT};
 use crate::config::services::SandboxConfig;
 
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;
@@ -28,7 +28,7 @@ const GRACE: Duration = Duration::from_secs(10);
 /// Keeps a container for each nano.
 pub struct Docker {
     pub config: SandboxConfig,
-    host: Host,
+    pub host: Host,
     /// Whether the image turned out to have no browser, the last time a computer started.
     lacks_browser: AtomicBool,
 }
@@ -205,6 +205,12 @@ impl Docker {
     pub async fn kill(&self, name: &str) -> laravel::Result<()> {
         if self.is_running(name).await? {
             self.docker(name, &["kill", name]).await?;
+            // Docker may answer before it's over, and the next command would go to a dying container...
+            let stopped = tokio::time::timeout(STOP_LIMIT, self.docker(name, &["wait", name])).await;
+            stopped.unwrap_or_else(|_| {
+                tracing::warn!(name, "a computer takes long to stop");
+                Ok(String::new())
+            })?;
         }
 
         Ok(())
@@ -361,7 +367,7 @@ impl Process {
     }
 }
 
-fn browser_volume(name: &str) -> String {
+pub(super) fn browser_volume(name: &str) -> String {
     format!("{name}-browser")
 }
 
