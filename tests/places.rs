@@ -208,7 +208,7 @@ async fn a_switch_waits_for_nanos_that_are_working(app: Application) -> laravel:
     assert_eq!(sandbox.place(), Place::Local);
     drop(working);
 
-    choose(&app, &owner, "railway").await.assert_redirect();
+    choose_next(&app, &owner, "railway").await.assert_redirect();
     assert_eq!(sandbox.place(), Place::Railway);
     idle(&runner, &nano).await;
     idle(&runner, &theirs).await;
