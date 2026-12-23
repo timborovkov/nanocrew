@@ -30,6 +30,7 @@ const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
     working: true,
     starting_computer: false,
     error: null,
+    note: null,
 });
 
 const said = (text: string): Entry => ({
