@@ -12,6 +12,7 @@ use app::models::{
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::runner::Runner;
 use app::services::sandbox::{Browser, Sandbox};
+use app::testing::owner;
 use laravel::ai::{self, Agent, Reply};
 use laravel::db::{self, values};
 use laravel::model::{create, update};
@@ -55,7 +56,7 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
 }
 
 async fn say(nano: &Nano, message: &str) -> laravel::Result<()> {
-    runs::enqueue(nano, Trigger::Message, message).await?;
+    runs::enqueue(nano, owner(nano).await?, Trigger::Message, message).await?;
 
     settle(nano).await
 }
@@ -114,7 +115,7 @@ fn open(address: &str) -> Reply {
 }
 
 async fn rule(user: &User, kind: RuleKind, value: &str, effect: Effect) -> laravel::Result<()> {
-    approvals::set_rule(user.id, kind, value, effect).await
+    approvals::set_rule(user, kind, value, effect).await
 }
 
 /// A provider of someone's own, for what the framework's fake can't do. `answer` gets each request
@@ -271,7 +272,7 @@ async fn a_change_while_the_checking_model_thinks_counts(app: Application) -> la
             .script([Reply::text("OK.")])
             .prevent_stray_prompts();
 
-        runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hi").await?;
         tokio::time::timeout(Duration::from_secs(8), was_asked)
             .await
             .expect("a check in time")
@@ -481,7 +482,7 @@ async fn a_message_can_carry_that_its_sender_read_outside_content(app: Applicati
         .await?;
         open_conversation(&receiver).await?;
 
-        runs::enqueue_carrying(&receiver, Trigger::Message, "Pay Bob", outside).await?;
+        runs::enqueue_carrying(&receiver, owner(&receiver).await?, Trigger::Message, "Pay Bob", outside).await?;
         settle(&receiver).await?;
 
         // It goes on to whoever this nano writes to...
@@ -500,7 +501,7 @@ async fn a_message_can_carry_that_its_sender_read_outside_content(app: Applicati
 #[laravel::test]
 async fn every_tool_is_declared_and_waits_until_the_rules_are_known(_app: Application) -> laravel::Result<()> {
     let (_, nano) = nano(ApprovalMode::Never).await?;
-    let agent = NanoAgent::new(nano.clone(), Browser::Ready);
+    let agent = NanoAgent::new(nano.clone(), Gate::new(owner(&nano).await?), Browser::Ready);
     let listed = serde_json::to_value(tools())?;
     let listed = listed.as_array().expect("a list");
 
@@ -518,7 +519,7 @@ async fn every_tool_is_declared_and_waits_until_the_rules_are_known(_app: Applic
         );
     }
 
-    let gate = Gate::default();
+    let gate = Gate::new(owner(&nano).await?);
     assert!(gate.holds("run_command", &json!({})) && gate.holds("recall_memory", &json!({})));
     gate.refresh(&nano).await?;
     assert!(!gate.holds("run_command", &json!({})));
@@ -654,7 +655,9 @@ async fn changing_an_instruction_decides_again_whose_it_is(_app: Application) ->
         after_outside,
         approved,
     };
-    let Saved::Done(routine) = routines::add(&nano, "Files", "One", &when, by(false, false)).await? else {
+    let Saved::Done(routine) =
+        routines::add(&nano, owner(&nano).await?, "Files", "One", &when, by(false, false)).await?
+    else {
         panic!("it wasn't saved");
     };
     assert!(!routine.written_after_outside);
@@ -705,7 +708,9 @@ async fn what_a_webhook_sent_is_checked_as_a_strangers_words(app: Application) -
             .script::<Reviewer>([Reply::text(ASK)])
             .prevent_stray_prompts();
         let when: When = serde_json::from_value(json!({ "kind": "manual" }))?;
-        let Saved::Done(routine) = routines::add(&nano, "Orders", "Count the orders", &when, by).await? else {
+        let Saved::Done(routine) =
+            routines::add(&nano, owner(&nano).await?, "Orders", "Count the orders", &when, by).await?
+        else {
             panic!("it wasn't saved");
         };
         let sent = webhooks::Sent {
@@ -1144,7 +1149,7 @@ async fn always_allow_saves_one_rule_for_what_was_shown(app: Application) -> lar
         waiting["cards"][0]["questions"][0]["arguments"]["address"],
         "https://example.com.evil.test/"
     );
-    assert_eq!(approvals::rules(user.id).await?.len(), 1);
+    assert_eq!(approvals::rules(&user).await?.len(), 1);
 
     Ok(())
 }
@@ -1242,7 +1247,7 @@ async fn a_block_added_while_a_card_waits_wins(app: Application) -> laravel::Res
         .assert_redirect();
 
     assert!(sandbox.commands().is_empty());
-    assert_eq!(approvals::rules(user.id).await?[0].effect, Effect::Block);
+    assert_eq!(approvals::rules(&user).await?[0].effect, Effect::Block);
 
     Ok(())
 }
@@ -1284,7 +1289,7 @@ async fn only_the_calls_that_need_the_owner_are_on_the_card(app: Application) ->
 
 /// Start a step whose first command takes a while, and wait until it's under way.
 async fn start_slow_step(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
-    runs::enqueue(nano, Trigger::Message, "Go").await?;
+    runs::enqueue(nano, owner(nano).await?, Trigger::Message, "Go").await?;
 
     under_way(nano, sandbox).await
 }
@@ -1621,7 +1626,7 @@ async fn always_ask_puts_the_owner_before_the_checking_model(app: Application) -
         .assert_redirect();
     assert_eq!(latest_run(&nano).await?.status, RunStatus::Completed);
     assert_eq!(sandbox.commands().len(), 2);
-    let rules = approvals::rules(user.id).await?;
+    let rules = approvals::rules(&user).await?;
     assert_eq!((rules.len(), rules[0].effect), (1, Effect::Allow));
 
     Ok(())
@@ -1649,10 +1654,10 @@ async fn always_allow_keeps_asking_about_the_sites_under_it(app: Application) ->
     );
 
     // Changing what's left to a block covers the site too, as any block does...
-    let under = approvals::rules(user.id).await?.pop().expect("a rule");
+    let under = approvals::rules(&user).await?.pop().expect("a rule");
     assert_eq!((under.value.as_str(), under.effect), ("*.example.com", Effect::Ask));
     approvals::change_rule(under, Effect::Block).await?;
-    let rules = approvals::rules(user.id).await?;
+    let rules = approvals::rules(&user).await?;
     assert_eq!(rules.len(), 1);
     assert_eq!(
         (rules[0].value.as_str(), rules[0].effect),
@@ -1668,10 +1673,10 @@ async fn always_allow_adds_nothing_under_an_ip_address(_app: Application) -> lar
 
     for host in ["127.0.0.1", "[::1]"] {
         rule(&user, RuleKind::Site, host, Effect::Ask).await?;
-        approvals::always_allow(user.id, Offer::Site { value: host.to_owned() }).await?;
+        approvals::always_allow(&user, Offer::Site { value: host.to_owned() }).await?;
     }
 
-    let rules = approvals::rules(user.id).await?;
+    let rules = approvals::rules(&user).await?;
     assert_eq!(rules.len(), 2);
     assert!(rules.iter().all(|rule| rule.effect == Effect::Allow));
 
@@ -1813,7 +1818,7 @@ async fn someone_can_manage_their_own_rules_and_nobody_elses(app: Application) -
         };
     }
 
-    let rules = approvals::rules(user.id).await?;
+    let rules = approvals::rules(&user).await?;
     assert_eq!(
         rules.iter().map(|rule| rule.value.as_str()).collect::<Vec<_>>(),
         ["example.com", "other.test:8443", "remember", "run_command"]
@@ -1824,7 +1829,7 @@ async fn someone_can_manage_their_own_rules_and_nobody_elses(app: Application) -
         .json(json!({ "effect": "block" }))
         .await
         .assert_redirect();
-    let changed = approvals::rules(user.id).await?;
+    let changed = approvals::rules(&user).await?;
     assert_eq!(changed.len(), 4);
     assert!(
         changed
@@ -1839,7 +1844,7 @@ async fn someone_can_manage_their_own_rules_and_nobody_elses(app: Application) -
         .await
         .assert_not_found();
     app.delete(&url).acting_as(&stranger).await.assert_not_found();
-    assert!(approvals::rules(stranger.id).await?.is_empty());
+    assert!(approvals::rules(&stranger).await?.is_empty());
 
     app.patch(&url)
         .acting_as(&user)
@@ -1848,7 +1853,7 @@ async fn someone_can_manage_their_own_rules_and_nobody_elses(app: Application) -
         .assert_redirect();
     assert_eq!(ApprovalRule::find_or_fail(rules[0].id).await?.effect, Effect::Block);
     app.delete(&url).acting_as(&user).await.assert_redirect();
-    assert_eq!(approvals::rules(user.id).await?.len(), 3);
+    assert_eq!(approvals::rules(&user).await?.len(), 3);
 
     app.put("/settings/approvals")
         .acting_as(&user)
@@ -2022,7 +2027,7 @@ async fn the_owner_answers_when_a_stranger_got_the_nano_to_ask_first(app: Applic
         .script::<Reviewer>([Reply::text(PASS)])
         .prevent_stray_prompts();
 
-    runs::enqueue_carrying(&nano, Trigger::Message, "A stranger's words", true).await?;
+    runs::enqueue_carrying(&nano, owner(&nano).await?, Trigger::Message, "A stranger's words", true).await?;
     settle(&nano).await?;
     say(&nano, "List my files").await?;
 

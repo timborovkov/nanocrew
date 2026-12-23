@@ -5,7 +5,7 @@ use laravel::model::{create, update};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::models::{Nano, Skill, SkillBefore, SkillFile, User};
+use crate::models::{Nano, Person, Skill, SkillBefore, SkillFile, User};
 use crate::services::feed::Feed;
 use crate::services::hidden::has_hidden;
 use crate::services::sandbox::Sandbox;
@@ -243,18 +243,19 @@ pub enum Saved {
 }
 
 /// All of a person's skills, by name.
-pub async fn of(user_id: u64) -> laravel::Result<Vec<Skill>> {
+pub async fn of(person: impl Into<Person>) -> laravel::Result<Vec<Skill>> {
     Skill::query()
-        .filter(Skill::user_id.eq(user_id))
+        .filter(Skill::user_id.eq(person.into().id()))
         .order_by(Skill::name.asc())
         .with(Skill::nanos)
         .get()
         .await
 }
 
-/// The skills a nano can use now, by name. This is the one place that says which.
-pub async fn usable(nano: &Nano) -> laravel::Result<Vec<Skill>> {
-    let all = of(nano.user_id).await?;
+/// The skills a nano can use now when it works for this person, by name. This is the one place that says
+/// which.
+pub async fn usable(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Vec<Skill>> {
+    let all = of(person).await?;
 
     Ok(all
         .into_iter()
@@ -262,13 +263,13 @@ pub async fn usable(nano: &Nano) -> laravel::Result<Vec<Skill>> {
         .collect())
 }
 
-/// A skill a nano can use, by its name. One that's off looks like it isn't there.
-pub async fn find(nano: &Nano, name: &str) -> laravel::Result<Option<Skill>> {
+/// A skill a nano can use for this person, by its name. One that's off looks like it isn't there.
+pub async fn find(nano: &Nano, person: impl Into<Person>, name: &str) -> laravel::Result<Option<Skill>> {
     let Some(name) = read_name(name) else {
         return Ok(None);
     };
 
-    Ok(usable(nano).await?.into_iter().find(|skill| skill.name == name))
+    Ok(usable(nano, person).await?.into_iter().find(|skill| skill.name == name))
 }
 
 /// What a change to a skill starts from.
@@ -299,12 +300,13 @@ pub fn others(skill: &Skill, nano: &Nano) -> Vec<String> {
 
 /// Save a new skill. One from GitHub is only as safe as its owner found it, so show it to them first.
 pub async fn add(
-    user_id: u64,
+    person: impl Into<Person>,
     contents: &Contents,
     author: Author,
     nanos: Nanos<'_>,
     source: Option<&Source>,
 ) -> laravel::Result<Saved> {
+    let user_id = person.into().id();
     let nano_ids = own_nanos(user_id, nanos.unwrap_or_default()).await?;
 
     let saved = db::transaction(async |_tx| {
@@ -568,7 +570,15 @@ async fn tidy(nano: &Nano, sandbox: &Sandbox, loading: &Skill, contents: &Conten
     let Ok(there) = sandbox.view_folder(&nano.sandbox, FOLDER).await else {
         return Ok(());
     };
-    let kept: Vec<_> = of(nano.user_id)
+    // Whoever's they are, because it may have loaded one for someone else...
+    let ids: Vec<u64> = there
+        .entries
+        .iter()
+        .filter_map(|entry| entry.name.strip_suffix(MARKER)?.rsplit_once('-')?.1.parse().ok())
+        .collect();
+    let kept: Vec<_> = Skill::query()
+        .filter(Skill::id.is_in(ids))
+        .get()
         .await?
         .iter()
         .filter(|skill| skill.id != loading.id || !contents.files.is_empty())
@@ -622,7 +632,7 @@ impl From<Skill> for Card {
 }
 
 pub async fn cards(user: &User) -> laravel::Result<Vec<Card>> {
-    Ok(of(user.id).await?.into_iter().map(Card::from).collect())
+    Ok(of(user).await?.into_iter().map(Card::from).collect())
 }
 
 pub async fn card(skill: &Skill) -> laravel::Result<Card> {
@@ -652,8 +662,8 @@ pub struct Choice {
     description: String,
 }
 
-pub async fn choices(nano: &Nano) -> laravel::Result<Vec<Choice>> {
-    Ok(usable(nano)
+pub async fn choices(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Vec<Choice>> {
+    Ok(usable(nano, person)
         .await?
         .into_iter()
         .map(|skill| Choice {

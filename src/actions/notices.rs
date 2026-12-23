@@ -14,7 +14,7 @@ const PREVIEW_CHARS: usize = 280;
 /// A run waits for its owner. Call it in the transaction that makes it wait.
 pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
     let run = Run::find_or_fail(run_id).await?;
-    let account = reachable(nano).await?;
+    let account = reachable(&run).await?;
 
     // Whoever wrote in Telegram gets the question there, wherever else they're looking...
     if let Some(account) = &account
@@ -27,7 +27,7 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
         return Ok(());
     }
 
-    let is_private = User::find_or_fail(nano.user_id).await?.private_notifications;
+    let is_private = User::find_or_fail(run.user_id).await?.private_notifications;
 
     if let Some(account) = account.filter(|account| account.notices) {
         cards::ask(&account, &run, nano, is_private).await?;
@@ -42,6 +42,7 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
     };
 
     push::queue(
+        &run,
         nano,
         &push::Notice {
             title: title(nano, "needs your answer", is_private),
@@ -55,7 +56,7 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
 /// A run is over. Call it last in the transaction that ends it, because by then it's clear which
 /// messages it answered.
 pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str>) -> laravel::Result<()> {
-    let account = reachable(nano).await?;
+    let account = reachable(run).await?;
 
     if let Some(account) = &account
         && replies::answer(run, nano, account, status, error).await?
@@ -102,7 +103,7 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
         return Ok(());
     }
 
-    let is_private = User::find_or_fail(nano.user_id).await?.private_notifications;
+    let is_private = User::find_or_fail(run.user_id).await?.private_notifications;
     let what = match (is_routine, error) {
         (true, None) => "A routine has something for you.",
         (true, Some(_)) => "A routine failed.",
@@ -126,6 +127,7 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
     }
 
     push::queue(
+        run,
         nano,
         &push::Notice {
             title: title(nano, run.routine_name.as_deref().unwrap_or("done"), is_private),
@@ -141,8 +143,8 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
 }
 
 /// Their Telegram account, unless they blocked the bot.
-async fn reachable(nano: &Nano) -> laravel::Result<Option<TelegramAccount>> {
-    let account = telegram::accounts::of(nano.user_id).await?;
+async fn reachable(run: &Run) -> laravel::Result<Option<TelegramAccount>> {
+    let account = telegram::accounts::of(run.user_id).await?;
 
     Ok(account.filter(|account| !account.blocked))
 }
