@@ -132,12 +132,16 @@ async fn history(nano: &Nano) -> laravel::Result<HashMap<u64, Vec<Past>>> {
     let mut history: HashMap<u64, Vec<Past>> = HashMap::new();
 
     for row in rows {
+        let status = serde_json::from_value(row.status.into())?;
         let reply = replies.remove(&row.id).map(|reply| shorten(&reply));
 
         history.entry(row.routine_id).or_default().push(Past {
             id: row.id,
-            status: serde_json::from_value(row.status.into())?,
-            result: row.error.or(reply).unwrap_or_default(),
+            result: match (status, reply, row.error) {
+                (RunStatus::Completed, Some(reply), Some(note)) => format!("{reply} {note}"),
+                (_, reply, error) => error.or(reply).unwrap_or_default(),
+            },
+            status,
             expired: row.expired,
             reached_limit: row.reached_limit,
             started_at: row.created_at,

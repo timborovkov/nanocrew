@@ -68,6 +68,11 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
         return Ok(());
     }
 
+    let (error, note) = if status == RunStatus::Completed {
+        (None, error)
+    } else {
+        (error, None)
+    };
     let came_to = match error {
         Some(error) => error.to_owned(),
         None => replies::said(nano, run.id, 0)
@@ -89,6 +94,9 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
                 ));
                 text.push("\n");
                 text.append(Rich::markdown(&came_to));
+                if let Some(note) = note {
+                    text.push(&format!("\n\n{note}"));
+                }
                 replies::send(account, nano, &text).await?;
                 replies::send_pages(account, nano, run.id, 0).await?;
 

@@ -250,6 +250,8 @@ export interface Chat {
     /** Whether its computer is starting, which can take minutes. */
     starting_computer: boolean;
     error: string | null;
+    /** Something to know about the latest run, though it did not fail. */
+    note: string | null;
 }
 
 export type ServerSignIn = 'none' | 'token' | 'header' | 'oauth';

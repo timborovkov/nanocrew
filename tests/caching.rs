@@ -116,15 +116,15 @@ fn anthropic(answers: Vec<Option<&'static str>>) -> (client::HttpFake, Arc<Mutex
     (fake, requests)
 }
 
-/// OpenRouter, which calls `ls` in the reply with this number, and says hi in the others.
-fn openrouter(calls_in: usize) -> (client::HttpFake, Arc<Mutex<Vec<Value>>>) {
+/// OpenRouter, which calls `ls` in its second reply, and says hi in the others.
+fn openrouter() -> (client::HttpFake, Arc<Mutex<Vec<Value>>>) {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&requests);
 
     let fake = client::fake().with("*", move |request: &Request| {
         let mut seen = seen.lock().expect("lock");
         seen.push(request.json::<Value>().expect("json"));
-        let choice = if seen.len() == calls_in {
+        let choice = if seen.len() == 2 {
             json!({ "delta": { "tool_calls": [{ "index": 0, "id": "call_1", "type": "function", "function": {
                 "name": "run_command", "arguments": "{\"command\":\"ls\"}",
             } }] }, "finish_reason": "tool_calls" })
@@ -340,49 +340,21 @@ async fn cached_tokens_are_counted_and_priced_as_what_they_are(app: Application)
 async fn openrouter_is_only_asked_where_it_has_to_be(app: Application) -> laravel::Result<()> {
     let ephemeral = json!({ "type": "ephemeral" });
 
-    for (model, later) in [("anthropic/claude-a", ephemeral), ("openai/gpt-a", json!(null))] {
+    for (model, mark) in [("anthropic/claude-a", ephemeral), ("openai/gpt-a", json!(null))] {
         let (_, nano) = nano(&app, Provider::OpenRouter, model).await?;
-        let (_provider, requests) = openrouter(2);
+        let (_provider, requests) = openrouter();
 
         for message in ["Hello", "Look around"] {
             runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, message).await?;
             settle(&nano).await?;
         }
 
-        // A single answer never pays for a mark that nothing will find...
         let requests = requests.lock().expect("lock");
         let marks: Vec<_> = requests.iter().map(|request| &request["cache_control"]).collect();
-        assert_eq!(marks, [&json!(null), &json!(null), &later]);
+        assert_eq!(marks, [&mark; 3]);
         // Its words are all there...
         assert_eq!(requests[1]["messages"][2]["content"], json!("Hi."));
     }
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn openrouter_is_still_asked_after_an_answer(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, Provider::OpenRouter, "anthropic/claude-a").await?;
-    update!(nano {
-        approval_mode: Some(ApprovalMode::Auto)
-    })
-    .await?;
-    app.post("/settings/approval-rules")
-        .acting_as(&user)
-        .json(json!({ "kind": "tool", "value": "run_command", "effect": "block" }))
-        .await
-        .assert_redirect();
-    let (_provider, requests) = openrouter(1);
-
-    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Look around").await?;
-    settle(&nano).await?;
-
-    let requests = requests.lock().expect("lock");
-    let marks: Vec<_> = requests
-        .iter()
-        .map(|request| request["cache_control"].is_object())
-        .collect();
-    assert_eq!(marks, [false, true]);
 
     Ok(())
 }

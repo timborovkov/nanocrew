@@ -228,8 +228,6 @@ impl Agent for NanoAgent {
     async fn prepare_step(&self, step: PendingStep) -> laravel::Result<PendingStep> {
         let is_last = step.is_final();
         self.on_last_turn.store(is_last, Ordering::Relaxed);
-        // After an answer or a check it starts counting again, with the result of a call...
-        let is_later = !step.is_first() || step.messages().last().is_some_and(|last| last.role == Role::Tool);
 
         let messages = match self.earlier.take() {
             Some(earlier) => earlier.before(step.messages()),
@@ -253,13 +251,8 @@ impl Agent for NanoAgent {
 
         // This goes by all that's sent, so only marks may come after it...
         let step = self.thinking.keep_valid(step).await;
-        let step = self.caching.mark_answers(step);
 
-        Ok(if is_later {
-            self.caching.mark_later_step(step)
-        } else {
-            step
-        })
+        Ok(self.caching.mark_answers(step))
     }
 }
 

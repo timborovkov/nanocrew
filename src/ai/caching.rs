@@ -37,21 +37,13 @@ impl Caching {
     /// Mark the instructions, and the end of each request, which moves along with the conversation.
     pub fn ask<A: Agent>(&self, prompt: PendingPrompt<A>) -> PendingPrompt<A> {
         match self {
-            // Those wait for `mark_later_step`...
-            Self::Automatic | Self::MarkedAtTheEnd(_) => prompt,
+            Self::Automatic => prompt,
             Self::Marked => prompt
                 .cache_instructions(true)
                 .provider_options(at_the_end("anthropic")),
-        }
-    }
-
-    /// Mark the end where that's the only mark, once a run is past its first step. The memories are
-    /// before it and change, so the next message rarely finds it, and a single answer would only pay
-    /// for the mark.
-    pub fn mark_later_step(&self, step: PendingStep) -> PendingStep {
-        match self {
-            Self::MarkedAtTheEnd(name) => step.with_provider_options(at_the_end(name)),
-            _ => step,
+            // The memories are before this mark, so only the next step finds it, not the next message. A
+            // chat with memories pays a little more for each single answer...
+            Self::MarkedAtTheEnd(name) => prompt.provider_options(at_the_end(name)),
         }
     }
 

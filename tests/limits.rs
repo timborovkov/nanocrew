@@ -13,7 +13,7 @@ use app::models::{
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::owner;
-use laravel::ai::{Agent, Reply, Usage};
+use laravel::ai::{Agent, AgentFake, Reply, Usage};
 use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
@@ -784,36 +784,87 @@ async fn a_yes_is_never_too_late(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Uses all steps, with this many calls that the rules turn down.
+fn blocked(calls: usize, answer: &str) -> AgentFake<NanoAgent> {
+    // Each refusal starts a new round with the model...
+    let fake = (0..calls).fold(NanoAgent::fake(), |fake, _| fake.script([lists_files()]));
+    let mut rest: Vec<_> = (calls + 1..MAX_STEPS)
+        .map(|_| Reply::call("recall_memory", json!({ "query": "tea" })))
+        .collect();
+    rest.push(Reply::text(answer));
+
+    fake.script(rest).prevent_stray_prompts()
+}
+
+async fn block_commands(app: &Application, user: &User) {
+    app.post("/settings/approval-rules")
+        .acting_as(user)
+        .json(json!({ "kind": "tool", "value": "run_command", "effect": "block" }))
+        .await
+        .assert_redirect();
+}
+
 #[laravel::test]
 async fn the_owner_hears_when_their_rules_stood_in_the_way(app: Application) -> laravel::Result<()> {
-    // One more or one less than half of what it tried...
-    for (blocked, is_told) in [(20, true), (19, false)] {
+    // One more or one less than half of what it tried. With an answer, it's no failure...
+    for (calls, answer, status, shown_as) in [
+        (20, "Not all of it.", RunStatus::Completed, Some("note")),
+        (19, "Not all of it.", RunStatus::Completed, None),
+        (20, "", RunStatus::Failed, Some("error")),
+    ] {
         let (user, nano) = nano(true).await?;
         app.swap(Sandbox::fake());
-        app.post("/settings/approval-rules")
-            .acting_as(&user)
-            .json(json!({ "kind": "tool", "value": "run_command", "effect": "block" }))
-            .await
-            .assert_redirect();
-        // Each refusal starts a new round with the model...
-        let fake = (0..blocked).fold(NanoAgent::fake(), |fake, _| fake.script([lists_files()]));
-        let mut rest: Vec<_> = (blocked + 1..MAX_STEPS)
-            .map(|_| Reply::call("recall_memory", json!({ "query": "tea" })))
-            .collect();
-        rest.push(Reply::text("I couldn’t do it."));
-        let _fake = fake.script(rest).prevent_stray_prompts();
+        block_commands(&app, &user).await;
+        let _fake = blocked(calls, answer);
 
         let run = runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
         settle(&nano).await?;
 
         let run = Run::find_or_fail(run.id).await?;
-        assert!(run.reached_limit);
-        assert_eq!(
-            run.error
-                .is_some_and(|error| error.contains("Settings, under Approvals")),
-            is_told
-        );
+        assert_eq!((run.status, run.reached_limit), (status, true));
+        let chat = chat(&nano).await?;
+        for place in ["note", "error"] {
+            let says_so = chat[place].to_string().contains("Settings, under Approvals");
+            assert_eq!(says_so, shown_as == Some(place), "{calls} {place}");
+            assert!(says_so || chat[place].is_null());
+        }
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn that_goes_with_what_a_routine_came_to(app: Application) -> laravel::Result<()> {
+    let _fake = blocked(20, SUMMARY);
+    let (mut user, nano) = nano(true).await?;
+    app.swap(Sandbox::fake());
+    block_commands(&app, &user).await;
+    notify(&app, &mut user).await?;
+    link(&user, &nano).await?;
+    app.post(format!("/nanos/{}/routines", nano.id))
+        .acting_as(&user)
+        .json(json!({
+            "name": "Tidy", "instruction": "Sort my files.", "when": { "kind": "manual" }, "to_telegram": true,
+        }))
+        .await
+        .assert_redirect();
+    let routine = routines::of(nano.id).await?.pop().expect("a routine");
+
+    routine_runs::start(&routine).await?;
+    settle(&nano).await?;
+
+    let sent = sent_to_telegram().await?;
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].starts_with(&format!(
+        "Ada: Tidy (reached its limit)\n{SUMMARY}\n\nMost of what it tried"
+    )));
+    assert_eq!(notices().await?[0]["title"], json!("Ada: Tidy (reached its limit)"));
+    let cards = serde_json::to_value(routine_cards::load(&nano).await?)?;
+    let result = cards[0]["runs"][0]["result"].as_str().expect("a result").to_owned();
+    assert!(
+        result.contains("Most of what it tried") && !result.starts_with("Most"),
+        "{result}"
+    );
 
     Ok(())
 }

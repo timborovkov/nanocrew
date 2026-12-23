@@ -53,7 +53,7 @@ const NO_ANSWER_AT_LIMIT: &str = "It reached the limit of what it can do in one 
 const CUT_OFF_AT_LIMIT: &str = "It reached the limit of what it can do in one go before it was finished. Write “go \
     on” to let it carry on.";
 
-/// Whatever it said, only the owner can do something about this.
+/// Goes with its answer too, because only the owner can do something about this.
 const BLOCKED_TO_THE_LIMIT: &str = "Most of what it tried was blocked, and it reached the limit of what it can do in one \
     go. Check your rules in Settings, under Approvals. Then write “go on” to let it carry on.";
 
@@ -71,7 +71,8 @@ impl SoFar {
         let is_blocked = self.refused * 2 > self.calls;
 
         Outcome::ReachedLimit {
-            problem: if is_blocked {
+            answered: problem.is_none(),
+            note: if is_blocked {
                 Some(BLOCKED_TO_THE_LIMIT)
             } else {
                 problem
@@ -82,9 +83,10 @@ impl SoFar {
 
 enum Outcome {
     Finished,
-    /// It used all its steps. The `problem` is what its owner has to know besides its answer.
+    /// It used all its steps. The note is for its owner, with its answer or instead of one.
     ReachedLimit {
-        problem: Option<&'static str>,
+        answered: bool,
+        note: Option<&'static str>,
     },
     NeedsApproval,
 }
@@ -508,10 +510,14 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 
     match outcome {
         Some(Ok(Outcome::Finished)) => finish(&run, &nano, RunStatus::Completed, None).await?,
-        Some(Ok(Outcome::ReachedLimit { problem })) => {
-            let status = problem.map_or(RunStatus::Completed, |_| RunStatus::Failed);
+        Some(Ok(Outcome::ReachedLimit { answered, note })) => {
+            let status = if answered {
+                RunStatus::Completed
+            } else {
+                RunStatus::Failed
+            };
             run.reached_limit = true;
-            finish(&run, &nano, status, problem).await?;
+            finish(&run, &nano, status, note).await?;
         }
         Some(Ok(Outcome::NeedsApproval)) => {
             let waiting = db::transaction(async |_tx| {

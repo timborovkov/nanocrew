@@ -85,6 +85,7 @@ pub struct Run {
     /// Nobody answered in time.
     #[default]
     pub expired: bool,
+    /// Why it failed. On a completed run, something its owner should know besides the answer.
     pub error: Option<String>,
     /// It used all the steps a run gets, so there may be work left.
     #[default]
