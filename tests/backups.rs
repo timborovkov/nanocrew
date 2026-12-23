@@ -76,7 +76,11 @@ impl Install {
 
     /// The database as it's on disk now, because the app has the old one open after a restore.
     async fn database(&self) -> laravel::Result<Connection> {
-        let url = format!("sqlite://{}?mode=ro", self.at("app/database.sqlite").display());
+        self.open(&self.at("app/database.sqlite")).await
+    }
+
+    async fn open(&self, database: &Path) -> laravel::Result<Connection> {
+        let url = format!("sqlite://{}?mode=ro", database.display());
 
         self.app
             .scope(async || {
@@ -491,7 +495,7 @@ async fn a_database_nanocrew_did_not_make_is_refused() -> laravel::Result<()> {
     fill(&install).await?;
     let database = changed(&install, "SELECT 1").await?;
     let page = db::query!(
-        install.database().await?,
+        install.open(&database).await?,
         "SELECT rootpage FROM sqlite_master WHERE type = 'index' AND tbl_name = 'runs' ORDER BY rootpage DESC"
     )
     .scalar::<i64>()
