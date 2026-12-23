@@ -9,6 +9,7 @@ use app::ai::NanoAgent;
 use app::models::{ModelConnection, Nano, Run, RunStatus, Trigger, Upload, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::owner;
 use futures_util::StreamExt;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
@@ -96,7 +97,7 @@ async fn reach(nano: &Nano, entries: usize) -> laravel::Result<()> {
 
 /// Start a run and wait until its command is going.
 async fn start_command(nano: &Nano) -> laravel::Result<()> {
-    runs::enqueue(nano, Trigger::Message, "Look around").await?;
+    runs::enqueue(nano, owner(nano).await?, Trigger::Message, "Look around").await?;
 
     reach(nano, 2).await
 }
@@ -152,8 +153,8 @@ async fn a_message_sent_during_a_command_joins_the_next_step(app: Application) -
         .prevent_stray_prompts();
 
     start_command(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "And say hi").await?;
-    runs::enqueue(&nano, Trigger::Message, "In French").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "And say hi").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "In French").await?;
 
     assert_eq!(queued(&nano).await?, 2);
 
@@ -186,11 +187,11 @@ async fn a_message_the_run_never_got_to_starts_its_own(_app: Application) -> lar
     let (_, nano) = nano().await?;
     let _fake = NanoAgent::fake().reply("One.").reply("Two.").prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "First").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "First").await?;
     settle(&nano).await?;
 
     // As if it arrived just after the last step began...
-    let late = runs::enqueue(&nano, Trigger::Message, "Second").await?;
+    let late = runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Second").await?;
     settle(&nano).await?;
 
     assert!(!late.steers);
@@ -208,11 +209,11 @@ async fn scheduled_work_does_not_take_in_messages(app: Application) -> laravel::
         .script([asks_to_list_files(), Reply::text("Report.")])
         .prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Recovery, "Write the report").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Recovery, "Write the report").await?;
 
     reach(&nano, 2).await?;
 
-    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hi").await?;
     sandbox.finish_command();
     settle(&nano).await?;
     drop(fake);
@@ -232,7 +233,7 @@ async fn a_joined_message_survives_a_crash_and_is_answered_once(app: Application
         .prevent_stray_prompts();
 
     start_command(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "And say hi").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "And say hi").await?;
     sandbox.finish_command();
 
     reach(&nano, 4).await?;
@@ -274,7 +275,7 @@ async fn a_message_joined_but_never_answered_gets_its_own_run(app: Application) 
     });
 
     start_command(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "And say hi").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "And say hi").await?;
     sandbox.finish_command();
     settle(&nano).await?;
 
@@ -292,8 +293,8 @@ async fn giving_up_on_a_run_releases_its_unanswered_messages(app: Application) -
     let runner = laravel::resolve::<Runner>().await?;
     let held = runner.reserve(nano.id).expect("a free nano");
 
-    runs::enqueue(&nano, Trigger::Message, "Look around").await?;
-    runs::enqueue(&nano, Trigger::Message, "And say hi").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Look around").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "And say hi").await?;
 
     // The run died, for the last time, right after taking the message in...
     let message_id = db::table("agent_conversation_messages")
@@ -341,10 +342,10 @@ async fn messages_sent_during_an_approval_are_answered_right_away(app: Applicati
         .reply("One file.")
         .prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "What's there?").await?;
     settle(&nano).await?;
     let message = Transcript::load(&nano).await?.latest_reply().expect("a message");
-    runs::enqueue(&nano, Trigger::Message, "One more thing").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "One more thing").await?;
     settle(&nano).await?;
 
     let calls = vec![
@@ -354,7 +355,7 @@ async fn messages_sent_during_an_approval_are_answered_right_away(app: Applicati
             .to_owned(),
     ];
 
-    assert!(runs::answer(&nano, message, &calls, true).await?);
+    assert!(runs::answer(&nano, owner(&nano).await?, message, &calls, true).await?);
     settle(&nano).await?;
 
     assert_eq!(
@@ -525,7 +526,7 @@ async fn files_reach_the_workspace_and_images_reach_the_model(app: Application) 
         .unwrap_or_default();
     assert!(!payload.contains("base64"));
 
-    runs::enqueue(&nano, Trigger::Message, "And now?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "And now?").await?;
     settle(&nano).await?;
 
     let requests = requests.lock().expect("lock");
@@ -599,7 +600,7 @@ async fn refuse_an_image(app: &Application, user: &User, nano: &Nano) -> laravel
     let error = chat(nano).await?["error"].as_str().unwrap_or_default().to_owned();
     assert!(error.contains("without the image"), "{error}");
 
-    runs::enqueue(nano, Trigger::Message, "Never mind").await?;
+    runs::enqueue(nano, owner(nano).await?, Trigger::Message, "Never mind").await?;
     settle(nano).await?;
 
     assert_eq!(statuses(nano).await?, [RunStatus::Failed, RunStatus::Completed]);
@@ -655,7 +656,7 @@ async fn a_command_alone_does_not_answer_a_joined_message(app: Application) -> l
     ]);
 
     start_command(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "And say hi").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "And say hi").await?;
     sandbox.finish_command();
     reach(&nano, 4).await?;
     sandbox.finish_command();
@@ -680,7 +681,7 @@ async fn a_reply_that_breaks_off_does_not_answer_a_joined_message(app: Applicati
     ]);
 
     start_command(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "And say hi").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "And say hi").await?;
     sandbox.finish_command();
     settle(&nano).await?;
 
@@ -705,7 +706,7 @@ async fn memory_goes_with_a_message_that_just_joined(app: Application) -> larave
     }
 
     start_command(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "What are zebras named?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "What are zebras named?").await?;
     sandbox.finish_command();
     reach(&nano, 4).await?;
     sandbox.finish_command();
@@ -761,8 +762,8 @@ async fn archiving_holds_messages_until_the_owner_writes_again(app: Application)
     let transcript = Transcript::load(&nano).await?;
     let calls: Vec<_> = transcript.pending_approvals().into_iter().map(|call| call.id).collect();
     let message = transcript.latest_reply().expect("a message");
-    assert!(runs::answer(&nano, message, &calls, true).await?);
-    runs::enqueue(&nano, Trigger::Message, "This one joins").await?;
+    assert!(runs::answer(&nano, owner(&nano).await?, message, &calls, true).await?);
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "This one joins").await?;
     sandbox.finish_command();
     reach(&nano, 4).await?;
     settle(&nano).await?;
@@ -798,7 +799,7 @@ async fn archiving_holds_messages_until_the_owner_writes_again(app: Application)
     assert_eq!(restored["queued"][0]["text"], "This one waits");
     assert_eq!(restored["queued"][0]["files"][0]["name"], "data.csv");
 
-    runs::enqueue(&nano, Trigger::Message, "Carry on").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Carry on").await?;
     settle(&nano).await?;
 
     assert_eq!(
@@ -823,7 +824,7 @@ async fn stopping_holds_messages_until_the_owner_writes_again(app: Application) 
     ]);
 
     start_command(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "This one joins").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "This one joins").await?;
     sandbox.finish_command();
     reach(&nano, 4).await?;
 
@@ -845,9 +846,9 @@ async fn stopping_holds_messages_until_the_owner_writes_again(app: Application) 
     assert_eq!(stopped["queued"][0]["text"], "This one waits");
     assert_eq!(stopped["queued"][0]["files"][0]["name"], "cat.png");
 
-    runs::enqueue(&nano, Trigger::Message, "Carry on").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Carry on").await?;
     settle(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "Thanks").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Thanks").await?;
     settle(&nano).await?;
 
     assert_eq!(
@@ -880,12 +881,12 @@ async fn a_failure_after_a_stop_does_not_start_the_stopped_messages(app: Applica
     let (_http, requests) = answer_with(vec![events(&calls_ls()), events(&calls_ls()), refuses("no")]);
 
     start_command(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "This one joins").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "This one joins").await?;
     sandbox.finish_command();
     reach(&nano, 4).await?;
     stop(&app, &user, &nano).await?;
 
-    runs::enqueue(&nano, Trigger::Message, "Carry on").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Carry on").await?;
     settle(&nano).await?;
 
     assert_eq!(
@@ -918,7 +919,7 @@ async fn a_message_without_a_model_waits_for_one(app: Application) -> laravel::R
         .await
         .assert_redirect();
     settle(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "Anyone there?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Anyone there?").await?;
     settle(&nano).await?;
 
     let failed = chat(&nano).await?;
@@ -934,9 +935,9 @@ async fn a_message_without_a_model_waits_for_one(app: Application) -> laravel::R
     db::table("model_connections")
         .update(db::values! { encrypted_key: key })
         .await?;
-    runs::enqueue(&nano, Trigger::Message, "Now?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Now?").await?;
     settle(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "Thanks").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Thanks").await?;
     settle(&nano).await?;
 
     assert_eq!(
@@ -987,7 +988,7 @@ async fn a_run_that_fails_during_a_stop_counts_as_stopped(app: Application) -> l
     let (_http, requests) = answer_with(vec![events(&calls_ls()), events(&calls_ls()), refuses("no")]);
 
     start_command(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "This one joins").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "This one joins").await?;
     sandbox.finish_command();
     reach(&nano, 4).await?;
     mark_stopping().await?;
@@ -1011,7 +1012,7 @@ async fn a_stopped_run_does_not_ask_for_approval(app: Application) -> laravel::R
     let runner = laravel::resolve::<Runner>().await?;
 
     let held = runner.reserve(nano.id).expect("a free nano");
-    runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "What's there?").await?;
     mark_stopping().await?;
     drop(held);
     runner.wake(nano.id)?;
@@ -1033,7 +1034,7 @@ async fn held_messages_are_read_before_newer_ones(app: Application) -> laravel::
     let sandbox = app.swap(Sandbox::fake_that_never_finishes());
     let fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "What's there?").await?;
     settle(&nano).await?;
 
     // It failed before the nano could read it...
@@ -1041,7 +1042,7 @@ async fn held_messages_are_read_before_newer_ones(app: Application) -> laravel::
         .await?
         .reserve(nano.id)
         .expect("a free nano");
-    let mut first = runs::enqueue(&nano, Trigger::Message, "First").await?;
+    let mut first = runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "First").await?;
     update!(first {
         status: RunStatus::Failed
     })
@@ -1061,8 +1062,8 @@ async fn held_messages_are_read_before_newer_ones(app: Application) -> laravel::
     ];
     let message = waiting["cards"][0]["message_id"].as_u64().expect("a message");
 
-    assert!(runs::answer(&nano, message, &calls, true).await?);
-    runs::enqueue(&nano, Trigger::Message, "Second").await?;
+    assert!(runs::answer(&nano, owner(&nano).await?, message, &calls, true).await?);
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Second").await?;
     sandbox.finish_command();
     settle(&nano).await?;
 
@@ -1082,7 +1083,7 @@ async fn stopping_a_requeued_run_lets_go_of_what_joined_it(app: Application) -> 
     let (_http, _) = answer_with(vec![events(&calls_ls()), events(&calls_ls())]);
 
     start_command(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "This one joins").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "This one joins").await?;
     sandbox.finish_command();
     reach(&nano, 4).await?;
     crash(&nano, 0).await?;
@@ -1091,7 +1092,7 @@ async fn stopping_a_requeued_run_lets_go_of_what_joined_it(app: Application) -> 
         .update(db::values! { status: "queued" })
         .await?;
 
-    runs::stop(&nano).await?;
+    runs::stop(&nano, owner(&nano).await?).await?;
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Stopped; 2]);
 
@@ -1105,7 +1106,7 @@ async fn stopping_leaves_other_work_in_the_queue(app: Application) -> laravel::R
     let (_http, _) = answer_with(vec![events(&calls_ls()), events(&says("Report."))]);
 
     start_command(&nano).await?;
-    runs::enqueue(&nano, Trigger::Recovery, "Write the report").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Recovery, "Write the report").await?;
     stop(&app, &user, &nano).await?;
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Stopped, RunStatus::Completed]);
@@ -1189,7 +1190,7 @@ async fn the_crew_list_shows_replies_without_markdown(app: Application) -> larav
         .reply("## Plan\n\nSee **[this](https://a.test)**.")
         .prevent_stray_prompts();
 
-    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hi").await?;
     settle(&nano).await?;
 
     app.get(format!("/nanos/{}", nano.id))
