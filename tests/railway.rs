@@ -1,7 +1,7 @@
 //! How nanos' computers behave as Railway Sandboxes, with Railway faked.
 
 use app::config::services::{RailwayConfig, SandboxConfig};
-use app::services::sandbox::Sandbox;
+use app::services::sandbox::{Browser, Sandbox};
 use laravel::http::client::{self, Client, Request};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -9,9 +9,13 @@ use serde_json::{Value, json};
 const TOKEN: &str = "the-project-token";
 
 fn railway(token: Option<&str>) -> Option<Sandbox> {
+    railway_on("none", token)
+}
+
+fn railway_on(network: &str, token: Option<&str>) -> Option<Sandbox> {
     let config = SandboxConfig {
         image: "debian:trixie-slim".to_owned(),
-        network: "none".to_owned(),
+        network: network.to_owned(),
         memory: "512m".to_owned(),
         cpus: "1".to_owned(),
         command_timeout: 5,
@@ -57,6 +61,27 @@ fn fake(status: &'static str, logs: client::Sequence) -> client::HttpFake {
 async fn without_a_token_nothing_changes(_app: Application) {
     assert!(railway(None).is_none());
     assert!(railway(Some("")).is_none());
+}
+
+#[laravel::test]
+async fn nanos_have_a_browser_until_their_image_turns_out_to_lack_one(_app: Application) {
+    let http = fake(
+        "RUNNING",
+        client::sequence().push(client::response().body(
+            "{\"type\":\"stdout\",\"seq\":1,\"data\":\"c2hhMjU2OmFiYyB7fQ==\"}\n{\"type\":\"exit\",\"exitCode\":0}\n",
+        )),
+    );
+    let offline = railway(Some(TOKEN)).expect("on");
+    let online = railway_on("bridge", Some(TOKEN)).expect("on");
+
+    assert_eq!(offline.browser().await, Browser::Offline);
+    assert_eq!(online.browser().await, Browser::Ready);
+    http.assert_nothing_sent();
+
+    // The image says it has none. The rest of starting the computer isn't faked...
+    let _ = online.run("nano-1", "true").await;
+
+    assert_eq!(online.browser().await, Browser::Missing);
 }
 
 #[laravel::test]
