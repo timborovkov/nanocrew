@@ -8,7 +8,7 @@ docker compose exec nanocrew nanocrew backup
 
 This saves one file and prints where it is. Nanocrew can keep running. In the file are:
 
-- the database, as it was at one moment
+- the database, as it was at one moment, with your chats and your nanos' pages, their versions and pictures
 - the files you sent to nanos
 - the key that saved API keys are encrypted with
 - each nano's own files, from `/workspace`
@@ -44,6 +44,8 @@ docker compose up --detach --wait
 
 Everything is unpacked and checked before anything changes, so you need free space for the backup twice. A backup that's damaged, or has files Nanocrew wouldn't have put there, is refused. Still, restore only your own: a backup decides who can log in, and what your nanos do.
 
+Links to pages come back as they were too. If you stopped sharing a page after the backup, its old link works again, so turn it off once more.
+
 A backup from an older version works too. Its database is updated when Nanocrew starts. One from a newer version is refused.
 
 ### The new machine takes over
@@ -66,13 +68,13 @@ docker compose up --detach --wait
 
 Nanos you created after the backup are gone then, but their computers aren't. The command lists those, so you can delete them yourself. The replaced computers are deleted, and with them what their browsers were signed in to.
 
-This also works when the database is damaged. The damaged one is kept beside the new one, as `database.sqlite.damaged-…`, and so is its key. Nanocrew can't tell then which computers its nanos had, so it leaves them all alone and says how to find them.
+This also works when the database is damaged. The damaged one is kept beside the new one, as `database.sqlite.damaged-…`, and so is its key. Nanocrew can't tell then which computers its nanos had, so it leaves them all alone and says how to find them. As long as the damaged one is there, later restores keep the computers they replace too, and name them.
 
 ### If it's cut off
 
 You have either everything from before or everything from the backup, never a mix. Nanocrew doesn't start while a restore runs. After one that was killed, it starts with whichever is in place.
 
-Restore again if it didn't get that far. What was left behind is in `storage/app`: a folder called `.unfinished-…` or `.restoring`, which can hold a copy of your data. There can also be volumes for the nanos it was unpacking. The next restore removes all of it, and Nanocrew already deletes the copy in `.unfinished-…` when it starts. Don't delete the folders yourself: they say which volumes to remove, and `.restoring` can hold the key.
+Restore again if it didn't get that far. What was left behind is in `storage/app`: a folder called `.unfinished-…`, `.restoring` or `.replaced-…`, which can hold a copy of your data. There can also be volumes for the nanos it was unpacking. The next restore removes all of it, and Nanocrew already deletes the copy in `.unfinished-…` when it starts. Don't delete the folders yourself: they say which volumes to remove, and `.restoring` can hold the key. If you ever have to move that key yourself, rename the `app.key` that's there first, so it isn't overwritten.
 
 A restore never deletes a key. If the backup brings another one, yours is kept as `app.key.old-…` in `storage/app`. Without it, nothing that was encrypted before can be read, so keep it as long as you have older backups or a damaged database from then.
 

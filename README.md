@@ -17,6 +17,7 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - A nano keeps working if you close the tab, and picks up again if the server restarts
 - Send more messages while it works and it reads them at its next step, or stop it
 - Give a nano routines: work it does on a schedule, or when another app calls a webhook. Set them up yourself or ask in the chat
+- Nanos make pages: reports, dashboards and status boards that they keep up to date, also from a routine. Go back to an older version, print one, or share it with a link that you can turn off
 - Write skills: steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`. Ask a nano to save what it just did as a skill, or add one from a public GitHub repository after reading all of it
 - Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
@@ -152,6 +153,7 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
 - A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.
 - Connected services can read what a nano sends them, and what they send back is written by others. It's marked as untrusted, like web pages. A tool that's new or that changed asks you again, whatever you allowed before. What tools say about themselves is written by others too, so read it on the connection's page. Until you've looked at a tool as it is now, a nano that has it also asks before it saves to memory or writes a routine or skill on Ask, and the checking model looks at it on Auto.
+- Only you can share a page. Its link shows the version you shared, until you share another one or choose to keep it up to date. Then whatever the nano saves is public at once, before you see it. Anyone who gets the link can read the page, so turn it off when you’re done.
 - Connections only go to addresses on the internet. To let the first account use a server on your own network, set `CONNECTIONS_ON_OWN_NETWORK=true` in `.env`.
 - Signing in to a service sends you back to `APP_URL`, so set that to the address you open Nanocrew at.
 - What you and your nanos write in Telegram goes through Telegram's servers, where it isn't end-to-end encrypted. Whoever can open your Telegram can write to your nanos and answer their questions, so lock it and unlink it if you lose a device. What you forward there counts as a stranger's words. Files you send yourself count as yours, so say so or forward them if they aren't.

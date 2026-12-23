@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::connections::Connections;
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
 use super::skills as skill_list;
-use super::tools::{browser, files, routines, skills};
+use super::tools::{browser, files, pages, routines, skills};
 use crate::actions::approvals::Gate;
 use crate::actions::history::Slot;
 use crate::actions::steering::{self, Steering};
@@ -90,10 +90,19 @@ impl NanoAgent {
             routines::list_routines,
             routines::change_routine,
             routines::delete_routine,
+            pages::make_page,
+            pages::change_page,
+            pages::list_pages,
+            pages::look_at_page,
             skills::use_skill,
             skills::save_skill,
             skills::change_skill,
         ];
+
+        // The server gets the picture, so a nano without a network mustn't have this one...
+        if self.browser != Browser::Offline {
+            tools.push(pages::save_picture::tool());
+        }
 
         if self.browser == Browser::Ready {
             tools.push(browser::open_page::tool());

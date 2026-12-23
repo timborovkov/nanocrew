@@ -97,6 +97,7 @@ pub async fn show(
     user.authorize(NanoPolicy::manage, &nano).await?;
 
     let chat = actions::chats::load(&nano).await?;
+    let carded = chat.pages();
     let looked_at = nano.clone();
     let planned = nano.clone();
     let memories = actions::memories::own(&nano).await?;
@@ -117,6 +118,7 @@ pub async fn show(
             }),
             routines => inertia::optional(async move || actions::routine_cards::load(&planned).await),
             memories => memories,
+            pages => actions::pages::list(nano.id, &carded).await?,
             memoryFitsShared => memory_fits_shared,
             nanoUsage => actions::usage::of_nano(&nano).await?,
             accountApprovalMode => user.approval_mode,

@@ -4,7 +4,7 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
 
-        <script>
+        <script nonce="{{ csp_nonce() }}">
             // Runs before the first paint, so a light page never flashes dark...
             (() => {
                 const choice = localStorage.getItem('theme') ?? 'system';

@@ -3,10 +3,12 @@ import {
     BookOpenIcon,
     CameraIcon,
     ClockIcon,
+    FileChartColumnIcon,
     FileTextIcon,
     FolderIcon,
     GlobeIcon,
     HandIcon,
+    ImageIcon,
     PlugIcon,
     SquareTerminalIcon,
     WrenchIcon,
@@ -15,8 +17,10 @@ import type { LucideIcon } from 'lucide-react';
 
 import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolText } from '@/components/chat/ToolLine';
+import PageCard from '@/components/pages/PageCard';
 import Screenshot from '@/components/Screenshot';
 import { Spinner } from '@/components/ui/spinner';
+import { savedPage } from '@/lib/pages';
 import {
     describeTool,
     lineCount,
@@ -48,6 +52,11 @@ const ICONS: Record<string, LucideIcon> = {
     change_routine: ClockIcon,
     delete_routine: ClockIcon,
     list_routines: ClockIcon,
+    make_page: FileChartColumnIcon,
+    change_page: FileChartColumnIcon,
+    look_at_page: FileChartColumnIcon,
+    list_pages: FileChartColumnIcon,
+    save_picture: ImageIcon,
     use_skill: BookOpenIcon,
     save_skill: BookOpenIcon,
     change_skill: BookOpenIcon,
@@ -66,15 +75,17 @@ interface Props {
     startingComputer: boolean;
 }
 
-export default function ToolBlock({
-    nanoId,
-    use,
-    services,
-    asked,
-    held,
-    working,
-    startingComputer,
-}: Props) {
+export default function ToolBlock(props: Props) {
+    const page = savedPage(props.use);
+
+    return page ? (
+        <PageCard id={page} made={props.use.tool === 'make_page'} />
+    ) : (
+        <Call {...props} />
+    );
+}
+
+function Call({ nanoId, use, services, asked, held, working, startingComputer }: Props) {
     const view = describeTool(use, services, asked?.entry, asked?.skill);
     const icon = view.call ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
     const isWaiting = Boolean(asked) || held;

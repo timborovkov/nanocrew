@@ -20,7 +20,7 @@ if [ -s "$ready/app.key" ] && [ ! -e "$ready/database.sqlite" ]; then
     old="storage/app/app.key.old-$(date +%Y%m%d-%H%M%S-%N)"
 
     if [ -s storage/app/app.key ] && ! cmp --quiet "$ready/app.key" storage/app/app.key; then
-        ln storage/app/app.key "$old"
+        ln storage/app/app.key "$old" || { echo "The old key can't be kept, so the restored one isn't in place yet. Rename storage/app/app.key yourself, and start again." >&2; exit 1; }
     fi
 
     mv "$ready/app.key" storage/app/app.key || { rm --force "$old"; exit 1; }
