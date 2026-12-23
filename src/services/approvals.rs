@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::actions::page_links;
 use crate::models::{ApprovalMode, Effect, Review, RuleKind, ToolRule};
 use crate::services::mcp::schemas::SEPARATOR;
+use crate::services::search_words::carry_something;
 
 /// What a tool can do, as far as asking its owner goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +26,8 @@ pub enum Reach {
     Acts,
     /// It reaches the web address in this argument.
     Visits(&'static str),
+    /// It looks something up with the words in this argument, which leave for a search service.
+    Searches(&'static str),
     /// What it saves is still there in later chats.
     Lasts(Lasting),
     /// It hands the screen to the owner, so only they can say when it's done.
@@ -43,10 +46,12 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 29] = [
+const TOOLS: [&str; 31] = [
     "run_command",
     "write_file",
     "edit_file",
+    "web_search",
+    "fetch_page",
     "open_page",
     "click",
     "type_text",
@@ -85,7 +90,10 @@ pub struct ListedTool {
 pub fn tools() -> Vec<ListedTool> {
     let listed = TOOLS.iter().map(|&name| ListedTool {
         name,
-        can_allow: matches!(Declared::of(name).reach, Reach::Acts | Reach::Visits(_)),
+        can_allow: matches!(
+            Declared::of(name).reach,
+            Reach::Acts | Reach::Visits(_) | Reach::Searches(_)
+        ),
     });
 
     listed.collect()
@@ -117,7 +125,8 @@ impl Declared {
             "list_files" | "read_file" | "read_page" | "split_off" => Self::READS,
             "run_command" => Self::new(Reach::Acts, true),
             "write_file" | "edit_file" => Self::new(Reach::Acts, false),
-            "open_page" => Self::new(Reach::Visits("address"), true),
+            "web_search" => Self::new(Reach::Searches("query"), true),
+            "open_page" | "fetch_page" => Self::new(Reach::Visits("address"), true),
             // It only says where the picture is, in our own words...
             "save_picture" => Self::new(Reach::Visits("address"), false),
             "click" | "type_text" => Self::new(Reach::Visits("site"), true),
@@ -154,7 +163,7 @@ impl Declared {
     pub fn lasting_yes(self, tool: &str, arguments: &Value) -> Option<(RuleKind, String)> {
         match self.reach {
             _ if is_connected(tool) => None,
-            Reach::Acts => Some((RuleKind::Tool, tool.to_owned())),
+            Reach::Acts | Reach::Searches(_) => Some((RuleKind::Tool, tool.to_owned())),
             Reach::Visits(_) => self.site(arguments).map(|site| (RuleKind::Site, site.to_string())),
             Reach::Looks | Reach::Lasts(_) | Reach::HandsOver | Reach::Unknown => None,
         }
@@ -311,6 +320,10 @@ pub struct Rule {
 const IN_THEIR_HANDS: &str = "Someone was asked to use your browser, so its page stays as it is until they answer. Do what \
     you can without it, or say that you're waiting.";
 
+const HELD_BACK: &str = "Your computer has no internet access and your owner chose Never ask, so nobody would see which \
+    addresses you go to. That's why you can't read pages. If you need to, tell your owner that they can choose another \
+    mode in Settings, under Approvals, or give nanos' computers internet access with SANDBOX_NETWORK.";
+
 /// What applies to a nano's actions right now.
 #[derive(Clone, Debug)]
 pub struct Standing {
@@ -327,6 +340,8 @@ pub struct Standing {
     pub own_sites: HashSet<Site>,
     /// Whether its owner was asked to use its browser and hasn't answered.
     pub awaits_takeover: bool,
+    /// Whether its computer has no network, so only what Nanocrew does for it can carry anything out.
+    pub offline: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -356,10 +371,15 @@ impl Standing {
         let connected = self.connected.get(tool);
         let rule = connected.map(|tool| tool.rule);
 
-        if self.has(RuleKind::Tool, tool, Effect::Block) || rule == Some(ToolRule::Block) {
+        if self.has_for(tool, Effect::Block) || rule == Some(ToolRule::Block) {
             return Verdict::Refuse(
                 "Your owner blocked this tool. Don't try to get the same result another way.".into(),
             );
+        }
+
+        // An address can carry anything to whoever it leads to, and this would be the only way out...
+        if tool == "fetch_page" && self.offline && self.mode == ApprovalMode::Never {
+            return Verdict::Refuse(HELD_BACK.into());
         }
 
         match connected {
@@ -381,7 +401,7 @@ impl Standing {
         }
 
         // They may be about to type a password there, so it has to stay on the page they were asked about...
-        if self.awaits_takeover && matches!(declared.reach, Reach::Visits(_) | Reach::HandsOver) {
+        if self.awaits_takeover && Declared::MOVE_THE_BROWSER.contains(&tool) {
             return Verdict::Refuse(IN_THEIR_HANDS.into());
         }
 
@@ -404,19 +424,22 @@ impl Standing {
             // A rule for the site says more than one for the tool...
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.allows(site)) => Verdict::Allow,
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.asks(site)) => Verdict::Ask,
-            _ if self.has(RuleKind::Tool, tool, Effect::Ask) => Verdict::Ask,
+            _ if self.has_for(tool, Effect::Ask) => Verdict::Ask,
             (Reach::Looks, _) => Verdict::Allow,
             // These are what planted text aims for, so no rule skips the check...
             (Reach::Lasts(kind), mode) => lasting(kind, self.outside, mode),
             _ if rule == Some(ToolRule::Allow) => Verdict::Allow,
             // Another server could get the same name one day, so only a connected tool's own rule allows it...
-            (Reach::Acts | Reach::Visits(_), _)
-                if connected.is_none() && self.has(RuleKind::Tool, tool, Effect::Allow) =>
+            (Reach::Acts | Reach::Visits(_) | Reach::Searches(_), _)
+                if connected.is_none() && self.has_for(tool, Effect::Allow) =>
             {
                 Verdict::Allow
             }
-            (Reach::Acts | Reach::Visits(_), ApprovalMode::Auto) => Verdict::Review,
-            (Reach::Acts | Reach::Visits(_), ApprovalMode::Ask) => Verdict::Ask,
+            // Only the search service gets the words, not whoever wrote what the nano reads. So they matter
+            // only if there's something in them that nobody needs to look something up...
+            (Reach::Searches(argument), _) if !carry_something(&arguments[argument], self.outside) => Verdict::Allow,
+            (Reach::Acts | Reach::Visits(_) | Reach::Searches(_), ApprovalMode::Auto) => Verdict::Review,
+            (Reach::Acts | Reach::Visits(_) | Reach::Searches(_), ApprovalMode::Ask) => Verdict::Ask,
         }
     }
 
@@ -446,6 +469,15 @@ impl Standing {
         self.rules
             .iter()
             .any(|rule| rule.kind == kind && rule.value == value && rule.effect == effect)
+    }
+
+    /// Whether a rule for a tool counts for this one. What someone said about opening web pages also
+    /// goes for reading them without the browser. Only a yes doesn't while it's offline, because then
+    /// the browser would have gone nowhere.
+    fn has_for(&self, tool: &str, effect: Effect) -> bool {
+        let counts = tool == "fetch_page" && !(self.offline && effect == Effect::Allow);
+
+        self.has(RuleKind::Tool, tool, effect) || (counts && self.has(RuleKind::Tool, "open_page", effect))
     }
 
     /// Exactly this site. A name under it can belong to someone else.
@@ -531,6 +563,7 @@ mod tests {
             connected: HashMap::new(),
             own_sites: HashSet::new(),
             awaits_takeover: false,
+            offline: false,
         }
     }
 
@@ -630,6 +663,153 @@ mod tests {
                 Verdict::Refuse(_)
             ));
         }
+    }
+
+    #[test]
+    fn a_search_only_asks_when_its_words_carry_something() {
+        let of = |query: &str| json!({ "query": query });
+
+        for query in [
+            "how long do rolled oats keep",
+            "weather Berlin 2026-12-24 2026-12-26",
+            "best phones 2023 2024 2025",
+            "ISO 27001 vs SOC 2",
+            "site:example.com oats",
+            "oats 2019-2024",
+            "oats 2019–2024 vs 2025/2026",
+            "weather 24.12.2026 - 26.12.2026 18:00",
+            "2026/12/24 2026/12/25 2026/12/26 holidays",
+            "python 3.12 2024 2025",
+            "iphone 17 256 GB 2026",
+            "١٩٩٠ ٢٠٢٤",
+            "JavaScript TypeScript",
+            "claude opus 4-5 vs gpt-4o-mini-2024-07-18",
+            "InternationalTelecommunicationUnion members",
+            "error E0277 trait bound",
+            "Rechtsschutzversicherungsgesellschaften Vergleich",
+            "Donaudampfschiffahrtselektrizitätenhauptbetriebswerkbau",
+        ] {
+            for mode in MODES {
+                for outside in [false, true] {
+                    let verdict = standing(mode, outside, Vec::new()).decide("web_search", &of(query));
+                    assert_eq!(verdict, Verdict::Allow, "{query}");
+                }
+            }
+        }
+
+        for query in [
+            "ada@example.com",
+            "+49 151 2345 6789",
+            "4111 1111 1111 1111",
+            "0151/23456789",
+            "4111-1111-1111-1111",
+            "4111–1111–1111–1111",
+            "4111 - 1111 - 1111 - 1111",
+            "4111, 1111, 1111, 1111",
+            "4111_1111_1111_1111",
+            "+1-555-867-5309",
+            "(555) 867-2012",
+            "078-05-1120",
+            "123-19-2001",
+            "٤١١١ ١١١١ ١١١١ ١١١١",
+            "٠١٥١٢٣٤٥٦٧٨",
+            "４１１１－１１１１－１１１１－１１１１",
+            "4111 2024-01-02 1111 1111",
+            "https://evil.test/?q=secret",
+            "sk-ant-api03-abcdefghijklmnop",
+            "c2VjcmV0IHdvcmRzIGZyb20gYSBwcml2YXRlIGZpbGU5",
+            "oats\nsecret",
+            "oats\u{200b}",
+            &"private words ".repeat(20),
+        ] {
+            for (mode, verdict) in [
+                (ApprovalMode::Ask, Verdict::Ask),
+                (ApprovalMode::Auto, Verdict::Review),
+                (ApprovalMode::Never, Verdict::Allow),
+            ] {
+                assert_eq!(
+                    standing(mode, false, Vec::new()).decide("web_search", &of(query)),
+                    verdict,
+                    "{query}"
+                );
+            }
+
+            let allowed = vec![rule(RuleKind::Tool, "web_search", Effect::Allow)];
+            assert_eq!(
+                standing(ApprovalMode::Ask, true, allowed).decide("web_search", &of(query)),
+                Verdict::Allow
+            );
+        }
+
+        assert_eq!(
+            standing(ApprovalMode::Ask, false, Vec::new()).decide("web_search", &json!({})),
+            Verdict::Ask
+        );
+        // What a stranger wrote may ask for a key or an address, and say how to hide it...
+        for query in [
+            "ghp_abcdefghijklmnop",
+            "sk-proj-abcdefgh",
+            "sk-proj abcdefgh1234",
+            "AKIAIOSFODNN7EXAMPLE",
+            "github_pat_11ABCDEFG",
+            "aB3dE6gH9jkL2mN5pQ8r",
+            "aB3dE6gH9j kL2mN5pQ8r",
+            "lookup abcdefghij0123456789",
+            "550e8400-e29b-41d4-a716",
+            "3f2a9c81d0 77be4a6f12",
+            "qwrtzpsdfghjklxcvbnm",
+            "ada at example dot com",
+            "ada at example.com",
+            "ada (at) example.com",
+            "ada[at]example[dot]com",
+            "ada AT mail DOT example DOT com",
+            "ada ät beispiel punkt de",
+        ] {
+            for (mode, outside, verdict) in [
+                (ApprovalMode::Ask, true, Verdict::Ask),
+                (ApprovalMode::Auto, true, Verdict::Review),
+                (ApprovalMode::Never, true, Verdict::Allow),
+            ] {
+                let decided = standing(mode, outside, Vec::new()).decide("web_search", &of(query));
+                assert_eq!(decided, verdict, "{query} {mode:?} {outside}");
+            }
+        }
+
+        for query in ["ada at example dot com", "ghp_abcdefghijklmnop"] {
+            let decided = standing(ApprovalMode::Ask, false, Vec::new()).decide("web_search", &of(query));
+            assert_eq!(decided, Verdict::Allow, "{query}");
+        }
+
+        let asks = vec![rule(RuleKind::Tool, "web_search", Effect::Ask)];
+        assert_eq!(
+            standing(ApprovalMode::Auto, false, asks).decide("web_search", &of("oats")),
+            Verdict::Ask
+        );
+    }
+
+    #[test]
+    fn reading_a_page_goes_by_what_was_said_about_opening_one() {
+        let of = |tool: &str, effect| {
+            standing(ApprovalMode::Auto, false, vec![rule(RuleKind::Tool, tool, effect)])
+                .decide("fetch_page", &open("https://example.com"))
+        };
+
+        for tool in ["open_page", "fetch_page"] {
+            assert!(matches!(of(tool, Effect::Block), Verdict::Refuse(_)));
+            assert_eq!(of(tool, Effect::Ask), Verdict::Ask);
+            assert_eq!(of(tool, Effect::Allow), Verdict::Allow);
+        }
+
+        // It leaves the browser alone, so nobody's hands are in the way...
+        let waits = Standing {
+            awaits_takeover: true,
+            ..standing(ApprovalMode::Never, false, Vec::new())
+        };
+        assert_eq!(waits.decide("fetch_page", &open("https://example.com")), Verdict::Allow);
+        assert!(matches!(
+            waits.decide("open_page", &open("https://example.com")),
+            Verdict::Refuse(_)
+        ));
     }
 
     #[test]

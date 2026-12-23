@@ -1,0 +1,582 @@
+use std::time::Instant;
+
+use html5gum::{DefaultEmitter, StartTag, Token, Tokenizer};
+use laravel::http::client::reqwest::Url;
+
+/// How deep a page may be nested. What's deeper counts as part of the last one, as in browsers.
+const MAX_DEPTH: usize = 256;
+
+/// With less than this in its main part, a page probably marks something else that way.
+const MIN_CHARS: usize = 200;
+
+/// The most text that's kept of a page, in bytes. It counts while the text is written, because a page
+/// can say in a few letters what takes thousands here.
+const MAX_TEXT: usize = 1_600_000;
+
+/// An address longer than this is of no use to anyone.
+const MAX_ADDRESS: usize = 2_000;
+
+/// How many links say where they lead. Working that out is what takes longest.
+const MAX_LINKS: usize = 20_000;
+
+/// A web page as someone would read it: no menus, scripts or anything that's hidden.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PageText {
+    pub title: String,
+    pub text: String,
+}
+
+/// Read a page's HTML. It goes through the page once and never builds a tree of it, so a hostile page
+/// can't make this slow or run out of stack. None if it isn't done by then.
+pub fn read(html: &str, address: &Url, until: Instant) -> Option<PageText> {
+    let mut emitter = DefaultEmitter::default();
+    // Without this, a script would be read as part of the page...
+    emitter.naively_switch_states(true);
+
+    let mut reader = Reader {
+        base: address.clone(),
+        open: Vec::new(),
+        too_deep: 0,
+        links: 0,
+        title: Text::default(),
+        main: Text::default(),
+        body: Text::default(),
+        all: Text::default(),
+    };
+
+    for (count, token) in Tokenizer::new_with_emitter(html, emitter).enumerate() {
+        let Ok(token) = token;
+
+        if count % 256 == 0 && Instant::now() > until {
+            return None;
+        }
+
+        match token {
+            Token::StartTag(tag) => reader.start(&tag),
+            Token::EndTag(tag) => reader.end(&tag.name),
+            Token::String(text) => reader.text(&String::from_utf8_lossy(&text)),
+            _ => {}
+        }
+    }
+
+    let Reader {
+        title, main, body, all, ..
+    } = reader;
+    let enough = |text: &Text| text.out.len() >= MIN_CHARS;
+    let text = if enough(&main) && main.out.len() >= body.out.len() / 4 {
+        main
+    } else if enough(&body) {
+        body
+    } else {
+        all
+    };
+
+    Some(PageText {
+        title: title.out,
+        text: text.out,
+    })
+}
+
+struct Reader {
+    base: Url,
+    open: Vec<Open>,
+    /// How many are open beyond `MAX_DEPTH`.
+    too_deep: usize,
+    links: usize,
+    title: Text,
+    /// What the page itself calls its main part.
+    main: Text,
+    /// Everything but menus and the like.
+    body: Text,
+    all: Text,
+}
+
+struct Open {
+    name: Vec<u8>,
+    link: Option<String>,
+    place: Place,
+}
+
+/// What something on a page belongs to, along with everything in it.
+#[derive(Clone, Copy, Default)]
+struct Place {
+    hidden: bool,
+    title: bool,
+    main: bool,
+    /// Menus, and what's around the content.
+    around: bool,
+    /// Where spaces and line breaks count.
+    exact: bool,
+}
+
+impl Reader {
+    fn place(&self) -> Place {
+        self.open.last().map(|open| open.place).unwrap_or_default()
+    }
+
+    /// Where an address on the page leads, unless it's too long to be any use.
+    fn resolve(&self, to: &str) -> Option<Url> {
+        let to = (to.len() <= MAX_ADDRESS).then(|| self.base.join(to).ok()).flatten()?;
+
+        (to.as_str().len() <= MAX_ADDRESS).then_some(to)
+    }
+
+    fn start(&mut self, tag: &StartTag<()>) {
+        let name: &[u8] = &tag.name;
+        let attribute = |name: &[u8]| {
+            let value = tag.attributes.get(name)?;
+
+            Some(String::from_utf8_lossy(value).trim().to_owned())
+        };
+        let before = self.place();
+        let role = attribute(b"role").unwrap_or_default();
+        let is_hidden = is_never_shown(name) || is_hidden(&attribute);
+
+        if name == b"base"
+            && let Some(base) = attribute(b"href").and_then(|to| self.resolve(&to))
+        {
+            self.base = base;
+        }
+
+        if !before.hidden && !is_hidden {
+            self.each(|text| text.start(name));
+        }
+
+        // The ones that need no end tag would stay open...
+        if is_void(name)
+            || (tag.self_closing && before.hidden)
+            || (has_optional_end(name) && !is_hidden && role.is_empty())
+        {
+            return;
+        }
+
+        if self.open.len() == MAX_DEPTH {
+            self.too_deep += 1;
+            return;
+        }
+
+        let link = attribute(b"href")
+            // One on the same page leads nowhere new...
+            .filter(|to| name == b"a" && !before.hidden && !is_hidden && !to.starts_with('#'))
+            .filter(|_| self.links < MAX_LINKS)
+            .and_then(|to| self.resolve(&to))
+            .filter(|to| ["http", "https"].contains(&to.scheme()))
+            .map(String::from);
+
+        if link.is_some() {
+            self.links += 1;
+            self.each(Text::start_link);
+        }
+
+        let is_main = before.main || matches!(name, b"main" | b"article") || role == "main";
+
+        self.open.push(Open {
+            name: name.to_vec(),
+            link,
+            place: Place {
+                hidden: before.hidden || is_hidden,
+                title: before.title || name == b"title",
+                main: is_main,
+                around: before.around
+                    || matches!(name, b"nav" | b"footer" | b"aside")
+                    || (name == b"header" && !is_main)
+                    || matches!(
+                        role.as_str(),
+                        "navigation" | "banner" | "contentinfo" | "complementary" | "search"
+                    ),
+                exact: before.exact || name == b"pre",
+            },
+        });
+    }
+
+    fn end(&mut self, name: &[u8]) {
+        if self.too_deep > 0 && !has_optional_end(name) {
+            self.too_deep -= 1;
+            return;
+        }
+
+        if !self.place().hidden {
+            self.each(|text| text.end(name));
+        }
+
+        let Some(at) = self.open.iter().rposition(|open| open.name == name) else {
+            return;
+        };
+
+        while self.open.len() > at {
+            if let Some(link) = self.open.last().and_then(|open| open.link.clone()) {
+                self.each(|text| text.end_link(&link));
+            }
+
+            self.open.pop();
+        }
+    }
+
+    fn text(&mut self, text: &str) {
+        let place = self.place();
+
+        if place.title {
+            // Later ones are in pictures...
+            if !place.hidden && self.title.out.is_empty() {
+                self.title.push(text, false);
+            }
+        } else if !place.hidden {
+            self.each(|kept| kept.push(text, place.exact));
+        }
+    }
+
+    /// Do something to every text that what comes now belongs to.
+    fn each(&mut self, change: impl Fn(&mut Text)) {
+        let place = self.place();
+
+        change(&mut self.all);
+
+        if !place.around {
+            change(&mut self.body);
+
+            if place.main {
+                change(&mut self.main);
+            }
+        }
+    }
+}
+
+/// Text with as few spaces and line breaks as it can do with.
+#[derive(Default)]
+struct Text {
+    out: String,
+    gap: Gap,
+    /// What goes before the next word, such as the dash of a list.
+    mark: &'static str,
+    link: Option<usize>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Gap {
+    #[default]
+    None,
+    Space,
+    Line,
+    Paragraph,
+}
+
+impl Text {
+    /// Add this, or as much of it as there's room for.
+    fn write(&mut self, text: &str) {
+        let room = MAX_TEXT.saturating_sub(self.out.len());
+
+        self.out.push_str(&text[..text.floor_char_boundary(room)]);
+    }
+
+    fn is_full(&self) -> bool {
+        self.out.len() >= MAX_TEXT
+    }
+
+    fn push(&mut self, text: &str, exact: bool) {
+        if self.is_full() {
+            return;
+        }
+
+        if exact {
+            if !text.trim().is_empty() || !self.out.is_empty() {
+                self.fill_gap();
+                self.write(text);
+            }
+
+            return;
+        }
+
+        for word in text.split_inclusive(char::is_whitespace) {
+            let trimmed = word.trim_end();
+
+            if !trimmed.is_empty() {
+                self.fill_gap();
+                self.write(trimmed);
+            }
+
+            if trimmed.len() < word.len() {
+                self.leave(Gap::Space);
+            }
+        }
+    }
+
+    fn fill_gap(&mut self) {
+        if !self.out.is_empty() {
+            self.write(match self.gap {
+                Gap::None => "",
+                Gap::Space => " ",
+                Gap::Line => "\n",
+                Gap::Paragraph => "\n\n",
+            });
+        }
+
+        self.write(self.mark);
+        self.gap = Gap::None;
+        self.mark = "";
+    }
+
+    fn leave(&mut self, gap: Gap) {
+        self.gap = self.gap.max(gap);
+    }
+
+    fn start(&mut self, name: &[u8]) {
+        self.leave(gap_around(name));
+
+        match name {
+            b"h1" => self.mark = "# ",
+            b"h2" => self.mark = "## ",
+            b"h3" => self.mark = "### ",
+            b"h4" | b"h5" | b"h6" => self.mark = "#### ",
+            b"li" => self.mark = "- ",
+            b"td" | b"th" => {
+                self.leave(Gap::Space);
+                self.mark = "| ";
+            }
+            _ => {}
+        }
+    }
+
+    fn end(&mut self, name: &[u8]) {
+        let gap = gap_around(name);
+
+        if gap >= Gap::Line {
+            // One that had no words in it...
+            self.mark = "";
+        }
+
+        self.leave(gap);
+    }
+
+    fn start_link(&mut self) {
+        self.link = Some(self.out.len());
+    }
+
+    /// Say where a link leads, if it has any words.
+    fn end_link(&mut self, to: &str) {
+        let Some(from) = self.link.take() else {
+            return;
+        };
+        // Half an address leads somewhere else...
+        if self.out.len() + to.len() + 4 > MAX_TEXT {
+            return;
+        }
+
+        let words = &self.out[from..];
+        let Some(first) = words.find(|c: char| !c.is_whitespace()) else {
+            return;
+        };
+
+        self.out.insert(from + first, '[');
+        self.out.push_str("](");
+        self.out.push_str(to);
+        self.out.push(')');
+    }
+}
+
+fn gap_around(name: &[u8]) -> Gap {
+    match name {
+        b"p" | b"h1" | b"h2" | b"h3" | b"h4" | b"h5" | b"h6" | b"blockquote" | b"pre" | b"table" | b"ul" | b"ol"
+        | b"dl" | b"hr" | b"article" | b"section" | b"figure" => Gap::Paragraph,
+        b"br" | b"div" | b"li" | b"tr" | b"dt" | b"dd" | b"main" | b"header" | b"footer" | b"nav" | b"aside"
+        | b"address" | b"details" | b"summary" | b"figcaption" | b"form" | b"fieldset" | b"caption" | b"body" => {
+            Gap::Line
+        }
+        _ => Gap::None,
+    }
+}
+
+fn is_void(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"area"
+            | b"base"
+            | b"br"
+            | b"col"
+            | b"embed"
+            | b"hr"
+            | b"img"
+            | b"input"
+            | b"link"
+            | b"meta"
+            | b"param"
+            | b"source"
+            | b"track"
+            | b"wbr"
+    )
+}
+
+fn has_optional_end(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"html"
+            | b"head"
+            | b"body"
+            | b"p"
+            | b"li"
+            | b"dt"
+            | b"dd"
+            | b"tr"
+            | b"td"
+            | b"th"
+            | b"tbody"
+            | b"thead"
+            | b"tfoot"
+            | b"colgroup"
+            | b"option"
+            | b"optgroup"
+            | b"rp"
+            | b"rt"
+    )
+}
+
+fn is_never_shown(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"script"
+            | b"style"
+            | b"noscript"
+            | b"template"
+            | b"svg"
+            | b"iframe"
+            | b"object"
+            | b"canvas"
+            | b"audio"
+            | b"video"
+            | b"select"
+            | b"button"
+            | b"textarea"
+            | b"dialog"
+    )
+}
+
+/// Someone looking at the page wouldn't see it either.
+fn is_hidden(attribute: &impl Fn(&[u8]) -> Option<String>) -> bool {
+    let style: String = attribute(b"style")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .collect();
+
+    attribute(b"hidden").is_some()
+        || attribute(b"aria-hidden").is_some_and(|value| value == "true")
+        || style.contains("display:none")
+        || style.contains("visibility:hidden")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn text(html: &str) -> PageText {
+        let address = Url::parse("https://example.com/blog/post").expect("an address");
+
+        read(html, &address, Instant::now() + Duration::from_secs(60)).expect("in time")
+    }
+
+    #[test]
+    fn a_page_reads_like_a_page() {
+        let filler = "Oats keep for a year. ".repeat(12);
+        let page = text(&format!(
+            "<!doctype html><html><head><title>All about\n oats &amp; more</title><style>p {{}}</style></head>\
+             <body><header>Shop</header><nav><a href=/>Home</a></nav><main><header><h1>Oats</h1></header>\
+             <p>They are <b>good</b>,\n  says <a href='../who'>Ada</a>.<p>{filler}\
+             <ul><li>Rolled<li>Steel <em>cut</em></ul><table><tr><th>Kind<th>Price<tr><td>Rolled<td>2</table>\
+             <pre>let a = 1;\n  b</pre><a href='#top'>Up</a><a href=/x><svg><title>Icon</title></svg></a>\
+             <button>Share</button><script>if (a < b) {{ '<p>no</p>' }}</script></main><footer>Imprint</footer>"
+        ));
+
+        assert_eq!(page.title, "All about oats & more");
+        assert_eq!(
+            page.text,
+            format!(
+                "# Oats\n\nThey are good, says [Ada](https://example.com/who).\n\n{}\n\n- Rolled\n- Steel cut\n\n\
+                 | Kind | Price\n| Rolled | 2\n\nlet a = 1;\n  b\n\nUp",
+                filler.trim()
+            )
+        );
+    }
+
+    #[test]
+    fn a_page_without_a_main_part_leaves_out_its_menus() {
+        let long = "Words and more words. ".repeat(20);
+        let page = text(&format!("<nav>Menu</nav><div>{long}</div><footer>Imprint</footer>"));
+        assert_eq!(page.text, long.trim());
+
+        // With nothing else on it, they're better than nothing...
+        assert_eq!(text("<nav>Menu</nav><p>Hi").text, "Menu\n\nHi");
+
+        // One small part that says it's the main one isn't all there is...
+        let page = text(&format!("<article>Ad</article><div>{long}</div>"));
+        assert!(page.text.contains("Words"));
+    }
+
+    #[test]
+    fn what_nobody_would_see_is_left_out() {
+        for hidden in [
+            "<div hidden>secret<div>secret</div>secret</div>",
+            "<p style='color: red; Display : none'>secret</p>",
+            "<span aria-hidden=true>secret</span>",
+            "<!-- secret -->",
+            "<template><p>secret</template>",
+            "<noscript>secret</noscript>",
+            "<textarea>secret</textarea>",
+        ] {
+            assert_eq!(text(&format!("{hidden}<p>Seen</p>")).text, "Seen", "{hidden}");
+        }
+    }
+
+    #[test]
+    fn a_small_page_never_becomes_a_large_one() {
+        let long = format!("https://example.com/{}", "b".repeat(1_900));
+
+        for html in [
+            // Every link says where it leads, and a few letters in it can stand for thousands...
+            format!("<base href='{long}/'>{}", "<a href=x>y</a>".repeat(100_000)),
+            format!("<base href='{long}{long}/'>{}", "<a href=x>y</a>".repeat(100_000)),
+            format!("<main><base href='{long}/'>{}", "<li><a href=x>y</a>".repeat(100_000)),
+            format!("<pre>{}</pre>", "word ".repeat(1_000_000)),
+            "<td>a".repeat(800_000),
+        ] {
+            let page = text(&html);
+            assert!(page.text.len() <= 1_700_000, "{}", page.text.len());
+        }
+
+        // An address nobody can read is left out, and its words aren't...
+        let page = text(&format!(
+            "<p><a href='/{}'>Oats</a> <a href=/b>Tea</a>",
+            "a".repeat(2_000)
+        ));
+        assert_eq!(page.text, "Oats [Tea](https://example.com/b)");
+        let page = text(&format!("<base href='{long}{long}/'><a href=b>Tea</a>"));
+        assert_eq!(page.text, "[Tea](https://example.com/blog/b)");
+    }
+
+    #[test]
+    fn a_hostile_page_takes_no_time() {
+        let started = Instant::now();
+
+        for html in [
+            "<div>".repeat(400_000),
+            "<a href=/x>a".repeat(200_000),
+            format!("{}{}", "<b>".repeat(300), "</i>".repeat(400_000)),
+            "<ul><li>".repeat(300_000),
+            "<".repeat(2_000_000),
+            format!("<p {}>", "a ".repeat(500_000)),
+            "<!--".repeat(500_000),
+        ] {
+            text(&html);
+        }
+
+        assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+
+        // Whoever waits for it gives up, and so does this...
+        let address = Url::parse("https://example.com").expect("an address");
+        assert_eq!(read(&"<p>a".repeat(1_000_000), &address, Instant::now()), None);
+
+        // What comes after it still counts...
+        let deep = format!("{}deep{}<p>After", "<div>".repeat(1000), "</div>".repeat(1000));
+        assert_eq!(text(&deep).text, "deep\n\nAfter");
+    }
+}

@@ -257,6 +257,14 @@ impl Answer {
 }
 
 impl Sandbox {
+    /// Whether nanos' computers have no network. Until it's known where they are, they don't.
+    pub fn is_offline(&self) -> bool {
+        self.here().map_or(true, |mode| match &*mode {
+            Mode::Docker(docker) => docker.config.network == "none",
+            Mode::Fake(fake) => !fake.browser,
+        })
+    }
+
     pub async fn browser(&self) -> Browser {
         let Ok(mode) = self.here() else {
             return Browser::Offline;

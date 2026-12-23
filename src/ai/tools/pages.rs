@@ -186,7 +186,7 @@ pub async fn save_picture(
         .check(&call, "save_picture", json!({ "address": address }))
         .await?;
 
-    let picture = pictures::download(&address, |address| agent.gate.refuses_picture(address)).await?;
+    let picture = pictures::download(&address, |address| agent.gate.refuses_address(address)).await?;
     let path = format!(
         "pictures/{}.{}",
         laravel::str::random(8).to_lowercase(),

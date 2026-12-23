@@ -23,6 +23,11 @@ The last command waits until Nanocrew works, and fails if it doesn't. If you set
 
 New versions can change `compose.yaml` too. Their release notes say so.
 
+## What changes for your nanos
+
+- **Web search.** After this update nanos search the web without anyone turning it on. The words of a search go to [Keenable](https://keenable.ai), along with your server's address. Keenable keeps them without a fixed limit and may use them to improve its service. To use something else or to turn search off, open Settings, then Web search. Do that before you give a nano new work.
+- **Reading pages.** Nanos read pages without opening their browser, also when their computer has no internet access. The rules you have for opening pages and for sites count for that too. A nano without internet access asks you before it reads a page, or on Auto has a model check it, and on Never ask it can't read pages at all. A rule that always allows opening pages doesn't count for a nano without internet access, because until now it couldn't go anywhere.
+
 ## If it fails
 
 `docker compose logs nanocrew` says why. To go back, you need the version you had and the backup you just made. The backup's name has both, like `nanocrew-0.1.0-20270101-080000.tar`.

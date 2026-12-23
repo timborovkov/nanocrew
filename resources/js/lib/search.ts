@@ -1,0 +1,44 @@
+export type SearchService = 'keenable' | 'searxng' | 'firecrawl' | 'treg' | 'off';
+
+interface Service {
+    id: SearchService;
+    label: string;
+    /** What someone should know before they choose it. */
+    about: string;
+    /** What it needs besides a yes. */
+    wants?: 'address' | 'key';
+    /** Whether it also works without what it wants. */
+    optional?: boolean;
+}
+
+export const SERVICES: [Service, ...Service[]] = [
+    {
+        id: 'keenable',
+        label: 'Keenable (free)',
+        about: 'Works without a key or an account. Keenable gets the words of every search and this server’s address. It keeps them for as long as it likes and may use them to improve its service. If you don’t want that, use your own SearXNG or turn search off.',
+    },
+    {
+        id: 'searxng',
+        label: 'Your own SearXNG',
+        about: 'You run it yourself, and it passes searches on to search engines without saying who asks. They still get the words and the address SearXNG runs at. If it fails, nanos hear that the search failed. Nothing else takes over.',
+        wants: 'address',
+    },
+    {
+        id: 'firecrawl',
+        label: 'Firecrawl',
+        about: 'Gets the words of every search, and the address of a page that only lets browsers in or needs scripts, because it can read those. With a key from firecrawl.dev you pay for each one. Without a key it’s free, up to a limit a day that Firecrawl doesn’t name.',
+        wants: 'key',
+        optional: true,
+    },
+    {
+        id: 'treg',
+        label: 'Treg',
+        about: 'You pay Treg for each search, usually around a tenth of a cent and never more than one cent. It hands the words of every search on to one of many services, and also the address of a page that only lets browsers in or needs scripts. Nanos can’t use anything else Treg offers this way.',
+        wants: 'key',
+    },
+    {
+        id: 'off',
+        label: 'Off',
+        about: 'Nanos can’t search the web. They can still read a page when they have its address. To stop that too, block it in Approvals.',
+    },
+];

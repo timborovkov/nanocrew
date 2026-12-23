@@ -213,6 +213,51 @@ describe('describeTool', () => {
         });
     });
 
+    test('shows where a search and a page came from', () => {
+        const results = [
+            { title: 'Oats\u202E', address: 'https://a.test/oats', text: 'They keep.' },
+            { title: 'Bad', address: 'javascript:alert(1)', text: '' },
+            { title: '', address: 'https://b.test:8443/', text: '' },
+        ];
+        const found = use('web_search', { query: 'oats' }, { results, service: 'Keenable' });
+
+        expect(describeTool(found)).toEqual({
+            title: 'Search the web for “oats”',
+            output: 'Searched with Keenable.',
+            sources: [
+                {
+                    title: 'Oats⟨U+202E⟩',
+                    address: 'https://a.test/oats',
+                    site: 'a.test',
+                    text: 'They keep.',
+                },
+                {
+                    title: 'https://b.test:8443/',
+                    address: 'https://b.test:8443/',
+                    site: 'b.test:8443',
+                    text: '',
+                },
+            ],
+        });
+        expect(describeTool(use('web_search', { query: 'x' }, { results: [] })).output).toBe(
+            'Nothing found.',
+        );
+
+        const paid = { results: [], service: 'Firecrawl', cost: '2 credits' };
+        expect(describeTool(use('web_search', { query: 'x' }, paid)).output).toBe(
+            'Nothing found. Searched with Firecrawl, for 2 credits.',
+        );
+
+        const page = { address: 'https://a.test/oats', title: 'Oats', text: 'They keep.', next: 9 };
+        expect(
+            describeTool(use('fetch_page', { address: 'https://a.test/o' }, { page })),
+        ).toMatchObject({
+            title: 'Read https://a.test/o',
+            output: 'They keep.\n…',
+            sources: [{ title: 'Oats', address: 'https://a.test/oats' }],
+        });
+    });
+
     test('copes with arguments and results of the wrong shape', () => {
         for (const tool of [
             'run_command',
@@ -224,6 +269,8 @@ describe('describeTool', () => {
             'make_page',
             'look_at_page',
             'save_picture',
+            'web_search',
+            'fetch_page',
             'mystery',
         ]) {
             expect(describeTool(use(tool, { command: 4, label: null }, 'It failed')).output).toBe(

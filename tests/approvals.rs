@@ -1341,7 +1341,8 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "make_page" => json!({ "title": "Tea", "blocks": [{ "kind": "text", "text": "Tea" }] }),
             "change_page" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
             "look_at_page" => json!({ "id": 1 }),
-            "save_picture" => json!({ "address": site }),
+            "save_picture" | "fetch_page" => json!({ "address": site }),
+            "web_search" => json!({ "query": "oats" }),
             "use_skill" => json!({ "name": "report" }),
             "save_skill" => json!({ "name": "report", "description": "For reports.", "steps": "Go." }),
             "change_skill" => json!({ "name": "report", "steps": "Go." }),
@@ -1374,6 +1375,51 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "{tool}: {chat}"
         );
         assert_eq!(latest_run(&nano).await?.status, RunStatus::Completed);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_offline_nano_stops_reading_pages_once_nobody_is_asked(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_offline_that_never_finishes());
+    let (user, nano) = nano(ApprovalMode::Ask).await?;
+    rule(&user, RuleKind::Tool, "run_command", Effect::Allow).await?;
+    rule(&user, RuleKind::Tool, "fetch_page", Effect::Allow).await?;
+    let http = laravel::http::client::fake();
+    let _fake = ai::fake()
+        .script::<NanoAgent>([
+            slow_step("fetch_page", json!({ "address": "https://oats.test/" })),
+            Reply::text("OK."),
+        ])
+        .prevent_stray_prompts();
+
+    start_slow_step(&nano, &sandbox).await?;
+    nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Never)).await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    http.assert_sent_count(0);
+    let chat = chat(&nano).await?.to_string();
+    assert!(chat.contains("choose another mode"), "{chat}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn auto_reviews_the_pages_an_offline_nano_reads(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+
+    for (answer, sent) in [(PASS, 1), (ASK, 0)] {
+        let (_, nano) = nano(ApprovalMode::Auto).await?;
+        let http = laravel::http::client::fake();
+        let _fake = ai::fake()
+            .script::<NanoAgent>([Reply::call("fetch_page", json!({ "address": "https://oats.test/" }))])
+            .script::<Reviewer>([Reply::text(answer)])
+            .script::<NanoAgent>([Reply::text("OK.")]);
+
+        say(&nano, "Read it").await?;
+        http.assert_sent_count(sent);
     }
 
     Ok(())

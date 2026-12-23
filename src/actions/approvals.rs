@@ -13,7 +13,7 @@ use crate::actions::history;
 use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
-use crate::actions::{connections, delegation, nano_choices, people, spaces, unread_tools, uploads};
+use crate::actions::{connections, delegation, nano_choices, people, spaces, unread_tools, uploads, web_search};
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
@@ -45,6 +45,8 @@ pub struct Gate {
     /// because the rules may change while it works.
     visited: Arc<Mutex<HashSet<Site>>>,
     run_id: Option<u64>,
+    /// Whether it's a helper's, which can't ask anyone.
+    apart: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,6 +67,7 @@ impl Gate {
     pub fn apart(&self) -> Self {
         Self {
             run_id: self.run_id,
+            apart: true,
             ..Self::new(self.person)
         }
     }
@@ -78,7 +81,12 @@ impl Gate {
             visited: Arc::default(),
             told: Arc::default(),
             run_id: None,
+            apart: false,
         }
+    }
+
+    pub fn run_id(&self) -> Option<u64> {
+        self.run_id
     }
 
     /// Who the nano works for.
@@ -135,6 +143,7 @@ impl Gate {
                 Ok(true)
             }
             (Verdict::Allow, _) | (Verdict::Review, Some(Yes::Model)) => Ok(false),
+            (Verdict::Ask | Verdict::Review, _) if self.apart => Err(laravel::abort_with(403, NOBODY_TO_ASK)),
             (Verdict::Ask | Verdict::Review, _) => Err(laravel::abort_with(403, ASK_AGAIN)),
         }?;
 
@@ -188,8 +197,13 @@ impl Gate {
         })
     }
 
-    /// Like `refuses_page`, for a picture that's downloaded without the browser.
-    pub fn refuses_picture(&self, address: &str) -> Option<String> {
+    /// Whether its owner blocked the site at an address.
+    pub fn blocks(&self, address: &str) -> bool {
+        self.read(|standing| standing.refuses_page(address)).flatten().is_some()
+    }
+
+    /// Like `refuses_page`, for what's fetched without the browser.
+    pub fn refuses_address(&self, address: &str) -> Option<String> {
         if let Some(reason) = self.read(|standing| standing.refuses_page(address)).flatten() {
             return Some(reason);
         }
@@ -197,7 +211,7 @@ impl Gate {
         self.not_asked_about(address).map(|site| {
             format!(
                 "That address leads to {site}, and your owner wants to be asked before you go there. To ask, \
-                 save the picture from there. Its address follows. {UNTRUSTED}\n\n{address}"
+                 use the same tool with that address. It follows. {UNTRUSTED}\n\n{address}"
             )
         })
     }
@@ -323,6 +337,7 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
         // Its browser is everyone's here, so it could be signed in as any of them...
         own_sites: own_sites::of(&spaces::member_ids(nano.space_id).await?),
         awaits_takeover: waiting::has_takeover(&nano).await?,
+        offline: laravel::resolve::<Sandbox>().await?.is_offline(),
     })
 }
 
@@ -484,6 +499,9 @@ const ANOTHER_PAGE: &str = "The browser isn't on the same page as when you asked
                             wasn't done. Read the page again before you ask again.";
 
 const ASK_AGAIN: &str = "Your owner wants to be asked about this. Try it again.";
+
+const NOBODY_TO_ASK: &str =
+    "Your owner wants to be asked about this, and a helper can't ask. Leave it out, and say so in your answer.";
 
 /// Said about every call in a step when some have no ID, or share one. An answer to one of those could
 /// count for another.
@@ -957,6 +975,11 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
     } else {
         HashMap::new()
     };
+    let reader = if pending.iter().any(|call| call.tool == "fetch_page") {
+        web_search::page_reader(run.into()).await?
+    } else {
+        None
+    };
     let questions = pending
         .into_iter()
         .filter_map(|call| {
@@ -978,13 +1001,21 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 format!("{first} can't use {server} itself. {name} wants to use it for {first}.")
             });
 
+            let reason = reason.or_else(|| match &item?.finding {
+                Finding::Asked(reason) => reason.clone(),
+                _ => None,
+            });
+            let sent_on = reader
+                .filter(|_| call.tool == "fetch_page")
+                .map(|service| format!("If Nanocrew can't read the page itself, {service} gets this address."));
+
             Some(Question {
                 outdated: is_connected(&call.tool) && now.is_none(),
                 lent: lent.is_some(),
-                reason: reason.or_else(|| match &item?.finding {
-                    Finding::Asked(reason) => reason.clone(),
-                    _ => None,
-                }),
+                reason: match (reason, sent_on) {
+                    (Some(reason), Some(sent_on)) => Some(format!("{reason} {sent_on}")),
+                    (reason, sent_on) => reason.or(sent_on),
+                },
                 connected: now,
                 entry: item.and_then(|item| item.entry.clone()),
                 skill: item.and_then(|item| item.skill.clone()),
@@ -1195,6 +1226,7 @@ mod tests {
                 connected: HashMap::new(),
                 own_sites: HashSet::new(),
                 awaits_takeover: false,
+                offline: false,
             };
             let decision = answer(&standing, true, Some(&reviewed), &call, true);
 
