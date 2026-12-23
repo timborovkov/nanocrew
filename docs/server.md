@@ -26,6 +26,8 @@ COMPOSE_PROFILES=https
 docker compose up --detach --wait
 ```
 
+There's no release to download yet. Until there is, [build it from source](../README.md#install-it) in a copy of the repository, with your `.env` in the same folder.
+
 Open your domain and sign up with the code from `.env`. The first account owns the install. After that the code no longer matters, and nobody else can sign up.
 
 Nanocrew itself is only published on `127.0.0.1`. Keep it that way: Docker opens the ports it publishes past firewalls like `ufw`.
