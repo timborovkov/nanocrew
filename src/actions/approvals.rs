@@ -261,14 +261,14 @@ pub async fn has_outside_content(nano: &Nano) -> laravel::Result<bool> {
         || !uploads::of_runs(transcript.run_ids()).await?.is_empty()
         || outside_runs(nano, &transcript).exists().await?
         || runs_in_sight(nano, &transcript)
-            .filter(Run::id.is_in(unread_tools::runs(nano).await?))
+            .filter(db::raw!("EXISTS (SELECT 1 FROM unread_tools WHERE run_id = runs.id)"))
             .exists()
             .await?)
 }
 
 /// The same for the chat alone, without what routines did and without tools nobody looked at, which
-/// `unread_tools` passes on. Replies that are only marked because they
-/// could see a routine's run don't count, or the two would keep marking each other.
+/// `unread_tools` passes on. Replies that are only marked because they could see a routine's run
+/// don't count, or the two would keep marking each other.
 pub async fn chat_brings_outside(nano: &Nano) -> laravel::Result<bool> {
     let chat = Transcript::load(nano).await?.only_chat();
 
@@ -297,17 +297,20 @@ fn outside_runs(nano: &Nano, transcript: &Transcript) -> db::Builder<Run> {
 }
 
 fn runs_in_sight(nano: &Nano, transcript: &Transcript) -> db::Builder<Run> {
-    let active = Run::status.is_in([RunStatus::Running, RunStatus::Waiting]);
-    // A routine's run counts for as long as the nano sees it, which `shows_outside` knows...
-    let read = Run::prompt_saved.eq(true) & Run::trigger.ne(Trigger::Routine);
+    let nano_id = nano.id;
+    // Its row changed when it ended, so one from before the oldest message left nothing here...
+    let oldest = transcript.reaches_back_to().unwrap_or(Timestamp::UNIX_EPOCH);
 
-    Run::query()
-        .filter(Run::nano_id.eq(nano.id))
-        // Its row changed when it ended, so one from before the oldest message left nothing here...
-        .filter(match transcript.reaches_back_to() {
-            Some(oldest) => active | (read & Run::updated_at.ge(oldest)),
-            None => active | read,
-        })
+    // A routine's run counts for as long as the nano sees it, which `shows_outside` knows. Written as
+    // two lists, because each has an index and a nano can have a very long past...
+    Run::query().filter(db::raw!(
+        "runs.id IN (
+            SELECT id FROM runs WHERE nano_id = {nano_id} AND status IN ('running', 'waiting')
+            UNION ALL
+            SELECT id FROM runs WHERE nano_id = {nano_id} AND trigger <> 'routine' AND prompt_saved
+            AND updated_at >= {oldest}
+        )"
+    ))
 }
 
 /// What a nano hears about a call its owner turned down. The chat's `whyNotRun` in

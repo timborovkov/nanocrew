@@ -294,9 +294,14 @@ test('whyNotRun knows a block that came while the step ran, and leaves real fail
 });
 
 test('wasStopped knows a call that was cut off from one that failed', () => {
-    const failed = (answer: string) => ({ ...use('run_command', {}, answer), failed: true });
+    const failed = (answer: string, tool = 'run_command') => ({
+        ...use(tool, {}, answer),
+        failed: true,
+    });
+    const cutOff = 'Interrupted before finishing. It may have partly run.';
 
-    expect(wasStopped(failed('Interrupted before finishing. It may have partly run.'))).toBe(true);
+    expect(wasStopped(failed(cutOff))).toBe(true);
+    expect(wasStopped(failed(cutOff, 'notes__search'))).toBe(true);
     expect(wasStopped(failed('Docker isn’t answering.'))).toBe(false);
     expect(wasStopped(use('run_command', {}))).toBe(false);
 });
