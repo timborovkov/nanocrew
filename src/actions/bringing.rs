@@ -195,6 +195,7 @@ async fn start(
 
         update!(computer {
             bring_problem: Some(CUT_OFF.to_owned()),
+            may_have_left: true,
         })
         .await?;
         jobs.push(Job {
@@ -289,12 +290,14 @@ impl Job {
                     brought: Some(brought),
                     brought_to: folder,
                     bring_problem: None,
+                    may_have_left: false,
                 })
                 .await?;
             }
             Err(problem) => {
                 update!(computer {
-                    bring_problem: Some(problem)
+                    bring_problem: Some(problem),
+                    may_have_left: false,
                 })
                 .await?;
             }
@@ -307,12 +310,9 @@ impl Job {
 /// Clear away what copies left that the server didn't live to finish. The next try does it too, but
 /// maybe there is none.
 pub async fn clear_cut_off(sandbox: Inject<Sandbox>, runner: Inject<Runner>) -> laravel::Result<()> {
-    let cut_off = Computer::query()
-        .filter(Computer::bring_problem.eq(CUT_OFF))
-        .get()
-        .await?;
+    let cut_off = Computer::query().filter(Computer::may_have_left.eq(true)).get().await?;
 
-    for computer in cut_off {
+    for mut computer in cut_off {
         let nano = Nano::query()
             .filter(Nano::sandbox.eq(computer.sandbox.as_str()))
             .first()
@@ -327,6 +327,8 @@ pub async fn clear_cut_off(sandbox: Inject<Sandbox>, runner: Inject<Runner>) -> 
         }
 
         if let Some(worker) = runner.reserve(nano.id) {
+            // Only once, whatever comes of it. Doing it again and again would keep a machine on...
+            update!(computer { may_have_left: false }).await?;
             let cleared = sandbox.discard_brought(&nano.sandbox).await;
 
             drop(worker);
@@ -347,6 +349,7 @@ pub async fn start_over(place: Place) -> laravel::Result<()> {
         brought: None,
         brought_to: None,
         bring_problem: None,
+        may_have_left: false,
     })
     .await?;
 
@@ -359,6 +362,7 @@ pub async fn start_over_for(nano: &Nano) -> laravel::Result<()> {
         brought: None,
         brought_to: None,
         bring_problem: None,
+        may_have_left: false,
     })
     .await?;
 

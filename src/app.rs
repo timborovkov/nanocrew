@@ -6,7 +6,7 @@ use laravel::{Application, inertia, model};
 use serde_json::json;
 
 use crate::actions::telegram::{inbox, outbox};
-use crate::actions::{bringing, nanos, push, routine_runs, uploads, usage};
+use crate::actions::{bringing, nanos, places, push, routine_runs, uploads, usage};
 use crate::config::services::{Proxies, TrustedProxies};
 use crate::http::middleware::{HandleInertiaRequests, guard_shared_pages, refuse_nanos_browser};
 use crate::models::User;
@@ -90,6 +90,11 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(10.minutes(), nanos::remove_leftover_computers)
                 .name("remove-leftover-computers")
+                .when(|host| host.is_server());
+            ticks
+                .every(3.seconds(), places::follow_setups)
+                .name("follow-place-setups")
+                .immediately()
                 .when(|host| host.is_server());
             ticks
                 .every(10.minutes(), bringing::clear_cut_off)

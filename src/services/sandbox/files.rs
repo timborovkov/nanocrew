@@ -166,12 +166,12 @@ impl Sandbox {
 
         let mode = self.here()?;
         let docker = match &*mode {
-            Mode::Docker(docker) => docker,
+            Mode::Docker(docker) => docker.for_looking(),
             Mode::Fake(fake) => return fake.list(&path.folder).ok_or_else(|| path.explain(None)),
         };
 
         let limit = (MAX_ENTRIES + 1).to_string();
-        let listing = script(docker, name, "list", &path, &limit, &[], MAX_LISTING_BYTES).await?;
+        let listing = script(&docker, name, "list", &path, &limit, &[], MAX_LISTING_BYTES).await?;
 
         Ok(Folder::parse(&listing))
     }
@@ -181,7 +181,7 @@ impl Sandbox {
 
         let mode = self.here()?;
         let docker = match &*mode {
-            Mode::Docker(docker) => docker,
+            Mode::Docker(docker) => docker.for_looking(),
             Mode::Fake(fake) => {
                 return fake
                     .read(&path.full())
@@ -191,7 +191,7 @@ impl Sandbox {
         };
 
         // The size and its line break come before the contents...
-        let output = script(docker, name, "read", &path, &limit.to_string(), &[], limit + 32).await?;
+        let output = script(&docker, name, "read", &path, &limit.to_string(), &[], limit + 32).await?;
         let start = output.iter().position(|byte| *byte == b'\n').map_or(0, |end| end + 1);
 
         Ok(output[start..].to_vec())
@@ -202,7 +202,7 @@ impl Sandbox {
         let path = WorkspacePath::file(path)?;
 
         match &*self.here()? {
-            Mode::Docker(docker) => FileStream::open(docker, name, &path, MAX_DOWNLOAD_BYTES).await,
+            Mode::Docker(docker) => FileStream::open(&docker.for_looking(), name, &path, MAX_DOWNLOAD_BYTES).await,
             Mode::Fake(fake) => {
                 let bytes = fake.read(&path.full()).ok_or_else(|| path.explain(Some(40)))?;
 

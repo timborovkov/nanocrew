@@ -19,15 +19,33 @@ export const PLACES: Record<Place, Details> = {
         keyHelp:
             'Make a project token in the project’s settings on Railway, under Tokens. It can change everything in its environment, so use a project just for this.',
     },
+    e2b: {
+        about: 'A virtual machine for each nano, also when this server can’t run Docker. E2B charges for them while they’re awake.',
+        keyLabel: 'API key',
+        keyHelp:
+            'Copy an API key from E2B’s dashboard. Connecting makes a template called nanocrew-docker-1 in your account, which nanos’ computers start from. It costs nothing by itself, and it stays there when you disconnect.',
+    },
+    daytona: {
+        about: 'A virtual machine for each nano, also when this server can’t run Docker. Daytona charges for them while they’re awake, and for their disks while they sleep.',
+        keyLabel: 'API key',
+        keyHelp:
+            'Make an API key in Daytona’s dashboard that may write and delete sandboxes and snapshots. Connecting makes a snapshot called nanocrew-docker-1 in your account, which nanos’ computers start from. It stays there when you disconnect.',
+    },
 };
 
 export function hasKey({ needs_key, key }: PlaceCard): boolean {
     return !needs_key || key.from !== 'none';
 }
 
-export function keyText({ name, needs_key, key }: PlaceCard): string {
+export function keyText(card: PlaceCard): string {
+    const { name, needs_key, key } = card;
+
     if (!needs_key) {
         return '';
+    }
+
+    if (card.setting_up) {
+        return `${name} is getting ready for nanos’ computers. This takes a few minutes, and you can leave this page.`;
     }
 
     if (key.from === 'settings') {

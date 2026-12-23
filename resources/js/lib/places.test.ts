@@ -17,6 +17,7 @@ const local: PlaceCard = {
     chosen: true,
     needs_key: false,
     key: { from: 'none' },
+    setting_up: false,
     problem: null,
     computers: 0,
     files: null,
@@ -63,6 +64,7 @@ test('only a place that needs a key can lack one', () => {
     expect(
         keyText({ ...railway, key: { from: 'settings', hint: 'wxyz', also_server: false } }),
     ).toBe('Key ending in wxyz');
+    expect(keyText({ ...railway, setting_up: true })).toContain('few minutes');
 });
 
 test('says how far the files are', () => {

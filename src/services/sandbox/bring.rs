@@ -33,6 +33,8 @@ pub(super) fn folder_for(from: Place) -> &'static str {
     match from {
         Place::Local => "files-from-this-machine",
         Place::Railway => "files-from-railway",
+        Place::E2b => "files-from-e2b",
+        Place::Daytona => "files-from-daytona",
     }
 }
 
