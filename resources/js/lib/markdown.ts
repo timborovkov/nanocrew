@@ -27,26 +27,27 @@ export function imageHost(src: string): string | undefined {
     }
 }
 
-/** Where a code block begins. Backticks after backticks mean it's code inside a line instead. */
-const OPENING = /^[^\S\r\n]*(?:(`{3,})[^`\r\n]*|(~{3,}).*)$/gm;
-
 /** The marks that end the code block this text stops in, if it does. */
 function missingFence(markdown: string): string | undefined {
-    const opening = new RegExp(OPENING);
+    let open: string | undefined;
 
-    for (let found = opening.exec(markdown); found; found = opening.exec(markdown)) {
-        const marks = found[1] ?? found[2] ?? '';
-        const closing = new RegExp(`^[^\\S\\r\\n]*${marks}${marks.charAt(0)}*[^\\S\\r\\n]*$`, 'gm');
-        closing.lastIndex = opening.lastIndex;
+    for (const line of markdown.split(/[\r\n\u2028\u2029]/)) {
+        const text = line.trim();
+        // Counted, and never turned into a pattern, because a model can write any number of them...
+        const marks = text.match(/^(?:`+|~+)/)?.[0] ?? '';
+        const rest = text.slice(marks.length);
 
-        if (!closing.test(markdown)) {
-            return marks;
+        if (open) {
+            if (rest === '' && marks.length >= open.length && marks[0] === open[0]) {
+                open = undefined;
+            }
+        } else if (marks.length >= 3 && !(marks[0] === '`' && rest.includes('`'))) {
+            // Backticks after backticks are code inside a line instead...
+            open = marks;
         }
-
-        opening.lastIndex = closing.lastIndex;
     }
 
-    return undefined;
+    return open;
 }
 
 /**
@@ -96,8 +97,15 @@ function withoutHalfLink(block: string): string {
         .replace(/!$/, '');
 }
 
+const LONG_RUN = '`'.repeat(100);
+
 /** Close inline code, bold and strikethrough that are still open. */
 function closeInline(block: string): string {
+    // Pairing up a run this long takes the browser seconds, and nobody means one as code...
+    if (block.includes(LONG_RUN)) {
+        return block;
+    }
+
     const withoutCode = block.replace(/(`+)(?:(?!\1)[\s\S])*?\1/g, '');
     const tick = withoutCode.match(/`+/)?.[0];
 

@@ -66,6 +66,42 @@ describe('settleStreaming', () => {
         expect(settleStreaming(written)).toBe(shown);
     });
 
+    test('never makes a pattern out of what was written', () => {
+        const Real = globalThis.RegExp;
+
+        // Some browsers refuse a long one, and then the page is gone...
+        globalThis.RegExp = class extends Real {
+            constructor(pattern: string | RegExp, flags?: string) {
+                if (String(pattern).length > 1_000) {
+                    throw new SyntaxError('Regular expression too large');
+                }
+
+                super(pattern, flags);
+            }
+        } as typeof RegExp;
+
+        try {
+            for (const mark of ['`', '~']) {
+                const marks = mark.repeat(40_000);
+
+                expect(settleStreaming(marks)).toBe(`${marks}\n${marks}`);
+                expect(settleStreaming(`${marks}\na\n${marks}${mark}\nAfter`)).toBe(
+                    `${marks}\na\n${marks}${mark}\nAfter`,
+                );
+            }
+        } finally {
+            globalThis.RegExp = Real;
+        }
+    });
+
+    test('leaves a very long run of backticks as it is, without freezing the page', () => {
+        const text = `Look: ${'`'.repeat(190_000)}b`;
+        const start = performance.now();
+
+        expect(settleStreaming(text)).toBe(text);
+        expect(performance.now() - start).toBeLessThan(500);
+    });
+
     test('leaves finished text alone', () => {
         for (const text of [
             'Plain text.',
