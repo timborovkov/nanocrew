@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Nano, OnBehalf, User};
+use super::{GithubEvent, Nano, OnBehalf, User};
 
 /// One piece of work for a nano, from the message that asked for it to the final reply.
 use crate::services::sandbox::PageMark;
@@ -96,6 +96,8 @@ pub struct Run {
     /// Whether that was more than `webhook_body` holds.
     #[default]
     pub webhook_cut: bool,
+    /// What happened on GitHub, when it was GitHub that sent it.
+    pub github_event: Option<GithubEvent>,
     /// Whether its routine was due, instead of the owner or a webhook starting it. And if so, whether
     /// a run of a routine had set that time.
     #[default]

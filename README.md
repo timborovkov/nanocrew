@@ -20,7 +20,7 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Send more messages while it works and it reads them at its next step, or stop it. You can go on chatting while it waits for your OK
 - Reply to an earlier message, yours or a nano's
 - See what a nano did in one line, and open it for every step
-- Give a nano routines: work it does on a schedule, or when another app calls a webhook. Set them up yourself or ask in the chat
+- Give a nano routines: work it does on schedules, up to five each, [when another app calls a webhook, or when something happens on GitHub](#start-routines-from-other-apps). Set them up yourself or ask in the chat
 - Nanos make pages: reports, dashboards and status boards that they keep up to date, also from a routine. Go back to an older version, print one, or share it with a link that you can turn off
 - Write skills: steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`. Start with one of the five that come along, ask a nano to save what it just did, or add one from a public GitHub repository after reading all of it
 - Send files. They go into the nano's workspace, and the model sees images
@@ -102,6 +102,17 @@ This needs a copy of this repository. Then set `SANDBOX_IMAGE=nanocrew-computer`
 Whoever has the first account sets it up in Settings, under Messaging, with a token from Telegram's @BotFather. Everyone on the install then links their own Telegram account there with a code. You can't write in a group from there, but you do get its notifications and can answer its questions. In your own chats, start a message with `/` and a skill's name to use that skill, as in the app.
 
 The server asks Telegram for messages, so it needs no public address. If it has one, and `APP_URL` starts with `https://`, Telegram can call it instead. Use a bot for one install only.
+
+### Start routines from other apps
+
+Open a routine from its nano's chat. Both of these can sit beside its schedules, and what they send reaches the nano marked as from outside. `APP_URL` has to be an address the other side can reach.
+
+- **Webhook:** anything that can send a `POST` request with the header it shows you, or one signed as on [standardwebhooks.com](https://www.standardwebhooks.com). A request that comes while the routine is still busy is refused with a 409, so the sender can try again.
+- **GitHub:** choose **Add GitHub**, and paste the address and secret in the repository's settings on GitHub, under Webhooks. Choose `application/json` there. It can start for pushes, issues and pull requests. GitHub doesn't send an event again by itself, so up to 10 wait while the routine is busy. Pausing or stopping the routine drops them.
+
+With words under **Only when an event contains**, an event starts the routine only if it holds one of them. Upper and lower case are the same. Other events are listed as skipped, without what they said, and don't use your model.
+
+A nano can set this up too, but it never sees an address or a key. You make the key in the routine and paste it yourself.
 
 ### Notifications
 

@@ -1,9 +1,11 @@
 use laravel::prelude::*;
 use laravel::validation::{InvalidInput, Sometimes, invalid};
+use serde::Deserialize;
+use serde_json::Value;
 
 use crate::actions::routine_runs;
 use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved};
-use crate::models::{Nano, NanoPolicy, Routine, RoutinePolicy, User, When};
+use crate::models::{GithubEvent, Nano, NanoPolicy, Routine, RoutinePolicy, User, Whens};
 
 #[laravel::input]
 #[validate(authorize(NanoPolicy::manage, route))]
@@ -12,7 +14,8 @@ pub struct NewRoutine {
     pub name: String,
     #[validate(required, max_length(10000))]
     pub instruction: String,
-    pub when: When,
+    /// `Whens`, which a form's field can't be.
+    pub when: Value,
     pub to_telegram: Option<bool>,
 }
 
@@ -24,7 +27,12 @@ pub struct EditRoutine {
     pub name: Sometimes<String>,
     #[validate(required, max_length(10000))]
     pub instruction: Sometimes<String>,
-    pub when: Sometimes<When>,
+    pub when: Sometimes<Value>,
+    /// Checked where it's saved, because a nano can write these too.
+    pub only_when: Sometimes<Vec<String>>,
+    /// What has to happen on GitHub. `None` would turn that off, which has a route of its own.
+    #[validate(min_items(1))]
+    pub github: Sometimes<Vec<GithubEvent>>,
     pub active: Sometimes<bool>,
     pub to_telegram: Sometimes<bool>,
 }
@@ -39,7 +47,7 @@ pub async fn store(
         &user,
         &input.name,
         &input.instruction,
-        &input.when,
+        schedules(&input.when)?,
         Author::Owner,
     )
     .await?;
@@ -65,7 +73,10 @@ pub async fn update(
     let change = Change {
         name: input.name.present().cloned(),
         instruction: input.instruction.present().cloned(),
-        when: input.when.present().cloned(),
+        when: input.when.present().map(schedules).transpose()?,
+        only_when: input.only_when.present().cloned(),
+        webhook: None,
+        github: input.github.present().cloned(),
         active: input.active.present().copied(),
         to_telegram: input.to_telegram.present().copied(),
     };
@@ -87,12 +98,16 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, routine: Routine)
     Ok(Redirect::back())
 }
 
+fn schedules(when: &Value) -> laravel::Result<Whens> {
+    Whens::deserialize(when).map_err(|_| InvalidInput::new().with("when", "Choose when it runs.").into())
+}
+
 fn reply(saved: Saved) -> laravel::Result<Redirect> {
     match saved {
         Saved::Done(_) => Ok(Redirect::back()),
         Saved::Full => {
             invalid!("name" => format!("A nano can have {MAX_ROUTINES} routines. Delete one first."));
         }
-        Saved::Refused(refused) => Err(InvalidInput::new().with(refused.field, refused.message).into()),
+        Saved::Refused(refused) => Err(InvalidInput::new().with(&refused.field, refused.message).into()),
     }
 }

@@ -7,7 +7,7 @@ import LeaveButton from '@/components/routines/LeaveButton';
 import RunButton from '@/components/routines/RunButton';
 import RunHistory from '@/components/routines/RunHistory';
 import { Label } from '@/components/ui/label';
-import { currentRun, summarise } from '@/lib/routines';
+import { currentRun, summarise, takesEvents } from '@/lib/routines';
 import { reveal } from '@/lib/reveal';
 import { ifOffline, inBackground } from '@/lib/saves';
 import type { ApprovalMode, Nano, Routine } from '@/lib/types';
@@ -54,7 +54,7 @@ export default function OthersRoutine({ nano, routine, owner, onClose }: Props) 
                 >
                     From then on it uses your accounts, your model and your rules, and its times are
                     in your timezone.
-                    {routine.has_webhook && ' Its webhook stops working.'}
+                    {takesEvents(routine) && ' Its webhook and GitHub addresses stop working.'}
                 </ConfirmButton>
             </section>
             {error && (
@@ -66,19 +66,14 @@ export default function OthersRoutine({ nano, routine, owner, onClose }: Props) 
                 <h3 className="text-body font-medium">{reveal(routine.name)}</h3>
                 <p className="text-body-sm text-muted-foreground">{summarise(routine)}</p>
                 <p className="text-body whitespace-pre-wrap">{reveal(routine.instruction)}</p>
+                {routine.only_when.length > 0 && (
+                    <p className="text-body-sm whitespace-pre-wrap">
+                        Only when an event contains: {reveal(routine.only_when.join(', '))}
+                    </p>
+                )}
             </div>
             <RunHistory routine={routine} mode={nano.approval_mode ?? accountApprovalMode} />
             <div className="flex flex-wrap gap-2">
-                {routine.has_webhook && (
-                    <ConfirmButton
-                        label="Remove webhook"
-                        title="Remove this webhook?"
-                        action="Remove webhook"
-                        onConfirm={() => router.delete(`/routines/${routine.id}/webhook`, visit)}
-                    >
-                        Its address and key stop working at once.
-                    </ConfirmButton>
-                )}
                 <ConfirmButton
                     label="Delete routine"
                     title={`Delete “${routine.name}”?`}

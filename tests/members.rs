@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::routines::{self, Author, Saved};
+use app::actions::routines::{self, Author, Door, Saved};
 use app::actions::transcripts::Transcript;
 use app::actions::{chats, members, memories, nano_choices, runs, spaces};
 use app::ai::NanoAgent;
@@ -101,7 +101,8 @@ async fn what_a_leaver_made_stays_and_what_was_theirs_goes(app: Application) -> 
     let made = Nano::factory().of(&ben).create().await?;
     update!(Nano::query().filter(Nano::id.eq(made.id)) { space_id: nano.space_id }).await?;
     let routine = routine(&nano, &ben).await?;
-    routines::open_webhook(&routine).await?;
+    routines::make_key(&routine, &ben, Door::Webhook).await?;
+    routines::make_key(&routine, &ben, Door::Github).await?;
     memories::save(nano.space_id, None, &ben, "Likes rye.").await?;
     for person in [&ann, &ben] {
         nano_choices::set_mode(&nano, person, Some(ApprovalMode::Never)).await?;
@@ -125,7 +126,8 @@ async fn what_a_leaver_made_stays_and_what_was_theirs_goes(app: Application) -> 
         (routine.user_id, routine.active, routine.next_run_at),
         (ann.id, false, None)
     );
-    assert!(routine.webhook_id.is_none() && routine.is_marked());
+    assert!(routine.webhook_id.is_none() && routine.github_id.is_none() && routine.is_marked());
+    assert!(routine.encrypted_github_secret.is_none());
 
     // And their own choices are forgotten, but nobody else's...
     let choices = NanoChoice::query().pluck(NanoChoice::user_id).await?;

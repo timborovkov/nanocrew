@@ -5,6 +5,7 @@ pub mod chatgpt;
 pub mod controls;
 pub mod feed;
 pub mod github;
+pub mod github_payload;
 pub mod hidden;
 pub mod mcp;
 pub mod own_sites;

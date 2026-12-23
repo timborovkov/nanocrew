@@ -1,38 +1,40 @@
-import { Link, usePage } from '@inertiajs/react';
 import { useState } from 'react';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import Choice from '@/components/Choice';
 import Field from '@/components/Field';
 import { Input } from '@/components/ui/input';
 import { inMinutes, KINDS, splitMinutes, switchTo, UNITS, WEEKDAYS } from '@/lib/schedules';
 import type { Unit } from '@/lib/schedules';
-import type { SharedProps, When } from '@/lib/types';
+import type { When } from '@/lib/types';
 
 interface Props {
+    label: string;
     when: When;
     errors: Record<string, string | undefined>;
+    /** Goes next to how often it runs. */
+    action: ReactNode;
     onChange: (when: When) => void;
 }
 
 /** How often a routine runs, and then only what that still needs to know. */
-export default function WhenFields({ when, errors, onChange }: Props) {
-    const usesClock = !['manual', 'interval'].includes(when.kind);
-
+export default function WhenFields({ label, when, errors, action, onChange }: Props) {
     return (
         <div className="space-y-4">
-            <Field label="When to run">
+            <Field label={label}>
                 {(control) => (
-                    <Choice
-                        {...control}
-                        value={when.kind}
-                        options={KINDS}
-                        onChange={(kind) => onChange(switchTo(kind, when))}
-                    />
+                    <div className="flex items-center gap-1">
+                        <Choice
+                            {...control}
+                            value={when.kind}
+                            options={KINDS}
+                            onChange={(kind) => onChange(switchTo(kind, when))}
+                        />
+                        {action}
+                    </div>
                 )}
             </Field>
             <Moment when={when} errors={errors} change={(part) => onChange({ ...when, ...part })} />
-            {usesClock && <ClockNote />}
         </div>
     );
 }
@@ -174,20 +176,6 @@ interface TimeFieldProps extends Pick<MomentProps, 'change'> {
 /** Two short fields next to each other. */
 function Pair(props: ComponentProps<'div'>) {
     return <div className="grid grid-cols-2 items-start gap-3" {...props} />;
-}
-
-function ClockNote() {
-    const { timezone } = usePage<SharedProps>().props;
-
-    return (
-        <p className="text-body-sm text-muted-foreground">
-            Times are in{' '}
-            <Link href="/settings/timezone" className="text-link hover:underline">
-                {(timezone ?? 'UTC').replaceAll('_', ' ')}
-            </Link>
-            .
-        </p>
-    );
 }
 
 interface NumberInputProps extends Omit<

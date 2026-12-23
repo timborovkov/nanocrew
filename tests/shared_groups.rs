@@ -427,6 +427,51 @@ async fn work_ends_for_whoever_leaves(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
+async fn a_nano_that_leaves_a_group_only_ends_its_own_work(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let home = home().await?;
+    let Home {
+        ann, ben, pip, scout, ..
+    } = &home;
+    let rex = named(ann, "Rex").await?;
+    let ada = named(ann, "Ada").await?;
+    let change = async |nanos: Value| {
+        app.patch(home.url())
+            .acting_as(ann)
+            .json(json!({ "nanos": nanos }))
+            .await
+            .assert_redirect();
+    };
+    change(json!({ "join": [rex.id] })).await;
+    let _fake = NanoAgent::fake()
+        .script([asks(&ada), Reply::text("I asked Ada.")])
+        .script([command("ls")])
+        .script([command("ls")])
+        .prevent_stray_prompts();
+
+    // Pip asks Ada for Ben, and Scout waits for him in the group, all because of one message...
+    home.say(ben, "Look for it", pip).await?;
+    home.say(ben, "Look too", scout).await?;
+    let chain = Run::query()
+        .filter(Run::nano_id.eq(pip.id))
+        .first_or_fail()
+        .await?
+        .chain;
+    update!(Run::query().filter(Run::nano_id.eq(scout.id)) { chain: chain }).await?;
+    assert_eq!(statuses(&ada).await?, [RunStatus::Waiting]);
+    assert_eq!(statuses(scout).await?, [RunStatus::Waiting]);
+
+    change(json!({ "leave": [pip.id] })).await;
+    settle().await?;
+
+    assert_eq!(statuses(&ada).await?, [RunStatus::Stopped]);
+    assert_eq!(Exchange::query().first_or_fail().await?.status, ExchangeStatus::Stopped);
+    assert_eq!(statuses(scout).await?, [RunStatus::Waiting]);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_deleted_space_takes_its_groups_along(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
     let home = home().await?;

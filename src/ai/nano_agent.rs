@@ -17,8 +17,8 @@ use super::thinking::Thinking;
 use super::tools::{browser, files, pages, routines, skills};
 use crate::actions::approvals::Gate;
 use crate::actions::history::{Slot, complete};
-use crate::actions::people;
 use crate::actions::steering::{self, Steering};
+use crate::actions::{people, places};
 use crate::models::Nano;
 use crate::services::sandbox::{Browser, Sandbox};
 
@@ -142,6 +142,14 @@ impl NanoAgent {
         }
     }
 
+    /// What came of using its computer, without what only whoever runs the install may read.
+    pub(super) async fn used<T>(&self, result: laravel::Result<T>) -> laravel::Result<T> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => Err(places::told_in_chat(error, &self.nano).await),
+        }
+    }
+
     /// Every tool calls this before it does anything, with whatever `Declared::of` goes by. The
     /// framework only asks at the start of a step. Returns whether its owner said yes to exactly this.
     pub(super) async fn check(&self, call: &ToolContext, tool: &str, arguments: Value) -> laravel::Result<bool> {
@@ -220,7 +228,7 @@ async fn run_command(
 ) -> laravel::Result<Value> {
     agent.check(&call, "run_command", json!({})).await?;
 
-    let result = sandbox.run(&agent.nano.sandbox, &command).await?;
+    let result = agent.used(sandbox.run(&agent.nano.sandbox, &command).await).await?;
 
     Ok(json!(result))
 }

@@ -284,7 +284,7 @@ pub async fn change(
         let mut aftermath = Aftermath::default();
 
         for (seat, nano) in members.into_iter().filter(|(_, nano)| leave.contains(&nano.id)) {
-            aftermath.add(call_off(group, &nano).await?);
+            aftermath.add(withdraw(group, &nano).await?);
 
             // Its messages here say whether it used its browser, and they go too...
             waiting::browser_taken(&nano).await?;
@@ -707,7 +707,17 @@ async fn is_busy(group: &Group, nano: &Nano, person: Person) -> laravel::Result<
     Ok(has_runs || !delegation::open_for(nano, Some(group.id), person).await?.is_empty())
 }
 
-/// End what a nano still has to do in a group for others, who can't be asked to stop it.
+/// End what a nano that leaves still does in a group, and what it asked others for there. The rest of
+/// what a message set off goes on, because it's for others who didn't ask to stop it.
+async fn withdraw(group: &Group, nano: &Nano) -> laravel::Result<Aftermath> {
+    let mut left = unfinished(group).await?;
+    left.retain(|run| run.nano_id == nano.id);
+    let asked = delegation::open_from(nano, Some(group.id)).await?;
+
+    delegation::withdraw(left, asked).await
+}
+
+/// End what a nano still has to do in a group that goes away, with everything it's part of.
 async fn call_off(group: &Group, nano: &Nano) -> laravel::Result<Aftermath> {
     let left = unfinished(group)
         .await?

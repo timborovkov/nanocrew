@@ -36,6 +36,7 @@ use tokio::time::timeout;
 
 pub use bring::Bringing;
 pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
+pub use docker::UNAVAILABLE;
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 pub use places::{Build, Key};
 pub use screen::{Screen, ScreenInput};

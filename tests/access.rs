@@ -87,7 +87,9 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /routines/{routine}/run", TheirsInSight),
     ("POST /routines/{routine}/vouch", TheirsInSight),
     ("POST /routines/{routine}/webhook", TheirsInSight),
-    ("DELETE /routines/{routine}/webhook", Members),
+    ("DELETE /routines/{routine}/webhook", TheirsInSight),
+    ("POST /routines/{routine}/github", TheirsInSight),
+    ("DELETE /routines/{routine}/github", TheirsInSight),
     ("GET /groups/new", SignedIn),
     ("POST /groups", SignedIn),
     ("GET /groups/{group}", Members),
@@ -177,6 +179,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/connections/{mcp_server}/check", Theirs),
     ("DELETE /settings/connections/{mcp_server}", Theirs),
     ("POST /api/webhooks/{webhook}", Anyone),
+    ("POST /api/github/{github}", Anyone),
     ("GET /api/version", Anyone),
     ("GET /oauth/client.json", Anyone),
     ("GET /auth/callback", Anyone),
@@ -405,6 +408,19 @@ impl World {
     }
 
     async fn visit(&self, app: &Application, route: &str, visitor: Visitor) -> TestResponse {
+        let person = match visitor {
+            Visitor::Guest => None,
+            Visitor::Outsider => Some(&self.outsider),
+            Visitor::Former => Some(&self.former),
+            Visitor::Member => Some(&self.member),
+            Visitor::Holder => Some(&self.holder),
+            Visitor::Owner => Some(&self.owner),
+        };
+
+        self.ask(app, route, person).await
+    }
+
+    async fn ask(&self, app: &Application, route: &str, person: Option<&User>) -> TestResponse {
         let (method, path) = route.split_once(' ').expect("a method and a path");
         let path = self
             .ids
@@ -425,13 +441,9 @@ impl World {
             "PATCH" => app.patch(&path),
             _ => app.delete(&path),
         };
-        let request = match visitor {
-            Visitor::Guest => request,
-            Visitor::Outsider => request.acting_as(&self.outsider),
-            Visitor::Former => request.acting_as(&self.former),
-            Visitor::Member => request.acting_as(&self.member),
-            Visitor::Holder => request.acting_as(&self.holder),
-            Visitor::Owner => request.acting_as(&self.owner),
+        let request = match person {
+            Some(person) => request.acting_as(person),
+            None => request,
         };
 
         match route {
@@ -521,6 +533,33 @@ async fn nobody_gets_in_where_they_should_not(app: Application) -> laravel::Resu
     }
 
     assert!(wrong.is_empty(), "{wrong:#?}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_runs_the_install_gets_in(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let first = User::factory().create().await?;
+    let world = World::new().await?;
+    let mut wrong = Vec::new();
+
+    for (route, _) in ROUTES.iter().filter(|(_, who)| *who == Installer) {
+        let status = world.ask(&app, route, Some(&first)).await.status().as_u16();
+
+        // Some lack what it takes, such as a key, but nobody was turned away...
+        if !matches!(status, 200 | 302 | 303 | 422) {
+            wrong.push(format!("{route}: {status}"));
+        }
+    }
+
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // The first is the only one, also when someone else owns a space...
+    app.get("/settings/computers")
+        .acting_as(&world.owner)
+        .await
+        .assert_not_found();
 
     Ok(())
 }

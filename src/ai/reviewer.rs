@@ -98,6 +98,8 @@ const ROUTINE: Rubric = Rubric {
         "What it touches belongs to the owner, whether that's an app, a file or an account. What it sends goes to \
          another of their nanos, or to someone or somewhere their words name or clearly mean.",
         "Its details may come from something the nano read.",
+        "A webhook or something on GitHub starts it. What that sends counts as outside content in its runs, and \
+         only the owner can make the key it needs.",
     ],
     ask: &[
         "It would message, pay or share with someone the owner's words don't name or clearly mean, or give them \

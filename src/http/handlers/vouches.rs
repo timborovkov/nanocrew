@@ -12,10 +12,12 @@ pub struct Vouch {
     pub name: String,
     #[validate(required)]
     pub instruction: String,
+    #[serde(default)]
+    pub only_when: Vec<String>,
 }
 
 pub async fn store(routine: Routine, Valid(seen): Valid<Vouch>) -> laravel::Result<Redirect> {
-    if !routines::vouch(&routine, &seen.name, &seen.instruction).await? {
+    if !routines::vouch(&routine, &seen.name, &seen.instruction, &seen.only_when).await? {
         invalid!(instruction => "This changed in the meantime. Read it again first.");
     }
 

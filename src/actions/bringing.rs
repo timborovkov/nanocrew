@@ -21,6 +21,11 @@ use crate::services::sandbox::{Bringing, Sandbox};
 /// Saved before a copy starts, and replaced when it ends. So it's only seen if that never happened.
 const CUT_OFF: &str = "The server stopped before all of them were copied. Try again.";
 
+const BUSY: &str = "The nano was working all the time. Try again when it's done.";
+
+/// What everyone reads but whoever runs the install.
+const FAILED: &str = "The files couldn't be brought over. Whoever set up Nanocrew can see why.";
+
 /// How long the files of a nano that's working wait for it.
 const WAIT_LIMIT: Duration = Duration::from_mins(30);
 const LOOK_EVERY: Duration = Duration::from_millis(500);
@@ -100,7 +105,7 @@ pub async fn progress(place: Place, sandbox: &Sandbox) -> laravel::Result<Progre
 }
 
 /// What a nano left on old computers that can be reached, if anything.
-pub async fn before(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<Option<Before>> {
+pub async fn before(nano: &Nano, viewer: Person, sandbox: &Sandbox) -> laravel::Result<Option<Before>> {
     let computers = computers_before(nano, sandbox).await?;
 
     if computers.is_empty() {
@@ -121,7 +126,16 @@ pub async fn before(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<Option<Be
     } else {
         State::Done
     };
-    let problem = computers.iter().find_map(|computer| computer.bring_problem.clone());
+    let mut problem = computers.iter().find_map(|computer| computer.bring_problem.clone());
+
+    // What a provider said can be about the account...
+    if problem
+        .as_deref()
+        .is_some_and(|problem| ![CUT_OFF, BUSY].contains(&problem))
+        && !User::runs_install(viewer.id()).await?
+    {
+        problem = Some(FAILED.to_owned());
+    }
 
     Ok(Some(Before {
         problem: problem.filter(|_| matches!(state, State::Waiting)),
@@ -289,7 +303,7 @@ impl Job {
 
                 brought.map_err(|error| explain(&error))
             }
-            None => Err("The nano was working all the time. Try again when it's done.".to_owned()),
+            None => Err(BUSY.to_owned()),
         };
 
         match brought {
@@ -364,10 +378,11 @@ pub async fn start_over(place: Place) -> laravel::Result<()> {
     Ok(())
 }
 
-/// The same for one nano, whose new computer was thrown away with what was brought to it.
+/// Forget how it went for one nano, whose new computer was thrown away. What was brought to it counts as
+/// brought, or anyone in its space could undo a reset that was meant to get rid of those files. A switch
+/// there and back starts it over.
 pub async fn start_over_for(nano: &Nano) -> laravel::Result<()> {
     update!(Computer::query().filter(Computer::sandbox.eq(nano.sandbox.as_str())) {
-        brought: None,
         brought_to: None,
         bring_problem: None,
         may_have_left: false,

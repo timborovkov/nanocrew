@@ -4,7 +4,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, group_chats, members, memories, spaces};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, Group, Memory, Nano, NanoChoice, Notify, Role, Run, RunStatus, Space, SpaceMember, User,
+    ApprovalMode, GithubEvent, Group, Memory, Nano, NanoChoice, Notify, Role, Routine, Run, RunStatus, Space,
+    SpaceMember, User,
 };
 use app::services::feed::{Feed, FeedEvent, Following};
 use app::services::runner::Runner;
@@ -360,8 +361,25 @@ async fn spaces_can_come_after_newer_changes(app: Application) -> laravel::Resul
     fill(&[
         include_str!("fixtures/before-spaces-groups.sql"),
         include_str!("fixtures/before-spaces-places.sql"),
+        include_str!("fixtures/before-spaces-routines.sql"),
     ])
     .await?;
+    let routines = async || {
+        db::table("routines")
+            .select((
+                "id",
+                "user_id",
+                "timers",
+                "github_id",
+                "encrypted_github_secret",
+                "only_when",
+            ))
+            .order_by(col("id").asc())
+            .get::<(u64, u64, String, String, String, String)>()
+            .await
+    };
+    let planned = routines().await?;
+    assert!(planned.iter().any(|(_, _, timers, ..)| timers != "[]"));
     let places = async || {
         db::table("computers")
             .select(("sandbox", "place"))
@@ -384,6 +402,20 @@ async fn spaces_can_come_after_newer_changes(app: Application) -> laravel::Resul
     .await?;
 
     assert_eq!(places().await?, before);
+    assert_eq!(routines().await?, planned);
+
+    for table in ["github_deliveries", "skipped_events"] {
+        assert_eq!(
+            db::table(table).count().await?,
+            u64::try_from(planned.len())?,
+            "{table}"
+        );
+    }
+
+    for routine in Routine::query().get().await? {
+        assert_eq!(routine.timers.first(), routine.next_run_at);
+        assert!(routine.github_events.0.contains(&GithubEvent::Issues));
+    }
 
     Ok(())
 }

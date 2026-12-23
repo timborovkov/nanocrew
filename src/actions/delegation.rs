@@ -394,6 +394,18 @@ pub async fn stop(mut chains: Vec<String>) -> laravel::Result<Aftermath> {
     end(runs).await
 }
 
+/// End these runs and these requests, with what the requests led to, and nothing else of their chains.
+/// Call it in a transaction.
+pub async fn withdraw(runs: Vec<Run>, asked: Vec<Exchange>) -> laravel::Result<Aftermath> {
+    let mut aftermath = end(runs).await?;
+
+    for exchange in asked {
+        aftermath.add(abandon(&exchange).await?);
+    }
+
+    Ok(aftermath)
+}
+
 /// End these runs, whatever they wait for. Call it in a transaction.
 pub async fn end(runs: Vec<Run>) -> laravel::Result<Aftermath> {
     let mut aftermath = Aftermath::default();

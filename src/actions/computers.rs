@@ -74,6 +74,7 @@ pub async fn load(
     folder: String,
     file: Option<String>,
 ) -> laravel::Result<Computer> {
+    let viewer = viewer.into();
     let used_by = laravel::resolve::<Controls>().await?.other_than(viewer, nano);
     // A container that hangs shouldn't leave the panel loading...
     let deadline = Instant::now() + PATIENCE;
@@ -105,7 +106,7 @@ pub async fn load(
         folder,
         files: None,
         preview: None,
-        before: super::bringing::before(nano, sandbox).await?,
+        before: super::bringing::before(nano, viewer, sandbox).await?,
         error: None,
     };
 
@@ -136,7 +137,7 @@ pub async fn load(
 
     match listed {
         Ok(Ok(files)) => computer.files = Some(files),
-        Ok(Err(failed)) => computer.error = Some(failed.to_string()),
+        Ok(Err(failed)) => computer.error = Some(super::places::told(failed, viewer).await.to_string()),
         Err(_) => {}
     }
 

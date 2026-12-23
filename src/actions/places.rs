@@ -18,10 +18,10 @@ use tokio::time::timeout;
 use super::bringing::{self, Progress};
 use super::spaces;
 use crate::config::services::RailwayConfig;
-use crate::models::{Computer, ComputerPlace, Nano, Place, User};
+use crate::models::{Computer, ComputerPlace, Nano, Person, Place, User};
 use crate::services::feed::Feed;
 use crate::services::runner::{Runner, Worker};
-use crate::services::sandbox::{Build, Key, Sandbox};
+use crate::services::sandbox::{Build, Key, Sandbox, UNAVAILABLE};
 
 /// The shortest key that still keeps most of itself secret when its last characters are shown.
 const MIN_HINTED_KEY: usize = 12;
@@ -715,6 +715,39 @@ pub async fn clear(place: Place, sandbox: &Sandbox) -> laravel::Result<Result<()
             explain(error)
         ))),
     })
+}
+
+/// What someone who uses a nano hears when its computer can't be used. What a provider says can be about
+/// the account, so that's only for whoever runs the install.
+pub async fn told(error: laravel::Error, person: impl Into<Person>) -> laravel::Error {
+    if error.status() != UNAVAILABLE {
+        return error;
+    }
+
+    without_reason(error, User::runs_install(person.into().id()).await)
+}
+
+/// The same for what a nano hears and may repeat in its chat, which everyone in its space reads.
+pub async fn told_in_chat(error: laravel::Error, nano: &Nano) -> laravel::Error {
+    if error.status() != UNAVAILABLE {
+        return error;
+    }
+
+    without_reason(
+        error,
+        spaces::has_been_shared(nano.space_id).await.map(|is_shared| !is_shared),
+    )
+}
+
+fn without_reason(error: laravel::Error, may_know: laravel::Result<bool>) -> laravel::Error {
+    match may_know {
+        Ok(true) => error,
+        Ok(false) => laravel::abort_with(
+            UNAVAILABLE,
+            "The computer isn't available. Whoever set up Nanocrew can see why, in the nano's Computer panel.",
+        ),
+        Err(failed) => failed,
+    }
 }
 
 /// What went wrong, for the owner. Our own faults are only logged.

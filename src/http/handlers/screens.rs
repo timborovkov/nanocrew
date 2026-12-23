@@ -9,7 +9,7 @@ use laravel::{task, url};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, interval, sleep_until, timeout};
 
-use crate::actions::{approvals, routine_runs, spaces, waiting};
+use crate::actions::{approvals, places, routine_runs, spaces, waiting};
 use crate::models::{Nano, NanoPolicy, User};
 use crate::services::controls::Controls;
 use crate::services::feed::Feed;
@@ -74,7 +74,7 @@ pub async fn show(
         let Ok(mut socket) = socket.await else { return };
         let (code, reason) = match attend(&mut socket, &user, &nano, &runner, &sandbox, &purpose).await {
             Ok(code) => (code, String::new()),
-            Err(error) => (REFUSED, error.to_string()),
+            Err(error) => (REFUSED, places::told(error, &user).await.to_string()),
         };
 
         // Using it may have turned the computer on...

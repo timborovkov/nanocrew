@@ -7,7 +7,6 @@ use laravel::prelude::*;
 use laravel::time::civil::{Date, DateTime, Time};
 use laravel::time::tz::TimeZone;
 use laravel::time::{Timestamp, ToSpan};
-use laravel::validation::Validate;
 use serde::{Deserialize, Serialize};
 
 /// The shortest time between two runs, however a schedule is written.
@@ -76,7 +75,7 @@ pub enum Kind {
 }
 
 /// A schedule as a form or a nano writes it down. All times are the owner's local time.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Validate, ai::Schema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, ai::Schema)]
 pub struct When {
     pub kind: Kind,
     /// The minute of the hour, from 0 to 59.

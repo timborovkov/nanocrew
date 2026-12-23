@@ -1,6 +1,6 @@
 import { usePage } from '@inertiajs/react';
 
-import { asksMore, RUN_STATES } from '@/lib/routines';
+import { asksMore, onGithub, RUN_STATES } from '@/lib/routines';
 import { dateAndTime } from '@/lib/time';
 import type { ApprovalMode, Routine, RoutineRun, SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -44,8 +44,16 @@ interface RunProps {
     timezone: string | null;
 }
 
+function startedBy({ webhook, github_event: event }: RoutineRun): string | undefined {
+    if (event !== null) {
+        return onGithub(event);
+    }
+
+    return webhook ? 'Webhook' : undefined;
+}
+
 function Run({ run, owner, timezone }: RunProps) {
-    const { started_at: start, status, webhook, expired, reached_limit: atLimit, result } = run;
+    const { started_at: start, status, expired, reached_limit: atLimit, result } = run;
     const state = atLimit && status === 'completed' ? 'Reached its limit' : RUN_STATES[status];
 
     return (
@@ -58,7 +66,7 @@ function Run({ run, owner, timezone }: RunProps) {
                         status === 'failed' && 'text-destructive',
                     )}
                 >
-                    {webhook ? `Webhook · ${state}` : state}
+                    {[startedBy(run), state].filter(Boolean).join(' · ')}
                 </span>
             </div>
             {expired && (

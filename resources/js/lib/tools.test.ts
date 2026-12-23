@@ -141,6 +141,10 @@ describe('describeTool', () => {
             instruction: 'Remind me.',
             when: { kind: 'once', in_minutes: 20 },
         };
+        const twice = [
+            { kind: 'hourly', minute: 0 },
+            { kind: 'interval', minutes: 90 },
+        ];
         const saved = { active: true, next_run: 'Tuesday 2027-01-12T09:20, Europe/Paris' };
 
         expect(describeTool(use('create_routine', routine, saved))).toMatchObject({
@@ -153,6 +157,35 @@ describe('describeTool', () => {
                 use('change_routine', { current_name: 'Call', name: 'Ring', active: false }),
             ).title,
         ).toBe('Change the routine “Call”\nNew name: Ring\nPause it');
+        expect(
+            describeTool(use('change_routine', { current_name: 'Call', when: twice })).title,
+        ).toBe('Change the routine “Call”\nEvery hour\nEvery 90 minutes');
+        expect(
+            describeTool(
+                use('create_routine', {
+                    ...routine,
+                    when: [],
+                    only_when: ['urgent', 'a\u202E', 4],
+                }),
+            ).title,
+        ).toBe(
+            'Set up a routine: Call⟨U+202E⟩\nOnly when started\nEvents only start it with “urgent” or “a⟨U+202E⟩” or “4”',
+        );
+        expect(
+            describeTool(use('change_routine', { current_name: 'Call', only_when: [] })).title,
+        ).toBe('Change the routine “Call”\nEvery event starts it, whatever it says');
+        expect(
+            describeTool(
+                use('change_routine', { current_name: 'Call', webhook: true, github: ['push'] }),
+            ).title,
+        ).toBe(
+            'Change the routine “Call”\nA webhook starts it, with a key that you make\nOn GitHub, these start it, with a secret that you make: “push”',
+        );
+        expect(
+            describeTool(
+                use('change_routine', { current_name: 'Call', webhook: false, github: [] }),
+            ).title,
+        ).toContain('Remove its webhook, so its address and key stop working\nRemove GitHub');
         expect(describeTool(use('delete_routine', { id: 4, name: 'Call' })).title).toBe(
             'Delete the routine “Call”',
         );

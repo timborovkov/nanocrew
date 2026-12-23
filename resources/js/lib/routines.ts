@@ -1,12 +1,21 @@
 import { stricter } from '@/lib/approvals';
-import { describeWhen } from '@/lib/schedules';
+import { describeSchedules } from '@/lib/schedules';
 import { dateAndTime } from '@/lib/time';
-import type { ApprovalMode, Routine, RoutineRun, When } from '@/lib/types';
+import type {
+    ApprovalMode,
+    GithubEvent,
+    Routine,
+    RoutineRun,
+    SkippedEvent,
+    When,
+} from '@/lib/types';
 
 export interface RoutineForm {
     name: string;
     instruction: string;
-    when: When;
+    when: When[];
+    /** One per line, as they're typed. */
+    only_when: string[];
     to_telegram: boolean;
 }
 
@@ -15,21 +24,28 @@ export function currentRun({ runs }: Routine): RoutineRun | undefined {
     return runs.find(({ status }) => ['queued', 'running', 'waiting'].includes(status));
 }
 
+/** Whether something outside Nanocrew can start it. */
+export function takesEvents(routine?: Routine): boolean {
+    return !!routine && (routine.has_webhook || routine.has_github);
+}
+
 /** The line under a routine's name. */
 export function summarise(routine: Routine): string {
     if (routine.gave_up) {
         return 'Paused after 5 failed runs in a row';
     }
 
-    const { kind } = routine.when;
+    const doors = [routine.has_webhook && 'webhook', routine.has_github && 'GitHub']
+        .filter(Boolean)
+        .join(' or ');
 
-    if (kind === 'manual') {
-        return routine.has_webhook ? 'When its webhook is called' : 'Only when you start it';
+    if (routine.when.length === 0) {
+        return doors ? `Started by ${doors}` : 'Only when you start it';
     }
 
-    const when = describeWhen(routine.when);
+    const when = describeSchedules(routine.when).replaceAll('\n', '; ');
 
-    return routine.has_webhook ? `${when}, or by webhook` : when;
+    return doors ? `${when}, or by ${doors}` : when;
 }
 
 /** What it's doing now, or else when it will do something again. */
@@ -84,16 +100,22 @@ export function asksMore({ unchecked, runs }: Routine, mode: ApprovalMode): bool
     return mode === 'auto' && unchecked && runs.some(({ expired }) => expired);
 }
 
-export interface WebhookKey {
+export interface NewKey {
     key: string;
     version: number;
 }
 
-/** The key that was just made, unless another tab has made a newer one or removed the webhook. */
-export function newKey(routine: Routine, made: WebhookKey | null): string | undefined {
-    const works = routine.webhook_id !== null && made && made.version >= routine.webhook_version;
+/** An address where something outside Nanocrew can start a routine. */
+export interface Door {
+    id: string | null;
+    /** How many keys it has had. */
+    version: number;
+    hasKey: boolean;
+}
 
-    return works ? made.key : undefined;
+/** The key that was just made, unless another tab has made a newer one or removed the address. */
+export function newKey(door: Door, made: NewKey | null): string | undefined {
+    return door.id !== null && made && made.version >= door.version ? made.key : undefined;
 }
 
 /** Why its webhook turns every call down, if it does. */
@@ -123,6 +145,13 @@ export function changes(before: RoutineForm, after: RoutineForm): Partial<Routin
         changed.when = after.when;
     }
 
+    // Someone who types leaves empty lines behind...
+    const words = after.only_when.filter((word) => word.trim() !== '');
+
+    if (JSON.stringify(words) !== JSON.stringify(before.only_when)) {
+        changed.only_when = words;
+    }
+
     if (after.to_telegram !== before.to_telegram) {
         changed.to_telegram = after.to_telegram;
     }
@@ -138,3 +167,21 @@ export const RUN_STATES: Record<RoutineRun['status'], string> = {
     failed: 'Failed',
     stopped: 'Stopped',
 };
+
+/** Why an event didn't start a routine. */
+export const SKIPPED: Record<SkippedEvent['reason'], string> = {
+    words: 'Has none of its words',
+    event: 'Not an event it uses',
+    full: 'Too many were waiting',
+};
+
+export const GITHUB_EVENTS: { event: GithubEvent; label: string }[] = [
+    { event: 'push', label: 'Pushes' },
+    { event: 'issues', label: 'Issues' },
+    { event: 'pull_request', label: 'Pull requests' },
+];
+
+/** GitHub's name for something that happened there, as words. */
+export function onGithub(event: string): string {
+    return `GitHub ${event.replaceAll('_', ' ').replace(/s$/, '')}`;
+}

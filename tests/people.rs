@@ -6,7 +6,8 @@ use app::actions::approvals::Gate;
 use app::actions::helpers::{self, Part};
 use app::actions::nanos::open_conversation;
 use app::actions::routine_runs::{self, Cause};
-use app::actions::routines::{self, Author, Change, Saved};
+use app::actions::routines::{self, Author, Change, Door, Saved};
+use app::actions::skipped_events::{self, Reason};
 use app::actions::transcripts::Transcript;
 use app::actions::{
     approvals, chats, crew, deliveries, groups, memories, nano_choices, nanos, routine_cards, runs, usage,
@@ -14,14 +15,14 @@ use app::actions::{
 use app::ai::{ChosenModel, NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, Effect, Exchange, Group, ModelConnection, Nano, Person, Provider, Routine, RuleKind,
-    Run, RunStatus, SpaceMember, Trigger, User, When,
+    Run, RunStatus, SpaceMember, Trigger, User, When, Whens,
 };
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::{Browser, Sandbox};
 use app::testing::{join, owner, space_of};
 use laravel::ai::{self, Agent, Reply};
-use laravel::db::{self};
+use laravel::db::{self, values};
 use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -833,9 +834,38 @@ async fn a_routine_changes_hands_only_on_purpose(app: Application) -> laravel::R
     let Saved::Done(routine) = routines::add(&nano, &ann, "News", "Read the news.", &when, Author::Owner).await? else {
         panic!("it wasn't saved");
     };
-    let webhook = routines::open_webhook(&routine).await?;
+    let webhook = routines::make_key(&routine, &ann, Door::Webhook).await?;
+    let github = routines::make_key(&routine, &ann, Door::Github).await?;
+    let words = Change {
+        only_when: Some(vec!["urgent".to_owned()]),
+        ..Change::default()
+    };
+    routines::change(&routine, &ann, &words, Author::Owner).await?;
+    let when = serde_json::from_value::<Whens>(json!([
+        { "kind": "daily", "time": "08:00" },
+        { "kind": "interval", "minutes": 100_000 },
+    ]))?;
+    let both = Change {
+        when: Some(when),
+        ..Change::default()
+    };
+    routines::change(&routine, &ann, &both, Author::Owner).await?;
     let url = format!("/routines/{}", routine.id);
     let now = async || Routine::find_or_fail(routine.id).await;
+    skipped_events::record(&now().await?, Reason::Words, Some("issues")).await?;
+    let waits = || {
+        values! {
+            routine_id: routine.id,
+            event: "issues",
+            delivery_id: "1",
+            signature: "sha256=1",
+            body: "{}",
+            bytes: 2,
+            cut: false,
+            created_at: laravel::now().timestamp(),
+        }
+    };
+    db::table("github_deliveries").insert(waits()).await?;
 
     // Ben sees whose it is, but not its webhook's address...
     let cards = serde_json::to_value(routine_cards::load(&nano, &ben).await?)?;
@@ -844,12 +874,33 @@ async fn a_routine_changes_hands_only_on_purpose(app: Application) -> laravel::R
         (&cards[0]["has_webhook"], &cards[0]["webhook_id"]),
         (&json!(true), &json!(null))
     );
-    assert!(!cards.to_string().contains(&webhook.id));
+    assert_eq!(
+        (
+            &cards[0]["has_github"],
+            &cards[0]["github_id"],
+            &cards[0]["github_has_key"]
+        ),
+        (&json!(true), &json!(null), &json!(false))
+    );
+    assert!(!cards.to_string().contains(&webhook.id) && !cards.to_string().contains(&github.id));
+
+    // ...nor what other apps sent her.
+    assert_eq!((&cards[0]["skipped"], &cards[0]["waiting"]), (&json!([]), &json!(0)));
+    let anns = serde_json::to_value(routine_cards::load(&nano, &ann).await?)?;
+    assert_eq!(
+        (&anns[0]["skipped"][0]["reason"], &anns[0]["waiting"]),
+        (&json!("words"), &json!(1))
+    );
 
     // He can't start it, change it or vouch for it as it is...
     for (method, path, body) in [
         ("POST", "/run", json!({})),
         ("POST", "/webhook", json!({})),
+        ("DELETE", "/webhook", json!({})),
+        ("POST", "/github", json!({})),
+        ("DELETE", "/github", json!({})),
+        ("PATCH", "", json!({ "only_when": ["anything"] })),
+        ("PATCH", "", json!({ "github": ["push"], "active": false })),
         (
             "POST",
             "/vouch",
@@ -859,13 +910,14 @@ async fn a_routine_changes_hands_only_on_purpose(app: Application) -> laravel::R
         ("PATCH", "", json!({ "active": true })),
     ] {
         let path = format!("{url}{path}");
-        let request = if method == "POST" {
-            app.post(path)
-        } else {
-            app.patch(path)
+        let request = match method {
+            "POST" => app.post(path),
+            "DELETE" => app.delete(path),
+            _ => app.patch(path),
         };
         request.acting_as(&ben).json(body).await.assert_forbidden();
     }
+    assert_eq!(now().await?.github_version, 1);
     assert_eq!(all_runs(&nano).await?.len(), 0);
 
     // Only pause it...
@@ -880,13 +932,26 @@ async fn a_routine_changes_hands_only_on_purpose(app: Application) -> laravel::R
         .json(json!({ "active": true }))
         .await
         .assert_redirect();
+    assert_eq!(db::table("github_deliveries").count().await?, 0);
+    db::table("github_deliveries").insert(waits()).await?;
 
     // Taking it over takes away what was Ann's...
+    let interval = now().await?.timers.0[1].clone();
     app.post(format!("{url}/owner")).acting_as(&ben).await.assert_redirect();
     let taken = now().await?;
     assert_eq!((taken.user_id, taken.active), (ben.id, true));
-    assert_eq!(taken.webhook_id, None);
-    assert!(taken.is_marked());
+    assert_eq!((&taken.webhook_id, &taken.encrypted_webhook_key), (&None, &None));
+    assert_eq!((&taken.github_id, &taken.encrypted_github_secret), (&None, &None));
+    assert!(taken.github_events.0.is_empty() && taken.github_version > github.version);
+    assert_eq!(db::table("github_deliveries").count().await?, 0);
+    assert_eq!(db::table("skipped_events").count().await?, 0);
+    assert!(taken.is_marked() && taken.words_after_outside);
+    app.post(format!("/api/github/{}", github.id))
+        .json(json!({}))
+        .await
+        .assert_status(401);
+    // What goes by the clock goes by his now, and what counts minutes just goes on...
+    assert_eq!(taken.timers.0[1], interval);
     let next = taken.next_run_at.expect("a time").to_zoned_datetime(ben.zone());
     assert_eq!(next.strftime("%H:%M").to_string(), "08:00");
 
@@ -897,9 +962,17 @@ async fn a_routine_changes_hands_only_on_purpose(app: Application) -> laravel::R
     let told = routine_runs::told(&run).await?.unwrap_or_default();
     assert!(told.contains("Someone else who uses you wrote"), "{told}");
 
+    // Not without having seen her words for events too...
     app.post(format!("{url}/vouch"))
         .acting_as(&ben)
+        .header("X-Inertia", "true")
         .json(json!({ "name": "News", "instruction": "Read the news." }))
+        .await
+        .assert_status(422);
+    assert!(now().await?.is_marked());
+    app.post(format!("{url}/vouch"))
+        .acting_as(&ben)
+        .json(json!({ "name": "News", "instruction": "Read the news.", "only_when": ["urgent"] }))
         .await
         .assert_redirect();
     assert!(!now().await?.is_marked());
@@ -1154,7 +1227,7 @@ async fn a_routine_keeps_to_the_timezone_of_who_it_is_for(app: Application) -> l
 
     // When it's changed...
     let change = Change {
-        when: Some(daily("10:30")?),
+        when: Some((&daily("10:30")?).into()),
         ..Change::default()
     };
     let Saved::Done(mut routine) = routines::change(&routine, &ben, &change, Author::Owner).await? else {
@@ -1169,7 +1242,7 @@ async fn a_routine_keeps_to_the_timezone_of_who_it_is_for(app: Application) -> l
     let birthday = cards
         .as_array()
         .and_then(|cards| cards.iter().find(|card| card["name"] == "Birthday"));
-    assert_eq!(birthday.expect("a card")["when"]["at"], "2099-06-01T08:00");
+    assert_eq!(birthday.expect("a card")["when"][0]["at"], "2099-06-01T08:00");
 
     // ...planned again after it started...
     let due = laravel::now().timestamp() - 1.minute();

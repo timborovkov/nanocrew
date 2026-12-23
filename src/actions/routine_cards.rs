@@ -5,8 +5,9 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::routine_runs::MAX_FAILURES;
-use crate::actions::{previews, routines};
-use crate::models::{Nano, OnBehalf, Person, RunStatus, User, When};
+use crate::actions::skipped_events::{self, Skipped};
+use crate::actions::{github_deliveries, previews, routines};
+use crate::models::{GithubEvents, Nano, OnBehalf, Person, RunStatus, User, When, Words};
 
 const MAX_RUNS: u64 = 10;
 
@@ -31,7 +32,10 @@ pub struct Card {
     by_nano: bool,
     /// The nano that asked for it. Its runs go by what that one may do too.
     on_behalf: Option<Json<OnBehalf>>,
-    when: When,
+    /// Its schedules. Without any, only its owner or an event starts it.
+    when: Vec<When>,
+    /// What an event has to hold to start it. One of these is enough.
+    only_when: Words,
     active: bool,
     to_telegram: bool,
     next_run_at: Option<Timestamp>,
@@ -40,11 +44,23 @@ pub struct Card {
     /// It had one time to run, and that has passed.
     over: bool,
     has_webhook: bool,
-    /// The secret part of its address, only for its owner.
+    has_github: bool,
+    /// The secret part of its address. This, whether there's a key, what waits and what was skipped are
+    /// only for its owner.
     webhook_id: Option<String>,
     webhook_version: u32,
+    /// Without one, its owner still has to make it.
+    webhook_has_key: bool,
+    github_id: Option<String>,
+    github_version: u32,
+    github_has_key: bool,
+    github_events: GithubEvents,
+    /// How many events from GitHub wait until it's done.
+    waiting: u64,
     /// Newest first.
     runs: Vec<Past>,
+    /// The latest events that didn't start it, newest first.
+    skipped: Vec<Skipped>,
 }
 
 /// One run, going or gone.
@@ -61,6 +77,8 @@ pub struct Past {
     started_at: Timestamp,
     /// Whether a webhook started it.
     webhook: bool,
+    /// What happened on GitHub, if that did.
+    github_event: Option<String>,
 }
 
 #[derive(db::FromRow)]
@@ -73,6 +91,7 @@ struct Row {
     expired: bool,
     reached_limit: bool,
     webhook: bool,
+    github_event: Option<String>,
     created_at: Timestamp,
 }
 
@@ -96,23 +115,42 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Vec
             Some(User::find_or_fail(routine.user_id).await?.name)
         };
 
+        let is_theirs = owner.is_none();
+        let (waiting, skipped) = if is_theirs {
+            (
+                github_deliveries::count_waiting(routine.id).await?,
+                skipped_events::of(&routine).await?,
+            )
+        } else {
+            (0, Vec::new())
+        };
+
         cards.push(Card {
             has_webhook: routine.webhook_id.is_some(),
+            has_github: routine.github_id.is_some(),
             by_nano: routine.written_by_nano,
-            when: routine.schedule.written(&routines::zone(&routine).await?),
+            when: routine.timers.written(&routines::zone(&routine).await?),
             unchecked: routine.is_marked(),
+            over: routine.is_over(now),
+            skipped,
             on_behalf: routine.on_behalf,
+            only_when: routine.only_when,
             webhook_version: routine.webhook_version,
+            webhook_has_key: is_theirs && routine.encrypted_webhook_key.is_some(),
+            github_version: routine.github_version,
+            github_has_key: is_theirs && routine.encrypted_github_secret.is_some(),
+            waiting,
             runs: history.remove(&routine.id).unwrap_or_default(),
             gave_up: !routine.active && routine.failures >= MAX_FAILURES,
-            over: !routine.active && routine.webhook_id.is_none() && routine.schedule.is_over(now),
             id: routine.id,
             name: routine.name,
             instruction: routine.instruction,
             active: routine.active,
             to_telegram: routine.to_telegram,
             next_run_at: routine.next_run_at,
-            webhook_id: routine.webhook_id.filter(|_| owner.is_none()),
+            webhook_id: routine.webhook_id.filter(|_| is_theirs),
+            github_id: routine.github_id.filter(|_| is_theirs),
+            github_events: routine.github_events,
             owner,
         });
     }
@@ -126,7 +164,7 @@ async fn history(nano: &Nano, viewer: Person) -> laravel::Result<HashMap<u64, Ve
 
     let rows: Vec<Row> = db::query!(
         "SELECT runs.id, routine_id, runs.user_id, status, error, expired, reached_limit,
-            webhook_bytes IS NOT NULL AS webhook, runs.created_at
+            webhook_bytes IS NOT NULL AS webhook, github_event, runs.created_at
         FROM routines CROSS JOIN runs ON runs.id IN (
             SELECT id FROM runs WHERE routine_id = routines.id ORDER BY id DESC LIMIT {MAX_RUNS}
         ) WHERE routines.nano_id = {nano_id} ORDER BY runs.id DESC"
@@ -172,6 +210,7 @@ async fn history(nano: &Nano, viewer: Person) -> laravel::Result<HashMap<u64, Ve
             reached_limit: row.reached_limit,
             started_at: row.created_at,
             webhook: row.webhook,
+            github_event: row.github_event,
         });
     }
 

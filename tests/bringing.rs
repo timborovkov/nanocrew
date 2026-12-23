@@ -2,11 +2,15 @@
 
 use std::time::Duration;
 
-use app::models::{Computer, Nano, Place, Run, RunStatus, Trigger, User};
+use app::actions::nanos::open_conversation;
+use app::actions::{chats, nano_choices, runs};
+use app::ai::NanoAgent;
+use app::models::{ApprovalMode, Computer, Nano, Place, Run, RunStatus, Trigger, User};
 use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::join;
+use laravel::ai::{Agent, Reply};
 use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
@@ -143,15 +147,78 @@ async fn newer_files_are_never_replaced(app: Application) -> laravel::Result<()>
         })
     );
 
-    // A new, empty computer can get them again...
+    // Whoever throws the new computer away may want to be rid of them, so nobody just gets them back...
     app.delete(format!("/nanos/{}/computer", nano.id))
         .acting_as(&owner)
         .await
         .assert_redirect();
     rest().await;
+    bring(&app, &owner, &nano).await.assert_invalid(&["computer"]);
+    assert!(sandbox.list_files(&nano.sandbox, "").await?.entries.is_empty());
+
+    // It takes a switch there and back...
+    choose(&app, &owner, "local").await.assert_redirect();
+    choose(&app, &owner, "railway").await.assert_redirect();
     bring(&app, &owner, &nano).await.assert_redirect();
     done(&sandbox).await;
     assert_eq!(sandbox.read_file(&nano.sandbox, "a.txt", 10).await?, b"old");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_a_provider_says_is_only_for_whoever_runs_the_install(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let owner = User::factory().create().await?;
+    let ann = User::factory().create().await?;
+    let nano = moved(&app, &sandbox, &owner).await?;
+    join(&ann, nano.space_id).await?;
+
+    sandbox.break_down(Place::Local, true);
+    bring(&app, &ann, &nano).await.assert_redirect();
+    done(&sandbox).await;
+    for (person, is_told) in [(&ann, false), (&owner, true)] {
+        let problem = before(&app, person, &nano).await["problem"].to_string();
+        assert_eq!(problem.contains("nobody answers"), is_told, "{problem}");
+        assert_eq!(problem.contains("couldn't be brought over"), !is_told, "{problem}");
+    }
+
+    // The same goes for the computer it has now...
+    sandbox.break_down(Place::Railway, true);
+    rest().await;
+    for (person, is_told) in [(&ann, false), (&owner, true)] {
+        let refused = app
+            .put(format!("/nanos/{}/computer", nano.id))
+            .acting_as(person)
+            .header("X-Inertia", "true")
+            .json(json!({ "on": true }))
+            .await;
+        refused.assert_status(422);
+        assert_eq!(refused.text().contains("nobody answers"), is_told, "{}", refused.text());
+
+        let file = app
+            .get(format!("/nanos/{}/files?path=a.txt", nano.id))
+            .acting_as(person)
+            .await;
+        assert!(is_told || !file.text().contains("nobody answers"), "{}", file.text());
+    }
+
+    // What the nano hears, it may repeat to everyone...
+    let _fake = NanoAgent::fake()
+        .script([
+            Reply::call("run_command", json!({ "command": "ls" })),
+            Reply::text("It's off."),
+        ])
+        .prevent_stray_prompts();
+    nano_choices::set_mode(&nano, &owner, Some(ApprovalMode::Never)).await?;
+    open_conversation(&nano).await?;
+    let run = runs::enqueue(&nano, &owner, Trigger::Message, "List them").await?;
+    rest().await;
+    let run = Run::find_or_fail(run.id).await?;
+    assert_eq!(run.status, RunStatus::Completed, "{:?}", run.error);
+    let chat = serde_json::to_string(&chats::load(&nano, &owner).await?)?;
+    assert!(chat.contains("The computer isn't available."), "{chat}");
+    assert!(!chat.contains("nobody answers"), "{chat}");
 
     Ok(())
 }

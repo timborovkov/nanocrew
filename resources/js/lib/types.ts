@@ -593,6 +593,20 @@ export interface RoutineRun {
     reached_limit: boolean;
     started_at: string;
     webhook: boolean;
+    /** What happened on GitHub, if that started it. */
+    github_event: string | null;
+}
+
+/** What can happen on GitHub to start a routine. */
+export type GithubEvent = 'push' | 'issues' | 'pull_request';
+
+/** An event that came in and didn't start a routine. */
+export interface SkippedEvent {
+    id: number;
+    reason: 'words' | 'event' | 'full';
+    /** What happened on GitHub, if it came from there. */
+    github_event: string | null;
+    created_at: string;
 }
 
 export interface Routine {
@@ -607,7 +621,10 @@ export interface Routine {
     by_nano: boolean;
     /** The nano that asked for it. Its runs ask at least as often as that one's do. */
     on_behalf: { nano_id: number | null; name: string; mode: ApprovalMode } | null;
-    when: When;
+    /** Its schedules. Without any, only its owner or an event starts it. */
+    when: When[];
+    /** What an event has to hold one of to start it. */
+    only_when: string[];
     active: boolean;
     /** Whether what it comes to also goes to Telegram. */
     to_telegram: boolean;
@@ -617,11 +634,21 @@ export interface Routine {
     /** Its only time has passed. */
     over: boolean;
     has_webhook: boolean;
-    /** Only for whoever the routine is for. */
+    has_github: boolean;
+    /** This and what else its addresses need is only for whoever the routine is for. */
     webhook_id: string | null;
     /** How many keys its webhook has had. */
     webhook_version: number;
+    webhook_has_key: boolean;
+    github_id: string | null;
+    github_version: number;
+    github_has_key: boolean;
+    github_events: GithubEvent[];
+    /** How many events from GitHub wait until it's done. */
+    waiting: number;
     runs: RoutineRun[];
+    /** The latest events that didn't start it, only for whoever it's for. */
+    skipped: SkippedEvent[];
 }
 
 /** A skill to pick in a chat. */

@@ -48,7 +48,9 @@ pub async fn make_page(
     agent.check(&call, "make_page", json!({})).await?;
 
     let outside = agent.gate.has_outside();
-    let page = pages::make(&agent.nano, &sandbox, &title, blocks, outside).await?;
+    let page = agent
+        .used(pages::make(&agent.nano, &sandbox, &title, blocks, outside).await)
+        .await?;
 
     Ok(saved(&page))
 }
@@ -90,7 +92,7 @@ pub async fn change_page(
         (Some(edits), None) => Content::Edits(edits.into_iter().map(BlockEdit::into_edit).collect()),
     };
 
-    let page = pages::change(
+    let changed = pages::change(
         &agent.nano,
         &sandbox,
         &page,
@@ -99,7 +101,8 @@ pub async fn change_page(
         content,
         agent.gate.has_outside(),
     )
-    .await?;
+    .await;
+    let page = agent.used(changed).await?;
 
     Ok(saved(&page))
 }
@@ -192,7 +195,8 @@ pub async fn save_picture(
         picture.ending()
     );
 
-    sandbox.write_file(&agent.nano.sandbox, &path, &picture.bytes).await?;
+    let saved = sandbox.write_file(&agent.nano.sandbox, &path, &picture.bytes).await;
+    agent.used(saved).await?;
 
     Ok(json!({ "path": path, "width": picture.width, "height": picture.height }))
 }
