@@ -11,6 +11,7 @@ use tokio::time::{Instant, timeout_at};
 
 use super::CommandOutput;
 use super::railway::Railway;
+use super::starting::{Stage, Start};
 use crate::config::services::SandboxConfig;
 
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;
@@ -79,14 +80,17 @@ impl Docker {
     ///
     /// A container keeps what it was made with, so turning the network off, or rebuilding the image,
     /// has to replace it. Its workspace is a volume, which carries over.
-    pub async fn ensure_running(&self, name: &str) -> laravel::Result<()> {
-        if let Host::Railway(railway) = &self.host {
+    pub async fn ensure_running(&self, name: &str, start: &Start<'_>) -> laravel::Result<()> {
+        if let Host::Railway(railway) = &self.host
+            && !railway.is_awake(name).await?
+        {
+            start.is(Stage::Starting);
             railway.wake(name).await?;
         }
 
         let config = &self.config;
         // Before anything is removed, so a missing image never costs a nano the computer it has...
-        let image = self.image_id(name, &config.image).await?;
+        let image = self.image_id(name, &config.image, start).await?;
         let settings = format!("{image} {} {} {}", config.network, config.memory, config.cpus);
         let format = r#"{{.State.Running}} {{index .Config.Labels "nanocrew.settings"}}"#;
 
@@ -97,15 +101,18 @@ impl Docker {
             match found.trim().split_once(' ') {
                 Some(("true", made_with)) if made_with == settings => return Ok(()),
                 Some((_, made_with)) if made_with == settings => {
+                    start.is(Stage::Starting);
                     self.docker(name, &["start", name]).await?;
                     return Ok(());
                 }
                 _ => {
+                    start.is(Stage::Starting);
                     self.docker(name, &["rm", "--force", name]).await?;
                 }
             }
         }
 
+        start.is(Stage::Starting);
         let volume = format!("{name}:/workspace");
         let settings = format!("nanocrew.settings={settings}");
 
@@ -152,13 +159,14 @@ impl Docker {
     }
 
     /// The ID of the image itself, because a rebuilt one keeps its name. Downloads it if it isn't here.
-    async fn image_id(&self, name: &str, image: &str) -> laravel::Result<String> {
+    async fn image_id(&self, name: &str, image: &str, start: &Start<'_>) -> laravel::Result<String> {
         let format = "{{.Id}} {{json .Config}}";
         let inspect = ["image", "inspect", "--format", format, image];
 
         let found = if let Ok(id) = self.docker(name, &inspect).await {
             id
         } else {
+            start.is(Stage::Downloading);
             self.docker(name, &["pull", "--quiet", image]).await?;
             self.docker(name, &inspect).await?
         };
