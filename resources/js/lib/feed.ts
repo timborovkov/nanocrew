@@ -174,6 +174,7 @@ const LIVE_PROPS = [
     'connections',
     'nanoUsage',
     'plans',
+    'places',
 ];
 
 function subscribe(listener: () => void): () => void {

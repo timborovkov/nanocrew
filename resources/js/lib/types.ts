@@ -9,6 +9,44 @@ export interface SharedProps {
     mainModel: MainModel | null;
     /** Empty until the browser has said where they are. */
     timezone: string | null;
+    /** Whether they may change what counts for everyone, like where computers run. */
+    runsInstall: boolean;
+}
+
+export type Place = 'local' | 'railway';
+
+/** Somewhere nanos' computers can be. */
+export interface PlaceCard {
+    place: Place;
+    name: string;
+    /** Nanos have their computers here now. */
+    chosen: boolean;
+    needs_key: boolean;
+    key:
+        | { from: 'none' | 'server' }
+        | {
+              from: 'settings';
+              hint: string | null;
+              /** The server’s own key opens the same account. */
+              also_server: boolean;
+          };
+    /** Why it can't be used, unless it only needs a key. */
+    problem: string | null;
+    /** How many were made here and not removed. */
+    computers: number;
+    /** How many nanos' files from here were brought over, unless nanos use these computers now. */
+    files: FilesProgress | null;
+    /** How many of those belong to other people's nanos. */
+    others: number;
+}
+
+export interface FilesProgress {
+    waiting: number;
+    moving: number;
+    done: number;
+    /** There wasn't even a computer any more. */
+    gone: number;
+    problem: string | null;
 }
 
 export type ApprovalMode = 'ask' | 'auto' | 'never';
@@ -445,7 +483,24 @@ export interface Computer {
     folder: string;
     files: { entries: FileEntry[]; truncated: boolean } | null;
     preview: { path: string; text: string | null } | null;
+    /** Files it had somewhere else, before computers moved. */
+    before: FilesBefore | null;
     error: string | null;
+}
+
+/** A computer a nano had before computers moved. */
+export interface OldComputer {
+    place: Place;
+    name: string;
+    brought: 'files' | 'nothing' | 'gone' | null;
+    /** The folder its files are in now, unless they're where they were. */
+    folder: string | null;
+}
+
+export interface FilesBefore {
+    state: 'waiting' | 'in_line' | 'moving' | 'done';
+    computers: OldComputer[];
+    problem: string | null;
 }
 
 export type WhenKind =

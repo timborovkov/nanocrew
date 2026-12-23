@@ -92,7 +92,7 @@ impl FileStream {
                 &[],
                 DOWNLOAD_TIME_LIMIT,
                 (SCRIPT, arguments.as_slice()),
-                &[],
+                None,
                 None,
             )
             .await?;
@@ -148,7 +148,7 @@ impl Sandbox {
         self.start(name).await?;
         let path = WorkspacePath::file(path)?;
 
-        match &self.mode {
+        match &*self.here()? {
             Mode::Docker(docker) => {
                 script(docker, name, "clear", &path, "0", &[], 0).await?;
             }
@@ -164,7 +164,8 @@ impl Sandbox {
     pub async fn view_folder(&self, name: &str, folder: &str) -> laravel::Result<Folder> {
         let path = WorkspacePath::folder(folder)?;
 
-        let docker = match &self.mode {
+        let mode = self.here()?;
+        let docker = match &*mode {
             Mode::Docker(docker) => docker,
             Mode::Fake(fake) => return fake.list(&path.folder).ok_or_else(|| path.explain(None)),
         };
@@ -178,7 +179,8 @@ impl Sandbox {
     pub async fn view_file(&self, name: &str, path: &str, limit: usize) -> laravel::Result<Vec<u8>> {
         let path = WorkspacePath::file(path)?;
 
-        let docker = match &self.mode {
+        let mode = self.here()?;
+        let docker = match &*mode {
             Mode::Docker(docker) => docker,
             Mode::Fake(fake) => {
                 return fake
@@ -199,7 +201,7 @@ impl Sandbox {
     pub async fn stream_file(&self, name: &str, path: &str) -> laravel::Result<FileStream> {
         let path = WorkspacePath::file(path)?;
 
-        match &self.mode {
+        match &*self.here()? {
             Mode::Docker(docker) => FileStream::open(docker, name, &path, MAX_DOWNLOAD_BYTES).await,
             Mode::Fake(fake) => {
                 let bytes = fake.read(&path.full()).ok_or_else(|| path.explain(Some(40)))?;
@@ -222,7 +224,8 @@ impl Sandbox {
     pub async fn delete_file(&self, name: &str, path: &str) -> laravel::Result<()> {
         let path = WorkspacePath::file(path)?;
 
-        let docker = match &self.mode {
+        let mode = self.here()?;
+        let docker = match &*mode {
             Mode::Docker(docker) => docker,
             Mode::Fake(fake) => return fake.delete(&path.full()).ok_or_else(|| path.explain(Some(40))),
         };
@@ -239,7 +242,8 @@ impl Sandbox {
             return Err(path.explain(Some(43)));
         }
 
-        let docker = match &self.mode {
+        let mode = self.here()?;
+        let docker = match &*mode {
             Mode::Docker(docker) => docker,
             Mode::Fake(fake) if fake.write(path.full(), bytes, action != "add") => return Ok(()),
             Mode::Fake(_) => return Err(path.explain(Some(42))),

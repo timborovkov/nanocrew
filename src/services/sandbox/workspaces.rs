@@ -4,10 +4,11 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use laravel::Error;
 
-use super::docker::{Docker, Host, browser_volume, open_browser_volume};
-use super::{Mode, Sandbox};
+use super::docker::{browser_volume, open_browser_volume};
+use crate::config::services::SandboxConfig;
 
-/// The volumes with nanos' files, for backups.
+/// The volumes with nanos' files, for backups. It never asks the database which place nanos use, because a
+/// restore may have a damaged one, or none.
 ///
 /// A nano decides what's in them, so they're only packed and unpacked in a container with nothing
 /// else in it. Out here a workspace is one file that's never looked into. The container isn't the
@@ -17,23 +18,14 @@ pub struct Workspaces {
     image: String,
 }
 
-impl Sandbox {
-    /// Nothing on Railway, where every nano's files are on a machine of its own.
-    pub fn workspaces(&self) -> Option<Workspaces> {
-        match &self.mode {
-            Mode::Docker(Docker {
-                config,
-                host: Host::Local,
-                ..
-            }) => Some(Workspaces {
-                image: config.image.clone(),
-            }),
-            _ => None,
+impl Workspaces {
+    /// Those on this machine. In other places a nano's files are on a machine of its own.
+    pub fn here() -> Self {
+        Self {
+            image: laravel::config().section::<SandboxConfig>().image.clone(),
         }
     }
-}
 
-impl Workspaces {
     pub fn exists(&self, name: &str) -> laravel::Result<bool> {
         let found = Command::new("docker")
             .args(["volume", "ls", "--quiet", "--filter", &format!("name=^{name}$")])

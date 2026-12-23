@@ -5,7 +5,6 @@ use laravel::container::Inject;
 use laravel::db::DatabaseManager;
 
 use crate::actions::backups::{self, megabytes};
-use crate::services::sandbox::Sandbox;
 
 /// Save everything Nanocrew has to one file. The server can keep running.
 #[command("backup")]
@@ -16,10 +15,9 @@ async fn backup(
     #[arg(long)]
     without_workspaces: bool,
     database: Inject<DatabaseManager>,
-    sandbox: Inject<Sandbox>,
     console: &mut Console,
 ) -> laravel::Result<()> {
-    let backup = backups::create(folder, without_workspaces, &database, &sandbox).await?;
+    let backup = backups::create(folder, without_workspaces, &database).await?;
 
     for warning in &backup.warnings {
         console.warn(warning);

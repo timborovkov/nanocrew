@@ -215,7 +215,7 @@ impl Sandbox {
     }
 
     async fn open_screen(&self, name: &str, use_it: bool, typed: mpsc::Receiver<Vec<u8>>) -> laravel::Result<Process> {
-        if let Mode::Fake(fake) = &self.mode {
+        if let Mode::Fake(fake) = &*self.here()? {
             return fake.screen(typed).await;
         }
 

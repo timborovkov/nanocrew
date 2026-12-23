@@ -1,5 +1,6 @@
 pub mod approvals;
 pub mod backups;
+pub mod bringing;
 pub mod chatgpt;
 pub mod chats;
 pub mod computers;
@@ -21,6 +22,7 @@ pub mod notices;
 pub mod page_links;
 pub mod pages;
 pub mod pictures;
+pub mod places;
 pub mod previews;
 pub mod push;
 pub mod replies;

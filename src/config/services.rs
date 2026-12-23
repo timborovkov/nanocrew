@@ -41,7 +41,7 @@ pub struct SandboxConfig {
 #[derive(Clone, Section)]
 pub struct RailwayConfig {
     /// A project token. With one, each nano's container runs in a Railway Sandbox of its own instead
-    /// of on this machine.
+    /// of on this machine, unless the owner chose a place in Settings.
     #[env("RAILWAY_SANDBOX_TOKEN")]
     pub token: Option<String>,
 

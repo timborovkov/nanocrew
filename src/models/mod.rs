@@ -1,9 +1,9 @@
 pub mod approval_rule;
 pub mod block;
+pub mod computer;
 pub mod exchange;
 pub mod group;
 pub mod helper;
-pub mod leftover_computer;
 pub mod mcp_server;
 pub mod mcp_tool;
 pub mod memory;
@@ -24,10 +24,10 @@ pub mod user;
 
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
 pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSource, Series, Tone};
+pub use computer::{Brought, Computer, ComputerPlace, Place};
 pub use exchange::{Exchange, ExchangeStatus};
 pub use group::{Group, GroupMessage, GroupPolicy, Seat};
 pub use helper::{Helper, HelperStatus};
-pub use leftover_computer::LeftoverComputer;
 pub use mcp_server::{McpServer, McpServerPolicy, SignIn};
 pub use mcp_tool::{McpTool, Review, ToolRule};
 pub use memory::{Memory, MemoryPolicy};
@@ -46,4 +46,4 @@ pub use telegram::{
 };
 pub use upload::Upload;
 pub use usage_record::{Purpose, UsageRecord};
-pub use user::User;
+pub use user::{InstallPolicy, User};

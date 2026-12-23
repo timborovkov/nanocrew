@@ -4,7 +4,6 @@ use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
 
 use super::{Nano, User};
-use crate::ai::chosen_model::is_install_owner;
 
 /// The bot this install answers through. There's at most one.
 #[model]
@@ -40,7 +39,7 @@ pub struct TelegramBotPolicy;
 #[policy]
 impl TelegramBotPolicy {
     pub async fn manage(user: &User) -> laravel::Result<Access> {
-        Ok(if is_install_owner(user.id).await? {
+        Ok(if User::runs_install(user.id).await? {
             Access::allow()
         } else {
             Access::deny_as_not_found()

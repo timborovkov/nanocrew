@@ -4,55 +4,79 @@
 //! even the programs our own scripts use there. So whatever comes out is untrusted, always limited in
 //! size, and never decides anything out here.
 
+mod bring;
 mod browser;
 mod docker;
 mod fake;
 mod files;
+mod places;
 mod railway;
 mod screen;
 mod starting;
 mod view_only;
 mod workspaces;
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
 use laravel::config::Section;
 use laravel::container::singleton;
 use laravel::http::client::Client;
+use laravel::model::create;
 use laravel::prelude::Inject;
 use laravel::time::Timestamp;
 use serde::Serialize;
+use tokio::sync::{OwnedMutexGuard, watch};
+use tokio::time::timeout;
 
+pub use bring::Bringing;
 pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
+pub use places::Key;
 pub use screen::{Screen, ScreenInput};
 pub use starting::Stage;
 pub use view_only::ViewOnly;
 pub use workspaces::Workspaces;
 
-use crate::config::services::{RailwayConfig, SandboxConfig};
-use docker::{Docker, Host};
+use crate::config::services::SandboxConfig;
+use crate::models::{Computer, Place};
+use docker::{Docker, unavailable};
 use fake::Fake;
-use railway::Railway;
-use starting::Starts;
+use places::Places;
+use starting::{Start, Starts};
 use tokio::sync::broadcast::Receiver;
 
+/// A new machine has to start and download the image.
+const TRIAL_LIMIT: Duration = Duration::from_mins(4);
 /// How long stopping waits for a computer, so it never hangs.
 const STOP_LIMIT: Duration = Duration::from_secs(10);
 
 /// Runs each nano's computer.
 pub struct Sandbox {
-    mode: Mode,
+    config: SandboxConfig,
+    places: RwLock<Places>,
+    /// Whether computers are written down in the database, so they can always be found again.
+    recorded: bool,
+    changing: tokio::sync::Mutex<()>,
+    /// The old computers whose files are being brought over.
+    bringing: bring::InHand,
+    /// How many times computers went somewhere else, so a start can tell that it's too late.
+    moves: watch::Sender<u64>,
+    /// While this is set, no computer starts.
+    closed: AtomicBool,
+    /// The computers `try_out` is using right now.
+    trials: Mutex<HashSet<String>>,
     lifecycles: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Lifecycle>>>>,
     starts: Starts,
     /// The hosts each nano's browser may not reach.
     blocked: Mutex<HashMap<String, Vec<String>>>,
 }
 
+/// How computers work in one place.
 enum Mode {
-    Docker(Docker),
+    Docker(Arc<Docker>),
     Fake(Box<Fake>),
 }
 
@@ -71,36 +95,134 @@ pub struct CommandOutput {
     pub truncated: bool,
 }
 
-impl Sandbox {
-    pub fn docker(config: SandboxConfig) -> Self {
-        Self::new(Mode::Docker(Docker::new(config, Host::Local)))
+/// Keeps computers from starting, while where they are changes.
+pub struct Closed<'a>(&'a Sandbox);
+
+impl Drop for Closed<'_> {
+    fn drop(&mut self) {
+        self.0.closed.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Listed while a test uses its computer, also when whoever asked for it is gone before the end.
+struct Trial<'a> {
+    all: &'a Mutex<HashSet<String>>,
+    name: String,
+}
+
+impl<'a> Trial<'a> {
+    fn start(all: &'a Mutex<HashSet<String>>, name: &str) -> Self {
+        lock(all).insert(name.to_owned());
+
+        Self {
+            all,
+            name: name.to_owned(),
+        }
+    }
+}
+
+impl Drop for Trial<'_> {
+    fn drop(&mut self) {
+        lock(self.all).remove(&self.name);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Mode {
+    async fn check(&self) -> laravel::Result<()> {
+        match self {
+            Self::Docker(docker) => docker.check().await,
+            Self::Fake(fake) => fake.check(),
+        }
     }
 
-    /// A sandbox that gives each nano's container a Railway Sandbox of its own, if there's a token.
-    pub fn railway(config: SandboxConfig, railway: &RailwayConfig, client: Client) -> laravel::Result<Option<Self>> {
-        let railway = Railway::new(railway, client)?.map(Arc::new);
+    async fn start(&self, name: &str, start: &Start<'_>) -> laravel::Result<()> {
+        match self {
+            Self::Docker(docker) => docker.ensure_running(name, start).await,
+            Self::Fake(fake) => fake.start(start).await,
+        }
+    }
 
-        Ok(railway.map(|railway| Self::new(Mode::Docker(Docker::new(config, Host::Railway(railway))))))
+    async fn run(&self, name: &str, command: &str) -> laravel::Result<CommandOutput> {
+        match self {
+            Self::Docker(docker) => docker.execute(name, command).await,
+            Self::Fake(fake) => fake.run(command).await,
+        }
+    }
+
+    async fn interrupt(&self, name: &str) -> laravel::Result<()> {
+        match self {
+            Self::Docker(docker) => docker.kill(name).await?,
+            Self::Fake(fake) => fake.interrupt(),
+        }
+
+        Ok(())
+    }
+
+    async fn remove(&self, name: &str) -> laravel::Result<()> {
+        match self {
+            Self::Docker(docker) => docker.remove(name).await,
+            Self::Fake(fake) => fake.destroy().await,
+        }
+    }
+}
+
+impl Sandbox {
+    /// A sandbox with Docker on this machine. Other places need a [`Key`].
+    pub fn docker(config: SandboxConfig) -> Self {
+        let places = Places::local(config.clone());
+
+        Self::new(config, places, false)
+    }
+
+    /// Write computers down in the database from now on.
+    #[must_use]
+    pub fn recorded(mut self) -> Self {
+        self.recorded = true;
+        self
     }
 
     /// A sandbox that records commands instead of running them, and keeps files in memory.
     pub fn fake() -> Self {
-        Self::new(Mode::Fake(Box::default()))
+        Self::new_fake(Fake::default)
     }
 
     /// A sandbox whose commands run until they're stopped.
     pub fn fake_that_never_finishes() -> Self {
-        Self::new(Mode::Fake(Box::new(Fake::endless())))
+        Self::new_fake(Fake::endless)
     }
 
     /// A fake sandbox with a web browser that shows the same page whatever it's asked.
     pub fn fake_with_browser() -> Self {
-        Self::new(Mode::Fake(Box::new(Fake::with_browser())))
+        Self::new_fake(Fake::with_browser)
     }
 
-    fn new(mode: Mode) -> Self {
+    fn new_fake(new: impl Fn() -> Fake) -> Self {
+        let config = SandboxConfig {
+            image: String::new(),
+            network: "none".to_owned(),
+            memory: String::new(),
+            cpus: String::new(),
+            processes: 256,
+            command_timeout: 60,
+        };
+
+        Self::new(config, Places::fake(new), true)
+    }
+
+    fn new(config: SandboxConfig, places: Places, recorded: bool) -> Self {
         Self {
-            mode,
+            config,
+            places: RwLock::new(places),
+            recorded,
+            changing: tokio::sync::Mutex::default(),
+            bringing: Arc::default(),
+            moves: watch::Sender::default(),
+            closed: AtomicBool::default(),
+            trials: Mutex::default(),
             lifecycles: Mutex::default(),
             starts: Starts::default(),
             blocked: Mutex::default(),
@@ -108,16 +230,17 @@ impl Sandbox {
     }
 
     pub async fn run(&self, name: &str, command: &str) -> laravel::Result<CommandOutput> {
-        self.start(name).await?;
-
-        match &self.mode {
-            Mode::Docker(docker) => docker.execute(name, command).await,
-            Mode::Fake(fake) => fake.run(command).await,
-        }
+        self.turn_on(name).await?.run(name, command).await
     }
 
     /// Turn the computer on. What a nano does turns it on by itself, but looking at it never does.
     pub async fn start(&self, name: &str) -> laravel::Result<()> {
+        self.turn_on(name).await?;
+
+        Ok(())
+    }
+
+    async fn turn_on(&self, name: &str) -> laravel::Result<Arc<Mode>> {
         let lifecycle = self.lifecycle(name);
         let lifecycle = lifecycle.lock().await;
 
@@ -125,12 +248,19 @@ impl Sandbox {
             return Err(laravel::abort_with(410, "This nano was deleted."));
         }
 
-        let start = self.starts.begin(name);
+        let moves = *self.moves.borrow();
+        let place = self.place();
+        let mode = self.at(place)?;
 
-        match &self.mode {
-            Mode::Docker(docker) => docker.ensure_running(name, &start).await,
-            Mode::Fake(fake) => fake.start(&start).await,
+        self.start_recorded(&mode, place, name).await?;
+
+        // Starting takes a moment, and computers may be somewhere else by now...
+        if *self.moves.borrow() != moves {
+            mode.interrupt(name).await?;
+            return Err(laravel::abort_with(409, "This nano's computer just moved. Try again."));
         }
+
+        Ok(mode)
     }
 
     /// What a computer that's starting is doing. Nothing while it's on or off.
@@ -144,7 +274,7 @@ impl Sandbox {
     }
 
     pub async fn is_running(&self, name: &str) -> laravel::Result<bool> {
-        match &self.mode {
+        match &*self.here()? {
             Mode::Docker(docker) => docker.is_running(name).await,
             Mode::Fake(fake) => Ok(fake.is_running()),
         }
@@ -154,27 +284,36 @@ impl Sandbox {
     ///
     /// Dropping `run` only disconnects from the command, which carries on inside the container.
     pub async fn interrupt(&self, name: &str) -> laravel::Result<()> {
-        // Nothing may start it before it's known to have stopped. But whoever holds this could take
-        // long, and Stop shouldn't...
-        let lifecycle = self.lifecycle(name);
-        let _held = tokio::time::timeout(STOP_LIMIT, lifecycle.lock()).await;
+        self.interrupt_at(self.place(), name).await
+    }
 
-        match &self.mode {
-            Mode::Docker(docker) => docker.kill(name).await?,
-            Mode::Fake(fake) => fake.interrupt(),
+    /// Remove the container and everything in its workspace. The next use starts an empty one. One
+    /// that's left in another place stays there.
+    pub async fn destroy(&self, name: &str) -> laravel::Result<()> {
+        self.remove_from(self.place(), name).await
+    }
+
+    /// `destroy`, for a nano that's going away too, wherever it has a computer. Nothing can start one
+    /// after this. What couldn't be removed is still written down.
+    pub async fn retire(&self, name: &str) -> laravel::Result<()> {
+        let lifecycle = self.lifecycle(name);
+        let mut lifecycle = lifecycle.lock().await;
+        lifecycle.retired = true;
+
+        let mut places = HashSet::from([self.place()]);
+
+        if self.recorded {
+            let made = Computer::query().filter(Computer::sandbox.eq(name)).get().await?;
+            places.extend(made.into_iter().map(|computer| computer.place));
         }
 
-        Ok(())
-    }
+        let mut result = Ok(());
 
-    /// Remove the container and everything in its workspace. The next use starts an empty one.
-    pub async fn destroy(&self, name: &str) -> laravel::Result<()> {
-        self.remove(name, false).await
-    }
+        for place in places {
+            result = self.remove(place, name).await.and(result);
+        }
 
-    /// `destroy`, for a nano that's going away too. Nothing can start its computer after this.
-    pub async fn retire(&self, name: &str) -> laravel::Result<()> {
-        self.remove(name, true).await
+        result
     }
 
     /// Undo `retire`, for a nano that couldn't be deleted after all. Its files are gone.
@@ -182,17 +321,61 @@ impl Sandbox {
         self.lifecycle(name).lock().await.retired = false;
     }
 
-    async fn remove(&self, name: &str, retire: bool) -> laravel::Result<()> {
-        let lifecycle = self.lifecycle(name);
-        let mut lifecycle = lifecycle.lock().await;
-        lifecycle.retired |= retire;
+    async fn remove(&self, place: Place, name: &str) -> laravel::Result<()> {
+        self.at(place)?.remove(name).await?;
+        self.cross_out(place, name).await
+    }
 
-        match &self.mode {
-            Mode::Docker(docker) => docker.remove(name).await?,
-            Mode::Fake(fake) => fake.destroy().await?,
+    async fn cross_out(&self, place: Place, name: &str) -> laravel::Result<()> {
+        if self.recorded {
+            Computer::query()
+                .filter(Computer::sandbox.eq(name))
+                .filter(Computer::place.eq(place))
+                .delete()
+                .await?;
         }
 
         Ok(())
+    }
+
+    /// Start a computer. It's written down before it's made, so it can be removed whatever happens
+    /// next. The caller holds its lifecycle.
+    async fn start_recorded(&self, mode: &Mode, place: Place, name: &str) -> laravel::Result<()> {
+        let is_new = self.recorded && self.write_down(place, name).await?;
+
+        // Whoever closed it counts the computers after that, so either they see this one or this sees them...
+        if self.closed.load(Ordering::SeqCst) {
+            if is_new {
+                self.cross_out(place, name).await?;
+            }
+
+            return Err(laravel::abort_with(
+                409,
+                "Computers are being moved. Try again in a moment.",
+            ));
+        }
+
+        let started = mode.start(name, &self.starts.begin(name)).await;
+
+        // Without Docker nothing was made, and nothing could ever remove it...
+        if is_new && started.as_ref().is_err_and(docker::is_not_installed) {
+            self.cross_out(place, name).await?;
+        }
+
+        started
+    }
+
+    /// Returns whether it wasn't written down before.
+    async fn write_down(&self, place: Place, name: &str) -> laravel::Result<bool> {
+        let this = || Computer::sandbox.eq(name) & Computer::place.eq(place);
+
+        if Computer::query().filter(this()).exists().await? {
+            return Ok(false);
+        }
+
+        Computer::first_or_create(this(), create!(Computer { .. })).await?;
+
+        Ok(true)
     }
 
     fn lifecycle(&self, name: &str) -> Arc<tokio::sync::Mutex<Lifecycle>> {
@@ -201,103 +384,265 @@ impl Sandbox {
         Arc::clone(lifecycles.entry(name.to_owned()).or_default())
     }
 
+    fn at(&self, place: Place) -> laravel::Result<Arc<Mode>> {
+        let places = self.places.read().unwrap_or_else(PoisonError::into_inner);
+
+        places.at(place).map_err(unavailable)
+    }
+
+    /// How computers work where nanos have them now.
+    fn here(&self) -> laravel::Result<Arc<Mode>> {
+        self.at(self.place())
+    }
+}
+
+/// Where computers are. `actions::places` decides, and keeps the database in step.
+impl Sandbox {
+    pub fn place(&self) -> Place {
+        self.places.read().unwrap_or_else(PoisonError::into_inner).chosen
+    }
+
+    /// Hold this while the chosen place or a key changes.
+    pub async fn changing(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.changing.lock().await
+    }
+
+    /// Use this place from now on. The caller keeps every nano from working meanwhile.
+    pub fn choose(&self, place: Place) {
+        self.change_places(|places| places.chosen = place);
+        self.moves.send_modify(|moves| *moves += 1);
+    }
+
+    /// Changes whenever nanos' computers are somewhere else than before.
+    pub fn moves(&self) -> watch::Receiver<u64> {
+        self.moves.subscribe()
+    }
+
+    /// Keep computers from starting until this is dropped. One that's starting already is written down.
+    /// The caller holds `changing`.
+    pub fn close(&self) -> Closed<'_> {
+        self.closed.store(true, Ordering::SeqCst);
+
+        Closed(self)
+    }
+
+    pub fn connect(&self, key: Key, client: Client) {
+        if !self.is_fake() {
+            let place = key.place;
+            let mode = key.open(self.config.clone(), client);
+
+            self.change_places(|places| places.set(place, Ok(mode)));
+        }
+    }
+
+    pub fn disconnect(&self, place: Place) {
+        if !self.is_fake() {
+            self.change_places(|places| places.close(place));
+        }
+    }
+
+    /// Remember why a place can't be reached, to say so whenever someone tries.
+    pub fn block(&self, place: Place, reason: &str) {
+        self.change_places(|places| places.set(place, Err(reason.to_owned())));
+    }
+
+    fn change_places(&self, change: impl FnOnce(&mut Places)) {
+        change(&mut self.places.write().unwrap_or_else(PoisonError::into_inner));
+    }
+
+    /// Why a place can't be used, if that's known without asking it.
+    pub fn problem(&self, place: Place) -> Option<String> {
+        self.places
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .at(place)
+            .err()
+    }
+
+    /// Whether a place answers. Starts nothing there.
+    pub async fn check(&self, place: Place) -> laravel::Result<()> {
+        self.at(place)?.check().await
+    }
+
+    /// Start a small computer in a place, run a command on it and remove it again.
+    pub async fn try_out(&self, place: Place) -> laravel::Result<()> {
+        let name = format!("{}{}", Computer::TRIAL, laravel::str::uuid7());
+        let _trial = Trial::start(&self.trials, &name);
+        let lifecycle = self.lifecycle(&name);
+        // Held all along, so nothing takes it for a forgotten one and removes it early...
+        let _lifecycle = lifecycle.lock().await;
+        let mode = self.at(place)?;
+
+        // A place that doesn't answer couldn't remove it again either...
+        mode.check().await?;
+
+        let trial = async {
+            self.start_recorded(&mode, place, &name).await?;
+            mode.run(&name, "echo ready").await
+        };
+        let tried = match timeout(TRIAL_LIMIT, trial).await {
+            Ok(Ok(output)) if output.exit_code == Some(0) => Ok(()),
+            Ok(Ok(_)) => Err(unavailable("it started, but couldn't run a command")),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(unavailable("it took too long to start")),
+        };
+        // Its place may have another account's key by now, which wouldn't find it...
+        let removed = match mode.remove(&name).await {
+            Ok(()) => self.cross_out(place, &name).await,
+            Err(error) => Err(error),
+        };
+
+        self.lifecycles
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&name);
+
+        tried?;
+        removed.map_err(|error| {
+            tracing::warn!(%error, "couldn't remove a test computer, will try again");
+            unavailable("it works, but the test computer couldn't be removed yet. Nanocrew will keep trying.")
+        })
+    }
+
+    pub fn is_trying_out(&self, name: &str) -> bool {
+        lock(&self.trials).contains(name)
+    }
+
+    /// `interrupt`, for a computer in one place.
+    pub async fn interrupt_at(&self, place: Place, name: &str) -> laravel::Result<()> {
+        // Nothing may start it before it's known to have stopped. But whoever holds this could take
+        // long, and Stop shouldn't...
+        let lifecycle = self.lifecycle(name);
+        let _held = timeout(STOP_LIMIT, lifecycle.lock()).await;
+
+        self.at(place)?.interrupt(name).await
+    }
+
+    /// Remove a computer from one place, with its files.
+    pub async fn remove_from(&self, place: Place, name: &str) -> laravel::Result<()> {
+        let lifecycle = self.lifecycle(name);
+        let _lifecycle = lifecycle.lock().await;
+
+        self.remove(place, name).await
+    }
+
+    /// Forget which computers are in a place, because they can't be reached any more.
+    pub async fn forget_all(&self, place: Place) -> laravel::Result<()> {
+        Computer::query().filter(Computer::place.eq(place)).delete().await?;
+
+        if self.place() == place {
+            self.moves.send_modify(|moves| *moves += 1);
+        }
+
+        Ok(())
+    }
+}
+
+/// For tests, about the fake where nanos have their computers now.
+impl Sandbox {
+    fn is_fake(&self) -> bool {
+        self.with_fake(|_| ()).is_some()
+    }
+
+    fn with_fake<T>(&self, ask: impl FnOnce(&Fake) -> T) -> Option<T> {
+        match &*self.here().ok()? {
+            Mode::Docker(_) => None,
+            Mode::Fake(fake) => Some(ask(fake)),
+        }
+    }
+
     /// Change what the fake browser has open.
     pub fn show_page(&self, page: Page) {
-        if let Mode::Fake(fake) = &self.mode {
-            fake.show_page(page);
-        }
+        self.with_fake(|fake| fake.show_page(page));
     }
 
     /// Make a fake computer one with an older image, whose commands can get to its browser.
     pub fn expose_browser(&self) {
-        if let Mode::Fake(fake) = &self.mode {
-            fake.expose_browser();
-        }
+        self.with_fake(Fake::expose_browser);
     }
 
     /// Make it look like a fake computer moved to an image that keeps its browser apart.
     pub fn move_browser(&self, at: Timestamp) {
-        if let Mode::Fake(fake) = &self.mode {
-            fake.move_browser(at);
-        }
+        self.with_fake(|fake| fake.move_browser(at));
     }
 
     /// Give the fake a screen, which `typed` belongs to.
     pub fn add_screen(&self) {
-        if let Mode::Fake(fake) = &self.mode {
-            fake.add_screen();
-        }
+        self.with_fake(Fake::add_screen);
     }
 
     /// Every byte that was sent to the fake's screen.
     pub fn typed(&self) -> Vec<u8> {
-        match &self.mode {
-            Mode::Docker(_) => Vec::new(),
-            Mode::Fake(fake) => fake.typed(),
-        }
+        self.with_fake(Fake::typed).unwrap_or_default()
     }
 
     /// Let one command of a sandbox made with `fake_that_never_finishes` finish after all.
     pub fn finish_command(&self) {
-        if let Mode::Fake(fake) = &self.mode {
-            fake.finish_command();
-        }
+        self.with_fake(Fake::finish_command);
     }
 
     /// Whether the fake refuses to remove a computer, as Railway does when it's down.
     pub fn refuse_removals(&self, refuse: bool) {
-        if let Mode::Fake(fake) = &self.mode {
-            fake.refuse_removals(refuse);
+        self.with_fake(|fake| fake.refuse_removals(refuse));
+    }
+
+    /// Whether the fake in a place refuses to start or answer.
+    pub fn break_down(&self, place: Place, broken: bool) {
+        if let Ok(mode) = self.at(place)
+            && let Mode::Fake(fake) = &*mode
+        {
+            fake.break_down(broken);
         }
+    }
+
+    /// Whether a place has no Docker at all.
+    pub fn uninstall(&self, place: Place) {
+        if let Ok(mode) = self.at(place)
+            && let Mode::Fake(fake) = &*mode
+        {
+            fake.uninstall();
+        }
+    }
+
+    /// Have the fake computers in a place disappear, as when someone deletes them at the provider.
+    pub fn lose(&self, place: Place) {
+        if let Ok(mode) = self.at(place)
+            && let Mode::Fake(fake) = &*mode
+        {
+            fake.lose();
+        }
+    }
+
+    /// Keep fake computers from starting until this is dropped.
+    pub async fn hold_starts(&self) -> Option<OwnedMutexGuard<()>> {
+        let starts = self.with_fake(Fake::starts)?;
+
+        Some(starts.lock_owned().await)
     }
 
     /// Keep a fake sandbox from being removed until this is dropped.
-    pub async fn hold_removals(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
-        match &self.mode {
-            Mode::Docker(_) => None,
-            Mode::Fake(fake) => Some(fake.hold_removals().await),
-        }
-    }
+    pub async fn hold_removals(&self) -> Option<OwnedMutexGuard<()>> {
+        let removals = self.with_fake(Fake::removals)?;
 
-    /// Keep a fake computer from starting until this is dropped.
-    pub async fn hold_starts(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
-        match &self.mode {
-            Mode::Docker(_) => None,
-            Mode::Fake(fake) => Some(fake.hold_starts().await),
-        }
-    }
-
-    /// Whether a fake computer fails to start.
-    pub fn refuse_starts(&self, refuse: bool) {
-        if let Mode::Fake(fake) = &self.mode {
-            fake.refuse_starts(refuse);
-        }
+        Some(removals.lock_owned().await)
     }
 
     /// Whether a fake sandbox was interrupted.
     pub fn was_interrupted(&self) -> bool {
-        matches!(&self.mode, Mode::Fake(fake) if fake.was_interrupted())
+        self.with_fake(Fake::was_interrupted).unwrap_or_default()
     }
 
     /// The commands a fake sandbox was asked to run.
     pub fn commands(&self) -> Vec<String> {
-        match &self.mode {
-            Mode::Docker(_) => Vec::new(),
-            Mode::Fake(fake) => fake.commands(),
-        }
+        self.with_fake(Fake::commands).unwrap_or_default()
     }
 }
 
 #[singleton]
-async fn sandbox(
-    config: Section<SandboxConfig>,
-    railway: Section<RailwayConfig>,
-    client: Inject<Client>,
-) -> laravel::Result<Sandbox> {
-    let config = SandboxConfig::clone(&config);
+async fn sandbox(config: Section<SandboxConfig>, client: Inject<Client>) -> laravel::Result<Sandbox> {
+    let sandbox = Sandbox::docker(SandboxConfig::clone(&config)).recorded();
 
-    match Sandbox::railway(config.clone(), &railway, Client::clone(&client))? {
-        Some(sandbox) => Ok(sandbox),
-        None => Ok(Sandbox::docker(config)),
-    }
+    crate::actions::places::open(&sandbox, &client).await?;
+
+    Ok(sandbox)
 }

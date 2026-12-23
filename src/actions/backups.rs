@@ -10,9 +10,10 @@ use laravel::db::{self, Connection, DatabaseError, DatabaseManager};
 use laravel::time::Dates;
 use laravel::{Error, storage, task};
 
-use crate::actions::nanos;
+use crate::actions::{nanos, places};
+use crate::models::{Computer, Place};
 use crate::services::archive::{self, About, DATABASE, KEY, UPLOADS};
-use crate::services::sandbox::{Sandbox, Workspaces};
+use crate::services::sandbox::Workspaces;
 use crate::services::server_lock::{self, Held};
 
 /// Where `docker/start.sh` keeps the key it made.
@@ -69,14 +70,12 @@ pub async fn create(
     folder: Option<PathBuf>,
     without_workspaces: bool,
     database: &DatabaseManager,
-    sandbox: &Sandbox,
 ) -> laravel::Result<Backup> {
     let app = &laravel::config().app;
     let key = app
         .key
         .clone()
         .ok_or_else(|| Error::msg("There's no APP_KEY to back up."))?;
-    let workspaces = usable(sandbox, without_workspaces)?;
     let folder = folder.unwrap_or_else(|| app.storage_path("backups"));
     let mut warnings = Vec::new();
 
@@ -115,6 +114,7 @@ pub async fn create(
     db::query!("VACUUM INTO {target}").statement().await?;
 
     let contents = Contents::read(&open(database, &copy, "ro")?).await?;
+    let workspaces = usable(&contents, without_workspaces)?;
     let about = About::new(workspaces.is_some());
     let name = format!(
         "nanocrew-{}-{}.tar",
@@ -208,7 +208,6 @@ pub async fn restore(
     source: impl Read + Send + 'static,
     options: Restore,
     database: &DatabaseManager,
-    sandbox: &Sandbox,
 ) -> laravel::Result<Restored> {
     // Without opening it. SQLite could change a damaged one while it only looks...
     let live = match configured_file() {
@@ -235,8 +234,8 @@ pub async fn restore(
 
     // Files without anyone they belong to are from a restore that was killed. The server deletes those...
     if !options.replace && own.has_users {
-        let computers = match own.sandboxes().len() {
-            count if count > 0 && sandbox.workspaces().is_some() => format!(
+        let computers = match own.here().len() {
+            count if count > 0 => format!(
                 " That can also delete the computers its nanos have here ({count}), with their files, unless you add \
                  --without-workspaces."
             ),
@@ -252,7 +251,7 @@ pub async fn restore(
     // Nothing else restores here now, so any that are left were killed. What can't be removed is tried
     // again at the end, and the owner hears of it then...
     if !is_damaged {
-        let _ = clear_leftovers(database, &live, sandbox.workspaces(), &own.sandboxes()).await;
+        let _ = clear_leftovers(database, &live, Some(Workspaces::here()), &own.sandboxes()).await;
     } else {
         // Some of the volumes they list may be in use, and nothing says which. So those stay...
         clear_leftovers(database, &live, None, &BTreeSet::new()).await?;
@@ -293,7 +292,7 @@ pub async fn restore(
     let mut warnings = Vec::new();
     let without_workspaces = options.without_workspaces || !about.workspaces;
     // An empty machine without Docker can still take a backup that has nothing for it...
-    let workspaces = usable(sandbox, without_workspaces || (packed.is_empty() && !options.replace))?;
+    let workspaces = usable(&contents, without_workspaces || (packed.is_empty() && !options.replace))?;
 
     if without_workspaces {
         warnings.push("The nanos' own files weren't restored.".to_owned());
@@ -326,15 +325,39 @@ pub async fn restore(
         })
         .collect();
     let leftovers = match (keeps_names, keeps_files) {
-        (true, _) => contents.leftovers.clone(),
-        (_, true) => own.leftovers.clone(),
+        (true, _) => contents.leftovers(),
+        (_, true) => own.leftovers(),
         _ => BTreeSet::new(),
+    };
+    let restored = workspaces.as_ref().map_or(0, |_| packed.len());
+    let used: BTreeSet<String> = new_names.values().chain(&leftovers).cloned().collect();
+    let computers = if contents.knows_places {
+        let kept = contents.computers.iter().filter(|_| keeps_names);
+        let unpacked = new_names
+            .iter()
+            .filter(|(old, _)| workspaces.is_some() && packed.contains(*old))
+            .map(|(_, new)| (new.clone(), stored(Place::Local)));
+        // With another account's key, those of this install would count as gone...
+        let still_here = own.computers.iter().filter(|(_, place)| {
+            *place == stored(Place::Local) || own.accounts.get(place) == contents.accounts.get(place)
+        });
+
+        kept.chain(still_here)
+            .cloned()
+            .chain(unpacked)
+            .filter(|(name, _)| used.contains(name))
+            .collect()
+    } else {
+        // The migration will say so...
+        let place = stored(places::server_choice());
+        used.iter().map(|name| (name.clone(), place.clone())).collect()
     };
 
     adjust(
         &open(database, &new_database, "rw")?,
         &new_names,
         &leftovers,
+        &computers,
         options.pause_routines,
     )
     .await?;
@@ -349,29 +372,46 @@ pub async fn restore(
 
     if workspaces.is_some() {
         // Only this install's own. Names in the backup could be those of another install...
-        let replaced = own.sandboxes().into_iter().filter(|name| !strangers.contains(name));
+        let replaced = own.here().into_iter().filter(|name| !strangers.contains(name));
         let made: Vec<String> = new_names.values().cloned().collect();
         fs::write(unfinished.0.join(OLD), replaced.collect::<Vec<_>>().join("\n"))?;
         fs::write(unfinished.0.join(MADE), made.join("\n"))?;
     }
 
-    let restored = workspaces.as_ref().map_or(0, |_| packed.len());
-    let used: BTreeSet<String> = new_names.values().chain(&leftovers).cloned().collect();
     // Without the files nothing is deleted, also not what the same nanos had here...
-    let staying: Vec<String> = own
-        .sandboxes()
-        .into_iter()
-        .filter(|name| !used.contains(name) && (workspaces.is_none() || strangers.contains(name)))
-        .collect();
+    let mut staying: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let here = own.here();
+    let stays = |name: &String| workspaces.is_none() || strangers.contains(name);
 
-    if !staying.is_empty() {
-        warnings.push(format!(
-            "These computers were in use here, and no nano in the backup has them. Once you're sure, delete them with \
-             `docker volume rm`, or in your Railway project: {}. In Docker, what a nano's browser is signed in to \
-             is in another volume, with `-profile` or `-browser` after the name.",
-            staying.join(" ")
-        ));
+    for name in here.iter().filter(|name| !used.contains(*name) && stays(name)) {
+        staying.entry(stored(Place::Local)).or_default().insert(name.clone());
     }
+
+    // Whatever else the new database doesn't name would be forgotten, and may cost money...
+    for (name, place) in own.computers.difference(&computers) {
+        if *place != stored(Place::Local) || !here.contains(name) || stays(name) {
+            staying.entry(place.clone()).or_default().insert(name.clone());
+        }
+    }
+
+    for (place, names) in &staying {
+        let names = names.iter().map(String::as_str).collect::<Vec<_>>().join(" ");
+
+        warnings.push(if *place == stored(Place::Local) {
+            format!(
+                "These computers were in use here, and no nano in the backup has them. Once you're sure, delete them \
+                 with `docker volume rm`: {names}. What a nano's browser is signed in to is in another volume, with \
+                 `-profile` or `-browser` after the name."
+            )
+        } else {
+            format!(
+                "These computers were in use at {}, and Nanocrew forgets them now. You may go on paying for them \
+                 until you delete them there: {names}.",
+                label(place)
+            )
+        });
+    }
+
     let aside = is_damaged.then(|| unused(&live, "damaged"));
 
     let switched = async {
@@ -405,7 +445,7 @@ pub async fn restore(
     let used = if switched.is_ok() { used } else { own.sandboxes() };
     let mut left = Vec::new();
 
-    match clear_leftovers(database, &live, sandbox.workspaces(), &used).await {
+    match clear_leftovers(database, &live, Some(Workspaces::here()), &used).await {
         Ok(kept) => left.extend(kept),
         Err(error) => left.push(format!("Cleaning up didn't work: {error}")),
     }
@@ -430,7 +470,7 @@ pub async fn restore(
         warnings.push(format!(
             "The database here was damaged, so Nanocrew can't tell which computers its nanos had. Those are still \
              there. `docker volume ls --filter name=nanocrew-` lists every nano's on this machine, with the ones that \
-             are in use. Every damaged database is kept, with private data in it: {}. Once you don't need them, delete \
+             are in use. If they had any at a provider, look there too. Every damaged database is kept, with private data in it: {}. Once you don't need them, delete \
              them and any file beside them that starts the same.",
             damaged_ones(&live)?.join(" and ")
         ));
@@ -934,6 +974,7 @@ async fn adjust(
     database: &Connection,
     new_names: &BTreeMap<String, String>,
     leftovers: &BTreeSet<String>,
+    computers: &BTreeSet<(String, String)>,
     pause_routines: bool,
 ) -> laravel::Result<()> {
     for (old, new) in new_names {
@@ -953,6 +994,29 @@ async fn adjust(
         }
     }
 
+    if has_table(database, "computers").await? {
+        let now = laravel::now();
+
+        for (sandbox, place) in computers_in(database).await?.difference(computers) {
+            db::query!(
+                database,
+                "DELETE FROM computers WHERE sandbox = {sandbox} AND place = {place}"
+            )
+            .delete()
+            .await?;
+        }
+
+        // The rows that stay know more than these...
+        for (sandbox, place) in computers {
+            db::query!(
+                database,
+                "INSERT OR IGNORE INTO computers (sandbox, place, created_at, updated_at) VALUES ({sandbox}, {place}, {now}, {now})"
+            )
+            .statement()
+            .await?;
+        }
+    }
+
     if pause_routines {
         database
             .query("UPDATE routines SET active = 0, next_run_at = NULL")
@@ -969,8 +1033,14 @@ struct Contents {
     has_users: bool,
     /// Where each nano's files are, and which nano it is, however often a restore renamed those.
     nanos: BTreeMap<String, String>,
-    /// Computers of deleted nanos that are still to be removed.
-    leftovers: BTreeSet<String>,
+    /// The computers that were made and not removed, each with its place. Trials are among them.
+    computers: BTreeSet<(String, String)>,
+    /// Whether the database says where they are. Before it did, the server's configuration decided.
+    knows_places: bool,
+    /// The place the owner chose.
+    chosen: Option<String>,
+    /// Whose key opens a place.
+    accounts: BTreeMap<String, String>,
     /// The sent files, as paths in a backup.
     uploads: BTreeSet<String>,
     migrations: Vec<String>,
@@ -978,7 +1048,42 @@ struct Contents {
 
 impl Contents {
     fn sandboxes(&self) -> BTreeSet<String> {
-        self.nanos.keys().chain(&self.leftovers).cloned().collect()
+        let made = self.computers.iter().map(|(name, _)| name);
+
+        self.nanos
+            .keys()
+            .chain(made.filter(|name| !is_trial(name)))
+            .cloned()
+            .collect()
+    }
+
+    /// Computers of deleted nanos that are still to be removed.
+    fn leftovers(&self) -> BTreeSet<String> {
+        let mut names = self.sandboxes();
+        names.retain(|name| !self.nanos.contains_key(name));
+
+        names
+    }
+
+    /// Those that may have files on this machine.
+    fn here(&self) -> BTreeSet<String> {
+        let mut names = self.sandboxes();
+        names.retain(|name| {
+            let mut places = self.computers.iter().filter(|(made, _)| made == name).peekable();
+
+            if places.peek().is_none() {
+                self.place() == stored(Place::Local)
+            } else {
+                places.any(|(_, place)| *place == stored(Place::Local))
+            }
+        });
+
+        names
+    }
+
+    /// Where nanos have their computers.
+    fn place(&self) -> String {
+        self.chosen.clone().unwrap_or_else(|| stored(places::server_choice()))
     }
 
     async fn read(database: &Connection) -> laravel::Result<Self> {
@@ -1000,10 +1105,37 @@ impl Contents {
                 contents.nanos.insert(row.try_get(0)?, row.try_get(1)?);
             }
         }
-        if has("leftover_computers") {
+        if has("computers") {
+            contents.knows_places = true;
+            contents.computers = computers_in(database).await?;
+        } else {
+            let mut made: Vec<String> = contents.nanos.keys().cloned().collect();
+
+            if has("leftover_computers") {
+                made.extend(names(database, "SELECT sandbox FROM leftover_computers").await?);
+            }
+
+            let place = stored(places::server_choice());
             contents
-                .leftovers
-                .extend(names(database, "SELECT sandbox FROM leftover_computers").await?);
+                .computers
+                .extend(made.into_iter().map(|name| (name, place.clone())));
+        }
+        if has("computer_places") {
+            let rows = database
+                .query("SELECT place, chosen, account FROM computer_places")
+                .select()
+                .await?;
+
+            for row in rows {
+                let place: String = row.try_get(0)?;
+
+                if row.try_get(1)? {
+                    contents.chosen = Some(place.clone());
+                }
+                if let Some(account) = row.try_get(2)? {
+                    contents.accounts.insert(place, account);
+                }
+            }
         }
         if has("uploads") {
             contents
@@ -1126,6 +1258,12 @@ async fn has_table(database: &Connection, table: &str) -> laravel::Result<bool> 
     Ok(tables.iter().any(|name| name == table))
 }
 
+async fn computers_in(database: &Connection) -> laravel::Result<BTreeSet<(String, String)>> {
+    let rows = database.query("SELECT sandbox, place FROM computers").select().await?;
+
+    rows.iter().map(|row| Ok((row.try_get(0)?, row.try_get(1)?))).collect()
+}
+
 /// The first column of every row.
 async fn names(database: &Connection, sql: &'static str) -> laravel::Result<Vec<String>> {
     let rows = database.query(sql).select().await?;
@@ -1137,6 +1275,27 @@ async fn names(database: &Connection, sql: &'static str) -> laravel::Result<Vec<
 fn is_sandbox(name: &str) -> bool {
     name.strip_prefix("nanocrew-")
         .is_some_and(|id| id.len() == 36 && id.chars().all(|char| char.is_ascii_hexdigit() || char == '-'))
+}
+
+/// Whether it's from "Test connection", which removes its computer again.
+fn is_trial(name: &str) -> bool {
+    name.strip_prefix(Computer::TRIAL)
+        .is_some_and(|id| is_sandbox(&format!("nanocrew-{id}")))
+}
+
+/// A place as the database has it. One from a newer version may be there too, so it's not read as a `Place`.
+fn stored(place: Place) -> String {
+    serde_json::to_value(place)
+        .ok()
+        .and_then(|name| Some(name.as_str()?.to_owned()))
+        .unwrap_or_default()
+}
+
+fn label(stored: &str) -> &str {
+    match serde_json::from_value::<Place>(serde_json::json!(stored)) {
+        Ok(place) => place.label(),
+        Err(_) => stored,
+    }
 }
 
 async fn check_database(database: &Connection, about: &About) -> laravel::Result<Contents> {
@@ -1399,17 +1558,20 @@ fn uploads_folder() -> laravel::Result<PathBuf> {
         .ok_or_else(|| Error::msg("Uploads aren't on this machine, so back them up where they are."))
 }
 
-fn usable(sandbox: &Sandbox, without_workspaces: bool) -> laravel::Result<Option<Workspaces>> {
-    if without_workspaces {
-        return Ok(None);
-    }
+fn usable(contents: &Contents, without_workspaces: bool) -> laravel::Result<Option<Workspaces>> {
+    let place = contents.place();
 
-    sandbox.workspaces().map(Some).ok_or_else(|| {
-        Error::msg(
-            "On Railway every nano's files are on a machine of its own, which this can't reach. To go on without \
-             their files, add --without-workspaces.",
-        )
-    })
+    if without_workspaces {
+        Ok(None)
+    } else if place == stored(Place::Local) {
+        Ok(Some(Workspaces::here()))
+    } else {
+        Err(Error::msg(format!(
+            "At {} every nano's files are on a machine of its own, which this can't reach. To go on without their \
+             files, add --without-workspaces.",
+            label(&place)
+        )))
+    }
 }
 
 /// Every plain file under a folder, which may not be there. Links aren't followed.

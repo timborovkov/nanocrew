@@ -1,10 +1,12 @@
+use std::collections::BTreeSet;
+
 use laravel::db::{self, values};
 use laravel::model::{create, update};
 use laravel::prelude::Inject;
 use laravel::time::Timestamp;
 
 use crate::actions::{delegation, groups, helpers, routine_runs, routines, runs, steering, uploads, waiting};
-use crate::models::{ApprovalMode, Color, LeftoverComputer, Memory, Nano, Notify, Run, RunStatus, UsageRecord, User};
+use crate::models::{ApprovalMode, Color, Computer, Memory, Nano, Notify, Run, RunStatus, UsageRecord, User};
 use crate::services::sandbox::Sandbox;
 
 /// The participant type stored conversations are filed under.
@@ -216,10 +218,6 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
         groups::forget_conversation(&nano.conversation_id).await?;
         nano.delete().await?;
 
-        if removed.is_err() {
-            create!(LeftoverComputer { sandbox: &name }).await?;
-        }
-
         Ok(aftermath)
     })
     .await;
@@ -235,14 +233,17 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
     uploads::remove_all(nano_id).await
 }
 
-/// Remove what `retire` couldn't. Otherwise the files stay for good, and on Railway a machine does too.
+/// Remove computers that belong to no nano, like what `retire` couldn't. Otherwise the files stay for
+/// good, and elsewhere a machine does too.
 pub async fn remove_leftover_computers(sandbox: Inject<Sandbox>) -> laravel::Result<()> {
-    for leftover in LeftoverComputer::query().get().await? {
-        match sandbox.retire(&leftover.sandbox).await {
-            Ok(()) => leftover.delete().await?,
-            Err(error) => {
-                tracing::warn!(sandbox = leftover.sandbox, %error, "still couldn't remove a deleted nano's computer");
-            }
+    let leftovers = db::query!("SELECT * FROM computers WHERE sandbox NOT IN (SELECT sandbox FROM nanos)")
+        .select_as::<Computer>()
+        .await?;
+    let names: BTreeSet<String> = leftovers.into_iter().map(|computer| computer.sandbox).collect();
+
+    for name in names {
+        if let Err(error) = sandbox.retire(&name).await {
+            tracing::warn!(sandbox = name, %error, "still couldn't remove a deleted nano's computer");
         }
     }
 
