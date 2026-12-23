@@ -24,6 +24,7 @@ use crate::models::{
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected,
 };
+use crate::services::own_sites;
 use crate::services::sandbox::{OpenPage, PageMark, Sandbox, UNTRUSTED};
 
 /// How many of the owner's earlier messages the checking model reads, and how old they may be.
@@ -282,6 +283,8 @@ async fn standing(nano: &Nano, person: Person) -> laravel::Result<Standing> {
         outside: others || has_outside_content(&nano).await?,
         others: others || spaces::has_been_shared(nano.space_id).await?,
         connected: connections::connected_tools(&nano, person).await?,
+        // Its browser is everyone's here, so it could be signed in as any of them...
+        own_sites: own_sites::of(&spaces::member_ids(nano.space_id).await?),
         awaits_takeover: waiting::has_takeover(&nano).await?,
     })
 }
@@ -1043,6 +1046,7 @@ mod tests {
                 outside: false,
                 others: false,
                 connected: HashMap::new(),
+                own_sites: HashSet::new(),
                 awaits_takeover: false,
             };
             let decision = answer(&standing, true, Some(&reviewed), &call, true);

@@ -83,6 +83,7 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
                     <DialogDescription className="text-body-sm wrap-anywhere text-muted-foreground">
                         {request ??
                             `${nano.name} waits until you’re done. ${isShared ? 'It and everyone in this space' : 'It'} can use whatever you sign in to.`}
+                        <span className="block">Never sign in to Nanocrew here.</span>
                     </DialogDescription>
                 </div>
                 {screen && (

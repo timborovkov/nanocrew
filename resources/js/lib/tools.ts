@@ -366,6 +366,7 @@ export function whyNotRun(use: ToolUse): string | undefined {
 const HELD_BACK = [
     'Your owner wants to be asked ',
     'You may not use this tool any more.',
+    'This is Nanocrew itself,',
     'This tool works differently now,',
     'Your owner was asked to use your browser,',
 ];

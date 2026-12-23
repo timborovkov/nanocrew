@@ -106,6 +106,14 @@ pub async fn exists(space_id: u64) -> laravel::Result<bool> {
         .await
 }
 
+/// Everyone in a space.
+pub async fn member_ids(space_id: u64) -> laravel::Result<Vec<u64>> {
+    SpaceMember::query()
+        .filter(SpaceMember::space_id.eq(space_id))
+        .pluck(SpaceMember::user_id)
+        .await
+}
+
 /// Whether more than one person is in a space.
 pub async fn is_shared(space_id: u64) -> laravel::Result<bool> {
     let members = SpaceMember::query()

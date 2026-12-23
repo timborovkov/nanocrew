@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use crate::actions::spaces::{self, SpaceCard};
 use crate::actions::{crew, models};
 use crate::models::{Nano, User};
+use crate::services::own_sites;
 
 use super::is_shared_page;
 
@@ -17,6 +18,11 @@ impl inertia::Middleware for HandleInertiaRequests {
         }
 
         let user = request.user::<User>().await?;
+
+        if let Some(user) = &user {
+            own_sites::opened(user.id, &request.origin());
+        }
+
         let spaces = match &user {
             Some(user) => spaces::of(user).await?,
             None => Vec::new(),

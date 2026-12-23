@@ -22,7 +22,7 @@ use laravel::http::client::Client;
 use laravel::prelude::Inject;
 use serde::Serialize;
 
-pub use browser::{Act, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
+pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 pub use screen::{Screen, ScreenInput};
 pub use starting::Stage;

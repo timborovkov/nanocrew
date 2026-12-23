@@ -41,8 +41,18 @@ pub(super) const SCREEN: &str = "\
 
 /// Someone who uses it needs a browser, even if the nano hasn't opened one yet. One that closed
 /// meanwhile gets its last page back.
+///
+/// A browser whose page doesn't say `BROWSER_MARK` is closed first, before its owner signs in to
+/// anything: it's from before there was one, or a command interfered with it.
 const OPEN: &str = "\
-    case $(agent-browser get url 2>/dev/null </dev/null) in
+    page=$(agent-browser get url 2>/dev/null </dev/null)
+    case $(agent-browser eval navigator.userAgent 2>/dev/null </dev/null) in
+        '' | *\"$MARK\"*) ;;
+        *)
+            agent-browser close >/dev/null 2>&1 </dev/null
+            page=$(agent-browser get url 2>/dev/null </dev/null) ;;
+    esac
+    case $page in
         '' | about:blank)
             [ ! -s .last-page ] || agent-browser open \"$(cat .last-page)\" >/dev/null 2>&1 </dev/null & ;;
     esac";
