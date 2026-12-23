@@ -36,3 +36,7 @@ SOFTWARE.
 The colours of code come from the grammars of Prism, https://github.com/PrismJS/prism,
 in the build of refractor, https://github.com/wooorm/refractor. Both come with
 the MIT License above. Copyright (c) 2012 Lea Verou, Copyright (c) Titus Wormer.
+
+The animations of menus and dialogs come from tw-animate-css,
+https://github.com/Wombosvideo/tw-animate-css, also under the MIT License above.
+Copyright (c) 2025 Wombosvideo.

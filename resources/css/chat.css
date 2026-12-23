@@ -137,7 +137,7 @@
         }
 
         a {
-            @apply rounded-sm text-link underline underline-offset-3 outline-none hover:decoration-2 focus-visible:ring-3 focus-visible:ring-ring/50;
+            @apply rounded-sm text-link underline underline-offset-3 outline-none hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring;
         }
 
         :is(ul, ol) {

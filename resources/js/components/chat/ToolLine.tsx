@@ -77,7 +77,7 @@ export default function ToolLine({
             className="chat-tool group/tool"
             onToggle={(event) => setIsOpen(event.currentTarget.open)}
         >
-            <summary className="-mx-1.5 flex w-fit max-w-[calc(100%+0.75rem)] cursor-pointer list-none gap-2 rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-2.75 [&::-webkit-details-marker]:hidden">
+            <summary className="-mx-1.5 flex w-fit max-w-[calc(100%+0.75rem)] cursor-pointer list-none gap-2 rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.75 [&::-webkit-details-marker]:hidden">
                 <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
                 <span
                     className={cn(

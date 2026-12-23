@@ -43,7 +43,7 @@ function RoutineName({ name }: { name: string }) {
 function RoutineStart({ name, instruction }: { name: string; instruction: string }) {
     return (
         <details className="chat-note">
-            <summary className="mx-auto w-fit max-w-full cursor-pointer rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-2.75">
+            <summary className="mx-auto w-fit max-w-full cursor-pointer rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.75">
                 Routine started: {name}
             </summary>
             <p

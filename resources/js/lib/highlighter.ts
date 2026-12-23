@@ -136,10 +136,13 @@ const KINDS: Record<string, Kind | null> = {
 const MOST = 20_000;
 const LONGEST_LINE = 500;
 
+/** After this many pieces the rest stays plain too, because each is an element on the page. */
+export const MOST_PIECES = 3_000;
+
 // Some grammars take quadratic time for code made to be slow, which would freeze the page. So long
 // code is tried in part first, and gets no further than the part that took this many milliseconds.
-const FIRST_PART = 2_500;
-const TOO_LONG = 100;
+const FIRST_PART = 1_000;
+const TOO_LONG = 50;
 
 interface Reading {
     grammar: string;
@@ -182,9 +185,10 @@ export function tokenize(code: string, name: string): Token[] {
 
     const { code: done, tokens } = readUpTo(code, most, grammar);
 
-    return done.length < code.length
-        ? [...tokens, { at: done.length, text: code.slice(done.length) }]
-        : tokens;
+    const pieces = tokens.slice(0, MOST_PIECES);
+    const end = tokens[MOST_PIECES]?.at ?? done.length;
+
+    return end < code.length ? [...pieces, { at: end, text: code.slice(end) }] : pieces;
 }
 
 function readUpTo(code: string, most: number, grammar: string): Reading {

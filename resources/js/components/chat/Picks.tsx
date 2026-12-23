@@ -21,7 +21,7 @@ export default function Picks({ picks, onRemove }: Props) {
                     <button
                         type="button"
                         aria-label={`Remove ${pick.file.name}`}
-                        className="relative grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground outline-none after:absolute after:-inset-2 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+                        className="relative grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground outline-none after:absolute after:-inset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                         onClick={() => onRemove(pick)}
                     >
                         <XIcon className="size-3.5" />

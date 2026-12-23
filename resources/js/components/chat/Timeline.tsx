@@ -26,6 +26,7 @@ export default function Timeline({ scroller, children }: Props) {
         }
 
         let follows = true;
+        let isUnfolding = false;
         let top = 0;
 
         const left = () => box.scrollHeight - box.scrollTop - box.clientHeight;
@@ -39,8 +40,16 @@ export default function Timeline({ scroller, children }: Props) {
             setAtEnd(follows || left() < NEAR);
         };
 
+        // What someone unfolds has to stay where they pressed it...
+        const onClick = ({ target }: MouseEvent) => {
+            isUnfolding = target instanceof Element && target.closest('summary') !== null;
+        };
+
         const size = new ResizeObserver(() => {
-            if (follows) {
+            if (isUnfolding) {
+                isUnfolding = false;
+                follows = left() < NEAR;
+            } else if (follows) {
                 box.scrollTop = box.scrollHeight;
             }
 
@@ -48,18 +57,26 @@ export default function Timeline({ scroller, children }: Props) {
         });
 
         box.addEventListener('scroll', onScroll, { passive: true });
+        box.addEventListener('click', onClick);
         size.observe(content.current);
         size.observe(box);
 
         return () => {
             box.removeEventListener('scroll', onScroll);
+            box.removeEventListener('click', onClick);
             size.disconnect();
         };
     }, [scroller]);
 
     return (
         <div className="relative min-h-0 flex-1">
-            <div ref={scroller} className="h-full overflow-y-auto overscroll-contain">
+            <div
+                ref={scroller}
+                // Takes the focus from the button below, which goes away...
+                tabIndex={-1}
+                data-scroller
+                className="h-full overflow-y-auto overscroll-contain outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
+            >
                 <div ref={content} className="chat-column pt-5 pb-3">
                     <div className="chat-log">{children}</div>
                 </div>
@@ -69,7 +86,10 @@ export default function Timeline({ scroller, children }: Props) {
                 size="icon"
                 aria-label="Jump to latest"
                 inert={atEnd}
-                onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight })}
+                onClick={() => {
+                    scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
+                    scroller.current?.focus({ preventScroll: true });
+                }}
                 className={cn(
                     'absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full transition-opacity dark:bg-popover dark:hover:bg-muted',
                     atEnd && 'opacity-0',
