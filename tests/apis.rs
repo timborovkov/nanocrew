@@ -631,6 +631,31 @@ async fn one_api_that_fails_does_not_keep_the_others_from_being_read(app: Applic
 }
 
 #[laravel::test(app = at_home)]
+async fn an_api_that_fails_is_not_read_again_at_every_run(app: Application) -> laravel::Result<()> {
+    let user = numbered(7_009).await?;
+    let server = pet_shop().await;
+    let api = connect(&app, &user, new_api(&server)).await?;
+    not_read_lately(&api).await?;
+    let before = server.requests("/openapi.json").len();
+
+    // What's wrong with it can't be saved...
+    server.change().instead[0].1 = json_answer(&json!({}));
+    db::query!("CREATE TRIGGER keep BEFORE UPDATE OF problem ON mcp_servers BEGIN SELECT RAISE(ABORT, 'no'); END")
+        .statement()
+        .await?;
+
+    for _ in 0..2 {
+        connections::read_again(vec![McpServer::find_or_fail(api.id).await?]).await?;
+    }
+
+    assert_eq!(server.requests("/openapi.json").len(), before + 1);
+    let after = McpServer::find_or_fail(api.id).await?;
+    assert!(after.checked_at.is_some() && after.problem.is_none());
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
 async fn the_next_description_waits_until_this_one_is_saved(app: Application) -> laravel::Result<()> {
     let user = numbered(7_008).await?;
     let server = pet_shop().await;

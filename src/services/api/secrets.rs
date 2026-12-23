@@ -58,13 +58,20 @@ pub fn without_secret(text: String, credential: &Credential) -> String {
 struct Plain {
     text: String,
     /// Where each byte of it comes from in the answer, and where that ends. Empty if they're the same.
-    starts: Vec<usize>,
+    starts: Vec<u32>,
 }
 
 impl Plain {
+    /// Where a byte of it comes from in the answer.
+    fn start(&self, at: usize) -> u32 {
+        let same = || u32::try_from(at).expect("an answer is a few megabytes");
+
+        self.starts.get(at).copied().unwrap_or_else(same)
+    }
+
     /// Mark where any of these is in the answer.
     fn mark(&self, written: &BTreeSet<String>, hidden: &mut [bool]) {
-        let start = |at: usize| self.starts.get(at).copied().unwrap_or(at);
+        let start = |at: usize| self.start(at) as usize;
 
         for written in written {
             took(self.text.len());
@@ -85,13 +92,13 @@ impl Plain {
 
         while let Some(c) = self.text[at..].chars().next() {
             let (c, bytes) = escaped(&self.text[at..]).unwrap_or((c, c.len_utf8()));
-            let start = self.starts.get(at).copied().unwrap_or(at);
+            let start = self.start(at);
             text.push(c);
             starts.extend(std::iter::repeat_n(start, c.len_utf8()));
             at += bytes;
         }
 
-        starts.push(self.starts.get(at).copied().unwrap_or(at));
+        starts.push(self.start(at));
 
         Self { text, starts }
     }

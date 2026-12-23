@@ -25,6 +25,9 @@ const BUSY: &str = "Another description of yours is still being read. Try again 
 const BUSY_FOR_OTHERS: &str = "Nanocrew is still reading other people's descriptions. Try again in a minute.";
 const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Someone's turn to have a description read, which lasts until all that hold it are done.
+type Turn = Arc<OwnedMutexGuard<()>>;
+
 /// Who has a description read right now, because each can take a processor and a lot of memory.
 static READING: LazyLock<Mutex<HashMap<u64, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Mutex::default);
 
@@ -113,47 +116,45 @@ pub async fn reading(user_id: u64) -> OwnedMutexGuard<()> {
 }
 
 /// The same as [`reading`], for someone who doesn't want to wait forever.
-async fn turn(user_id: u64) -> Result<OwnedMutexGuard<()>, Failure> {
+async fn turn(user_id: u64) -> Result<Turn, Failure> {
     tokio::time::timeout(WAIT_TIMEOUT, reading(user_id))
         .await
+        .map(Arc::new)
         .map_err(|_| Failure::Busy(BUSY))
 }
 
 pub async fn read(user_id: u64, source: &Source) -> laravel::Result<Result<Description, Failure>> {
     Ok(match turn(user_id).await {
-        Ok(turn) => read_in(turn, source).await?.1,
+        Ok(turn) => read_in(&turn, source).await?,
         Err(failure) => Err(failure),
     })
 }
 
-/// Read a description in someone's turn, and give the turn back.
-async fn read_in(
-    turn: OwnedMutexGuard<()>,
-    source: &Source,
-) -> laravel::Result<(OwnedMutexGuard<()>, Result<Description, Failure>)> {
+async fn read_in(turn: &Turn, source: &Source) -> laravel::Result<Result<Description, Failure>> {
     let (text, place) = match source {
         Source::Text(text) => (text.clone(), None),
         Source::At(address) => match api::fetch(address).await {
             Ok(text) => (text, Some(address.url.clone())),
-            Err(failure) => return Ok((turn, Err(failure))),
+            Err(failure) => return Ok(Err(failure)),
         },
     };
 
     let Ok(room) = tokio::time::timeout(WAIT_TIMEOUT, ROOM.acquire()).await else {
-        return Ok((turn, Err(Failure::Busy(BUSY_FOR_OTHERS))));
+        return Ok(Err(Failure::Busy(BUSY_FOR_OTHERS)));
     };
     let room = room.map_err(laravel::Error::from)?;
 
     // A few megabytes take a while. Nothing stops this once it has started, so it keeps the next one
     // waiting even if whoever asked is gone...
-    let (turn, read) = task::spawn_blocking(move || {
-        let _room = room;
+    let turn = turn.clone();
+    let read = task::spawn_blocking(move || {
+        let _held = (turn, room);
 
-        (turn, description::read(&text, place.as_deref()))
+        description::read(&text, place.as_deref())
     })
     .await?;
 
-    Ok((turn, read.map_err(Failure::Description)))
+    Ok(read.map_err(Failure::Description))
 }
 
 impl Preview {
@@ -191,7 +192,7 @@ impl Preview {
 /// owner confirmed it, whatever the description says now.
 pub async fn check(server: &McpServer, place: &str) -> laravel::Result<Result<Session, Failure>> {
     match turn(server.user_id).await {
-        Ok(turn) => check_in(turn, server, place).await,
+        Ok(turn) => check_in(&turn, server, place).await,
         Err(failure) => Ok(Err(failure)),
     }
 }
@@ -206,21 +207,29 @@ pub async fn check_if_old(server: &McpServer) -> laravel::Result<()> {
         && connections::is_old(&server)
         && let Some(place) = &server.description_address
     {
-        let _ = check_in(turn, &server, place).await?;
+        let checked = check_in(&turn, &server, place).await;
+
+        // Then nothing was remembered, and every run would read it again...
+        if checked.is_err() {
+            McpServer::query()
+                .filter(McpServer::id.eq(server.id))
+                .filter(McpServer::version.eq(&server.version))
+                .update()
+                .checked_at(Some(laravel::now().timestamp()))
+                .await?;
+        }
+
+        checked?.ok();
     }
 
     Ok(())
 }
 
 /// The turn lasts until everything is remembered, or an older description could replace a newer one.
-async fn check_in(
-    turn: OwnedMutexGuard<()>,
-    server: &McpServer,
-    place: &str,
-) -> laravel::Result<Result<Session, Failure>> {
-    let (_turn, read) = match read_place(server.user_id, place).await? {
+async fn check_in(turn: &Turn, server: &McpServer, place: &str) -> laravel::Result<Result<Session, Failure>> {
+    let read = match read_place(server.user_id, place).await? {
         Ok(place) => read_in(turn, &Source::At(place)).await?,
-        Err(reason) => (turn, Err(Failure::Address(reason))),
+        Err(reason) => Err(Failure::Address(reason)),
     };
     let opened = match read {
         Ok(description) => with(server, description.tools).await?,
