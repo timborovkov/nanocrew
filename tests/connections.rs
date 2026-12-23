@@ -2782,14 +2782,15 @@ async fn the_checking_model_gets_a_connected_tool_with_what_a_routine_works_from
 /// tool that nobody looked at.
 async fn live_long(nano: &Nano, routine: &Routine, runs: u64) -> laravel::Result<()> {
     let (nano_id, conversation, routine_id) = (nano.id, nano.conversation_id.as_str(), routine.id);
+    let user_id = routine.user_id;
     let before = Run::query().max(Run::id).await?.unwrap_or(0);
     let told = before + runs - 900;
 
     db::query!(
         "WITH RECURSIVE past(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM past WHERE n < {runs})
-        INSERT INTO runs (id, nano_id, trigger, status, prompt, prompt_saved, routine_id, routine_name,
+        INSERT INTO runs (id, nano_id, user_id, trigger, status, prompt, prompt_saved, routine_id, routine_name,
             created_at, updated_at)
-        SELECT {before} + n, {nano_id}, CASE WHEN n % 4 THEN 'routine' ELSE 'message' END, 'completed', 'Go.', 1,
+        SELECT {before} + n, {nano_id}, {user_id}, CASE WHEN n % 4 THEN 'routine' ELSE 'message' END, 'completed', 'Go.', 1,
             CASE WHEN n % 4 THEN {routine_id} ELSE NULL END, CASE WHEN n % 4 THEN 'Notes' ELSE NULL END,
             datetime('2020-01-01', n || ' minutes'), datetime('2020-01-01', n || ' minutes') FROM past"
     )
