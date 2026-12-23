@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::connections::Connections;
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
 use super::skills as skill_list;
+use super::thinking::Thinking;
 use super::tools::{browser, files, pages, routines, skills};
 use crate::actions::approvals::Gate;
 use crate::actions::history::{Slot, complete};
@@ -27,6 +28,7 @@ pub struct NanoAgent {
     connections: Connections,
     /// The conversation so far, when the framework can't tell which part to load.
     earlier: Slot,
+    thinking: Thinking,
     /// Whether this is a run of a routine, so nobody asked for it just now.
     pub(super) in_routine: bool,
 }
@@ -42,6 +44,7 @@ impl NanoAgent {
             steering: None,
             connections: Connections::default(),
             earlier: Slot::default(),
+            thinking: Thinking::default(),
             in_routine: false,
         }
     }
@@ -54,9 +57,13 @@ impl NanoAgent {
         Self { connections, ..self }
     }
 
-    /// Carry on with what an earlier part of the same run was shown.
-    pub fn continuing(self, shown: Shown) -> Self {
-        Self { shown, ..self }
+    /// Carry on with what an earlier part of the same run was shown and thought.
+    pub fn continuing(self, shown: Shown, thinking: Thinking) -> Self {
+        Self {
+            shown,
+            thinking,
+            ..self
+        }
     }
 
     /// What the run is, and the slot its conversation will be in.
@@ -207,7 +214,10 @@ impl Agent for NanoAgent {
 
         let step = memory::include(self, without_empty_replies(step)).await?;
 
-        skill_list::include(self, step).await
+        let step = skill_list::include(self, step).await?;
+
+        // Last, because it goes by all that's sent...
+        Ok(self.thinking.keep_valid(step).await)
     }
 }
 

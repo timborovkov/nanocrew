@@ -237,7 +237,8 @@ impl Sandbox {
 
         match &*mode {
             Mode::Docker(docker) if docker.config.network == "none" => Browser::Offline,
-            Mode::Docker(docker) if docker.has_browser().await => Browser::Ready,
+            // If Docker doesn't say, using it does, and that explains why it can't be used...
+            Mode::Docker(docker) if docker.has_browser().await.unwrap_or(true) => Browser::Ready,
             Mode::Docker(_) => Browser::Missing,
             Mode::Fake(fake) if fake.browser => Browser::Ready,
             Mode::Fake(_) => Browser::Offline,
@@ -574,7 +575,7 @@ impl Sandbox {
             return Err(unavailable("a fake has no browser to ask"));
         };
 
-        if !docker.has_browser().await {
+        if !docker.has_browser().await? {
             return Err(laravel::abort_with(422, "This computer's image has no web browser."));
         }
 

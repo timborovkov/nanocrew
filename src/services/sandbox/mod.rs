@@ -12,6 +12,7 @@ mod places;
 mod railway;
 mod screen;
 mod starting;
+mod view_only;
 mod workspaces;
 
 use std::collections::{HashMap, HashSet};
@@ -34,6 +35,7 @@ pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 pub use places::Key;
 pub use screen::{Screen, ScreenInput};
 pub use starting::Stage;
+pub use view_only::ViewOnly;
 pub use workspaces::Workspaces;
 
 use crate::config::services::SandboxConfig;
@@ -472,6 +474,16 @@ impl Sandbox {
     /// Change what the fake browser has open.
     pub fn show_page(&self, page: Page) {
         self.with_fake(|fake| fake.show_page(page));
+    }
+
+    /// Give the fake a screen, which `typed` belongs to.
+    pub fn add_screen(&self) {
+        self.with_fake(Fake::add_screen);
+    }
+
+    /// Every byte that was sent to the fake's screen.
+    pub fn typed(&self) -> Vec<u8> {
+        self.with_fake(Fake::typed).unwrap_or_default()
     }
 
     /// Let one command of a sandbox made with `fake_that_never_finishes` finish after all.
