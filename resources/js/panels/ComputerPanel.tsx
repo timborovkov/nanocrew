@@ -211,7 +211,7 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
 
 function about({ state, browser }: Computer, archived: boolean): string {
     if (state === 'unavailable') {
-        return 'Docker isn’t answering. Check that it’s running.';
+        return 'It isn’t answering. Check that Docker is running or, on Railway, that RAILWAY_SANDBOX_TOKEN is set.';
     }
 
     if (archived) {

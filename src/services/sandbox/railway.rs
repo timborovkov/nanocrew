@@ -1,0 +1,772 @@
+//! Runs `docker` in a Railway Sandbox: a virtual machine of its own for every nano.
+//!
+//! A nano's container inside it has the same limits as one on this machine. The machine sleeps when
+//! nothing uses it, which stops its containers but keeps their files.
+//!
+//! See <https://docs.railway.com/sandboxes/http-api>.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use futures_util::StreamExt;
+use laravel::http::client::{Client, PendingRequest, Response};
+use laravel::task;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
+use tokio::sync::oneshot;
+use tokio::time::{Instant, sleep};
+
+use super::docker::{Exit, MAX_ERROR_BYTES, Process, unavailable};
+use crate::config::services::RailwayConfig;
+
+const API: &str = "https://backboard.railway.com";
+
+const SLEEP_AFTER_MINUTES: u32 = 5;
+/// How long after a command a machine is still awake for sure. Less than `SLEEP_AFTER_MINUTES`.
+const AWAKE_FOR: Duration = Duration::from_mins(3);
+/// A new machine has to start, and a sleeping one wakes up for its first command.
+const START_TIMEOUT: Duration = Duration::from_mins(3);
+const POLL_EVERY: Duration = Duration::from_secs(1);
+
+/// How long output may be quiet before the connection is checked by opening it again.
+const QUIET_FOR: Duration = Duration::from_secs(90);
+const MAX_RECONNECTS: u32 = 5;
+
+/// Railway only keeps the last 8 MiB of what a command said. So this much goes out at a time, and
+/// the next part waits until it's been read. A multiple of 3, so its Base64 has no padding.
+const PART_BYTES: usize = 3 * 1024 * 1024;
+const PART_CHARS: usize = PART_BYTES / 3 * 4;
+/// Linux takes less than this in one argument, and Railway takes 256 KiB for the whole request.
+const MAX_COMMAND_BYTES: usize = 128 * 1024;
+/// How long a command that stopped taking its input has to say why.
+const LAST_WORDS: Duration = Duration::from_secs(5);
+const INPUT_PART_BYTES: usize = 4 * 1024 * 1024;
+
+pub struct Railway {
+    token: String,
+    environment: String,
+    client: Client,
+    machines: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Machine>>>>,
+}
+
+/// What's known about a nano's machine.
+#[derive(Default)]
+struct Machine {
+    id: Option<String>,
+    awake_until: Option<Instant>,
+    gateway: Option<(Gateway, Instant)>,
+}
+
+/// Where to send commands for one machine.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Gateway {
+    token: String,
+    base_url: String,
+    expires_in_sec: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Found {
+    id: String,
+    name: Option<String>,
+    status: Status,
+    failure_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum Status {
+    Creating,
+    Running,
+    Sleeping,
+    Failed,
+    #[serde(other)]
+    Gone,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Record {
+    Stdout {
+        seq: u64,
+        data: String,
+    },
+    Stderr {
+        seq: u64,
+        data: String,
+    },
+    Truncated,
+    #[serde(rename_all = "camelCase")]
+    Exit {
+        exit_code: Option<i32>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+impl Railway {
+    pub fn new(config: &RailwayConfig, client: Client) -> laravel::Result<Option<Self>> {
+        let Some(token) = config.token.clone().filter(|token| !token.is_empty()) else {
+            return Ok(None);
+        };
+        let environment = config.environment.clone().ok_or_else(|| {
+            laravel::Error::msg("RAILWAY_SANDBOX_TOKEN needs RAILWAY_ENVIRONMENT_ID, which Railway sets by itself.")
+        })?;
+
+        Ok(Some(Self {
+            token,
+            environment,
+            client,
+            machines: Mutex::default(),
+        }))
+    }
+
+    /// Whether the machine is on. Asking never wakes it.
+    pub async fn is_awake(&self, name: &str) -> laravel::Result<bool> {
+        let machine = self.machine(name);
+        let mut machine = machine.lock().await;
+
+        if machine.awake_until.is_some_and(|until| Instant::now() < until) {
+            return Ok(true);
+        }
+
+        let found = self.find(name, &mut machine).await?;
+
+        Ok(found.is_some_and(|found| found.status == Status::Running))
+    }
+
+    /// Turn the machine on, creating it if there isn't one, and wait until Docker is ready.
+    pub async fn wake(self: &Arc<Self>, name: &str) -> laravel::Result<()> {
+        if self.is_awake(name).await? {
+            return Ok(());
+        }
+
+        {
+            let machine = self.machine(name);
+            let mut machine = machine.lock().await;
+            let deadline = Instant::now() + START_TIMEOUT;
+
+            let mut found = match self.find(name, &mut machine).await? {
+                Some(found) if found.status != Status::Failed => found,
+                Some(failed) => {
+                    self.destroy(&failed.id).await?;
+                    self.create(name).await?
+                }
+                None => self.create(name).await?,
+            };
+            machine.id = Some(found.id.clone());
+
+            while found.status == Status::Creating {
+                if Instant::now() > deadline {
+                    return Err(unavailable("Railway is taking too long to start it"));
+                }
+
+                sleep(POLL_EVERY).await;
+                found = self
+                    .find(name, &mut machine)
+                    .await?
+                    .ok_or_else(|| unavailable("Railway removed it while it started"))?;
+            }
+
+            if found.status == Status::Failed {
+                let reason = found.failure_reason.unwrap_or_default();
+                return Err(unavailable(format!("Railway couldn't start it. {reason}")));
+            }
+
+            machine.gateway = None;
+        }
+
+        // The first command wakes a sleeping machine. Docker needs a moment longer...
+        let ready = "for _ in $(seq 120); do docker info >/dev/null 2>&1 && exit; sleep 0.5; done; exit 1";
+        let exit = self.execute(name, ready, &[]).await?.end.await?;
+
+        if exit.code == Some(0) {
+            Ok(())
+        } else {
+            self.forget_awake(name).await;
+            Err(unavailable("Docker didn't start on it"))
+        }
+    }
+
+    /// Delete the machine with everything on it.
+    pub async fn remove(&self, name: &str) -> laravel::Result<()> {
+        let machine = self.machine(name);
+        let mut machine = machine.lock().await;
+
+        if let Some(found) = self.find(name, &mut machine).await? {
+            self.destroy(&found.id).await?;
+        }
+
+        *machine = Machine::default();
+
+        Ok(())
+    }
+
+    /// Run `docker` on a machine that's awake.
+    ///
+    /// Without `input`, output comes in parts, each after the last was read, so it can be any size.
+    /// With it, there's no way to ask for the next part, so `max_output` has to be modest.
+    pub async fn docker(
+        self: &Arc<Self>,
+        name: &str,
+        arguments: &[&str],
+        input: &[u8],
+        limit: Option<Duration>,
+        max_output: Option<usize>,
+    ) -> laravel::Result<Process> {
+        if !self.is_awake(name).await? {
+            return Err(unavailable("the computer is asleep"));
+        }
+
+        self.execute(
+            name,
+            &docker_script(arguments, !input.is_empty(), limit, max_output),
+            input,
+        )
+        .await
+    }
+
+    async fn execute(self: &Arc<Self>, name: &str, script: &str, input: &[u8]) -> laravel::Result<Process> {
+        // The same name again gives the same command, so this can be sent twice...
+        let session = format!("n-{}", laravel::str::uuid7());
+        let command = json!({
+            "command": bash(script)?,
+            "sessionName": session,
+            "stdin": true,
+        });
+        let mut attempt = 0;
+
+        loop {
+            let sent = self
+                .gateway_request(name, |client, url| {
+                    client.post(format!("{url}/http/exec")).json(&command)
+                })
+                .await;
+
+            match sent {
+                Ok(_) => break,
+                Err(error) if attempt == MAX_RECONNECTS => {
+                    self.forget_awake(name).await;
+                    return Err(error);
+                }
+                Err(_) => {
+                    attempt += 1;
+                    sleep(POLL_EVERY).await;
+                }
+            }
+        }
+
+        self.machine(name).lock().await.awake_until = Some(Instant::now() + AWAKE_FOR);
+
+        let (mut writer, output) = tokio::io::duplex(64 * 1024);
+        let (mut ended, end) = oneshot::channel();
+        let call = Call {
+            railway: Arc::clone(self),
+            name: name.to_owned(),
+            session,
+        };
+        let input = input.to_vec();
+
+        task::spawn(async move {
+            let result = tokio::select! {
+                result = call.follow(&mut writer, &input) => result,
+                // Nobody wants it any more...
+                () = ended.closed() => Err(unavailable("it was cut short")),
+            };
+
+            drop(writer);
+
+            if result.is_err() {
+                call.kill().await;
+            }
+
+            let _ = ended.send(result);
+        });
+
+        Ok(Process {
+            output: Box::pin(output),
+            end: Box::pin(async move { end.await.map_err(unavailable)? }),
+        })
+    }
+
+    fn machine(&self, name: &str) -> Arc<tokio::sync::Mutex<Machine>> {
+        let mut machines = self.machines.lock().unwrap_or_else(PoisonError::into_inner);
+
+        Arc::clone(machines.entry(name.to_owned()).or_default())
+    }
+
+    async fn forget_awake(&self, name: &str) {
+        let machine = self.machine(name);
+        let mut machine = machine.lock().await;
+        machine.awake_until = None;
+        machine.gateway = None;
+    }
+
+    async fn find(&self, name: &str, machine: &mut Machine) -> laravel::Result<Option<Found>> {
+        machine.awake_until = None;
+
+        if let Some(id) = &machine.id {
+            let query = "query($environment: String!, $id: String!) {
+                sandbox(environmentId: $environment, id: $id) { id name status failureReason }
+            }";
+            let found: Option<Found> = self
+                .ask(query, json!({ "environment": self.environment, "id": id }), "sandbox")
+                .await?;
+
+            if let Some(found) = found.filter(|found| found.status != Status::Gone) {
+                return Ok(Some(found));
+            }
+
+            *machine = Machine::default();
+        }
+
+        let query = "query($environment: String!, $after: String) {
+            sandboxes(environmentId: $environment, active: true, first: 100, after: $after) {
+                edges { node { id name status failureReason } }
+                pageInfo { hasNextPage endCursor }
+            }
+        }";
+        let mut after = Value::Null;
+
+        loop {
+            let variables = json!({ "environment": self.environment, "after": after });
+            let page: Value = self.ask(query, variables, "sandboxes").await?;
+            let nodes = page["edges"].as_array().into_iter().flatten().map(|edge| &edge["node"]);
+
+            for node in nodes {
+                let found = Found::deserialize(node)?;
+
+                if found.name.as_deref() == Some(name) && found.status != Status::Gone {
+                    machine.id = Some(found.id.clone());
+                    return Ok(Some(found));
+                }
+            }
+
+            if page["pageInfo"]["hasNextPage"] != true {
+                return Ok(None);
+            }
+
+            after = page["pageInfo"]["endCursor"].clone();
+        }
+    }
+
+    async fn create(&self, name: &str) -> laravel::Result<Found> {
+        let query = "mutation($input: SandboxCreateInput!) {
+            sandboxCreate(input: $input) { id name status failureReason }
+        }";
+        // Its files only live here, so it must never be deleted for being idle. And it's kept off the
+        // project's private network, where the app itself is...
+        let input = json!({
+            "environmentId": self.environment,
+            "name": name,
+            "networkIsolation": "ISOLATED",
+            "sleepAfterIdleMinutes": SLEEP_AFTER_MINUTES,
+            "destroyAfterIdleMinutes": 0,
+        });
+
+        self.ask(query, json!({ "input": input }), "sandboxCreate").await
+    }
+
+    async fn destroy(&self, id: &str) -> laravel::Result<()> {
+        let query = "mutation($environment: String!, $id: String!) {
+            sandboxDestroy(environmentId: $environment, id: $id) { id }
+        }";
+        let _: Value = self
+            .ask(
+                query,
+                json!({ "environment": self.environment, "id": id }),
+                "sandboxDestroy",
+            )
+            .await?;
+
+        Ok(())
+    }
+
+    async fn ask<T: DeserializeOwned>(&self, query: &str, variables: Value, field: &str) -> laravel::Result<T> {
+        let answer: Value = self
+            .client
+            .base_url(API)
+            .post("graphql/v2")
+            .header("Project-Access-Token", &self.token)
+            .json(json!({ "query": query, "variables": variables }))
+            .await
+            .map_err(unavailable)?
+            .json()
+            .map_err(|_| unreadable())?;
+
+        if let Some(error) = answer["errors"][0]["message"].as_str() {
+            return Err(unavailable(format!("Railway said: {error}")));
+        }
+
+        T::deserialize(&answer["data"][field]).map_err(|_| unreadable())
+    }
+
+    async fn gateway(&self, name: &str) -> laravel::Result<Gateway> {
+        let machine = self.machine(name);
+        let mut machine = machine.lock().await;
+
+        if let Some((gateway, until)) = &machine.gateway
+            && Instant::now() < *until
+        {
+            return Ok(gateway.clone());
+        }
+
+        let id = machine.id.clone().ok_or_else(|| unavailable("it was never started"))?;
+        let gateway: Gateway = self
+            .client
+            .base_url(API)
+            .post("api/v1/shell-sessions")
+            .header("Project-Access-Token", &self.token)
+            .json(json!({
+                "environmentId": self.environment,
+                "instanceId": id,
+                "kind": "sandbox",
+                "scope": "shell",
+            }))
+            .await
+            .map_err(unavailable)
+            .and_then(successful)?
+            .json()
+            .map_err(|_| unreadable())?;
+        let until = Instant::now() + Duration::from_secs(gateway.expires_in_sec.saturating_sub(60));
+        machine.gateway = Some((gateway.clone(), until));
+
+        Ok(gateway)
+    }
+
+    async fn gateway_request(
+        &self,
+        name: &str,
+        request: impl Fn(&Client, &str) -> PendingRequest,
+    ) -> laravel::Result<Response> {
+        let gateway = self.gateway(name).await?;
+        let response = request(&self.client, &gateway.base_url)
+            .token(&gateway.token)
+            .timeout(QUIET_FOR)
+            .await
+            .map_err(unavailable)?;
+
+        if response.status() == 401 {
+            self.machine(name).lock().await.gateway = None;
+        }
+
+        successful(response)
+    }
+}
+
+fn bash(script: &str) -> laravel::Result<String> {
+    let command = format!("bash -c {}", quote(script));
+
+    if command.len() >= MAX_COMMAND_BYTES {
+        return Err(unavailable("the command is too long, so put it in a file first"));
+    }
+
+    Ok(command)
+}
+
+/// Its status is all that's said about a refusal.
+fn successful(response: Response) -> laravel::Result<Response> {
+    if response.failed() {
+        return Err(unavailable(format!("Railway answered {}", response.status())));
+    }
+
+    Ok(response)
+}
+
+/// Never says what was in the answer, because it can hold a token.
+fn unreadable() -> laravel::Error {
+    unavailable("Railway's answer made no sense")
+}
+
+/// A command that's running on a machine.
+struct Call {
+    railway: Arc<Railway>,
+    name: String,
+    session: String,
+}
+
+impl Call {
+    /// Give the command its input and pass its output on, until it ends.
+    async fn follow(&self, output: &mut (impl AsyncWrite + Unpin), input: &[u8]) -> laravel::Result<Exit> {
+        let feed = async {
+            if !input.is_empty()
+                && let Err(error) = self.feed(input).await
+            {
+                // One that gives up early doesn't take it all, and its exit code says why...
+                sleep(LAST_WORDS).await;
+                return error;
+            }
+
+            std::future::pending().await
+        };
+
+        tokio::select! {
+            exit = self.read(output) => exit,
+            error = feed => Err(error),
+        }
+    }
+
+    async fn feed(&self, input: &[u8]) -> laravel::Result<()> {
+        let mut parts = input.chunks(INPUT_PART_BYTES).peekable();
+
+        while let Some(part) = parts.next() {
+            self.send(part, parts.peek().is_none()).await?;
+        }
+
+        Ok(())
+    }
+
+    async fn send(&self, bytes: &[u8], close: bool) -> laravel::Result<()> {
+        self.railway
+            .gateway_request(&self.name, |client, url| {
+                client
+                    .post(format!("{url}/http/exec/{}/stdin?close={close}", self.session))
+                    .body(bytes.to_vec(), "application/octet-stream")
+            })
+            .await?;
+
+        Ok(())
+    }
+
+    async fn read(&self, output: &mut (impl AsyncWrite + Unpin)) -> laravel::Result<Exit> {
+        let mut decoder = Decoder::default();
+        let mut errors = String::new();
+        let mut seen = 0;
+        let mut reconnects = 0;
+
+        loop {
+            if reconnects > MAX_RECONNECTS {
+                return Err(unavailable("lost the connection to it"));
+            }
+
+            // Straight away the first time, and then with a pause...
+            if reconnects > 1 {
+                sleep(POLL_EVERY).await;
+            }
+
+            let Ok(mut lines) = self.logs(seen).await else {
+                reconnects += 1;
+                continue;
+            };
+
+            loop {
+                let line = match lines.next().await {
+                    Ok(Some(line)) => line,
+                    // It was only quiet, so a new connection carries on where this one was...
+                    Err(quiet) if quiet => break,
+                    Ok(None) | Err(_) => {
+                        reconnects += 1;
+                        break;
+                    }
+                };
+
+                match serde_json::from_slice(&line).map_err(unavailable)? {
+                    Record::Stdout { seq, data } => {
+                        let (bytes, parts) = decoder.take(&data)?;
+                        output.write_all(&bytes).await.map_err(unavailable)?;
+
+                        for _ in 0..parts {
+                            self.send(b"\n", false).await?;
+                        }
+
+                        seen = seq;
+                        reconnects = 0;
+                    }
+                    Record::Stderr { seq, data } => {
+                        if errors.len() < MAX_ERROR_BYTES {
+                            errors.push_str(&data);
+                        }
+
+                        seen = seq;
+                        reconnects = 0;
+                    }
+                    Record::Truncated => return Err(unavailable("some of its output was lost")),
+                    Record::Exit { exit_code } => {
+                        output.write_all(&decoder.finish()?).await.map_err(unavailable)?;
+
+                        return Ok(Exit {
+                            code: exit_code,
+                            errors,
+                        });
+                    }
+                    Record::Other => {}
+                }
+            }
+        }
+    }
+
+    async fn logs(&self, seen: u64) -> laravel::Result<Lines> {
+        let gateway = self.railway.gateway(&self.name).await?;
+        let response = self
+            .railway
+            .client
+            .get(format!(
+                "{}/http/exec/{}/logs?follow=true&fromSeq={seen}",
+                gateway.base_url, self.session
+            ))
+            .token(&gateway.token)
+            .timeout(QUIET_FOR)
+            .stream()
+            .await
+            .map_err(unavailable)?;
+
+        if response.status() == 401 {
+            self.railway.machine(&self.name).lock().await.gateway = None;
+        }
+
+        if !response.successful() {
+            return Err(unavailable(format!("Railway answered {}", response.status())));
+        }
+
+        Ok(Lines {
+            chunks: Box::pin(response.chunks().map(|chunk| {
+                chunk.map(|bytes| bytes.to_vec()).map_err(
+                    |error| matches!(error, laravel::http::client::Error::Connection(error) if error.is_timeout()),
+                )
+            })),
+            waiting: Vec::new(),
+        })
+    }
+
+    async fn kill(&self) {
+        let _ = self
+            .railway
+            .gateway_request(&self.name, |client, url| {
+                client
+                    .post(format!("{url}/http/exec/{}/kill", self.session))
+                    .json(json!({ "signal": "KILL" }))
+            })
+            .await;
+    }
+}
+
+/// Lines of an answer that's still coming in. An error says whether it was only quiet for too long.
+struct Lines {
+    chunks: futures_util::stream::BoxStream<'static, Result<Vec<u8>, bool>>,
+    waiting: Vec<u8>,
+}
+
+impl Lines {
+    async fn next(&mut self) -> Result<Option<Vec<u8>>, bool> {
+        let mut searched = 0;
+
+        loop {
+            if let Some(end) = self.waiting[searched..].iter().position(|byte| *byte == b'\n') {
+                return Ok(Some(self.waiting.drain(..=searched + end).collect()));
+            }
+
+            searched = self.waiting.len();
+
+            match self.chunks.next().await {
+                Some(chunk) => self.waiting.extend(chunk?),
+                None => return Ok(None),
+            }
+        }
+    }
+}
+
+/// Turns Base64 that arrives in pieces back into bytes, and counts the line breaks after full parts.
+#[derive(Default)]
+struct Decoder {
+    waiting: Vec<u8>,
+}
+
+impl Decoder {
+    fn take(&mut self, text: &str) -> laravel::Result<(Vec<u8>, usize)> {
+        let parts = text.bytes().filter(|byte| *byte == b'\n').count();
+        self.waiting.extend(text.bytes().filter(|byte| *byte != b'\n'));
+
+        let whole = self.waiting.len() / 4 * 4;
+        let bytes = BASE64.decode(&self.waiting[..whole]).map_err(unavailable)?;
+        self.waiting.drain(..whole);
+
+        Ok((bytes, parts))
+    }
+
+    fn finish(&mut self) -> laravel::Result<Vec<u8>> {
+        BASE64.decode(std::mem::take(&mut self.waiting)).map_err(unavailable)
+    }
+}
+
+/// Output goes out as Base64, because the gateway only passes on text.
+fn docker_script(arguments: &[&str], has_input: bool, limit: Option<Duration>, max_output: Option<usize>) -> String {
+    let arguments: Vec<_> = arguments.iter().map(|argument| quote(argument)).collect();
+    let mut docker = format!("docker {}", arguments.join(" "));
+
+    // A detached child can keep `docker exec` open for good. End it, so its output still arrives...
+    if let Some(limit) = limit {
+        docker = format!("timeout -k 1 {} {docker}", limit.as_secs() + 6);
+    }
+
+    if !has_input {
+        docker.push_str(" </dev/null");
+    }
+
+    if let Some(max) = max_output {
+        docker = format!("{docker} | head -c {}", max + 1);
+    }
+
+    if has_input {
+        format!("set -o pipefail; {docker} | base64 -w0")
+    } else {
+        format!(
+            "set -o pipefail; exec 3<&0; {docker} | while part=$(head -c {PART_BYTES} | base64 -w0); do \
+             printf %s \"$part\"; [ ${{#part}} = {PART_CHARS} ] || break; echo; read -r _ <&3 || exit 1; done"
+        )
+    }
+}
+
+fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::{Command, Stdio};
+
+    use super::*;
+
+    #[test]
+    fn a_command_too_long_for_railway_is_refused() {
+        assert_eq!(bash("it's").ok().as_deref(), Some(r"bash -c 'it'\''s'"));
+        assert!(bash(&"'".repeat(100_000)).is_err());
+        assert!(bash(&"a".repeat(127 * 1024)).is_ok());
+        assert!(bash(&"a".repeat(128 * 1024)).is_err());
+    }
+
+    #[test]
+    fn pieces_of_output_come_back_whole() {
+        let mut decoder = Decoder::default();
+        let mut bytes = Vec::new();
+        let mut parts = 0;
+
+        for piece in ["a", "GVsb", "G8g\nd2", "9ybG", "Q="] {
+            let (more, ended) = decoder.take(piece).expect("Base64");
+            bytes.extend(more);
+            parts += ended;
+        }
+
+        bytes.extend(decoder.finish().expect("the end"));
+
+        assert_eq!((bytes.as_slice(), parts), (b"hello world".as_slice(), 1));
+    }
+
+    #[test]
+    fn a_quoted_argument_reaches_the_command_as_it_was() {
+        let odd = "it's $HOME `id` \"x\"\n\\ $(id) *";
+        let output = Command::new("bash")
+            .args(["-c", &format!("printf %s {}", quote(odd))])
+            .stdin(Stdio::null())
+            .output()
+            .expect("bash runs");
+
+        assert_eq!(String::from_utf8_lossy(&output.stdout), odd);
+    }
+}

@@ -1,7 +1,7 @@
-//! Runs real containers, so these need Docker, and the browser's image for some:
+//! Runs real containers, so these need Docker, and the images in `docker` for some:
 //!
 //! ```sh
-//! docker build --tag nanocrew-browser docker/browser
+//! docker build --tag nanocrew-computer docker/computer
 //! cargo test --test sandbox -- --ignored
 //! ```
 
@@ -47,6 +47,57 @@ async fn files_persist_and_exit_codes_come_back() -> laravel::Result<()> {
 
     assert_eq!((wrote.exit_code, wrote.output.as_str()), (Some(0), "/workspace\n"));
     assert_eq!((read.exit_code, read.output.as_str()), (Some(3), "it's here\noops\n"));
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn the_computer_image_has_tools_that_work_offline() -> laravel::Result<()> {
+    const REPORT: &str = "\
+        cat > report.py <<'END'
+import pandas, docx, pptx, pypdf
+from matplotlib import pyplot
+from reportlab.pdfgen.canvas import Canvas
+
+sales = pandas.DataFrame({'day': [1, 2], 'sold': [3, 4]})
+sales.to_excel('sales.xlsx', index=False)
+sales.plot(x='day', y='sold')
+pyplot.savefig('sales.png')
+docx.Document().save('sales.docx')
+deck = pptx.Presentation()
+deck.slides.add_slide(deck.slide_layouts[0]).shapes.title.text = 'Sales'
+deck.save('sales.pptx')
+print(pptx.Presentation('sales.pptx').slides[0].shapes.title.text)
+canvas = Canvas('sales.pdf')
+canvas.drawString(100, 700, 'Sold 7')
+canvas.save()
+print(pandas.read_excel('sales.xlsx').sold.sum(), pypdf.PdfReader('sales.pdf').pages[0].extract_text().strip())
+END
+        python3 report.py && file --brief --mime-type sales.png && pdftotext sales.pdf - | head -1";
+
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 60));
+    let name = new_name();
+
+    let report = sandbox.run(&name, REPORT).await?;
+    let code = sandbox
+        .run(
+            &name,
+            "git init --quiet app && cd app && npm init --yes >/dev/null && git add . \
+             && node -p 'require(\"./package.json\").name' && git status --short \
+             && command -v curl jq rg sqlite3 unzip >/dev/null",
+        )
+        .await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!(
+        (report.exit_code, report.output.as_str()),
+        (Some(0), "Sales\n7 Sold 7\nimage/png\nSold 7\n")
+    );
+    assert_eq!(
+        (code.exit_code, code.output.as_str()),
+        (Some(0), "app\nA  package.json\n")
+    );
 
     Ok(())
 }
@@ -291,9 +342,20 @@ fn target(controls: &str, label: &str) -> String {
 }
 
 #[tokio::test]
-#[ignore = "needs Docker and the browser's image"]
+#[ignore = "needs Docker"]
+async fn an_image_without_a_browser_says_so() {
+    let (sandbox, name) = sandbox(20);
+
+    let failed = sandbox.read_page(&name).await.expect_err("nothing to browse with");
+    sandbox.destroy(&name).await.expect("deleted");
+
+    assert!(failed.to_string().contains("has no web browser"), "{failed}");
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
 async fn the_browser_opens_reads_clicks_and_types() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
     let name = new_name();
 
     assert!(sandbox.read_page(&name).await.is_err(), "nothing was open");
@@ -343,9 +405,9 @@ async fn the_browser_opens_reads_clicks_and_types() -> laravel::Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "needs Docker and the browser's image"]
+#[ignore = "needs Docker and the computer's image"]
 async fn stopping_ends_the_browser_and_it_can_start_again() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
     let name = new_name();
 
     sandbox.run(&name, SITE).await?;
@@ -370,9 +432,9 @@ async fn stopping_ends_the_browser_and_it_can_start_again() -> laravel::Result<(
 }
 
 #[tokio::test]
-#[ignore = "needs Docker and the browser's image"]
+#[ignore = "needs Docker and the computer's image"]
 async fn an_approved_action_stays_on_the_site_it_was_for() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
     let name = new_name();
 
     sandbox.run(&name, SITE).await?;
@@ -408,9 +470,9 @@ async fn an_approved_action_stays_on_the_site_it_was_for() -> laravel::Result<()
 }
 
 #[tokio::test]
-#[ignore = "needs Docker and the browser's image"]
+#[ignore = "needs Docker and the computer's image"]
 async fn enter_is_not_pressed_when_typing_fails() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
     let name = new_name();
 
     sandbox.run(&name, SITE).await?;
@@ -435,8 +497,63 @@ async fn enter_is_not_pressed_when_typing_fails() -> laravel::Result<()> {
     Ok(())
 }
 
+/// Two sites that keep sending the browser to each other. The first has more to draw. At `/0`, the
+/// address changes whenever the page is read.
+const RESTLESS: &str = r#"cat > /tmp/restless.pl <<'END'
+use IO::Socket::INET;
+my $server = IO::Socket::INET->new(LocalPort => 8000, LocalAddr => '127.0.0.1', Listen => 20) or die;
+while (my $client = $server->accept) {
+    my $request = <$client>;
+    my $host = '';
+    while (<$client>) { $host = $1 if /^Host: (\w+)/i; last if /^\r?\n$/ }
+    my ($after) = $request =~ m{ /(\d+)};
+    my $other = $host eq 'one' ? 'two' : 'one';
+    print $client "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<title>$host</title><body><p>This is $host.</p>",
+        '<p>' . 'Lots to draw. ' x ($host eq 'one' ? 400 : 100),
+        $after ? "<script>onload = () => setTimeout(() => location = 'http://$other.localhost:8000/$after', $after)</script>"
+            : "<script>let i = 0; Object.defineProperty(document.body, 'innerText', { get: () => history.replaceState(0, '', '#' + i++) })</script>";
+    close $client;
+}
+END
+perl /tmp/restless.pl >/dev/null 2>&1 &"#;
+
 #[tokio::test]
-#[ignore = "needs Docker and the browser's image"]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_page_that_moves_on_never_gets_another_ones_address() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
+    let name = new_name();
+    sandbox.run(&name, RESTLESS).await?;
+
+    let never_still = sandbox.open_page(&name, "http://one.localhost:8000/0").await;
+    let (mut pages, mut images) = (Vec::new(), Vec::new());
+    pages.extend(sandbox.open_page(&name, "http://one.localhost:8000/90").await.ok());
+    for _ in 0..6 {
+        pages.extend(sandbox.read_page(&name).await.ok());
+        images.extend(sandbox.screenshot(&name).await.ok());
+    }
+    sandbox.destroy(&name).await?;
+
+    let error = never_still.expect_err("its address kept changing").to_string();
+    assert!(error.contains("kept moving on"), "{error}");
+
+    // On a busy computer all of them can be refused, and right after it moves on a page can be empty.
+    // It only may not have the other one's words...
+    for page in pages {
+        let other = if page.address.contains("//one.") { "two" } else { "one" };
+        assert_ne!(page.title, other, "{page:?}");
+        assert!(!page.text.contains(&format!("This is {other}.")), "{page:?}");
+    }
+    for (address, image) in images {
+        if image.len() > 30_000 {
+            assert_eq!(address.contains("//one."), image.len() > 180_000, "{address}");
+        }
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
 async fn nothing_on_a_page_reaches_a_blocked_site() -> laravel::Result<()> {
     const PAGES: &str = r#"cat > /tmp/pages.pl <<'END'
 use IO::Socket::INET;
@@ -463,7 +580,7 @@ while (my $client = $server->accept) {
 END
 perl /tmp/pages.pl >/dev/null 2>&1 &"#;
 
-    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
     let name = new_name();
     let home = "http://good.localhost:8000/";
     let standing = Standing {
@@ -714,9 +831,9 @@ async fn archiving_ends_what_runs_in_the_background(_app: Application) -> larave
 }
 
 #[tokio::test]
-#[ignore = "needs Docker and the browser's image"]
+#[ignore = "needs Docker and the computer's image"]
 async fn what_is_in_a_frame_cannot_be_used() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
     let name = new_name();
     let framed = "$path eq '/pay' ? '<input aria-label=Card>' :
         '<input aria-label=Before><iframe src=http://localhost:8000/pay></iframe><input aria-label=After>',";
@@ -764,9 +881,9 @@ async fn what_is_in_a_frame_cannot_be_used() -> laravel::Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "needs Docker and the browser's image"]
+#[ignore = "needs Docker and the computer's image"]
 async fn a_page_with_a_long_address_can_be_used() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
     let name = new_name();
     let address = format!("http://127.0.0.1:8000/?q={}", "a".repeat(1_500));
 

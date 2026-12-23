@@ -26,6 +26,7 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - End a run with `finish` in `actions::runs`, so messages it never replied to are released.
 - An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.
 - `Standing::decide` in `services/approvals.rs` is the one place that says whether a call runs, waits or is refused. Declare every new tool in `Declared::of`, and add it to `TOOLS` there. An undeclared one asks in every mode. A tool starts with `agent.check`, because the rules may have changed since its step began. Whatever fails or isn't clear goes to the owner.
+- One yes to a page covers its whole site, not only that address, until the next card or the end of the run.
 - On Auto, a routine's own instruction tells the checking model what its run is for. The owner's text counts as their words. A nano's counts for less, and only while it's unmarked: written before anything from outside was in sight, or with the owner's yes to exactly that text. The checking model's own yes doesn't clear the mark (`Author`). The owner clears it by rewriting the marked text, or with "Looks right" (`routines::vouch`), which only counts for the text they saw. Whatever a marked one asks for goes to the owner.
 - A tool whose results may hold a stranger's words sets `brings_outside`, and a trigger whose message may has it in `Trigger::brings_outside`. After that, anything lasting (`Reach::Lasts`) needs a check, and no rule skips it. A nano's instructions always go to the owner on Ask and Auto. On Never ask, saves run unchecked, as in Rakazo, but the memory is marked `unchecked` until the owner keeps or edits it. Showing a marked one to a nano brings in outside content too (`Gate::saw_outside`).
 - When one nano's words or a helper's answer start a run, use `runs::enqueue_carrying`. Pass `gate.has_outside()` from a tool and `approvals::has_outside_content` elsewhere, so the mark follows the words. A routine's run gets the same mark, `outside`, in `routine_runs::queue`: always for a webhook, and otherwise when the routine's name or instruction is marked (`Routine::is_marked`).
@@ -40,6 +41,9 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - What a connected server says is outside content: `ai::connections` marks it for the model, and nothing logs it. Its secrets only leave through `sign_ins::credential`.
 - A connected tool goes through `Standing::decide` like any other, by its own rule in `mcp_tools`, which belongs to one server's tool at one `fingerprint`. A tool that's new or changed asks in every mode, and so does one set to ask. A block or an ask in `approval_rules` wins over it, and nothing allows one by its name alone. What a server says about a tool, such as that it only reads, changes nothing.
 - A run keeps to the connected tools the model was told about when it started (`Gate::tell_about`), and an owner's yes to the version they were asked about (`Reviewed::version`). Their names and descriptions are a stranger's words, so one its owner hasn't looked at as it is now brings in outside content (`unread_tools`). Looking at it ends that, also for chats that already had it. Until then a run that could see such a run gets a copy of its mark, never `outside`, which would stay. So the connection's page must show everything a nano is told about such a tool, with hidden characters spelled out. Answers and errors always count.
+- A ChatGPT plan only takes requests shaped as in `ai/chatgpt.rs`, and only through OpenAI's sign-in for open-source apps. Never use the Codex client ID or ChatGPT's own endpoints. Its tokens change on every refresh, so get one with `actions::chatgpt::token` for each request, and hold `changing` when you save an account.
+- Ask a model only through `ChosenModel::apply`, which writes down what it took in `usage_records`. Prices come later, in the `price-usage` tick, so a run never waits for them. A record keeps its price, and outlives its nano. Use on a ChatGPT plan is never added to what someone spent.
+- `Host` in `services::sandbox::docker` decides where a nano's container is: on this machine, or in a Railway Sandbox of its own. Everything else about a computer is the same for both, so keep it that way. Looking at a computer must never wake its machine.
 - Known limit: a chat reply from a connected server has no size limit, only the run's 15 minutes.
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
 
@@ -74,7 +78,7 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - `src/models/` — Database models and factories.
 - `src/actions/` — Hiring, archiving and retiring nanos, their memory, connecting servers and signing in to them, doing runs, taking in messages and files, reading chats and transcripts.
 - `src/ai/` — The nano agent, its tools, and the model a run uses.
-- `src/services/` — The Docker sandbox, the runner, the feed, model providers, and MCP servers.
+- `src/services/` — The Docker sandbox, here or on Railway, the runner, the feed, model providers, and MCP servers.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
 - `src/events/` & `src/listeners/` — Application events and listeners.
@@ -90,7 +94,7 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 - Format Rust: `cargo fmt`
 - Check everything in the frontend: `bun run verify`
 - Format frontend: `bun fmt`
-- Run the Docker sandbox tests too: `docker build --tag nanocrew-browser docker/browser`, then `cargo test -- --include-ignored`
+- Run the Docker sandbox tests too: `docker build --tag nanocrew-computer docker/computer`, then `cargo test -- --include-ignored`
 - Build frontend assets: `bun run build`
 
 ## Conventions

@@ -42,7 +42,17 @@ export default function Timeline({ scroller, children }: Props) {
 
         // What someone unfolds has to stay where they pressed it...
         const onClick = ({ target }: MouseEvent) => {
-            isUnfolding = target instanceof Element && target.closest('summary') !== null;
+            if (!(target instanceof Element && target.closest('summary'))) {
+                return;
+            }
+
+            isUnfolding = true;
+            // By the second frame it has its new height. If nothing grew, the next thing isn't it...
+            requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                    isUnfolding = false;
+                }),
+            );
         };
 
         const size = new ResizeObserver(() => {

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use app::actions::approvals::Gate;
+use app::actions::approvals::{Gate, Offer};
 use app::actions::nanos::open_conversation;
 use app::actions::routines::{self, Author, Change, Saved};
 use app::actions::{approvals, chats, memories, models, routine_runs, runs, webhooks};
@@ -1288,6 +1288,47 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
 }
 
 #[laravel::test]
+async fn a_site_to_ask_about_is_asked_about_even_after_a_visit(app: Application) -> laravel::Result<()> {
+    for allowed in [false, true] {
+        let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+        let mode = if allowed {
+            ApprovalMode::Auto
+        } else {
+            ApprovalMode::Never
+        };
+        let (user, nano) = nano(mode).await?;
+        if allowed {
+            rule(&user, RuleKind::Tool, "open_page", Effect::Allow).await?;
+            rule(&user, RuleKind::Tool, "run_command", Effect::Allow).await?;
+        }
+        let _fake = ai::fake()
+            .script::<NanoAgent>([
+                open("https://example.com/"),
+                slow_step("read_page", json!({})),
+                Reply::text("OK."),
+            ])
+            .prevent_stray_prompts();
+
+        start_slow_step(&nano, &sandbox).await?;
+        rule(&user, RuleKind::Site, "example.com", Effect::Ask).await?;
+        Nano::query()
+            .filter(Nano::id.eq(nano.id))
+            .update()
+            .approval_mode(ApprovalMode::Auto)
+            .await?;
+        sandbox.finish_command();
+        settle(&nano).await?;
+
+        // Only the first look, from before the rule...
+        let chat = chat(&nano).await?.to_string();
+        assert_eq!(chat.matches("An example page.").count(), 1, "{chat}");
+        assert!(chat.contains("wants to be asked"), "{chat}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_site_blocked_during_a_step_is_not_opened(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake_that_never_finishes());
     let (user, nano) = nano(ApprovalMode::Never).await?;
@@ -1489,6 +1530,90 @@ async fn always_ask_puts_the_owner_before_the_checking_model(app: Application) -
     assert_eq!(sandbox.commands().len(), 2);
     let rules = approvals::rules(user.id).await?;
     assert_eq!((rules.len(), rules[0].effect), (1, Effect::Allow));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn always_allow_keeps_asking_about_the_sites_under_it(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(ApprovalMode::Auto).await?;
+    rule(&user, RuleKind::Site, "example.com", Effect::Ask).await?;
+    let _fake = ai::fake()
+        .script::<NanoAgent>([open("https://example.com/a")])
+        .script::<NanoAgent>([open("https://example.com/b"), open("https://pay.example.com/")])
+        .prevent_stray_prompts();
+
+    say(&nano, "Look at example.com").await?;
+    send(&app, &user, &nano, &answer(&chat(&nano).await?, true, true))
+        .await?
+        .assert_redirect();
+
+    let waiting = chat(&nano).await?;
+    assert_eq!(
+        waiting["approvals"][0]["arguments"]["address"],
+        "https://pay.example.com/"
+    );
+
+    // Changing what's left to a block covers the site too, as any block does...
+    let under = approvals::rules(user.id).await?.pop().expect("a rule");
+    assert_eq!((under.value.as_str(), under.effect), ("*.example.com", Effect::Ask));
+    approvals::change_rule(under, Effect::Block).await?;
+    let rules = approvals::rules(user.id).await?;
+    assert_eq!(rules.len(), 1);
+    assert_eq!(
+        (rules[0].value.as_str(), rules[0].effect),
+        ("example.com", Effect::Block)
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn always_allow_adds_nothing_under_an_ip_address(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for host in ["127.0.0.1", "[::1]"] {
+        rule(&user, RuleKind::Site, host, Effect::Ask).await?;
+        approvals::always_allow(user.id, Offer::Site { value: host.to_owned() }).await?;
+    }
+
+    let rules = approvals::rules(user.id).await?;
+    assert_eq!(rules.len(), 2);
+    assert!(rules.iter().all(|rule| rule.effect == Effect::Allow));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_page_that_leads_to_a_site_to_ask_about_is_not_read_first(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(ApprovalMode::Auto).await?;
+    rule(&user, RuleKind::Site, "other.test", Effect::Allow).await?;
+    rule(&user, RuleKind::Site, "example.com", Effect::Ask).await?;
+    let look = || Reply::call("take_screenshot", json!({}));
+    let _fake = ai::fake()
+        // The fake browser always ends up on example.com, like a page that sends it on...
+        .script::<NanoAgent>([open("https://other.test"), look(), open("https://example.com/")])
+        .script::<NanoAgent>([Reply::call("read_page", json!({})), look(), Reply::text("Done.")])
+        .prevent_stray_prompts();
+
+    say(&nano, "Look at other.test").await?;
+    let waiting = chat(&nano).await?;
+    assert!(!waiting.to_string().contains("An example page."), "{waiting}");
+    assert!(
+        waiting["entries"][1].to_string().contains("https://example.com/"),
+        "{waiting}"
+    );
+    assert_eq!(db::table("screenshots").count().await?, 0);
+    assert_eq!(waiting["approvals"][0]["tool"], "open_page");
+
+    send(&app, &user, &nano, &answer(&waiting, true, false))
+        .await?
+        .assert_redirect();
+    let after = chat(&nano).await?.to_string();
+    assert_eq!(after.matches("An example page.").count(), 2, "{after}");
+    assert_eq!(db::table("screenshots").count().await?, 1);
 
     Ok(())
 }

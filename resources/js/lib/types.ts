@@ -97,7 +97,8 @@ export interface MainModel {
     server: string | null;
 }
 
-export type Provider = 'anthropic' | 'open_ai' | 'open_router' | 'gemini' | 'xai' | 'compatible';
+export type Provider =
+    'anthropic' | 'open_ai' | 'chat_gpt' | 'open_router' | 'gemini' | 'xai' | 'compatible';
 
 /** A provider someone connected. Its key stays on the server. */
 export interface Connection {
@@ -108,6 +109,7 @@ export interface Connection {
     has_key: boolean;
     /** Whether the key was seen to work. */
     checked: boolean;
+    /** The end of the key, or the email of a ChatGPT account. */
     key_hint: string | null;
 }
 
@@ -325,3 +327,58 @@ export type FeedEvent =
     | { type: 'changed'; nano_id: number }
     | { type: 'shared_changed' }
     | { type: 'draft'; nano_id: number; draft: Draft };
+
+/** What some calls to models took. */
+export interface Figures {
+    calls: number;
+    /** With what came from the provider's cache. */
+    input_tokens: number;
+    cached_tokens: number;
+    output_tokens: number;
+    /** An estimate in dollars, without what a plan covers. */
+    cost: number;
+    /** What the part on a ChatGPT plan would have cost with a key. */
+    plan_value: number;
+    /** Calls outside a plan whose cost isn't known. */
+    unpriced: number;
+}
+
+export type UsageRange = 'today' | 'week' | 'month' | 'all';
+
+export interface UsageChoice {
+    value: string;
+    label: string;
+}
+
+export interface UsageReport {
+    range: UsageRange;
+    nano: number | null;
+    model: string | null;
+    /** The first day, or null for everything. */
+    from: string | null;
+    to: string;
+    totals: Figures;
+    /** Only the days with something on them. */
+    days: (Figures & { date: string })[];
+    models: (Figures & { key: string; model: string; provider: string; on_plan: boolean })[];
+    nanos: (Figures & { id: number; name: string })[];
+    nano_choices: UsageChoice[];
+    model_choices: UsageChoice[];
+}
+
+/** The tokens nanos used of one ChatGPT plan. */
+export interface PlanUse {
+    id: number;
+    account: string | null;
+    five_hours: number;
+    week: number;
+    month: number;
+}
+
+/** What OpenRouter says is left on a key, in dollars. */
+export interface Allowance {
+    limit: { total: number; left: number; resets: string | null } | null;
+    spent_today: number;
+    spent_this_week: number;
+    spent_this_month: number;
+}

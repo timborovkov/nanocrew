@@ -1,191 +1,371 @@
+use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 use tokio::time::{Instant, timeout_at};
 
 use super::CommandOutput;
+use super::railway::Railway;
 use crate::config::services::SandboxConfig;
 
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;
+/// For what Docker itself says, like the ID of an image.
+const MAX_ANSWER_BYTES: usize = 64 * 1024;
+pub const MAX_ERROR_BYTES: usize = 4 * 1024;
 
 /// How long to keep waiting after `timeout` should have ended a command inside the container.
 const GRACE: Duration = Duration::from_secs(10);
 
-pub async fn is_running(name: &str) -> laravel::Result<bool> {
-    let running = docker(&["ps", "--quiet", "--filter", &format!("name=^{name}$")]).await?;
-
-    Ok(!running.trim().is_empty())
+/// Keeps a container for each nano.
+pub struct Docker {
+    pub config: SandboxConfig,
+    host: Host,
+    /// Whether the image turned out to have no browser, the last time a computer started.
+    lacks_browser: AtomicBool,
 }
 
-/// Start a nano's container, creating it if there isn't one with today's settings and image.
-///
-/// A container keeps what it was made with, so turning the network off, or rebuilding the image,
-/// has to replace it. Its workspace is a volume, which carries over.
-pub async fn ensure_running(config: &SandboxConfig, name: &str) -> laravel::Result<()> {
-    // Before anything is removed, so a missing image never costs a nano the computer it has...
-    let image = image_id(&config.image).await?;
-    let settings = format!("{image} {} {} {}", config.network, config.memory, config.cpus);
-    let format = r#"{{.State.Running}} {{index .Config.Labels "nanocrew.settings"}}"#;
+/// Where the containers are.
+pub enum Host {
+    /// On this machine, all of them together.
+    Local,
+    /// Each on a machine of its own.
+    Railway(Arc<Railway>),
+}
 
-    if let Ok(found) = docker(&["container", "inspect", "--format", format, name]).await {
-        match found.trim().split_once(' ') {
-            Some(("true", made_with)) if made_with == settings => return Ok(()),
-            Some((_, made_with)) if made_with == settings => {
-                docker(&["start", name]).await?;
-                return Ok(());
-            }
-            _ => {
-                docker(&["rm", "--force", name]).await?;
-            }
+/// A `docker` command that's running. Dropping it ends the command, though not always what it started
+/// inside the container.
+pub struct Process {
+    pub output: Pin<Box<dyn AsyncRead + Send>>,
+    pub end: End,
+}
+
+pub type End = Pin<Box<dyn Future<Output = laravel::Result<Exit>> + Send>>;
+
+pub struct Exit {
+    pub code: Option<i32>,
+    /// What Docker said went wrong.
+    pub errors: String,
+}
+
+impl Docker {
+    pub fn new(config: SandboxConfig, host: Host) -> Self {
+        Self {
+            config,
+            host,
+            lacks_browser: AtomicBool::new(false),
         }
     }
 
-    let volume = format!("{name}:/workspace");
-    let settings = format!("nanocrew.settings={settings}");
+    pub async fn is_running(&self, name: &str) -> laravel::Result<bool> {
+        if let Host::Railway(railway) = &self.host
+            && !railway.is_awake(name).await?
+        {
+            return Ok(false);
+        }
 
-    docker(&[
-        "run",
-        "--detach",
-        "--init",
-        "--name",
-        name,
-        "--label",
-        "app=nanocrew",
-        "--label",
-        &settings,
-        "--hostname",
-        "nano",
-        "--network",
-        &config.network,
-        "--memory",
-        &config.memory,
-        "--memory-swap",
-        &config.memory,
-        "--cpus",
-        &config.cpus,
-        "--pids-limit",
-        "256",
-        "--cap-drop",
-        "ALL",
-        "--security-opt",
-        "no-new-privileges",
-        "--volume",
-        &volume,
-        "--workdir",
-        "/workspace",
-        &config.image,
-        "sleep",
-        "infinity",
-    ])
-    .await?;
+        let running = self
+            .docker(name, &["ps", "--quiet", "--filter", &format!("name=^{name}$")])
+            .await?;
 
-    Ok(())
+        Ok(!running.trim().is_empty())
+    }
+
+    /// Start a nano's container, creating it if there isn't one with today's settings and image.
+    ///
+    /// A container keeps what it was made with, so turning the network off, or rebuilding the image,
+    /// has to replace it. Its workspace is a volume, which carries over.
+    pub async fn ensure_running(&self, name: &str) -> laravel::Result<()> {
+        if let Host::Railway(railway) = &self.host {
+            railway.wake(name).await?;
+        }
+
+        let config = &self.config;
+        // Before anything is removed, so a missing image never costs a nano the computer it has...
+        let image = self.image_id(name, &config.image).await?;
+        let settings = format!("{image} {} {} {}", config.network, config.memory, config.cpus);
+        let format = r#"{{.State.Running}} {{index .Config.Labels "nanocrew.settings"}}"#;
+
+        if let Ok(found) = self
+            .docker(name, &["container", "inspect", "--format", format, name])
+            .await
+        {
+            match found.trim().split_once(' ') {
+                Some(("true", made_with)) if made_with == settings => return Ok(()),
+                Some((_, made_with)) if made_with == settings => {
+                    self.docker(name, &["start", name]).await?;
+                    return Ok(());
+                }
+                _ => {
+                    self.docker(name, &["rm", "--force", name]).await?;
+                }
+            }
+        }
+
+        let volume = format!("{name}:/workspace");
+        let settings = format!("nanocrew.settings={settings}");
+
+        self.docker(
+            name,
+            &[
+                "run",
+                "--detach",
+                "--init",
+                "--name",
+                name,
+                "--label",
+                "app=nanocrew",
+                "--label",
+                &settings,
+                "--hostname",
+                "nano",
+                "--network",
+                &config.network,
+                "--memory",
+                &config.memory,
+                "--memory-swap",
+                &config.memory,
+                "--cpus",
+                &config.cpus,
+                "--pids-limit",
+                "256",
+                "--cap-drop",
+                "ALL",
+                "--security-opt",
+                "no-new-privileges",
+                "--volume",
+                &volume,
+                "--workdir",
+                "/workspace",
+                &config.image,
+                "sleep",
+                "infinity",
+            ],
+        )
+        .await?;
+
+        Ok(())
+    }
+
+    /// The ID of the image itself, because a rebuilt one keeps its name. Downloads it if it isn't here.
+    async fn image_id(&self, name: &str, image: &str) -> laravel::Result<String> {
+        let format = "{{.Id}} {{json .Config}}";
+        let inspect = ["image", "inspect", "--format", format, image];
+
+        let found = if let Ok(id) = self.docker(name, &inspect).await {
+            id
+        } else {
+            self.docker(name, &["pull", "--quiet", image]).await?;
+            self.docker(name, &inspect).await?
+        };
+
+        let (id, config) = found.trim().split_once(' ').unwrap_or((found.trim(), ""));
+        // An image without labels leaves them out, and asking for one by name would then fail...
+        let config: Value = serde_json::from_str(config).unwrap_or_default();
+        let has_browser = config["Labels"]["nanocrew.browser"] == "1";
+        self.lacks_browser.store(!has_browser, Ordering::Relaxed);
+
+        Ok(id.to_owned())
+    }
+
+    /// End everything that's running in the container.
+    pub async fn kill(&self, name: &str) -> laravel::Result<()> {
+        if self.is_running(name).await? {
+            self.docker(name, &["kill", name]).await?;
+        }
+
+        Ok(())
+    }
+
+    /// Delete the container and its files.
+    pub async fn remove(&self, name: &str) -> laravel::Result<()> {
+        if let Host::Railway(railway) = &self.host {
+            return railway.remove(name).await;
+        }
+
+        self.docker(name, &["rm", "--force", "--volumes", name]).await?;
+        self.docker(name, &["volume", "rm", "--force", name]).await?;
+
+        Ok(())
+    }
+
+    /// Whether the image has a web browser. On Railway each nano's machine has its own images, so
+    /// there's no one to ask until a computer has started. Until then it counts as having one.
+    pub async fn has_browser(&self) -> bool {
+        let format = r#"{{index .Config.Labels "nanocrew.browser"}}"#;
+
+        match &self.host {
+            Host::Local => local(&["image", "inspect", "--format", format, &self.config.image])
+                .await
+                .is_ok_and(|label| label.trim() == "1"),
+            Host::Railway(_) => !self.lacks_browser.load(Ordering::Relaxed),
+        }
+    }
+
+    pub async fn execute(&self, name: &str, command: &str) -> laravel::Result<CommandOutput> {
+        let limit = Duration::from_secs(self.config.command_timeout);
+        let script = r#"exec timeout -k 5 "$1" sh -c "$2" 2>&1"#;
+        let seconds = limit.as_secs().to_string();
+        let arguments = ["exec", name, "sh", "-c", script, "sh", &seconds, command];
+        let process = self
+            .start(name, &arguments, &[], Some(limit), Some(MAX_OUTPUT_BYTES))
+            .await?;
+
+        // `timeout` can't stop a detached child that keeps the pipe open, so stop waiting here too...
+        let (code, bytes, truncated) = process.finish(limit, MAX_OUTPUT_BYTES).await?;
+
+        Ok(CommandOutput {
+            exit_code: code.filter(|code| *code != 124),
+            output: String::from_utf8_lossy(&bytes).into_owned(),
+            truncated,
+        })
+    }
+
+    /// Run one of our own scripts in a running container. `options` go to `docker exec`. One that says
+    /// more than `max_output` has no exit code, because it's cut off.
+    pub async fn run_script(
+        &self,
+        name: &str,
+        options: &[&str],
+        limit: Duration,
+        script: (&str, &[&str]),
+        input: &[u8],
+        max_output: usize,
+    ) -> laravel::Result<(Option<i32>, Vec<u8>)> {
+        let process = self
+            .start_script(name, options, limit, script, input, Some(max_output))
+            .await?;
+        let (code, bytes, _) = process.finish(limit, max_output).await?;
+
+        Ok((code, bytes))
+    }
+
+    pub async fn start_script(
+        &self,
+        name: &str,
+        options: &[&str],
+        limit: Duration,
+        (script, arguments): (&str, &[&str]),
+        input: &[u8],
+        max_output: Option<usize>,
+    ) -> laravel::Result<Process> {
+        let seconds = limit.as_secs().to_string();
+        let command = [name, "timeout", "-k", "5", &seconds, "sh", "-c", script, "sh"];
+        let arguments = [&["exec", "--interactive"], options, &command, arguments].concat();
+
+        self.start(name, &arguments, input, Some(limit), max_output).await
+    }
+
+    async fn docker(&self, name: &str, arguments: &[&str]) -> laravel::Result<String> {
+        self.start(name, arguments, &[], None, Some(MAX_ANSWER_BYTES))
+            .await?
+            .answer()
+            .await
+    }
+
+    async fn start(
+        &self,
+        name: &str,
+        arguments: &[&str],
+        input: &[u8],
+        limit: Option<Duration>,
+        max_output: Option<usize>,
+    ) -> laravel::Result<Process> {
+        match &self.host {
+            Host::Local => start_here(arguments, input),
+            Host::Railway(railway) => railway.docker(name, arguments, input, limit, max_output).await,
+        }
+    }
 }
 
-/// The ID of the image itself, because a rebuilt one keeps its name. Downloads it if it isn't here.
-async fn image_id(image: &str) -> laravel::Result<String> {
-    let inspect = ["image", "inspect", "--format", "{{.Id}}", image];
+impl Process {
+    /// Read up to `max_bytes`, and say whether there was more. That has no exit code, and neither has
+    /// a command that's still going after `limit`.
+    async fn finish(mut self, limit: Duration, max_bytes: usize) -> laravel::Result<(Option<i32>, Vec<u8>, bool)> {
+        let deadline = Instant::now() + limit + GRACE;
+        let (bytes, truncated) = read_capped(&mut self.output, deadline, max_bytes).await?;
 
-    let id = if let Ok(id) = docker(&inspect).await {
-        id
-    } else {
-        docker(&["pull", "--quiet", image]).await?;
-        docker(&inspect).await?
-    };
+        let code = if truncated {
+            None
+        } else {
+            match timeout_at(deadline, self.end).await {
+                Ok(exit) => exit?.code,
+                Err(_) => None,
+            }
+        };
 
-    Ok(id.trim().to_owned())
+        Ok((code, bytes, truncated))
+    }
+
+    async fn answer(mut self) -> laravel::Result<String> {
+        let mut bytes = Vec::new();
+        self.output.read_to_end(&mut bytes).await.map_err(unavailable)?;
+        let exit = self.end.await?;
+
+        if exit.code != Some(0) {
+            return Err(unavailable(exit.errors.trim()));
+        }
+
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
 }
 
-pub async fn execute(config: &SandboxConfig, name: &str, command: &str) -> laravel::Result<CommandOutput> {
-    let limit = config.command_timeout.to_string();
+async fn local(arguments: &[&str]) -> laravel::Result<String> {
+    start_here(arguments, &[])?.answer().await
+}
 
+fn start_here(arguments: &[&str], input: &[u8]) -> laravel::Result<Process> {
     let mut child = Command::new("docker")
-        .args(["exec", name, "sh", "-c"])
-        .arg(r#"exec timeout -k 5 "$1" sh -c "$2" 2>&1"#)
-        .args(["sh", &limit, command])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(unavailable)?;
-
-    let stdout = child.stdout.take().ok_or_else(|| unavailable("no output pipe"))?;
-
-    // `timeout` can't stop a detached child that keeps the pipe open, so stop waiting here too...
-    let deadline = Instant::now() + Duration::from_secs(config.command_timeout) + GRACE;
-    let (bytes, truncated) = read_capped(stdout, deadline, MAX_OUTPUT_BYTES).await?;
-
-    let exit_code = if truncated {
-        None
-    } else {
-        match timeout_at(deadline, child.wait()).await {
-            Ok(status) => status.map_err(unavailable)?.code().filter(|code| *code != 124),
-            Err(_) => None,
-        }
-    };
-
-    Ok(CommandOutput {
-        exit_code,
-        output: String::from_utf8_lossy(&bytes).into_owned(),
-        truncated,
-    })
-}
-
-/// Start one of our own scripts in a running container. `options` go to `docker exec`.
-pub fn spawn_script(
-    name: &str,
-    options: &[&str],
-    limit: Duration,
-    script: &str,
-    arguments: &[&str],
-) -> laravel::Result<Child> {
-    Command::new("docker")
-        .args(["exec", "--interactive"])
-        .args(options)
-        .args([name, "timeout", "-k", "5", &limit.as_secs().to_string()])
-        .args(["sh", "-c", script, "sh"])
         .args(arguments)
-        .stdin(Stdio::piped())
+        .stdin(if input.is_empty() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(unavailable)
-}
+        .map_err(did_not_start)?;
 
-/// Give a script its input, and return its exit code and output. A script that goes over
-/// `max_bytes` has no exit code, because it's cut off.
-pub async fn finish_script(
-    mut child: Child,
-    input: &[u8],
-    limit: Duration,
-    max_bytes: usize,
-) -> laravel::Result<(Option<i32>, Vec<u8>)> {
-    let deadline = Instant::now() + limit + GRACE;
-    let mut stdin = child.stdin.take().ok_or_else(|| unavailable("no input pipe"))?;
-    let stdout = child.stdout.take().ok_or_else(|| unavailable("no output pipe"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let input = input.to_vec();
 
-    let feed = async {
-        // A script that gives up early closes this, and its exit code says why...
-        let _ = timeout_at(deadline, stdin.write_all(input)).await;
-        drop(stdin);
-    };
-    let ((), output) = tokio::join!(feed, read_capped(stdout, deadline, max_bytes));
-    let (bytes, truncated) = output?;
+        tokio::spawn(async move {
+            // A script that gives up early closes this, and its exit code says why...
+            let _ = stdin.write_all(&input).await;
+        });
+    }
 
-    let code = if truncated {
-        None
-    } else {
-        match timeout_at(deadline, child.wait()).await {
-            Ok(status) => status.map_err(unavailable)?.code(),
-            Err(_) => None,
-        }
-    };
+    let output = child.stdout.take().ok_or_else(|| unavailable("no output pipe"))?;
+    let mut stderr = child.stderr.take().ok_or_else(|| unavailable("no error pipe"))?;
+    let errors = tokio::spawn(async move {
+        let mut errors = Vec::new();
+        let _ = (&mut stderr)
+            .take(MAX_ERROR_BYTES as u64)
+            .read_to_end(&mut errors)
+            .await;
+        // Docker stops when nobody reads this...
+        let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
 
-    Ok((code, bytes))
+        String::from_utf8_lossy(&errors).into_owned()
+    });
+
+    Ok(Process {
+        output: Box::pin(output),
+        end: Box::pin(async move {
+            let status = child.wait().await.map_err(unavailable)?;
+
+            Ok(Exit {
+                code: status.code(),
+                errors: errors.await.unwrap_or_default(),
+            })
+        }),
+    })
 }
 
 /// Read until the pipe closes, the deadline passes, or the output is too long to be useful.
@@ -215,23 +395,15 @@ async fn read_capped(
     Ok((bytes, false))
 }
 
-pub async fn docker(arguments: &[&str]) -> laravel::Result<String> {
-    let output = Command::new("docker")
-        .args(arguments)
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .map_err(unavailable)?;
-
-    if !output.status.success() {
-        return Err(unavailable(String::from_utf8_lossy(&output.stderr).trim()));
+/// Log why Docker failed, and give the model a message it can pass on.
+fn did_not_start(error: std::io::Error) -> laravel::Error {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        return unavailable("Docker isn't installed here. On Railway, set RAILWAY_SANDBOX_TOKEN instead.");
     }
 
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    unavailable(error)
 }
 
-/// Log why Docker failed, and give the model a message it can pass on.
 pub fn unavailable(reason: impl std::fmt::Display) -> laravel::Error {
     tracing::debug!(%reason, "sandbox command failed");
 
@@ -241,6 +413,13 @@ pub fn unavailable(reason: impl std::fmt::Display) -> laravel::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_docker_it_says_what_is_missing() {
+        let error = did_not_start(std::io::ErrorKind::NotFound.into()).to_string();
+
+        assert!(error.contains("RAILWAY_SANDBOX_TOKEN"), "{error}");
+    }
 
     #[tokio::test]
     async fn long_output_is_cut_off() {

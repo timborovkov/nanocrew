@@ -1,0 +1,63 @@
+# A nano's computer with a web browser and the tools it's likely to need. Without internet access it
+# can't install any itself. Build it from the root of the repository:
+#
+#     docker build --tag nanocrew-computer docker/computer
+
+FROM node:24-trixie-slim AS node
+
+FROM scratch AS agent-amd64
+ADD --chmod=755 --checksum=sha256:399c7e9f06bd29aa933fdf25c0bd958eea06927fc0ce6f536ba6347aabd64628 \
+    https://github.com/vercel-labs/agent-browser/releases/download/v0.41.0/agent-browser-linux-x64 /agent-browser
+
+FROM scratch AS agent-arm64
+ADD --chmod=755 --checksum=sha256:e196e9cabe6cb1b01bd5912973628361b9f40a332683a12426abad007f0d3589 \
+    https://github.com/vercel-labs/agent-browser/releases/download/v0.41.0/agent-browser-linux-arm64 /agent-browser
+
+FROM agent-${TARGETARCH} AS agent
+
+# For PowerPoint files. Debian only has what it needs, not the library itself.
+FROM scratch AS pptx
+ADD --checksum=sha256:160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba \
+    https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl /
+
+FROM debian:trixie-slim
+
+# Lets Nanocrew see that this image has a browser.
+LABEL nanocrew.browser="1"
+
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends \
+        bzip2 ca-certificates chromium-headless-shell curl file fonts-dejavu-core fonts-liberation \
+        git jq less libatomic1 make openssh-client patch poppler-utils procps python3 python3-bs4 \
+        python3-docx python3-httpx python3-lxml python3-matplotlib python3-numpy python3-openpyxl \
+        python3-pandas python3-pil python3-pip python3-pypdf python3-pytest python3-reportlab \
+        python3-requests python3-typing-extensions python3-venv python3-xlrd python3-xlsxwriter \
+        python3-yaml ripgrep rsync sqlite3 tree unzip wget xz-utils zip \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 browser \
+    && echo '{}' > /etc/agent-browser.json
+
+COPY --from=agent /agent-browser /usr/local/bin/agent-browser
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+COPY --from=pptx / /tmp/pptx
+RUN pip install --break-system-packages --no-cache-dir --no-deps --no-index --root-user-action ignore /tmp/pptx/*.whl \
+    && rm -r /tmp/pptx
+
+# The whole container is the nano's own, so pip may install into it when there is internet access.
+ENV LANG=C.UTF-8 \
+    PIP_BREAK_SYSTEM_PACKAGES=1 \
+    PIP_ROOT_USER_ACTION=ignore
+
+# Chromium's own sandbox needs extra privileges that a nano's container never gets, so the container
+# is the boundary. The browser also runs as its own user, which can't change the nano's files.
+ENV AGENT_BROWSER_CONFIG=/etc/agent-browser.json \
+    AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium-headless-shell \
+    AGENT_BROWSER_ARGS=--no-sandbox,--disable-dev-shm-usage \
+    AGENT_BROWSER_IDLE_TIMEOUT_MS=600000 \
+    AGENT_BROWSER_NO_WEBMCP=1 \
+    AGENT_BROWSER_SCREENSHOT_FORMAT=jpeg \
+    AGENT_BROWSER_SCREENSHOT_QUALITY=80

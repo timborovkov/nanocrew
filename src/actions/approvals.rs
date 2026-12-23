@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -20,8 +20,9 @@ use crate::models::{
     RunStatus, ToolRule, Trigger, User,
 };
 use crate::services::approvals::{
-    Connected, Declared, Lasting, Reach, Rule, Site, Standing, Verdict, Versions, is_connected,
+    Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected,
 };
+use crate::services::sandbox::UNTRUSTED;
 
 /// How many of the owner's earlier messages the checking model reads, and how old they may be.
 const EARLIER_MESSAGES: usize = 3;
@@ -35,6 +36,9 @@ pub struct Gate {
     yes: Arc<Mutex<HashMap<String, Yes>>>,
     /// The connected tools the model was told about when the run started.
     told: Arc<OnceLock<Versions>>,
+    /// Where its owner said yes to going. What a rule or the checking model let through doesn't count,
+    /// because the rules may change while it works.
+    visited: Arc<Mutex<HashSet<Site>>>,
     run_id: Option<u64>,
 }
 
@@ -91,9 +95,15 @@ impl Gate {
 
         match (verdict, yes) {
             (Verdict::Refuse(reason), _) => Err(laravel::abort_with(403, reason)),
-            (Verdict::Allow, _) | (_, Some(Yes::Owner)) | (Verdict::Review, Some(Yes::Model)) => {
-                Ok(yes == Some(Yes::Owner))
+            (_, Some(Yes::Owner)) => {
+                self.visited
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .extend(Declared::of(tool).site(arguments));
+
+                Ok(true)
             }
+            (Verdict::Allow, _) | (Verdict::Review, Some(Yes::Model)) => Ok(false),
             (Verdict::Ask | Verdict::Review, _) => Err(laravel::abort_with(403, ASK_AGAIN)),
         }
     }
@@ -130,7 +140,20 @@ impl Gate {
     }
 
     pub fn refuses_page(&self, address: &str) -> Option<String> {
-        self.read(|standing| standing.refuses_page(address)).flatten()
+        if let Some(reason) = self.read(|standing| standing.refuses_page(address)).flatten() {
+            return Some(reason);
+        }
+
+        let site = self.read(|standing| standing.asks_before(address)).flatten()?;
+        let visited = self.visited.lock().unwrap_or_else(PoisonError::into_inner);
+
+        // Nobody was asked about this one, because a page led there...
+        (!visited.contains(&site)).then(|| {
+            format!(
+                "The browser is on {site} now, and your owner wants to be asked before you read that. To ask, \
+                 open it with open_page. Its address follows. {UNTRUSTED}\n\n{address}"
+            )
+        })
     }
 
     pub fn blocked_hosts(&self) -> Vec<String> {
@@ -218,14 +241,14 @@ pub async fn has_outside_content(nano: &Nano) -> laravel::Result<bool> {
         || !uploads::of_runs(transcript.run_ids()).await?.is_empty()
         || outside_runs(nano, &transcript).exists().await?
         || runs_in_sight(nano, &transcript)
-            .filter(Run::id.is_in(unread_tools::runs(nano).await?))
+            .filter(db::raw!("EXISTS (SELECT 1 FROM unread_tools WHERE run_id = runs.id)"))
             .exists()
             .await?)
 }
 
 /// The same for the chat alone, without what routines did and without tools nobody looked at, which
-/// `unread_tools` passes on. Replies that are only marked because they
-/// could see a routine's run don't count, or the two would keep marking each other.
+/// `unread_tools` passes on. Replies that are only marked because they could see a routine's run
+/// don't count, or the two would keep marking each other.
 pub async fn chat_brings_outside(nano: &Nano) -> laravel::Result<bool> {
     let chat = Transcript::load(nano).await?.only_chat();
 
@@ -254,17 +277,20 @@ fn outside_runs(nano: &Nano, transcript: &Transcript) -> db::Builder<Run> {
 }
 
 fn runs_in_sight(nano: &Nano, transcript: &Transcript) -> db::Builder<Run> {
-    let active = Run::status.is_in([RunStatus::Running, RunStatus::Waiting]);
-    // A routine's run counts for as long as the nano sees it, which `shows_outside` knows...
-    let read = Run::prompt_saved.eq(true) & Run::trigger.ne(Trigger::Routine);
+    let nano_id = nano.id;
+    // Its row changed when it ended, so one from before the oldest message left nothing here...
+    let oldest = transcript.reaches_back_to().unwrap_or(Timestamp::UNIX_EPOCH);
 
-    Run::query()
-        .filter(Run::nano_id.eq(nano.id))
-        // Its row changed when it ended, so one from before the oldest message left nothing here...
-        .filter(match transcript.reaches_back_to() {
-            Some(oldest) => active | (read & Run::updated_at.ge(oldest)),
-            None => active | read,
-        })
+    // A routine's run counts for as long as the nano sees it, which `shows_outside` knows. Written as
+    // two lists, because each has an index and a nano can have a very long past...
+    Run::query().filter(db::raw!(
+        "runs.id IN (
+            SELECT id FROM runs WHERE nano_id = {nano_id} AND status IN ('running', 'waiting')
+            UNION ALL
+            SELECT id FROM runs WHERE nano_id = {nano_id} AND trigger <> 'routine' AND prompt_saved
+            AND updated_at >= {oldest}
+        )"
+    ))
 }
 
 /// What a nano hears about a call its owner turned down. The chat's `whyNotRun` in
@@ -646,7 +672,8 @@ pub async fn rules(user_id: u64) -> laravel::Result<Vec<ApprovalRule>> {
         .await
 }
 
-/// Always allow something from now on, even if a rule said to ask until now. A block stays.
+/// Always allow something from now on, even if a rule said to ask until now. A block stays, and so
+/// does asking about the sites under this one.
 pub async fn always_allow(user_id: u64, offer: Offer) -> laravel::Result<()> {
     let (kind, value) = match offer {
         Offer::Tool { value } => (RuleKind::Tool, value),
@@ -672,12 +699,17 @@ pub async fn always_allow(user_id: u64, offer: Offer) -> laravel::Result<()> {
     };
     let rule = ApprovalRule::user_id.eq(user_id) & ApprovalRule::kind.eq(kind) & ApprovalRule::value.eq(value.as_str());
 
-    ApprovalRule::query()
+    let asked = ApprovalRule::query()
         .filter(rule.clone())
         .filter(ApprovalRule::effect.eq(Effect::Ask))
         .update()
         .effect(Effect::Allow)
         .await?;
+
+    // Nothing is under an IP address...
+    if asked > 0 && kind == RuleKind::Site && !Site::is_ip_address(&value) {
+        set_rule(user_id, kind, &format!("{UNDER}{value}"), Effect::Ask).await?;
+    }
 
     ApprovalRule::first_or_create(
         rule,
@@ -705,7 +737,7 @@ pub async fn set_rule(user_id: u64, kind: RuleKind, value: &str, effect: Effect)
 /// Change what a rule does. Only an allowed site can have a port.
 pub async fn change_rule(rule: ApprovalRule, effect: Effect) -> laravel::Result<()> {
     let value = match rule.kind {
-        RuleKind::Site => Site::typed(&rule.value, effect).map(|site| site.to_string()),
+        RuleKind::Site => Site::typed(rule.value.trim_start_matches(UNDER), effect).map(|site| site.to_string()),
         RuleKind::Tool => None,
     }
     .unwrap_or_else(|| rule.value.clone());

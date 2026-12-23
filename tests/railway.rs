@@ -1,0 +1,215 @@
+//! How nanos' computers behave as Railway Sandboxes, with Railway faked.
+
+use app::config::services::{RailwayConfig, SandboxConfig};
+use app::services::sandbox::{Browser, Sandbox};
+use laravel::http::client::{self, Client, Request};
+use laravel::testing::prelude::*;
+use serde_json::{Value, json};
+
+const TOKEN: &str = "the-project-token";
+
+fn railway(token: Option<&str>) -> Option<Sandbox> {
+    railway_on("none", token)
+}
+
+fn railway_on(network: &str, token: Option<&str>) -> Option<Sandbox> {
+    let config = SandboxConfig {
+        image: "debian:trixie-slim".to_owned(),
+        network: network.to_owned(),
+        memory: "512m".to_owned(),
+        cpus: "1".to_owned(),
+        command_timeout: 5,
+    };
+    let railway = RailwayConfig {
+        token: token.map(str::to_owned),
+        environment: Some("the-environment".to_owned()),
+    };
+
+    Sandbox::railway(config, &railway, Client::new()).expect("valid settings")
+}
+
+fn machine(status: &str) -> Value {
+    json!({ "id": "machine-1", "name": "nano-1", "status": status, "failureReason": null })
+}
+
+/// Railway with one machine in this state, which answers every command with `logs`.
+fn fake(status: &'static str, logs: client::Sequence) -> client::HttpFake {
+    client::fake()
+        .with("backboard.railway.com/graphql/v2", move |request: &Request| {
+            let query = request.data()["query"].as_str().unwrap_or_default().to_owned();
+            let data = if query.contains("sandboxes(") {
+                json!({ "sandboxes": {
+                    "edges": [{ "node": machine(status) }],
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                } })
+            } else {
+                json!({ "sandbox": machine(status) })
+            };
+
+            client::response().json(json!({ "data": data }))
+        })
+        .with(
+            "backboard.railway.com/api/v1/shell-sessions",
+            json!({ "token": "t", "baseUrl": "https://gateway.test", "expiresInSec": 300 }),
+        )
+        .with("gateway.test/http/exec/*/logs*", logs)
+        .with("gateway.test/*", json!({}))
+        .prevent_stray_requests()
+}
+
+#[laravel::test]
+async fn without_a_token_nothing_changes(_app: Application) {
+    assert!(railway(None).is_none());
+    assert!(railway(Some("")).is_none());
+}
+
+#[laravel::test]
+async fn nanos_have_a_browser_until_their_image_turns_out_to_lack_one(_app: Application) {
+    let http = fake(
+        "RUNNING",
+        client::sequence().push(client::response().body(
+            "{\"type\":\"stdout\",\"seq\":1,\"data\":\"c2hhMjU2OmFiYyB7fQ==\"}\n{\"type\":\"exit\",\"exitCode\":0}\n",
+        )),
+    );
+    let offline = railway(Some(TOKEN)).expect("on");
+    let online = railway_on("bridge", Some(TOKEN)).expect("on");
+
+    assert_eq!(offline.browser().await, Browser::Offline);
+    assert_eq!(online.browser().await, Browser::Ready);
+    http.assert_nothing_sent();
+
+    // The image says it has none. The rest of starting the computer isn't faked...
+    let _ = online.run("nano-1", "true").await;
+
+    assert_eq!(online.browser().await, Browser::Missing);
+}
+
+#[laravel::test]
+async fn looking_at_a_sleeping_computer_does_not_wake_it(_app: Application) -> laravel::Result<()> {
+    let http = fake("SLEEPING", client::sequence());
+    let sandbox = railway(Some(TOKEN)).expect("on");
+
+    assert!(!sandbox.is_running("nano-1").await?);
+    assert!(sandbox.view_folder("nano-1", "").await.is_err());
+    assert!(sandbox.stream_file("nano-1", "a").await.is_err());
+    sandbox.interrupt("nano-1").await?;
+
+    http.assert_not_sent(|request| request.url().contains("gateway.test"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn output_carries_on_after_a_lost_connection(_app: Application) -> laravel::Result<()> {
+    // "container" in Base64, cut in the middle...
+    let logs = client::sequence()
+        .push(client::response().body("{\"type\":\"stdout\",\"seq\":1,\"data\":\"Y29udG\"}\n{\"type\":\"std"))
+        .push(
+            client::response()
+                .body("{\"type\":\"stdout\",\"seq\":2,\"data\":\"FpbmVy\"}\n{\"type\":\"exit\",\"exitCode\":0}\n"),
+        );
+    let http = fake("RUNNING", logs);
+    let sandbox = railway(Some(TOKEN)).expect("on");
+
+    assert!(sandbox.is_running("nano-1").await?);
+
+    http.assert_sent(|request| request.url().ends_with("logs?follow=true&fromSeq=1"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_new_machine_is_isolated_and_keeps_its_files(_app: Application) {
+    let http = client::fake()
+        .with("backboard.railway.com/graphql/v2", |request: &Request| {
+            let body = request.data();
+            let query = body["query"].as_str().unwrap_or_default();
+
+            client::response().json(if query.contains("sandboxCreate") {
+                json!({ "errors": [{ "message": "Too many sandboxes" }] })
+            } else {
+                json!({ "data": { "sandboxes": { "edges": [], "pageInfo": { "hasNextPage": false } } } })
+            })
+        })
+        .prevent_stray_requests();
+    let sandbox = railway(Some(TOKEN)).expect("on");
+
+    let error = sandbox.start("nano-1").await.expect_err("it was refused").to_string();
+
+    assert!(error.contains("Too many sandboxes"), "{error}");
+    assert!(!error.contains(TOKEN), "{error}");
+    http.assert_sent(|request| {
+        let input = &request.data()["variables"]["input"];
+
+        input["name"] == "nano-1"
+            && input["networkIsolation"] == "ISOLATED"
+            && input["destroyAfterIdleMinutes"] == 0
+            && input["variables"].is_null()
+    });
+}
+
+#[laravel::test]
+async fn an_answer_that_makes_no_sense_is_never_quoted(_app: Application) -> laravel::Result<()> {
+    let _http = client::fake()
+        .with("backboard.railway.com/graphql/v2", |_: &Request| {
+            client::response().json(json!({ "data": { "sandboxes": {
+                "edges": [{ "node": machine("RUNNING") }],
+                "pageInfo": { "hasNextPage": false },
+            } } }))
+        })
+        .with(
+            "backboard.railway.com/api/v1/shell-sessions",
+            json!({ "token": "a-short-lived-token", "url": "https://gateway.test" }),
+        )
+        .prevent_stray_requests();
+    let sandbox = railway(Some(TOKEN)).expect("on");
+
+    let error = sandbox.start("nano-1").await.expect_err("it can't connect").to_string();
+
+    assert!(error.contains("made no sense"), "{error}");
+    assert!(!error.contains("a-short-lived-token"), "{error}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_refusal_is_never_quoted(_app: Application) {
+    let _http = client::fake()
+        .with("backboard.railway.com/graphql/v2", |_: &Request| {
+            client::response().json(json!({ "data": { "sandboxes": {
+                "edges": [{ "node": machine("RUNNING") }],
+                "pageInfo": { "hasNextPage": false },
+            } } }))
+        })
+        .with("backboard.railway.com/api/v1/shell-sessions", |_: &Request| {
+            client::response().status(403).body("something private")
+        })
+        .prevent_stray_requests();
+    let sandbox = railway(Some(TOKEN)).expect("on");
+
+    let error = sandbox.start("nano-1").await.expect_err("it was refused").to_string();
+
+    assert!(error.contains("403"), "{error}");
+    assert!(!error.contains("private"), "{error}");
+}
+
+#[laravel::test]
+async fn a_token_that_stopped_working_is_replaced(_app: Application) -> laravel::Result<()> {
+    let logs = client::sequence().push(client::response().status(401)).push(
+        client::response()
+            .body("{\"type\":\"stdout\",\"seq\":1,\"data\":\"Y29udGFpbmVy\"}\n{\"type\":\"exit\",\"exitCode\":0}\n"),
+    );
+    let http = fake("RUNNING", logs);
+    let sandbox = railway(Some(TOKEN)).expect("on");
+
+    assert!(sandbox.is_running("nano-1").await?);
+
+    let sent = http.sent();
+    let asked = sent
+        .iter()
+        .filter(|request| request.url().ends_with("shell-sessions"))
+        .count();
+    assert_eq!(asked, 2);
+
+    Ok(())
+}
