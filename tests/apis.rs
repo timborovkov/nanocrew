@@ -1,12 +1,16 @@
 #[expect(dead_code, reason = "most of it is for MCP servers")]
 mod support;
 
+use app::actions::lists::{self, Entry, NewField};
 use app::actions::nanos::open_conversation;
 use app::actions::{apis, approvals, chats, connections, invites, members, runs, spaces};
 use app::ai::NanoAgent;
-use app::models::{McpServer, McpTool, Nano, Review, Run, RunStatus, ServerKind, Space, SpaceMember, ToolRule, User};
+use app::models::{
+    FieldKind, McpServer, McpTool, Nano, Review, Run, RunStatus, ServerKind, Space, SpaceMember, ToolRule, Trigger,
+    User,
+};
 use app::services::runner::Runner;
-use app::testing::{join, owner};
+use app::testing::{join, owner, space_of};
 use futures_util::future::join_all;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
@@ -280,6 +284,87 @@ async fn a_search_after_an_apis_answer_counts_as_one_after_outside_content(app: 
     assert_eq!(sent(), 2);
 
     Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_yes_for_a_request_ends_once_an_answer_from_outside_comes_in(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = pet_shop().await;
+    let api = connect(&app, &user, new_api(&server)).await?;
+    look_at_all(&api).await?;
+
+    for mut tool in connections::tools_of(&api).await? {
+        update!(tool { rule: ToolRule::Allow }).await?;
+    }
+
+    let _http = client::fake().with("api.keenable.ai/*", json!({ "results": [] }));
+
+    for (tool, inputs) in [
+        ("pets__getPet", json!({ "id": 7 })),
+        ("web_search", json!({ "query": "rolled oats" })),
+    ] {
+        let field = NewField {
+            name: "What".to_owned(),
+            kind: FieldKind::Text,
+            choices: Vec::new(),
+            currency: None,
+            list: None,
+        };
+        let list = lists::make(space_of(&user), &user, tool, vec![field])
+            .await?
+            .expect("a list");
+        let entries = (0..100)
+            .map(|number| Entry {
+                seen: None,
+                values: [("f1".to_owned(), format!("Oats {number}"))].into(),
+            })
+            .collect();
+        let records = lists::save(&list, &user, entries).await?.expect("it's fine");
+        let delete = |from: usize, to: usize| {
+            let some: Vec<_> = records[from..to]
+                .iter()
+                .map(|record| json!({ "id": record.id, "version": record.version }))
+                .collect();
+
+            Reply::call("delete_records", json!({ "list": list.id, "records": some }))
+        };
+        let nano = nano_of(&user, false).await?;
+        let _fake = NanoAgent::fake()
+            .script([delete(0, 50), delete(50, 60)])
+            .script([delete(60, 70), Reply::call(tool, inputs), delete(70, 71)])
+            .script([delete(71, 80), Reply::text("Done.")]);
+
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Clean up").await?;
+        settle(&nano).await?;
+        let covers = say_yes(&nano).await?;
+        assert!(covers.contains("this list"), "{covers}");
+
+        // One went without asking, and the one after that answer didn't...
+        assert!(approvals::has_outside_content(&nano).await?);
+        assert_eq!(lists::records(&list).await?.len(), 30, "{tool}");
+        assert_eq!(status(&nano).await?, RunStatus::Waiting);
+
+        // This yes was said with it in sight...
+        say_yes(&nano).await?;
+        assert_eq!(lists::records(&list).await?.len(), 20, "{tool}");
+        assert_eq!(status(&nano).await?, RunStatus::Completed);
+    }
+
+    Ok(())
+}
+
+/// Say yes to what the nano asks now, and return what the card said that covers.
+async fn say_yes(nano: &Nano) -> laravel::Result<String> {
+    let chat = serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?;
+    let card = &chat["cards"][0];
+    let question = &card["questions"][0];
+    let call = question["id"].as_str().expect("an id").to_owned();
+    let message = card["message_id"].as_u64().expect("a message");
+
+    assert!(runs::answer(nano, owner(nano).await?, message, &[call], runs::Answer::ForRequest).await?);
+    settle(nano).await?;
+
+    Ok(question["list"]["covers"].as_str().unwrap_or_default().to_owned())
 }
 
 #[laravel::test(app = at_home)]

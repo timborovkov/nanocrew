@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import {
     alsoHeld,
     cardOf,
+    covered,
     offered,
     question,
     reasons,
@@ -57,6 +58,18 @@ describe('for a connected tool', () => {
         expect(scope).toContain('when a nano that can’t use it asks one that can');
         expect(offered({ kind: 'site', value: 'a.test' }, [notes]).scope).toContain('Approvals');
     });
+});
+
+test('a yes covers the rest of a request only if every call on the card says so', () => {
+    const deletes = (covers: string | null, list = 1): Question => ({
+        ...asked('delete_records'),
+        list: { title: 'Delete 1 record', what: '- “A”', covers, list },
+    });
+
+    expect(covered([deletes('More\u202E'), deletes('More\u202E')])).toEqual(['More⟨U+202E⟩']);
+    expect(covered([deletes('More'), deletes(null)])).toEqual([]);
+    expect(covered([deletes('More'), asked('run_command')])).toEqual([]);
+    expect(covered([deletes('More'), deletes('More', 2)])).toEqual([]);
 });
 
 test('the stricter mode leaves more to the owner', () => {

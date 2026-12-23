@@ -8,14 +8,16 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use app::actions::backup_schedules::PAGE;
+use app::actions::lists::{self, Entry, NewField};
 use app::actions::{backups, computers};
 use app::models::{
-    BackupRun, BackupSchedule, BackupStatus, Computer, ComputerPlace, Nano, Place, PushMessage, TelegramAccount,
-    TelegramOutgoing, User,
+    BackupRun, BackupSchedule, BackupStatus, Computer, ComputerPlace, FieldKind, Nano, Place, PushMessage,
+    TelegramAccount, TelegramOutgoing, User,
 };
 use app::services::archive::{self, About};
 use app::services::backing_up::BackingUp;
 use app::services::sandbox::Sandbox;
+use app::testing::space_of;
 use laravel::Application;
 use laravel::db::Json;
 use laravel::model::{create, update};
@@ -894,6 +896,28 @@ async fn it_says_when_nanos_files_are_somewhere_else() -> laravel::Result<()> {
 #[tokio::test]
 async fn a_restored_install_goes_on_backing_up() -> laravel::Result<()> {
     let (install, user) = Install::new().await?;
+    let list = install
+        .app
+        .scope(async || {
+            let what = NewField {
+                name: "What".to_owned(),
+                kind: FieldKind::Text,
+                choices: Vec::new(),
+                currency: None,
+                list: None,
+            };
+            let list = lists::make(space_of(&user), &user, "Chores", vec![what])
+                .await?
+                .expect("a list");
+            let dishes = Entry {
+                seen: None,
+                values: [("f1".to_owned(), "Dishes".to_owned())].into(),
+            };
+            lists::save(&list, &user, vec![dishes]).await?.expect("saved");
+
+            Ok::<_, laravel::Error>(list)
+        })
+        .await?;
     install.turn_on(&user, 7).await;
     install.app.travel(24.hours());
     install.tick().await?;
@@ -920,6 +944,11 @@ async fn a_restored_install_goes_on_backing_up() -> laravel::Result<()> {
         .assert_successful();
     // Like the server that starts then...
     new.app = app_in(&new.folder);
+
+    // The lists came along...
+    let records = new.app.scope(async || lists::records(&list).await).await?;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].title(&list), "Dishes");
 
     // It's still on. But what was due in the meantime isn't made up for, and itself isn't cut off...
     new.app.travel_to(time("2027-02-01T12:00:00Z"));

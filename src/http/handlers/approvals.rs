@@ -14,6 +14,8 @@ pub struct Answer {
     pub approve: bool,
     /// Whether a yes also counts for everything like this from now on.
     pub always: Option<bool>,
+    /// Whether a yes also counts for the rest of what the nano was asked to do.
+    pub for_request: Option<bool>,
 }
 
 pub async fn store(
@@ -23,6 +25,7 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let reply = match (answer.approve, answer.always.unwrap_or(false)) {
         (true, true) => runs::Answer::Always,
+        (true, false) if answer.for_request.unwrap_or(false) => runs::Answer::ForRequest,
         (approve, _) => approve.into(),
     };
 

@@ -2,6 +2,8 @@ use laravel::prelude::*;
 use laravel::{ai, db};
 use serde::{Deserialize, Serialize};
 
+use super::list_block::{BreakdownPart, RecordsPart, TotalsPart};
+
 const MAX_TEXT: usize = 20_000;
 const MAX_LINE: usize = 300;
 const MAX_CELL: usize = 1_000;
@@ -47,6 +49,24 @@ pub enum Block {
         alt: String,
         caption: Option<String>,
     },
+    /// These three show a list. The page only names it, and `actions::page_lists` reads what's in it.
+    Records {
+        title: Option<String>,
+        #[serde(flatten)]
+        part: RecordsPart,
+    },
+    Totals {
+        title: Option<String>,
+        #[serde(flatten)]
+        part: TotalsPart,
+    },
+    Breakdown {
+        title: Option<String>,
+        #[serde(flatten)]
+        part: BreakdownPart,
+    },
+    /// What someone with the link gets in place of a list. It's never saved.
+    Private,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
@@ -102,6 +122,13 @@ pub enum BlockKind {
     Cards,
     /// A picture from `path`, `screenshot` or `picture`, with `alt` and an optional `caption`.
     Picture,
+    /// `records`: a list people work with on the page, with an optional `title`. The page draws the forms,
+    /// the search and the buttons, and everyone sees a change at once. Make the list first, with make_list.
+    Records,
+    /// `totals`: figures from a list that stay right by themselves, with an optional `title`.
+    Totals,
+    /// `breakdown`: a chart of a list that stays right by itself, with an optional `title`.
+    Breakdown,
 }
 
 /// A part of a page as a nano writes it. Fill in only what its kind needs.
@@ -130,6 +157,9 @@ pub struct NewBlock {
     /// What the picture shows, for someone who can't see it.
     pub alt: Option<String>,
     pub caption: Option<String>,
+    pub records: Option<RecordsPart>,
+    pub totals: Option<TotalsPart>,
+    pub breakdown: Option<BreakdownPart>,
 }
 
 /// Where a nano wants a picture from.
@@ -155,6 +185,15 @@ pub enum Checked {
 impl NewBlock {
     pub fn is_picture(&self) -> bool {
         self.kind == BlockKind::Picture
+    }
+
+    /// The lists it names, whatever kind it says it is.
+    pub fn lists(&self) -> impl Iterator<Item = u64> {
+        let records = self.records.as_ref().map(|part| part.list);
+        let totals = self.totals.as_ref().map(|part| part.list);
+        let breakdown = self.breakdown.as_ref().map(|part| part.list);
+
+        records.into_iter().chain(totals).chain(breakdown)
     }
 
     /// Check what a nano wrote, or say what to fix.
@@ -220,6 +259,25 @@ impl NewBlock {
 
                 Block::Cards { title, cards }
             }
+            // Whether there is such a list is for `actions::page_lists` to say...
+            BlockKind::Records => {
+                let part = self.records.ok_or("The `records` are missing.")?;
+                part.check()?;
+
+                Block::Records { title, part }
+            }
+            BlockKind::Totals => {
+                let part = self.totals.ok_or("The `totals` are missing.")?;
+                part.check()?;
+
+                Block::Totals { title, part }
+            }
+            BlockKind::Breakdown => {
+                let part = self.breakdown.ok_or("The `breakdown` is missing.")?;
+                part.check()?;
+
+                Block::Breakdown { title, part }
+            }
             BlockKind::Picture => {
                 return Ok(Checked::Picture {
                     source: match (self.path, self.screenshot, self.picture) {
@@ -240,6 +298,16 @@ impl Block {
     pub fn picture(&self) -> Option<&str> {
         match self {
             Self::Picture { picture, .. } => Some(picture),
+            _ => None,
+        }
+    }
+
+    /// The list this shows, if it shows one.
+    pub fn list(&self) -> Option<u64> {
+        match self {
+            Self::Records { part, .. } => Some(part.list),
+            Self::Totals { part, .. } => Some(part.list),
+            Self::Breakdown { part, .. } => Some(part.list),
             _ => None,
         }
     }
@@ -291,6 +359,10 @@ impl Block {
                 cut(alt);
                 cut_all(caption);
             }
+            Self::Records { title, .. } | Self::Totals { title, .. } | Self::Breakdown { title, .. } => {
+                cut_all(title);
+            }
+            Self::Private => {}
         }
 
         block

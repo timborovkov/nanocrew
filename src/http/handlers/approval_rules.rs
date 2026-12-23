@@ -81,7 +81,7 @@ pub async fn destroy(
 fn fits(kind: RuleKind, value: &str, effect: Effect) -> bool {
     match (kind, Declared::of(value).reach, effect) {
         (RuleKind::Tool, _, Effect::Allow) if is_connected(value) => false,
-        (RuleKind::Site, _, _) | (_, Reach::Acts | Reach::Visits(_) | Reach::Searches(_), _) => true,
+        (RuleKind::Site, _, _) | (_, Reach::Acts | Reach::Keeps | Reach::Visits(_) | Reach::Searches(_), _) => true,
         (RuleKind::Tool, Reach::Unknown, _) => false,
         (RuleKind::Tool, _, effect) => effect != Effect::Allow,
     }

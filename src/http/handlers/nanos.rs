@@ -134,6 +134,7 @@ pub async fn show(
             routines => inertia::optional(async move || actions::routine_cards::load(&planned, &viewer).await),
             memories => memories,
             pages => actions::pages::list(nano.id, &carded).await?,
+            lists => actions::lists::listed(nano.space_id).await?,
             memoryFitsShared => memory_fits_shared,
             mayDelete => may_delete,
             isShared => spaces::is_shared(nano.space_id).await?,

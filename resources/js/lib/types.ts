@@ -169,10 +169,22 @@ export interface Question {
     entry: MemoryEntry | null;
     /** The skill it changes, as the nano loaded it. */
     skill?: SkillBefore | null;
+    /** What it would do to a list. */
+    list?: ListChange | null;
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
     outdated: boolean;
     /** Whether it uses a service for another nano that can't use it itself. */
     lent: boolean;
+}
+
+/** What a call would do to a list, in words. Others may have written much of it. */
+export interface ListChange {
+    title: string;
+    /** Which records, and what those say now. Empty if the call says it all. */
+    what: string;
+    /** What else a yes covers, if it covers more than this call. */
+    covers: string | null;
+    list: number;
 }
 
 export interface MemoryEntry {
@@ -770,6 +782,8 @@ export type FeedEvent =
     | { type: 'connected' }
     | { type: 'changed'; nano_id: number }
     | { type: 'shared_changed' }
+    | { type: 'list_changed'; list_id: number }
+    | { type: 'page_changed'; page_id: number }
     | { type: 'moved' }
     | { type: 'draft'; nano_id: number; group_id: number | null; draft: Draft };
 

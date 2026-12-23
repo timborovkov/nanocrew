@@ -10,21 +10,22 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::actions::history;
+use crate::actions::list_changes::Fields;
 use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
-    connections, delegation, nano_choices, people, spaces, unread_tools, uploads, web_pages, web_search,
+    connections, delegation, list_changes, nano_choices, people, spaces, unread_tools, uploads, web_pages, web_search,
 };
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
 use crate::models::{
-    ApprovalMode, ApprovalRule, Effect, Entry, Finding, McpTool, Memory, Nano, Person, Review, Reviewed, RuleKind, Run,
-    SkillBefore, ToolRule, Trigger, User,
+    ApprovalMode, ApprovalRule, Effect, Entry, Finding, ListChange, McpTool, Memory, Nano, Person, Review, Reviewed,
+    RuleKind, Run, SkillBefore, ToolRule, Trigger, User, YesToList,
 };
 use crate::services::approvals::{
-    Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected,
+    Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected, records_changed,
 };
 use crate::services::own_sites;
 use crate::services::sandbox::{OpenPage, PageMark, Sandbox, UNTRUSTED};
@@ -41,6 +42,8 @@ pub struct Gate {
     standing: Arc<Mutex<Option<Standing>>>,
     /// Who said yes to a call that waited, by its ID, until it runs.
     yes: Arc<Mutex<HashMap<String, Yes>>>,
+    /// The fields of the list that such a call was about, as whoever said yes saw them.
+    fields: Arc<Mutex<HashMap<String, Fields>>>,
     /// The connected tools the model was told about when the run started.
     told: Arc<OnceLock<Versions>>,
     /// Where its owner said yes to going. What a rule or the checking model let through doesn't count,
@@ -80,6 +83,7 @@ impl Gate {
             person: person.into(),
             standing: Arc::default(),
             yes: Arc::default(),
+            fields: Arc::default(),
             visited: Arc::default(),
             told: Arc::default(),
             run_id: None,
@@ -87,13 +91,14 @@ impl Gate {
         }
     }
 
-    pub fn run_id(&self) -> Option<u64> {
-        self.run_id
-    }
-
     /// Who the nano works for.
     pub fn person(&self) -> Person {
         self.person
+    }
+
+    /// The run it works in, if that's a saved one.
+    pub fn run_id(&self) -> Option<u64> {
+        self.run_id
     }
 
     /// Read the rules again, and whether outside content has come in.
@@ -119,6 +124,7 @@ impl Gate {
     /// Get ready for a new step. Some providers use an ID again, so no yes may outlast its own step.
     pub async fn next_step(&self, nano: &Nano) -> laravel::Result<()> {
         self.yes.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.fields.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.refresh(nano).await?;
 
         Ok(())
@@ -127,7 +133,29 @@ impl Gate {
     /// The last check, as a tool starts. The calls before it in its step may have taken a while, and
     /// its owner may have changed something since. Returns whether the owner said yes to exactly this.
     pub async fn check(&self, nano: &Nano, call: &ToolContext, tool: &str, arguments: &Value) -> laravel::Result<bool> {
-        let verdict = self.refresh(nano).await?.decide(tool, arguments);
+        let changed = records_changed(tool, arguments);
+        // Before the look at how many there are, or nanos that work side by side could each miss the other's...
+        self.count_changed(changed).await?;
+        let checked = self.may_start(nano, call, tool, arguments, changed).await;
+
+        if checked.is_err() {
+            self.uncount_changed(changed).await?;
+        }
+
+        checked
+    }
+
+    async fn may_start(
+        &self,
+        nano: &Nano,
+        call: &ToolContext,
+        tool: &str,
+        arguments: &Value,
+        counted: u64,
+    ) -> laravel::Result<bool> {
+        let mut standing = self.refresh(nano).await?;
+        standing.changed = standing.changed.saturating_sub(counted);
+        let verdict = standing.decide(tool, arguments);
         let yes = self
             .yes
             .lock()
@@ -155,6 +183,29 @@ impl Gate {
         Ok(owner_said_yes)
     }
 
+    /// Add to the records its run changed or deleted.
+    async fn count_changed(&self, records: u64) -> laravel::Result<()> {
+        if let Some(run_id) = self.run_id.filter(|_| records > 0) {
+            // Without the time it changed, which says how far back its words reach...
+            db::query!("UPDATE runs SET changed_records = changed_records + {records} WHERE id = {run_id}")
+                .update()
+                .await?;
+        }
+
+        Ok(())
+    }
+
+    /// Take them off again, when a call that was let through changed nothing.
+    pub async fn uncount_changed(&self, records: u64) -> laravel::Result<()> {
+        if let Some(run_id) = self.run_id.filter(|_| records > 0) {
+            db::query!("UPDATE runs SET changed_records = MAX(0, changed_records - {records}) WHERE id = {run_id}")
+                .update()
+                .await?;
+        }
+
+        Ok(())
+    }
+
     /// Hold the run to the connected tools as the model was told about them. The `unread` ones, which
     /// their owner hasn't looked at, bring in outside content until they do.
     pub async fn tell_about(&self, nano: &Nano, tools: Versions, unread: Vec<&McpTool>) -> laravel::Result<()> {
@@ -166,7 +217,14 @@ impl Gate {
         }
     }
 
-    fn said_yes(&self, call: &str, finding: &Finding) {
+    /// The fields of a list as they were on the card that a call is from. Nothing if nobody had to say yes.
+    pub fn fields_shown(&self, call: &str) -> Fields {
+        let mut fields = self.fields.lock().unwrap_or_else(PoisonError::into_inner);
+
+        fields.remove(call).unwrap_or_default()
+    }
+
+    fn said_yes(&self, call: &str, finding: &Finding, list: Option<&ListChange>) {
         let yes = match finding {
             Finding::Asked(_) => Yes::Owner,
             Finding::Passed => Yes::Model,
@@ -178,6 +236,13 @@ impl Gate {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(call.to_owned(), yes);
+
+        if let Some(list) = list {
+            self.fields
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(call.to_owned(), list.fields.clone());
+        }
     }
 
     /// Whether a call has to wait. Before anything is known, it does.
@@ -339,8 +404,28 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
         // Its browser is everyone's here, so it could be signed in as any of them...
         own_sites: own_sites::of(&spaces::member_ids(nano.space_id).await?),
         awaits_takeover: waiting::has_takeover(&nano).await?,
+        changed: match &run {
+            Some(run) => records_changed_for(run).await?,
+            None => 0,
+        },
+        yes_to_lists: match &run {
+            Some(run) => list_changes::covered(run).await?,
+            None => Vec::new(),
+        },
         offline: laravel::resolve::<Sandbox>().await?.is_offline(),
     })
+}
+
+/// How many records the runs of one request have changed or deleted together.
+async fn records_changed_for(run: &Run) -> laravel::Result<u64> {
+    let (id, chain) = (run.id, run.chain.as_str());
+    let counts: Vec<u32> = Run::query()
+        .filter(db::raw!("(runs.id = {id} OR {chain} <> '' AND runs.chain = {chain})"))
+        .filter(Run::changed_records.gt(0_u32))
+        .pluck(Run::changed_records)
+        .await?;
+
+    Ok(counts.into_iter().map(u64::from).sum())
 }
 
 /// The connected tools a nano has for a run, with whom it would lend them to.
@@ -538,9 +623,20 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
         let same: Vec<_> = same_call(&elsewhere, &call, version(&standing, &call.tool)).collect();
         let verdict = standing.decide(&call.tool, &call.arguments);
         let skill = skill_before(nano, gate.person(), shown, &call, !matches!(verdict, Verdict::Allow)).await?;
+        let list = match verdict {
+            Verdict::Ask | Verdict::Review => {
+                list_changes::of(nano.space_id, gate.person(), &standing, &call.tool, &call.arguments).await?
+            }
+            Verdict::Allow | Verdict::Refuse(_) => Ok(None),
+        };
+        let (list, why_not) = match list {
+            Ok(list) => (list, None),
+            Err(reason) => (None, Some(reason)),
+        };
         let finding = match verdict {
             Verdict::Allow => Finding::Allowed,
             Verdict::Refuse(reason) => Finding::Refused(reason),
+            _ if let Some(reason) = why_not => Finding::Refused(reason),
             _ if transcript.was_refused(&call.tool, &call.arguments, TURNED_DOWN, run.into(), &writers) => {
                 Finding::Refused(TURNED_DOWN_BEFORE.into())
             }
@@ -548,14 +644,16 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             // A stranger may have got the nano to ask first. That can't keep the owner from being asked
             // for their own request, and it's no reason to let a message count as their yes either...
             _ if !same.is_empty() => Finding::Asked(Some(ASKED_TWICE.into())),
-            Verdict::Ask => Finding::Asked(None),
+            Verdict::Ask => Finding::Asked(why_now(&standing, &call)),
             Verdict::Review => {
                 let action = Action {
                     tool: &call.tool,
                     arguments: &call.arguments,
                     entry: entry.as_ref(),
                     skill: skill.as_ref(),
+                    list: list.as_ref(),
                     connected: standing.connected.get(&call.tool),
+                    changed: standing.changed,
                 };
 
                 check(run, nano, &action, &elsewhere).await?
@@ -571,6 +669,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             finding,
             entry,
             skill,
+            list,
         });
     }
 
@@ -596,7 +695,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
     Ok(Settled::Resume(reviewed.into_iter().fold(
         Decisions::new(),
         |decisions, item| {
-            gate.said_yes(&item.call, &item.finding);
+            gate.said_yes(&item.call, &item.finding, item.list.as_ref());
             let decision = match item.finding {
                 Finding::Allowed | Finding::Passed => Decision::approve(),
                 Finding::Refused(reason) => Decision::reject(reason),
@@ -606,6 +705,16 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             decisions.with(item.call, decision)
         },
     )))
+}
+
+/// Why a call that usually goes without asking doesn't this time.
+fn why_now(standing: &Standing, call: &PendingApproval) -> Option<String> {
+    let is_many = standing.changes_many(&call.tool, &call.arguments);
+
+    (is_many && !standing.outside).then(|| match standing.changed {
+        0 => "It would change many records at once.".to_owned(),
+        changed => format!("It already changed or deleted {changed} records for this."),
+    })
 }
 
 fn same_call<'a>(
@@ -868,7 +977,9 @@ pub async fn resolve(
                 Decision::reject(ANOTHER_PAGE)
             }
             Decision::Approve => {
-                gate.said_yes(&call.id, &found(reviewed, call).unwrap_or(Finding::Allowed));
+                let item = reviewed.and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id));
+                let finding = found(reviewed, call).unwrap_or(Finding::Allowed);
+                gate.said_yes(&call.id, &finding, item.and_then(|item| item.list.as_ref()));
                 Decision::approve()
             }
             decision => decision,
@@ -972,6 +1083,8 @@ pub struct Question {
     pub entry: Option<Entry>,
     /// The skill it changes.
     pub skill: Option<SkillBefore>,
+    /// What it would do to a list, in words.
+    pub list: Option<ListChange>,
     /// Whether it can't run any more, even with a yes, because its server's tool changed or went away.
     pub outdated: bool,
     /// Whether it uses a service for another nano that can't use it itself.
@@ -1036,6 +1149,7 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 connected: now,
                 entry: item.and_then(|item| item.entry.clone()),
                 skill: item.and_then(|item| item.skill.clone()),
+                list: item.and_then(|item| item.list.clone()),
                 id: call.id,
                 tool: call.tool,
                 arguments: call.arguments,
@@ -1044,6 +1158,27 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
         .collect();
 
     Ok(questions)
+}
+
+/// What a yes to these for the rest of the request covers.
+pub async fn yes_for_request(run: &Run, asked: &[Question]) -> laravel::Result<Vec<YesToList>> {
+    let changes: Vec<_> = asked.iter().filter_map(|question| question.list.as_ref()).collect();
+    let tools: Vec<_> = asked.iter().map(|question| question.tool.as_str()).collect();
+
+    list_changes::yes_to(run, &changes, &tools).await
+}
+
+/// Whether a yes to these can go for the rest of the request. The card speaks of one list, so they have to
+/// be about the same.
+pub fn covers_request(asked: &[Question]) -> bool {
+    let covered = |question: &Question| {
+        let change = question.list.as_ref().filter(|change| change.covers.is_some());
+
+        change.map(|change| change.list)
+    };
+    let first = asked.first().and_then(covered);
+
+    first.is_some() && asked.iter().all(|question| covered(question) == first)
 }
 
 /// What "Always allow" would save.
@@ -1228,6 +1363,7 @@ mod tests {
             version: None,
             page: None,
             skill: None,
+            list: None,
         }];
 
         for (mode, approves) in [
@@ -1243,6 +1379,8 @@ mod tests {
                 connected: HashMap::new(),
                 own_sites: HashSet::new(),
                 awaits_takeover: false,
+                changed: 0,
+                yes_to_lists: Vec::new(),
                 offline: false,
             };
             let decision = answer(&standing, true, Some(&reviewed), &call, true);

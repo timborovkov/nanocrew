@@ -135,6 +135,8 @@ enum Outcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
     Once,
+    /// Go on with the same kind of change to the same list for as long as this run works.
+    ForRequest,
     /// Save a rule too, so nothing like it is asked again.
     Always,
     No,
@@ -376,8 +378,21 @@ pub async fn record_answer(
             approvals::always_allow(person, offer).await?;
         }
 
+        let mut yes_to_lists = run.yes_to_lists.take().map(|yes| yes.0).unwrap_or_default();
+
+        match answer {
+            Answer::ForRequest => {
+                laravel::abort_unless(approvals::covers_request(&asked), 422)?;
+                yes_to_lists.extend(approvals::yes_for_request(&run, &asked).await?);
+            }
+            // They think differently about it now...
+            Answer::No => yes_to_lists.clear(),
+            Answer::Once | Answer::Always => {}
+        }
+
         update!(run {
             status: RunStatus::Queued,
+            yes_to_lists: Some(Json(yes_to_lists)),
             approved: Some(answer != Answer::No),
             stopping: false,
             expired: false,

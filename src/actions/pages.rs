@@ -6,6 +6,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use super::page_lists;
 use super::pictures::{self, MAX_BYTES, Redrawn};
 use crate::models::{Block, Checked, Nano, NewBlock, Page, PagePicture, PageRevision, PictureSource, Screenshot};
 use crate::services::feed::Feed;
@@ -16,6 +17,7 @@ pub const MAX_TITLE: usize = 120;
 const MAX_PAGES: u64 = 100;
 const MAX_BLOCKS: usize = 60;
 pub const MAX_PICTURES: usize = 24;
+const MAX_LIST_BLOCKS: usize = 12;
 const MAX_CONTENT_BYTES: usize = 400 * 1024;
 
 /// How far back a page can be restored. The one that people with the link see is always kept.
@@ -30,6 +32,15 @@ pub enum Edit {
     /// Zero is the top of the page.
     InsertAfter(usize, Vec<NewBlock>),
     Remove(usize),
+}
+
+impl Edit {
+    pub fn blocks(&self) -> &[NewBlock] {
+        match self {
+            Self::Replace(_, blocks) | Self::InsertAfter(_, blocks) => blocks,
+            Self::Remove(_) => &[],
+        }
+    }
 }
 
 pub enum Content {
@@ -437,7 +448,11 @@ async fn draw(
         let explain = |reason: &str| refused(format!("Block {}: {reason}", index + 1));
 
         drawn.push(match block.check().map_err(|reason| explain(&reason))? {
-            Checked::Ready(block) => Drawn::Ready(block),
+            Checked::Ready(block) => {
+                let block = page_lists::bind(nano.space_id, block).await?;
+
+                Drawn::Ready(block.map_err(|reason| explain(&reason))?)
+            }
             Checked::Picture { source, alt, caption } => {
                 let bytes = match source {
                     PictureSource::Workspace(path) => sandbox.read_file(&nano.sandbox, &path, MAX_BYTES).await?,
@@ -558,6 +573,16 @@ fn fit(drawn: &[Drawn]) -> laravel::Result<()> {
         return Err(too_many());
     }
 
+    let lists = drawn
+        .iter()
+        .filter(|part| matches!(part, Drawn::Ready(block) if block.list().is_some()));
+
+    if lists.count() > MAX_LIST_BLOCKS {
+        return Err(refused(format!(
+            "A page holds up to {MAX_LIST_BLOCKS} blocks that show a list."
+        )));
+    }
+
     let mut bytes = 0;
 
     for part in drawn {
@@ -606,7 +631,10 @@ fn refused(reason: String) -> laravel::Error {
 }
 
 pub(super) async fn announce(page: &Page) -> laravel::Result<()> {
-    tell(&Nano::find_or_fail(page.nano_id).await?).await
+    let nano = Nano::find_or_fail(page.nano_id).await?;
+    laravel::resolve::<Feed>().await?.page_changed(nano.space_id, page.id);
+
+    tell(&nano).await
 }
 
 async fn tell(nano: &Nano) -> laravel::Result<()> {

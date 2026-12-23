@@ -15,7 +15,7 @@ import {
     AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { alsoHeld, offered, question, reasons } from '@/lib/approvals';
+import { alsoHeld, covered, offered, question, reasons } from '@/lib/approvals';
 import { cardId } from '@/lib/jump';
 import { isTakeover } from '@/lib/screen';
 import { serviceCall, toolNames } from '@/lib/tools';
@@ -41,6 +41,7 @@ export default function ApprovalCard({ nano, card, held, services, note }: Props
     );
     const nothingLeft = asked.every(({ outdated }) => outdated);
     const unseen = nothingLeft ? [] : uses.filter(({ review }) => review);
+    const covers = covered(asked);
     const { answer, sending } = useAnswer(nano.id, messageId, asked);
 
     return (
@@ -58,11 +59,20 @@ export default function ApprovalCard({ nano, card, held, services, note }: Props
                         <Button disabled={sending} onClick={(event) => answer(event, true)}>
                             Allow once
                         </Button>
+                        {covers.length > 0 && (
+                            <Button
+                                variant="secondary"
+                                disabled={sending}
+                                onClick={(event) => answer(event, true, 'request')}
+                            >
+                                Allow for this request
+                            </Button>
+                        )}
                         {offer && (
                             <AlwaysAllow
                                 {...offered(offer, services)}
                                 disabled={sending}
-                                onConfirm={(event) => answer(event, true, true)}
+                                onConfirm={(event) => answer(event, true, 'always')}
                             />
                         )}
                         <Button
@@ -87,6 +97,9 @@ export default function ApprovalCard({ nano, card, held, services, note }: Props
             {note && <p>{note}</p>}
             {reasons(asked).map((reason) => (
                 <p key={reason}>{reason}</p>
+            ))}
+            {covers.map((text) => (
+                <p key={text}>{text}</p>
             ))}
             {lost.length > 0 && (
                 <p>

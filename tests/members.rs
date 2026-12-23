@@ -1,13 +1,14 @@
 use std::time::Duration;
 
+use app::actions::lists::{self, Entry, NewField};
 use app::actions::nanos::open_conversation;
 use app::actions::routines::{self, Author, Door, Saved};
 use app::actions::transcripts::Transcript;
 use app::actions::{chats, members, memories, nano_choices, runs, spaces};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, Memory, Nano, NanoChoice, Person, Role, Routine, Run, RunStatus, Space, SpaceMember, TelegramAccount,
-    TelegramCode, TelegramOutgoing, Trigger, User, When,
+    ApprovalMode, FieldKind, Memory, Nano, NanoChoice, Person, Role, Routine, Run, RunStatus, Space, SpaceMember,
+    TelegramAccount, TelegramCode, TelegramOutgoing, Trigger, User, When,
 };
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
@@ -418,6 +419,21 @@ async fn deleting_a_space_leaves_nothing_behind(app: Application) -> laravel::Re
     routine(&nano, &ben).await?;
     memories::save(nano.space_id, None, &ben, "Likes rye.").await?;
     memories::save(nano.space_id, Some(nano.id), &ben, "Likes oats.").await?;
+    let what = NewField {
+        name: "What".to_owned(),
+        kind: FieldKind::Text,
+        choices: Vec::new(),
+        currency: None,
+        list: None,
+    };
+    let list = lists::make(nano.space_id, &ben, "Chores", vec![what])
+        .await?
+        .expect("a list");
+    let entry = Entry {
+        seen: None,
+        values: [("f1".to_owned(), "Dishes".to_owned())].into(),
+    };
+    lists::save(&list, &ben, vec![entry]).await?.expect("it's fine");
     let space = Space::find_or_fail(nano.space_id).await?;
     let url = format!("/spaces/{}", space.id);
     let named = json!({ "name": space.name });
@@ -460,6 +476,8 @@ async fn deleting_a_space_leaves_nothing_behind(app: Application) -> laravel::Re
     assert_eq!(Nano::query().pluck(Nano::id).await?, [other.id]);
     for (table, left) in [
         ("memories", 0),
+        ("lists", 0),
+        ("records", 0),
         ("routines", 0),
         ("runs", 0),
         ("agent_conversation_messages", 0),

@@ -9,13 +9,19 @@ import type { Question } from '@/lib/types';
 export function useAnswer(nanoId: number, messageId: number, asked: Question[]) {
     const [sending, setSending] = useState(false);
 
-    function answer(event: MouseEvent, approve: boolean, always = false) {
+    function answer(event: MouseEvent, approve: boolean, lasting?: 'always' | 'request') {
         const byKeyboard = event.detail === 0;
 
         router.post(
             `/nanos/${nanoId}/approvals`,
             // A provider can use the calls' IDs again later, so say which message they're in...
-            { message_id: messageId, calls: asked.map(({ id }) => id), approve, always },
+            {
+                message_id: messageId,
+                calls: asked.map(({ id }) => id),
+                approve,
+                always: lasting === 'always',
+                for_request: lasting === 'request',
+            },
             {
                 preserveScroll: true,
                 preserveState: true,

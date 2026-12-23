@@ -21,7 +21,7 @@ export const MODE_IDS: ApprovalMode[] = ['ask', 'auto', 'never'];
 export const MODES: Record<ApprovalMode, Choice> = {
     ask: {
         label: 'Ask',
-        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Plain searches go ahead without asking. Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to what it saves to memory and to changes in its routines and skills.',
+        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Plain searches go ahead without asking. Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to what it saves to memory and to changes in lists, its routines and its skills.',
     },
     auto: {
         label: 'Auto',
@@ -67,6 +67,12 @@ const TOOLS: Record<string, string> = {
     list_pages: 'List pages',
     look_at_page: 'Read pages',
     save_picture: 'Save pictures from the web',
+    make_list: 'Make lists',
+    change_list: 'Change lists',
+    list_lists: 'Look at which lists there are',
+    read_records: 'Read lists',
+    save_records: 'Add to lists and change what’s in them',
+    delete_records: 'Delete from lists',
     use_skill: 'Load skills',
     save_skill: 'Save skills',
     change_skill: 'Change skills',
@@ -147,6 +153,11 @@ export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effe
         case 'write_file':
         case 'edit_file':
             return 'Every nano can change any file on its computer without asking.';
+        case 'make_list':
+        case 'change_list':
+        case 'save_records':
+        case 'delete_records':
+            return 'Every nano can do this in any list of its space without asking, however many records it changes and even after reading something from outside.';
         case 'web_search':
             return 'Every nano can search for anything without asking, also when the words look private.';
         default:
@@ -212,6 +223,10 @@ const QUESTIONS: Record<string, string> = {
     make_page: 'Make this page?',
     change_page: 'Change this page?',
     save_picture: 'Save this picture?',
+    make_list: 'Make this list?',
+    change_list: 'Change this list?',
+    save_records: 'Save this to a list?',
+    delete_records: 'Delete this from a list?',
     save_skill: 'Save this skill?',
     change_skill: 'Change this skill?',
 };
@@ -219,6 +234,7 @@ const QUESTIONS: Record<string, string> = {
 const MEMORY = new Set(['remember', 'correct_memory', 'forget_memory']);
 const ROUTINES = new Set(['create_routine', 'change_routine', 'delete_routine']);
 const SKILLS = new Set(['save_skill', 'change_skill']);
+const LISTS = new Set(['make_list', 'change_list', 'save_records', 'delete_records']);
 
 /**
  * The card a call waits for. Nothing in a step runs until its owner answers, so that may be a card about
@@ -237,6 +253,19 @@ export function alsoHeld(count: number): string {
         : `${count} more actions in this step wait for your answer. Deny stops them too.`;
 }
 
+/**
+ * What else a yes can cover for the rest of the request. Nothing, unless all of these say so, about the
+ * same list.
+ */
+export function covered(asked: Question[]): string[] {
+    const covers = asked.map(({ list }) => list?.covers);
+    const isOneList = new Set(asked.map(({ list }) => list?.list)).size === 1;
+
+    return isOneList && covers.every(Boolean)
+        ? [...new Set(covers.map((text) => reveal(text ?? '')))]
+        : [];
+}
+
 /** Why the owner is asked, once each. A model may have written it, so nothing in it stays hidden. */
 export function reasons(asked: Question[]): string[] {
     const given = asked.map(({ tool, reason }) =>
@@ -249,7 +278,7 @@ export function reasons(asked: Question[]): string[] {
 function outside(tool: string): string | undefined {
     const wanted = MEMORY.has(tool)
         ? 'remembered'
-        : ROUTINES.has(tool) || SKILLS.has(tool)
+        : ROUTINES.has(tool) || SKILLS.has(tool) || LISTS.has(tool)
           ? 'done'
           : undefined;
 

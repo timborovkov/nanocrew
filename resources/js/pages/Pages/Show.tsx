@@ -11,7 +11,10 @@ import VersionsMenu from '@/components/pages/VersionsMenu';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
+import { useListProps } from '@/lib/feed';
 import type { Block, OwnPage, Version } from '@/lib/pages';
+import { RECORD_PROPS } from '@/lib/records';
+import type { ListView } from '@/lib/records';
 import { reveal } from '@/lib/reveal';
 import { orSay } from '@/lib/saves';
 import type { Chat, Nano, Service } from '@/lib/types';
@@ -21,6 +24,8 @@ interface Props {
     page: OwnPage;
     /** The version on screen. */
     shown: { number: number; saved_at: string; blocks: Block[] };
+    /** What's in the lists on it, by block. */
+    views: ListView[];
     versions: Version[];
     nano: Nano;
     chat: Chat;
@@ -29,10 +34,13 @@ interface Props {
     mayManage: boolean;
 }
 
-export default function Show({ page, shown, versions, nano, chat, services, mayManage }: Props) {
+export default function Show(props: Props) {
+    const { page, shown, views, versions, nano, chat, services, mayManage } = props;
     const [chatOpen, setChatOpen] = useState(false);
     const [error, setError] = useState<string>();
     const isOld = shown.number !== page.revision;
+
+    useListProps(RECORD_PROPS, [...new Set(views.flatMap(({ reads }) => reads))], page.id);
 
     return (
         <>
@@ -82,7 +90,12 @@ export default function Show({ page, shown, versions, nano, chat, services, mayM
                     />
                     <PageMenu page={page} mayManage={mayManage} onError={setError} />
                     {mayManage && (
-                        <ShareButton page={page} shown={shown.number} nanoName={nano.name} />
+                        <ShareButton
+                            page={page}
+                            shown={shown.number}
+                            nanoName={nano.name}
+                            hasLists={views.length > 0}
+                        />
                     )}
                 </header>
                 <div className="min-h-0 flex-1 overflow-y-auto print:overflow-visible">
@@ -119,6 +132,7 @@ export default function Show({ page, shown, versions, nano, chat, services, mayM
                         savedAt={shown.saved_at}
                         blocks={shown.blocks}
                         pictures={`/pages/${page.id}/pictures/`}
+                        lists={{ page: page.id, revision: shown.number, views }}
                     />
                 </div>
             </div>

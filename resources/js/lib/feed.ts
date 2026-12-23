@@ -14,6 +14,16 @@ const listeners = new Set<() => void>();
 /** What reloads the props that only some pages show, next to the ones that are always live. */
 const extras = new Set<Reloader>();
 
+/** Props that read lists. That can take a while, so they only load again when one of those changes. */
+interface Watch {
+    props: readonly string[];
+    /** The lists they read. Without this, any. */
+    lists?: readonly number[];
+    page?: number;
+}
+
+const watches = new Set<Watch>();
+
 /**
  * Keep the page up to date with the server. Mounted once, by the layout.
  *
@@ -26,7 +36,6 @@ export function useFeed(): void {
 
 /** Connect, and stay connected until the returned function is called. */
 function openFeed(): () => void {
-    const reload = createReloader({ only: LIVE_PROPS });
     let source: EventSource;
     let retry: ReturnType<typeof setTimeout> | undefined;
 
@@ -40,13 +49,30 @@ function openFeed(): () => void {
             return;
         }
 
+        if (event.type === 'list_changed') {
+            [...watches]
+                .filter(({ lists }) => lists?.includes(event.list_id) ?? true)
+                .forEach(({ props }) => live.request(props, event.list_id));
+
+            return;
+        }
+
+        if (event.type === 'page_changed') {
+            [...watches]
+                .filter(({ page }) => page === event.page_id)
+                .forEach(({ props }) => live.request(props));
+
+            return;
+        }
+
         // Draft versions start over with the server, so old ones mean nothing now...
         if (event.type === 'connected') {
             drafts = new Map();
             notify();
+            readLists();
         }
 
-        reload.request();
+        live.request(LIVE_PROPS);
         extras.forEach((extra) => extra.request());
     };
 
@@ -57,19 +83,24 @@ function openFeed(): () => void {
             // Browsers reconnect after a drop, but give up after an error response...
             if (source.readyState === EventSource.CLOSED) {
                 retry = setTimeout(connect, RETRY_DELAY);
-                reload.request();
+                live.request(LIVE_PROPS);
             }
         });
     };
 
     // Going back shows a page as it was then...
-    window.addEventListener('popstate', reload.request);
+    const readAll = () => {
+        live.request(LIVE_PROPS);
+        readLists();
+    };
+
+    window.addEventListener('popstate', readAll);
     connect();
 
     return () => {
-        window.removeEventListener('popstate', reload.request);
+        window.removeEventListener('popstate', readAll);
         clearTimeout(retry);
-        reload.stop();
+        live.stop();
         source.close();
     };
 }
@@ -79,8 +110,12 @@ interface Reloader {
     stop: () => void;
 }
 
+function readLists(): void {
+    watches.forEach(({ props }) => live.request(props));
+}
+
 /** Reloads some props one at a time, so an older answer never lands after a newer one. */
-function createReloader(options: ReloadOptions): Reloader {
+function createReloader(options: () => ReloadOptions): Reloader {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let loading = false;
     let again = false;
@@ -97,7 +132,7 @@ function createReloader(options: ReloadOptions): Reloader {
             timer = undefined;
             loading = true;
             router.reload({
-                ...options,
+                ...options(),
                 onCancelToken: (token) => {
                     cancel = token.cancel;
                 },
@@ -124,13 +159,77 @@ function createReloader(options: ReloadOptions): Reloader {
     };
 }
 
+const live = createLive();
+
+/** The one that reloads what's always live and what reads lists, all of what's asked for at once. */
+function createLive() {
+    let props = new Set<string>();
+    /** The lists that changed, as long as nobody asked for more than what those are part of. */
+    let touched: Set<number> | undefined = new Set();
+
+    const { request, stop } = createReloader(() => {
+        const only = [...props];
+        const lists = [...(touched ?? [])].join(',');
+
+        props = new Set();
+        touched = new Set();
+
+        return { only, ...(lists && { data: { touched: lists }, preserveUrl: true }) };
+    });
+
+    return {
+        stop,
+        request: (names: readonly string[], list?: number) => {
+            names.forEach((name) => props.add(name));
+
+            if (list !== undefined) {
+                touched?.add(list);
+            } else if (names !== LIVE_PROPS) {
+                touched = undefined;
+            }
+
+            request();
+        },
+    };
+}
+
+/** Load props that read lists again once one of those changes, or the page itself. */
+export function useListProps(
+    props: readonly string[],
+    lists?: readonly number[],
+    page?: number,
+): void {
+    const ids = lists?.join(',');
+
+    useEffect(() => {
+        const watch = { props, lists: ids?.split(',').filter(Boolean).map(Number), page };
+        watches.add(watch);
+
+        return () => {
+            watches.delete(watch);
+        };
+    }, [props, ids, page]);
+}
+
+/** Load a prop that only comes when it's asked for, and again once one of these lists changes. */
+export function useOptionalListProp(props: readonly string[], lists: readonly number[]): void {
+    const isNeeded = lists.length > 0;
+
+    useListProps(props, lists);
+    useEffect(() => {
+        if (isNeeded) {
+            live.request(props);
+        }
+    }, [props, isNeeded]);
+}
+
 /**
  * Keep an optional prop up to date for as long as this is mounted. It loads apart from everything
  * else, so a slow one never holds up the chat.
  */
 export function useLiveProp(prop: string, query: Record<string, string>): void {
     useEffect(() => {
-        const reload = createReloader({ only: [prop], data: query, preserveUrl: true });
+        const reload = createReloader(() => ({ only: [prop], data: query, preserveUrl: true }));
 
         extras.add(reload);
         reload.request();
@@ -170,6 +269,7 @@ const LIVE_PROPS = [
     'page',
     'shown',
     'versions',
+    'lists',
     'skills',
     'starters',
     'telegramBot',

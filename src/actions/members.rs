@@ -9,7 +9,9 @@ use serde::Serialize;
 
 use crate::actions::delegation::{self, Aftermath};
 use crate::actions::{nanos, push, routines, runs, spaces, telegram};
-use crate::models::{Group, Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User};
+use crate::models::{
+    Group, List, Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User,
+};
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -143,6 +145,10 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
         .await?;
         update!(Group::query().filter(Group::space_id.eq(space_id)).filter(Group::creator_id.eq(person.id())) {
             creator_id: heir.id(),
+        })
+        .await?;
+        update!(List::query().filter(List::space_id.eq(space_id)).filter(List::maker_id.eq(person.id())) {
+            maker_id: heir.id(),
         })
         .await?;
         SpaceInvite::query()

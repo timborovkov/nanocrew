@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use app::actions::lists::{self, Author, Entry, NewField, Seen};
 use app::actions::nanos::open_conversation;
 use app::actions::{group_chats, groups, invites, page_links, pages};
 use app::ai::NanoAgent;
 use app::models::{
-    Block, Exchange, ExchangeStatus, Group, Nano, Page, PagePicture, PageRevision, Routine, Run, RunStatus, Space,
-    Trigger, Upload, User,
+    Block, Exchange, ExchangeStatus, FieldKind, Group, Nano, Page, PagePicture, PageRevision, Routine, Run, RunStatus,
+    Space, Trigger, Upload, User,
 };
 use app::services::archive::{self, About, Writer};
 use app::services::runner::Runner;
@@ -2011,4 +2012,77 @@ async fn a_group_goes_on_where_it_was() -> laravel::Result<()> {
         laravel::Result::Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn lists_come_back_with_their_records_and_what_was_deleted() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    let nano = fill(&old).await?;
+    let entry = |seen: Option<Seen>, what: &str| Entry {
+        seen,
+        values: [("f1".to_owned(), what.to_owned())].into(),
+    };
+
+    let list_id = old
+        .app
+        .scope(async || {
+            let user = User::find_or_fail(nano.creator_id).await?;
+            let what = NewField {
+                name: "What".to_owned(),
+                kind: FieldKind::Text,
+                choices: Vec::new(),
+                currency: None,
+                list: None,
+            };
+            let list = lists::make(nano.space_id, &user, "Chores", vec![what])
+                .await?
+                .expect("a list");
+            let stranger = Author {
+                person: (&user).into(),
+                outside: true,
+            };
+            lists::save(&list, &user, vec![entry(None, "Dishes")])
+                .await?
+                .expect("saved");
+            let others = vec![entry(None, "From outside"), entry(None, "Gone")];
+            let saved = lists::save(&list, stranger, others).await?.expect("saved");
+            let gone = Seen {
+                id: saved[1].id,
+                version: 1,
+            };
+            lists::remove(&list, &[gone]).await?.expect("deleted");
+
+            laravel::Result::<u64>::Ok(list.id)
+        })
+        .await?;
+
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let new = Install::new().await?;
+    new.app
+        .command_args(["restore", &old.only_backup().to_string_lossy()])
+        .await
+        .assert_successful();
+
+    // Like the server that starts after a restore...
+    app_in(&new.folder)
+        .scope(async || {
+            let list = lists::find(nano.space_id, list_id).await?.expect("the list");
+            let kept: Vec<_> = lists::records(&list)
+                .await?
+                .iter()
+                .map(|record| (record.title(&list), record.outside))
+                .collect();
+            assert_eq!(kept, [("From outside".to_owned(), true), ("Dishes".to_owned(), false)]);
+
+            // What went in one go still comes back in one...
+            let gone = lists::deleted(&list).await?.remove(0);
+            let deletion = gone.deleted_in.expect("its deletion");
+            lists::restore_all(&list, &deletion).await?.expect("it comes back");
+            assert_eq!(lists::records(&list).await?.len(), 3);
+
+            laravel::Result::<()>::Ok(())
+        })
+        .await?;
+
+    Ok(())
 }

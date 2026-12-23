@@ -3,7 +3,7 @@ import { withoutMarks } from '@/lib/markdown';
 import { reveal } from '@/lib/reveal';
 import { describeSchedules } from '@/lib/schedules';
 import { changedLines, skillNote, whoElse } from '@/lib/skills';
-import type { Entry, Question, Service, ToolUse } from '@/lib/types';
+import type { Entry, ListChange, Question, Service, ToolUse } from '@/lib/types';
 
 const LINES_ON_SCREEN = 12;
 
@@ -40,7 +40,7 @@ export interface Source {
 }
 
 /** What's known about a call that waits for an answer. */
-type Asked = Partial<Pick<Question, 'entry' | 'skill' | 'request'>>;
+type Asked = Partial<Pick<Question, 'entry' | 'skill' | 'list' | 'request'>>;
 
 /** What a tool did for someone else, where its name alone wouldn't say much. */
 const FOR_OTHERS: Record<string, string> = {
@@ -53,7 +53,7 @@ const FOR_OTHERS: Record<string, string> = {
 export function describeTool(
     use: ToolUse,
     services: Service[] = [],
-    { entry, skill, request }: Asked = {},
+    { entry, skill, list, request }: Asked = {},
 ): ToolView {
     if (use.offered) {
         return { title: `Asked ${use.offered.person} to connect ${use.offered.name}` };
@@ -241,6 +241,31 @@ export function describeTool(
                     : 'Read a page',
                 output: plain,
             };
+        case 'make_list': {
+            const { name: _, ...rest } = use.arguments;
+
+            return {
+                title: text('name') ? `Make a list: ${text('name')}` : 'Make a list',
+                input: readable(rest),
+                output: plain,
+            };
+        }
+        case 'change_list':
+            return changeToList('Change a list', use, list, plain);
+        case 'list_lists':
+            return { title: 'Look at which lists there are', output: plain };
+        case 'read_records':
+            return {
+                title: result.list
+                    ? `Read the list “${reveal(asText(result.list))}”`
+                    : 'Read a list',
+                input: readable(use.arguments),
+                output: plain,
+            };
+        case 'save_records':
+            return changeToList('Save to a list', use, list, plain);
+        case 'delete_records':
+            return changeToList('Delete from a list', use, list, plain);
         case 'save_picture':
             return {
                 title: `Save the picture at ${text('address')}`,
@@ -279,6 +304,20 @@ export function describeTool(
                 output: plain || (output ? JSON.stringify(output, null, 2) : ''),
             };
     }
+}
+
+/** Its owner gets it in words while it waits, because the call only has ids. */
+function changeToList(
+    title: string,
+    use: ToolUse,
+    list: ListChange | null | undefined,
+    output: string,
+): ToolView {
+    return {
+        title: list ? reveal(list.title) : title,
+        input: list?.what ? reveal(list.what) : readable(use.arguments),
+        output,
+    };
 }
 
 /** A server's name for a tool, as words. Unusual names stay as they are, so they can't mislead. */

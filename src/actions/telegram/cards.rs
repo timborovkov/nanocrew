@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use laravel::db;
 use laravel::db::Json;
 use laravel::model::{create, update};
@@ -7,14 +9,15 @@ use super::{chat_address, replies};
 use crate::actions::approvals::{self, Question};
 use crate::actions::delegation::Errand;
 use crate::actions::groups;
+use crate::actions::list_changes;
 use crate::actions::runs::{self, Answer};
 use crate::actions::waiting::Step;
 use crate::models::{Group, Nano, Person, Review, Run, RunStatus, TelegramAccount, TelegramCard};
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::{MOST_UNITS, Rich};
 
-/// What the buttons on a card send, before its token: allow, deny and show.
-pub const ACTIONS: [&str; 3] = ["a", "d", "s"];
+/// What the buttons on a card send, before its token: allow, allow for the request, deny and show.
+pub const ACTIONS: [&str; 4] = ["a", "r", "d", "s"];
 
 /// What a pressed button led to.
 pub enum Pressed {
@@ -81,7 +84,7 @@ fn shown(
     asked: &[Question],
     reason: Option<String>,
 ) -> Value {
-    let mut text = describe(nano, asked, reason);
+    let mut text = describe(nano, asked, reason, &chat_address(run.chat()));
     let held = run
         .review
         .as_ref()
@@ -126,6 +129,16 @@ fn shown(
     let mut body = replies::message(account.telegram_id, &text);
     body["reply_markup"] = buttons(&[(yes, format!("a:{}", card.token)), (no, format!("d:{}", card.token))]);
 
+    if approvals::covers_request(asked) {
+        // In a row of its own, where all of it can be read...
+        let request = buttons(&[("Allow for this request", format!("r:{}", card.token))]);
+        let rows = body["reply_markup"]["inline_keyboard"].as_array_mut();
+
+        if let Some(rows) = rows {
+            rows.push(request["inline_keyboard"][0].clone());
+        }
+    }
+
     body
 }
 
@@ -160,7 +173,7 @@ pub async fn reason(run: &Run) -> laravel::Result<Option<String>> {
     Ok(group.map(|group| format!("It asks this in {}.", reveal(&group.name))))
 }
 
-fn describe(nano: &Nano, asked: &[Question], reason: Option<String>) -> Rich {
+fn describe(nano: &Nano, asked: &[Question], reason: Option<String>, chat: &str) -> Rich {
     let mut text = Rich::default();
     text.push_bold(&format!("{} needs your answer", reveal(&nano.name)));
 
@@ -186,15 +199,28 @@ fn describe(nano: &Nano, asked: &[Question], reason: Option<String>) -> Rich {
             text.push("\nIt would change to:");
         }
 
+        let (change, more) = match &question.list {
+            Some(change) if question.tool == "delete_records" => list_changes::first_few(change),
+            Some(change) => (change.what.clone(), None),
+            None => (String::new(), None),
+        };
         let inputs = [
             question.request.clone().unwrap_or_default(),
-            readable(&question.arguments),
+            if change.is_empty() {
+                readable(&question.arguments)
+            } else {
+                reveal(&change)
+            },
         ];
         let inputs = inputs.join("\n").trim_start().to_owned();
 
         if !inputs.is_empty() {
             text.push("\n");
             text.push_block(&inputs);
+        }
+
+        if let Some(more) = more {
+            text.push(&format!("\n{more} The app shows them all: {chat}"));
         }
 
         if question.outdated {
@@ -212,13 +238,30 @@ fn describe(nano: &Nano, asked: &[Question], reason: Option<String>) -> Rich {
         }
     }
 
+    if approvals::covers_request(asked) {
+        for covers in covers(asked) {
+            text.push(&format!("\n\n{}", reveal(covers)));
+        }
+    }
+
     text
+}
+
+/// What else a yes covers, once each.
+fn covers(asked: &[Question]) -> BTreeSet<&str> {
+    let changes = asked.iter().filter_map(|question| question.list.as_ref());
+
+    changes.filter_map(|change| change.covers.as_deref()).collect()
 }
 
 /// What a call does, in a few words. The exact inputs are always beside it.
 pub fn name(question: &Question) -> String {
     if let Some(tool) = &question.connected {
         return format!("Use {} ({})", reveal(&tool.server), reveal(&question.tool));
+    }
+
+    if let Some(change) = &question.list {
+        return reveal(&change.title);
     }
 
     match question.tool.as_str() {
@@ -237,6 +280,10 @@ pub fn name(question: &Question) -> String {
         "create_routine" => "Set up a routine",
         "change_routine" => "Change a routine",
         "delete_routine" => "Delete a routine",
+        "make_list" => "Make a list",
+        "change_list" => "Change a list",
+        "save_records" => "Save to a list",
+        "delete_records" => "Delete from a list",
         "offer_app" => "Offer to connect an app",
         "use_skill" => "Load a skill",
         "save_skill" if question.arguments["shared"] == true => "Save a skill for all your nanos",
@@ -329,9 +376,11 @@ pub async fn press(account: &TelegramAccount, action: &str, token: &str) -> lara
         return Ok(Pressed::Shown);
     }
 
-    let takeover = wants_takeover(&questions(&run, &nano).await?);
+    let asked = questions(&run, &nano).await?;
+    let takeover = wants_takeover(&asked);
     let (answer, label) = match (action, takeover) {
         ("a", true) => (Answer::Once, "Done"),
+        ("r", false) if approvals::covers_request(&asked) => (Answer::ForRequest, "Allowed for this request"),
         ("a", false) => (Answer::Once, "Allowed once"),
         (_, true) => (Answer::No, "Skipped"),
         (_, false) => (Answer::No, "Denied"),
