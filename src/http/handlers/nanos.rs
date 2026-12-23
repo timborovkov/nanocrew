@@ -108,7 +108,7 @@ pub async fn show(
     let chat = actions::chats::load(&nano, &user).await?;
     let carded = chat.pages();
     let (looked_at, scrolled, planned) = (nano.clone(), nano.clone(), nano.clone());
-    let (viewer, reader) = (user.clone(), user.clone());
+    let (viewer, reader, looker) = (user.clone(), user.clone(), user.clone());
     let memories = actions::memories::cards(actions::memories::own(&nano).await?, &user).await?;
     let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
     let may_delete = user.can(NanoPolicy::delete, &nano).await?;
@@ -124,7 +124,7 @@ pub async fn show(
             skills => skills,
             // Asks Docker, so only for a page with the panel open...
             computer => inertia::optional(async move || {
-                actions::computers::load(&looked_at, &sandbox, place.folder, place.file).await
+                actions::computers::load(&looked_at, &looker, &sandbox, place.folder, place.file).await
             }),
             earlier => inertia::optional(async move || {
                 actions::chats::around(&scrolled, &reader, &place.around.unwrap_or_default()).await

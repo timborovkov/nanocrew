@@ -345,7 +345,7 @@ async fn a_run_cut_off_by_a_restart_carries_on(app: Application) -> laravel::Res
     let chat = chat(&nano).await?;
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Completed]);
-    assert_eq!(chat["entries"][1]["failed"], true);
+    assert_eq!(chat["entries"][1]["denied"], true);
     assert_eq!(chat["entries"][2]["trigger"], "recovery");
     assert_eq!(chat["entries"][3]["text"], "Back again.");
 

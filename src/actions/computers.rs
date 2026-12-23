@@ -6,7 +6,8 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use tokio::time::{Instant, timeout_at};
 
-use crate::models::{Nano, Screenshot};
+use crate::models::{Nano, Person, Screenshot};
+use crate::services::controls::Controls;
 use crate::services::feed::FeedEvent;
 use crate::services::sandbox::{Browser, Folder, Sandbox, Stage};
 
@@ -21,6 +22,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 pub struct Computer {
     state: State,
     browser: Browser,
+    /// Who else is using its browser. Until they're done, there's no picture of it.
+    used_by: Option<String>,
     screenshot: Option<Latest>,
     /// The open folder, as the page asked for it.
     folder: String,
@@ -57,7 +60,14 @@ struct Preview {
     text: Option<String>,
 }
 
-pub async fn load(nano: &Nano, sandbox: &Sandbox, folder: String, file: Option<String>) -> laravel::Result<Computer> {
+pub async fn load(
+    nano: &Nano,
+    viewer: impl Into<Person>,
+    sandbox: &Sandbox,
+    folder: String,
+    file: Option<String>,
+) -> laravel::Result<Computer> {
+    let used_by = laravel::resolve::<Controls>().await?.other_than(viewer, nano);
     // A container that hangs shouldn't leave the panel loading...
     let deadline = Instant::now() + PATIENCE;
     let status = async { tokio::join!(sandbox.is_running(&nano.sandbox), sandbox.browser()) };
@@ -82,7 +92,8 @@ pub async fn load(nano: &Nano, sandbox: &Sandbox, folder: String, file: Option<S
     let mut computer = Computer {
         state,
         browser,
-        screenshot,
+        screenshot: screenshot.filter(|_| used_by.is_none()),
+        used_by,
         folder,
         files: None,
         preview: None,

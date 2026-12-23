@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use app::actions::{page_links, pages};
-use app::models::{Block, Nano, Page, PagePicture, PageRevision, Routine, Run, RunStatus, Trigger, Upload, User};
+use app::actions::{invites, page_links, pages};
+use app::models::{
+    Block, Nano, Page, PagePicture, PageRevision, Routine, Run, RunStatus, Space, Trigger, Upload, User,
+};
 use app::services::archive::{self, About, Writer};
 use app::services::server_lock;
 use laravel::Application;
@@ -1528,6 +1530,89 @@ async fn a_copy_can_start_with_its_routines_paused() -> laravel::Result<()> {
         .await
         .assert_successful();
 
+    let active = db::query!(new.database().await?, "SELECT COUNT(*) FROM routines WHERE active = 1")
+        .scalar::<i64>()
+        .await?;
+    assert_eq!(active, Some(0));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_shared_space_comes_back_with_everyone_in_it() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    let nano = fill(&old).await?;
+    old.app
+        .scope(async || {
+            let ben = user("member@example.com").await?;
+            app::testing::join(&ben, nano.space_id).await?;
+            let space = Space::find_or_fail(nano.space_id).await?;
+            let owner = User::find_or_fail(nano.creator_id).await?;
+            invites::invite(&space, &owner, None).await?.expect("a link");
+
+            for person in [nano.creator_id, ben.id] {
+                Routine::factory()
+                    .for_(Routine::nano, &nano)
+                    .state(move |made, _| made.user_id(person))
+                    .create()
+                    .await?;
+            }
+
+            create!(Run {
+                nano: &nano,
+                user_id: ben.id,
+                trigger: Trigger::Message,
+                status: RunStatus::Completed,
+                prompt: "Look too",
+                prompt_saved: true,
+                attempts: 1_u32,
+            })
+            .await
+        })
+        .await?;
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let backup = old.only_backup().to_string_lossy().into_owned();
+
+    let new = Install::new().await?;
+    new.app
+        .command_args(["restore", &backup, "--pause-routines"])
+        .await
+        .assert_successful();
+
+    let everything = async |install: &Install| {
+        let database = install.database().await?;
+        let mut rows = Vec::new();
+
+        for (what, sql) in [
+            ("spaces", "SELECT id || name FROM spaces ORDER BY id"),
+            (
+                "members",
+                "SELECT space_members.space_id || role || email FROM space_members JOIN users ON users.id = user_id ORDER BY space_members.id",
+            ),
+            (
+                "invites",
+                "SELECT space_id || token_hash FROM space_invites ORDER BY id",
+            ),
+            ("nanos", "SELECT space_id || '-' || creator_id FROM nanos ORDER BY id"),
+            (
+                "runs",
+                "SELECT prompt || email FROM runs JOIN users ON users.id = user_id ORDER BY runs.id",
+            ),
+            ("routines", "SELECT user_id || '' FROM routines ORDER BY id"),
+        ] {
+            let found = database.query(sql).select().await?;
+            let found: Vec<String> = found.iter().map(|row| row.try_get(0)).collect::<laravel::Result<_>>()?;
+            assert!(!found.is_empty(), "no {what}");
+            rows.push((what, found));
+        }
+
+        laravel::Result::<_>::Ok(rows)
+    };
+    let came_back = everything(&new).await?;
+    assert_eq!(came_back, everything(&old).await?);
+    assert_eq!(came_back[4].1, ["Lookowner@example.com", "Look toomember@example.com"]);
+
+    // Everyone's are paused, not only those of whoever set it up...
     let active = db::query!(new.database().await?, "SELECT COUNT(*) FROM routines WHERE active = 1")
         .scalar::<i64>()
         .await?;

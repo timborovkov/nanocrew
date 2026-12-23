@@ -158,6 +158,7 @@ const LIVE_PROPS = [
     'memoryFitsShared',
     'accountApprovalMode',
     'mayDelete',
+    'mayManage',
     'isShared',
     'approvalModel',
     'approvalRules',

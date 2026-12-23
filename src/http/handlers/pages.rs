@@ -8,7 +8,7 @@ use crate::actions::{self, page_links, pages, spaces};
 use crate::models::{Nano, Page, PagePicture, PagePolicy, User};
 
 #[laravel::input]
-#[validate(authorize(PagePolicy::manage, route))]
+#[validate(authorize(PagePolicy::view, route))]
 pub struct EditPage {
     #[validate(required, max_length(120))]
     pub title: Sometimes<String>,
@@ -28,7 +28,7 @@ pub async fn show(
     page: Page,
     Query(version): Query<Version>,
 ) -> laravel::Result<View> {
-    user.authorize(PagePolicy::manage, &page).await?;
+    user.authorize(PagePolicy::view, &page).await?;
 
     let shown = pages::revision(&page, version.revision.unwrap_or(page.revision))
         .await?
@@ -40,8 +40,9 @@ pub async fn show(
     let carded = chat.pages();
     let (scrolled, reader) = (nano.clone(), user.clone());
     let services = actions::connections::labels(&user).await?;
-    // Only people in its space get to read this page, so they may have the link...
-    let link = page.share_key.as_ref().map(|key| {
+    let may_manage = user.can(PagePolicy::manage, &page).await?;
+    // Only for whoever could make another one...
+    let link = page.share_key.as_ref().filter(|_| may_manage).map(|key| {
         json!({
             "path": format!("{}/{key}", page_links::PATH),
             "revision": page.shared_revision,
@@ -70,6 +71,7 @@ pub async fn show(
                 actions::chats::around(&scrolled, &reader, &version.around.unwrap_or_default()).await
             }),
             services => services,
+            mayManage => may_manage,
             isShared => spaces::is_shared(nano.space_id).await?,
             skills => actions::skills::choices(&nano, &user).await?,
             pages => pages::list(nano.id, &carded).await?,
@@ -77,8 +79,14 @@ pub async fn show(
     ))
 }
 
-pub async fn update(page: Page, Valid(input): Valid<EditPage>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    Valid(input): Valid<EditPage>,
+) -> laravel::Result<Redirect> {
     if let Some(title) = input.title.present() {
+        // The public reads it too, and it clears the mark of a title that was a stranger's words...
+        user.authorize(PagePolicy::manage, &page).await?;
         pages::rename(&page, title).await?;
     }
 
@@ -104,7 +112,7 @@ pub async fn picture(
     page: Page,
     Params((_, key)): Params<(u64, String)>,
 ) -> laravel::Result<Response> {
-    user.authorize(PagePolicy::manage, &page).await?;
+    user.authorize(PagePolicy::view, &page).await?;
 
     let picture = PagePicture::query()
         .filter(PagePicture::page_id.eq(page.id))

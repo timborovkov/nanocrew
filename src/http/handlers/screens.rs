@@ -11,6 +11,7 @@ use tokio::time::{Instant, interval, sleep_until, timeout};
 
 use crate::actions::{approvals, spaces, waiting};
 use crate::models::{Nano, NanoPolicy, User};
+use crate::services::controls::Controls;
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -108,7 +109,8 @@ fn is_from_here(headers: &HeaderMap) -> bool {
     origin.is_some() && (origin == host(&url::to("/")) || origin == host(&laravel::config().app.url))
 }
 
-async fn attend(
+/// Show someone a screen, or let them use it. Returns what to close the connection with.
+pub async fn attend(
     socket: &mut WebSocket,
     user: &User,
     nano: &Nano,
@@ -144,6 +146,9 @@ async fn use_screen(socket: &mut WebSocket, user: &User, nano: &Nano, sandbox: &
         return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
     }
 
+    let _control = laravel::resolve::<Controls>().await?.take(nano, user);
+    laravel::resolve::<Feed>().await?.changed(nano);
+
     // Otherwise the browser would start again without them, and once more for the nano's next step...
     sandbox.block_hosts(&nano.sandbox, approvals::blocked_hosts(nano, user).await?);
     sandbox.start(&nano.sandbox).await?;
@@ -152,7 +157,8 @@ async fn use_screen(socket: &mut WebSocket, user: &User, nano: &Nano, sandbox: &
     pass_on(socket, user, nano, sandbox, true).await
 }
 
-/// Connect someone to the screen for as long as they may use the nano.
+/// Connect someone to the screen for as long as they may use the nano. Watching ends when someone else
+/// takes control.
 async fn pass_on(
     socket: &mut WebSocket,
     user: &User,
@@ -160,13 +166,20 @@ async fn pass_on(
     sandbox: &Sandbox,
     control: bool,
 ) -> laravel::Result<u16> {
+    let controls = laravel::resolve::<Controls>().await?;
+
     tokio::select! {
-        ended = relay(socket, nano, sandbox, control) => ended,
+        // First, so nothing more is shown once someone has control, or they have left...
+        biased;
+        name = controls.until_taken(user, nano), if !control => {
+            Err(laravel::abort_with(409, format!("{name} is using the browser.")))
+        }
         left = spaces::until_they_leave(user, nano.space_id) => {
             left?;
 
             Err(laravel::abort_with(404, "You can’t use this nano any more."))
         }
+        ended = relay(socket, nano, sandbox, control) => ended,
     }
 }
 

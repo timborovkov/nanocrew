@@ -379,6 +379,8 @@ export interface Computer {
     /** Downloading is a part of starting. */
     state: 'on' | 'starting' | 'downloading' | 'off' | 'unavailable';
     browser: 'ready' | 'offline' | 'missing';
+    /** The name of someone else who has control of its browser. There’s no picture until they’re done. */
+    used_by: string | null;
     screenshot: { id: number; address: string; created_at: string } | null;
     folder: string;
     files: { entries: FileEntry[]; truncated: boolean } | null;

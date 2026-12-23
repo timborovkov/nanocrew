@@ -3,6 +3,7 @@ use laravel::db::Json;
 use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
 
+use super::nano::for_maker_or_owners;
 use super::{Block, Nano, NanoPolicy, User};
 
 /// Something a nano made for people to read, such as a report or a dashboard. It belongs to its nano's
@@ -80,8 +81,18 @@ pub struct PagePolicy;
 /// `actions::page_links` answers for them.
 #[policy]
 impl PagePolicy {
-    /// Everyone in its nano's space may.
-    pub async fn manage(user: &User, page: &Page) -> laravel::Result<Access> {
+    /// Everyone in its nano's space may read and pin it.
+    pub async fn view(user: &User, page: &Page) -> laravel::Result<Access> {
         NanoPolicy::manage(user, &Nano::find_or_fail(page.nano_id).await?).await
+    }
+
+    /// Making it public, naming it, going back a version and deleting it.
+    pub async fn manage(user: &User, page: &Page) -> laravel::Result<Access> {
+        for_maker_or_owners(
+            user,
+            &Nano::find_or_fail(page.nano_id).await?,
+            "Only whoever hired its nano, or an owner of the space, can do this.",
+        )
+        .await
     }
 }

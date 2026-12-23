@@ -61,6 +61,9 @@ interface GroupProps {
 }
 
 function Group({ title, pages, onError }: GroupProps) {
+    // Whoever may delete a nano may manage its pages...
+    const { mayDelete } = usePage<{ mayDelete: boolean }>().props;
+
     return (
         <section className="space-y-2">
             {title && <h3 className="text-label text-muted-foreground">{title}</h3>}
@@ -93,7 +96,7 @@ function Group({ title, pages, onError }: GroupProps) {
                             </p>
                         </div>
                         <div className="relative">
-                            <PageMenu page={page} onError={onError} />
+                            <PageMenu page={page} mayManage={mayDelete} onError={onError} />
                         </div>
                     </li>
                 ))}

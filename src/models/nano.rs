@@ -87,6 +87,16 @@ pub async fn for_members(user: &User, space_id: u64) -> laravel::Result<Access> 
     })
 }
 
+/// Allow whoever hired a nano, and the owners of its space. The others in the space hear why not.
+pub async fn for_maker_or_owners(user: &User, nano: &Nano, why_not: &str) -> laravel::Result<Access> {
+    Ok(match spaces::role(user, nano.space_id).await? {
+        Some(Role::Owner) => Access::allow(),
+        Some(Role::Member) if nano.creator_id == user.id => Access::allow(),
+        Some(Role::Member) => Access::deny(why_not),
+        None => Access::deny_as_not_found(),
+    })
+}
+
 pub struct NanoPolicy;
 
 #[policy]
@@ -96,16 +106,14 @@ impl NanoPolicy {
         for_members(user, nano.space_id).await
     }
 
-    /// Whoever hired it, and the space's owners. The others would lose it with everything in it.
+    /// The others would lose it with everything in it.
     pub async fn delete(user: &User, nano: &Nano) -> laravel::Result<Access> {
-        Ok(match spaces::role(user, nano.space_id).await? {
-            Some(Role::Owner) => Access::allow(),
-            Some(Role::Member) if nano.creator_id == user.id => Access::allow(),
-            Some(Role::Member) => {
-                Access::deny("Only whoever hired this nano, or an owner of the space, can delete it.")
-            }
-            None => Access::deny_as_not_found(),
-        })
+        for_maker_or_owners(
+            user,
+            nano,
+            "Only whoever hired this nano, or an owner of the space, can delete it.",
+        )
+        .await
     }
 }
 

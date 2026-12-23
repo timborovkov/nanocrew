@@ -94,6 +94,11 @@ impl Sandbox {
         Self::new(Mode::Fake(Box::new(Fake::with_browser())))
     }
 
+    /// One whose browser is on a screen that never stops changing.
+    pub fn fake_with_screen() -> Self {
+        Self::new(Mode::Fake(Box::new(Fake::with_screen())))
+    }
+
     fn new(mode: Mode) -> Self {
         Self {
             mode,

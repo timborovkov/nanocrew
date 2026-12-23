@@ -572,7 +572,7 @@ async fn a_computer_that_hangs_does_not_hold_up_the_page(_app: Application) -> l
         cpus: "1".to_owned(),
         command_timeout: 20,
     });
-    let (_, nano) = nano(true).await?;
+    let (user, nano) = nano(true).await?;
 
     // Every script of ours starts with this program...
     sandbox
@@ -583,7 +583,7 @@ async fn a_computer_that_hangs_does_not_hold_up_the_page(_app: Application) -> l
         .await?;
 
     let started = std::time::Instant::now();
-    let computer = computers::load(&nano, &sandbox, String::new(), Some("a.txt".to_owned())).await?;
+    let computer = computers::load(&nano, &user, &sandbox, String::new(), Some("a.txt".to_owned())).await?;
     let took = started.elapsed();
     sandbox.retire(&nano.sandbox).await?;
 

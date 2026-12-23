@@ -22,6 +22,7 @@ pub struct Fake {
     refuses_starts: AtomicBool,
     refuses_removals: AtomicBool,
     page: Mutex<Option<Page>>,
+    pub screen: bool,
 }
 
 impl Fake {
@@ -37,6 +38,13 @@ impl Fake {
         Self {
             browser: true,
             ..Self::default()
+        }
+    }
+
+    pub fn with_screen() -> Self {
+        Self {
+            screen: true,
+            ..Self::with_browser()
         }
     }
 

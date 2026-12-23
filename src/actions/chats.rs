@@ -111,7 +111,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
         .filter(|run| !run.prompt_saved && !read.contains(&run.id))
         .collect();
     let mut files = files_of(&read, &unread).await?;
-    let (runs, mut quotes) = runs_of(nano, viewer, &transcript, &unread).await?;
+    let (runs, mut quotes, prompts) = runs_of(nano, viewer, &transcript, &unread).await?;
 
     let mut run_ids = transcript.every_run();
     run_ids.extend(unread.iter().map(|run| run.id));
@@ -134,7 +134,14 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
     };
 
     Ok(Chat {
-        entries: transcript.entries(viewer, &writers, &files, &quotes, &transcript.hidden(nano).await?),
+        entries: transcript.entries(
+            viewer,
+            &writers,
+            &files,
+            &quotes,
+            &prompts,
+            &transcript.hidden(nano).await?,
+        ),
         runs,
         cards,
         working,
@@ -186,11 +193,13 @@ pub async fn around(nano: &Nano, viewer: impl Into<Person>, key: &str) -> larave
         return Ok(None);
     };
     let files = files_of(&part.transcript.run_ids(), &[]).await?;
-    let (runs, quotes) = runs_of(nano, viewer, &part.transcript, &[]).await?;
+    let (runs, quotes, prompts) = runs_of(nano, viewer, &part.transcript, &[]).await?;
     let writers = people::writers(&part.transcript.every_run()).await?;
 
     Ok(Some(Earlier {
-        entries: part.transcript.entries(viewer, &writers, &files, &quotes, &[]),
+        entries: part
+            .transcript
+            .entries(viewer, &writers, &files, &quotes, &prompts, &[]),
         runs,
         before: part.before,
         gap_before: part.gap_before,
@@ -198,13 +207,13 @@ pub async fn around(nano: &Nano, viewer: impl Into<Person>, key: &str) -> larave
     }))
 }
 
-/// How the runs behind a part of the chat went, and which messages theirs answer.
+/// How the runs behind a part of the chat went, which messages theirs answer, and what those say.
 async fn runs_of(
     nano: &Nano,
     viewer: Person,
     transcript: &Transcript,
     unread: &[Run],
-) -> laravel::Result<(HashMap<u64, Work>, HashMap<u64, Quote>)> {
+) -> laravel::Result<(HashMap<u64, Work>, HashMap<u64, Quote>, HashMap<u64, String>)> {
     let runs = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::id.is_in(transcript.every_run()))
@@ -221,6 +230,7 @@ async fn runs_of(
         .into_iter()
         .filter_map(|(id, key)| Some((id, quotes.get(key)?.clone())))
         .collect();
+    let prompts = runs.iter().map(|run| (run.id, run.prompt.clone())).collect();
     let work = runs
         .into_iter()
         .map(|run| {
@@ -233,7 +243,7 @@ async fn runs_of(
         })
         .collect();
 
-    Ok((work, answers))
+    Ok((work, answers, prompts))
 }
 
 async fn cards(nano: &Nano, unfinished: &[Run], viewer: Person) -> laravel::Result<Vec<Card>> {

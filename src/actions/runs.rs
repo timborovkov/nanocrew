@@ -708,9 +708,15 @@ async fn working_for(nano: &Nano, run: &Run, transcript: &Transcript) -> laravel
 }
 
 /// What to save with each message of a run, also after an answer, so the chat can tell where it came
-/// from.
+/// from. `transcripts::started` adds the calls that begin to run.
 fn meta(run: &Run, trigger: Trigger) -> Value {
-    json!({ "trigger": trigger, "run_id": run.id, "routine": run.routine_name, "forwarded": run.forwarded })
+    json!({
+        "trigger": trigger,
+        "run_id": run.id,
+        "routine": run.routine_name,
+        "forwarded": run.forwarded,
+        "started": [],
+    })
 }
 
 /// Lets the owner's messages join the run between its steps. Only their own work takes them in.

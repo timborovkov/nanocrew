@@ -1181,3 +1181,156 @@ async fn each_person_chooses_who_checks_what_a_nano_does(app: Application) -> la
 
     Ok(())
 }
+
+/// Answer the card this person has with the nano.
+async fn answer(app: &Application, nano: &Nano, person: &User, approve: bool) -> laravel::Result<()> {
+    let chat = chat(nano, person).await?;
+    let card = chat["cards"]
+        .as_array()
+        .and_then(|cards| cards.iter().find(|card| card["person"].is_null()))
+        .expect("a card of theirs");
+    let calls: Vec<_> = card["questions"]
+        .as_array()
+        .expect("questions")
+        .iter()
+        .map(|question| question["id"].clone())
+        .collect();
+
+    app.post(format!("/nanos/{}/approvals", nano.id))
+        .acting_as(person)
+        .json(json!({ "message_id": card["message_id"], "calls": calls, "approve": approve, "always": false }))
+        .await
+        .assert_redirect();
+
+    settle(nano).await
+}
+
+#[laravel::test]
+async fn a_no_from_someone_else_is_not_their_answer(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (ann, ben, nano) = shared().await?;
+    let _fake = ai::fake()
+        .script::<NanoAgent>([command("ls")])
+        .script::<NanoAgent>([command("rm notes")])
+        .script::<NanoAgent>([Reply::text("OK, I won't.")])
+        .script::<NanoAgent>([command("rm notes")])
+        .prevent_stray_prompts();
+
+    say(&nano, &ann, "Tidy up").await?;
+    say(&nano, &ben, "Remove the notes").await?;
+    answer(&app, &nano, &ben, false).await?;
+    answer(&app, &nano, &ann, true).await?;
+
+    // Ben said no to exactly this a moment ago, but nobody has asked Ann yet...
+    let anns = chat(&nano, &ann).await?;
+    assert_eq!(
+        anns["cards"][0]["questions"][0]["arguments"]["command"], "rm notes",
+        "{anns}"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_call_that_never_got_a_yes_stays_private_after_a_crash(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (ann, ben, nano) = shared().await?;
+    let fake = ai::fake()
+        .script::<NanoAgent>([command("mail a secret")])
+        .prevent_stray_prompts();
+    say(&nano, &ann, "Send it").await?;
+    drop(fake);
+
+    // As if the server had stopped between the model's answer and the card...
+    db::table("agent_conversation_messages")
+        .filter(db::col("role").eq("assistant"))
+        .update(db::values! { status: "completed" })
+        .await?;
+    db::table("runs")
+        .update(db::values! { status: "running", waits_in: None::<u64> })
+        .await?;
+    let fake = ai::fake()
+        .script::<NanoAgent>([Reply::text("Back again.")])
+        .prevent_stray_prompts();
+    app.tick("recover-runs").await?;
+    settle(&nano).await?;
+    drop(fake);
+
+    let (anns, bens) = (
+        chat(&nano, &ann).await?.to_string(),
+        chat(&nano, &ben).await?.to_string(),
+    );
+    assert!(
+        anns.contains("mail a secret") && anns.contains("it never ran"),
+        "{anns}"
+    );
+    assert!(!bens.contains("mail a secret"), "{bens}");
+
+    // One that was under way did something to the computer they share, so everyone sees that...
+    let fake = ai::fake()
+        .script::<NanoAgent>([command("tidy up")])
+        .prevent_stray_prompts();
+    say(&nano, &ann, "Tidy up").await?;
+    let card = chat(&nano, &ann).await?["cards"][0].clone();
+    app.post(format!("/nanos/{}/approvals", nano.id))
+        .acting_as(&ann)
+        .json(json!({
+            "message_id": card["message_id"],
+            "calls": [card["questions"][0]["id"]],
+            "approve": true,
+            "always": false,
+        }))
+        .await
+        .assert_redirect();
+
+    for _ in 0..500 {
+        if !sandbox.commands().is_empty() {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    runs::stop(&nano, &ann).await?;
+    settle(&nano).await?;
+    drop(fake);
+    let _fake = ai::fake()
+        .script::<NanoAgent>([Reply::text("Hello.")])
+        .prevent_stray_prompts();
+    say(&nano, &ben, "Hi").await?;
+    let bens = chat(&nano, &ben).await?.to_string();
+    assert!(
+        bens.contains("tidy up") && bens.contains("may have partly run"),
+        "{bens}"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nobody_sees_what_the_model_was_told_before_it_is_tidied_up(_app: Application) -> laravel::Result<()> {
+    let (ann, ben, nano) = shared().await?;
+    let _fake = NanoAgent::fake().reply("All quiet.").prevent_stray_prompts();
+    let when: When = serde_json::from_value(json!({ "kind": "manual" }))?;
+    let Saved::Done(routine) = routines::add(&nano, &ann, "Orders", "Read the order.", &when, Author::Owner).await?
+    else {
+        panic!("it wasn't saved");
+    };
+    routine_runs::queue(&routine, &nano, Cause::Owner).await?;
+    runs::start(&nano).await?;
+    settle(&nano).await?;
+
+    // The framework saves all of it first, with what the webhook sent...
+    db::table("agent_conversation_messages")
+        .filter(db::col("role").eq("user"))
+        .update(db::values! { content: "Read the order. <webhook>card 4242</webhook>" })
+        .await?;
+
+    for person in [&ann, &ben] {
+        let chat = chat(&nano, person).await?;
+        assert_eq!(chat["entries"][0]["text"], "Read the order.", "{chat}");
+        assert!(!chat.to_string().contains("4242"), "{chat}");
+    }
+
+    Ok(())
+}

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::time::sleep;
 
@@ -121,8 +121,12 @@ impl Sandbox {
     /// Connect to the screen of a computer that's on. To use it is to use the browser, so that one
     /// starts if it isn't open.
     pub async fn screen(&self, name: &str, use_it: bool) -> laravel::Result<Screen> {
-        if let Mode::Fake(_) = &self.mode {
-            return Err(unavailable("a fake has no screen"));
+        if let Mode::Fake(fake) = &self.mode {
+            return if fake.screen {
+                Ok(Screen::fake())
+            } else {
+                Err(unavailable("a fake has no screen"))
+            };
         }
 
         let docker = self.with_browser().await?;
@@ -162,6 +166,32 @@ impl Sandbox {
 }
 
 impl Screen {
+    /// One that shows something new all the time.
+    fn fake() -> Self {
+        let (output, mut screen) = tokio::io::duplex(1024);
+        let (input, mut typed) = mpsc::channel(64);
+
+        tokio::spawn(async move {
+            let picture = format!("{}\n", BASE64.encode("a picture"));
+
+            while screen.write_all(picture.as_bytes()).await.is_ok() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        });
+        tokio::spawn(async move { while typed.recv().await.is_some() {} });
+
+        Self {
+            process: Process {
+                output: Box::pin(output),
+                end: Box::pin(std::future::pending()),
+            },
+            input,
+            waiting: Vec::new(),
+            read: 0,
+            owed: 0,
+        }
+    }
+
     pub fn input(&self) -> ScreenInput {
         ScreenInput(self.input.clone())
     }
@@ -221,8 +251,6 @@ impl ScreenInput {
 
 #[cfg(test)]
 mod tests {
-    use tokio::io::AsyncWriteExt;
-
     use super::*;
     use crate::services::sandbox::docker::Exit;
 

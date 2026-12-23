@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::actions::history;
 use crate::actions::skills::{self, Contents, read_name};
-use crate::actions::transcripts::Transcript;
+use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere};
 use crate::actions::{connections, nano_choices, people, spaces, unread_tools, uploads};
 use crate::ai::memory::Shown;
@@ -115,7 +115,7 @@ impl Gate {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&call.tool_call_id);
 
-        match (verdict, yes) {
+        let owner_said_yes = match (verdict, yes) {
             (Verdict::Refuse(reason), _) => Err(laravel::abort_with(403, reason)),
             (_, Some(Yes::Owner)) => {
                 self.visited
@@ -127,7 +127,12 @@ impl Gate {
             }
             (Verdict::Allow, _) | (Verdict::Review, Some(Yes::Model)) => Ok(false),
             (Verdict::Ask | Verdict::Review, _) => Err(laravel::abort_with(403, ASK_AGAIN)),
-        }
+        }?;
+
+        // If the server stops now, only this says that it began...
+        transcripts::started(nano, &call.tool_call_id).await?;
+
+        Ok(owner_said_yes)
     }
 
     /// Hold the run to the connected tools as the model was told about them. The `unread` ones, which
@@ -425,6 +430,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
     }
 
     let pending = transcript.pending_approvals();
+    let writers = people::writers(&transcript.every_run()).await?;
     let elsewhere = waiting::elsewhere(nano, run).await?;
     let standing = gate.refresh(nano).await?;
     let mut reviewed = Vec::with_capacity(pending.len());
@@ -437,7 +443,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
         let finding = match verdict {
             Verdict::Allow => Finding::Allowed,
             Verdict::Refuse(reason) => Finding::Refused(reason),
-            _ if transcript.was_refused(&call.tool, &call.arguments, TURNED_DOWN) => {
+            _ if transcript.was_refused(&call.tool, &call.arguments, TURNED_DOWN, run.into(), &writers) => {
                 Finding::Refused(TURNED_DOWN_BEFORE.into())
             }
             _ if same.iter().any(|other| other.is_owners) => Finding::Refused(ALREADY_ASKED.into()),

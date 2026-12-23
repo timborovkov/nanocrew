@@ -1211,10 +1211,33 @@ async fn everyone_in_a_space_has_its_pages(app: Application) -> laravel::Result<
     assert!(!approvals::has_outside_content(&nano).await?);
 
     join(&ben, nano.space_id).await?;
-    app.get(&address).acting_as(&ben).await.assert_ok();
-    app.put(format!("{address}/link"))
+    let seen = app.get(&address).acting_as(&ben).await;
+    seen.assert_ok();
+    seen.assert_inertia().equals("mayManage", false);
+    app.patch(&address)
         .acting_as(&ben)
-        .json(json!({ "revision": 1, "follows": false }))
+        .json(json!({ "pinned": true }))
+        .await
+        .assert_redirect();
+
+    // What the public gets to read is up to whoever hired the nano, and the space's owners...
+    let share = json!({ "revision": 1, "follows": false });
+    let refused = [
+        app.put(format!("{address}/link")).json(share.clone()),
+        app.delete(format!("{address}/link")),
+        app.patch(&address).json(json!({ "title": "Mine" })),
+        app.post(format!("{address}/versions")).json(json!({ "revision": 1 })),
+        app.delete(&address),
+    ];
+
+    for request in refused {
+        request.acting_as(&ben).await.assert_forbidden();
+    }
+
+    assert_eq!(Page::find_or_fail(page.id).await?.title, "Sales");
+    app.put(format!("{address}/link"))
+        .acting_as(&ann)
+        .json(share)
         .await
         .assert_redirect();
     let key = Page::find_or_fail(page.id).await?.share_key.expect("a link");
@@ -1224,7 +1247,14 @@ async fn everyone_in_a_space_has_its_pages(app: Application) -> laravel::Result<
     call(&nano, "look_at_page", json!({ "id": page.id })).await?;
     assert!(approvals::has_outside_content(&nano).await?);
 
-    // Whoever leaves loses the page, but not what they shared...
+    app.get(&address)
+        .acting_as(&ben)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("page.link", Value::Null);
+
+    // Whoever leaves loses the page, though its link still works...
     let membership = app::models::SpaceMember::query()
         .filter(app::models::SpaceMember::space_id.eq(nano.space_id))
         .filter(app::models::SpaceMember::user_id.eq(ben.id))

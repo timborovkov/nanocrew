@@ -1,7 +1,21 @@
-use app::models::{Nano, User};
+use std::time::Duration;
+
+use app::actions::{computers, members};
+use app::http::handlers::screens::attend;
+use app::models::{Nano, Screenshot, SpaceMember, User};
 use app::services::runner::Runner;
-use app::testing::join;
+use app::services::sandbox::Sandbox;
+use app::testing::{join, space_of};
+use axum::Router;
+use axum::extract::ws::{WebSocket, WebSocketUpgrade};
+use axum::routing::any;
+use laravel::model::create;
+use laravel::task;
 use laravel::testing::prelude::*;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
 
 /// What a browser sends to open the screen, except for what each test is about.
 async fn open(app: &Application, user: &User, nano: &Nano, origin: Option<&str>) -> laravel::testing::TestResponse {
@@ -49,6 +63,164 @@ async fn another_site_cannot_open_a_screen_for_its_owner(app: Application) -> la
     // One of our own pages gets further, but this isn't a WebSocket...
     open(&app, &user, &nano, Some(&ours)).await.assert_status(426);
     assert!(!laravel::resolve::<Runner>().await?.is_active(nano.id));
+
+    Ok(())
+}
+
+/// Our end of a real WebSocket, and the page's.
+async fn connection() -> (WebSocket, TcpStream) {
+    let (opened, mut sockets) = tokio::sync::mpsc::channel(1);
+    let router = Router::new().route(
+        "/",
+        any(async move |upgrade: WebSocketUpgrade| {
+            upgrade.on_upgrade(async move |socket| {
+                let _ = opened.send(socket).await;
+            })
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+    let mut page = TcpStream::connect(listener.local_addr().expect("an address"))
+        .await
+        .expect("a connection");
+    tokio::spawn(async move { axum::serve(listener, router).await });
+
+    page.write_all(
+        b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+        Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+    )
+    .await
+    .expect("a request");
+    let mut answer = Vec::new();
+
+    while !answer.ends_with(b"\r\n\r\n") {
+        answer.push(page.read_u8().await.expect("an answer"));
+    }
+
+    assert!(answer.starts_with(b"HTTP/1.1 101"));
+
+    (sockets.recv().await.expect("a socket"), page)
+}
+
+/// Wait until a page gets something new of the screen.
+async fn sees_the_screen(page: &mut TcpStream) {
+    const BINARY: u8 = 0x82;
+
+    loop {
+        let kind = page.read_u8().await.expect("more to come");
+        let length = page.read_u8().await.expect("a length");
+        let mut shown = vec![0; length.into()];
+        page.read_exact(&mut shown).await.expect("the rest");
+
+        if kind == BINARY {
+            assert_eq!(shown, b"a picture");
+
+            return;
+        }
+    }
+}
+
+/// A nano whose computer is on, who hired it, and someone else in the space.
+async fn shared(sandbox: &Sandbox) -> laravel::Result<(User, User, Nano)> {
+    let ann = User::factory().create().await?;
+    let ben = User::factory().create().await?;
+    join(&ben, space_of(&ann)).await?;
+    let nano = Nano::factory().of(&ann).create().await?;
+    sandbox.start(&nano.sandbox).await?;
+
+    Ok((ann, ben, nano))
+}
+
+const SOON: Duration = Duration::from_secs(10);
+
+/// Open the screen on a page of this person's.
+async fn show(person: &User, nano: &Nano, control: bool) -> laravel::Result<(TcpStream, JoinHandle<Option<String>>)> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let sandbox = laravel::resolve::<Sandbox>().await?;
+    let (person, nano) = (person.clone(), nano.clone());
+    let (mut socket, page) = connection().await;
+    let shown = task::spawn(async move {
+        let ended = attend(&mut socket, &person, &nano, &runner, &sandbox, control).await;
+
+        ended.err().map(|error| error.to_string())
+    });
+
+    Ok((page, shown))
+}
+
+/// Why it ended, once it does.
+async fn end(shown: JoinHandle<Option<String>>) -> Option<String> {
+    timeout(SOON, shown).await.expect("an end").expect("no panic")
+}
+
+#[laravel::test]
+async fn nobody_else_sees_the_screen_while_someone_has_control(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_screen());
+    let (ann, ben, nano) = shared(&sandbox).await?;
+    create!(Screenshot {
+        nano_id: nano.id,
+        address: "https://news.example.com",
+        image: vec![1_u8],
+    })
+    .await?;
+    let looks = async |person: &User| {
+        let computer = computers::load(&nano, person, &sandbox, String::new(), None).await?;
+        laravel::Result::<_>::Ok(serde_json::to_value(computer)?)
+    };
+
+    let (mut bens, watching) = show(&ben, &nano, false).await?;
+    sees_the_screen(&mut bens).await;
+
+    let (mut anns, using) = show(&ann, &nano, true).await?;
+    sees_the_screen(&mut anns).await;
+    let why = Some(format!("{} is using the browser.", ann.name));
+    assert_eq!(end(watching).await, why);
+
+    // Trying again shows nothing, and neither does the page...
+    let (mut again, refused) = show(&ben, &nano, false).await?;
+    assert_eq!(end(refused).await, why);
+    let mut rest = Vec::new();
+    again.read_to_end(&mut rest).await?;
+    assert!(rest.is_empty(), "{rest:?}");
+    let seen = looks(&ben).await?;
+    assert_eq!(
+        (&seen["used_by"], &seen["screenshot"]),
+        (&json!(ann.name), &json!(null))
+    );
+
+    // Whoever has control still sees it, also on another page of theirs...
+    sees_the_screen(&mut anns).await;
+    let (mut other, _shown) = show(&ann, &nano, false).await?;
+    sees_the_screen(&mut other).await;
+    assert_eq!(looks(&ann).await?["used_by"], json!(null));
+
+    // Once they're done, it's there for everyone again...
+    drop(anns);
+    end(using).await;
+    let seen = looks(&ben).await?;
+    assert!(seen["used_by"].is_null() && seen["screenshot"].is_object(), "{seen}");
+    let (mut bens, _shown) = show(&ben, &nano, false).await?;
+    sees_the_screen(&mut bens).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_is_removed_is_cut_off_from_the_screen(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_screen());
+
+    for control in [false, true] {
+        let (ann, ben, nano) = shared(&sandbox).await?;
+        let (mut page, open) = show(&ben, &nano, control).await?;
+        sees_the_screen(&mut page).await;
+
+        let membership = SpaceMember::query()
+            .filter(SpaceMember::space_id.eq(nano.space_id))
+            .filter(SpaceMember::user_id.eq(ben.id))
+            .first_or_fail()
+            .await?;
+        assert!(members::remove(&membership, &ann).await?);
+        end(open).await;
+    }
 
     Ok(())
 }

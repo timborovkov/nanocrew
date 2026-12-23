@@ -1017,10 +1017,7 @@ async fn a_command_that_was_cut_off_never_breaks_the_chat(app: Application) -> l
         let card = chat(&nano).await?["cards"][0].clone();
         set_mode(&nano, ApprovalMode::Never).await?;
         runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Take your time").await?;
-        wait_until("the command", async || {
-            Ok(lines(&nano).await?.iter().any(|line| line.starts_with("sleep 9")))
-        })
-        .await?;
+        wait_until("the command", async || Ok(!sandbox.commands().is_empty())).await?;
         let runner = laravel::resolve::<Runner>().await?;
 
         if case == "stopped" {

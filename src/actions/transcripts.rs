@@ -137,6 +137,7 @@ struct Meta {
     /// Only on messages from before those had a run.
     user_id: Option<u64>,
     forwarded: Option<bool>,
+    started: Option<Vec<String>>,
 }
 
 struct Saved {
@@ -152,6 +153,8 @@ struct Saved {
     routine: Option<String>,
     user_id: Option<u64>,
     forwarded: bool,
+    /// The IDs of its calls that began to run. Messages from before that was saved don't say.
+    started: Option<Vec<String>>,
     at: Timestamp,
 }
 
@@ -546,12 +549,20 @@ impl Transcript {
         Ok(true)
     }
 
-    /// Whether exactly this call was turned down with `reason` since the owner last said something.
-    pub fn was_refused(&self, tool: &str, arguments: &Value, reason: &str) -> bool {
+    /// Whether this person turned down exactly this call with `reason` since anyone last said something.
+    pub fn was_refused(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        reason: &str,
+        person: Person,
+        writers: &HashMap<u64, Writer>,
+    ) -> bool {
         self.messages
             .iter()
             .rev()
             .take_while(|saved| saved.message.role != Role::User)
+            .filter(|saved| saved.person(writers).is_some_and(|(id, _)| id == person.id()))
             .flat_map(|saved| &saved.message.content)
             .any(|part| match part {
                 ContentPart::ToolResult(result) => {
@@ -613,6 +624,7 @@ impl Transcript {
         writers: &HashMap<u64, Writer>,
         files: &HashMap<u64, Vec<Sent>>,
         quotes: &HashMap<u64, Quote>,
+        prompts: &HashMap<u64, String>,
         hidden: &[Hidden],
     ) -> Vec<Entry> {
         let mut hidden = hidden.iter().peekable();
@@ -631,15 +643,17 @@ impl Transcript {
 
             if saved.message.role == Role::User {
                 let run_id = saved.asked_by();
+                // Until it's tidied up, the saved text is all that the model was told...
+                let said = run_id.and_then(|id| prompts.get(&id)).unwrap_or(&saved.said);
 
                 entries.push(Entry::Said {
                     key: saved.key(),
                     by: Role::User,
                     writer: other,
-                    text: saved.said.clone(),
+                    text: said.clone(),
                     trigger: saved.trigger,
                     routine: saved.routine.clone(),
-                    skill: sent_with(&saved.said, &saved.message.text()).map(str::to_owned),
+                    skill: sent_with(said, &saved.message.text()).map(str::to_owned),
                     forwarded: saved.forwarded,
                     files: run_id.and_then(|id| files.get(&id).cloned()).unwrap_or_default(),
                     reply_to: run_id.and_then(|id| quotes.get(&id).cloned()),
@@ -719,29 +733,43 @@ impl Transcript {
     }
 
     /// Answer tool calls cut off by a crash or restart, because providers reject a history that
-    /// has a call without a result.
+    /// has a call without a result. One that never began may have been waiting for a yes.
     pub async fn settle_interrupted_calls(&mut self, nano: &Nano) -> laravel::Result<()> {
-        self.settle(nano, interrupted).await
+        self.settle(
+            nano,
+            |call, began| if began { interrupted(call) } else { declined(call) },
+        )
+        .await
     }
 
     /// Answer the calls waiting for the owner, who won't answer them any more.
     pub async fn decline_pending_calls(&mut self, nano: &Nano) -> laravel::Result<()> {
-        self.settle(nano, declined).await
+        self.settle(nano, |call, _| declined(call)).await
     }
 
-    async fn settle(&mut self, nano: &Nano, answer: fn(ToolCall) -> ToolResult) -> laravel::Result<()> {
+    async fn settle(&mut self, nano: &Nano, answer: fn(ToolCall, bool) -> ToolResult) -> laravel::Result<()> {
         // One result would count for every call with the same ID...
         self.repair_call_ids().await?;
 
-        let results: Vec<_> = self.unanswered_calls().into_iter().map(answer).collect();
-        let calls = self
+        let Some(calls) = self
             .messages
             .iter()
-            .rfind(|saved| saved.message.role == Role::Assistant);
-
-        let Some(calls) = calls.filter(|_| !results.is_empty()) else {
+            .rfind(|saved| saved.message.role == Role::Assistant)
+        else {
             return Ok(());
         };
+        let results: Vec<_> = self
+            .unanswered_calls()
+            .into_iter()
+            .map(|call| {
+                let began = calls.started.as_ref().is_none_or(|started| started.contains(&call.id));
+                answer(call, began)
+            })
+            .collect();
+
+        if results.is_empty() {
+            return Ok(());
+        }
 
         // The answers belong to the same run as the calls...
         let meta = json!({ "trigger": calls.trigger, "run_id": calls.run_id, "routine": calls.routine });
@@ -822,6 +850,7 @@ fn saved(rows: Vec<Row>) -> laravel::Result<Vec<Saved>> {
             trigger: meta.trigger.unwrap_or(Trigger::Message),
             routine: meta.routine,
             forwarded: meta.forwarded.unwrap_or(false),
+            started: meta.started,
             at: row.created_at,
             message,
         });
@@ -903,6 +932,24 @@ fn record_result(entries: &mut [Entry], result: &ToolResult) {
     if let Some(tool) = tool {
         tool.finish(result);
     }
+}
+
+/// Write down that a call in the latest step begins to run.
+pub async fn started(nano: &Nano, call_id: &str) -> laravel::Result<()> {
+    let conversation_id = nano.conversation_id.as_str();
+
+    db::query!(
+        "UPDATE agent_conversation_messages
+        SET meta = json_insert(COALESCE(meta, '{{}}'), '$.started[#]', {call_id})
+        WHERE id = (
+            SELECT MAX(id) FROM agent_conversation_messages
+            WHERE conversation_id = {conversation_id} AND role = 'assistant'
+        )"
+    )
+    .update()
+    .await?;
+
+    Ok(())
 }
 
 pub fn declined(call: ToolCall) -> ToolResult {
