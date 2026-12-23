@@ -21,7 +21,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, sandbox: Inject<San
     Ok(inertia::render(
         "Settings/Computers",
         props! {
-            places => places::cards(&sandbox).await?,
+            places => places::cards(&user, &sandbox).await?,
             chosenHere => places::is_chosen().await?,
         },
     ))

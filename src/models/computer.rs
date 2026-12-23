@@ -39,6 +39,11 @@ pub struct Computer {
     pub updated_at: Timestamp,
 }
 
+impl Computer {
+    /// How the names of those start that "Test connection" makes and removes again.
+    pub const TRIAL: &str = "nanocrew-test-";
+}
+
 /// What the install's owner set up for a place.
 #[model]
 pub struct ComputerPlace {

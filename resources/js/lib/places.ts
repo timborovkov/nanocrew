@@ -44,6 +44,21 @@ export function countComputers(count: number): string {
     return count === 1 ? '1 computer' : `${count} computers`;
 }
 
+/** Says so when some of the computers aren't the owner's own. */
+export function whose({ computers, others }: PlaceCard): string {
+    if (others === 0) {
+        return '';
+    }
+
+    if (computers === 1) {
+        return ' It belongs to someone else’s nano.';
+    }
+
+    return others === 1
+        ? ' 1 of them belongs to someone else’s nano.'
+        : ` ${others} of them belong to other people’s nanos.`;
+}
+
 function where({ place, name }: PlaceCard): string {
     return place === 'local' ? 'on this machine' : `at ${name}`;
 }
@@ -56,6 +71,6 @@ export function switchWarning(from: PlaceCard, to: PlaceCard): string {
             : 'Every nano starts with an empty computer.';
 
     return from.computers > 0
-        ? `${start} Files aren’t copied. The computers ${where(from)} are stopped and kept with what’s on them, and you can switch back until you remove them.`
+        ? `${start} Files aren’t copied. The computers ${where(from)} are stopped and kept with what’s on them, and you can switch back until you remove them.${whose(from)}`
         : start;
 }

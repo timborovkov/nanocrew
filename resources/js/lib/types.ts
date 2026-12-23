@@ -33,6 +33,8 @@ export interface PlaceCard {
     problem: string | null;
     /** How many were made here and not removed. */
     computers: number;
+    /** How many of those belong to other people's nanos. */
+    others: number;
 }
 
 export type ApprovalMode = 'ask' | 'auto' | 'never';

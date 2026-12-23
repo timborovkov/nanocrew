@@ -1,7 +1,7 @@
 import ConfirmButton from '@/components/ConfirmButton';
 import SwitchButton from '@/components/places/SwitchButton';
 import { Button } from '@/components/ui/button';
-import { countComputers, hasKey } from '@/lib/places';
+import { countComputers, hasKey, whose } from '@/lib/places';
 import type { PlaceCard } from '@/lib/types';
 
 export type Task = 'switch' | 'test' | 'clear' | 'disconnect';
@@ -74,7 +74,8 @@ function Cleanup({ card, usable, disabled, onStart }: CleanupProps) {
                     disabled={disabled}
                     onConfirm={() => onStart('clear')}
                 >
-                    This deletes their files for good. Nanos keep the computers they have now.
+                    This deletes their files for good.{whose(card)} Nanos keep the computers they
+                    have now.
                 </ConfirmButton>
             )}
             {card.key.from === 'settings' && (
@@ -108,6 +109,6 @@ function Cleanup({ card, usable, disabled, onStart }: CleanupProps) {
     );
 }
 
-function forgetting({ name, computers }: PlaceCard): string {
-    return `Nanocrew forgets ${countComputers(computers)} there without removing them, and they may go on costing money. Delete them at ${name} yourself.`;
+function forgetting(card: PlaceCard): string {
+    return `Nanocrew forgets ${countComputers(card.computers)} there without removing them, and they may go on costing money.${whose(card)} Delete them at ${card.name} yourself.`;
 }
