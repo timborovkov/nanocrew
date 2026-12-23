@@ -1,0 +1,83 @@
+name: Release
+
+# Publishes the image that compose.yaml downloads. Nothing but a version tag starts it.
+on:
+    push:
+        tags: ['v[0-9]*.[0-9]*.[0-9]*']
+
+permissions: {}
+
+concurrency:
+    group: ${{ github.workflow }}
+
+env:
+    IMAGE: ghcr.io/${{ github.repository_owner }}/nanocrew
+
+jobs:
+    build:
+        name: Build for ${{ matrix.arch }}
+        strategy:
+            matrix:
+                include:
+                    - { arch: amd64, runner: ubuntu-latest }
+                    - { arch: arm64, runner: ubuntu-24.04-arm }
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 45
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Check that the tag is the version in Cargo.toml
+              run: grep --quiet --line-regexp --fixed-strings "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+
+            - name: Build
+              env:
+                  SOURCE: ${{ github.server_url }}/${{ github.repository }}
+                  ARCH: ${{ matrix.arch }}
+              run: |
+                  docker build --pull --target docker \
+                      --label "org.opencontainers.image.source=$SOURCE" \
+                      --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" \
+                      --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+                      --label org.opencontainers.image.licenses=Apache-2.0 \
+                      --tag "$IMAGE:${GITHUB_REF_NAME#v}-$ARCH" .
+
+            # The token only comes in once nothing more is downloaded or run.
+            - name: Log in
+              env:
+                  TOKEN: ${{ github.token }}
+              run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+            - name: Push
+              env:
+                  ARCH: ${{ matrix.arch }}
+              run: docker push "$IMAGE:${GITHUB_REF_NAME#v}-$ARCH"
+
+    publish:
+        name: Publish
+        needs: build
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            packages: write
+        steps:
+            - name: Log in
+              env:
+                  TOKEN: ${{ github.token }}
+              run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+            - name: Join both into one tag
+              run: |
+                  version="${GITHUB_REF_NAME#v}"
+                  tags=(--tag "$IMAGE:$version")
+
+                  # A test version like 1.2.0-beta.1 isn't what people without a version get.
+                  if [[ "$version" != *-* ]]; then
+                      tags+=(--tag "$IMAGE:latest")
+                  fi
+
+                  docker buildx imagetools create "${tags[@]}" "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"

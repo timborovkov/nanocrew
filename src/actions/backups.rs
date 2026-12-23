@@ -1,8 +1,8 @@
 //! One file with everything an install has: its database, uploads, key and the nanos' own files.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -11,14 +11,22 @@ use laravel::db::{self, Connection, DatabaseManager};
 use laravel::time::Dates;
 use laravel::{Error, storage, task};
 
+use crate::actions::nanos;
 use crate::services::archive::{self, About, DATABASE, KEY, UPLOADS};
 use crate::services::sandbox::{Sandbox, Workspaces};
+use crate::services::server_lock;
 
 /// Where `docker/start.sh` keeps the key it made.
 const KEY_FILE: &str = "app/app.key";
 
 /// Backups and restores are put together in folders that start like this.
 const UNFINISHED: &str = ".unfinished-";
+
+/// Where a restore's database and key wait to be moved. `docker/start.sh` knows this name.
+const READY: &str = ".restoring";
+
+/// The names of the volumes a restore makes, and of those it replaces.
+const VOLUMES: &str = "volumes";
 
 /// Longer than any of them takes, so an older one was cut off.
 const ABANDONED: Duration = Duration::from_hours(24);
@@ -43,6 +51,8 @@ pub struct Restore {
     /// Leave the nanos' own files out.
     pub without_workspaces: bool,
     pub max_bytes: u64,
+    /// Switch every routine off, for when the old install goes on.
+    pub pause_routines: bool,
 }
 
 /// Save everything to a new file in `folder`. The server can keep running.
@@ -73,7 +83,7 @@ pub async fn create(
     let target = copy.to_string_lossy().into_owned();
     db::query!("VACUUM INTO {target}").statement().await?;
 
-    let contents = Contents::read(&open(database, &copy)?).await?;
+    let contents = Contents::read(&open(database, &copy, "ro")?).await?;
     let uploads = uploads_folder()?;
     let about = About::new(workspaces.is_some());
     let name = format!(
@@ -151,8 +161,10 @@ pub async fn create(
 
 /// Put a backup in place of what this install has. No server may be running.
 ///
-/// Everything is unpacked and checked first. The database is the last to change, in one step, so
-/// after a crash this can be run again.
+/// Everything is unpacked and checked beside the live data first, and the nanos' files go into new
+/// volumes. The database names those, so the one step that swaps it switches everything over. Killed
+/// before that, the old data is still there, and after it, the new. Either way `clear_leftovers`
+/// knows what to remove the next time.
 pub async fn restore(
     source: impl Read + Send + 'static,
     options: Restore,
@@ -160,16 +172,23 @@ pub async fn restore(
     sandbox: &Sandbox,
 ) -> laravel::Result<Restored> {
     let live = database_file().await?;
+    let _lock = server_lock::hold_for_restore(&live)?;
+    let home = live.parent().unwrap_or(Path::new(".")).to_path_buf();
     let uploads = uploads_folder()?;
     let key_file = laravel::config().app.storage_path(KEY_FILE);
     let own = Contents::read(&db::default_connection()?).await?;
 
     if !options.replace && (own.has_users || !files_in(&uploads)?.is_empty()) {
-        return Err(taken("This install has data already"));
+        return Err(Error::msg(
+            "This install has data already. Nothing was changed. To delete what's here and put the backup in its \
+             place, add --replace.",
+        ));
     }
 
-    let beside = live.parent().unwrap_or(Path::new("."));
-    let unfinished = Unfinished::new(beside)?;
+    // Nothing else restores here now, so any that are left were killed...
+    clear_leftovers(&home, sandbox.workspaces(), own.sandboxes.clone()).await?;
+
+    let unfinished = Unfinished::new(&home)?;
     let staged = unfinished.0.join("backup");
     let max_bytes = options.max_bytes;
 
@@ -187,9 +206,9 @@ pub async fn restore(
         }
     }
 
-    let contents = check_database(&open(database, &staged.join(DATABASE))?, &about).await?;
+    let new_database = staged.join(DATABASE);
+    let contents = check_database(&open(database, &new_database, "rw")?, &about).await?;
     let new_key = new_key(&fs::read_to_string(staged.join(KEY))?, &key_file)?;
-
     let packed: BTreeSet<String> = files_in(&staged.join("workspaces"))?
         .iter()
         .filter_map(|path| Some(path.file_name()?.to_str()?.strip_suffix(".tar")?.to_owned()))
@@ -202,74 +221,170 @@ pub async fn restore(
     }
 
     let mut warnings = Vec::new();
-    let workspaces = if packed.is_empty() && !options.replace {
-        None
-    } else {
-        usable(sandbox, options.without_workspaces || !about.workspaces)?
-    };
+    let without_workspaces = options.without_workspaces || !about.workspaces;
+    // An empty machine without Docker can still take a backup that has nothing for it...
+    let workspaces = usable(sandbox, without_workspaces || (packed.is_empty() && !options.replace))?;
 
-    if workspaces.is_none() && (!about.workspaces || !packed.is_empty()) {
+    if without_workspaces {
         warnings.push("The nanos' own files weren't restored.".to_owned());
     }
 
-    let replace = options.replace;
+    // Going back in time without the files, nanos keep the computers they have. Otherwise they never
+    // share one with whatever the backup was made of, which may be on this machine too...
+    let new_names: BTreeMap<String, String> = if options.replace && without_workspaces {
+        BTreeMap::new()
+    } else {
+        contents
+            .sandboxes
+            .iter()
+            .map(|old| (old.clone(), nanos::new_sandbox()))
+            .collect()
+    };
 
-    let (workspaces, warnings) = task::spawn_blocking(move || -> laravel::Result<_> {
-        let restored = match workspaces {
-            Some(workspaces) => {
-                let kept = put_back(
-                    &workspaces,
-                    &staged,
-                    &packed,
-                    &contents.sandboxes,
-                    &own.sandboxes,
-                    replace,
-                )?;
+    adjust(
+        &open(database, &new_database, "rw")?,
+        &new_names,
+        options.pause_routines,
+    )
+    .await?;
 
-                if !kept.is_empty() {
-                    warnings.push(format!(
-                        "These volumes belong to nanos that aren't in the backup. Delete them with `docker volume \
-                         rm` once you're sure: {}",
-                        kept.join(" ")
-                    ));
+    if workspaces.is_some() {
+        // Those the backup doesn't know stay, in case someone still wants them...
+        let known = contents.sandboxes.iter().filter(|_| options.replace);
+        let volumes: Vec<&str> = new_names.values().chain(known).map(String::as_str).collect();
+        fs::write(unfinished.0.join(VOLUMES), volumes.join("\n"))?;
+    }
+
+    let restored = workspaces.as_ref().map_or(0, |_| packed.len());
+    let strangers: Vec<String> = own.sandboxes.difference(&contents.sandboxes).cloned().collect();
+
+    let switched = async {
+        if let Some(workspaces) = workspaces {
+            let staged = staged.clone();
+
+            let kept = task::spawn_blocking(move || -> laravel::Result<Vec<String>> {
+                for (old, new) in new_names.iter().filter(|(old, _)| packed.contains(*old)) {
+                    workspaces.unpack(new, File::open(staged.join(archive::workspace(old)))?)?;
                 }
 
-                packed.len()
+                let mut kept = Vec::new();
+
+                for name in strangers {
+                    if workspaces.exists(&name)? {
+                        kept.push(name);
+                    }
+                }
+
+                Ok(kept)
+            })
+            .await??;
+
+            if !kept.is_empty() {
+                warnings.push(format!(
+                    "These volumes belong to nanos that aren't in the backup. Delete them with `docker volume rm` \
+                     once you're sure: {}",
+                    kept.join(" ")
+                ));
             }
-            None => 0,
-        };
-
-        Ok((restored, warnings))
-    })
-    .await??;
-
-    let staged = unfinished.0.join("backup");
-
-    if let Some(key) = new_key {
-        let new = unfinished.0.join(KEY);
-        io::Write::write_all(&mut archive::create_file(&new)?, key.as_bytes())?;
-        fs::rename(new, key_file)?;
-    }
-
-    if uploads.exists() {
-        fs::rename(&uploads, unfinished.0.join("old-uploads"))?;
-    }
-
-    if staged.join(UPLOADS).exists() {
-        if let Some(parent) = uploads.parent() {
-            archive::create_folder(parent)?;
         }
 
-        fs::rename(staged.join(UPLOADS), &uploads)?;
-    }
+        // Only more files, whose names are never used twice. The server's own sweep removes them if the
+        // database never gets here...
+        add_files(&staged.join(UPLOADS), &uploads)?;
 
-    swap_database(&live, &staged.join(DATABASE)).await?;
+        swap(&live, &new_database, new_key.as_deref(), &key_file).await
+    }
+    .await;
+
+    // Whichever database is in place now says what's still needed...
+    let now = Contents::read(&open(database, &live, "ro")?).await?;
+    unfinished.keep();
+    clear_leftovers(&home, sandbox.workspaces(), now.sandboxes).await?;
+    switched?;
+
+    for path in files_in(&uploads)? {
+        if !now.uploads.contains(&inside(&uploads, &path)) {
+            fs::remove_file(path)?;
+        }
+    }
 
     Ok(Restored {
         version: about.version,
-        workspaces,
+        workspaces: restored,
         warnings,
     })
+}
+
+fn add_files(from: &Path, to: &Path) -> laravel::Result<()> {
+    for path in files_in(from)? {
+        let target = to.join(path.strip_prefix(from).unwrap_or(&path));
+
+        if let Some(parent) = target.parent() {
+            archive::create_folder(parent)?;
+        }
+
+        fs::rename(&path, target)?;
+    }
+
+    Ok(())
+}
+
+/// Remove what restores left beside the database, with the volumes they made or replaced. The ones
+/// in `used` stay.
+async fn clear_leftovers(home: &Path, workspaces: Option<Workspaces>, used: BTreeSet<String>) -> laravel::Result<()> {
+    let home = home.to_path_buf();
+
+    task::spawn_blocking(move || {
+        for entry in fs::read_dir(home)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+
+            if !name.starts_with(UNFINISHED) && name != READY {
+                continue;
+            }
+
+            let volumes = fs::read_to_string(entry.path().join(VOLUMES)).unwrap_or_default();
+
+            for volume in volumes.lines().filter(|name| is_sandbox(name) && !used.contains(*name)) {
+                if let Some(workspaces) = &workspaces {
+                    workspaces.remove(volume)?;
+                }
+            }
+
+            fs::remove_dir_all(entry.path())?;
+        }
+
+        Ok(())
+    })
+    .await?
+}
+
+/// Make a database from a backup fit this install.
+async fn adjust(
+    database: &Connection,
+    new_names: &BTreeMap<String, String>,
+    pause_routines: bool,
+) -> laravel::Result<()> {
+    for (old, new) in new_names {
+        db::query!(database, "UPDATE nanos SET sandbox = {new} WHERE sandbox = {old}")
+            .update()
+            .await?;
+    }
+
+    // What's still to be deleted there isn't here...
+    if !new_names.is_empty() {
+        database.query("DELETE FROM leftover_computers").delete().await?;
+    }
+
+    if pause_routines {
+        database
+            .query("UPDATE routines SET active = 0, next_run_at = NULL")
+            .update()
+            .await?;
+    }
+
+    Ok(())
 }
 
 /// What an install's database says it has besides the database.
@@ -331,7 +446,7 @@ async fn names(database: &Connection, sql: &'static str) -> laravel::Result<Vec<
     rows.iter().map(|row| row.try_get(0)).collect()
 }
 
-/// `nanos::hire` names them.
+/// Whether `nanos::new_sandbox` could have made it.
 fn is_sandbox(name: &str) -> bool {
     name.strip_prefix("nanocrew-")
         .is_some_and(|id| id.len() == 36 && id.chars().all(|char| char.is_ascii_hexdigit() || char == '-'))
@@ -382,53 +497,9 @@ fn new_key(backup: &str, key_file: &Path) -> laravel::Result<Option<String>> {
     Ok(Some(format!("{backup}\n")))
 }
 
-/// Fill the nanos' volumes. Returns the ones of nanos the backup doesn't know.
-fn put_back(
-    workspaces: &Workspaces,
-    staged: &Path,
-    packed: &BTreeSet<String>,
-    nanos: &BTreeSet<String>,
-    old_nanos: &BTreeSet<String>,
-    replace: bool,
-) -> laravel::Result<Vec<String>> {
-    if !replace {
-        for sandbox in packed {
-            if workspaces.exists(sandbox)? {
-                return Err(taken(&format!("There's a Docker volume called {sandbox} already")));
-            }
-        }
-    }
-
-    for sandbox in nanos {
-        // One without files in the backup had no computer then...
-        if replace {
-            workspaces.remove(sandbox)?;
-        }
-
-        if packed.contains(sandbox) {
-            let files = File::open(staged.join(archive::workspace(sandbox)))?;
-
-            if let Err(error) = workspaces.unpack(sandbox, files) {
-                // Half of them would look like all of them, and be in the way of another try...
-                workspaces.remove(sandbox)?;
-                return Err(error);
-            }
-        }
-    }
-
-    let mut kept = Vec::new();
-
-    for sandbox in old_nanos.difference(nanos) {
-        if workspaces.exists(sandbox)? {
-            kept.push(sandbox.clone());
-        }
-    }
-
-    Ok(kept)
-}
-
-/// Replace the database file in one step.
-async fn swap_database(live: &Path, new: &Path) -> laravel::Result<()> {
+/// Replace the database in one step, and the key right after. `docker/start.sh` puts the key in place
+/// if this is killed in between.
+async fn swap(live: &Path, database: &Path, key: Option<&str>, key_file: &Path) -> laravel::Result<()> {
     // Changes that are still in the log beside it would be mixed into the new database...
     db::query!("PRAGMA wal_checkpoint(TRUNCATE)").statement().await?;
 
@@ -436,17 +507,33 @@ async fn swap_database(live: &Path, new: &Path) -> laravel::Result<()> {
 
     if fs::metadata(&log).is_ok_and(|log| log.len() > 0) {
         return Err(Error::msg(
-            "Something else is using the database. Stop the server, and try again.",
+            "Something else is using the database. Stop it, and try again. Nothing was changed.",
         ));
     }
 
-    remove_if_there(&log)?;
-    remove_if_there(&beside(live, "-shm"))?;
-    remove_if_there(&beside(live, "-journal"))?;
-    fs::rename(new, live)?;
+    let home = live.parent().unwrap_or(Path::new("."));
+    let ready = home.join(READY);
+    archive::create_folder(&ready)?;
+    // The key goes in second. Without the database, it means that one is in place...
+    fs::rename(database, ready.join(DATABASE))?;
 
-    if let Some(folder) = live.parent() {
-        File::open(folder)?.sync_all()?;
+    if let Some(key) = key {
+        let mut file = archive::create_file(&ready.join(KEY))?;
+        file.write_all(key.as_bytes())?;
+        file.sync_all()?;
+    }
+
+    File::open(&ready)?.sync_all()?;
+
+    for ending in ["-wal", "-shm", "-journal"] {
+        remove_if_there(&beside(live, ending))?;
+    }
+
+    fs::rename(ready.join(DATABASE), live)?;
+    File::open(home)?.sync_all()?;
+
+    if key.is_some() {
+        fs::rename(ready.join(KEY), key_file)?;
     }
 
     Ok(())
@@ -475,15 +562,18 @@ async fn database_file() -> laravel::Result<PathBuf> {
         .ok_or_else(|| Error::msg("The database isn't in a file, so there's nowhere to restore one to."))
 }
 
-fn open(database: &DatabaseManager, path: &Path) -> laravel::Result<Connection> {
-    // Only options come after a `?`...
+fn open(database: &DatabaseManager, path: &Path, mode: &str) -> laravel::Result<Connection> {
+    // Without a log beside it, everything is in the one file, which is all that's ever moved. Only
+    // options come after a `?`...
     let path = path
         .to_string_lossy()
         .replace('%', "%25")
         .replace('?', "%3f")
         .replace('#', "%23");
 
-    database.connect(ConnectionConfig::new(format!("sqlite://{path}?mode=ro")))
+    database.connect(ConnectionConfig::new(format!(
+        "sqlite://{path}?mode={mode}&journal_mode=delete"
+    )))
 }
 
 fn uploads_folder() -> laravel::Result<PathBuf> {
@@ -503,12 +593,6 @@ fn usable(sandbox: &Sandbox, without_workspaces: bool) -> laravel::Result<Option
              their files, add --without-workspaces.",
         )
     })
-}
-
-fn taken(what: &str) -> Error {
-    Error::msg(format!(
-        "{what}. Nothing was changed. To delete what's here and put the backup in its place, add --replace."
-    ))
 }
 
 /// Every plain file under a folder, which may not be there. Links aren't followed.
@@ -549,6 +633,11 @@ fn inside(uploads: &Path, path: &Path) -> String {
 struct Unfinished(PathBuf);
 
 impl Unfinished {
+    /// Leave the folder to `clear_leftovers`, which also looks at what's in it.
+    fn keep(mut self) {
+        self.0 = PathBuf::new();
+    }
+
     fn new(folder: &Path) -> io::Result<Self> {
         for entry in fs::read_dir(folder)? {
             let entry = entry?;
@@ -570,6 +659,10 @@ impl Unfinished {
 
 impl Drop for Unfinished {
     fn drop(&mut self) {
+        if self.0.as_os_str().is_empty() {
+            return;
+        }
+
         if let Err(error) = fs::remove_dir_all(&self.0) {
             tracing::warn!(folder = %self.0.display(), %error, "couldn't clean up after a backup");
         }

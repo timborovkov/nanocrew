@@ -4,6 +4,19 @@ set -eu
 
 mkdir -p storage/app storage/logs
 
+# A restore holds this lock. The database can't be touched meanwhile, so don't even migrate.
+lock=storage/app/database.sqlite.server-lock
+if [ $# -eq 0 ] && grep --quiet restoring "$lock" 2>/dev/null && ! flock --nonblock "$lock" true; then
+    echo "A backup is being restored. Start Nanocrew again once that's done." >&2
+    exit 1
+fi
+
+# A restore puts its key in place right after its database. If it was killed in between, finish that.
+ready=storage/app/.restoring
+if [ -s "$ready/app.key" ] && [ ! -e "$ready/database.sqlite" ]; then
+    mv "$ready/app.key" storage/app/app.key
+fi
+
 # Without an APP_KEY, make one the first time and keep it. Saved provider keys can't be read without it.
 if [ -z "${APP_KEY:-}" ]; then
     key=storage/app/app.key

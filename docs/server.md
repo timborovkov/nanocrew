@@ -1,0 +1,128 @@
+# Run Nanocrew on a server
+
+You need a server with [Docker](https://docs.docker.com/engine/install/), and a domain that points to it. Ports 80 and 443 must be open. Do these steps before you start Nanocrew for the first time, so that nobody else can claim it.
+
+> [!WARNING]
+> Nanocrew uses the server's Docker, and that amounts to root on the server. Someone who breaks into Nanocrew has the whole machine. Give it a server of its own, without anything else you care about.
+
+## Set it up
+
+```sh
+mkdir nanocrew && cd nanocrew
+curl -fsSLO https://raw.githubusercontent.com/timborovkov/nanocrew/main/compose.yaml
+(umask 077 && echo "SIGN_UP_CODE=$(openssl rand -hex 16)" > .env)
+```
+
+Add your domain to `.env`:
+
+```sh
+APP_URL=https://nanos.example.com
+COMPOSE_PROFILES=https
+```
+
+`COMPOSE_PROFILES=https` also starts [Caddy](https://caddyserver.com), which gets a certificate for that domain and renews it. Then:
+
+```sh
+docker compose up --detach --wait
+```
+
+Open your domain and sign up with the code from `.env`. The first account owns the install. After that the code no longer matters, and nobody else can sign up.
+
+Nanocrew itself is only published on `127.0.0.1`. Keep it that way: Docker opens the ports it publishes past firewalls like `ufw`.
+
+## Settings
+
+Put them in `.env`, and run `docker compose up --detach --wait` again.
+
+| Setting                                              | What it does                                                                                                        |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `APP_URL`                                            | The address people open. Webhook addresses start with it, and with `https://` the login cookie is only sent safely. |
+| `SIGN_UP_CODE`                                       | What the first person has to enter to sign up.                                                                      |
+| `ALLOW_REGISTRATION`                                 | `true` lets anyone who finds the page sign up. Turn it on, let your people sign up, and take it out again.          |
+| `TRUSTED_PROXIES`                                    | The proxies in front, if you use your own instead of the Caddy that comes with it.                                  |
+| `NANOCREW_VERSION`                                   | The version to run, like `0.1.0`. Without it you get the newest one.                                                |
+| `NANOCREW_PORT`                                      | The port on `127.0.0.1`, if 8000 is taken.                                                                          |
+| `DOCKER_SOCKET`                                      | Where Docker's socket is, if not at `/var/run/docker.sock`. Rootless Docker has it elsewhere.                       |
+| `SANDBOX_IMAGE`, `SANDBOX_NETWORK`, `SANDBOX_MEMORY` | What nanos' computers are like. See [the README](../README.md#give-nanos-more-tools).                               |
+| `ANTHROPIC_API_KEY`                                  | A model for everyone on the install. You can also connect one in Settings, under Models.                            |
+
+`APP_KEY` isn't in the list. Nanocrew makes one on its first start and keeps it with its data.
+
+### Your own proxy
+
+Leave `COMPOSE_PROFILES` out, and let your proxy pass requests on to `127.0.0.1:8000`. To Nanocrew they come from Docker's gateway, so set:
+
+```sh
+TRUSTED_PROXIES=10.213.47.1
+```
+
+Without it, everyone seems to have the same address, and one person guessing webhook keys counts for all who guess. Nanocrew believes what these addresses say about where a request comes from, so list only your own.
+
+If something on your network already uses `10.213.47.0/24`, change the addresses at the end of `compose.yaml`, and Caddy's.
+
+## Nanos with internet access
+
+Nanos start out offline. If you connect them to the internet, they can also reach the server, everything on its private network, and on a cloud server the address `169.254.169.254`, which can hand out the server's credentials. So give them a network of their own first, and block those.
+
+1. Make the network. Nanos on it can't reach each other:
+
+    ```sh
+    docker network create nanos \
+        --opt com.docker.network.bridge.name=nanos0 \
+        --opt com.docker.network.bridge.enable_icc=false
+    ```
+
+2. Save this as `/usr/local/sbin/nanos-firewall`, and make it executable with `sudo chmod 755 /usr/local/sbin/nanos-firewall`:
+
+    ```sh
+    #!/bin/sh
+    # Keeps nanos off this server and its private networks. They can still reach the internet.
+    set -eu
+
+    iptables -N NANOS 2>/dev/null || iptables -F NANOS
+    for network in 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16; do
+        iptables -A NANOS -d "$network" -j DROP
+    done
+
+    iptables -C DOCKER-USER -i nanos0 -j NANOS 2>/dev/null || iptables -I DOCKER-USER -i nanos0 -j NANOS
+    iptables -C INPUT -i nanos0 -j DROP 2>/dev/null || iptables -I INPUT -i nanos0 -j DROP
+    ```
+
+    If your private network uses other addresses, add them to the list.
+
+3. Save this as `/etc/systemd/system/nanos-firewall.service`, so the rules are back after a restart:
+
+    ```ini
+    [Unit]
+    After=docker.service
+    Requires=docker.service
+    PartOf=docker.service
+
+    [Service]
+    Type=oneshot
+    RemainAfterExit=yes
+    ExecStart=/usr/local/sbin/nanos-firewall
+
+    [Install]
+    WantedBy=docker.service
+    ```
+
+    Then `sudo systemctl enable --now nanos-firewall`.
+
+4. Check it. The first command has to print a page, and the second has to fail:
+
+    ```sh
+    docker run --rm --network nanos busybox wget -T 5 -qO- http://example.com
+    docker run --rm --network nanos busybox wget -T 5 -qO- http://$(hostname -I | cut -d' ' -f1):22
+    ```
+
+5. Only now, set `SANDBOX_NETWORK=nanos` in `.env`, and run `docker compose up --detach --wait`.
+
+This is for Docker's usual `iptables` rules and IPv4. If you turned on IPv6 for Docker's networks, or told Docker to use `nftables`, you need the same rules there. Reloading another firewall can remove these, so check again after you change one.
+
+## Look after it
+
+- `docker compose logs --follow nanocrew` shows what it's doing.
+- `docker compose down` stops it and keeps everything. Adding `--volumes` deletes the database, the key and the backups.
+- Nanos' computers are containers and volumes of their own, called `nanocrew-` and an ID. `docker compose down` leaves them alone.
+- [Back it up](backups.md), and [update it](updates.md).

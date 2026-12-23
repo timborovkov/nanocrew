@@ -20,6 +20,9 @@ async fn restore(
     /// Leave out the nanos' own files.
     #[arg(long)]
     without_workspaces: bool,
+    /// Switch every routine off, for when the install you're copying keeps running.
+    #[arg(long)]
+    pause_routines: bool,
     /// The most the files in the backup may take up together.
     #[arg(long, value_name = "GB", default_value_t = 100)]
     max_gb: u64,
@@ -35,6 +38,7 @@ async fn restore(
     let options = Restore {
         replace,
         without_workspaces,
+        pause_routines,
         max_bytes: max_gb.saturating_mul(1_000_000_000),
     };
 

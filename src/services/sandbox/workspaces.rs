@@ -75,7 +75,7 @@ impl Workspaces {
         Ok(())
     }
 
-    /// Put files into a nano's volume, which is made if it isn't there.
+    /// Put files into a new volume.
     pub fn unpack(&self, name: &str, files: File) -> laravel::Result<()> {
         let status = self
             .helper(name, "", &["CHOWN", "DAC_OVERRIDE", "FOWNER"])

@@ -27,6 +27,9 @@ services:
             # Nanocrew makes each nano's container with this. Whoever controls it controls the whole
             # machine, the same as root.
             - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+        # For a model server on this machine, like Ollama: http://host.docker.internal:11434/v1
+        extra_hosts:
+            - host.docker.internal:host-gateway
         init: true
         restart: unless-stopped
         # Nanos get 20 seconds to finish what they're doing. The rest goes on after the next start.

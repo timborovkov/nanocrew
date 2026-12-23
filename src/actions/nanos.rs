@@ -36,7 +36,7 @@ pub struct Edit {
 
 pub async fn hire(user: &User, profile: Profile) -> laravel::Result<Nano> {
     let conversation_id = laravel::str::uuid7().to_string();
-    let sandbox = format!("nanocrew-{}", laravel::str::uuid7());
+    let sandbox = new_sandbox();
 
     db::transaction(async |_tx| {
         let nano = create!(Nano {
@@ -56,6 +56,11 @@ pub async fn hire(user: &User, profile: Profile) -> laravel::Result<Nano> {
         Ok(nano)
     })
     .await
+}
+
+/// A name for a nano's container and volume. `backups` only takes names like this.
+pub fn new_sandbox() -> String {
+    format!("nanocrew-{}", laravel::str::uuid7())
 }
 
 pub async fn open_conversation(nano: &Nano) -> laravel::Result<()> {
