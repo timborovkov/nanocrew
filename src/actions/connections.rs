@@ -456,23 +456,38 @@ pub async fn check_without(server: &McpServer, rejected: Option<&str>) -> larave
 /// Remember whether a server works, and which tools it has.
 pub async fn record(server: &McpServer, opened: Result<&Session, Failure>) -> laravel::Result<()> {
     let failure = opened.as_ref().err();
-    let needs_sign_in = failure == Some(&Failure::NeedsSignIn);
-    let problem = failure.map(|failure| failure.explain(&server.name));
-    // A sign-in that was replaced meanwhile says nothing about the new one...
-    let current = || {
-        McpServer::query()
+    let shown = db::transaction(async |_tx| {
+        // A sign-in that was replaced meanwhile says nothing about the new one...
+        let current = McpServer::query()
             .filter(McpServer::id.eq(server.id))
             .filter(McpServer::version.eq(&server.version))
-    };
-    let before = current().first().await?;
-    let updated = current()
-        .update()
-        .needs_sign_in(needs_sign_in)
-        .problem(problem.clone())
-        .checked_at(Some(laravel::now().timestamp()))
+            .first()
+            .await?;
+        let Some(mut current) = current else {
+            return Ok(None);
+        };
+        let before = (current.needs_sign_in, current.problem.clone());
+        let after = match failure {
+            // Another check may have found that out while this one only heard nothing...
+            Some(failure) if before.0 && !failure.says_about_sign_in() => before.clone(),
+            _ => (
+                failure == Some(&Failure::NeedsSignIn),
+                failure.map(|failure| failure.explain(&server.name)),
+            ),
+        };
+
+        update!(current {
+            needs_sign_in: after.0,
+            problem: after.1.clone(),
+            checked_at: Some(laravel::now().timestamp()),
+        })
         .await?;
 
-    if before.is_some_and(|before| (before.needs_sign_in, before.problem) != (needs_sign_in, problem)) {
+        Ok(Some(before != after))
+    })
+    .await?;
+
+    if shown == Some(true) {
         tell(server).await?;
     }
 
@@ -481,7 +496,7 @@ pub async fn record(server: &McpServer, opened: Result<&Session, Failure>) -> la
     }
 
     match opened {
-        Ok(session) if updated == 1 => keep_tools(server.id, &session.tools).await,
+        Ok(session) if shown.is_some() => keep_tools(server.id, &session.tools).await,
         _ => Ok(()),
     }
 }

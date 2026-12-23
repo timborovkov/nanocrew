@@ -15,7 +15,7 @@ use app::models::{
     ToolRule, Trigger, User, When,
 };
 use app::services::feed::{Feed, FeedEvent};
-use app::services::mcp::MAX_TOOLS;
+use app::services::mcp::{Failure, MAX_TOOLS};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::owner;
@@ -1660,6 +1660,42 @@ async fn a_sign_in_that_ended_asks_for_a_new_one(app: Application) -> laravel::R
     assert_eq!(server.requests("/register").len(), 1);
     assert_eq!(McpServer::query().count().await?, 1);
     assert!(!saved().await?.needs_sign_in);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_sign_in_that_ended_is_not_forgotten(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = FakeServer::start().await;
+    let connected = signed_in(&app, &user, &server, 3600).await?;
+
+    // Two need it at once. One hears that it ended, and the other only that something's wrong...
+    server
+        .change()
+        .grants
+        .extend([(400, json!({ "error": "invalid_grant" })), (500, json!({}))]);
+    server.change().token_delay = Duration::from_millis(100);
+    app.travel(2.hours());
+    let (one, other) = tokio::join!(connections::check(&connected), connections::check(&connected));
+    let failures = [one?.err(), other?.err()];
+    assert!(failures.contains(&Some(Failure::NeedsSignIn)) && failures.contains(&Some(Failure::Status(500))));
+
+    let after = saved().await?;
+    assert!(after.needs_sign_in);
+    assert!(after.problem.expect("a problem").contains("sign in again"));
+
+    // Whatever is wrong later, the sign-in still ended...
+    connections::record(&connected, Err(Failure::TimedOut)).await?;
+    assert!(saved().await?.needs_sign_in);
+
+    // ...until the service lets it in again.
+    server.change().token = None;
+    server.change().token_delay = Duration::ZERO;
+    server.change().grants.push_back(grant("second", 3600));
+    assert!(connections::check(&connected).await?.is_ok());
+    let after = saved().await?;
+    assert_eq!((after.needs_sign_in, after.problem), (false, None));
 
     Ok(())
 }
