@@ -379,7 +379,7 @@ async fn a_nanos_own_files_come_back_as_they_were() -> laravel::Result<()> {
         .command("backup")
         .await
         .assert_successful()
-        .assert_error_output_contains("files of 1 nanos");
+        .assert_error_output_contains("files are in it: 1");
     let backup = install.only_backup();
     // The hole in the big file takes no room...
     assert!(fs::metadata(&backup)?.len() < 10_000_000);
@@ -408,9 +408,15 @@ async fn a_nanos_own_files_come_back_as_they_were() -> laravel::Result<()> {
 
     install.restart();
 
-    // One that was killed left a volume behind, and a copy of the backup...
+    // One that was killed left a volume behind, a container that holds on to it, and a copy of the backup...
     let left = format!("nanocrew-{}", laravel::str::uuid7());
-    docker(&["volume", "create", &left]);
+    docker(&[
+        "create",
+        "--volume",
+        &format!("{left}:/workspace"),
+        "debian:trixie-slim",
+        "true",
+    ]);
     fs::create_dir(install.at("app/.unfinished-1"))?;
     fs::write(
         install.at("app/.unfinished-1/volumes"),

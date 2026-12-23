@@ -97,11 +97,29 @@ impl Workspaces {
         Ok(())
     }
 
-    /// Delete a nano's container and volume, if there are any.
+    /// Delete a nano's volume and every container that uses it, if there are any. Besides the nano's own,
+    /// that's one which was unpacking when a restore was killed.
     pub fn remove(&self, name: &str) -> laravel::Result<()> {
-        for arguments in [["rm", "--force", name].as_slice(), &["volume", "rm", "--force", name]] {
+        let users = Command::new("docker")
+            .args(["ps", "--all", "--quiet", "--filter", &format!("volume={name}")])
+            .stderr(Stdio::inherit())
+            .output()
+            .map_err(|error| unavailable(&error))?;
+
+        if !users.status.success() {
+            return Err(unavailable(&users.status));
+        }
+
+        let users = String::from_utf8_lossy(&users.stdout).into_owned();
+        let containers: Vec<&str> = [name].into_iter().chain(users.split_whitespace()).collect();
+
+        for (arguments, names) in [
+            (["rm", "--force"].as_slice(), containers.as_slice()),
+            (&["volume", "rm", "--force"], &[name]),
+        ] {
             let status = Command::new("docker")
                 .args(arguments)
+                .args(names)
                 .stdout(Stdio::null())
                 .status()
                 .map_err(|error| unavailable(&error))?;
