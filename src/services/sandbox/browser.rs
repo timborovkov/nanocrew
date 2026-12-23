@@ -2,9 +2,12 @@ use std::sync::Arc;
 use std::sync::PoisonError;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use laravel::http::client::reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::docker::{Docker, unavailable};
 use super::screen::SCREEN;
@@ -114,6 +117,70 @@ pub struct Page {
     /// What a pop-up asked. It's always turned down, so it can't agree to anything by itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dismissed: Option<String>,
+}
+
+/// What kind of controls hold something that a click may send.
+const FIELDS: [&str; 10] = [
+    "textbox",
+    "searchbox",
+    "combobox",
+    "listbox",
+    "option",
+    "checkbox",
+    "radio",
+    "switch",
+    "slider",
+    "spinbutton",
+];
+
+/// The page that's open, with what's on it to click or type in.
+pub struct OpenPage {
+    address: String,
+    title: String,
+    controls: String,
+}
+
+/// What a page was like when a nano asked to use something on it, to tell later whether that's still
+/// what it was. Only hashes, because a page may be private.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageMark {
+    page: String,
+    target: String,
+    fields: String,
+}
+
+impl OpenPage {
+    /// Nothing if what the nano wants to use isn't there.
+    pub fn mark(&self, reference: &str) -> Option<PageMark> {
+        let reference = reference.trim_start_matches('@');
+        let marks = [format!("ref={reference}]"), format!("ref={reference},")];
+        let lines = || self.controls.lines().map(str::trim);
+        let target: Vec<_> = lines()
+            .filter(|line| marks.iter().any(|mark| line.contains(mark)))
+            .collect();
+        let fields: Vec<_> = lines()
+            .filter(|line| {
+                let role = line.trim_start_matches("- ").split([' ', ':']).next();
+
+                role.is_some_and(|role| FIELDS.contains(&role))
+            })
+            .collect();
+
+        (!target.is_empty()).then(|| PageMark {
+            page: digest(&[&self.address, &self.title, &self.controls]),
+            target: digest(&target),
+            fields: digest(&fields),
+        })
+    }
+}
+
+impl PageMark {
+    /// Pages also change by themselves: a counter, an ad, an address that keeps up. That's no reason to
+    /// turn down a yes, as long as what it's for and what the fields say are the same. Once something
+    /// else has used the browser, the whole page has to be.
+    pub fn is_still(&self, now: &Self, browser_moved: bool) -> bool {
+        self.target == now.target && self.fields == now.fields && (!browser_moved || self.page == now.page)
+    }
 }
 
 /// Something on a page, as its owner saw it when they said yes.
@@ -259,6 +326,54 @@ impl Sandbox {
         }
 
         Err(restless())
+    }
+
+    /// What's open now. Nothing if there's no page, or it can't be told. It never starts a
+    /// computer that's off, because then no page is open.
+    pub async fn page_now(&self, name: &str) -> laravel::Result<Option<OpenPage>> {
+        if let Mode::Fake(fake) = &*self.here()? {
+            let page = fake.page();
+
+            return Ok(Some(OpenPage {
+                address: page.address,
+                title: page.title,
+                controls: page.controls,
+            }));
+        }
+
+        if !self.is_running(name).await? {
+            return Ok(None);
+        }
+
+        let look = [
+            json!(["dialog", "dismiss"]),
+            json!(["get", "url"]),
+            json!(["eval", BEGAN]),
+            json!(["snapshot", "-i"]),
+            json!(["eval", WORDS]),
+            json!(["get", "url"]),
+        ];
+        let answers = self.browse(name, &look, &[]).await?;
+
+        let [_, before, began, controls, words, after] = answers.as_slice() else {
+            return Ok(None);
+        };
+        let address = before.text("url");
+        let words = words.value();
+        let title = words.and_then(|words| words["title"].as_str());
+        // It may have moved on while it was read...
+        let is_whole = controls.success
+            && began.value().is_some()
+            && words.is_some_and(|words| words["url"] == address.as_str() && Some(&words["began"]) == began.value())
+            && after.text("url") == address;
+
+        Ok(title
+            .filter(|_| is_whole && !address.is_empty() && address != "about:blank")
+            .map(|title| OpenPage {
+                address: address.clone(),
+                title: title.to_owned(),
+                controls: controls.text("snapshot"),
+            }))
     }
 
     /// Click or type in something on the page, and read what it became.
@@ -466,6 +581,10 @@ impl Sandbox {
 /// A script that uses the browser.
 pub(super) fn using_browser(script: &str) -> String {
     format!("{SCREEN}\n{PREPARE}\n{script}")
+}
+
+fn digest(parts: &[&str]) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(json!(parts).to_string()))
 }
 
 fn restless() -> laravel::Error {

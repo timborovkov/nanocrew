@@ -391,23 +391,29 @@ async fn an_approval_from_the_chat_does_not_expire(app: Application) -> laravel:
 async fn stopping_a_routine_leaves_other_work_alone(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(&app, false).await?;
     app.swap(Sandbox::fake());
-    let fake = NanoAgent::fake().script([lists_files()]).prevent_stray_prompts();
+    let _fake = NanoAgent::fake()
+        .script([lists_files()])
+        .script([lists_files()])
+        .prevent_stray_prompts();
     let routine = plan(&app, &user, &nano, daily()).await?;
     let url = format!("/routines/{}/run", routine.id);
 
+    // What the owner asked for waits too, and the routine's own step isn't the latest any more...
     app.post(&url).acting_as(&user).await.assert_redirect();
     settle(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
     settle(&nano).await?;
-    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting, RunStatus::Queued]);
-
-    drop(fake);
-    let _fake = NanoAgent::fake().reply("Hello!").prevent_stray_prompts();
+    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting, RunStatus::Waiting]);
+    let cards = chat(&nano).await?["cards"].clone();
 
     app.delete(&url).acting_as(&user).await.assert_redirect();
     settle(&nano).await?;
 
-    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped, RunStatus::Completed]);
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped, RunStatus::Waiting]);
+    let chat = chat(&nano).await?;
+    assert_eq!(chat["cards"], json!([cards[1]]));
+    assert_eq!(chat["entries"][1]["denied"], true);
+    assert_eq!(chat["entries"][3]["output"], Value::Null);
 
     Ok(())
 }
@@ -683,8 +689,8 @@ async fn setting_up_a_routine_needs_a_yes_once_outside_content_came_in(app: Appl
 
     // A webhook's words are from outside, so this one waits, and not for ever...
     assert_eq!(statuses(&nano).await?, [RunStatus::Completed, RunStatus::Waiting]);
-    assert_eq!(chat(&nano).await?["approvals"][0]["tool"], "create_routine");
-    assert_eq!(chat(&nano).await?["approval_offer"], Value::Null);
+    assert_eq!(chat(&nano).await?["cards"][0]["questions"][0]["tool"], "create_routine");
+    assert_eq!(chat(&nano).await?["cards"][0]["offer"], Value::Null);
     app.travel(31.minutes());
     app.tick("expire-approvals").await?;
     settle(&nano).await?;
