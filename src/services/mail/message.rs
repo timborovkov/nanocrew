@@ -4,7 +4,9 @@ use std::time::{Duration, Instant};
 use laravel::time::Timestamp;
 use mail_parser::{HeaderForm, Message, MessageParser, MessagePart, PartFlags, PartId};
 use url::Host;
+use url::quirks::domain_to_unicode;
 
+use super::layout::Layout;
 use crate::actions::uploads::safe_name;
 use crate::services::page_text;
 
@@ -26,8 +28,8 @@ const MAX_VALUES: usize = 20_000;
 pub const MAX_TEXT: usize = 100_000;
 
 /// How much HTML is read to find that text.
-const MAX_HTML: usize = 2 * 1024 * 1024;
-const READ_HTML_FOR: Duration = Duration::from_secs(20);
+pub(super) const MAX_HTML: usize = 2 * 1024 * 1024;
+pub(super) const READ_HTML_FOR: Duration = Duration::from_secs(20);
 
 const MAX_SUBJECT: usize = 1_000;
 const MAX_NAME: usize = 200;
@@ -101,6 +103,11 @@ pub struct Attachment {
 }
 
 /// A mail as it was read. Nothing in it is proven until `verify::sender` says so.
+///
+/// `Verdict::Verified` then covers `from`, `to`, `cc`, `subject`, `sent_at`, `text`, `is_cut` and
+/// `attachments`: they're what the sender's domain signed. Only a `Cc` line that the signature leaves
+/// out can be missing. It never covers `unproven`. What a mail answers is in `Proof::thread`, and
+/// `Reply-To` isn't read at all, so always answer `from`.
 #[derive(Debug)]
 pub struct Mail {
     /// None if it doesn't name exactly one sender, in a way that every program reads alike.
@@ -111,20 +118,34 @@ pub struct Mail {
     pub subject: String,
     /// When its sender says they wrote it.
     pub sent_at: Option<Timestamp>,
-    /// These have their angle brackets and nothing that could break a line, so they can go into the
-    /// head of a reply as they are.
-    pub message_id: Option<String>,
-    pub in_reply_to: Option<String>,
-    /// The newest ones, which come last.
-    pub references: Vec<String>,
-    pub kind: Kind,
     /// Exactly what a nano reads, so it's also what the chat must show.
     pub text: String,
     /// There was more text than this.
     pub is_cut: bool,
     pub attachments: Vec<Attachment>,
+    pub unproven: Unproven,
     pub(super) head: Head,
+    pub(super) layout: Layout,
     message: Message<'static>,
+}
+
+/// What a mail says about itself that a signature often leaves out. Anyone who has a verified mail
+/// could have changed it, and it's still verified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unproven {
+    /// Good enough to not answer a mail. That it's `Personal` is no reason to trust it more.
+    pub kind: Kind,
+    pub thread: Thread,
+}
+
+/// Which mail this is, and which it answers. All have their angle brackets and nothing that could
+/// break a line, so they can go into the head of a reply as they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Thread {
+    pub message_id: Option<String>,
+    pub in_reply_to: Option<String>,
+    /// The newest ones, which come last.
+    pub references: Vec<String>,
 }
 
 impl Mail {
@@ -166,13 +187,11 @@ impl Mail {
             cc: mailboxes(&head, raw, "cc"),
             subject: head.only(raw, "subject").map(subject).unwrap_or_default(),
             sent_at: head.only(raw, "date").and_then(date),
-            message_id: head.only(raw, "message-id").and_then(|value| ids(value, 1).pop()),
-            in_reply_to: head.only(raw, "in-reply-to").and_then(|value| ids(value, 1).pop()),
-            references: head
-                .only(raw, "references")
-                .map(|value| ids(value, MAX_REFERENCES))
-                .unwrap_or_default(),
-            kind: kind(&head, raw, &message, from.as_ref()),
+            unproven: Unproven {
+                kind: kind(&head, raw, &message, from.as_ref()),
+                thread: Thread::read(&head, raw, |_| true),
+            },
+            layout: Layout::of(&message, raw.get(head.body..).unwrap_or_default()),
             attachments: attachments(&message),
             from,
             text,
@@ -193,6 +212,24 @@ impl Mail {
             .part(file.part)
             .map(|part| content(&part).into_owned())
             .unwrap_or_default()
+    }
+}
+
+impl Thread {
+    /// Only from those lines that count.
+    pub(super) fn read(head: &Head, raw: &[u8], counts: impl Fn(&str) -> bool) -> Self {
+        let read = |name: &str, max| {
+            head.only(raw, name)
+                .filter(|_| counts(name))
+                .map(|value| ids(value, max))
+                .unwrap_or_default()
+        };
+
+        Self {
+            message_id: read("Message-ID", 1).pop(),
+            in_reply_to: read("In-Reply-To", 1).pop(),
+            references: read("References", MAX_REFERENCES),
+        }
     }
 }
 
@@ -310,8 +347,11 @@ impl Head {
     }
 
     /// The value of something a mail may only have once. With two, nobody can say which one counts.
-    fn only<'h>(&'h self, raw: &'h [u8], name: &'h str) -> Option<&'h [u8]> {
-        let mut found = self.all(raw, name);
+    fn only<'h>(&'h self, raw: &'h [u8], name: &str) -> Option<&'h [u8]> {
+        let mut found = self
+            .fields
+            .iter()
+            .filter(|field| field.name(raw).eq_ignore_ascii_case(name.as_bytes()));
         let first = found.next()?;
 
         found.next().is_none().then(|| first.value(raw))
@@ -328,7 +368,7 @@ impl Head {
 /// maybe with a name, counts as none.
 fn only_mailbox(value: &[u8]) -> Option<Mailbox> {
     let plain = without_quotes(std::str::from_utf8(value).ok()?)?;
-    let plain = plain.trim();
+    let plain = plain.trim_ascii();
     let address = match plain.split_once('<') {
         Some((_, rest)) => rest.strip_suffix('>')?,
         None => plain,
@@ -407,7 +447,7 @@ impl Mailbox {
 
 /// An address in the one way we write it. None if it isn't a plain one.
 fn normalize(address: &str) -> Option<String> {
-    let (local, domain) = address.trim().rsplit_once('@')?;
+    let (local, domain) = address.trim_ascii().rsplit_once('@')?;
     let is_plain = |char: char| {
         if char.is_ascii() {
             char.is_ascii_alphanumeric() || "!#$%&'*+-/=?^_`{|}~.".contains(char)
@@ -421,7 +461,8 @@ fn normalize(address: &str) -> Option<String> {
         return None;
     }
 
-    Some(format!("{}@{}", local.to_lowercase(), normalize_domain(domain)?))
+    // Only plain letters, because a Kelvin sign would become a `k`...
+    Some(format!("{}@{}", local.to_ascii_lowercase(), normalize_domain(domain)?))
 }
 
 /// A domain as DNS has it, so that two are the same exactly if this is.
@@ -432,9 +473,16 @@ pub(super) fn normalize_domain(domain: &str) -> Option<String> {
         return None;
     }
 
-    let Ok(Host::Domain(domain)) = Host::parse(domain) else {
+    let written = domain;
+    let Ok(Host::Domain(domain)) = Host::parse(written) else {
         return None;
     };
+
+    // DNS turns wide letters and the like into plain ones, so one has to be written as it reads...
+    if !written.is_ascii() && domain_to_unicode(&domain) != written.to_ascii_lowercase() {
+        return None;
+    }
+
     let is_label = |label: &str| {
         (1..=63).contains(&label.len())
             && label
@@ -496,9 +544,11 @@ fn kind(head: &Head, raw: &[u8], message: &Message, from: Option<&Mailbox>) -> K
         })
     };
     let local = from.map_or("", |from| from.address.split('@').next().unwrap_or_default());
-    let is_report = [("multipart", "report"), ("message", "delivery-status")]
-        .iter()
-        .any(|(kind, subtype)| message.is_content_type(kind, subtype));
+    let is_report = message.is_content_type("multipart", "report")
+        || message.root().parts().any(|part| {
+            part.is_content_type("message", "delivery-status")
+                || part.is_content_type("message", "disposition-notification")
+        });
 
     if is_report
         || has("x-failed-recipients")
@@ -583,7 +633,9 @@ fn join<'m>(parts: impl Iterator<Item = MessagePart<'m>>) -> (String, bool) {
 fn attachments(message: &Message) -> Vec<Attachment> {
     message
         .root()
-        .attachments()
+        .parts()
+        // A picture between the texts is one too...
+        .filter(|part| part.is_attachment() || !part.is_text() && !part.is_multipart())
         .map(|part| {
             let media_type = part
                 .content_type()
@@ -605,7 +657,10 @@ fn attachments(message: &Message) -> Vec<Attachment> {
                     Some(_) => part.raw_body().len(),
                     None => part.decoded_len(),
                 },
-                inline: part.is_inline(),
+                inline: match part.content_disposition() {
+                    Some(kind) => kind.ctype().eq_ignore_ascii_case("inline"),
+                    None => part.content_id().is_some(),
+                },
                 part: part.id(),
             }
         })
@@ -673,11 +728,14 @@ mod tests {
         assert_eq!(mail.cc[0].address, "grace@example.org");
         assert_eq!(mail.subject, "Ü long subject");
         assert_eq!(mail.sent_at.expect("a date").to_string(), "2026-12-01T10:00:00Z");
-        assert_eq!(mail.message_id.as_deref(), Some("<two@example.com>"));
-        assert_eq!(mail.in_reply_to.as_deref(), Some("<one@example.net>"));
-        assert_eq!(mail.references, ["<zero@example.net>", "<one@example.net>"]);
+        assert_eq!(mail.unproven.thread.message_id.as_deref(), Some("<two@example.com>"));
+        assert_eq!(mail.unproven.thread.in_reply_to.as_deref(), Some("<one@example.net>"));
+        assert_eq!(
+            mail.unproven.thread.references,
+            ["<zero@example.net>", "<one@example.net>"]
+        );
         assert_eq!((mail.text.as_str(), mail.is_cut), ("Grüße\nAda", false));
-        assert_eq!(mail.kind, Kind::Personal);
+        assert_eq!(mail.unproven.kind, Kind::Personal);
 
         let [pdf, inner] = mail.attachments.as_slice() else {
             panic!("{:?}", mail.attachments)
@@ -789,6 +847,39 @@ mod tests {
     }
 
     #[test]
+    fn letters_that_turn_into_others_make_no_address() {
+        // A Kelvin sign, a long s, a dotted capital I, wide letters, and spaces that aren't plain ones...
+        for odd in [
+            "\u{212a}arl@example.com",
+            "ada@\u{212a}arl.example.com",
+            "ada@example\u{ff0e}com",
+            "ada@\u{ff45}xample.com",
+            "ada@example.\u{24d2}om",
+            "\u{a0}ada@example.com",
+            "ada@example.com\u{3000}",
+            "ada@\u{17f}ub.example.com",
+            "ada@b\u{fc}\u{212a}her.example",
+            "ada@B\u{dc}CHER.example",
+        ] {
+            let address = from(odd).map(|from| from.1);
+            assert!(
+                address.as_deref().is_none_or(|address| !address.is_ascii()),
+                "{odd:?} became {address:?}"
+            );
+        }
+
+        // They stay what they are...
+        assert_eq!(
+            from("\u{d6}@example.com").map(|from| from.1).as_deref(),
+            Some("\u{d6}@example.com")
+        );
+        assert_eq!(
+            from("KARL@example.com").map(|from| from.1).as_deref(),
+            Some("karl@example.com")
+        );
+    }
+
+    #[test]
     fn html_is_read_without_what_nobody_sees() {
         let html = |body: &str| read(format!("{HEAD}Content-Type: text/html\r\n\r\n{body}")).text;
 
@@ -828,13 +919,13 @@ mod tests {
             ("Content-Type: multipart/report; boundary=x", Kind::Bounce),
         ] {
             let mail = with(line);
-            assert_eq!(mail.kind, kind, "{line}");
-            assert_eq!(mail.kind.may_be_answered(), kind == Kind::Personal);
+            assert_eq!(mail.unproven.kind, kind, "{line}");
+            assert_eq!(mail.unproven.kind.may_be_answered(), kind == Kind::Personal);
         }
 
         for (sender, kind) in [("MAILER-DAEMON", Kind::Bounce), ("no-reply", Kind::Automatic)] {
             let mail = read(format!("From: {sender}@example.com\r\n\r\n"));
-            assert_eq!(mail.kind, kind, "{sender}");
+            assert_eq!(mail.unproven.kind, kind, "{sender}");
         }
     }
 
@@ -862,8 +953,8 @@ mod tests {
     fn what_goes_into_a_reply_cant_break_its_lines() {
         let mail = with("Message-ID: <a b@example.com> <c@example.com>\r\nReferences: <\u{e9}> <d\r\n e> <f> g");
 
-        assert_eq!(mail.message_id.as_deref(), Some("<c@example.com>"));
-        assert_eq!(mail.references, ["<f>"]);
+        assert_eq!(mail.unproven.thread.message_id.as_deref(), Some("<c@example.com>"));
+        assert_eq!(mail.unproven.thread.references, ["<f>"]);
         assert_eq!(
             read("From: a@example.com\r\nSubject: =?utf-8?q?a=0D=0ABcc:_b?=\r\n\r\n").subject,
             "a Bcc: b"
@@ -923,7 +1014,10 @@ mod tests {
         let mail = read(format!(
             "From: a@example.com\r\nTo: {people}\r\nReferences: {ids}\r\n\r\nHello"
         ));
-        assert_eq!((mail.references.len(), mail.to.len()), (MAX_REFERENCES, MAX_RECIPIENTS));
+        assert_eq!(
+            (mail.unproven.thread.references.len(), mail.to.len()),
+            (MAX_REFERENCES, MAX_RECIPIENTS)
+        );
 
         let mail = with(&format!("X: 1\r\n\r\n{}", "é".repeat(MAX_TEXT)));
         assert!(mail.is_cut && mail.text.len() <= MAX_TEXT, "{}", mail.text.len());

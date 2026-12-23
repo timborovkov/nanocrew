@@ -31,7 +31,7 @@ pub struct PageText {
 pub fn read(html: &str, address: &Url, until: Instant) -> Option<PageText> {
     let Reader {
         title, main, body, all, ..
-    } = go_through(html, address, until)?;
+    } = go_through(html, address, MAX_LINKS, until)?;
     let enough = |text: &Text| text.out.len() >= MIN_CHARS;
     let text = if enough(&main) && main.out.len() >= body.out.len() / 4 {
         main
@@ -52,15 +52,22 @@ pub fn read(html: &str, address: &Url, until: Instant) -> Option<PageText> {
 pub fn read_all(html: &str, until: Instant) -> Option<String> {
     let nowhere = Url::parse("about:blank").ok()?;
 
-    go_through(html, &nowhere, until).map(|reader| reader.all.out)
+    go_through(html, &nowhere, MAX_LINKS, until).map(|reader| reader.all.out)
 }
 
-fn go_through(html: &str, address: &Url, until: Instant) -> Option<Reader> {
+/// The same, and no link says where it leads.
+pub fn read_words(html: &str, until: Instant) -> Option<String> {
+    let nowhere = Url::parse("about:blank").ok()?;
+
+    go_through(html, &nowhere, 0, until).map(|reader| reader.all.out)
+}
+
+fn go_through(html: &str, address: &Url, max_links: usize, until: Instant) -> Option<Reader> {
     let mut reader = Reader {
         base: address.clone(),
         open: Vec::new(),
         too_deep: 0,
-        links: 0,
+        links_left: max_links,
         title: Text::default(),
         main: Text::default(),
         body: Text::default(),
@@ -114,7 +121,7 @@ struct Reader {
     open: Vec<Open>,
     /// How many are open beyond `MAX_DEPTH`.
     too_deep: usize,
-    links: usize,
+    links_left: usize,
     title: Text,
     /// What the page itself calls its main part.
     main: Text,
@@ -190,13 +197,13 @@ impl Reader {
         let link = attribute(b"href")
             // One on the same page leads nowhere new...
             .filter(|to| name == b"a" && !before.hidden && !is_hidden && !to.starts_with('#'))
-            .filter(|_| self.links < MAX_LINKS)
+            .filter(|_| self.links_left > 0)
             .and_then(|to| self.resolve(&to))
             .filter(|to| ["http", "https"].contains(&to.scheme()))
             .map(String::from);
 
         if link.is_some() {
-            self.links += 1;
+            self.links_left -= 1;
             self.each(Text::start_link);
         }
 
