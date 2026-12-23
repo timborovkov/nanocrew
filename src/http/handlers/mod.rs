@@ -40,6 +40,7 @@ pub mod skill_settings;
 pub mod skill_updates;
 pub mod skill_vouches;
 pub mod skills;
+pub mod starter_skills;
 pub mod stops;
 pub mod telegram;
 pub mod telegram_accounts;
