@@ -1,11 +1,11 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::{LimitUploads, PreventRequestForgery, Throttle, Timeout};
+use laravel::http::middleware::{LimitBody, LimitUploads, PreventRequestForgery, Throttle, Timeout};
 use laravel::prelude::*;
 use laravel::session::StartSession;
 
 use crate::actions::sign_ins;
 use crate::http::handlers::{
-    approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computer_places, computers,
+    apis, approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computer_places, computers,
     connection_checks, connection_sign_ins, connection_tests, connection_tools, connections, feed, files,
     group_messages, group_stops, groups, images, invited_accounts, invites, joins, memories, messages, model_choices,
     model_connections, nanos, notifications, old_files, open_spaces, page_links, page_versions, pages, place_computers,
@@ -186,6 +186,15 @@ pub fn routes(route: &mut Router) {
             "/settings/notifications/devices/{push_subscription}",
             push_subscriptions::destroy,
         );
+
+        route.get("/settings/connections/apis/new", apis::create);
+        route
+            .middleware(Timeout::after(2.minutes()))
+            .middleware(LimitBody::bytes(apis::MAX_BODY_BYTES))
+            .group(|route| {
+                route.post("/settings/connections/apis/preview", apis::preview);
+                route.post("/settings/connections/apis", apis::store);
+            });
 
         // Someone else's server may take its time...
         route.middleware(Timeout::after(2.minutes())).group(|route| {

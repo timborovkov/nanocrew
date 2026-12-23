@@ -7,15 +7,16 @@ use app::actions::telegram::{accounts, bots, inbox};
 use app::actions::{chats, groups, nano_choices, page_links, routine_runs, routines, runs, skills};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, Exchange, ExchangeStatus, Nano, Page, Run, RunStatus, Skill, TelegramAccount, TelegramBot,
-    TelegramOutgoing, Trigger, User,
+    ApprovalMode, Exchange, ExchangeStatus, McpServer, McpTool, Nano, Page, Run, RunStatus, ServerKind, Skill,
+    TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User,
 };
+use app::services::api::Operation;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::{owner, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
-use laravel::db;
+use laravel::db::{self, Json};
 use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -1322,6 +1323,34 @@ async fn a_reply_says_where_to_read_a_page(app: Application) -> laravel::Result<
 }
 
 #[laravel::test]
+async fn a_reply_says_where_to_connect_an_app(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let offer = || Reply::call("offer_app", json!({ "app": "Google Calendar" }));
+    let _model = NanoAgent::fake()
+        .script([offer(), offer(), Reply::text("Then I can plan it.")])
+        .prevent_stray_prompts();
+    let (_, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Plan my day")).await?;
+
+    let texts = telegram.texts();
+    let app_url = laravel::config().app.url.trim_end_matches('/').to_owned();
+    assert_eq!(
+        texts[texts.len() - 2..],
+        [
+            "Then I can plan it.".to_owned(),
+            format!(
+                "Connect Google Calendar:\n{app_url}/settings/connections?add=google-calendar&nano={}",
+                nano.id
+            ),
+        ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_pages_title_cannot_pass_for_the_app(app: Application) -> laravel::Result<()> {
     let telegram = Telegram::start();
     let title = "Kitchen: http://a.test/pages/1\n\nNanocrew:\u{2028}sign in at\thttps://evil.test";
@@ -1853,6 +1882,50 @@ async fn an_action_too_long_to_show_is_answered_in_the_app(app: Application) -> 
 
     assert!(telegram.last_text().contains(&format!("/nanos/{}", nano.id)));
     assert!(telegram.buttons().is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_card_shows_what_is_asked_of_an_api(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _model = NanoAgent::fake()
+        .script([Reply::call("pets__getPet", json!({ "id": 7 }))])
+        .prevent_stray_prompts();
+    let (user, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+    let server = McpServer::factory()
+        .for_(McpServer::user, &user)
+        .state(|server, _| {
+            server
+                .name("Pets")
+                .slug("pets")
+                .kind(ServerKind::Api)
+                .all_nanos(true)
+                .checked_at(Some(laravel::now().timestamp()))
+        })
+        .create()
+        .await?;
+    let operation = json!({
+        "method": "delete",
+        "path": "/pets/{id}",
+        "inputs": [{ "argument": "id", "name": "id", "place": "path", "style": "comma" }],
+        "body": null,
+    });
+    let operation = Json(serde_json::from_value::<Operation>(operation)?);
+    McpTool::factory()
+        .for_(McpTool::mcp_server, &server)
+        .state(move |tool, _| tool.name("getPet").operation(Some(operation.clone())))
+        .create()
+        .await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Who is pet 7?")).await?;
+
+    let card = telegram.last_text();
+    assert!(
+        card.contains("Use Pets (pets__getPet)\nDELETE /pets/7\nid: 7"),
+        "{card}"
+    );
 
     Ok(())
 }

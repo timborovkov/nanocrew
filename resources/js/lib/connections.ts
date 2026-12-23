@@ -1,31 +1,92 @@
+import { reveal } from '@/lib/reveal';
 import type { Server, ServerSignIn } from '@/lib/types';
+
+/** A well-known service to pick from. The list is in `src/services/apps.rs`. */
+export interface App {
+    id: string;
+    name: string;
+    category: string;
+    about: string;
+    address: string;
+    /** The address where it only offers tools that read. */
+    read_only: string | null;
+    sign_in: ServerSignIn;
+    /** Where to get a token. */
+    token_page: string | null;
+    /** How to make an app there, if it doesn't take new ones by itself. */
+    own_app: string | null;
+    also: string[];
+}
+
+/** One from the public list, in the words of whoever added it. */
+export interface Listed {
+    id: string;
+    name: string;
+    about: string;
+    address: string;
+    sign_in: ServerSignIn;
+    header_name: string | null;
+}
+
+export type Found =
+    { kind: 'servers'; servers: Listed[] } | { kind: 'problem'; problem: string } | null;
 
 /** What the form starts with. */
 export interface Preset {
-    id: string;
+    /** The app it's for. Someone who adds a server of their own fills in everything. */
+    app?: App;
+    /** Whether it's from the public list, so nobody here has looked at it. */
+    unchecked?: boolean;
     name: string;
     address: string;
     signIn: ServerSignIn;
-    /** The address where the server only offers tools that read. */
-    readOnly?: string;
-    tokenPage?: string;
+    headerName: string;
 }
 
-const CUSTOM: Preset = { id: 'custom', name: '', address: '', signIn: 'none' };
+export const CUSTOM: Preset = { name: '', address: '', signIn: 'none', headerName: '' };
 
-export const PRESETS: Preset[] = [
-    {
-        id: 'github',
-        name: 'GitHub',
-        address: 'https://api.githubcopilot.com/mcp/',
-        readOnly: 'https://api.githubcopilot.com/mcp/readonly',
-        signIn: 'token',
-        tokenPage: 'github.com/settings/personal-access-tokens',
-    },
-    { id: 'linear', name: 'Linear', address: 'https://mcp.linear.app/mcp', signIn: 'oauth' },
-    { id: 'notion', name: 'Notion', address: 'https://mcp.notion.com/mcp', signIn: 'oauth' },
-    CUSTOM,
-];
+export function presetOf(app: App): Preset {
+    return { ...CUSTOM, app, name: app.name, address: app.address, signIn: app.sign_in };
+}
+
+export function presetOfListed({ name, address, sign_in, header_name }: Listed): Preset {
+    return {
+        unchecked: true,
+        // As long as a connection's name can be...
+        name: reveal(name).slice(0, 60),
+        address,
+        signIn: sign_in,
+        headerName: header_name ?? '',
+    };
+}
+
+/** The form a link asks for, such as the one in a chat. */
+export function askedFor(apps: App[], url: string): Preset | null {
+    const id = new URLSearchParams(url.split('?')[1]).get('add');
+    const app = apps.find((app) => app.id === id);
+
+    return app ? presetOf(app) : null;
+}
+
+/** The apps someone may mean, by category, in the order of the list. */
+export function appsFor(apps: App[], search: string): [category: string, apps: App[]][] {
+    const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+    const groups = new Map<string, App[]>();
+
+    for (const app of apps) {
+        const text = [app.name, app.category, app.about, ...app.also].join(' ').toLowerCase();
+
+        if (words.every((word) => text.includes(word))) {
+            groups.set(app.category, [...(groups.get(app.category) ?? []), app]);
+        }
+    }
+
+    return [...groups];
+}
+
+export function isConnected(app: App, servers: Pick<Server, 'address'>[]): boolean {
+    return servers.some(({ address }) => address === app.address || address === app.read_only);
+}
 
 const SIGN_INS: Record<ServerSignIn, string> = {
     none: 'No sign-in',

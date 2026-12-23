@@ -1341,6 +1341,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "make_page" => json!({ "title": "Tea", "blocks": [{ "kind": "text", "text": "Tea" }] }),
             "change_page" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
             "look_at_page" => json!({ "id": 1 }),
+            "offer_app" => json!({ "app": "Notion" }),
             "save_picture" => json!({ "address": site }),
             "use_skill" => json!({ "name": "report" }),
             "save_skill" => json!({ "name": "report", "description": "For reports.", "steps": "Go." }),

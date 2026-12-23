@@ -68,6 +68,7 @@ const TOOLS: Record<string, string> = {
     use_skill: 'Load skills',
     save_skill: 'Save skills',
     change_skill: 'Change skills',
+    offer_app: 'Offer apps to connect',
 };
 
 export function toolName(tool: string): string {

@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::actions::page_links;
 use crate::models::{ApprovalMode, Effect, Review, RuleKind, ToolRule};
+use crate::services::api::Operation;
 use crate::services::mcp::schemas::SEPARATOR;
 
 /// What a tool can do, as far as asking its owner goes.
@@ -43,7 +44,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 29] = [
+const TOOLS: [&str; 30] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -73,6 +74,7 @@ const TOOLS: [&str; 29] = [
     "use_skill",
     "save_skill",
     "change_skill",
+    "offer_app",
 ];
 
 #[derive(Serialize)]
@@ -113,6 +115,8 @@ impl Declared {
             // A page is only for its owner's eyes until they share it, which no tool can do. The ones
             // that show a page tell the gate when a stranger may have written some of it...
             "make_page" | "change_page" | "list_pages" | "look_at_page" => Self::LOOKS,
+            // It only shows its owner a card, about an app from our own list...
+            "offer_app" => Self::LOOKS,
             // Helpers only get tools that need no yes, but they do read files...
             "list_files" | "read_file" | "read_page" | "split_off" => Self::READS,
             "run_command" => Self::new(Reach::Acts, true),
@@ -181,12 +185,19 @@ pub struct Connected {
     pub is_news: bool,
     /// The nano that the work is for, if that one may not use the server itself.
     pub lent_to: Option<String>,
+    /// What it asks of an API, for a tool of one.
+    pub operation: Option<Operation>,
 }
 
 impl Connected {
     /// Names the server too, so a yes never counts for another one's tool.
     pub fn version(&self) -> String {
         format!("{}:{}", self.server_id, self.fingerprint)
+    }
+
+    /// The request that these inputs make, if it's a tool of an API.
+    pub fn request(&self, inputs: &Value) -> Option<String> {
+        Some(self.operation.as_ref()?.shown(inputs.as_object()?))
     }
 }
 
@@ -547,6 +558,7 @@ mod tests {
             review,
             is_news: false,
             lent_to: None,
+            operation: None,
         }
     }
 
