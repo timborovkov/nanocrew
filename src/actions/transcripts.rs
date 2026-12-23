@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::actions::uploads::Sent;
+use crate::ai::skills::sent_with;
 use crate::models::{Nano, Trigger};
 use crate::services::approvals::Declared;
 
@@ -35,6 +36,8 @@ pub enum Entry {
         trigger: Trigger,
         /// The routine it belongs to.
         routine: Option<String>,
+        /// The skill its owner picked for it.
+        skill: Option<String>,
         /// Someone else wrote it, and the owner passed it on.
         forwarded: bool,
         files: Vec<Sent>,
@@ -58,6 +61,23 @@ pub struct ToolUse {
     pub output: Option<ToolOutput>,
     pub failed: bool,
     pub denied: bool,
+}
+
+impl ToolUse {
+    /// The page this made, which the chat shows a card for.
+    pub fn made_page(&self) -> Option<u64> {
+        let output = self.output.as_ref().filter(|_| self.tool == "make_page")?;
+
+        page_in(output)
+    }
+}
+
+/// The page that `make_page` and `change_page` say they saved.
+pub fn page_in(output: &ToolOutput) -> Option<u64> {
+    match output {
+        ToolOutput::Json(output) => output["page"].as_u64(),
+        _ => None,
+    }
 }
 
 /// What a nano has done in the current step, before the framework saves it.
@@ -399,6 +419,7 @@ impl Transcript {
                     text: saved.said.clone(),
                     trigger: saved.trigger,
                     routine: saved.routine.clone(),
+                    skill: sent_with(&saved.said, &saved.message.text()).map(str::to_owned),
                     forwarded: saved.forwarded,
                     files: saved
                         .asked_by()
@@ -418,6 +439,7 @@ impl Transcript {
                         text: text.clone(),
                         trigger: saved.trigger,
                         routine: saved.routine.clone(),
+                        skill: None,
                         forwarded: false,
                         files: Vec::new(),
                         at: saved.at,

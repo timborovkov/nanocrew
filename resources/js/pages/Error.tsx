@@ -1,8 +1,13 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 
 import { buttonVariants } from '@/components/ui/button-variants';
 
 export default function ErrorPage({ error }: { error: { status: number; message: string } }) {
+    // Someone with a link to a page has no crew to go back to...
+    if (usePage().url.startsWith('/p/')) {
+        return <SharedPageError status={error.status} />;
+    }
+
     return (
         <main className="flex min-h-dvh flex-col items-center justify-center gap-5 px-6 text-center">
             <Head title={error.message} />
@@ -13,4 +18,27 @@ export default function ErrorPage({ error }: { error: { status: number; message:
             </Link>
         </main>
     );
+}
+
+function SharedPageError({ status }: { status: number }) {
+    const [title, advice] = whatHappened(status);
+
+    return (
+        <main className="flex min-h-dvh flex-col items-center justify-center gap-2 px-6 text-center">
+            <Head title={title} />
+            <h1 className="text-heading2 font-semibold">{title}</h1>
+            <p className="text-body text-muted-foreground">{advice}</p>
+        </main>
+    );
+}
+
+function whatHappened(status: number): [title: string, advice: string] {
+    switch (status) {
+        case 404:
+            return ['This link doesn’t work', 'Ask whoever sent it to you for a new one.'];
+        case 429:
+            return ['Too many visits', 'Try again in a minute.'];
+        default:
+            return ['Something went wrong', 'Try again in a moment.'];
+    }
 }

@@ -63,6 +63,8 @@ export interface Question {
     reason: string | null;
     /** The memory entry it changes, as the nano saw it. */
     entry: MemoryEntry | null;
+    /** The skill it changes, as the nano loaded it. */
+    skill?: SkillBefore | null;
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
     outdated: boolean;
 }
@@ -71,6 +73,16 @@ export interface MemoryEntry {
     id: number;
     text: string;
     shared: boolean;
+}
+
+export interface SkillBefore {
+    name: string;
+    description: string;
+    steps: string;
+    /** Whether all your nanos have it. */
+    shared: boolean;
+    /** The names of the other nanos that have it, when it's only for some. */
+    also?: string[];
 }
 
 export type Status = 'ready' | 'working' | 'waiting';
@@ -167,6 +179,8 @@ export interface Said {
     trigger: 'message' | 'recovery' | 'routine';
     /** The routine it belongs to. */
     routine?: string | null;
+    /** The skill its owner picked for it. */
+    skill?: string | null;
     /** Someone else wrote it, and its owner passed it on. */
     forwarded?: boolean;
     files: SentFile[];
@@ -368,6 +382,61 @@ export interface Routine {
     webhook_version: number;
     runs: RoutineRun[];
 }
+
+/** A skill to pick in a chat. */
+export interface SkillChoice {
+    name: string;
+    /** When to use it. */
+    description: string;
+}
+
+/** Where on GitHub a skill comes from, down to the commit. */
+export interface SkillSource {
+    /** As `owner/name`. */
+    repository: string;
+    branch: string | null;
+    folder: string;
+    revision: string;
+}
+
+/** Steps for one kind of task, which nanos load when they need them. */
+export interface Skill extends SkillChoice {
+    id: number;
+    active: boolean;
+    /** Whether a nano wrote it after reading something from outside, and nobody checked it. */
+    unchecked: boolean;
+    all_nanos: boolean;
+    nano_ids: number[];
+    /** The nano that last wrote it. */
+    author_id: number | null;
+    source: SkillSource | null;
+}
+
+export interface SkillFile {
+    path: string;
+    content: string;
+}
+
+/** Everything in a skill that a nano can read. */
+export interface SkillContents extends SkillChoice {
+    steps: string;
+    files: SkillFile[];
+}
+
+/** A skill on GitHub, as it is at one commit. */
+export interface SkillPreview {
+    source: SkillSource;
+    contents: SkillContents;
+    left_out: { path: string; reason: string }[];
+    /** Sent back with a yes, so it only counts for this. */
+    fingerprint: string;
+}
+
+/** What's behind a link to GitHub. */
+export type Looked =
+    | { kind: 'one'; preview: SkillPreview }
+    | { kind: 'several'; folders: string[] }
+    | { kind: 'nothing'; problem: string };
 
 export type FeedEvent =
     | { type: 'connected' }

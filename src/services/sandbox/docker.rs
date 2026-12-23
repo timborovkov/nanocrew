@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
+use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout_at};
 
 use super::CommandOutput;
@@ -22,10 +23,10 @@ const MAX_OUTPUT_BYTES: usize = 16 * 1024;
 /// For what Docker itself says, like the ID of an image.
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
 pub const MAX_ERROR_BYTES: usize = 4 * 1024;
+const LOCAL_PART_BYTES: usize = 64 * 1024;
 
 const NOT_INSTALLED: &str = "Docker isn't installed on this machine. Install it as \
     https://docs.docker.com/engine/install says, or choose another place in Settings, under Computers.";
-
 /// How long to keep waiting after `timeout` should have ended a command inside the container.
 const GRACE: Duration = Duration::from_secs(10);
 
@@ -55,7 +56,41 @@ pub struct Process {
 }
 
 /// What a command reads while it runs.
-pub type Input = Pin<Box<dyn AsyncRead + Send>>;
+pub enum Input {
+    /// Bytes that are there already, and as many as they are.
+    Whole(Pin<Box<dyn AsyncRead + Send>>),
+    /// Whatever comes, until the sender is dropped.
+    Live(mpsc::Receiver<Vec<u8>>),
+}
+
+impl Input {
+    /// What to pass on next, or nothing at the end.
+    pub async fn next(&mut self, max: usize) -> laravel::Result<Vec<u8>> {
+        let mut part = Vec::new();
+
+        match self {
+            Self::Whole(bytes) => {
+                bytes
+                    .take(max as u64)
+                    .read_to_end(&mut part)
+                    .await
+                    .map_err(unavailable)?;
+            }
+            Self::Live(messages) => {
+                part.extend(messages.recv().await.into_iter().flatten());
+
+                // Passing one on takes a moment, so what came in meanwhile goes together...
+                while part.len() < max
+                    && let Ok(more) = messages.try_recv()
+                {
+                    part.extend(more);
+                }
+            }
+        }
+
+        Ok(part)
+    }
+}
 
 pub type End = Pin<Box<dyn Future<Output = laravel::Result<Exit>> + Send>>;
 
@@ -111,7 +146,7 @@ impl Docker {
         let config = &self.config;
         // Before anything is removed, so a missing image never costs a nano the computer it has...
         let image = self.image_id(name, &config.image, start).await?;
-        let settings = format!("{image} {} {} {}", config.network, config.memory, config.cpus);
+        let settings = format!("{image} {} {} {} profile", config.network, config.memory, config.cpus);
         let format = r#"{{.State.Running}} {{index .Config.Labels "nanocrew.settings"}}"#;
 
         if let Ok(found) = self
@@ -134,6 +169,8 @@ impl Docker {
 
         start.is(Stage::Starting);
         let volume = format!("{name}:/workspace");
+        // Holds what the browser is signed in to, away from the nano's files...
+        let browser = format!("{}:/home/browser", browser_volume(name));
         let settings = format!("nanocrew.settings={settings}");
 
         self.docker(
@@ -166,6 +203,8 @@ impl Docker {
                 "no-new-privileges",
                 "--volume",
                 &volume,
+                "--volume",
+                &browser,
                 "--workdir",
                 "/workspace",
                 &config.image,
@@ -218,7 +257,8 @@ impl Docker {
         }
 
         self.docker(name, &["rm", "--force", "--volumes", name]).await?;
-        self.docker(name, &["volume", "rm", "--force", name]).await?;
+        self.docker(name, &["volume", "rm", "--force", name, &browser_volume(name)])
+            .await?;
 
         Ok(())
     }
@@ -305,7 +345,7 @@ impl Docker {
         input: &[u8],
         max_output: usize,
     ) -> laravel::Result<(Option<i32>, Vec<u8>)> {
-        let input = (!input.is_empty()).then(|| Box::pin(Cursor::new(input.to_vec())) as Input);
+        let input = (!input.is_empty()).then(|| Input::Whole(Box::pin(Cursor::new(input.to_vec()))));
         let process = self
             .start_script(name, options, limit, script, input, Some(max_output))
             .await?;
@@ -349,6 +389,21 @@ impl Docker {
         unavailable(format!(
             "The image {image} isn't on this machine and couldn't be downloaded. To get it, run: {command}"
         ))
+    }
+
+    /// Run a script that reads and writes for as long as both sides want. It may only write text, which
+    /// is all Railway passes on, and at most 8 MiB more than was read, which is all it keeps.
+    pub async fn converse(
+        &self,
+        name: &str,
+        options: &[&str],
+        (script, arguments): (&str, &[&str]),
+        input: mpsc::Receiver<Vec<u8>>,
+    ) -> laravel::Result<Process> {
+        let command = [name, "sh", "-c", script, "sh"];
+        let arguments = [&["exec", "--interactive"], options, &command, arguments].concat();
+
+        self.start(name, &arguments, Some(Input::Live(input)), None, None).await
     }
 
     async fn docker(&self, name: &str, arguments: &[&str]) -> laravel::Result<String> {
@@ -433,6 +488,10 @@ fn how_to_fix(error: laravel::Error) -> laravel::Error {
     }
 }
 
+fn browser_volume(name: &str) -> String {
+    format!("{name}-browser")
+}
+
 fn start_here(arguments: &[&str], input: Option<Input>) -> laravel::Result<Process> {
     let mut child = Command::new("docker")
         .args(arguments)
@@ -446,7 +505,10 @@ fn start_here(arguments: &[&str], input: Option<Input>) -> laravel::Result<Proce
     if let (Some(mut stdin), Some(mut input)) = (child.stdin.take(), input) {
         tokio::spawn(async move {
             // A script that gives up early closes this, and its exit code says why...
-            let _ = tokio::io::copy(&mut input, &mut stdin).await;
+            while let Ok(part) = input.next(LOCAL_PART_BYTES).await
+                && !part.is_empty()
+                && stdin.write_all(&part).await.is_ok()
+            {}
         });
     }
 

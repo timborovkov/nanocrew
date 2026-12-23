@@ -17,7 +17,7 @@ use laravel::task;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep};
 
@@ -260,7 +260,8 @@ impl Railway {
     /// Run `docker` on a machine that's awake.
     ///
     /// Without `input`, output comes in parts, each after the last was read, so it can be any size.
-    /// With it, there's no way to ask for the next part, so `max_output` has to be modest.
+    /// With it, there's no way to ask for the next part, so `max_output` has to be modest. With live
+    /// input, output is passed on as it is and has to be text.
     pub async fn docker(
         self: &Arc<Self>,
         name: &str,
@@ -273,12 +274,12 @@ impl Railway {
             return Err(unavailable("the computer is asleep"));
         }
 
-        self.execute(
-            name,
-            &docker_script(arguments, input.is_some(), limit, max_output),
-            input,
-        )
-        .await
+        let script = match &input {
+            Some(Input::Live(_)) => docker_command(arguments),
+            _ => docker_script(arguments, input.is_some(), limit, max_output),
+        };
+
+        self.execute(name, &script, input).await
     }
 
     async fn execute(self: &Arc<Self>, name: &str, script: &str, input: Option<Input>) -> laravel::Result<Process> {
@@ -544,6 +545,7 @@ struct Call {
 impl Call {
     /// Give the command its input and pass its output on, until it ends.
     async fn follow(&self, output: &mut (impl AsyncWrite + Unpin), input: Option<Input>) -> laravel::Result<Exit> {
+        let is_live = matches!(input, Some(Input::Live(_)));
         let feed = async {
             if let Some(input) = input
                 && let Err(error) = self.feed(input).await
@@ -557,23 +559,19 @@ impl Call {
         };
 
         tokio::select! {
-            exit = self.read(output) => exit,
+            exit = self.read(output, is_live) => exit,
             error = feed => Err(error),
         }
     }
 
     async fn feed(&self, mut input: Input) -> laravel::Result<()> {
-        let mut part = next_part(&mut input).await?;
-
         loop {
-            let next = next_part(&mut input).await?;
-            self.send(&part, next.is_empty()).await?;
+            let part = input.next(INPUT_PART_BYTES).await?;
+            self.send(&part, part.is_empty()).await?;
 
-            if next.is_empty() {
+            if part.is_empty() {
                 return Ok(());
             }
-
-            part = next;
         }
     }
 
@@ -589,7 +587,7 @@ impl Call {
         Ok(())
     }
 
-    async fn read(&self, output: &mut (impl AsyncWrite + Unpin)) -> laravel::Result<Exit> {
+    async fn read(&self, output: &mut (impl AsyncWrite + Unpin), is_live: bool) -> laravel::Result<Exit> {
         let mut decoder = Decoder::default();
         let mut errors = String::new();
         let mut seen = 0;
@@ -622,6 +620,11 @@ impl Call {
                 };
 
                 match serde_json::from_slice(&line).map_err(unavailable)? {
+                    Record::Stdout { seq, data } if is_live => {
+                        output.write_all(data.as_bytes()).await.map_err(unavailable)?;
+                        seen = seq;
+                        reconnects = 0;
+                    }
                     Record::Stdout { seq, data } => {
                         let (bytes, parts) = decoder.take(&data)?;
                         output.write_all(&bytes).await.map_err(unavailable)?;
@@ -701,18 +704,6 @@ impl Call {
     }
 }
 
-/// Nothing is left once this is empty.
-async fn next_part(input: &mut Input) -> laravel::Result<Vec<u8>> {
-    let mut part = Vec::new();
-    input
-        .take(INPUT_PART_BYTES as u64)
-        .read_to_end(&mut part)
-        .await
-        .map_err(unavailable)?;
-
-    Ok(part)
-}
-
 /// Lines of an answer that's still coming in. An error says whether it was only quiet for too long.
 struct Lines {
     chunks: futures_util::stream::BoxStream<'static, Result<Vec<u8>, bool>>,
@@ -763,8 +754,7 @@ impl Decoder {
 
 /// Output goes out as Base64, because the gateway only passes on text.
 fn docker_script(arguments: &[&str], has_input: bool, limit: Option<Duration>, max_output: Option<usize>) -> String {
-    let arguments: Vec<_> = arguments.iter().map(|argument| quote(argument)).collect();
-    let mut docker = format!("docker {}", arguments.join(" "));
+    let mut docker = docker_command(arguments);
 
     // A detached child can keep `docker exec` open for good. End it, so its output still arrives...
     if let Some(limit) = limit {
@@ -787,6 +777,12 @@ fn docker_script(arguments: &[&str], has_input: bool, limit: Option<Duration>, m
              printf %s \"$part\"; [ ${{#part}} = {PART_CHARS} ] || break; echo; read -r _ <&3 || exit 1; done"
         )
     }
+}
+
+fn docker_command(arguments: &[&str]) -> String {
+    let arguments: Vec<_> = arguments.iter().map(|argument| quote(argument)).collect();
+
+    format!("docker {}", arguments.join(" "))
 }
 
 fn quote(text: &str) -> String {

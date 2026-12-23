@@ -4,10 +4,17 @@ use laravel::prelude::*;
 use crate::actions::{crew, models};
 use crate::models::User;
 
+use super::is_shared_page;
+
 pub struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
+        // The same for everyone, so a page with a link can't show who's signed in...
+        if is_shared_page(request.path()) {
+            return Ok(props! { appName => laravel::config().app.name.clone() });
+        }
+
         let user = request.user::<User>().await?;
         let (crew, archived) = match &user {
             Some(user) => (crew::load(user).await?, crew::archived(user).await?),

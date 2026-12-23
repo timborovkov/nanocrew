@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 
-use super::docker::{Docker, unavailable};
+use super::docker::{Docker, Input, unavailable};
 use super::{Mode, Sandbox};
 use crate::models::Place;
 
@@ -113,7 +113,7 @@ async fn bring(
                 &[],
                 TIME_LIMIT,
                 (SCRIPT, &["unpack"]),
-                Some(Box::pin(input)),
+                Some(Input::Whole(Box::pin(input))),
                 Some(MAX_ANSWER_BYTES),
             )
             .await?;

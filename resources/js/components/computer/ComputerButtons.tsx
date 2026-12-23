@@ -50,7 +50,7 @@ export default function ComputerButtons({ nano, computer, archived, busy, visit,
                     onConfirm={() => router.delete(url, { ...visit, onSuccess: onReset })}
                 >
                     This deletes every file on it, everything installed on it, and its screenshots.
-                    Its chat and memory stay.
+                    Its browser is signed out everywhere. Its chat and memory stay.
                 </ConfirmButton>
             )}
         </>

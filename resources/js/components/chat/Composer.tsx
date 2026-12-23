@@ -4,6 +4,7 @@ import { useRef } from 'react';
 import type { ClipboardEvent, KeyboardEvent } from 'react';
 
 import Picks from '@/components/chat/Picks';
+import SkillPicker, { useSkillPicker } from '@/components/chat/SkillPicker';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { MAX_TEXT, MESSAGE_BOX } from '@/lib/message';
@@ -19,6 +20,7 @@ interface Props {
 /** Where a message is written, with its files and what's going on with the last one. */
 export default function Composer({ nano, working, message }: Props) {
     const { text, picks, sending, problem, canSend, write, add, remove, send } = message;
+    const skills = useSkillPicker(message);
     const label = `Message ${nano.name}`;
 
     return (
@@ -42,11 +44,13 @@ export default function Composer({ nano, working, message }: Props) {
                     Sending {sending}
                 </p>
             )}
+            <SkillPicker {...skills.list} />
             <div className="chat-box focus-within:border-muted-foreground">
                 {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
                 <div className="flex items-end gap-1">
                     <FileButton onFiles={add} />
                     <textarea
+                        {...skills.control}
                         id={MESSAGE_BOX}
                         rows={1}
                         aria-label={label}
@@ -55,7 +59,7 @@ export default function Composer({ nano, working, message }: Props) {
                         value={text}
                         onChange={({ target }) => write(target.value)}
                         onKeyDown={(event) => {
-                            if (isSend(event)) {
+                            if (!skills.onKey(event) && isSend(event)) {
                                 event.preventDefault();
                                 send();
                             }

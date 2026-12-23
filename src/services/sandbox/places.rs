@@ -45,13 +45,13 @@ impl Key {
             Place::Railway => Host::Railway(Arc::new(Railway::new(self.secret, self.account, client))),
         };
 
-        Mode::Docker(Docker::new(config, host))
+        Mode::Docker(Arc::new(Docker::new(config, host)))
     }
 }
 
 impl Places {
     pub fn local(config: SandboxConfig) -> Self {
-        let docker = Mode::Docker(Docker::new(config, Host::Local));
+        let docker = Mode::Docker(Arc::new(Docker::new(config, Host::Local)));
 
         Self {
             chosen: Place::Local,
