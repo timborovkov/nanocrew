@@ -1,4 +1,4 @@
-use app::http::handlers::screens::attend;
+use app::http::handlers::screens::{attend, limited};
 use app::models::{Nano, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -60,12 +60,12 @@ async fn another_site_cannot_open_a_screen_for_its_owner(app: Application) -> la
 }
 
 /// Our end of a real WebSocket, and the other one.
-async fn connection() -> (WebSocket, TcpStream) {
+async fn connection(control: bool) -> (WebSocket, TcpStream) {
     let (opened, socket) = tokio::sync::mpsc::channel(1);
     let router = Router::new().route(
         "/",
         any(async move |upgrade: WebSocketUpgrade| {
-            upgrade.on_upgrade(async move |socket| {
+            limited(upgrade, control).on_upgrade(async move |socket| {
                 let _ = opened.send(socket).await;
             })
         }),
@@ -110,7 +110,7 @@ async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Applicat
     let mut waited = Vec::new();
 
     for control in [false, true] {
-        let (mut socket, _page) = connection().await;
+        let (mut socket, _page) = connection(control).await;
 
         // The fake has no screen, so that's as far as it gets...
         assert!(attend(&mut socket, &nano, &runner, &sandbox, control).await.is_err());
@@ -136,20 +136,53 @@ async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Applicat
 
 /// A message from a browser. The mask that each one needs is zeros here, which changes nothing.
 fn framed(kind: u8, bytes: &[u8]) -> Vec<u8> {
-    let length = u8::try_from(bytes.len()).expect("a short message");
-    assert!(length < 126);
+    let [high, low] = u16::try_from(bytes.len()).expect("not too long").to_be_bytes();
 
-    [&[0x80 | kind, 0x80 | length, 0, 0, 0, 0], bytes].concat()
+    [&[0x80 | kind, 0x80 | 126, high, low, 0, 0, 0, 0], bytes].concat()
+}
+
+const BINARY: u8 = 2;
+const CLOSE: u8 = 8;
+const START: &[u8] = b"RFB 003.008\n\x01\x01";
+const KEY: &[u8] = &[4, 1, 0, 0, 0, 0, 0, 97];
+const ASK: &[u8] = &[3, 1, 0, 0, 0, 0, 5, 0, 3, 32];
+
+/// Wait until the screen heard this much, since that happens on its own time.
+async fn typed(sandbox: &Sandbox, bytes: usize) -> Vec<u8> {
+    for _ in 0..200 {
+        if sandbox.typed().len() >= bytes {
+            break;
+        }
+
+        laravel::task::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    sandbox.typed()
+}
+
+#[laravel::test]
+async fn a_watcher_who_sends_a_lot_at_once_is_cut_off(app: Application) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let nano = Nano::factory().create().await?;
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    sandbox.add_screen();
+    sandbox.start(&nano.sandbox).await?;
+    let (mut socket, mut page) = connection(false).await;
+
+    // Each part of it is harmless...
+    page.write_all(&framed(BINARY, START)).await?;
+    page.write_all(&framed(BINARY, &ASK.repeat(2_048))).await?;
+    let attended = attend(&mut socket, &nano, &runner, &sandbox, false);
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), attended).await;
+
+    assert!(ended.expect("it ends").is_ok());
+    assert_eq!(typed(&sandbox, START.len()).await, START);
+
+    Ok(())
 }
 
 #[laravel::test]
 async fn only_someone_in_control_can_type(app: Application) -> laravel::Result<()> {
-    const BINARY: u8 = 2;
-    const CLOSE: u8 = 8;
-    const START: &[u8] = b"RFB 003.008\n\x01\x01";
-    const KEY: &[u8] = &[4, 1, 0, 0, 0, 0, 0, 97];
-    const ASK: &[u8] = &[3, 1, 0, 0, 0, 0, 5, 0, 3, 32];
-
     let runner = laravel::resolve::<Runner>().await?;
     let nano = Nano::factory().create().await?;
 
@@ -160,7 +193,7 @@ async fn only_someone_in_control_can_type(app: Application) -> laravel::Result<(
         let sandbox = app.swap(Sandbox::fake_with_browser());
         sandbox.add_screen();
         sandbox.start(&nano.sandbox).await?;
-        let (mut socket, mut page) = connection().await;
+        let (mut socket, mut page) = connection(control).await;
 
         for message in [START, KEY, &[ASK, KEY].concat(), ASK] {
             page.write_all(&framed(BINARY, message)).await?;
@@ -168,14 +201,7 @@ async fn only_someone_in_control_can_type(app: Application) -> laravel::Result<(
         page.write_all(&framed(CLOSE, &[])).await?;
         attend(&mut socket, &nano, &runner, &sandbox, control).await?;
 
-        for _ in 0..200 {
-            if sandbox.typed().len() >= expected.len() {
-                break;
-            }
-
-            laravel::task::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        assert_eq!(sandbox.typed(), expected);
+        assert_eq!(typed(&sandbox, expected.len()).await, expected);
     }
 
     Ok(())

@@ -63,11 +63,6 @@ pub async fn show(
         return Err(laravel::abort_with(426, "This address is only for the live screen."));
     };
     let (opened, socket) = oneshot::channel();
-    let limit = if purpose.control {
-        MAX_MESSAGE_BYTES
-    } else {
-        MAX_WATCHERS_MESSAGE_BYTES
-    };
 
     task::spawn(async move {
         let Ok(mut socket) = socket.await else { return };
@@ -91,14 +86,22 @@ pub async fn show(
         reaches(&mut socket, Message::Close(Some(frame))).await;
     });
 
-    Ok(Response::from_http(
-        upgrade
-            .max_message_size(limit)
-            .max_frame_size(limit)
-            .on_upgrade(async move |socket| {
-                let _ = opened.send(socket);
-            }),
-    ))
+    Ok(Response::from_http(limited(upgrade, purpose.control).on_upgrade(
+        async move |socket| {
+            let _ = opened.send(socket);
+        },
+    )))
+}
+
+/// Take no longer messages than someone who's in control, or who only watches, has a reason to send.
+pub fn limited(upgrade: WebSocketUpgrade, control: bool) -> WebSocketUpgrade {
+    let limit = if control {
+        MAX_MESSAGE_BYTES
+    } else {
+        MAX_WATCHERS_MESSAGE_BYTES
+    };
+
+    upgrade.max_message_size(limit).max_frame_size(limit)
 }
 
 /// Browsers let any site open a WebSocket here, with the cookies of whoever is looking.
