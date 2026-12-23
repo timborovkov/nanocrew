@@ -7,7 +7,7 @@ Whoever runs the install, which is the first account, has a page for them: Setti
 - **Back up now** makes one right away. Nanocrew and your nanos go on working.
 - If one was due while the server was off, it's made once after the start, however many were missed. If the server stops in the middle of one, it starts that over once.
 - An old one is only deleted after a new one was made and read back. Only those the schedule made here are deleted, and only while they're the file it made. The ones you make stay, and so does any other file in the folder.
-- For each nano, up to three automatic backups are never deleted by themselves, even when they're older than those you keep: the newest one with its files, the newest from before the latest loss of its files, and the newest from before the first loss on the computer it has now. After a reset or a restore, losses from before that don't count any more. The page says why one is still there. It stays until it's none of the three, you delete it on the page, or you delete the nano.
+- For each nano, up to three automatic backups are never deleted by themselves, even when they're older than those you keep: the newest one with its files, the newest from before the latest loss of its files, and the newest from before the first loss on the computer it has now. After a reset, losses from before that don't count any more. The page says why one is still there. It stays until it's none of the three, you delete it on the page, or you delete the nano.
 - Files are lost when a nano's volume is gone and nobody reset its computer or restored a backup, such as after `docker volume prune -a`. The backup is made with what's there. The page names the nano, also when it already has a new, empty volume, and you hear of each loss once. That's only if an earlier backup has the lost files.
 - If nothing comes from Docker for five minutes, the backup fails and says so.
 - It needs room for one more than you keep. It leaves a twentieth of the disk free, from 50 MB to 2 GB, and fails rather than fill it.
@@ -76,7 +76,7 @@ It has the same key and the same connections, so it goes on where the backup was
 
 To look around first, add `--pause-routines` to `restore`. It switches every routine off, and you turn on the ones you want. Work that wasn't finished still goes on.
 
-Automatic backups stay on if they were, also with `--pause-routines`. They only write to this machine, and it's worse to believe you have some. They go on at the next time you chose, and don't make up for what was missed. Backups are never inside a backup, so the new machine starts without any. Those in the folder that are newer than the one you restored stay until you delete them.
+Automatic backups stay on if they were, also with `--pause-routines`. They only write to this machine, and it's worse to believe you have some. They go on at the next time you chose, and don't make up for what was missed. Backups are never inside a backup, so the new machine starts without any. The automatic ones that are in the folder when you restore are never deleted by themselves after that, because you may still need one of them. `restore` says where they are, and you delete them on the page.
 
 A Telegram bot should also only be used by one, or each misses some of your messages. Only one Nanocrew can use a ChatGPT sign-in, because it changes whenever it's used. If nanos can't use it after a restore, sign in again in Settings, under Models.
 

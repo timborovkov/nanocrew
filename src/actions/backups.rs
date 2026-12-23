@@ -647,6 +647,15 @@ pub async fn restore(
         )));
     }
 
+    let saved = task::spawn_blocking(saved).await?.unwrap_or_default();
+
+    if saved.iter().any(|saved| saved.automatic) {
+        warnings.push(format!(
+            "The automatic backups in {} are from before this restore, so they stay there until you delete them.",
+            usual_folder().display()
+        ));
+    }
+
     if !left.is_empty() {
         warnings.push("The backup is in place, but not everything it replaced is gone.".to_owned());
         warnings.append(&mut left);
@@ -1323,20 +1332,10 @@ async fn adjust(
         }
     }
 
-    // One that was being made is the backup itself, and what the old install missed is no reason to hurry...
+    // Whoever restores may still need any backup that's there, so none is known and deleted by itself any more. And
+    // what the old install missed is no reason to hurry...
     if has_table(database, "backup_runs").await? {
-        database
-            .query("DELETE FROM backup_runs WHERE status = 'running'")
-            .delete()
-            .await?;
-        // What's on the computers now needn't be what these had from them, and that's no loss...
-        database
-            .query(
-                "UPDATE backup_runs SET nanos = (SELECT json_group_object(key, json_set(value, '$.computer', NULL)) \
-                 FROM json_each(nanos))",
-            )
-            .update()
-            .await?;
+        database.query("DELETE FROM backup_runs").delete().await?;
         database
             .query("UPDATE backup_schedules SET next_run_at = NULL, told = 0")
             .update()

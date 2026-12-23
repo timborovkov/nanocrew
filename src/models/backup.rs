@@ -68,8 +68,7 @@ pub struct NanoFiles {
     /// When they got their place on this machine.
     pub made_at: String,
     /// Which `Computer` they were on, by its number and when it was written down. After a reset it's another
-    /// one, and a restore forgets it. So with the same one, files from another time are there because the old
-    /// ones were lost.
+    /// one. So with the same one, files from another time are there because the old ones were lost.
     pub computer: Option<String>,
 }
 

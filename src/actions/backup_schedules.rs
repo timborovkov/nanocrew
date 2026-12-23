@@ -23,7 +23,7 @@ use crate::services::sandbox::{NotPacked, Unread};
 /// The page about them.
 pub const PAGE: &str = "/settings/backups";
 
-/// How long to remember a backup whose file is gone. It may be on a disk that comes back.
+/// How long to remember a backup whose file is gone.
 const REMEMBER_DAYS: i64 = 365;
 
 const EVERY_DAY: [i8; 7] = [1, 2, 3, 4, 5, 6, 7];
@@ -801,12 +801,17 @@ async fn delete_old() -> laravel::Result<()> {
 
     let long_ago = Timestamp::from(laravel::now() - REMEMBER_DAYS.days());
 
-    for run in BackupRun::query()
+    let old = BackupRun::query()
         .filter(BackupRun::created_at.lt(long_ago))
         .get()
-        .await?
-    {
-        if !saved.iter().any(|saved| run.file.as_deref() == Some(&saved.name)) {
+        .await?;
+    let (there, gone): (Vec<_>, Vec<_>) = old
+        .into_iter()
+        .partition(|run| saved.iter().any(|saved| run.file.as_deref() == Some(&saved.name)));
+
+    // Without any that are as old, they may all be on a disk that comes back...
+    if !there.is_empty() {
+        for run in gone {
             run.delete().await?;
         }
     }
