@@ -2,6 +2,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, runs};
 use app::ai::NanoAgent;
 use app::models::{ApprovalMode, Nano, Trigger, User};
+use app::services::approvals::Site;
+use app::services::own_sites;
 use app::services::runner::Runner;
 use app::services::sandbox::{BROWSER_MARK, Sandbox};
 use app::testing::join;
@@ -140,4 +142,42 @@ async fn a_nano_is_told_not_to_open_nanocrew_where_anyone_in_its_space_does(app:
     }
 
     Ok(())
+}
+
+fn open_at_its_address() -> Application {
+    app::testing::configure()
+        .with_env("APP_URL", "https://crew.example.com")
+        .create()
+}
+
+#[laravel::test(app = open_at_its_address)]
+async fn everyone_has_their_own_addresses(_app: Application) {
+    // Nobody else in these tests has such IDs...
+    let (one, other, many) = (900_001, 900_002, 900_003);
+    let site = |address: &str| Site::of(address).expect("a site");
+    let own = site("https://crew.example.com");
+
+    for address in [
+        "http://192.168.1.5:8000",
+        // In a nano's browser, these are its own computer...
+        "http://localhost:8000",
+        "http://crew.localhost",
+        "http://127.0.0.1:8000",
+        "http://[::1]:8000",
+    ] {
+        own_sites::opened(one, address);
+    }
+    for number in 0..30 {
+        own_sites::opened(many, &format!("http://10.0.0.{number}"));
+    }
+
+    assert_eq!(
+        own_sites::of(&[one]),
+        [own.clone(), site("http://192.168.1.5:8000")].into()
+    );
+    assert_eq!(own_sites::of(&[other]), [own.clone()].into());
+
+    let sites = own_sites::of(&[many]);
+    assert_eq!(sites.len(), 21, "20 and the one in `APP_URL`");
+    assert!(sites.contains(&own) && sites.contains(&site("http://10.0.0.0")));
 }

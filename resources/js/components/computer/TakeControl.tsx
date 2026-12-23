@@ -71,6 +71,7 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
     const [screen, setScreen] = useState<OpenScreen | null>(null);
     const [ending, setEnding] = useState<Ending | null>(null);
     const [typing, setTyping] = useState(false);
+    const [exposed, setExposed] = useState(false);
     const status = ending ? 'You don’t have control' : screen ? 'You have control' : 'Connecting…';
 
     return (
@@ -122,9 +123,23 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
             <div className="relative flex min-h-0 flex-1 items-center justify-center bg-muted">
                 {ending ? (
                     <div className="max-w-sm space-y-3 p-4 text-center">
-                        <p role="alert">{ending.reason}</p>
-                        <Button variant="secondary" onClick={() => setEnding(null)}>
-                            Try again
+                        <div role="alert" className="space-y-3">
+                            <p>{ending.reason}</p>
+                            {ending.exposed && isShared && (
+                                <p>
+                                    It runs commands for others in this space too, so they may get
+                                    to see what you type.
+                                </p>
+                            )}
+                        </div>
+                        <Button
+                            variant="secondary"
+                            onClick={() => {
+                                setExposed(exposed || ending.exposed === true);
+                                setEnding(null);
+                            }}
+                        >
+                            {ending.exposed ? 'Take control anyway' : 'Try again'}
                         </Button>
                     </div>
                 ) : (
@@ -132,6 +147,7 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
                         label={`${nano.name}’s browser`}
                         nanoId={nano.id}
                         control
+                        exposed={exposed}
                         className="absolute inset-0"
                         onOpen={(opened) => {
                             setScreen(opened);

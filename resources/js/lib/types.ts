@@ -383,6 +383,8 @@ export interface Computer {
     browser: 'ready' | 'offline' | 'missing';
     /** The name of someone else who has control of its browser. There’s no picture until they’re done. */
     used_by: string | null;
+    /** It lost its sign-ins, not long ago. */
+    browser_moved: boolean;
     screenshot: { id: number; address: string; created_at: string } | null;
     folder: string;
     files: { entries: FileEntry[]; truncated: boolean } | null;

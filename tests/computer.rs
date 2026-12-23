@@ -13,6 +13,7 @@ use futures_util::StreamExt;
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::Attachment;
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 use tokio::sync::broadcast::Receiver;
 use tokio::time::timeout;
 
@@ -116,6 +117,34 @@ async fn other_people_cannot_reach_a_computer(app: Application) -> laravel::Resu
     assert!(sandbox.is_running(&nano.sandbox).await?);
     assert_eq!(sandbox.read_file(&nano.sandbox, "a.txt", 100).await?, b"private");
     assert_eq!(sandbox.list_files(&nano.sandbox, "").await?.entries.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_owner_hears_that_a_browser_lost_its_sign_ins(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(true).await?;
+    sandbox.start(&nano.sandbox).await?;
+    let page = app
+        .get(format!("/nanos/{}", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia();
+
+    page.reload_only(&["computer"])
+        .await
+        .equals("computer.browser_moved", false);
+    sandbox.move_browser(laravel::now().into());
+    page.reload_only(&["computer"])
+        .await
+        .equals("computer.browser_moved", true);
+
+    // After a while it isn't news any more...
+    sandbox.move_browser((laravel::now() - 31.days()).into());
+    page.reload_only(&["computer"])
+        .await
+        .equals("computer.browser_moved", false);
 
     Ok(())
 }
@@ -570,6 +599,7 @@ async fn a_computer_that_hangs_does_not_hold_up_the_page(_app: Application) -> l
         network: "none".to_owned(),
         memory: "128m".to_owned(),
         cpus: "1".to_owned(),
+        processes: 256,
         command_timeout: 20,
     });
     let (user, nano) = nano(true).await?;

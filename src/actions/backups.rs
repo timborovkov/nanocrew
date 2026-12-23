@@ -368,7 +368,7 @@ pub async fn restore(
         warnings.push(format!(
             "These computers were in use here, and no nano in the backup has them. Once you're sure, delete them with \
              `docker volume rm`, or in your Railway project: {}. In Docker, what a nano's browser is signed in to \
-             is in another volume, with `-browser` after the name.",
+             is in another volume, with `-profile` or `-browser` after the name.",
             staying.join(" ")
         ));
     }
@@ -1500,7 +1500,9 @@ mod tests {
         let said = left_behind(&home, &BTreeSet::from([used.to_owned()])).expect("a folder is left");
 
         assert!(
-            said.contains(&format!("docker volume rm --force {gone} {gone}-browser`")),
+            said.contains(&format!(
+                "docker volume rm --force {gone} {gone}-browser {gone}-profile`"
+            )),
             "{said}"
         );
         assert!(said.contains(&folder.display().to_string()), "{said}");

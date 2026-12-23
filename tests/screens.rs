@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use app::actions::{approvals, computers, members};
-use app::http::handlers::screens::{attend, limited};
+use app::http::handlers::screens::{Purpose, attend, limited};
 use app::models::{Effect, Nano, RuleKind, Run, RunStatus, Screenshot, SpaceMember, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -67,6 +67,13 @@ async fn another_site_cannot_open_a_screen_for_its_owner(app: Application) -> la
     Ok(())
 }
 
+fn purpose(control: bool) -> Purpose {
+    Purpose {
+        control,
+        exposed: false,
+    }
+}
+
 /// Our end of a real WebSocket, and the page's.
 async fn connection(control: bool) -> (WebSocket, TcpStream) {
     let (opened, mut sockets) = tokio::sync::mpsc::channel(1);
@@ -128,6 +135,19 @@ async fn shared(sandbox: &Sandbox) -> laravel::Result<(User, User, Nano)> {
     Ok((ann, ben, nano))
 }
 
+/// Wait until nobody has the nano. Whoever let go of it makes it look once for something to do.
+async fn until_free(runner: &Runner, nano: &Nano) {
+    for _ in 0..200 {
+        if !runner.is_active(nano.id) {
+            return;
+        }
+
+        task::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("it's still in use");
+}
+
 const SOON: Duration = Duration::from_secs(10);
 
 /// Open the screen on a page of this person's.
@@ -137,7 +157,7 @@ async fn show(person: &User, nano: &Nano, control: bool) -> laravel::Result<(Tcp
     let (person, nano) = (person.clone(), nano.clone());
     let (mut socket, page) = connection(control).await;
     let shown = task::spawn(async move {
-        let ended = attend(&mut socket, &person, &nano, &runner, &sandbox, control).await;
+        let ended = attend(&mut socket, &person, &nano, &runner, &sandbox, &purpose(control)).await;
 
         ended.err().map(|error| error.to_string())
     });
@@ -267,19 +287,11 @@ async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Applicat
 
         // The fake has no screen, so that's as far as it gets...
         assert!(
-            attend(&mut socket, &user, &nano, &runner, &sandbox, control)
+            attend(&mut socket, &user, &nano, &runner, &sandbox, &purpose(control))
                 .await
                 .is_err()
         );
-        // It let go of the nano, which looks once for something to do...
-        for _ in 0..200 {
-            if !runner.is_active(nano.id) {
-                break;
-            }
-
-            task::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(!runner.is_active(nano.id));
+        until_free(&runner, &nano).await;
 
         let run = Run::find_or_fail(run.id).await?;
         assert_eq!(run.browser_taken, control);
@@ -331,11 +343,39 @@ async fn a_watcher_who_sends_a_lot_at_once_is_cut_off(app: Application) -> larav
     // Each part of it is harmless...
     page.write_all(&framed(BINARY, START)).await?;
     page.write_all(&framed(BINARY, &ASK.repeat(2_048))).await?;
-    let attended = attend(&mut socket, &user, &nano, &runner, &sandbox, false);
+    let watching = purpose(false);
+    let attended = attend(&mut socket, &user, &nano, &runner, &sandbox, &watching);
     let ended = timeout(SOON, attended).await;
 
     assert!(ended.expect("it ends").is_ok());
     assert_eq!(typed(&sandbox, START.len()).await, START);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn with_an_older_image_everyone_is_told_before_they_take_control(app: Application) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let sandbox = app.swap(Sandbox::fake_with_screen());
+    let (ann, ben, nano) = shared(&sandbox).await?;
+    sandbox.expose_browser();
+
+    for person in [ann, ben] {
+        let (mut socket, mut page) = connection(true).await;
+        let told = attend(&mut socket, &person, &nano, &runner, &sandbox, &purpose(true)).await?;
+        assert_eq!(told, 4002);
+        until_free(&runner, &nano).await;
+
+        // One yes is only for the person who gave it...
+        let agreed = Purpose {
+            exposed: true,
+            ..purpose(true)
+        };
+        page.write_all(&framed(CLOSE, &[])).await?;
+        let ended = attend(&mut socket, &person, &nano, &runner, &sandbox, &agreed).await?;
+        assert_eq!(ended, 1000);
+        until_free(&runner, &nano).await;
+    }
 
     Ok(())
 }
@@ -358,7 +398,7 @@ async fn only_someone_in_control_can_type(app: Application) -> laravel::Result<(
                 page.write_all(&framed(BINARY, message)).await?;
             }
             page.write_all(&framed(CLOSE, &[])).await?;
-            attend(&mut socket, &person, &nano, &runner, &sandbox, control).await?;
+            attend(&mut socket, &person, &nano, &runner, &sandbox, &purpose(control)).await?;
 
             assert_eq!(typed(&sandbox, expected.len()).await, expected);
         }

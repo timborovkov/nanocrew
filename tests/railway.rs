@@ -20,6 +20,7 @@ fn railway_on(network: &str, token: Option<&str>) -> Option<Sandbox> {
         network: network.to_owned(),
         memory: "512m".to_owned(),
         cpus: "1".to_owned(),
+        processes: 256,
         command_timeout: 5,
     };
     let railway = RailwayConfig {

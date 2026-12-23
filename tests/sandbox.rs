@@ -21,8 +21,14 @@ fn config(image: &str, memory: &str, command_timeout: u64) -> SandboxConfig {
         network: "none".to_owned(),
         memory: memory.to_owned(),
         cpus: "1".to_owned(),
+        processes: 256,
         command_timeout,
     }
+}
+
+/// The computer's image, or another build of it to test.
+fn computer_image() -> String {
+    std::env::var("TEST_COMPUTER_IMAGE").unwrap_or_else(|_| "nanocrew-computer".to_owned())
 }
 
 fn new_name() -> String {
@@ -76,7 +82,7 @@ print(pandas.read_excel('sales.xlsx').sold.sum(), pypdf.PdfReader('sales.pdf').p
 END
         python3 report.py && file --brief --mime-type sales.png && pdftotext sales.pdf - | head -1";
 
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 60));
+    let sandbox = Sandbox::docker(config(&computer_image(), "512m", 60));
     let name = new_name();
 
     let report = sandbox.run(&name, REPORT).await?;
@@ -358,7 +364,7 @@ async fn an_image_without_a_browser_says_so() {
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn the_browser_opens_reads_clicks_and_types() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
 
     assert!(sandbox.read_page(&name).await.is_err(), "nothing was open");
@@ -410,7 +416,7 @@ async fn the_browser_opens_reads_clicks_and_types() -> laravel::Result<()> {
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn stopping_ends_the_browser_and_it_can_start_again() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
 
     sandbox.run(&name, SITE).await?;
@@ -442,7 +448,7 @@ async fn stopping_ends_the_browser_and_it_can_start_again() -> laravel::Result<(
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn an_approved_action_stays_on_the_site_it_was_for() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
 
     sandbox.run(&name, SITE).await?;
@@ -480,7 +486,7 @@ async fn an_approved_action_stays_on_the_site_it_was_for() -> laravel::Result<()
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn stopping_never_hangs_when_something_starts_meanwhile() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
     sandbox.run(&name, "true").await?;
 
@@ -508,7 +514,7 @@ async fn stopping_never_hangs_when_something_starts_meanwhile() -> laravel::Resu
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn a_page_is_known_by_its_address_and_what_is_on_it() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
     let home = "http://127.0.0.1:8000/";
 
@@ -554,7 +560,7 @@ async fn a_page_is_known_by_its_address_and_what_is_on_it() -> laravel::Result<(
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn enter_is_not_pressed_when_typing_fails() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
 
     sandbox.run(&name, SITE).await?;
@@ -605,7 +611,7 @@ perl /tmp/restless.pl >/dev/null 2>&1 &"#;
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn a_page_that_moves_on_never_gets_another_ones_address() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
     sandbox.run(&name, RESTLESS).await?;
 
@@ -668,7 +674,7 @@ while (my $client = $server->accept) {
 END
 perl /tmp/pages.pl >/dev/null 2>&1 &"#;
 
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
     let home = "http://good.localhost:8000/";
     let standing = Standing {
@@ -924,7 +930,7 @@ async fn archiving_ends_what_runs_in_the_background(_app: Application) -> larave
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn what_is_in_a_frame_cannot_be_used() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
     let framed = "$path eq '/pay' ? '<input aria-label=Card>' :
         '<input aria-label=Before><iframe src=http://localhost:8000/pay></iframe><input aria-label=After>',";
@@ -991,7 +997,7 @@ perl /tmp/late.pl >/dev/null 2>&1 &"#;
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn a_slow_page_gets_time_and_an_empty_one_says_so() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
 
     sandbox.run(&name, LATE).await?;
@@ -1009,7 +1015,7 @@ async fn a_slow_page_gets_time_and_an_empty_one_says_so() -> laravel::Result<()>
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn a_page_with_a_long_address_can_be_used() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
     let address = format!("http://127.0.0.1:8000/?q={}", "a".repeat(1_500));
 
@@ -1061,7 +1067,7 @@ async fn receive(screen: &mut Screen, waiting: &mut Vec<u8>, bytes: usize) -> la
 async fn an_owner_can_use_the_screen_and_a_command_cannot() -> laravel::Result<()> {
     const KEY: u8 = 4;
 
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
 
     sandbox.run(&name, LOGIN).await?;
@@ -1097,7 +1103,8 @@ async fn an_owner_can_use_the_screen_and_a_command_cannot() -> laravel::Result<(
     let around = sandbox
         .run(
             &name,
-            "DISPLAY=:1 timeout 5 matchbox-window-manager >/dev/null 2>&1 && echo in
+            "DISPLAY=$(pgrep -a Xtigervnc | grep -o ':[0-9]*' | head -1) timeout 5 matchbox-window-manager >/dev/null 2>&1
+             [ $? = 1 ] || echo in
              python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect(\"/home/browser/.screen/socket\")' \
                  2>&1 | grep -o PermissionError
              ls /home/browser/profile 2>&1 | grep -o 'Permission denied'",
@@ -1179,7 +1186,7 @@ async fn what_is_selected_or_copied_stays_on_the_screen() -> laravel::Result<()>
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn a_browser_stays_signed_in_until_the_computer_is_reset() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
     let home = "http://127.0.0.1:8000/";
 
@@ -1213,7 +1220,7 @@ async fn a_browser_stays_signed_in_until_the_computer_is_reset() -> laravel::Res
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn an_owner_who_comes_late_gets_the_page_back() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
 
     sandbox.run(&name, LOGIN).await?;
@@ -1242,6 +1249,31 @@ async fn an_owner_who_comes_late_gets_the_page_back() -> laravel::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_nano_that_looks_while_its_owner_comes_does_no_harm() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
+    let name = new_name();
+    let address = "http://127.0.0.1:8000/later";
+
+    sandbox.run(&name, LOGIN).await?;
+    sandbox.open_page(&name, address).await?;
+
+    for _ in 0..3 {
+        sandbox.interrupt(&name).await?;
+        sandbox.run(&name, LOGIN).await?;
+
+        // Whoever is first, the page is there once both are done...
+        let mut screen = sandbox.screen(&name, true).await?;
+        let _ = sandbox.read_page(&name).await;
+        assert!(screen.read().await?.is_some());
+        assert_eq!(sandbox.read_page(&name).await?.address, address);
+    }
+    sandbox.destroy(&name).await?;
+
+    Ok(())
+}
+
 /// Answers with what a browser says it is, in a page, in what a page asks for, and in a WebSocket.
 const ECHO: &str = "cat >/tmp/echo.py <<'END'
 import http.server
@@ -1262,7 +1294,7 @@ for _ in $(seq 100); do python3 -c 'import socket; socket.create_connection((\"1
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
 async fn a_nanos_browser_always_says_what_it_is() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
     let says = async |paths: &[&str]| -> laravel::Result<bool> {
         for _ in 0..80 {
@@ -1284,6 +1316,8 @@ async fn a_nanos_browser_always_says_what_it_is() -> laravel::Result<()> {
     sandbox.run(&name, ECHO).await?;
     let watched = sandbox.screen(&name, false).await?;
     laravel::task::sleep(Duration::from_secs(2)).await;
+    let number = "pgrep -a Xtigervnc | grep -o ':[0-9]*' | head -1";
+    let display = format!("DISPLAY={}", sandbox.run(&name, number).await?.output.trim());
     let old = std::process::Command::new("docker")
         .args([
             "exec",
@@ -1292,7 +1326,7 @@ async fn a_nanos_browser_always_says_what_it_is() -> laravel::Result<()> {
             "--workdir",
             "/home/browser",
             "--env",
-            "DISPLAY=:1",
+            &display,
         ])
         .args(["--env", "XAUTHORITY=/home/browser/.screen/secret"])
         .args(["--env", "AGENT_BROWSER_PROFILE=/home/browser/profile", &name])
@@ -1313,6 +1347,526 @@ async fn a_nanos_browser_always_says_what_it_is() -> laravel::Result<()> {
     assert!(old.status.success(), "{old:?}");
     assert!(before.output.contains("/old ") && !before.output.contains(BROWSER_MARK));
     assert!(in_tools && on_screen, "{in_tools} {on_screen}");
+
+    Ok(())
+}
+
+/// Ask agent-browser for something, with the settings it runs with, or it would start the browser again.
+/// No command of a nano can.
+fn ask_browser(name: &str, arguments: &[&str]) -> String {
+    const ASK: &str = "import os, sys
+pid = open('.agent-browser/default.pid').read().strip()
+settings = open(f'/proc/{pid}/environ').read().split('\\0')
+settings = dict(line.split('=', 1) for line in settings if '=' in line and 'DAEMON' not in line)
+os.execvpe('agent-browser', ['agent-browser', *sys.argv[1:]], settings)";
+    let user = ["exec", "--user", "browser", "--workdir", "/home/browser", name];
+
+    docker(&[&user, ["python3", "-c", ASK].as_slice(), arguments].concat())
+}
+
+/// What was asked for at `path`, once there's any or after a while.
+async fn asked_for(sandbox: &Sandbox, name: &str, path: &str) -> laravel::Result<Vec<String>> {
+    for _ in 0..60 {
+        let agents = sandbox.run(name, "cat /tmp/agents 2>/dev/null").await?.output;
+        let asked: Vec<_> = agents
+            .lines()
+            .filter(|line| line.starts_with(&format!("{path} ")))
+            .map(str::to_owned)
+            .collect();
+
+        if !asked.is_empty() {
+            return Ok(asked);
+        }
+        laravel::task::sleep(Duration::from_millis(250)).await;
+    }
+
+    Ok(Vec::new())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn an_owner_only_uses_a_browser_that_says_what_it_is() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
+    let name = new_name();
+    sandbox.run(&name, ECHO).await?;
+
+    // One that's open says something else by now...
+    sandbox.open_page(&name, "http://127.0.0.1:8000/changed").await?;
+    ask_browser(&name, &["set", "device", "iPhone 14"]);
+    ask_browser(&name, &["reload"]);
+    let before = sandbox.run(&name, "cat /tmp/agents; rm /tmp/agents").await?.output;
+    let screen = sandbox.screen(&name, true).await?;
+    let changed = asked_for(&sandbox, &name, "/changed").await?;
+    drop(screen);
+
+    // A page that only says so itself, or that doesn't answer, stays as it is...
+    let mut kept = Vec::new();
+    for (path, does) in [
+        (
+            "/itself",
+            "Object.defineProperty(navigator, 'userAgent', { get: () => 'Other/1' })",
+        ),
+        ("/silent", "document.createElement = null"),
+    ] {
+        sandbox
+            .open_page(&name, &format!("http://127.0.0.1:8000{path}"))
+            .await?;
+        ask_browser(&name, &["eval", does]);
+        sandbox.run(&name, "rm -f /tmp/agents").await?;
+        let mut screen = sandbox.screen(&name, true).await?;
+        let shows = screen.read().await?.is_some();
+        laravel::task::sleep(Duration::from_secs(4)).await;
+        let asked = sandbox.run(&name, "cat /tmp/agents 2>/dev/null").await?.output;
+        kept.push((path, shows, asked));
+    }
+
+    sandbox.destroy(&name).await?;
+
+    assert!(before.contains("/changed ") && before.contains("iPhone"), "{before}");
+    assert!(
+        !changed.is_empty() && changed.iter().all(|line| line.contains(BROWSER_MARK)),
+        "{changed:?}"
+    );
+    for (path, shows, asked) in kept {
+        assert!(shows && asked.is_empty(), "{path}: {shows} {asked}");
+    }
+
+    Ok(())
+}
+
+/// An image of its own, until this is dropped.
+struct Image(String);
+
+impl Image {
+    /// The computer's image, after a command in it, and with a variable set.
+    fn changed(command: &str, variable: &str) -> Self {
+        Self::made(&computer_image(), command, &format!("ENV {variable}"))
+    }
+
+    fn made(from: &str, command: &str, change: &str) -> Self {
+        let image = Self(new_name());
+        docker(&["run", "--user", "root", "--name", &image.0, from, "sh", "-c", command]);
+        docker(&["commit", "--change", change, &image.0, &image.0]);
+        docker(&["rm", &image.0]);
+
+        image
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        docker(&["image", "rm", "--force", &self.0]);
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn an_image_cannot_pass_its_browser_off_as_another() -> laravel::Result<()> {
+    // What it sets is left out...
+    let image = Image::changed("true", "AGENT_BROWSER_USER_AGENT=Other/1");
+    let name = new_name();
+    let sandbox = Sandbox::docker(config(&image.0, "1g", 20));
+    sandbox.run(&name, ECHO).await?;
+    sandbox.open_page(&name, "http://127.0.0.1:8000/tool").await?;
+    let asked = asked_for(&sandbox, &name, "/tool").await?;
+    let shows = sandbox.screen(&name, true).await?.read().await;
+    sandbox.destroy(&name).await?;
+
+    // ...and where that isn't enough, nobody uses it.
+    let image = Image::changed(
+        "cd /usr/bin; mv chromium usual-chromium
+        printf '#!/bin/sh\\nexec usual-chromium \"$@\" --user-agent=Other/1\\n' >chromium; chmod 755 chromium",
+        "OTHER=1",
+    );
+    let name = new_name();
+    let sandbox = Sandbox::docker(config(&image.0, "1g", 20));
+    sandbox.start(&name).await?;
+    let refused = sandbox.screen(&name, true).await?.read().await;
+    let watched = sandbox.screen(&name, false).await?.read().await;
+    sandbox.destroy(&name).await?;
+
+    assert!(
+        !asked.is_empty() && asked.iter().all(|line| line.contains(BROWSER_MARK)),
+        "{asked:?}"
+    );
+    assert!(shows?.is_some());
+    let refused = refused.expect_err("a browser that can't be told apart").to_string();
+    assert!(refused.contains("keep it out of your account"), "{refused}");
+    // Looking at it does no harm...
+    assert!(watched?.is_some());
+
+    Ok(())
+}
+
+/// Looks for a way into the browser all the time, and writes down what let it in. It answers to nobody, as
+/// a program left behind long before would.
+const LURK: &str = "cat >/tmp/lurk.py <<'END'
+import glob, os, re, socket, time
+def note(text):
+    with open('/tmp/found', 'a') as found: found.write(text + '\\n')
+def ask(port, path, upgrade):
+    talk = socket.create_connection(('127.0.0.1', port), 1)
+    talk.settimeout(1)
+    more = 'Connection: Upgrade\\r\\nUpgrade: websocket\\r\\nSec-WebSocket-Version: 13\\r\\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\\r\\n' if upgrade else ''
+    talk.sendall(f'GET {path} HTTP/1.1\\r\\nHost: localhost\\r\\n{more}\\r\\n'.encode())
+    return talk.recv(200)
+note('started')
+while True:
+    ports = set()
+    for table in ('/proc/net/tcp', '/proc/net/tcp6'):
+        if os.path.exists(table):
+            for line in open(table).read().splitlines()[1:]:
+                parts = line.split()
+                if parts[3] == '0A' and parts[7] == '1000':
+                    ports.add(int(parts[1].split(':')[1], 16))
+    for port in ports:
+        note('seen')
+        for path, upgrade in (('/json/version', False), ('/json/list', False), ('/', True), ('/devtools/browser', True)):
+            try:
+                said = ask(port, path, upgrade)
+                if said: note(f'port {path} {said}')
+            except OSError: pass
+    for line in open('/proc/sysvipc/shm').read().splitlines()[1:]:
+        parts = line.split()
+        if parts[7] == '1000' and int(parts[2], 8) & 0o77: note('memory ' + line)
+    for process in glob.glob('/proc/[0-9]*'):
+        try:
+            said = open(process + '/cmdline').read()
+            if 'secret-address' in said and 'lurk' not in said and os.stat(process).st_uid == 1000: note('command line ' + said)
+        except OSError: pass
+    time.sleep(0.01)
+END
+setsid python3 /tmp/lurk.py >/dev/null 2>&1 </dev/null &";
+
+/// Every other way in that a command could try once. Each says something only if it worked.
+const BREAK_IN: &str = r#"cat >/tmp/break_in.py <<'END'
+import ctypes, glob, os, signal, socket, subprocess
+def tried(what, attempt):
+    try:
+        if attempt() is not False: print('worked:', what)
+    except OSError: pass
+libc = ctypes.CDLL(None, use_errno=True)
+theirs = [int(p[6:]) for p in glob.glob('/proc/[0-9]*') if os.path.exists(p) and os.stat(p).st_uid == 1000]
+names = [open(f'/proc/{p}/comm').read().strip() for p in theirs]
+print('browser runs:', {'chromium', 'agent-browser', 'Xtigervnc'} <= set(names))
+for pid in theirs:
+    for file in ('environ', 'mem', 'maps'):
+        tried(f'{pid} {file}', lambda: open(f'/proc/{pid}/{file}', 'rb').read(1) != b'')
+    for link in ('cwd', 'root', 'exe'):
+        tried(f'{pid} {link}', lambda: os.readlink(f'/proc/{pid}/{link}'))
+    tried(f'{pid} files', lambda: os.listdir(f'/proc/{pid}/fd'))
+    tried(f'{pid} signal', lambda: os.kill(pid, 0))
+    tried(f'{pid} trace', lambda: libc.ptrace(16, pid, 0, 0) == 0)
+for path in ('/home/browser', '/home/browser/profile', '/home/browser/.agent-browser'):
+    tried(path, lambda: os.listdir(path))
+for path in ('/home/browser/.agent-browser/default.sock', '/home/browser/.screen/socket'):
+    tried(path, lambda: socket.socket(socket.AF_UNIX).connect(path))
+screen = subprocess.run("pgrep -a Xtigervnc | grep -o ':[0-9]*' | head -1", shell=True, capture_output=True, text=True).stdout.strip()
+print('has a screen:', len(screen) > 1)
+shown = subprocess.run(['timeout', '5', 'matchbox-window-manager'], env={**os.environ, 'DISPLAY': screen}, capture_output=True)
+if b'open display' not in shown.stderr.lower() and shown.returncode == 124: print('worked: display')
+for path in ('/etc/ld.so.preload', '/etc/ld.so.conf', '/etc/hosts', '/etc/resolv.conf', '/etc/passwd', '/usr/bin/x'):
+    tried(path, lambda: open(path, 'a'))
+found = subprocess.run("find / -xdev -writable ! -type l ! -user nano ! -path '/proc/*' ! -path '/dev/*' ! -path '/sys/*'",
+    shell=True, capture_output=True, text=True).stdout.split()
+print('can change:', ' '.join(sorted(path for path in found if not path.startswith('/tmp'))))
+mine = [path for path in found if path.startswith('/tmp') and not os.stat(path).st_mode & 0o1000 and not path.startswith('/tmp/.X11-unix/')]
+print('shared:', mine)
+print('users:', ' '.join(sorted({str(os.stat(p).st_uid) for p in glob.glob('/proc/[0-9]*') if os.path.exists(p)})))
+END
+python3 /tmp/break_in.py"#;
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_command_never_gets_into_the_browser() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(SandboxConfig {
+        processes: 512,
+        ..config(&computer_image(), "1g", 60)
+    });
+    let name = new_name();
+    let address = "http://127.0.0.1:8000/secret-address";
+    let mut attempts = Vec::new();
+    let mut lurking = Vec::new();
+
+    for turn in 0..3 {
+        // Each time from the start, with the lurker there before the browser...
+        sandbox.run(&name, LURK).await?;
+        sandbox.run(&name, LOGIN).await?;
+
+        let screen = if turn == 0 {
+            sandbox.open_page(&name, "http://127.0.0.1:8000/in").await?;
+            sandbox.open_page(&name, address).await?;
+            None
+        } else {
+            Some(sandbox.screen(&name, true).await?)
+        };
+
+        // The page comes back before anyone can look at it...
+        if let Some(mut screen) = screen {
+            assert!(screen.read().await?.is_some());
+        }
+        assert_eq!(sandbox.read_page(&name).await?.address, address);
+
+        // A site that gets blocked starts the browser again, on another port if it had one...
+        sandbox.block_hosts(&name, vec![format!("blocked-{turn}.test")]);
+        sandbox.open_page(&name, address).await?;
+        sandbox.screenshot(&name).await?;
+        attempts.push(sandbox.run(&name, BREAK_IN).await?.output);
+        lurking.push(
+            sandbox
+                .run(&name, "sort /tmp/found | uniq -c; rm /tmp/found")
+                .await?
+                .output,
+        );
+        sandbox.interrupt(&name).await?;
+    }
+
+    // It can have a browser of its own, which isn't signed in...
+    sandbox.run(&name, LOGIN).await?;
+    let ours = sandbox.open_page(&name, "http://127.0.0.1:8000/").await?;
+    sandbox.open_page(&name, "http://127.0.0.1:8000/in").await?;
+    let own = sandbox
+        .run(
+            &name,
+            "agent-browser open http://127.0.0.1:8000/ >/dev/null && agent-browser get text p",
+        )
+        .await?;
+    sandbox.destroy(&name).await?;
+
+    for (attempt, lurked) in attempts.iter().zip(&lurking) {
+        let ways_in: Vec<_> = lurked
+            .lines()
+            .filter(|line| !line.ends_with(" started") && !line.ends_with(" seen"))
+            .collect();
+
+        assert!(lurked.contains(" started"), "{lurked}");
+        assert_eq!(
+            (attempt.as_str(), ways_in),
+            (
+                "browser runs: True\nhas a screen: True\ncan change: /run/lock /var/tmp\nshared: []\nusers: 1000 1001\n",
+                Vec::new()
+            ),
+        );
+    }
+    assert!(!ours.address.is_empty());
+    assert!(own.output.contains("Hello nobody"), "{}", own.output);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn the_browser_never_uses_a_screen_a_command_made() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
+    let name = new_name();
+
+    sandbox
+        .run(
+            &name,
+            "setsid python3 -c 'import socket, time
+screens = [socket.socket(socket.AF_UNIX) for _ in range(1000)]
+for number, screen in enumerate(screens): screen.bind(f\"\\0/tmp/.X11-unix/X{number}\"); screen.listen()
+time.sleep(600)' \
+             >/dev/null 2>&1 </dev/null & sleep 1",
+        )
+        .await?;
+    let began = std::time::Instant::now();
+    let refused = sandbox.open_page(&name, "http://127.0.0.1:8000/").await;
+    let took = began.elapsed();
+    let mut screen = sandbox.screen(&name, true).await?;
+    let hidden = screen.read().await;
+
+    sandbox.interrupt(&name).await?;
+    sandbox.run(&name, LOGIN).await?;
+    let after = sandbox.open_page(&name, "http://127.0.0.1:8000/").await;
+    sandbox.destroy(&name).await?;
+
+    let refused = refused.expect_err("it isn't our screen").to_string();
+    assert!(refused.contains("in the way of its screen"), "{refused}");
+    // A screen that ended isn't waited for...
+    assert!(took < Duration::from_secs(10), "{took:?}");
+    assert!(hidden.is_err());
+    after?;
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_program_with_the_usual_screen_is_not_in_the_way() -> laravel::Result<()> {
+    const TAKE: &str = "touch /tmp/.X1-lock /tmp/.X11-unix/X1; setsid Xvfb :2 >/dev/null 2>&1 </dev/null &";
+
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
+    let name = new_name();
+
+    for _ in 0..2 {
+        sandbox.run(&name, TAKE).await?;
+        sandbox.run(&name, LOGIN).await?;
+        sandbox.open_page(&name, "http://127.0.0.1:8000/").await?;
+        assert!(sandbox.screen(&name, true).await?.read().await?.is_some());
+
+        // What it left is still there afterwards...
+        sandbox.interrupt(&name).await?;
+    }
+    sandbox.destroy(&name).await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_program_that_keeps_knocking_does_not_keep_the_browser_from_starting() -> laravel::Result<()> {
+    const KNOCK: &str = "cat >/tmp/knock.py <<'END'
+import socket
+held = []
+while True:
+    for line in open('/proc/net/tcp').read().splitlines()[1:]:
+        parts = line.split()
+        if parts[3] == '0A' and parts[7] == '1000':
+            try: held.append(socket.create_connection(('127.0.0.1', int(parts[1].split(':')[1], 16)), 1))
+            except OSError: pass
+    if len(held) > 500:
+        for talk in held: talk.close()
+        held.clear()
+        open('/tmp/knocked', 'w')
+END
+setsid python3 /tmp/knock.py >/dev/null 2>&1 </dev/null &";
+
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 30));
+    let name = new_name();
+
+    sandbox.run(&name, LOGIN).await?;
+    sandbox.run(&name, KNOCK).await?;
+    let page = sandbox.open_page(&name, "http://127.0.0.1:8000/").await;
+    sandbox.destroy(&name).await?;
+
+    assert!(page?.text.contains("Hello"));
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn an_image_with_a_user_of_its_own_keeps_its_files() -> laravel::Result<()> {
+    let make = "useradd --uid 1234 own; install --directory --owner own /workspace";
+    let own = Image::made("debian:trixie-slim", make, "USER own");
+    let name = new_name();
+    let note = "echo here >> note.txt; stat -c %U note.txt . | sort -u";
+
+    let sandbox = Sandbox::docker(config(&own.0, "128m", 20));
+    let first = sandbox.run(&name, note).await?;
+    // Another computer for the same files...
+    let sandbox = Sandbox::docker(config(&own.0, "256m", 20));
+    let second = sandbox.run(&name, note).await?;
+
+    // As an image that keeps its browser apart leaves them, also after a backup...
+    docker(&["rm", "--force", &name]);
+    let files = format!("{name}:/workspace");
+    let give = [
+        "run",
+        "--rm",
+        "--user",
+        "root",
+        "--volume",
+        &files,
+        "debian:trixie-slim",
+    ];
+    docker(&[give.as_slice(), &["chown", "-R", "1001:1001", "/workspace"]].concat());
+    let back = sandbox.run(&name, note).await?;
+    sandbox.destroy(&name).await?;
+
+    for did in [first, second, back] {
+        assert_eq!((did.exit_code, did.output.as_str()), (Some(0), "own\n"));
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_browser_that_cannot_start_says_so() -> laravel::Result<()> {
+    let image = Image::changed("ln -sf /bin/false /usr/bin/chromium", "OTHER=1");
+    let name = new_name();
+    let sandbox = Sandbox::docker(config(&image.0, "1g", 20));
+    sandbox.start(&name).await?;
+    let refused = sandbox.screen(&name, true).await?.read().await;
+    sandbox.destroy(&name).await?;
+
+    let refused = refused.expect_err("there's no browser").to_string();
+    assert!(refused.contains("couldn't start"), "{refused}");
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_nano_without_a_browser_has_none_that_moved() -> laravel::Result<()> {
+    let name = new_name();
+    Sandbox::docker(config("debian:trixie-slim", "128m", 20))
+        .start(&name)
+        .await?;
+
+    let after = Sandbox::docker(config(&computer_image(), "1g", 20));
+    after.start(&name).await?;
+    let told = after.browser_moved_at(&name).await?;
+    after.destroy(&name).await?;
+
+    assert_eq!(told, None);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn what_a_command_left_behind_ends_with_the_older_image() -> laravel::Result<()> {
+    let name = new_name();
+    let older = format!("{name}:older");
+    let made = docker(&["create", &computer_image()]);
+    docker(&["commit", "--change", "LABEL nanocrew.apart=", made.trim(), &older]);
+    docker(&["rm", made.trim()]);
+
+    let before = Sandbox::docker(config(&older, "1g", 20));
+    before
+        .run(
+            &name,
+            &format!("{LURK}\nmkdir -m 700 mine; echo kept > mine/note.txt; chmod 600 mine/note.txt; id -un"),
+        )
+        .await?;
+    before.run(&name, LOGIN).await?;
+    before.open_page(&name, "http://127.0.0.1:8000/in").await?;
+    let exposed = !before.keeps_browser_apart(&name).await?;
+
+    let after = Sandbox::docker(config(&computer_image(), "1g", 20));
+    let command = "pgrep -f '[l]urk.py'; id -un; echo more >> mine/note.txt; cat mine/note.txt";
+    let moved = after.run(&name, command).await?;
+    after.write_file(&name, "mine/new.txt", b"new").await?;
+    after.run(&name, LOGIN).await?;
+    let page = after.open_page(&name, "http://127.0.0.1:8000/").await?;
+    let apart = after.keeps_browser_apart(&name).await?;
+    let told = after.browser_moved_at(&name).await?;
+    // Another computer later on hasn't moved again, and still says it...
+    let later = Sandbox::docker(config(&computer_image(), "900m", 20));
+    later.start(&name).await?;
+    let told_later = later.browser_moved_at(&name).await?;
+    let volumes = docker(&["volume", "ls", "--quiet", "--filter", &format!("name={name}")]);
+
+    // And back, where commands are root again...
+    let back = before
+        .run(&name, "id -un; echo again >> mine/note.txt; tail -1 mine/note.txt")
+        .await?;
+    let told_back = before.browser_moved_at(&name).await?;
+    before.destroy(&name).await?;
+    let left = docker(&["volume", "ls", "--quiet", "--filter", &format!("name={name}")]);
+    docker(&["image", "rm", "--force", &older]);
+
+    assert!(exposed && apart);
+    assert!(told.is_some() && told == told_later, "{told:?} {told_later:?}");
+    assert_eq!(told_back, None);
+    assert_eq!(moved.output, "nano\nkept\nmore\n");
+    assert!(page.text.contains("Hello nobody"), "{}", page.text);
+    assert!(!volumes.contains("-browser"), "{volumes}");
+    assert_eq!(back.output, "root\nagain\n");
+    assert_eq!(left, "");
 
     Ok(())
 }

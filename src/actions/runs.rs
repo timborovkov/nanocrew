@@ -617,8 +617,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
 
     // An answer counts once. If this stops partway, asking again beats running something twice...
-    let browser_moved = db::transaction(async |_tx| {
-        let browser_moved = waiting::make_way(&nano, run).await?;
+    let moved = db::transaction(async |_tx| {
+        let moved = waiting::make_way(&nano, run).await?;
 
         update!(run {
             approved: None,
@@ -627,7 +627,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         })
         .await?;
 
-        Ok(browser_moved)
+        Ok(moved)
     })
     .await?;
 
@@ -682,7 +682,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             let offers = |tool: &str| tools.find(tool).is_some();
             let reviewed = reviewed.as_ref().map(|items| items.0.as_slice());
 
-            approvals::resolve(&nano, approved, reviewed, &pending, &gate, browser_moved, offers).await?
+            approvals::resolve(&nano, approved, reviewed, &pending, &gate, moved, offers).await?
         };
 
         begin().approvals(decisions).meta(meta(run, run.trigger))

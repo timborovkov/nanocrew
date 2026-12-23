@@ -607,6 +607,7 @@ async fn a_skills_scripts_run_on_a_real_computer(app: Application) -> laravel::R
         network: "none".to_owned(),
         memory: "128m".to_owned(),
         cpus: "1".to_owned(),
+        processes: 256,
         command_timeout: 20,
     }));
     let user = User::factory().create().await?;
