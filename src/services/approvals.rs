@@ -105,15 +105,21 @@ impl Declared {
         }
     }
 
+    /// The site a call goes to, if it goes to one.
+    pub fn site(self, arguments: &Value) -> Option<Site> {
+        match self.reach {
+            Reach::Visits(argument) => arguments[argument].as_str().and_then(Site::of),
+            _ => None,
+        }
+    }
+
     /// The rule that "Always allow" saves for a call to a tool of ours. Some calls can't have one, and
     /// a connected tool keeps its own.
     pub fn lasting_yes(self, tool: &str, arguments: &Value) -> Option<(RuleKind, String)> {
         match self.reach {
             _ if is_connected(tool) => None,
             Reach::Acts => Some((RuleKind::Tool, tool.to_owned())),
-            Reach::Visits(argument) => {
-                Site::of(arguments[argument].as_str()?).map(|site| (RuleKind::Site, site.to_string()))
-            }
+            Reach::Visits(_) => self.site(arguments).map(|site| (RuleKind::Site, site.to_string())),
             Reach::Looks | Reach::Lasts(_) | Reach::Unknown => None,
         }
     }
@@ -149,8 +155,11 @@ impl Connected {
 /// The version of each connected tool, by the name models use.
 pub type Versions = HashMap<String, String>;
 
+/// Goes before a site in a rule that's about the ones under it, next to a rule for the site itself.
+pub const UNDER: &str = "*.";
+
 /// Where a web address leads. Always the host itself, never text that only looks like it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Site {
     host: String,
     /// Only when the address names one that isn't usual.
@@ -204,6 +213,12 @@ impl Site {
         })
     }
 
+    /// Whether a rule's site is a number instead of a name.
+    pub fn is_ip_address(value: &str) -> bool {
+        Self::typed(value, Effect::Allow)
+            .is_some_and(|site| site.host.starts_with('[') || site.host.parse::<Ipv4Addr>().is_ok())
+    }
+
     /// Every way the browser may write this host.
     fn spellings(&self) -> Vec<String> {
         match self.host.parse::<Ipv4Addr>() {
@@ -222,11 +237,13 @@ impl Site {
 
     /// Whether this is the host itself or a name under it. The port makes no difference.
     fn is_within(&self, other: &Self) -> bool {
-        self.host == other.host
-            || self
-                .host
-                .strip_suffix(&other.host)
-                .is_some_and(|rest| rest.ends_with('.'))
+        self.host == other.host || self.is_under(other)
+    }
+
+    fn is_under(&self, other: &Self) -> bool {
+        self.host
+            .strip_suffix(&other.host)
+            .is_some_and(|rest| rest.ends_with('.'))
     }
 }
 
@@ -338,6 +355,11 @@ impl Standing {
         }
     }
 
+    /// The site at an address, if its owner wants to be asked about it first.
+    pub fn asks_before(&self, address: &str) -> Option<Site> {
+        Site::of(address).filter(|site| self.mode != ApprovalMode::Never && !self.allows(site) && self.asks(site))
+    }
+
     /// The hosts the browser may not reach, along with everything under them.
     pub fn blocked_hosts(&self) -> Vec<String> {
         self.blocked_sites().flat_map(|site| site.spellings()).collect()
@@ -359,20 +381,22 @@ impl Standing {
         self.blocked_sites().any(|blocked| site.is_within(&blocked))
     }
 
-    /// This site, or one it's under.
+    /// This site, or one it's under. With `UNDER` in front, only one it's under.
     fn asks(&self, site: &Site) -> bool {
-        self.sites(Effect::Ask).any(|asked| site.is_within(&asked))
+        self.rules
+            .iter()
+            .filter(|rule| rule.kind == RuleKind::Site && rule.effect == Effect::Ask)
+            .any(|rule| match rule.value.strip_prefix(UNDER) {
+                Some(host) => Site::typed(host, Effect::Ask).is_some_and(|asked| site.is_under(&asked)),
+                None => Site::typed(&rule.value, Effect::Ask).is_some_and(|asked| site.is_within(&asked)),
+            })
     }
 
     fn blocked_sites(&self) -> impl Iterator<Item = Site> {
-        self.sites(Effect::Block)
-    }
-
-    fn sites(&self, effect: Effect) -> impl Iterator<Item = Site> {
         self.rules
             .iter()
-            .filter(move |rule| rule.kind == RuleKind::Site && rule.effect == effect)
-            .filter_map(move |rule| Site::typed(&rule.value, effect))
+            .filter(|rule| rule.kind == RuleKind::Site && rule.effect == Effect::Block)
+            .filter_map(|rule| Site::typed(rule.value.trim_start_matches(UNDER), Effect::Block))
     }
 }
 
@@ -712,6 +736,27 @@ mod tests {
             (vec![ask(RuleKind::Site, "ample.com")], Verdict::Review),
         ] {
             assert_eq!(auto(rules).decide("open_page", &page), verdict);
+        }
+    }
+
+    #[test]
+    fn a_rule_for_what_is_under_a_site_leaves_the_site_out() {
+        let rules = vec![rule(RuleKind::Site, "*.example.com", Effect::Ask)];
+        let auto = standing(ApprovalMode::Auto, false, rules);
+
+        for (address, verdict) in [
+            ("https://example.com/", Verdict::Review),
+            ("https://example.com:8443/", Verdict::Review),
+            ("https://pay.example.com/", Verdict::Ask),
+            ("https://a.pay.example.com/", Verdict::Ask),
+            ("https://notexample.com/", Verdict::Review),
+        ] {
+            assert_eq!(auto.decide("open_page", &open(address)), verdict, "{address}");
+            assert_eq!(
+                auto.asks_before(address).is_some(),
+                verdict == Verdict::Ask,
+                "{address}"
+            );
         }
     }
 

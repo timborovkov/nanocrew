@@ -146,3 +146,45 @@ async fn an_answer_that_makes_no_sense_is_never_quoted(_app: Application) -> lar
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_refusal_is_never_quoted(_app: Application) {
+    let _http = client::fake()
+        .with("backboard.railway.com/graphql/v2", |_: &Request| {
+            client::response().json(json!({ "data": { "sandboxes": {
+                "edges": [{ "node": machine("RUNNING") }],
+                "pageInfo": { "hasNextPage": false },
+            } } }))
+        })
+        .with("backboard.railway.com/api/v1/shell-sessions", |_: &Request| {
+            client::response().status(403).body("something private")
+        })
+        .prevent_stray_requests();
+    let sandbox = railway(Some(TOKEN)).expect("on");
+
+    let error = sandbox.start("nano-1").await.expect_err("it was refused").to_string();
+
+    assert!(error.contains("403"), "{error}");
+    assert!(!error.contains("private"), "{error}");
+}
+
+#[laravel::test]
+async fn a_token_that_stopped_working_is_replaced(_app: Application) -> laravel::Result<()> {
+    let logs = client::sequence().push(client::response().status(401)).push(
+        client::response()
+            .body("{\"type\":\"stdout\",\"seq\":1,\"data\":\"Y29udGFpbmVy\"}\n{\"type\":\"exit\",\"exitCode\":0}\n"),
+    );
+    let http = fake("RUNNING", logs);
+    let sandbox = railway(Some(TOKEN)).expect("on");
+
+    assert!(sandbox.is_running("nano-1").await?);
+
+    let sent = http.sent();
+    let asked = sent
+        .iter()
+        .filter(|request| request.url().ends_with("shell-sessions"))
+        .count();
+    assert_eq!(asked, 2);
+
+    Ok(())
+}

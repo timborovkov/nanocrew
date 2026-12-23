@@ -16,6 +16,9 @@ import type { Picked } from '@/lib/files';
 /** The server has the same limit, in `messages.rs`. */
 export const MAX_TEXT = 20_000;
 
+/** The ID of the field it's written in. */
+export const MESSAGE_BOX = 'message-box';
+
 const FAILED = 'Your message wasn’t sent. Try again.';
 const UNREACHABLE = 'Your message wasn’t sent. Check your connection and try again.';
 const SIGNED_OUT = 'Your message wasn’t sent, because you were signed out. Send it again.';
