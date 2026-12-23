@@ -92,7 +92,7 @@ pub async fn open(sandbox: &Sandbox, client: &Client) -> laravel::Result<()> {
 }
 
 /// Where computers are if nobody has chosen.
-fn server_choice() -> Place {
+pub fn server_choice() -> Place {
     if server_key().is_some() {
         Place::Railway
     } else {

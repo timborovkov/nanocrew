@@ -4,7 +4,7 @@ use std::time::Duration;
 use app::actions::nanos::open_conversation;
 use app::actions::routines::{self, Saved};
 use app::actions::skills::{self, Contents, File};
-use app::actions::{approvals, chats, routine_runs, runs};
+use app::actions::{approvals, chats, routine_runs, runs, starter_skills};
 use app::ai::{NanoAgent, Reviewer};
 use app::config::services::SandboxConfig;
 use app::models::{
@@ -248,6 +248,137 @@ async fn someone_writes_changes_and_deletes_a_skill(app: Application) -> laravel
 
     app.delete(&url).acting_as(&user).await.assert_redirect();
     assert!(the_skill(&user).await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_starter_skill_is_only_added_by_hand(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = nano_of(&user).await?;
+    let stranger = User::factory().create().await?;
+    let url = "/settings/skills/starters/weekly-report";
+    let offered = async || -> laravel::Result<Vec<String>> {
+        let offers = serde_json::to_value(starter_skills::offers(user.id).await?)?;
+        let names = offers.as_array().expect("a list").iter();
+
+        Ok(names
+            .map(|offer| offer["name"].as_str().expect("a name").to_owned())
+            .collect())
+    };
+
+    // Looking at all of them adds none...
+    let names = offered().await?;
+    app.get("/settings/skills")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .has_count("starters", 5);
+
+    for name in &names {
+        app.get(format!("/settings/skills/starters/{name}"))
+            .acting_as(&user)
+            .await
+            .assert_inertia()
+            .component("Settings/StarterSkill")
+            .equals("contents.name", name.as_str());
+    }
+
+    assert!(the_skill(&user).await?.is_none());
+
+    let seen = starter_skills::find("weekly-report").expect("a starter").fingerprint();
+    let add = async |user: &User, url: &str, seen: &str| {
+        app.post(url)
+            .acting_as(user)
+            .json(json!({ "seen": seen, "nano_ids": [nano.id] }))
+            .await
+    };
+    add(&user, url, "something else").await.assert_invalid(&["seen"]);
+    add(&user, "/settings/skills/starters/nothing", &seen)
+        .await
+        .assert_not_found();
+    add(&user, url, &seen).await.assert_redirect();
+
+    // From here on it's like one they wrote...
+    let skill = the_skill(&user).await?.expect("a skill");
+    assert_eq!(skill.name, "weekly-report");
+    assert!(skill.active && !skill.all_nanos && !skill.unchecked);
+    assert!(skill.repository.is_none() && skill.author_id.is_none());
+    assert_eq!(skills::usable(&nano).await?.len(), 1);
+    rewrite(&skill, "Go.", &[]).await?;
+
+    // Once is enough, and what they changed stays...
+    assert!(!offered().await?.contains(&"weekly-report".to_owned()));
+    add(&user, url, &seen).await.assert_invalid(&["name"]);
+    assert_eq!(the_skill(&user).await?.expect("a skill").steps, "Go.");
+
+    // It's nobody else's, and theirs is their own...
+    let theirs = format!("/settings/skills/{}", skill.id);
+    app.get(&theirs).acting_as(&stranger).await.assert_not_found();
+    app.delete(&theirs).acting_as(&stranger).await.assert_not_found();
+    add(&stranger, url, &seen).await.assert_redirect();
+    let copy = the_skill(&stranger).await?.expect("a skill");
+    assert!(copy.steps != "Go." && skills::usable(&nano).await?.len() == 1);
+
+    // A deleted one is offered again, and nothing more...
+    app.delete(&theirs).acting_as(&user).await.assert_redirect();
+    assert_eq!(offered().await?, names);
+    assert!(the_skill(&user).await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_starter_skill_counts_towards_the_most_someone_can_have(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let seen = starter_skills::find("plan-check").expect("a starter").fingerprint();
+    let add = async || {
+        app.post("/settings/skills/starters/plan-check")
+            .acting_as(&user)
+            .json(json!({ "seen": seen }))
+            .await
+    };
+
+    for number in 1..=100 {
+        let mut skill = skill_of(&user).await?;
+        update!(skill {
+            name: format!("report-{number}")
+        })
+        .await?;
+    }
+
+    add().await.assert_invalid(&["name"]);
+    assert_eq!(skills::of(user.id).await?.len(), 100);
+
+    skills::remove(the_skill(&user).await?.expect("a skill")).await?;
+    add().await.assert_redirect();
+    assert_eq!(skills::of(user.id).await?.len(), 100);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn two_presses_at_once_add_one_starter_skill(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let seen = starter_skills::find("plan-check").expect("a starter").fingerprint();
+    let press = async || {
+        app.post("/settings/skills/starters/plan-check")
+            .acting_as(&user)
+            .json(json!({ "seen": seen }))
+            .await
+    };
+
+    let (first, second) = tokio::join!(press(), press());
+
+    // The later one hears that it's there already...
+    let (added, refused) = if first.status().is_redirection() {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    added.assert_redirect();
+    refused.assert_invalid(&["name"]);
+    assert_eq!(skills::of(user.id).await?.len(), 1);
 
     Ok(())
 }

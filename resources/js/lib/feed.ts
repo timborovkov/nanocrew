@@ -161,6 +161,7 @@ const LIVE_PROPS = [
     'shown',
     'versions',
     'skills',
+    'starters',
     'telegramBot',
     'telegramAccount',
     'pushDevices',

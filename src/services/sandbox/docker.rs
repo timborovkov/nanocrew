@@ -35,7 +35,7 @@ const EXPORT_LIMIT: Duration = Duration::from_hours(1);
 /// Keeps a container for each nano.
 pub struct Docker {
     pub config: SandboxConfig,
-    host: Host,
+    pub host: Host,
     /// Whether the image turned out to have no browser, the last time a computer started.
     lacks_browser: AtomicBool,
 }
@@ -488,7 +488,7 @@ fn how_to_fix(error: laravel::Error) -> laravel::Error {
     }
 }
 
-fn browser_volume(name: &str) -> String {
+pub(super) fn browser_volume(name: &str) -> String {
     format!("{name}-browser")
 }
 

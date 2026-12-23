@@ -10,8 +10,8 @@ use crate::http::handlers::{
     memories, messages, model_choices, model_connections, nanos, notifications, old_files, page_links, page_versions,
     pages, place_computers, place_files, place_keys, place_tests, push_subscriptions, registrations, routine_runs,
     routine_webhooks, routines, screens, screenshots, sessions, settings, shared_memories, skill_imports,
-    skill_settings, skill_updates, skill_vouches, skills, stops, telegram_accounts, telegram_bots, telegram_codes,
-    timezones, uploads, usage, vouches, watches,
+    skill_settings, skill_updates, skill_vouches, skills, starter_skills, stops, telegram_accounts, telegram_bots,
+    telegram_codes, timezones, uploads, usage, vouches, watches,
 };
 use crate::http::middleware::{limit_pictures, limit_visits};
 use crate::services::chatgpt::CALLBACK_PATH;
@@ -94,6 +94,8 @@ pub fn routes(route: &mut Router) {
         route.get("/settings/skills", skills::index);
         route.post("/settings/skills", skills::store);
         route.get("/settings/skills/new", skills::create);
+        route.get("/settings/skills/starters/{name}", starter_skills::show);
+        route.post("/settings/skills/starters/{name}", starter_skills::store);
         route.get("/settings/skills/{skill}", skills::show);
         route.put("/settings/skills/{skill}", skills::update);
         route.patch("/settings/skills/{skill}", skill_settings::update);
