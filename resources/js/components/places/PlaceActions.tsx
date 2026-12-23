@@ -52,7 +52,7 @@ export default function PlaceActions({ card, current, busy, onStart, onEdit }: P
                     {busy === 'test' ? 'Testing' : 'Test connection'}
                 </Button>
             )}
-            {card.needs_key && !card.setting_up && (
+            {card.needs_key && (
                 <Button variant="outline" size="sm" disabled={disabled} onClick={onEdit}>
                     {hasKey(card) ? 'Replace key' : 'Connect'}
                 </Button>
