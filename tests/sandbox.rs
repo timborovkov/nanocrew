@@ -457,6 +457,51 @@ async fn an_approved_action_stays_on_the_site_it_was_for() -> laravel::Result<()
 
 #[tokio::test]
 #[ignore = "needs Docker and the browser's image"]
+async fn a_page_is_known_by_its_address_and_what_is_on_it() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let name = new_name();
+    let home = "http://127.0.0.1:8000/";
+
+    let off = sandbox.page_mark(&name).await?;
+    let was_started = sandbox.is_running(&name).await?;
+    sandbox.run(&name, SITE).await?;
+    let blank = sandbox.page_mark(&name).await?;
+
+    sandbox.open_page(&name, home).await?;
+    let first = sandbox.page_mark(&name).await?;
+    let again = sandbox.page_mark(&name).await?;
+    sandbox.open_page(&name, "http://127.0.0.1:8000/next").await?;
+    let other = sandbox.page_mark(&name).await?;
+    let page = sandbox.open_page(&name, home).await?;
+    let back = sandbox.page_mark(&name).await?;
+
+    let search = Target {
+        site: home,
+        reference: &target(&page.controls, "Search"),
+        label: "Search",
+    };
+    let typing = Act::Type {
+        text: "words",
+        submit: false,
+    };
+    sandbox.use_control(&name, &search, typing).await?;
+    let filled = sandbox.page_mark(&name).await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!((off, was_started, blank), (None, false, None));
+    let marks = [first, again, other, back, filled].map(|mark| mark.expect("a page"));
+    let [first, again, other, back, filled] = &marks;
+    assert_eq!(first, again);
+    assert!(!first.is_still(other, true));
+    // Opening it again gives everything on it a new ref, so what was asked about is gone...
+    assert!(first.is_still(back, true) && !first.is_still(back, false));
+    assert!(back.is_still(filled, true) && !back.is_still(filled, false));
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the browser's image"]
 async fn enter_is_not_pressed_when_typing_fails() -> laravel::Result<()> {
     let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
     let name = new_name();

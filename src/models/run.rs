@@ -8,6 +8,8 @@ use serde_json::Value;
 use super::Nano;
 
 /// One piece of work for a nano, from the message that asked for it to the final reply.
+use crate::services::sandbox::PageMark;
+
 #[model]
 pub struct Run {
     pub id: u64,
@@ -123,6 +125,9 @@ pub struct Reviewed {
     /// Which version of which server's tool it is, for a connected one.
     #[serde(default)]
     pub version: Option<String>,
+    /// The page it's about, for a call that uses the one that's open.
+    #[serde(default)]
+    pub page: Option<PageMark>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

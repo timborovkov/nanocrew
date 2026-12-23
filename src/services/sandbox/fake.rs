@@ -18,6 +18,7 @@ pub struct Fake {
     finished: Notify,
     removals: tokio::sync::Mutex<()>,
     refuses_removals: AtomicBool,
+    page: Mutex<Option<Page>>,
 }
 
 impl Fake {
@@ -146,15 +147,18 @@ impl Fake {
         self.is_running().then(|| lock(&self.files).remove(path))?.map(|_| ())
     }
 
-    #[expect(clippy::unused_self, reason = "every fake page is the same")]
+    pub fn show_page(&self, page: Page) {
+        *lock(&self.page) = Some(page);
+    }
+
     pub fn page(&self) -> Page {
-        Page {
+        lock(&self.page).clone().unwrap_or_else(|| Page {
             address: "https://example.com/".to_owned(),
             title: "Example".to_owned(),
             controls: "- link \"More\" [ref=e1]".to_owned(),
             text: "An example page.".to_owned(),
             dismissed: None,
-        }
+        })
     }
 }
 

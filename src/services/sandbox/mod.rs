@@ -18,7 +18,7 @@ use laravel::http::client::Client;
 use laravel::prelude::Inject;
 use serde::Serialize;
 
-pub use browser::{Act, Browser, Page, Target, UNTRUSTED};
+pub use browser::{Act, Browser, Page, PageMark, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 
 use crate::config::services::{RailwayConfig, SandboxConfig};
@@ -167,6 +167,13 @@ impl Sandbox {
         let mut lifecycles = self.lifecycles.lock().unwrap_or_else(PoisonError::into_inner);
 
         Arc::clone(lifecycles.entry(name.to_owned()).or_default())
+    }
+
+    /// Change what the fake browser has open.
+    pub fn show_page(&self, page: Page) {
+        if let Mode::Fake(fake) = &self.mode {
+            fake.show_page(page);
+        }
     }
 
     /// Let one command of a sandbox made with `fake_that_never_finishes` finish after all.

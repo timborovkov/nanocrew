@@ -7,7 +7,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::{approvals, chats, runs};
 use app::models::{Effect, ModelConnection, Nano, Provider, RuleKind, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
-use app::services::sandbox::Sandbox;
+use app::services::sandbox::{Page, Sandbox};
 use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::model::update;
@@ -838,6 +838,74 @@ async fn what_gemini_said_and_thought_is_sent_back_once(app: Application) -> lar
     // What it signed goes back unchanged, next to the calls it belongs to...
     assert_eq!((&sent[4], &sent[5]), (&thought, &call));
     assert_eq!(last.to_string().matches("Let me look.").count(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_yes_only_presses_a_button_on_the_page_it_was_for(app: Application) -> laravel::Result<()> {
+    let page = |address: &str, controls: &str| Page {
+        address: format!("https://example.com{address}"),
+        title: "Shop".to_owned(),
+        controls: controls.to_owned(),
+        text: String::new(),
+        dismissed: None,
+    };
+    let (cart, more) = ("- button \"Buy\" [ref=e1]", "- textbox \"Amount\" [ref=e2]: 9");
+    let filled = format!("{cart}\n{more}");
+
+    // What's open once the owner answers, whether the nano did something else, and whether it's done...
+    for (now, busy, done) in [
+        (page("/cart", cart), false, true),
+        (page("/cart", cart), true, true),
+        // A page can change by itself, but not while the nano was busy elsewhere...
+        (page("/cart", &filled), false, true),
+        (page("/cart", &filled), true, false),
+        (page("/other", cart), false, false),
+        (page("/other", cart), true, false),
+    ] {
+        let case = format!("{} {} {busy}", now.address, now.controls);
+
+        for tool in ["click", "type_text"] {
+            let sandbox = app.swap(Sandbox::fake_with_browser());
+            let (user, nano) = nano().await?;
+            let mut call_with = json!({ "site": "https://example.com", "target": "e1", "label": "Buy" });
+
+            if tool == "type_text" {
+                call_with["text"] = json!("1");
+                call_with["submit"] = json!(true);
+            }
+
+            let mut script = vec![answers(&[call(tool, &call_with)], "tool_use")];
+            script.extend(busy.then(|| says("Hi.")));
+            script.push(says("Okay."));
+            let (_http, _) = provider(script);
+
+            sandbox.show_page(page("/cart", cart));
+            say(&nano, "Buy it").await?;
+            let card = chat(&nano).await?["cards"][0].clone();
+
+            if busy {
+                say(&nano, "Hello").await?;
+            }
+
+            sandbox.show_page(now.clone());
+            answer(&app, &user, &nano, &card, true).await.assert_redirect();
+            settle(&nano).await?;
+
+            let entries = chat(&nano).await?["entries"].clone();
+            let used = entries
+                .as_array()
+                .and_then(|all| all.iter().find(|entry| entry["kind"] == "used"));
+            let used = used.expect("a call");
+            assert_eq!(used["denied"], !done, "{tool} {case}");
+            assert_eq!(
+                used["output"].to_string().contains("Read the page again"),
+                !done,
+                "{tool} {case}"
+            );
+        }
+    }
 
     Ok(())
 }

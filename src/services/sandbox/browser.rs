@@ -1,9 +1,12 @@
 use std::sync::PoisonError;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use laravel::http::client::reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::docker::unavailable;
 use super::{Mode, Sandbox};
@@ -68,6 +71,29 @@ pub struct Page {
     /// What a pop-up asked. It's always turned down, so it can't agree to anything by itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dismissed: Option<String>,
+}
+
+/// What the open page was like when a nano asked to use it, to tell later whether it's still there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageMark {
+    address: String,
+    /// Its title, and what's on it to click or type in, with what the fields say.
+    looks: String,
+}
+
+impl PageMark {
+    fn of(address: &str, title: &str, controls: &str) -> Self {
+        Self {
+            address: digest(&[address]),
+            looks: digest(&[title, controls]),
+        }
+    }
+
+    /// Pages change by themselves too, so how it looks only counts if the nano did something else
+    /// since. Its address always does.
+    pub fn is_still(&self, now: &Self, left_alone: bool) -> bool {
+        self.address == now.address && (left_alone || self.looks == now.looks)
+    }
 }
 
 /// Something on a page, as its owner saw it when they said yes.
@@ -185,6 +211,44 @@ impl Sandbox {
         }
 
         Err(restless())
+    }
+
+    /// What to know the open page by. Nothing if there's none, or it can't be told. It never starts a
+    /// computer that's off, because then no page is open.
+    pub async fn page_mark(&self, name: &str) -> laravel::Result<Option<PageMark>> {
+        if let Mode::Fake(fake) = &self.mode {
+            let page = fake.page();
+
+            return Ok(Some(PageMark::of(&page.address, &page.title, &page.controls)));
+        }
+
+        if !self.is_running(name).await? {
+            return Ok(None);
+        }
+
+        let look = [
+            json!(["dialog", "dismiss"]),
+            json!(["get", "url"]),
+            json!(["snapshot", "-i"]),
+            json!(["eval", WORDS]),
+            json!(["get", "url"]),
+        ];
+        let answers = self.browse(name, &look, &[]).await?;
+
+        let [_, before, controls, words, after] = answers.as_slice() else {
+            return Ok(None);
+        };
+        let address = before.text("url");
+        let words = words.result.as_ref().map(|result| &result["result"]);
+        let title = words.and_then(|words| words["title"].as_str());
+        // It may have moved on while it was read...
+        let is_whole = controls.success
+            && words.is_some_and(|words| words["url"] == address.as_str())
+            && after.text("url") == address;
+
+        Ok(title
+            .filter(|_| is_whole && !address.is_empty() && address != "about:blank")
+            .map(|title| PageMark::of(&address, title, &controls.text("snapshot"))))
     }
 
     /// Click or type in something on the page, and read what it became.
@@ -365,6 +429,10 @@ impl Sandbox {
             )
         })
     }
+}
+
+fn digest(parts: &[&str]) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(json!(parts).to_string()))
 }
 
 fn restless() -> laravel::Error {

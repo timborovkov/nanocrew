@@ -105,6 +105,11 @@ impl Declared {
         }
     }
 
+    /// Whether a call uses something on the page that's open, so it means nothing on another one.
+    pub fn uses_page(tool: &str) -> bool {
+        matches!(tool, "click" | "type_text")
+    }
+
     /// The site a call goes to, if it goes to one.
     pub fn site(self, arguments: &Value) -> Option<Site> {
         match self.reach {

@@ -185,7 +185,9 @@ async fn open(nano: &Nano) -> laravel::Result<Vec<Run>> {
 
 /// Make room for `run` in the conversation: set aside every other step that waits, and bring its own
 /// back if its owner answered it. Call it in the transaction that uses up the answer.
-pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<()> {
+///
+/// Returns whether its step was set aside, so something else was done since.
+pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<bool> {
     let others: Vec<_> = open(nano)
         .await?
         .into_iter()
@@ -202,9 +204,11 @@ pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<()> {
         && step.set_aside().is_some()
     {
         step.move_to_the_end(nano).await?;
+
+        return Ok(true);
     }
 
-    Ok(())
+    Ok(false)
 }
 
 async fn set_aside(nano: &Nano, run: &Run) -> laravel::Result<()> {

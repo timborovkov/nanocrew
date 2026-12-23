@@ -23,7 +23,7 @@ use crate::models::{
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected,
 };
-use crate::services::sandbox::UNTRUSTED;
+use crate::services::sandbox::{PageMark, Sandbox, UNTRUSTED};
 
 /// How many of the owner's earlier messages the checking model reads, and how old they may be.
 const EARLIER_MESSAGES: usize = 3;
@@ -342,6 +342,9 @@ const ASKED_TWICE: &str = "This also waits in another request. Each yes runs it 
 const CHANGED_MEANWHILE: &str =
     "This tool changed since you asked, so it wasn't used. Read its description again before you ask again.";
 
+const ANOTHER_PAGE: &str = "The browser isn't on the same page as when you asked, or that page changed, so this \
+                            wasn't done. Read the page again before you ask again.";
+
 const ASK_AGAIN: &str = "Your owner wants to be asked about this. Try it again.";
 
 /// Said about every call in a step when some have no ID, or share one. An answer to one of those could
@@ -402,6 +405,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
 
         reviewed.push(Reviewed {
             version: version(&standing, &call.tool),
+            page: None,
             call: call.id,
             tool: call.tool,
             arguments: call.arguments,
@@ -418,6 +422,14 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
     }
 
     if reviewed.iter().any(needs_owner) {
+        if reviewed.iter().any(|item| Declared::uses_page(&item.tool)) {
+            let page = open_page(nano, gate).await;
+
+            for item in reviewed.iter_mut().filter(|item| Declared::uses_page(&item.tool)) {
+                item.page.clone_from(&page);
+            }
+        }
+
         return Ok(Settled::Waiting(reviewed));
     }
 
@@ -562,6 +574,7 @@ pub async fn resolve(
     reviewed: Option<&[Reviewed]>,
     pending: &[PendingApproval],
     gate: &Gate,
+    was_set_aside: bool,
     offers: impl Fn(&str) -> bool,
 ) -> laravel::Result<Decisions> {
     // Runs that waited before this was checked...
@@ -573,11 +586,26 @@ pub async fn resolve(
     let asked = reviewed.and_then(|reviewed| reviewed.iter().find(|item| needs_owner(item)));
     let turned_down = asked.map_or("something", |item| item.tool.as_str());
 
+    // Only once, because what runs first in the step may well change the page for the rest...
+    let uses_page = approved && pending.iter().any(|call| Declared::uses_page(&call.tool));
+    let page_now = if uses_page { open_page(nano, gate).await } else { None };
+    let is_same_page = |call: &PendingApproval| {
+        let then = reviewed
+            .and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id))
+            .and_then(|item| item.page.as_ref());
+
+        then.zip(page_now.as_ref())
+            .is_some_and(|(then, now)| then.is_still(now, !was_set_aside))
+    };
+
     Ok(pending.iter().fold(Decisions::new(), |decisions, call| {
         let decision = match answer(&standing, approved, reviewed, call, offers(&call.tool)) {
             Decision::Approve if !approved => Decision::reject(format!(
                 "Your owner said no to {turned_down} in the same step, so this didn't run either."
             )),
+            Decision::Approve if Declared::uses_page(&call.tool) && !is_same_page(call) => {
+                Decision::reject(ANOTHER_PAGE)
+            }
             Decision::Approve => {
                 gate.said_yes(&call.id, &found(reviewed, call).unwrap_or(Finding::Allowed));
                 Decision::approve()
@@ -587,6 +615,21 @@ pub async fn resolve(
 
         decisions.with(&call.id, decision)
     }))
+}
+
+/// What the browser has open. If that can't be told, a call that uses it can't count on it either.
+async fn open_page(nano: &Nano, gate: &Gate) -> Option<PageMark> {
+    let look = async {
+        let sandbox = laravel::resolve::<Sandbox>().await?;
+        sandbox.block_hosts(&nano.sandbox, gate.blocked_hosts());
+
+        sandbox.page_mark(&nano.sandbox).await
+    };
+
+    look.await.unwrap_or_else(|error| {
+        laravel::report(error);
+        None
+    })
 }
 
 /// What was found about a waiting call. Nothing if this isn't the call that was looked at.
@@ -858,6 +901,7 @@ mod tests {
             finding: Finding::Allowed,
             entry: None,
             version: None,
+            page: None,
         }];
 
         for (mode, approves) in [

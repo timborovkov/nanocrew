@@ -161,6 +161,8 @@ impl Docker {
     pub async fn kill(&self, name: &str) -> laravel::Result<()> {
         if self.is_running(name).await? {
             self.docker(name, &["kill", name]).await?;
+            // Docker may answer before it's over, and the next command would go to a dying container...
+            self.docker(name, &["wait", name]).await?;
         }
 
         Ok(())
