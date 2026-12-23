@@ -43,6 +43,9 @@ export interface Rule extends RuleTarget {
     effect: 'allow' | 'ask' | 'block';
 }
 
+/** What “Always allow” would save: a rule, or the own rule of a connected tool, named as in the call. */
+export type Offer = RuleTarget | { kind: 'connected'; value: string };
+
 /** One call its owner has to answer. */
 export interface Question {
     id: string;
@@ -51,6 +54,8 @@ export interface Question {
     reason: string | null;
     /** The memory entry it changes, as the nano saw it. */
     entry: MemoryEntry | null;
+    /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
+    outdated: boolean;
 }
 
 export interface MemoryEntry {
@@ -192,13 +197,76 @@ export interface Chat {
     entries: Entry[];
     approvals: Question[];
     /** What “Always allow” would save. Null when these can only be allowed once. */
-    approval_offer: RuleTarget | null;
+    approval_offer: Offer | null;
     /** The message those calls are in. */
     approvals_in: number | null;
     queued: { id: number; text: string; files: SentFile[] }[];
     draft: Draft;
     working: boolean;
     error: string | null;
+}
+
+export type ServerSignIn = 'none' | 'token' | 'header' | 'oauth';
+
+/** An MCP server someone connected. Its secrets stay on the server. */
+export interface Server {
+    id: number;
+    name: string;
+    address: string;
+    host: string;
+    sign_in: ServerSignIn;
+    header_name: string | null;
+    needs_sign_in: boolean;
+    problem: string | null;
+    all_nanos: boolean;
+    nano_ids: number[];
+    /** How many tools nanos may use. */
+    tools: number;
+    to_review: number;
+}
+
+export type ToolRule = 'default' | 'allow' | 'ask' | 'block';
+
+export type Review = 'seen' | 'new' | 'changed';
+
+/** A tool of a connected server. */
+export interface ServerTool {
+    id: number;
+    name: string;
+    description: string;
+    inputs: { name: string; description: string; required: boolean }[];
+    /** What the server says. Nobody checked it. */
+    read_only: boolean;
+    rule: ToolRule;
+    review: Review;
+    /** Why it can't be used. */
+    problem: string | null;
+    /** Whether some nano has too many tools to get this one too. */
+    left_out: boolean;
+    /** Whether nanos get text about it that isn't here. */
+    says_more: boolean;
+    /** Everything nanos are told about its inputs, if that's more, until someone looked at it. */
+    unread_inputs: unknown;
+    /** Sent back with a choice, so it only counts for what was on screen. */
+    fingerprint: string;
+}
+
+/** Everything a nano is told about a tool. */
+export interface ToolText {
+    id: number;
+    name: string;
+    description: string;
+    inputs: unknown;
+}
+
+/** What a chat needs to describe calls to connected servers. */
+export interface Service {
+    id: number;
+    slug: string;
+    name: string;
+    needs_sign_in: boolean;
+    /** The tools nobody looked at since they appeared or changed, by the name in the call. */
+    to_review: Record<string, Review>;
 }
 
 export type FileKind = 'folder' | 'file' | 'other';

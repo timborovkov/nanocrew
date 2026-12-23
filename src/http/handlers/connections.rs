@@ -1,0 +1,184 @@
+use laravel::http::Response;
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use laravel::validation::{InvalidInput, Sometimes};
+
+use crate::actions::connection_names;
+use crate::actions::connections::{self, NewServer};
+use crate::actions::sign_ins::{self, Purpose};
+use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
+use crate::models::{McpServer, McpServerPolicy, SignIn, User};
+use crate::services::mcp::{Credential, Failure, read_header_name};
+
+const NAME_IS_TAKEN: &str = "You already have a connection with this name. Pick another one.";
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct NewConnection {
+    /// The site's own name is used if this is empty.
+    #[validate(max_length(60))]
+    pub name: Option<String>,
+    #[validate(required, max_length(2000))]
+    pub address: String,
+    pub sign_in: SignIn,
+    #[validate(max_length(100))]
+    pub header_name: Option<String>,
+    #[validate(max_length(8000))]
+    pub secret: Option<String>,
+    #[validate(max_length(2000))]
+    pub client_id: Option<String>,
+    #[validate(max_length(2000))]
+    pub client_secret: Option<String>,
+    /// The nanos that may use it. Leave out for all of them.
+    #[validate(max_items(1000))]
+    pub nano_ids: Option<Vec<u64>>,
+}
+
+#[laravel::input]
+#[validate(authorize(McpServerPolicy::manage, route))]
+pub struct EditConnection {
+    #[validate(required, max_length(60))]
+    pub name: Sometimes<String>,
+    pub all_nanos: Sometimes<bool>,
+    #[validate(max_items(1000))]
+    pub nano_ids: Sometimes<Vec<u64>>,
+}
+
+pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    Ok(inertia::render(
+        "Settings/Connections",
+        props! {
+            servers => connections::cards(user.id).await?,
+            redirectAddress => sign_ins::redirect_address(),
+        },
+    ))
+}
+
+/// Connect a server. Nothing is saved until it let us in.
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    Valid(input): Valid<NewConnection>,
+) -> laravel::Result<Response> {
+    let address = connections::read_address(user.id, &input.address)
+        .await?
+        .map_err(|reason| refused("address", reason))?;
+    let name = input.name.unwrap_or_else(|| address.host.clone());
+
+    if connection_names::is_taken(user.id, &name, None).await? {
+        return Err(refused("name", NAME_IS_TAKEN));
+    }
+
+    if input.sign_in == SignIn::Oauth {
+        let purpose = Purpose::Add {
+            name,
+            nano_ids: input.nano_ids,
+        };
+        let client = read_client(input.client_id, input.client_secret)?;
+
+        return connection_sign_ins::send_away(&session, user.id, &address, purpose, client, None).await;
+    }
+
+    let secret = match input.sign_in {
+        SignIn::None => None,
+        _ => Some(read_secret("secret", input.secret)?.ok_or_else(|| refused("secret", "Enter it to connect."))?),
+    };
+    let header_name = match input.sign_in {
+        SignIn::Header => Some(
+            read_header_name(&input.header_name.unwrap_or_default())
+                .ok_or_else(|| refused("header_name", "That header can't be used. A usual one is X-Api-Key."))?
+                .to_string(),
+        ),
+        _ => None,
+    };
+    let credential = match (secret.clone(), header_name.clone()) {
+        (Some(secret), Some(name)) => Credential::Header(name, secret),
+        (Some(secret), None) => Credential::Bearer(secret),
+        _ => Credential::None,
+    };
+    let line = connections::connect(user.id, &address, &credential)
+        .await?
+        .map_err(|failure| no_way_in(&failure, input.sign_in))?;
+    let new = NewServer {
+        name,
+        address,
+        sign_in: input.sign_in,
+        header_name,
+        secret,
+        nano_ids: input.nano_ids,
+    };
+    let server = connections::add(&user, new, Ok(&line)).await?;
+
+    Ok(redirect!(show, &server).into_response())
+}
+
+#[laravel::query]
+pub struct LookedAt {
+    /// The tool whose text is on screen.
+    pub tool: Option<u64>,
+}
+
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    mcp_server: McpServer,
+    Query(looked_at): Query<LookedAt>,
+) -> laravel::Result<Page> {
+    user.authorize(McpServerPolicy::manage, &mcp_server).await?;
+
+    let server = mcp_server.clone();
+
+    Ok(inertia::render(
+        "Settings/Connection",
+        props! {
+            tools => connections::tool_cards(&mcp_server).await?,
+            // It can be long, so only for the tool someone looks at...
+            toolText => inertia::optional(async move || match looked_at.tool {
+                Some(id) => connections::tool_text(&server, id).await,
+                None => Ok(None),
+            }),
+            server => connections::card(mcp_server).await?,
+            redirectAddress => sign_ins::redirect_address(),
+        },
+    ))
+}
+
+/// Rename a server, or choose who may use it. Only what changed is sent.
+pub async fn update(mcp_server: McpServer, Valid(input): Valid<EditConnection>) -> laravel::Result<Redirect> {
+    if let Some(name) = input.name.present()
+        && !connections::rename(&mcp_server, name).await?
+    {
+        return Err(refused("name", NAME_IS_TAKEN));
+    }
+
+    if let Some(all_nanos) = input.all_nanos.present() {
+        let nano_ids = input.nano_ids.present().map(Vec::as_slice).unwrap_or_default();
+        connections::share(&mcp_server, *all_nanos, nano_ids).await?;
+    }
+
+    Ok(redirect!(show, &mcp_server))
+}
+
+pub async fn destroy(Authenticated(user): Authenticated<User>, mcp_server: McpServer) -> laravel::Result<Redirect> {
+    user.authorize(McpServerPolicy::manage, &mcp_server).await?;
+
+    sign_ins::remove(mcp_server).await?;
+
+    Ok(redirect!(index))
+}
+
+/// Say why a server didn't let us in, next to the field that would fix it.
+pub fn no_way_in(failure: &Failure, sign_in: SignIn) -> laravel::Error {
+    match (failure, sign_in) {
+        (Failure::NeedsSignIn, SignIn::None) => refused("sign_in", "This server wants you to sign in. Choose how."),
+        (Failure::NeedsSignIn, _) => refused("secret", "That didn't work. Check it and try again."),
+        (Failure::NeedsMore(_), SignIn::None) => {
+            refused("sign_in", "This server doesn't let everyone in. Choose how to sign in.")
+        }
+        (Failure::NeedsMore(_), _) => refused("secret", "That isn't allowed to use this server."),
+        (failure, _) => refused("address", failure.explain_unnamed()),
+    }
+}
+
+pub fn refused(field: &'static str, message: impl Into<String>) -> laravel::Error {
+    InvalidInput::new().with(field, message.into()).into()
+}

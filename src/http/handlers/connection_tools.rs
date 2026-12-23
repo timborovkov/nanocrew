@@ -1,0 +1,37 @@
+use laravel::prelude::*;
+use laravel::validation::invalid;
+
+use crate::actions::connections;
+use crate::http::handlers::connections as pages;
+use crate::models::{McpServer, McpServerPolicy, ToolRule};
+
+/// Tools as their owner saw them, so a choice never counts for something that changed since.
+#[laravel::input]
+#[validate(authorize(McpServerPolicy::manage, route))]
+pub struct Choice {
+    #[validate(required, max_items(200))]
+    pub tools: Vec<Seen>,
+    /// Empty to keep the rules they have.
+    pub rule: Option<ToolRule>,
+}
+
+#[laravel::input]
+pub struct Seen {
+    pub id: u64,
+    #[validate(max_length(100))]
+    pub fingerprint: String,
+}
+
+pub async fn update(mcp_server: McpServer, Valid(input): Valid<Choice>) -> laravel::Result<Redirect> {
+    let seen: Vec<_> = input
+        .tools
+        .into_iter()
+        .map(|tool| (tool.id, tool.fingerprint))
+        .collect();
+
+    if !connections::review(&mcp_server, &seen, input.rule).await? {
+        invalid!(rule => "This tool changed a moment ago. Look at it again.");
+    }
+
+    Ok(redirect!(pages::show, &mcp_server))
+}

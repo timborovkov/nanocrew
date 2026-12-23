@@ -149,6 +149,7 @@ const LIVE_PROPS = [
     'crew',
     'archived',
     'chat',
+    'services',
     'nano',
     'memories',
     'memoryFitsShared',
