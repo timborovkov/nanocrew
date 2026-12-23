@@ -41,7 +41,7 @@ export default function TakeoverCard({ nano, card }: Props) {
         >
             <p>
                 Take control, do your part, then press “I’m done”. {nano.name} can use whatever you
-                sign in to.
+                sign in to, so never sign in to Nanocrew there.
             </p>
         </ChatCard>
     );
