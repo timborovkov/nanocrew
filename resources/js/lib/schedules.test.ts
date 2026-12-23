@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { describeWhen, NEW_WHEN, splitMinutes, switchTo } from '@/lib/schedules';
+import { describeWhen, inMinutes, NEW_WHEN, splitMinutes, switchTo } from '@/lib/schedules';
 
 // Newer browsers put a narrow space before AM and PM...
 const words = (when: unknown) => describeWhen(when, 'en-US').replace(/\s/g, ' ');
@@ -46,4 +46,12 @@ test('an interval is shown in the largest unit that fits', () => {
     expect(splitMinutes(90)).toEqual({ amount: 90, unit: 'minutes' });
     expect(splitMinutes(120)).toEqual({ amount: 2, unit: 'hours' });
     expect(splitMinutes(1440)).toEqual({ amount: 1, unit: 'days' });
+});
+
+test('an interval survives being split and put together', () => {
+    for (const minutes of [5, 60, 90, 120, 1440, 2880]) {
+        const { amount, unit } = splitMinutes(minutes);
+
+        expect(inMinutes(amount, unit)).toBe(minutes);
+    }
 });

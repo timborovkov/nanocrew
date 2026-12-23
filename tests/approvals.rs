@@ -194,7 +194,7 @@ async fn calls_that_cannot_be_told_apart_never_run(app: Application) -> laravel:
         let mut nano = Nano::factory().for_(Nano::user, &user).create().await?;
         open_conversation(&nano).await?;
         let connection = provider(&user, move |request| async move {
-            if request.contains("fast safety checker") {
+            if request.contains("You check what an AI teammate is about to do") {
                 json!({ "content": PASS })
             } else if request.contains("\"role\":\"tool\"") {
                 json!({ "content": "I'll try again." })

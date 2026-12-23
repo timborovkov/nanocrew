@@ -1,4 +1,3 @@
-// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
 const SAFE_LINK = /^(?:https?|mailto|tel):/i;
 
 /** A link a model may offer. Anything else, such as `javascript:`, loses its address. */
@@ -28,34 +27,26 @@ export function imageHost(src: string): string | undefined {
     }
 }
 
-interface Fence {
-    marker: string;
-    length: number;
-}
+/** Where a code block begins. Backticks after backticks mean it's code inside a line instead. */
+const OPENING = /^[^\S\r\n]*(?:(`{3,})[^`\r\n]*|(~{3,}).*)$/gm;
 
-/** The code fence that's still open at the end of the text. */
-function openFence(markdown: string): Fence | undefined {
-    let open: Fence | undefined;
+/** The marks that end the code block this text stops in, if it does. */
+function missingFence(markdown: string): string | undefined {
+    const opening = new RegExp(OPENING);
 
-    for (const line of markdown.split(/\r\n|\r|\n/)) {
-        const [, run, rest = ''] = line.match(/^\s*(`{3,}|~{3,})(.*)$/) ?? [];
+    for (let found = opening.exec(markdown); found; found = opening.exec(markdown)) {
+        const marks = found[1] ?? found[2] ?? '';
+        const closing = new RegExp(`^[^\\S\\r\\n]*${marks}${marks.charAt(0)}*[^\\S\\r\\n]*$`, 'gm');
+        closing.lastIndex = opening.lastIndex;
 
-        if (!run) {
-            continue;
+        if (!closing.test(markdown)) {
+            return marks;
         }
 
-        const marker = run.charAt(0);
-
-        if (!open) {
-            // A backtick fence can't have backticks after it. That's inline code.
-            open =
-                marker === '`' && rest.includes('`') ? undefined : { marker, length: run.length };
-        } else if (marker === open.marker && run.length >= open.length && rest.trim() === '') {
-            open = undefined;
-        }
+        opening.lastIndex = closing.lastIndex;
     }
 
-    return open;
+    return undefined;
 }
 
 /**
@@ -63,10 +54,10 @@ function openFence(markdown: string): Fence | undefined {
  * table that has only just begun would otherwise be drawn as one thing and then as another.
  */
 export function settleStreaming(markdown: string): string {
-    const fence = openFence(markdown);
+    const fence = missingFence(markdown);
 
     if (fence) {
-        return `${markdown}\n${fence.marker.repeat(fence.length)}`;
+        return `${markdown}\n${fence}`;
     }
 
     const gap = markdown.lastIndexOf('\n\n');

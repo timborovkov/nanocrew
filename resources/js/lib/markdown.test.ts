@@ -42,6 +42,13 @@ describe('settleStreaming', () => {
     test.each([
         ['closes a code block', 'Look:\n```js\nlet a', 'Look:\n```js\nlet a\n```'],
         ['closes a tilde block with backticks in it', '~~~\n```', '~~~\n```\n~~~'],
+        [
+            'closes a block with as many marks as it began with',
+            '````\n```\na',
+            '````\n```\na\n````',
+        ],
+        ['closes the last of two blocks', '```\na\n```\n~~~ b\nc', '```\na\n```\n~~~ b\nc\n~~~'],
+        ['reads Windows line endings', '```js\r\na\r\n``` b\r\n', '```js\r\na\r\n``` b\r\n\n```'],
         ['leaves markers in code alone', '```\na\n-', '```\na\n-\n```'],
         ['holds back a heading underline', 'Title\n-', 'Title\n'],
         ['holds back a list marker', '- one\n- ', '- one\n'],
@@ -65,6 +72,8 @@ describe('settleStreaming', () => {
             '**Bold** and `code` and [a link](https://a.test).',
             '| a | b |\n| --- | --- |\n| 1 | 2 |',
             '```\ncode\n```\n\nAfter',
+            '```\ncode\n`````  \nAfter',
+            'Not a block: ```a```',
             '- one\n- two',
         ]) {
             expect(settleStreaming(text)).toBe(text);

@@ -1,7 +1,9 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import Choice from '@/components/Choice';
 import WholeTool from '@/components/connections/WholeTool';
+import Problem from '@/components/Problem';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -10,13 +12,6 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@/components/ui/select';
 import { reveal } from '@/lib/reveal';
 import { NOT_SAVED, orSay } from '@/lib/saves';
 import { toolLabel } from '@/lib/tools';
@@ -29,7 +24,10 @@ const RULES: Record<ToolRule, string> = {
     block: 'Block',
 };
 
-const RULE_IDS = Object.keys(RULES) as ToolRule[];
+const RULE_OPTIONS = (Object.keys(RULES) as ToolRule[]).map((value) => ({
+    value,
+    label: RULES[value],
+}));
 
 interface Props {
     serverId: number;
@@ -66,7 +64,7 @@ export default function ServerTools({ serverId, tools }: Props) {
     return (
         <section aria-labelledby="tools" className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 id="tools" className="text-body-lg font-medium">
+                <h2 id="tools" className="text-heading3 font-medium">
                     Tools
                 </h2>
                 {tools.length > 1 && (
@@ -77,9 +75,9 @@ export default function ServerTools({ serverId, tools }: Props) {
                             Set all
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                            {RULE_IDS.map((rule) => (
-                                <DropdownMenuItem key={rule} onClick={() => choose(tools, rule)}>
-                                    {RULES[rule]}
+                            {RULE_OPTIONS.map(({ value, label }) => (
+                                <DropdownMenuItem key={value} onClick={() => choose(tools, value)}>
+                                    {label}
                                 </DropdownMenuItem>
                             ))}
                         </DropdownMenuContent>
@@ -107,11 +105,7 @@ export default function ServerTools({ serverId, tools }: Props) {
                 </div>
             )}
             {leftOut > 0 && <LeftOut count={leftOut} />}
-            {error && (
-                <p role="alert" className="text-body-sm text-destructive">
-                    {error}
-                </p>
-            )}
+            <Problem text={error} />
             {tools.length === 0 && (
                 <p className="text-body text-muted-foreground">It has no tools.</p>
             )}
@@ -119,27 +113,15 @@ export default function ServerTools({ serverId, tools }: Props) {
                 {tools.map((tool) => (
                     <li key={tool.id} className="flex items-start gap-4 p-4">
                         <ToolSummary tool={tool} />
-                        <Select
+                        <Choice
+                            size="sm"
+                            aria-label={`Rule for ${toolLabel(tool.name)}`}
+                            className="w-24 shrink-0"
                             value={tool.rule}
-                            items={RULES}
+                            options={RULE_OPTIONS}
                             disabled={saving}
-                            onValueChange={(rule) => rule && choose([tool], rule)}
-                        >
-                            <SelectTrigger
-                                size="sm"
-                                aria-label={`Rule for ${toolLabel(tool.name)}`}
-                                className="w-24 shrink-0"
-                            >
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {RULE_IDS.map((rule) => (
-                                    <SelectItem key={rule} value={rule}>
-                                        {RULES[rule]}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                            onChange={(rule) => choose([tool], rule)}
+                        />
                     </li>
                 ))}
             </ul>
@@ -183,7 +165,7 @@ function ToolSummary({ tool }: { tool: ServerTool }) {
             )}
             {!unread && (
                 <details className="text-body-sm text-muted-foreground">
-                    <summary className="w-fit cursor-pointer hover:text-foreground">
+                    <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-2.5">
                         Details
                     </summary>
                     <div className="mt-2 space-y-2">
