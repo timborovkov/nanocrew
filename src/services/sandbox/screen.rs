@@ -39,6 +39,14 @@ pub(super) const SCREEN: &str = "\
         exec 9>&-
     fi";
 
+/// Someone who uses it needs a browser, even if the nano hasn't opened one yet. One that closed
+/// meanwhile gets its last page back.
+const OPEN: &str = "\
+    case $(agent-browser get url 2>/dev/null </dev/null) in
+        '' | about:blank)
+            [ ! -s .last-page ] || agent-browser open \"$(cat .last-page)\" >/dev/null 2>&1 </dev/null & ;;
+    esac";
+
 const SHOW: &str = "\
     [ -S .screen/socket ] || exit 3
     exec python3 -c \"$2\" \"$1\"";
@@ -101,6 +109,8 @@ pub struct Screen {
     input: mpsc::Sender<Vec<u8>>,
     waiting: Vec<u8>,
     read: usize,
+    /// How many parts it still has to hear were read.
+    owed: usize,
 }
 
 /// Where what someone types and clicks goes.
@@ -118,11 +128,9 @@ impl Sandbox {
         let docker = self.with_browser().await?;
         let rules = self.browser_rules(name);
         let settings = [AS_BROWSER.as_slice(), &["--env", &rules]].concat();
-        // Someone who uses it needs a browser, even if the nano hasn't opened one yet. Someone who only
-        // watches mustn't touch it, because the nano may be starting it right now...
+        // Someone who only watches mustn't touch the browser, because the nano may be starting it...
         let (purpose, script) = if use_it {
-            let open = "agent-browser get url >/dev/null 2>&1 </dev/null";
-            ("use", using_browser(&format!("{open}\n{SHOW}")))
+            ("use", using_browser(&format!("{OPEN}\n{SHOW}")))
         } else {
             ("watch", format!("{SCREEN}\n{SHOW}"))
         };
@@ -148,6 +156,7 @@ impl Sandbox {
             input,
             waiting: Vec::new(),
             read: 0,
+            owed: 0,
         })
     }
 }
@@ -167,8 +176,7 @@ impl Screen {
 
                 while self.read >= PART_BYTES {
                     self.read -= PART_BYTES;
-                    // Without room for this, the connection is stuck anyway...
-                    self.input.try_send(b"\n".to_vec()).map_err(unavailable)?;
+                    self.owed += 1;
                 }
 
                 return Ok(Some(shown));
@@ -178,14 +186,18 @@ impl Screen {
                 return Err(unavailable("its screen made no sense"));
             }
 
-            if self
-                .process
-                .output
-                .read_buf(&mut self.waiting)
-                .await
-                .map_err(unavailable)?
-                == 0
-            {
+            let read = tokio::select! {
+                biased;
+                // What someone types can fill this up for a moment, so it goes when there's room...
+                room = self.input.reserve(), if self.owed > 0 => {
+                    room.map_err(unavailable)?.send(b"\n".to_vec());
+                    self.owed -= 1;
+                    continue;
+                }
+                read = self.process.output.read_buf(&mut self.waiting) => read.map_err(unavailable)?,
+            };
+
+            if read == 0 {
                 return match (&mut self.process.end).await?.code {
                     Some(NO_SCREEN) => Err(laravel::abort_with(
                         422,
@@ -204,5 +216,52 @@ impl ScreenInput {
         line.push(b'\n');
 
         self.0.send(line).await.map_err(unavailable)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::AsyncWriteExt;
+
+    use super::*;
+    use crate::services::sandbox::docker::Exit;
+
+    #[tokio::test]
+    async fn a_queue_full_of_input_does_not_end_the_connection() -> laravel::Result<()> {
+        let (output, mut container) = tokio::io::duplex(4 * 1024 * 1024);
+        let (input, mut typed) = mpsc::channel(1);
+        let mut screen = Screen {
+            process: Process {
+                output: Box::pin(output),
+                end: Box::pin(async {
+                    Ok(Exit {
+                        code: Some(0),
+                        errors: String::new(),
+                    })
+                }),
+            },
+            input,
+            waiting: Vec::new(),
+            read: 0,
+            owed: 0,
+        };
+        let line = format!("{}\n", BASE64.encode(vec![7; 48 * 1024]));
+
+        for _ in 0..PART_BYTES.div_ceil(48 * 1024) + 1 {
+            container.write_all(line.as_bytes()).await?;
+        }
+
+        screen.input().send(b"moved").await?;
+        for _ in 0..PART_BYTES.div_ceil(48 * 1024) + 1 {
+            assert_eq!(screen.read().await?.map(|shown| shown.len()), Some(48 * 1024));
+        }
+
+        // There's room again, so it hears that a part was read...
+        assert_eq!(typed.recv().await, Some(b"bW92ZWQ=\n".to_vec()));
+        drop(container);
+        assert!(screen.read().await?.is_none());
+        assert_eq!(typed.recv().await, Some(b"\n".to_vec()));
+
+        Ok(())
     }
 }

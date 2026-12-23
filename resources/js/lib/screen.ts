@@ -26,11 +26,13 @@ export interface OpenScreen {
     focus: () => void;
 }
 
-export const TAKEOVER = 'request_takeover';
-
 /** Whether all a nano waits for is that its owner uses its browser. */
 export function wantsTakeover(asked: Question[]): boolean {
-    return asked.length > 0 && asked.every(({ tool }) => tool === TAKEOVER);
+    return asked.length > 0 && asked.every(isTakeover);
+}
+
+export function isTakeover({ tool }: Pick<Question, 'tool'>): boolean {
+    return tool === 'request_takeover';
 }
 
 export function screenAddress(nanoId: number, control: boolean, page: string): string {

@@ -98,16 +98,17 @@ fn shown(account: &TelegramAccount, nano: &Nano, card: &TelegramCard, run: &Run,
         return replies::message(account.telegram_id, &short);
     }
 
-    let (yes, no) = if wants_takeover(asked) {
+    let takeover = wants_takeover(asked);
+    let done = if takeover { "I’m done" } else { "Allow once" };
+
+    if asked.iter().any(is_takeover) {
         text.push(&format!(
-            "\n\nTake control in the app, do your part, then press “I’m done”: {}",
+            "\n\nTake control in the app and do your part before you press “{done}”: {}",
             chat_address(nano)
         ));
+    }
 
-        ("I’m done", "Skip")
-    } else {
-        ("Allow once", "Deny")
-    };
+    let (yes, no) = if takeover { (done, "Skip") } else { (done, "Deny") };
     let mut body = replies::message(account.telegram_id, &text);
     body["reply_markup"] = buttons(&[(yes, format!("a:{}", card.token)), (no, format!("d:{}", card.token))]);
 
@@ -116,7 +117,11 @@ fn shown(account: &TelegramAccount, nano: &Nano, card: &TelegramCard, run: &Run,
 
 /// Whether all it waits for is that its owner uses its browser, as in `resources/js/lib/screen.ts`.
 fn wants_takeover(asked: &[Question]) -> bool {
-    !asked.is_empty() && asked.iter().all(|question| question.tool == "request_takeover")
+    !asked.is_empty() && asked.iter().all(is_takeover)
+}
+
+fn is_takeover(question: &Question) -> bool {
+    question.tool == "request_takeover"
 }
 
 fn describe(nano: &Nano, asked: &[Question]) -> Rich {

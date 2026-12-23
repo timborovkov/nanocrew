@@ -36,6 +36,15 @@ const PREPARE: &str = "\
     [ -z \"$BLOCKED\" ] || export AGENT_BROWSER_ARGS=\"${AGENT_BROWSER_ARGS:+$AGENT_BROWSER_ARGS,}--host-resolver-rules=$BLOCKED\"
     export AGENT_BROWSER_PROFILE=/home/browser/profile";
 
+/// Does what's asked, and remembers the page. A browser that isn't used for a while closes, and its
+/// owner may only take over after that.
+const BROWSE: &str = "\
+    agent-browser batch \"$@\" --json --omit-command
+    code=$?
+    page=$(timeout 5 agent-browser get url 2>/dev/null </dev/null)
+    case $page in http*) printf %s \"$page\" >.last-page ;; esac
+    exit $code";
+
 const TIME_LIMIT: Duration = Duration::from_secs(45);
 const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SCREENSHOT_BYTES: usize = 4 * 1024 * 1024;
@@ -408,7 +417,7 @@ impl Sandbox {
         let commands = serde_json::to_vec(commands)?;
         let blocked = self.browser_rules(name);
         let settings = [AS_BROWSER.as_slice(), &["--env", &blocked]].concat();
-        let script = using_browser("exec agent-browser batch \"$@\" --json --omit-command");
+        let script = using_browser(BROWSE);
         let (_, answer) = docker
             .run_script(
                 name,

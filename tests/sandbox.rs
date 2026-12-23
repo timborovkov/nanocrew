@@ -1071,3 +1071,32 @@ async fn a_browser_stays_signed_in_until_the_computer_is_reset() -> laravel::Res
 
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn an_owner_who_comes_late_gets_the_page_back() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let name = new_name();
+
+    sandbox.run(&name, LOGIN).await?;
+    sandbox.open_page(&name, "http://127.0.0.1:8000/later").await?;
+
+    // Its machine went to sleep meanwhile...
+    sandbox.interrupt(&name).await?;
+    sandbox.run(&name, LOGIN).await?;
+    let _screen = sandbox.screen(&name, true).await?;
+
+    let mut address = String::new();
+    for _ in 0..20 {
+        address = sandbox.read_page(&name).await?.address;
+        if address != "about:blank" {
+            break;
+        }
+        laravel::task::sleep(Duration::from_millis(500)).await;
+    }
+    sandbox.destroy(&name).await?;
+
+    assert_eq!(address, "http://127.0.0.1:8000/later");
+
+    Ok(())
+}

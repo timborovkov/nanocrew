@@ -7,7 +7,7 @@ use axum::http::HeaderMap;
 use laravel::prelude::*;
 use laravel::{task, url};
 use tokio::sync::oneshot;
-use tokio::time::{Instant, interval, sleep_until};
+use tokio::time::{Instant, interval, sleep_until, timeout};
 
 use crate::actions::approvals;
 use crate::models::{Nano, NanoPolicy, User};
@@ -20,6 +20,8 @@ const WATCH_FOR: Duration = Duration::from_mins(10);
 /// How long someone keeps control without doing anything. Their nano waits meanwhile.
 const IDLE_FOR: Duration = Duration::from_mins(15);
 const PING_EVERY: Duration = Duration::from_secs(20);
+/// How long to wait for someone who doesn't answer, like a laptop that was closed.
+const GONE_AFTER: Duration = Duration::from_mins(1);
 
 /// Why it ended, for `resources/js/lib/screen.ts`.
 const ENDED: u16 = 1000;
@@ -79,7 +81,7 @@ pub async fn show(
         };
 
         // They may be gone already...
-        let _ = socket.send(Message::Close(Some(frame))).await;
+        reaches(&mut socket, Message::Close(Some(frame))).await;
     });
 
     Ok(Response::from_http(
@@ -155,30 +157,36 @@ async fn pass_on(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, control
     let mut until = Instant::now() + if control { IDLE_FOR } else { WATCH_FOR };
     // Proxies cut off a connection that says nothing, and a screen may not change for minutes...
     let mut ping = interval(PING_EVERY);
+    let mut heard = Instant::now();
 
     loop {
         tokio::select! {
             shown = screen.read() => match shown? {
                 Some(bytes) => {
-                    if socket.send(Message::Binary(bytes.into())).await.is_err() {
+                    if !reaches(socket, Message::Binary(bytes.into())).await {
                         return Ok(ENDED);
                     }
                 }
                 None => return Ok(ENDED),
             },
-            received = socket.recv() => match received {
-                Some(Ok(Message::Binary(bytes))) => {
-                    if control && is_input(&bytes) {
-                        until = Instant::now() + IDLE_FOR;
-                    }
+            received = socket.recv() => {
+                heard = Instant::now();
 
-                    input.send(&bytes).await?;
+                match received {
+                    Some(Ok(Message::Binary(bytes))) => {
+                        if control && is_input(&bytes) {
+                            until = heard + IDLE_FOR;
+                        }
+
+                        input.send(&bytes).await?;
+                    }
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => return Ok(ENDED),
+                    Some(Ok(_)) => {}
                 }
-                Some(Ok(Message::Close(_)) | Err(_)) | None => return Ok(ENDED),
-                Some(Ok(_)) => {}
-            },
+            }
             _ = ping.tick() => {
-                if socket.send(Message::Ping(Bytes::new())).await.is_err() {
+                // Every browser answers these by itself...
+                if heard.elapsed() > GONE_AFTER || !reaches(socket, Message::Ping(Bytes::new())).await {
                     return Ok(ENDED);
                 }
             }
@@ -187,9 +195,15 @@ async fn pass_on(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, control
     }
 }
 
+/// Send something, unless nobody takes it.
+async fn reaches(socket: &mut WebSocket, message: Message) -> bool {
+    matches!(timeout(GONE_AFTER, socket.send(message)).await, Ok(Ok(())))
+}
+
 /// Whether this is a key, the pointer or text to paste. A page also asks for new pictures all the time.
+/// noVNC sends most keys as 255, with where they are on the keyboard.
 fn is_input(message: &[u8]) -> bool {
-    matches!(message.first(), Some(4..=6))
+    matches!(message.first(), Some(4..=6 | 255))
 }
 
 #[cfg(test)]
@@ -199,6 +213,7 @@ mod tests {
     #[test]
     fn only_what_a_person_does_counts_as_input() {
         assert!(is_input(&[4, 1, 0, 0, 0, 0, 0, 97]));
+        assert!(is_input(&[255, 0, 0, 1, 0, 0, 0, 97, 0, 0, 0, 30]));
         assert!(!is_input(&[3, 1, 0, 0, 0, 0, 5, 0, 3, 32]));
     }
 }

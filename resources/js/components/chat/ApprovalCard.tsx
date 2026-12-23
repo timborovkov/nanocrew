@@ -2,6 +2,7 @@ import { Link } from '@inertiajs/react';
 import type { MouseEvent } from 'react';
 
 import ChatCard from '@/components/chat/ChatCard';
+import TakeControl from '@/components/computer/TakeControl';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -15,6 +16,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { alsoHeld, offered, question, reasons } from '@/lib/approvals';
+import { isTakeover } from '@/lib/screen';
 import { serviceCall, toolNames } from '@/lib/tools';
 import type { Nano, Offer, Question, Service } from '@/lib/types';
 import { useAnswer } from '@/lib/use-answer';
@@ -83,8 +85,21 @@ export default function ApprovalCard({ nano, messageId, asked, held, offer, serv
                 </p>
             )}
             {unseen.length > 0 && <Unseen unseen={unseen} uses={uses} />}
+            {asked.some(isTakeover) && <Takeover nano={nano} />}
             {held > 0 && <p>{alsoHeld(held)}</p>}
         </ChatCard>
+    );
+}
+
+/** Saying yes to this together with something else also tells the nano that its owner is done. */
+function Takeover({ nano }: { nano: Nano }) {
+    return (
+        <div className="flex flex-wrap items-center gap-2">
+            <p className="min-w-40 flex-1">
+                It also needs you in its browser. Do your part there before you allow this.
+            </p>
+            <TakeControl nano={nano} variant="secondary" />
+        </div>
     );
 }
 
