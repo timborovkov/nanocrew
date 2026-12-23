@@ -589,7 +589,7 @@ fn named(install: &Install, start: &str) -> Vec<PathBuf> {
 }
 
 #[tokio::test]
-async fn a_damaged_database_is_only_looked_at_and_keeps_its_key() -> laravel::Result<()> {
+async fn a_damaged_database_is_kept_with_its_log_and_key() -> laravel::Result<()> {
     let old = Install::new().await?;
     fill(&old).await?;
     old.app.command("backup --without-workspaces").await.assert_successful();
@@ -601,7 +601,7 @@ async fn a_damaged_database_is_only_looked_at_and_keeps_its_key() -> laravel::Re
         })
         .await?;
 
-    // Nothing else has this one open, so SQLite could tidy up its log...
+    // Only some of the pages are in the log...
     let install = Install::new().await?;
     let database = install.at("app/database.sqlite");
     let log = install.at("app/database.sqlite-wal");
@@ -634,6 +634,34 @@ async fn a_damaged_database_is_only_looked_at_and_keeps_its_key() -> laravel::Re
         said.contains(&*old_keys[0].file_name().expect("a name").to_string_lossy()),
         "{said}"
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn looking_at_a_database_never_writes_its_log_into_it() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    fill(&old).await?;
+    // Now every page is in the log, which makes up for a file that's garbage...
+    old.app
+        .scope(async || {
+            db::query!("PRAGMA wal_checkpoint(TRUNCATE)").statement().await?;
+            db::query!("VACUUM").statement().await
+        })
+        .await?;
+    let install = Install::new().await?;
+    let database = install.at("app/database.sqlite");
+    let log = install.at("app/database.sqlite-wal");
+    fs::write(&database, [7; 9000])?;
+    fs::copy(old.at("app/database.sqlite-wal"), &log)?;
+    let changes = fs::read(&log)?;
+
+    let docker = FakeDocker::new(&install, "")?;
+    let backup = pack(&old, &changed(&old, "SELECT 1").await?, &[])?;
+    let (worked, said) = docker.restore(&install, &[&backup]);
+
+    assert!(!worked && said.contains("has data already"), "{said}");
+    assert!(fs::read(&database)? == [7; 9000] && fs::read(&log)? == changes);
 
     Ok(())
 }
