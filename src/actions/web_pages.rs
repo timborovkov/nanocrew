@@ -6,6 +6,7 @@ use laravel::http::client::reqwest::Url;
 use laravel::task;
 use serde::Serialize;
 use tokio::sync::Semaphore;
+use url::form_urlencoded;
 
 use crate::actions::approvals::Gate;
 use crate::actions::web_search;
@@ -13,6 +14,7 @@ use crate::services::page_text::{self, PageText};
 use crate::services::public_web::{self, Download, Failure, Wanted};
 use crate::services::sandbox::BROWSER_MARK;
 use crate::services::search::{Lookup, ServicePage};
+use crate::services::search_words;
 
 /// How much of a page a nano gets at once, in characters.
 pub const PART_CHARS: usize = 16_000;
@@ -311,7 +313,8 @@ fn with_encryption(address: &str) -> String {
 /// Whether there seems to be a key or something like it in an address. Whoever has that gets in, so no
 /// one else may see it.
 pub fn lets_someone_in(address: &str) -> bool {
-    const PARTS: [&str; 15] = [
+    const NAMES: [&str; 3] = ["code", "sid", "sessid"];
+    const PARTS: [&str; 13] = [
         "sig",
         "key",
         "hmac",
@@ -321,30 +324,48 @@ pub fn lets_someone_in(address: &str) -> bool {
         "passwd",
         "pwd",
         "sid",
-        "sessionid",
         "session",
         "credential",
         "credentials",
         "otp",
-        "ticket",
     ];
-    const ENDS: [&str; 7] = [
+    // Anywhere in a name, so that accessTokenId and PHPSESSID count too...
+    const INSIDE: [&str; 15] = [
         "token",
         "signature",
         "secret",
         "password",
+        "passcode",
+        "authorization",
+        "verifier",
+        "ticket",
+        "sessid",
+        "sessionid",
         "apikey",
-        "accesskey",
         "authkey",
+        "accesskey",
+        "privatekey",
+        "resourcekey",
     ];
-    let is_one = |part: &str| PARTS.contains(&part) || ENDS.iter().any(|end| part.ends_with(end));
+    let is_key = |name: &str| {
+        let name = name.to_lowercase();
+        let whole: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
+
+        NAMES.contains(&whole.as_str())
+            || INSIDE.iter().any(|part| whole.contains(part))
+            || name
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|part| PARTS.contains(&part))
+    };
+    let is_secret = |text: &str| text.starts_with("eyJ") || search_words::looks_random(text);
 
     Url::parse(address).is_ok_and(|url| {
-        url.query_pairs().any(|(name, _)| {
-            name.to_ascii_lowercase()
-                .split(|c: char| !c.is_ascii_alphanumeric())
-                .any(is_one)
-        })
+        let path = url.path().split(['/', ';']);
+        let query = url.query().unwrap_or_default().split(['&', ';']);
+
+        path.chain(query)
+            .flat_map(|part| form_urlencoded::parse(part.as_bytes()))
+            .any(|(name, value)| is_secret(&name) || is_secret(&value) || (!value.is_empty() && is_key(&name)))
     })
 }
 

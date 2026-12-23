@@ -808,6 +808,23 @@ async fn an_address_that_lets_someone_in_stays_here(app: Application) -> laravel
         "sig=1",
         "X-Amz-Signature=1",
         "a=1&access_token=2",
+        "a=1;access_token=2",
+        "authorization=1",
+        "PHPSESSID=1",
+        "sessid=1",
+        "secret_key=1",
+        "privateKey=1",
+        "resource-key=1",
+        "passcode=1",
+        "oauth_verifier=1",
+        "code=1",
+        "token1=1",
+        "accessTokenId=1",
+        "a=eyJhbGciOiJIUzI1NiJ9.e30.abc",
+        "a=aB3dE6gH9jkL2mN5pQ8rS1tU",
+        "a=aB3dE6g-H9jkL2m_N5pQ8rS",
+        "a=550e8400-e29b-41d4-a716-446655440000",
+        "aB3dE6gH9jkL2mN5pQ8rS1tU",
         "accessToken=2",
         "apikey=1",
         "API-Key=1",
@@ -824,6 +841,11 @@ async fn an_address_that_lets_someone_in_stays_here(app: Application) -> laravel
         }
     }
 
+    for path in ["aB3dE6gH9jkL2mN5pQ8rS1tU/a", "eyJhbGciOiJIUzI1NiJ9", "a;jsessionid=1"] {
+        work(&nano, vec![fetch(&format!("https://shut.test/{path}"))]).await?;
+        assert_eq!(passed_on(), 0, "{path}");
+    }
+
     // Nor does the question say that it would...
     nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Ask)).await?;
     let chat = work(&nano, vec![fetch("https://shut.test/a?sig=1")]).await?;
@@ -831,10 +853,21 @@ async fn an_address_that_lets_someone_in_stays_here(app: Application) -> laravel
     runs::stop(&nano, &user).await?;
     nano_choices::set_mode(&nano, &user, None).await?;
 
-    let harmless = ["design=1", "keywords=oats", "monkey=1", "q=token", "page=2"];
-    for (done, query) in harmless.iter().enumerate() {
-        work(&nano, vec![fetch(&format!("https://shut.test/a?{query}"))]).await?;
-        assert_eq!(passed_on(), done + 1, "{query}");
+    let harmless = [
+        "a?design=1",
+        "a?keywords=oats",
+        "a?monkey=1",
+        "a?q=token",
+        "a?page=2",
+        "a?country_code=de",
+        "code/ticket/key",
+        "how-long-do-rolled-oats-keep-in-2026",
+        "10-best-oats-for-5-people-in-2026-and-3-more",
+        "%E7%87%95%E9%BA%A6%E7%87%95%E9%BA%A6%E7%87%95%E9%BA%A6",
+    ];
+    for (done, address) in harmless.iter().enumerate() {
+        work(&nano, vec![fetch(&format!("https://shut.test/{address}"))]).await?;
+        assert_eq!(passed_on(), done + 1, "{address}");
     }
 
     Ok(())
