@@ -167,7 +167,10 @@ pub async fn create(
         let path = folder.join(name);
 
         // Unlike a rename, this never takes the place of another backup...
-        fs::hard_link(&part, &path)?;
+        fs::hard_link(&part, &path).map_err(|error| match error.kind() {
+            io::ErrorKind::AlreadyExists => Error::msg("Another backup was made this very second. Try again."),
+            _ => error.into(),
+        })?;
         File::open(&folder)?.sync_all()?;
 
         Ok(Backup {

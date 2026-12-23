@@ -100,8 +100,8 @@ pub fn unpack(source: impl Read, folder: &Path, max_bytes: u64) -> laravel::Resu
     let mut left = max_bytes;
 
     // Raw, so nothing in the archive can change what a later entry is called or how big it is...
-    for entry in tar.entries().map_err(damaged)?.raw(true) {
-        let mut entry = entry.map_err(damaged)?;
+    for entry in tar.entries().map_err(unreadable)?.raw(true) {
+        let mut entry = entry.map_err(unreadable)?;
         let name = String::from_utf8(entry.path_bytes().into_owned())
             .map_err(|_| refused("it has a file with an unreadable name"))?;
         let size = entry.size();
@@ -187,7 +187,7 @@ fn not_unpacked(error: io::Error) -> Error {
         return Error::msg("There isn't enough room to unpack this backup, so it wasn't restored. Free some up first.");
     }
 
-    damaged(error)
+    unreadable(error)
 }
 
 /// Whether a backup may have a file with this name.
@@ -247,6 +247,16 @@ fn refused(reason: impl std::fmt::Display) -> Error {
 
 fn damaged(reason: impl std::fmt::Display) -> Error {
     Error::msg(format!("This backup is damaged or incomplete: {reason}."))
+}
+
+/// The tar library quotes what it couldn't read, and that can be anything.
+fn unreadable(error: io::Error) -> Error {
+    match error.kind() {
+        io::ErrorKind::Other | io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => {
+            Error::msg("This isn't a backup of Nanocrew, or it's damaged.")
+        }
+        _ => damaged(error),
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {

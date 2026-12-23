@@ -341,7 +341,9 @@ async fn a_damaged_backup_changes_nothing() -> laravel::Result<()> {
             .app
             .command_args(["restore", "--replace", &file.to_string_lossy()])
             .await
-            .assert_failed();
+            .assert_failed()
+            .assert_error_output_contains("damaged")
+            .assert_error_output_missing("something else");
 
         assert_eq!(install.emails().await?, ["later@example.com", "owner@example.com"]);
         assert_eq!(fs::read(install.at("app/app.key"))?, before);
