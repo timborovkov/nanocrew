@@ -14,7 +14,9 @@ use crate::services::sandbox::Sandbox;
 async fn restore(
     /// The backup, or `-` to read it from standard input.
     file: PathBuf,
-    /// Delete what this install has. Without this, an install with data is left alone.
+    /// Delete what this install has. Without this, an install with data is left alone. Nanocrew only looks
+    /// for other databases in the same folder. If you copied this install, or keep an old database
+    /// elsewhere, their nanos lose their files too.
     #[arg(long)]
     replace: bool,
     /// Leave out the nanos' own files.

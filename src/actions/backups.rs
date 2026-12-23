@@ -223,7 +223,7 @@ pub async fn restore(
 
     let (own, is_damaged) = match read_own(database, &live).await {
         Ok(own) => (own, false),
-        Err(error) if !is_damage(&error) => return Err(error),
+        Err(error) if !is_damage(&error) => return Err(unreadable(error, &live)),
         Err(_) if options.replace => (Contents::default(), true),
         Err(error) => {
             return Err(Error::msg(format!(
@@ -235,10 +235,18 @@ pub async fn restore(
 
     // Files without anyone they belong to are from a restore that was killed. The server deletes those...
     if !options.replace && own.has_users {
-        return Err(Error::msg(
+        let computers = match own.sandboxes().len() {
+            count if count > 0 && sandbox.workspaces().is_some() => format!(
+                " That can also delete the computers its nanos have here ({count}), with their files, unless you add \
+                 --without-workspaces."
+            ),
+            _ => String::new(),
+        };
+
+        return Err(Error::msg(format!(
             "This install has data already. Nothing was changed. To delete what's here and put the backup in its \
-             place, add --replace.",
-        ));
+             place, add --replace.{computers}"
+        )));
     }
 
     // Nothing else restores here now, so any that are left were killed. What can't be removed is tried
@@ -347,17 +355,23 @@ pub async fn restore(
         fs::write(unfinished.0.join(MADE), made.join("\n"))?;
     }
 
-    if !strangers.is_empty() {
-        warnings.push(format!(
-            "These computers belong to nanos that aren't in the backup. Once you're sure, delete them with \
-             `docker volume rm`, or in your Railway project: {}. In Docker, what a nano's browser is signed in to \
-             is in another volume, with `-browser` after the name.",
-            strangers.join(" ")
-        ));
-    }
-
     let restored = workspaces.as_ref().map_or(0, |_| packed.len());
     let used: BTreeSet<String> = new_names.values().chain(&leftovers).cloned().collect();
+    // Without the files nothing is deleted, also not what the same nanos had here...
+    let staying: Vec<String> = own
+        .sandboxes()
+        .into_iter()
+        .filter(|name| !used.contains(name) && (workspaces.is_none() || strangers.contains(name)))
+        .collect();
+
+    if !staying.is_empty() {
+        warnings.push(format!(
+            "These computers were in use here, and no nano in the backup has them. Once you're sure, delete them with \
+             `docker volume rm`, or in your Railway project: {}. In Docker, what a nano's browser is signed in to \
+             is in another volume, with `-browser` after the name.",
+            staying.join(" ")
+        ));
+    }
     let aside = is_damaged.then(|| unused(&live, "damaged"));
 
     let switched = async {
@@ -599,7 +613,7 @@ async fn clear_leftovers(
             let mut removed = || -> laravel::Result<()> {
                 if let Some(workspaces) = &workspaces {
                     for volume in volumes_of(&folder, &used)? {
-                        if let Some(reason) = others.may_use(&volume, list_in(&folder)) {
+                        if let Some(reason) = others.may_use(&volume) {
                             said.push(format!("{volume} and its files stay, because {reason}."));
                             kept.insert(volume);
                         } else {
@@ -629,7 +643,7 @@ async fn clear_leftovers(
     .await?
 }
 
-/// Other databases in the same folder, whose nanos may use what a list calls replaced.
+/// Other databases in the same folder, whose nanos may use what a list says can go.
 #[derive(Default)]
 struct Others {
     named: BTreeMap<String, PathBuf>,
@@ -641,13 +655,10 @@ impl Others {
         let mut others = Self::default();
 
         for path in databases_beside(live)? {
-            let found = if is_kept_damaged(&path) {
+            let found = if is_kept_damaged(&path) || !path.exists() {
                 None
             } else {
-                match read_only(database, &path) {
-                    Ok(other) => Contents::read(&other).await.ok(),
-                    Err(_) => None,
-                }
+                read_own(database, &path).await.ok()
             };
 
             match found {
@@ -663,28 +674,36 @@ impl Others {
         Ok(others)
     }
 
-    fn may_use(&self, volume: &str, list: &str) -> Option<String> {
+    fn may_use(&self, volume: &str) -> Option<String> {
         if let Some(path) = self.named.get(volume) {
             return Some(format!("{} names it", path.display()));
         }
 
-        // What a restore made and never put in place was in no database but its own...
-        let path = self.unreadable.first().filter(|_| list == OLD)?;
+        let path = self.unreadable.first()?;
 
         Some(format!("{} may name it, and can't be read", path.display()))
     }
 }
 
-/// Every other database in the folder of this one, also damaged ones.
+/// Every other database in the folder of this one, also damaged ones, and links to one.
 fn databases_beside(live: &Path) -> io::Result<Vec<PathBuf>> {
     let mut found = Vec::new();
 
     for entry in fs::read_dir(live.parent().unwrap_or(Path::new(".")))? {
-        let entry = entry?;
-        let path = entry.path();
+        let path = entry?.path();
 
-        if !entry.file_type()?.is_file() || path == live {
+        if path == live {
             continue;
+        }
+
+        match fs::metadata(&path) {
+            Ok(file) if file.is_file() => {}
+            Ok(_) => continue,
+            // Nothing says what a broken link led to...
+            Err(_) => {
+                found.push(path);
+                continue;
+            }
         }
 
         let mut start = Vec::new();
@@ -1018,7 +1037,8 @@ impl std::fmt::Display for Damaged {
 
 impl std::error::Error for Damaged {}
 
-/// Read-only, because closing any other connection can write the log into a damaged file.
+/// What a database here holds, once it's known to be whole. Read-only, because closing any other
+/// connection can write the log into a damaged file.
 async fn read_own(database: &DatabaseManager, live: &Path) -> laravel::Result<Contents> {
     if !live.exists() {
         return Ok(Contents::default());
@@ -1041,6 +1061,23 @@ async fn read_own(database: &DatabaseManager, live: &Path) -> laravel::Result<Co
     }
 }
 
+/// Say what to do when SQLite's own words are all there is.
+fn unreadable(error: Error, live: &Path) -> Error {
+    // Someone is using it, and has to stop...
+    if error.downcast_ref::<DatabaseError>().is_none() || code_of(&error).is_some_and(|code| code & 0xff == BUSY) {
+        return error;
+    }
+
+    let name = live.file_name().unwrap_or_default().to_string_lossy();
+
+    Error::msg(format!(
+        "The database here can't be read: {error}. Nothing was changed. If it stays that way, rename {}, and in the \
+         same way {name}-wal, {name}-shm and {name}-journal if they're there. Then restore again. The computers its \
+         nanos had stay.",
+        live.display()
+    ))
+}
+
 fn read_only(database: &DatabaseManager, path: &Path) -> laravel::Result<Connection> {
     database.connect(ConnectionConfig::new(format!(
         "{}?mode=ro&busy_timeout=5000",
@@ -1049,6 +1086,7 @@ fn read_only(database: &DatabaseManager, path: &Path) -> laravel::Result<Connect
 }
 
 /// SQLite's codes, with their details in the higher bits.
+const BUSY: u32 = 5;
 const READONLY_ROLLBACK: u32 = 8 | 3 << 8;
 const IOERR_READ: u32 = 10 | 1 << 8;
 const IOERR_SHORT_READ: u32 = 10 | 2 << 8;
