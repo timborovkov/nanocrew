@@ -525,7 +525,7 @@ function sources(found: unknown): Source[] | undefined {
 
         if (/^https?:\/\//i.test(address) && URL.canParse(address) && !pages.has(address)) {
             pages.set(address, {
-                title: reveal(asText(one.title)) || address,
+                title: reveal(asText(one.title) || address),
                 address,
                 site: new URL(address).host,
                 text: reveal(withoutMarks(asText(one.text))),

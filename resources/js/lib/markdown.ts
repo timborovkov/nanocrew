@@ -252,20 +252,21 @@ export function withoutMarks(markdown: string): string {
         .map(withoutLineMarks)
         .filter((line) => line !== '');
 
-    return withoutLinks(withoutLinks(lines.join('\n')))
-        .replace(/`+([^`\n]+)`+/g, '$1')
-        .replace(/(?<![\w*])\*\*([^*\n]+)\*\*(?![\w*])/g, '$1')
-        .replace(/(?<![\w*])\*([^*\s][^*\n]*)\*(?![\w*])/g, '$1')
-        .replace(/(?<![\w_])_([^_\s][^_\n]*)_(?![\w_])/g, '$1')
-        .replace(/(?<![\w~])~~([^~\n]+)~~(?![\w~])/g, '$1')
-        .replace(/(?<!\S)(?:\*\*|~~)(?=\w)/g, '')
-        .replace(/\\([\\`*_{}[\]()#+.!|>~-])/g, '$1');
+    return (
+        withoutLinks(withoutLinks(lines.join('\n')))
+            // Only from the first of several marks, or many of them would take forever...
+            .replace(/(?<!`)`+([^`\n]+)`+/g, '$1')
+            .replace(/(?<![\w*])\*\*([^*\n]+)\*\*(?![\w*])/g, '$1')
+            .replace(/(?<![\w*])\*([^*\s][^*\n]*)\*(?![\w*])/g, '$1')
+            .replace(/(?<![\w_])_([^_\s][^_\n]*)_(?![\w_])/g, '$1')
+            .replace(/(?<![\w~])~~([^~\n]+)~~(?![\w~])/g, '$1')
+            .replace(/(?<!\S)(?:\*\*|~~)(?=\w)/g, '')
+            .replace(/\\([\\`*_{}[\]()#+.!|>~-])/g, '$1')
+    );
 }
 
 function withoutLineMarks(line: string): string {
-    const text = line
-        .trim()
-        .replace(/^(?:`{3,}|~{3,}).*$/, '')
+    const text = withoutFence(line.trim())
         .replace(/^(?:>\s*)+/, '')
         .replace(/^[-*+]\s+/, '')
         .replace(/^#{1,6}\s+/, '')
@@ -282,6 +283,18 @@ function withoutLineMarks(line: string): string {
         .map((cell) => cell.trim())
         .filter((cell) => cell !== '' && !/^:?-{2,}:?$/.test(cell))
         .join(' · ');
+}
+
+/** What's on the line where a code block begins or ends, without the language it names. */
+function withoutFence(line: string): string {
+    const [, marks, language = '', rest = ''] = /^(`{3,}|~{3,})([\w+#.-]*)(.*)$/.exec(line) ?? [];
+
+    if (!marks) {
+        return line;
+    }
+
+    // Marks that end on the same line are around a few words instead...
+    return rest.includes(marks) ? language + rest.replace(marks, '') : rest.trim();
 }
 
 /** The words of links and pictures, without where they lead. The last one may have been cut off. */

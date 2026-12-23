@@ -80,7 +80,7 @@ static LISTED: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 /// How the names of papers look at the publishers that have many digits in them.
 static PUBLISHED: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"^(?:s\d{5}-\d{3}-\d{4,5}-[\dxyz]|S\d{4}-\d{3}[\dX]\(\d\d\)\d{5}-[\dX]|[1-3]\d{6}\.[1-3]\d{6}|[A-Z]+\.(?:19|20)\d\d\.\d{6,7}|Phys[A-Za-z]+\.\d{1,3}\.\d{6}|j\.[a-z]+\.(?:19|20)\d\d\.\d\d\.\d{3})[.;:]?$",
+        r"^(?:s\d{5}-\d{3}-\d{4,5}-[\dxyz]|S\d{4}-\d{3}[\dX]\(\d\d\)\d{5}-[\dX]|[1-3]\d{6}\.[1-3]\d{6}|[A-Z]+\.(?:19|20)\d\d\.\d{6,7}|Phys[A-Za-z]+\.\d{1,3}\.\d{6}|j\.[a-z]+\.(?:19|20)\d\d\.\d\d\.\d{3}|(?i:arxiv)\.[0-2]\d(?:0[1-9]|1[0-2])\.\d{4,5}(?:v\d)?|annurev-[a-z]{2,15}-(?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])\d\d-\d{6})[.;:]?$",
     )
 });
 
@@ -198,26 +198,30 @@ fn is_ip_address(text: &str) -> bool {
     address.parse::<Ipv4Addr>().is_ok()
 }
 
-/// A few of them, or a row of ones that belong together. A card would be neither.
+/// One, or a few of four digits, or a row of those that belong together. A phone or a card would be neither.
 fn are_rfcs(text: &str) -> bool {
     let numbers: Vec<u32> = NUMBER
         .find_iter(text)
         .filter_map(|number| number.as_str().parse().ok())
         .collect();
 
-    numbers.len() <= 3 || numbers.windows(2).all(|pair| pair[0].abs_diff(pair[1]) < 100)
+    numbers.len() <= 1
+        || (numbers.iter().all(|&number| number > 999)
+            && (numbers.len() <= 3 || numbers.windows(2).all(|pair| pair[0].abs_diff(pair[1]) < 100)))
 }
 
 /// The identifier of a paper. Publishers choose what comes after the slash, so anything could be in it.
 fn is_doi(text: &str) -> bool {
     let (_, name) = text.split_once('/').unwrap_or_default();
     let is_book = || {
-        let number = name.split('_').next().unwrap_or_default();
+        let name = name.trim_end_matches(['.', ';', ':']);
+        let (number, chapter) = name.split_once('_').unwrap_or((name, ""));
+        let is_number = |text: &str| text.chars().all(|c| c.is_ascii_digit() || c == '-');
 
-        number.starts_with("97") && is_isbn(number)
+        number.starts_with("97") && is_number(number) && is_isbn(number) && chapter.len() <= 3 && is_number(chapter)
     };
 
-    name.len() <= 24 && !looks_random(name) && (digits(name).len() <= 8 || PUBLISHED.is_match(name) || is_book())
+    PUBLISHED.is_match(name) || (name.len() <= 24 && !looks_random(name) && (digits(name).len() <= 8 || is_book()))
 }
 
 /// Whether the last digit fits the others, as it does on every book.

@@ -250,6 +250,7 @@ describe('describeTool', () => {
             { title: 'Oats\u202E', address: 'https://a.test/oats', text: '## They **keep**.' },
             { title: 'Bad', address: 'javascript:alert(1)', text: '' },
             { title: '', address: 'https://b.test:8443/', text: '' },
+            { title: '', address: 'https://c.test/\u202Egpj.exe', text: '' },
         ];
         const found = use('web_search', { query: 'oats' }, { results, service: 'Keenable' });
 
@@ -267,6 +268,12 @@ describe('describeTool', () => {
                     title: 'https://b.test:8443/',
                     address: 'https://b.test:8443/',
                     site: 'b.test:8443',
+                    text: '',
+                },
+                {
+                    title: 'https://c.test/⟨U+202E⟩gpj.exe',
+                    address: 'https://c.test/\u202Egpj.exe',
+                    site: 'c.test',
                     text: '',
                 },
             ],
