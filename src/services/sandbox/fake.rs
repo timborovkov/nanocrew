@@ -23,6 +23,7 @@ pub struct Fake {
     broken: AtomicBool,
     uninstalled: AtomicBool,
     refuses_removals: AtomicBool,
+    page: Mutex<Option<Page>>,
 }
 
 impl Fake {
@@ -42,11 +43,12 @@ impl Fake {
     }
 
     pub async fn run(&self, command: &str) -> laravel::Result<CommandOutput> {
+        lock(&self.commands).push(command.to_owned());
+
         let output = if self.endless {
             self.finished.notified().await;
             "finished".to_owned()
         } else {
-            lock(&self.commands).push(command.to_owned());
             format!("ran: {command}")
         };
 
@@ -202,16 +204,19 @@ impl Fake {
         });
     }
 
-    #[expect(clippy::unused_self, reason = "every fake page is the same")]
+    pub fn show_page(&self, page: Page) {
+        *lock(&self.page) = Some(page);
+    }
+
     pub fn page(&self) -> Page {
-        Page {
+        lock(&self.page).clone().unwrap_or_else(|| Page {
             address: "https://example.com/".to_owned(),
             title: "Example".to_owned(),
             controls: "- link \"More\" [ref=e1]".to_owned(),
             text: "An example page.".to_owned(),
             note: None,
             dismissed: None,
-        }
+        })
     }
 }
 

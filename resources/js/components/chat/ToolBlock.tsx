@@ -73,6 +73,8 @@ interface Props {
     /** Whether the nano is still at it. A call left without a result is over once it stops. */
     working: boolean;
     startingComputer: boolean;
+    /** Called when someone looks into it. */
+    onOpen: () => void;
 }
 
 export default function ToolBlock(props: Props) {
@@ -85,14 +87,14 @@ export default function ToolBlock(props: Props) {
     );
 }
 
-function Call({ nanoId, use, services, asked, held, working, startingComputer }: Props) {
+function Call({ nanoId, use, services, asked, held, working, startingComputer, onOpen }: Props) {
     const view = describeTool(use, services, asked?.entry, asked?.skill);
     const icon = view.call ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
     const isWaiting = Boolean(asked) || held;
     const note = isWaiting ? undefined : shortNote(use);
 
     if (note) {
-        return <ToolLine icon={icon} title={note} />;
+        return <ToolLine icon={icon} title={note} onOpen={onOpen} />;
     }
 
     const { title, command, input, output, screenshot } = view;
@@ -106,6 +108,7 @@ function Call({ nanoId, use, services, asked, held, working, startingComputer }:
             detail={isWaiting ? view.call : undefined}
             pinned={isWaiting}
             open={Boolean(screenshot)}
+            onOpen={onOpen}
             status={
                 isWaiting ? (
                     asked ? (

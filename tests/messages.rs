@@ -157,8 +157,16 @@ async fn a_message_sent_during_a_command_joins_the_next_step(app: Application) -
 
     assert_eq!(queued(&nano).await?, 2);
 
+    tokio::time::sleep(Duration::from_millis(20)).await;
     sandbox.finish_command();
     settle(&nano).await?;
+
+    let worked = Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .first_or_fail()
+        .await?
+        .worked_ms;
+    assert!((20..60_000).contains(&worked), "it worked for {worked} ms");
 
     assert_eq!(
         statuses(&nano).await?,
@@ -322,38 +330,36 @@ async fn giving_up_on_a_run_releases_its_unanswered_messages(app: Application) -
 }
 
 #[laravel::test]
-async fn messages_wait_their_turn_after_one_sent_during_an_approval(app: Application) -> laravel::Result<()> {
+async fn messages_sent_during_an_approval_are_answered_right_away(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let nano = Nano::factory().for_(Nano::user, &user).create().await?;
     open_conversation(&nano).await?;
     app.swap(Sandbox::fake());
-    let fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
+    let _fake = NanoAgent::fake()
+        .script([asks_to_list_files()])
+        .reply("Sure.")
+        .reply("One file.")
+        .prevent_stray_prompts();
 
     runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
     settle(&nano).await?;
+    let message = Transcript::load(&nano).await?.latest_reply().expect("a message");
     runs::enqueue(&nano, Trigger::Message, "One more thing").await?;
+    settle(&nano).await?;
 
     let calls = vec![
-        chat(&nano).await?["approvals"][0]["id"]
+        chat(&nano).await?["cards"][0]["questions"][0]["id"]
             .as_str()
             .unwrap_or_default()
             .to_owned(),
     ];
-
-    drop(fake);
-    let _fake = NanoAgent::fake()
-        .reply("One file.")
-        .reply("Sure.")
-        .prevent_stray_prompts();
-
-    let message = Transcript::load(&nano).await?.latest_reply().expect("a message");
 
     assert!(runs::answer(&nano, message, &calls, true).await?);
     settle(&nano).await?;
 
     assert_eq!(
         said(&nano).await?,
-        ["What's there?", "One file.", "One more thing", "Sure."]
+        ["What's there?", "One more thing", "Sure.", "One file."]
     );
 
     Ok(())
@@ -761,13 +767,17 @@ async fn archiving_holds_messages_until_the_owner_writes_again(app: Application)
     reach(&nano, 4).await?;
     settle(&nano).await?;
 
+    let busy = laravel::resolve::<Runner>()
+        .await?
+        .reserve(nano.id)
+        .expect("a free nano");
     app.post(format!("/nanos/{}/messages", nano.id))
         .acting_as(&user)
         .form([("message", "This one waits")])
         .attach("files[]", Attachment::from_data("a,b", "data.csv"))
         .await
         .assert_redirect();
-    settle(&nano).await?;
+    drop(busy);
     archive(&app, &user, &nano).await?;
 
     // Nothing new gets in, and a refused file isn't kept...
@@ -1008,7 +1018,7 @@ async fn a_stopped_run_does_not_ask_for_approval(app: Application) -> laravel::R
     settle(&nano).await?;
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Stopped]);
-    assert_eq!(chat(&nano).await?["approvals"], json!([]));
+    assert_eq!(chat(&nano).await?["cards"], json!([]));
     assert!(Transcript::load(&nano).await?.pending_approvals().is_empty());
     assert!(sandbox.commands().is_empty());
 
@@ -1025,17 +1035,31 @@ async fn held_messages_are_read_before_newer_ones(app: Application) -> laravel::
 
     runs::enqueue(&nano, Trigger::Message, "What's there?").await?;
     settle(&nano).await?;
-    runs::enqueue(&nano, Trigger::Message, "First").await?;
-    runs::stop(&nano).await?;
-    drop(fake);
+
+    // It failed before the nano could read it...
+    let busy = laravel::resolve::<Runner>()
+        .await?
+        .reserve(nano.id)
+        .expect("a free nano");
+    let mut first = runs::enqueue(&nano, Trigger::Message, "First").await?;
+    update!(first {
+        status: RunStatus::Failed
+    })
+    .await?;
+    drop((busy, fake));
 
     let _fake = NanoAgent::fake()
         .reply("One file.")
         .reply("Both.")
         .prevent_stray_prompts();
     let waiting = chat(&nano).await?;
-    let calls = vec![waiting["approvals"][0]["id"].as_str().unwrap_or_default().to_owned()];
-    let message = waiting["approvals_in"].as_u64().expect("a message");
+    let calls = vec![
+        waiting["cards"][0]["questions"][0]["id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    ];
+    let message = waiting["cards"][0]["message_id"].as_u64().expect("a message");
 
     assert!(runs::answer(&nano, message, &calls, true).await?);
     runs::enqueue(&nano, Trigger::Message, "Second").await?;

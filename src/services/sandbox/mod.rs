@@ -27,7 +27,7 @@ use serde::Serialize;
 use tokio::sync::OwnedMutexGuard;
 use tokio::time::timeout;
 
-pub use browser::{Act, Browser, Page, Target, UNTRUSTED};
+pub use browser::{Act, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 pub use places::Key;
 pub use screen::{Screen, ScreenInput};
@@ -44,6 +44,8 @@ use tokio::sync::broadcast::Receiver;
 
 /// A new machine has to start and download the image.
 const TRIAL_LIMIT: Duration = Duration::from_mins(4);
+/// How long stopping waits for a computer, so it never hangs.
+const STOP_LIMIT: Duration = Duration::from_secs(10);
 
 /// Runs each nano's computer.
 pub struct Sandbox {
@@ -63,7 +65,7 @@ pub struct Sandbox {
 /// How computers work in one place.
 enum Mode {
     Docker(Arc<Docker>),
-    Fake(Fake),
+    Fake(Box<Fake>),
 }
 
 /// Locked while a container starts or goes away, so two requests never do both at once.
@@ -230,7 +232,7 @@ impl Sandbox {
     ///
     /// Dropping `run` only disconnects from the command, which carries on inside the container.
     pub async fn interrupt(&self, name: &str) -> laravel::Result<()> {
-        self.here()?.interrupt(name).await
+        self.interrupt_at(self.place(), name).await
     }
 
     /// Remove the container and everything in its workspace. The next use starts an empty one. One
@@ -419,7 +421,13 @@ impl Sandbox {
         })
     }
 
+    /// `interrupt`, for a computer in one place.
     pub async fn interrupt_at(&self, place: Place, name: &str) -> laravel::Result<()> {
+        // Nothing may start it before it's known to have stopped. But whoever holds this could take
+        // long, and Stop shouldn't...
+        let lifecycle = self.lifecycle(name);
+        let _held = timeout(STOP_LIMIT, lifecycle.lock()).await;
+
         self.at(place)?.interrupt(name).await
     }
 
@@ -454,6 +462,11 @@ impl Sandbox {
             Mode::Docker(_) => None,
             Mode::Fake(fake) => Some(ask(fake)),
         }
+    }
+
+    /// Change what the fake browser has open.
+    pub fn show_page(&self, page: Page) {
+        self.with_fake(|fake| fake.show_page(page));
     }
 
     /// Let one command of a sandbox made with `fake_that_never_finishes` finish after all.
