@@ -8,6 +8,7 @@ import CardLink from '@/components/chat/CardLink';
 import DayHeading from '@/components/chat/DayHeading';
 import FoldLine from '@/components/chat/FoldLine';
 import SignInCard from '@/components/chat/SignInCard';
+import TakeoverCard from '@/components/chat/TakeoverCard';
 import Timeline from '@/components/chat/Timeline';
 import ToolBlock from '@/components/chat/ToolBlock';
 import Glyph from '@/components/Glyph';
@@ -20,6 +21,7 @@ import { useDraft } from '@/lib/feed';
 import { useFolding } from '@/lib/folding';
 import { answered } from '@/lib/replies';
 import type { Answered } from '@/lib/replies';
+import { wantsTakeover } from '@/lib/screen';
 import { signInsNeeded } from '@/lib/tools';
 import type { Chat, Nano, Service } from '@/lib/types';
 
@@ -98,7 +100,9 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
                     />
                 );
             case 'card':
-                return (
+                return wantsTakeover(line.card.questions) ? (
+                    <TakeoverCard nano={nano} card={line.card} />
+                ) : (
                     <ApprovalCard
                         nano={nano}
                         card={line.card}

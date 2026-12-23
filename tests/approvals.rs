@@ -1196,6 +1196,41 @@ async fn a_block_is_refused_without_a_card_in_every_mode(app: Application) -> la
 }
 
 #[laravel::test]
+async fn a_nano_that_needs_its_owner_waits_in_every_mode(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+
+    for (mode, done) in [
+        (ApprovalMode::Ask, true),
+        (ApprovalMode::Auto, false),
+        (ApprovalMode::Never, true),
+    ] {
+        let (user, nano) = nano(mode).await?;
+        rule(&user, RuleKind::Tool, "request_takeover", Effect::Allow).await?;
+        let _fake = ai::fake()
+            .script::<NanoAgent>([Reply::call(
+                "request_takeover",
+                json!({ "reason": "Sign in to the bank." }),
+            )])
+            .script::<NanoAgent>([Reply::text("OK.")])
+            .prevent_stray_prompts();
+
+        say(&nano, "Hi").await?;
+        let waiting = chat(&nano).await?;
+        assert_eq!(latest_run(&nano).await?.status, RunStatus::Waiting, "{mode:?}");
+        assert_eq!(waiting["cards"][0]["questions"][0]["tool"], "request_takeover");
+
+        send(&app, &user, &nano, &answer(&waiting, done, false))
+            .await?
+            .assert_redirect();
+        let chat = chat(&nano).await?.to_string();
+        assert_eq!(latest_run(&nano).await?.status, RunStatus::Completed, "{mode:?}");
+        assert_eq!(chat.contains("gave the browser back"), done, "{chat}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_block_added_while_a_card_waits_wins(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(ApprovalMode::Ask).await?;
@@ -1299,6 +1334,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "click" => json!({ "site": site, "target": "e1", "label": "More" }),
             "type_text" => json!({ "site": site, "target": "e1", "label": "More", "text": "a", "submit": false }),
             "read_page" | "take_screenshot" => json!({}),
+            "request_takeover" => json!({ "reason": "Sign in." }),
             "remember" => json!({ "fact": "Likes oats." }),
             "correct_memory" => json!({ "id": 1, "fact": "Likes oats." }),
             "forget_memory" => json!({ "id": 1 }),
@@ -1307,13 +1343,23 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "change_routine" => json!({ "id": 1, "current_name": "Tea", "active": false }),
             "delete_routine" => json!({ "id": 1, "name": "Tea" }),
             "list_routines" => json!({}),
+            "use_skill" => json!({ "name": "report" }),
+            "save_skill" => json!({ "name": "report", "description": "For reports.", "steps": "Go." }),
+            "change_skill" => json!({ "name": "report", "steps": "Go." }),
             other => panic!("say what to call {other} with, so it's checked here too"),
         };
         let sandbox = app.swap(Sandbox::fake_that_never_finishes());
         let (user, nano) = nano(ApprovalMode::Never).await?;
-        let _fake = ai::fake()
-            .script::<NanoAgent>([slow_step(tool, arguments), Reply::text("OK.")])
-            .prevent_stray_prompts();
+        let step = slow_step(tool, arguments);
+        // This one always pauses for its owner, so what comes after is a prompt of its own...
+        let fake = if tool == "request_takeover" {
+            ai::fake()
+                .script::<NanoAgent>([step])
+                .script::<NanoAgent>([Reply::text("OK.")])
+        } else {
+            ai::fake().script::<NanoAgent>([step, Reply::text("OK.")])
+        };
+        let _fake = fake.prevent_stray_prompts();
 
         start_slow_step(&nano, &sandbox).await?;
         rule(&user, RuleKind::Tool, tool, Effect::Block).await?;

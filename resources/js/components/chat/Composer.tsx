@@ -5,6 +5,7 @@ import type { ClipboardEvent, KeyboardEvent, RefObject } from 'react';
 
 import Picks from '@/components/chat/Picks';
 import ReplyChip from '@/components/chat/ReplyChip';
+import SkillPicker, { useSkillPicker } from '@/components/chat/SkillPicker';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { MAX_TEXT, MESSAGE_BOX } from '@/lib/message';
@@ -23,6 +24,7 @@ interface Props {
 export default function Composer({ nano, working, message, box }: Props) {
     const { text, picks, answers, sending, problem, canSend, write, add, remove, reply, send } =
         message;
+    const skills = useSkillPicker(message);
     const chipId = useId();
     const label = `Message ${nano.name}`;
 
@@ -47,6 +49,7 @@ export default function Composer({ nano, working, message, box }: Props) {
                     Sending {sending}
                 </p>
             )}
+            <SkillPicker {...skills.list} />
             <div className="chat-box focus-within:border-muted-foreground">
                 {answers && (
                     <ReplyChip
@@ -63,6 +66,7 @@ export default function Composer({ nano, working, message, box }: Props) {
                 <div className="flex items-end gap-1">
                     <FileButton onFiles={add} />
                     <textarea
+                        {...skills.control}
                         id={MESSAGE_BOX}
                         ref={box}
                         rows={1}
@@ -73,6 +77,11 @@ export default function Composer({ nano, working, message, box }: Props) {
                         value={text}
                         onChange={({ target }) => write(target.value)}
                         onKeyDown={(event) => {
+                            // Escape closes the list of skills before it gives up the reply...
+                            if (skills.onKey(event)) {
+                                return;
+                            }
+
                             if (isSend(event)) {
                                 event.preventDefault();
                                 send();

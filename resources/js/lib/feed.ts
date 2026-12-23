@@ -156,6 +156,7 @@ const LIVE_PROPS = [
     'accountApprovalMode',
     'approvalModel',
     'approvalRules',
+    'skills',
     'telegramBot',
     'telegramAccount',
     'pushDevices',

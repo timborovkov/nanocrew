@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::actions::history;
+use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::Transcript;
 use crate::actions::waiting::{self, Elsewhere};
 use crate::actions::{connections, unread_tools, uploads};
@@ -18,7 +19,7 @@ use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
 use crate::models::{
     ApprovalMode, ApprovalRule, Effect, Entry, Finding, McpTool, Memory, Nano, Person, Review, Reviewed, RuleKind, Run,
-    RunStatus, ToolRule, Trigger, User,
+    RunStatus, SkillBefore, ToolRule, Trigger, User,
 };
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected,
@@ -222,6 +223,11 @@ impl Gate {
     }
 }
 
+/// The hosts a nano's browser may not reach, for when this person uses it themselves.
+pub async fn blocked_hosts(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Vec<String>> {
+    Ok(standing(nano, person.into()).await?.blocked_hosts())
+}
+
 /// What applies to a nano now, when it works for this person. The settings may have changed since the
 /// caller loaded it.
 async fn standing(nano: &Nano, person: Person) -> laravel::Result<Standing> {
@@ -244,6 +250,7 @@ async fn standing(nano: &Nano, person: Person) -> laravel::Result<Standing> {
             .collect(),
         outside: has_outside_content(&nano).await?,
         connected: connections::connected_tools(&nano, person).await?,
+        awaits_takeover: waiting::has_takeover(&nano).await?,
     })
 }
 
@@ -397,7 +404,9 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
     for call in pending {
         let entry = entry(shown, &call).await?;
         let same: Vec<_> = same_call(&elsewhere, &call, version(&standing, &call.tool)).collect();
-        let finding = match standing.decide(&call.tool, &call.arguments) {
+        let verdict = standing.decide(&call.tool, &call.arguments);
+        let skill = skill_before(nano, gate.person(), shown, &call, !matches!(verdict, Verdict::Allow)).await?;
+        let finding = match verdict {
             Verdict::Allow => Finding::Allowed,
             Verdict::Refuse(reason) => Finding::Refused(reason),
             _ if transcript.was_refused(&call.tool, &call.arguments, TURNED_DOWN) => {
@@ -416,6 +425,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
                     tool: &call.tool,
                     arguments: &call.arguments,
                     entry: entry.as_ref(),
+                    skill: skill.as_ref(),
                     connected: standing.connected.get(&call.tool),
                 };
 
@@ -431,6 +441,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
             arguments: call.arguments,
             finding,
             entry,
+            skill,
         });
     }
 
@@ -594,6 +605,42 @@ async fn entry(shown: &Shown, call: &PendingApproval) -> laravel::Result<Option<
     Ok(Some(Entry { id, text, shared }))
 }
 
+/// The skill a call would change, as the nano loaded it. When it didn't, or an answer came in between,
+/// someone still looks at the change, so they get the skill as it is and their yes only counts for that.
+async fn skill_before(
+    nano: &Nano,
+    person: Person,
+    shown: &Shown,
+    call: &PendingApproval,
+    looked_at: bool,
+) -> laravel::Result<Option<SkillBefore>> {
+    if call.tool != "change_skill" {
+        return Ok(None);
+    }
+
+    let Some(name) = call.arguments["name"].as_str().and_then(read_name) else {
+        return Ok(None);
+    };
+
+    let loaded = shown.skill(&name);
+
+    // Who has it now is what counts, not who had it when the nano loaded it...
+    let Some(skill) = skills::find(nano, person, &name).await? else {
+        return Ok(loaded);
+    };
+    let before = match loaded {
+        Some(loaded) => loaded,
+        None if looked_at => skills::before(&skill, &Contents::of(&skill).await?),
+        None => return Ok(None),
+    };
+
+    Ok(Some(SkillBefore {
+        shared: skill.all_nanos,
+        also: skills::others(&skill, nano),
+        ..before
+    }))
+}
+
 /// Turn the owner's answer into one for each waiting call. It covers only what they were shown, and
 /// a rule they've added since still counts. A no covers the whole step.
 pub async fn resolve(
@@ -713,6 +760,8 @@ pub struct Question {
     pub reason: Option<String>,
     /// The memory entry it changes.
     pub entry: Option<Entry>,
+    /// The skill it changes.
+    pub skill: Option<SkillBefore>,
     /// Whether it can't run any more, even with a yes, because its server's tool changed or went away.
     pub outdated: bool,
     #[serde(skip)]
@@ -747,6 +796,7 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                     _ => None,
                 }),
                 entry: item.and_then(|item| item.entry.clone()),
+                skill: item.and_then(|item| item.skill.clone()),
                 id: call.id,
                 tool: call.tool,
                 arguments: call.arguments,
@@ -938,6 +988,7 @@ mod tests {
             entry: None,
             version: None,
             page: None,
+            skill: None,
         }];
 
         for (mode, approves) in [
@@ -950,6 +1001,7 @@ mod tests {
                 rules: Vec::new(),
                 outside: false,
                 connected: HashMap::new(),
+                awaits_takeover: false,
             };
             let decision = answer(&standing, true, Some(&reviewed), &call, true);
 

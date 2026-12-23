@@ -25,7 +25,7 @@ IFS=/
 
 for part in $folder; do
     case $action in
-        write | add) mkdir "./$part" 2>/dev/null ;;
+        write | program | add | clear) mkdir "./$part" 2>/dev/null ;;
     esac
 
     cd -P "./$part" 2>/dev/null || exit $NOT_FOUND
@@ -48,7 +48,7 @@ case $action in
         echo "$size"
         exec head -c "$size" <&3
         ;;
-    write | add)
+    write | program | add)
         trap 'rm -f "$temporary"' EXIT
         trap 'exit $INCOMPLETE' TERM
         # `-C` refuses to open anything that's already there, symlinks included.
@@ -60,12 +60,18 @@ case $action in
         [ "$(stat -L -c %s /proc/self/fd/3)" = "$limit" ] || exit $INCOMPLETE
 
         # Renaming replaces a symlink rather than following it.
-        if [ "$action" = write ]; then
-            [ -f "$name" ] && [ -x "$name" ] && chmod +x /proc/self/fd/3
+        if [ "$action" != add ]; then
+            if [ "$action" = program ] || { [ -f "$name" ] && [ -x "$name" ]; }; then
+                chmod +x /proc/self/fd/3
+            fi
+
             mv -fT "$temporary" "$name" 2>/dev/null || exit $IN_THE_WAY
         else
             ln -T "$temporary" "$name" 2>/dev/null || exit $IN_THE_WAY
         fi
+        ;;
+    clear)
+        rm -rf "$name" 2>/dev/null || exit $INCOMPLETE
         ;;
     delete)
         [ -e "$name" ] || [ -L "$name" ] || exit $NOT_FOUND

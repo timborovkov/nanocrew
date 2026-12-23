@@ -56,7 +56,10 @@ export default function Timeline({ scroller, loading, notice, children }: Props)
 
         // What someone unfolds has to stay where they pressed it...
         const onClick = ({ target }: MouseEvent) => {
-            if (!(target instanceof Element && target.closest('summary, .chat-tool button'))) {
+            if (!(
+                target instanceof Element &&
+                target.closest('summary, .chat-tool button, [data-unfolds]')
+            )) {
                 return;
             }
 

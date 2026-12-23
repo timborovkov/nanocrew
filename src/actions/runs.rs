@@ -557,6 +557,14 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             shown.restore(entry.id, entry.text.clone());
         }
 
+        for skill in reviewed
+            .iter()
+            .flat_map(|items| items.iter())
+            .filter_map(|item| item.skill.clone())
+        {
+            shown.add_skill(skill);
+        }
+
         let decisions = if run.expired {
             Decisions::reject_all(NOBODY_ANSWERED)
         } else {
