@@ -444,7 +444,7 @@ impl Daytona {
     ) -> laravel::Result<Process> {
         let script = fits(script)?;
 
-        let in_use = is_used.then(|| self.looks.use_it(name));
+        let in_use = self.looks.use_for(name, is_used, input.as_ref());
 
         if in_use.is_some() {
             self.extend(name).await;
