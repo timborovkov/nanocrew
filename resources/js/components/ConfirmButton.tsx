@@ -23,6 +23,8 @@ interface Props {
     action: string;
     size?: 'default' | 'sm';
     disabled?: boolean;
+    /** Whether it can be undone after all. */
+    safe?: boolean;
     onConfirm: () => void;
 }
 
@@ -34,6 +36,7 @@ export default function ConfirmButton({
     action,
     size,
     disabled,
+    safe = false,
     onConfirm,
 }: Props) {
     const [open, setOpen] = useState(false);
@@ -41,7 +44,13 @@ export default function ConfirmButton({
     return (
         <AlertDialog open={open} onOpenChange={setOpen}>
             <AlertDialogTrigger
-                render={<Button variant="destructive-secondary" size={size} disabled={disabled} />}
+                render={
+                    <Button
+                        variant={safe ? 'secondary' : 'destructive-secondary'}
+                        size={size}
+                        disabled={disabled}
+                    />
+                }
             >
                 {label}
             </AlertDialogTrigger>
@@ -53,7 +62,7 @@ export default function ConfirmButton({
                 <AlertDialogFooter>
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
-                        variant="destructive"
+                        variant={safe ? 'default' : 'destructive'}
                         onClick={() => {
                             setOpen(false);
                             onConfirm();

@@ -41,6 +41,8 @@ pub async fn hire(user: &User, space_id: u64, profile: Profile) -> laravel::Resu
         let nano = create!(Nano {
             space_id: space_id,
             creator: user,
+            name_by: Some(user.id),
+            role_by: Some(user.id),
             job_by: Some(user.id),
             name: &profile.name,
             role: &profile.role,
@@ -103,13 +105,22 @@ pub async fn edit(nano: &Nano, person: impl Into<Person>, edit: &Edit) -> larave
         let mut nano = nano;
         let (name, role, job) = (nano.name.clone(), nano.role.clone(), nano.job.clone());
         let (color, glyph) = (nano.color, nano.glyph);
-        let rewritten = edit.job.as_ref().is_some_and(|new| *new != job);
-        let job_by = if rewritten { Some(person.id()) } else { nano.job_by };
+        let by = |new: &Option<String>, now: &str, by: Option<u64>| match new {
+            Some(new) if new != now => Some(person.id()),
+            _ => by,
+        };
+        let (name_by, role_by, job_by) = (
+            by(&edit.name, &name, nano.name_by),
+            by(&edit.role, &role, nano.role_by),
+            by(&edit.job, &job, nano.job_by),
+        );
 
         update!(nano {
             name: edit.name.clone().unwrap_or(name),
             role: edit.role.clone().unwrap_or(role),
             job: edit.job.clone().unwrap_or(job),
+            name_by: name_by,
+            role_by: role_by,
             job_by: job_by,
             color: edit.color.unwrap_or(color),
             glyph: edit.glyph.unwrap_or(glyph),

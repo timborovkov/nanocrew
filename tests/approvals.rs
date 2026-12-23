@@ -62,7 +62,7 @@ async fn say(nano: &Nano, message: &str) -> laravel::Result<()> {
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 async fn latest_run(nano: &Nano) -> laravel::Result<Run> {
@@ -664,7 +664,7 @@ async fn changing_an_instruction_decides_again_whose_it_is(_app: Application) ->
             instruction: Some(instruction.to_owned()),
             ..Change::default()
         };
-        routines::change(&routine, &change, author).await?;
+        routines::change(&routine, &*routine, &change, author).await?;
 
         let now = Routine::find_or_fail(routine.id).await?;
         assert_eq!(now.written_after_outside, marked, "{instruction}");

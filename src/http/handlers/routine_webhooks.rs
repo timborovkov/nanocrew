@@ -8,7 +8,7 @@ use crate::models::{Routine, RoutinePolicy, User};
 ///
 /// The key is in this answer and nowhere else. A redirect would have to leave it in the session.
 pub async fn store(Authenticated(user): Authenticated<User>, routine: Routine) -> laravel::Result<Json<Value>> {
-    user.authorize(RoutinePolicy::manage, &routine).await?;
+    user.authorize(RoutinePolicy::work, &routine).await?;
 
     let opened = routines::open_webhook(&routine).await?;
 

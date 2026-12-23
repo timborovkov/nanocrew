@@ -8,7 +8,7 @@ use tokio::sync::Notify;
 
 use crate::actions::transcripts::Draft;
 use crate::actions::{runs, usage};
-use crate::models::{Nano, Run, RunStatus};
+use crate::models::{Nano, Person, Run, RunStatus};
 use crate::services::feed::{Audience, Feed, FeedEvent};
 
 const MAX_ATTEMPTS: u32 = 3;
@@ -45,6 +45,8 @@ pub struct Progress {
     runner: Runner,
     feed: Inject<Feed>,
     nano: Nano,
+    /// Who the run is for.
+    person: Person,
 }
 
 /// The only one allowed to act on a nano. Dropping it frees the nano, even after a panic.
@@ -154,6 +156,7 @@ impl Worker {
                     runner: self.runner.clone(),
                     feed: laravel::resolve::<Feed>().await?,
                     nano: nano.clone(),
+                    person: (&run).into(),
                 };
 
                 let done = runs::execute(run, nano, &progress).await;
@@ -210,6 +213,11 @@ impl Progress {
     }
 
     pub fn publish_draft(&self, draft: Draft) {
+        let draft = Draft {
+            person: Some(self.person),
+            ..draft
+        };
+
         self.save_draft(draft.clone());
         self.feed.publish(
             Audience::Space(self.nano.space_id),
@@ -224,7 +232,10 @@ impl Progress {
     pub fn save_draft(&self, draft: Draft) {
         self.runner.with_active(|active| {
             if let Some(worker) = active.get_mut(&self.nano.id) {
-                worker.draft = draft;
+                worker.draft = Draft {
+                    person: Some(self.person),
+                    ..draft
+                };
             }
         });
     }

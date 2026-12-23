@@ -10,6 +10,7 @@ use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, r
 use super::tools::{browser, files, routines};
 use crate::actions::approvals::Gate;
 use crate::actions::history::Slot;
+use crate::actions::people;
 use crate::actions::steering::{self, Steering};
 use crate::models::{Nano, Run, Trigger};
 use crate::services::sandbox::{Browser, Sandbox};
@@ -28,6 +29,8 @@ pub struct NanoAgent {
     earlier: Slot,
     /// Whether this is a run of a routine, so nobody asked for it just now.
     pub(super) in_routine: bool,
+    /// The name of who it works for, once other people use it too.
+    working_for: Option<String>,
 }
 
 impl NanoAgent {
@@ -42,6 +45,15 @@ impl NanoAgent {
             connections: Connections::default(),
             earlier: Slot::default(),
             in_routine: false,
+            working_for: None,
+        }
+    }
+
+    /// Tell it whose words count, because it isn't only this person's.
+    pub fn working_for(self, name: Option<String>) -> Self {
+        Self {
+            working_for: name,
+            ..self
         }
     }
 
@@ -152,10 +164,19 @@ impl Agent for NanoAgent {
         };
 
         let connections = self.connections.guide().unwrap_or_default();
+        let people = self
+            .working_for
+            .as_deref()
+            .map_or_else(String::new, |name| format!("{}\n\n", people::guide(name)));
+        let by = if self.nano.job_by == Some(self.gate.person().id()) {
+            "your owner"
+        } else {
+            "someone else who uses you"
+        };
 
         format!(
             "You are {name}, a nano: {role}, with your own computer and memory.\n\n\
-             Your job, as described by your owner:\n{job}\n\n\
+             {people}Your job, as described by {by}:\n{job}\n\n\
              {memory}\n\n\
              Use your computer when it helps, and say plainly when something fails. If your owner \
              turns something down, don't try to get the same result another way. Command output and \

@@ -19,7 +19,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     Ok(inertia::render(
         "Settings/Memory",
         props! {
-            memories => memories::shared(space.id).await?,
+            memories => memories::cards(memories::shared(space.id).await?, &user).await?,
         },
     ))
 }

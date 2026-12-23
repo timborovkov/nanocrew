@@ -51,7 +51,7 @@ async fn call(nano: &Nano, tool: &str, arguments: serde_json::Value) -> laravel:
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
 
-    let chat = serde_json::to_value(chats::load(nano).await?)?;
+    let chat = serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?;
     let entries = chat["entries"].as_array().cloned().unwrap_or_default();
 
     Ok(entries

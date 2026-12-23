@@ -49,7 +49,7 @@ fn called(name: &str) -> Profile {
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 /// Who said what, oldest first, leaving out commands.
@@ -1018,33 +1018,31 @@ async fn held_messages_are_read_before_newer_ones(app: Application) -> laravel::
     let user = User::factory().create().await?;
     let nano = Nano::factory().of(&user).create().await?;
     open_conversation(&nano).await?;
-    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let sandbox = app.swap(Sandbox::fake());
     let fake = NanoAgent::fake().script([asks_to_list_files()]).prevent_stray_prompts();
 
-    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "What's there?").await?;
+    runs::enqueue(&nano, &user, Trigger::Message, "What's there?").await?;
     settle(&nano).await?;
-    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "First").await?;
-    runs::stop(&nano, owner(&nano).await?).await?;
-    drop(fake);
-
-    let _fake = NanoAgent::fake()
-        .reply("One file.")
-        .reply("Both.")
-        .prevent_stray_prompts();
+    runs::enqueue(&nano, &user, Trigger::Message, "First").await?;
     let waiting = chat(&nano).await?;
     let calls = vec![waiting["approvals"][0]["id"].as_str().unwrap_or_default().to_owned()];
     let message = waiting["approvals_in"].as_u64().expect("a message");
 
-    assert!(runs::answer(&nano, owner(&nano).await?, message, &calls, true).await?);
-    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Second").await?;
-    sandbox.finish_command();
+    // Stopping also takes back what it asked for, so a late yes comes to nothing...
+    runs::stop(&nano, &user).await?;
+    settle(&nano).await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped; 2]);
+    assert_eq!(chat(&nano).await?["approvals"], json!([]));
+    assert!(!runs::answer(&nano, &user, message, &calls, true).await?);
+    drop(fake);
+
+    let _fake = NanoAgent::fake().reply("Both.").prevent_stray_prompts();
+    runs::enqueue(&nano, &user, Trigger::Message, "Second").await?;
     settle(&nano).await?;
 
-    assert_eq!(
-        said(&nano).await?,
-        ["What's there?", "One file.", "First", "Second", "Both."]
-    );
+    assert_eq!(said(&nano).await?, ["What's there?", "First", "Second", "Both."]);
     assert_eq!(queued(&nano).await?, 0);
+    assert!(sandbox.commands().is_empty());
 
     Ok(())
 }

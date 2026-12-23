@@ -109,13 +109,15 @@ test('isHeld is about calls without a result in the step that waits', () => {
         denied: false,
     };
 
-    const open = { approvals_in: 12, approvals: [asked('run_command')] };
+    const open = { approvals_in: 12, approvals: [asked('run_command')], waiting_for: null };
 
     expect(isHeld(use, open)).toBe(true);
     expect(isHeld(use, { ...open, approvals_in: 1 })).toBe(false);
     expect(isHeld({ ...use, output: { kind: 'text', value: '' } }, open)).toBe(false);
     // Without a card it's running, or it was stopped...
     expect(isHeld(use, { ...open, approvals: [] })).toBe(false);
+    // Someone else has the card...
+    expect(isHeld(use, { ...open, approvals: [], waiting_for: 'Ben' })).toBe(true);
 });
 
 test('alsoHeld says what Deny covers', () => {

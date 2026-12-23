@@ -18,6 +18,7 @@ pub mod model_choices;
 pub mod model_connections;
 pub mod nanos;
 pub mod registrations;
+pub mod routine_owners;
 pub mod routine_runs;
 pub mod routine_webhooks;
 pub mod routines;

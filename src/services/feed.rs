@@ -121,7 +121,13 @@ impl Following {
                 self.spaces = space_ids(self.person).await?;
             }
 
-            return Ok(Some(event));
+            return Ok(Some(match event {
+                FeedEvent::Draft { nano_id, draft } => FeedEvent::Draft {
+                    nano_id,
+                    draft: draft.seen_by(self.person),
+                },
+                event => event,
+            }));
         }
     }
 }

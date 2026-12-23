@@ -27,6 +27,10 @@ export function describeTool(
     services: Service[] = [],
     entry?: MemoryEntry | null,
 ): ToolView {
+    if (use.private) {
+        return { title: toolLabel(use.tool) };
+    }
+
     // Its owner decides from this, so nothing in it may stay hidden...
     const text = (name: string) => reveal(asText(use.arguments[name]));
     const output = use.output && !use.denied ? use.output.value : undefined;
@@ -233,6 +237,10 @@ function memoryName(shared: boolean): string {
 
 /** One line for a memory tool that needs no answer. Undefined for any other tool. */
 export function memoryNote(use: ToolUse): string | undefined {
+    if (use.private) {
+        return undefined;
+    }
+
     const text = (name: string) => reveal(asText(use.arguments[name]));
     const outcome = (done: string, failed: string, denied: string) =>
         use.denied ? denied : use.failed ? failed : done;

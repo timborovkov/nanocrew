@@ -195,8 +195,13 @@ const ROUTINES = new Set(['create_routine', 'change_routine', 'delete_routine'])
  * Whether a call waits because its step does. Nothing in a step runs until its owner answers. Without
  * an open card nothing waits, and a call without a result is running or was stopped.
  */
-export function isHeld(use: ToolUse, chat: Pick<Chat, 'approvals' | 'approvals_in'>): boolean {
-    return chat.approvals.length > 0 && !use.output && use.key.startsWith(`${chat.approvals_in}-`);
+export function isHeld(
+    use: ToolUse,
+    chat: Pick<Chat, 'approvals' | 'approvals_in' | 'waiting_for'>,
+): boolean {
+    const isOpen = chat.approvals.length > 0 || chat.waiting_for !== null;
+
+    return isOpen && !use.output && use.key.startsWith(`${chat.approvals_in}-`);
 }
 
 /** What else the answer decides. */

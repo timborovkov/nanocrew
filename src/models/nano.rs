@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::spaces;
 
-use super::{ApprovalMode, NanoChoice, Space, User};
+use super::{ApprovalMode, NanoChoice, Person, Space, User};
 
 #[model]
 pub struct Nano {
@@ -20,7 +20,9 @@ pub struct Nano {
     pub role: String,
     /// What this nano is for, in someone's own words.
     pub job: String,
-    /// Who wrote the job last, unless they left.
+    /// Who wrote each of those last.
+    pub name_by: Option<u64>,
+    pub role_by: Option<u64>,
     pub job_by: Option<u64>,
     #[default]
     pub color: Color,
@@ -51,6 +53,19 @@ pub enum Color {
     Amber,
     Pink,
     Green,
+}
+
+impl Nano {
+    /// Whether anyone but this person wrote some of what it's told about itself.
+    pub fn is_described_by_others(&self, person: Person) -> bool {
+        [
+            (&self.name, self.name_by),
+            (&self.role, self.role_by),
+            (&self.job, self.job_by),
+        ]
+        .into_iter()
+        .any(|(text, by)| !text.is_empty() && by != Some(person.id()))
+    }
 }
 
 /// Allow everyone in a space. For anyone else, what's in it doesn't exist.
@@ -91,7 +106,13 @@ impl NanoFactory {
         let space_id = crate::testing::space_of(user);
         let user_id = user.id;
 
-        self.state(move |nano, _| nano.space_id(space_id).creator_id(user_id).job_by(Some(user_id)))
+        self.state(move |nano, _| {
+            nano.space_id(space_id)
+                .creator_id(user_id)
+                .name_by(Some(user_id))
+                .role_by(Some(user_id))
+                .job_by(Some(user_id))
+        })
     }
 
     /// One that never asks the person who hired it.

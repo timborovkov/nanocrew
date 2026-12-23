@@ -23,7 +23,7 @@ export default function RunHistory({ routine, mode }: Props) {
             {runs.length === 0 && (
                 <p className="text-body-sm text-muted-foreground">It hasn’t run yet.</p>
             )}
-            {asksMore(routine, mode) && (
+            {!routine.owner && asksMore(routine, mode) && (
                 <p className="text-body-sm text-muted-foreground">
                     Nobody checked this routine, so it asks you for what Auto would normally allow.
                 </p>
@@ -48,7 +48,8 @@ export default function RunHistory({ routine, mode }: Props) {
                         </p>
                         {run.expired && (
                             <p className="text-warning">
-                                It asked for your OK, and stopped waiting after 30 minutes.
+                                It asked for {routine.owner ? 'an' : 'your'} OK, and stopped waiting
+                                after 30 minutes.
                             </p>
                         )}
                         {run.result && (

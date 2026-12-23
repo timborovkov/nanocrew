@@ -45,7 +45,7 @@ pub struct Run {
     pub routine_id: Option<u64>,
     pub routine_name: Option<String>,
     /// Whether the nano wrote the instruction, and whether words from outside may have shaped that or
-    /// the name.
+    /// the name, or someone else wrote them. See `Routine`.
     #[default]
     pub written_by_nano: bool,
     #[default]

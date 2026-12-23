@@ -152,7 +152,7 @@ pub async fn receive(webhook_id: &str, proof: Option<Proof<'_>>, body: &[u8]) ->
                     Answer::Started
                 }
                 Start::Busy => Answer::Busy,
-                Start::Archived => Answer::Paused,
+                Start::Archived | Start::Alone => Answer::Paused,
             },
         )
     })

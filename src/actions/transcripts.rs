@@ -7,9 +7,11 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::actions::people::Writer;
 use crate::actions::uploads::Sent;
-use crate::models::{Nano, Trigger};
-use crate::services::approvals::Declared;
+use crate::models::{Nano, Person, Trigger};
+use crate::services::approvals::{Declared, is_connected};
+use crate::services::mcp::schemas::SEPARATOR;
 
 /// How many messages a chat shows, besides what the nano's routines did.
 const MAX_ROWS: u64 = 200;
@@ -30,6 +32,8 @@ pub enum Entry {
         /// Stable across reloads, so the page can keep its place.
         key: String,
         by: Role,
+        /// Who wrote it, if that's someone other than whoever is looking.
+        writer: Option<String>,
         text: String,
         /// What started this, for messages nobody typed.
         trigger: Trigger,
@@ -56,6 +60,8 @@ pub struct ToolUse {
     pub output: Option<ToolOutput>,
     pub failed: bool,
     pub denied: bool,
+    /// Whether it was for someone else, and what it says is only for them.
+    pub private: bool,
 }
 
 /// What a nano has done in the current step, before the framework saves it.
@@ -65,6 +71,9 @@ pub struct Draft {
     pub version: u64,
     pub text: String,
     pub tools: Vec<ToolUse>,
+    /// Who the nano is working for.
+    #[serde(skip)]
+    pub person: Option<Person>,
 }
 
 #[derive(db::FromRow)]
@@ -91,6 +100,8 @@ struct Meta {
     trigger: Option<Trigger>,
     run_id: Option<u64>,
     routine: Option<String>,
+    /// Only on messages from before those had a run.
+    user_id: Option<u64>,
 }
 
 struct Saved {
@@ -101,10 +112,19 @@ struct Saved {
     trigger: Trigger,
     run_id: Option<u64>,
     routine: Option<String>,
+    user_id: Option<u64>,
     at: Timestamp,
 }
 
 impl Saved {
+    /// Whose work it belongs to, and their name if it's known.
+    fn person<'a>(&self, writers: &'a HashMap<u64, Writer>) -> Option<(u64, Option<&'a str>)> {
+        match self.run_id.and_then(|run_id| writers.get(&run_id)) {
+            Some(writer) => Some((writer.person_id, Some(&writer.name))),
+            None => self.user_id.map(|user_id| (user_id, None)),
+        }
+    }
+
     /// The run this message started, unless it only says the server came back.
     fn asked_by(&self) -> Option<u64> {
         self.run_id
@@ -131,6 +151,29 @@ impl ToolUse {
             output: None,
             failed: false,
             denied: false,
+            private: false,
+        }
+    }
+
+    /// What someone other than its run's person gets to see. What was done on the computer is there for
+    /// everyone, but not what was only asked for, and never what went to or came from a connected server.
+    fn for_others(self) -> Self {
+        let connected = is_connected(&self.tool);
+
+        if !connected && !self.denied && self.output.is_some() {
+            return self;
+        }
+
+        Self {
+            // Which connection it was is theirs too...
+            tool: match self.tool.split_once(SEPARATOR) {
+                Some((_, name)) if connected => name.to_owned(),
+                _ => self.tool,
+            },
+            arguments: json!({}),
+            output: self.output.map(|_| ToolOutput::text("")),
+            private: true,
+            ..self
         }
     }
 
@@ -168,6 +211,15 @@ impl Draft {
 
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// The part of it that this person may see.
+    pub fn seen_by(mut self, person: Person) -> Self {
+        if self.person != Some(person) {
+            self.tools = self.tools.into_iter().map(ToolUse::for_others).collect();
+        }
+
+        self
     }
 
     /// A copy with a newer version than any before it.
@@ -241,6 +293,7 @@ impl Transcript {
                 run_id: meta.run_id,
                 trigger: meta.trigger.unwrap_or(Trigger::Message),
                 routine: meta.routine,
+                user_id: meta.user_id,
                 at: row.created_at,
             });
         }
@@ -361,6 +414,21 @@ impl Transcript {
         self.messages.iter().filter_map(Saved::asked_by).collect()
     }
 
+    /// Every run that left something here.
+    pub fn every_run(&self) -> Vec<u64> {
+        let runs: HashSet<u64> = self.messages.iter().filter_map(|saved| saved.run_id).collect();
+
+        runs.into_iter().collect()
+    }
+
+    /// Whether anyone but this person wrote a message here, or had work done.
+    pub fn has_words_of_others(&self, person: Person, writers: &HashMap<u64, Writer>) -> bool {
+        self.messages
+            .iter()
+            .filter_map(|saved| saved.person(writers))
+            .any(|(writer, _)| writer != person.id())
+    }
+
     /// Whether anything here was written by someone other than the owner and the nano. A call that was
     /// turned down never ran, so it brought nothing in.
     pub fn brings_outside(&self) -> bool {
@@ -374,9 +442,15 @@ impl Transcript {
         })
     }
 
-    /// What to show, with the files that came with each run's message.
-    pub fn entries(&self, files: &HashMap<u64, Vec<Sent>>) -> Vec<Entry> {
+    /// What to show this person, with the files that came with each run's message.
+    pub fn entries(
+        &self,
+        viewer: Person,
+        writers: &HashMap<u64, Writer>,
+        files: &HashMap<u64, Vec<Sent>>,
+    ) -> Vec<Entry> {
         let mut entries = Vec::new();
+        let mut of_others = HashSet::new();
         let mut hidden = self.hidden.iter().peekable();
 
         for saved in &self.messages {
@@ -384,10 +458,16 @@ impl Transcript {
                 entries.push(runs.entry());
             }
 
+            let other = saved
+                .person(writers)
+                .filter(|(writer, _)| *writer != viewer.id())
+                .map(|(_, name)| name.unwrap_or("Someone else").to_owned());
+
             if saved.message.role == Role::User {
                 entries.push(Entry::Said {
                     key: format!("{}-0", saved.id),
                     by: Role::User,
+                    writer: other,
                     text: saved.said.clone(),
                     trigger: saved.trigger,
                     routine: saved.routine.clone(),
@@ -406,6 +486,7 @@ impl Transcript {
                     ContentPart::Text { text } if !text.is_empty() => entries.push(Entry::Said {
                         key: format!("{}-{index}", saved.id),
                         by: saved.message.role,
+                        writer: None,
                         text: text.clone(),
                         trigger: saved.trigger,
                         routine: saved.routine.clone(),
@@ -413,6 +494,10 @@ impl Transcript {
                         at: saved.at,
                     }),
                     ContentPart::ToolCall(call) => {
+                        if other.is_some() {
+                            of_others.insert(entries.len());
+                        }
+
                         // Its own ID may come back in a later message...
                         entries.push(Entry::Used(ToolUse::new(format!("{}-{index}", saved.id), call.clone())));
                     }
@@ -424,7 +509,15 @@ impl Transcript {
 
         entries.extend(hidden.map(Hidden::entry));
 
+        // Only now, because what may be shown depends on how each call ended...
         entries
+            .into_iter()
+            .enumerate()
+            .map(|(index, entry)| match entry {
+                Entry::Used(used) if of_others.contains(&index) => Entry::Used(used.for_others()),
+                entry => entry,
+            })
+            .collect()
     }
 
     /// The ID of the nano's latest message, which is the one its waiting calls are in.

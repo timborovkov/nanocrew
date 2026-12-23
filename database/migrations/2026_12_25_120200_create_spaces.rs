@@ -49,7 +49,9 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .alter("nanos", |table| {
             table.foreign(["creator_id"]).references("users", ["id"]).restrict_on_delete();
             table.foreign_id("space_id").nullable().constrained().restrict_on_delete();
-            table.foreign_id("job_by").nullable().references("users").null_on_delete();
+            for written_by in ["name_by", "role_by", "job_by"] {
+                table.foreign_id(written_by).nullable().references("users").null_on_delete();
+            }
             table.index("space_id");
         })
         .await?;
@@ -69,8 +71,12 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .await?;
 
     for statement in [
-        "UPDATE nanos SET space_id = creator_id, job_by = creator_id",
+        "UPDATE nanos SET space_id = creator_id, name_by = creator_id, role_by = creator_id, job_by = creator_id",
         "UPDATE memories SET space_id = writer_id",
+        // The first messages don't say which run they belong to, and a run is what says whose they are...
+        "UPDATE agent_conversation_messages SET meta = json_set(COALESCE(meta, '{}'), '$.user_id', nanos.creator_id)
+        FROM nanos WHERE nanos.conversation_id = agent_conversation_messages.conversation_id
+            AND json_extract(meta, '$.run_id') IS NULL",
     ] {
         tx.query(statement).update().await?;
     }

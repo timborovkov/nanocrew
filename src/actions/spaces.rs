@@ -77,6 +77,16 @@ pub async fn nanos_of(person: impl Into<Person>) -> laravel::Result<Vec<Nano>> {
         .await
 }
 
+/// Whether more than one person is in a space.
+pub async fn is_shared(space_id: u64) -> laravel::Result<bool> {
+    let members = SpaceMember::query()
+        .filter(SpaceMember::space_id.eq(space_id))
+        .count()
+        .await?;
+
+    Ok(members > 1)
+}
+
 /// The space someone is looking at: the one they opened last, or else their first.
 pub async fn current(user: &User) -> laravel::Result<SpaceCard> {
     let mut spaces = of(user).await?;

@@ -6,9 +6,11 @@ use serde::Serialize;
 
 use crate::actions::routine_runs::MAX_FAILURES;
 use crate::actions::{previews, routines};
-use crate::models::{Nano, RunStatus, When};
+use crate::models::{Nano, Person, RunStatus, User, When};
 
 const MAX_RUNS: u64 = 10;
+
+const FAILED: &str = "Only the person it was for can see why.";
 
 const RESULT_CHARS: usize = 280;
 
@@ -19,10 +21,14 @@ const READ_CHARS: usize = 2_000;
 #[derive(Serialize)]
 pub struct Card {
     id: u64,
+    /// Whose accounts and rules it uses, if that's someone other than whoever is looking.
+    owner: Option<String>,
     name: String,
     instruction: String,
-    /// Its nano wrote some of that after reading something from outside, and nobody checked it.
+    /// Whether nobody checked some of that yet: its nano wrote it after reading something from outside, or
+    /// it came from someone else.
     unchecked: bool,
+    by_nano: bool,
     when: When,
     active: bool,
     next_run_at: Option<Timestamp>,
@@ -30,6 +36,8 @@ pub struct Card {
     gave_up: bool,
     /// It had one time to run, and that has passed.
     over: bool,
+    has_webhook: bool,
+    /// The secret part of its address, only for its owner.
     webhook_id: Option<String>,
     webhook_version: u32,
     /// Newest first.
@@ -54,6 +62,7 @@ pub struct Past {
 struct Row {
     id: u64,
     routine_id: u64,
+    user_id: u64,
     status: String,
     error: Option<String>,
     expired: bool,
@@ -67,14 +76,23 @@ struct Reply {
     content: String,
 }
 
-pub async fn load(nano: &Nano) -> laravel::Result<Vec<Card>> {
+pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Vec<Card>> {
+    let viewer = viewer.into();
     let now = laravel::now().timestamp();
-    let mut history = history(nano).await?;
+    let mut history = history(nano, viewer).await?;
 
     let mut cards = Vec::new();
 
     for routine in routines::of(nano.id).await? {
+        let owner = if Person::from(&routine) == viewer {
+            None
+        } else {
+            Some(User::find_or_fail(routine.user_id).await?.name)
+        };
+
         cards.push(Card {
+            has_webhook: routine.webhook_id.is_some(),
+            by_nano: routine.written_by_nano,
             when: routine.schedule.written(&routines::zone(&routine).await?),
             unchecked: routine.is_marked(),
             webhook_version: routine.webhook_version,
@@ -86,7 +104,8 @@ pub async fn load(nano: &Nano) -> laravel::Result<Vec<Card>> {
             instruction: routine.instruction,
             active: routine.active,
             next_run_at: routine.next_run_at,
-            webhook_id: routine.webhook_id,
+            webhook_id: routine.webhook_id.filter(|_| owner.is_none()),
+            owner,
         });
     }
 
@@ -94,11 +113,11 @@ pub async fn load(nano: &Nano) -> laravel::Result<Vec<Card>> {
 }
 
 /// The latest runs of each routine.
-async fn history(nano: &Nano) -> laravel::Result<HashMap<u64, Vec<Past>>> {
+async fn history(nano: &Nano, viewer: Person) -> laravel::Result<HashMap<u64, Vec<Past>>> {
     let (nano_id, conversation_id) = (nano.id, nano.conversation_id.as_str());
 
     let rows: Vec<Row> = db::query!(
-        "SELECT id, routine_id, status, error, expired, webhook_bytes IS NOT NULL AS webhook, created_at FROM (
+        "SELECT id, routine_id, user_id, status, error, expired, webhook_bytes IS NOT NULL AS webhook, created_at FROM (
             SELECT *, ROW_NUMBER() OVER (PARTITION BY routine_id ORDER BY id DESC) AS place
             FROM runs WHERE nano_id = {nano_id} AND routine_id IS NOT NULL
         ) AS latest WHERE place <= {MAX_RUNS} ORDER BY id DESC"
@@ -131,7 +150,18 @@ async fn history(nano: &Nano) -> laravel::Result<HashMap<u64, Vec<Past>>> {
         history.entry(row.routine_id).or_default().push(Past {
             id: row.id,
             status: serde_json::from_value(row.status.into())?,
-            result: row.error.or(reply).unwrap_or_default(),
+            // Why it failed can say something about someone's account...
+            result: row
+                .error
+                .map(|error| {
+                    if row.user_id == viewer.id() {
+                        error
+                    } else {
+                        FAILED.to_owned()
+                    }
+                })
+                .or(reply)
+                .unwrap_or_default(),
             expired: row.expired,
             started_at: row.created_at,
             webhook: row.webhook,

@@ -12,7 +12,7 @@ interface Props {
     mode: ApprovalMode;
 }
 
-/** What a nano wrote that may be a stranger's idea, for its owner to read and vouch for. */
+/** What a nano or someone else wrote that may be a stranger's idea, for its owner to vouch for. */
 export default function UncheckedRoutine({ routine, mode }: Props) {
     const { id, name, instruction } = routine;
     const { transform, post, processing, errors, setError } = useForm({ instruction: '' });
@@ -35,8 +35,10 @@ export default function UncheckedRoutine({ routine, mode }: Props) {
             className="space-y-3 rounded-lg bg-muted px-3 py-3 text-body-sm"
         >
             <p className="text-muted-foreground">
-                Nobody checked this. The nano wrote it after reading something from outside, such as
-                a web page. {UNTIL_CHECKED[mode]}
+                {routine.by_nano
+                    ? 'Nobody checked this. The nano wrote it after reading something from outside, such as a web page, or from someone else.'
+                    : 'You haven’t checked this. Someone else wrote it before you took it over.'}{' '}
+                {UNTIL_CHECKED[mode]}
             </p>
             <div className="space-y-1 wrap-anywhere">
                 <p className="font-medium">{reveal(name)}</p>

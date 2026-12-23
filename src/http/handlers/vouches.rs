@@ -6,7 +6,7 @@ use crate::models::{Routine, RoutinePolicy};
 
 /// What the owner saw when they said it looks right.
 #[laravel::input]
-#[validate(authorize(RoutinePolicy::manage, route))]
+#[validate(authorize(RoutinePolicy::work, route))]
 pub struct Vouch {
     #[validate(required)]
     pub name: String,

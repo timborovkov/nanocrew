@@ -102,10 +102,10 @@ pub async fn show(
 
     spaces::open(&user, nano.space_id).await?;
 
-    let chat = actions::chats::load(&nano).await?;
+    let chat = actions::chats::load(&nano, &user).await?;
     let looked_at = nano.clone();
-    let planned = nano.clone();
-    let memories = actions::memories::own(&nano).await?;
+    let (planned, viewer) = (nano.clone(), user.clone());
+    let memories = actions::memories::cards(actions::memories::own(&nano).await?, &user).await?;
     let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
     let services = actions::connections::labels(&user).await?;
 
@@ -119,7 +119,7 @@ pub async fn show(
             computer => inertia::optional(async move || {
                 actions::computers::load(&looked_at, &sandbox, place.folder, place.file).await
             }),
-            routines => inertia::optional(async move || actions::routine_cards::load(&planned).await),
+            routines => inertia::optional(async move || actions::routine_cards::load(&planned, &viewer).await),
             memories => memories,
             memoryFitsShared => memory_fits_shared,
             nanoUsage => actions::usage::of_nano(&nano, &user).await?,

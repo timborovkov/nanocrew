@@ -269,6 +269,8 @@ pub struct Standing {
     pub rules: Vec<Rule>,
     /// Whether anything the model is given may have been written by a stranger.
     pub outside: bool,
+    /// Whether some of it was written by someone else who uses the nano.
+    pub others: bool,
     /// The tools its connections have for it, by the name models use.
     pub connected: HashMap<String, Connected>,
 }
@@ -323,6 +325,11 @@ impl Standing {
             // Nobody has looked at what it does now, so nothing its owner said before covers it...
             _ if connected.is_some_and(|tool| tool.review != Review::Seen) => Verdict::Ask,
             _ if rule == Some(ToolRule::Ask) => Verdict::Ask,
+            // Never asking is about what they want done themselves. Someone else could steer it to their
+            // accounts by writing in the same chat...
+            (_, ApprovalMode::Never) if connected.is_some() && self.others && rule != Some(ToolRule::Allow) => {
+                Verdict::Ask
+            }
             (_, ApprovalMode::Never) => Verdict::Allow,
             // A rule for the site says more than one for the tool...
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.allows(site)) => Verdict::Allow,
@@ -439,6 +446,7 @@ mod tests {
             mode,
             rules,
             outside,
+            others: false,
             connected: HashMap::new(),
         }
     }
@@ -465,6 +473,23 @@ mod tests {
         };
 
         standing.decide(SEARCH, &json!({}))
+    }
+
+    #[test]
+    fn someone_elses_words_make_connected_tools_ask_in_every_mode_but_auto() {
+        for (mode, verdict) in [
+            (ApprovalMode::Never, Verdict::Ask),
+            (ApprovalMode::Ask, Verdict::Ask),
+            (ApprovalMode::Auto, Verdict::Review),
+        ] {
+            let standing = Standing {
+                others: true,
+                connected: HashMap::from([(SEARCH.to_owned(), search(ToolRule::Default, Review::Seen))]),
+                ..standing(mode, true, Vec::new())
+            };
+
+            assert_eq!(standing.decide(SEARCH, &json!({})), verdict);
+        }
     }
 
     const MODES: [ApprovalMode; 3] = [ApprovalMode::Ask, ApprovalMode::Auto, ApprovalMode::Never];

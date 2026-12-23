@@ -66,7 +66,7 @@ async fn run(nano: &Nano) -> laravel::Result<Run> {
 
 /// The chat as the page gets it.
 async fn chat(nano: &Nano) -> laravel::Result<serde_json::Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 async fn statuses(nano: &Nano) -> laravel::Result<Vec<RunStatus>> {

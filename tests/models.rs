@@ -67,7 +67,7 @@ async fn say(app: &Application, user: &User, nano: &Nano, message: &str) -> lara
         .assert_redirect();
 
     settle(nano).await?;
-    let chat = serde_json::to_value(chats::load(nano).await?)?;
+    let chat = serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?;
 
     Ok(chat["error"].as_str().map(str::to_owned))
 }
@@ -578,7 +578,7 @@ async fn an_answer_only_counts_for_the_message_it_was_given_to(app: Application)
     let sandbox = app.swap(Sandbox::fake());
     send(&app, &user, &nano).await?;
 
-    let chat = serde_json::to_value(chats::load(&nano).await?)?;
+    let chat = serde_json::to_value(chats::load(&nano, owner(&nano).await?).await?)?;
     let answer = json!({
         "message_id": chat["approvals_in"],
         "calls": [chat["approvals"][0]["id"]],
@@ -594,7 +594,7 @@ async fn an_answer_only_counts_for_the_message_it_was_given_to(app: Application)
     approve().await.assert_redirect();
     settle(&nano).await?;
 
-    let next = serde_json::to_value(chats::load(&nano).await?)?;
+    let next = serde_json::to_value(chats::load(&nano, owner(&nano).await?).await?)?;
     assert_eq!(next["approvals"][0]["id"], chat["approvals"][0]["id"], "the IDs repeat");
     assert_ne!(next["entries"][1]["key"], next["entries"][2]["key"]);
     assert!(next["entries"][1]["output"].is_object());

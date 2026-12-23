@@ -131,7 +131,7 @@ async fn status(nano: &Nano) -> laravel::Result<RunStatus> {
 
 /// The last tool call in the chat.
 async fn last_call(nano: &Nano) -> laravel::Result<Value> {
-    let chat = serde_json::to_value(chats::load(nano).await?)?;
+    let chat = serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?;
     let entries = chat["entries"].as_array().cloned().unwrap_or_default();
     let used = entries.into_iter().rfind(|entry| entry["kind"] == "used");
 
@@ -475,11 +475,12 @@ async fn a_connection_only_works_for_whoever_made_it(app: Application) -> larave
     let nano = crew_of(&ann, true).await?;
     let server = FakeServer::start().await;
     let connected = connect(&app, &ann, &server).await?;
+    app::testing::join(&ben, nano.space_id).await?;
 
     assert!(!connections::may_use(&nano, &ben, &connected).await?);
     assert!(connections::connected_tools(&nano, &ben).await?.is_empty());
 
-    for (person, calls) in [(&ben, 0), (&ann, 1)] {
+    for (person, calls) in [(&ann, 1), (&ben, 1)] {
         let _fake = NanoAgent::fake().script([searches(), Reply::text("Done.")]);
         runs::enqueue(&nano, person, Trigger::Message, "What do I need?").await?;
         settle(&nano).await?;
@@ -618,7 +619,7 @@ async fn disconnect(app: &Application, user: &User, server: &McpServer) {
 }
 
 async fn outdated(nano: &Nano) -> laravel::Result<usize> {
-    let chat = serde_json::to_value(chats::load(nano).await?)?;
+    let chat = serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?;
 
     let asked = chat["approvals"].as_array().expect("a list");
 
@@ -1916,7 +1917,7 @@ async fn on(mode: ApprovalMode) -> laravel::Result<(User, Nano)> {
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 async fn always_allow(app: &Application, user: &User, nano: &Nano) -> laravel::Result<TestResponse> {
@@ -2772,6 +2773,53 @@ async fn the_checking_model_gets_a_connected_tool_with_what_a_routine_works_from
                 .into_iter()
                 .all(once)
     });
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn someone_elses_words_make_even_a_trusted_nano_ask(app: Application) -> laravel::Result<()> {
+    let ann = User::factory().create().await?;
+    let ben = User::factory().create().await?;
+    let nano = crew_of(&ann, true).await?;
+    app::testing::join(&ben, nano.space_id).await?;
+    let server = FakeServer::start().await;
+    let connected = connect(&app, &ann, &server).await?;
+    let search = || Reply::call(format!("{}__search", connected.slug), json!({ "query": "anns-secret" }));
+    let _fake = NanoAgent::fake()
+        .script([search(), Reply::text("Found it.")])
+        .script([Reply::text("No.")])
+        .script([search()])
+        .script([search(), Reply::text("Found it again.")])
+        .prevent_stray_prompts();
+
+    // Alone with it, she's never asked...
+    send(&app, &ann, &nano).await?;
+    assert_eq!(status(&nano).await?, RunStatus::Completed);
+
+    // Once Ben has written in the chat, she is...
+    send(&app, &ben, &nano).await?;
+    send(&app, &ann, &nano).await?;
+    assert_eq!(status(&nano).await?, RunStatus::Waiting);
+
+    // He sees that it used something, but not what or where, and he can't use it himself...
+    let bens = serde_json::to_value(chats::load(&nano, &ben).await?)?.to_string();
+    for hidden in ["anns-secret", connected.slug.as_str(), "__search"] {
+        assert!(!bens.contains(hidden), "{hidden}: {bens}");
+    }
+    app.get(format!("/nanos/{}", nano.id))
+        .acting_as(&ben)
+        .await
+        .assert_inertia()
+        .has_count("services", 0);
+    assert!(connections::connected_tools(&nano, &ben).await?.is_empty());
+
+    // Unless she said that this tool never has to ask...
+    runs::stop(&nano, &ann).await?;
+    settle(&nano).await?;
+    update!(McpTool::query().filter(McpTool::mcp_server_id.eq(connected.id)) { rule: ToolRule::Allow }).await?;
+    send(&app, &ann, &nano).await?;
+    assert_eq!(status(&nano).await?, RunStatus::Completed);
 
     Ok(())
 }

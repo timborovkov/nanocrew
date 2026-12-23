@@ -299,6 +299,13 @@ impl RunFailure {
         }
     }
 
+    pub fn no_longer_here() -> Self {
+        Self::new(
+            "This stopped because whoever it was for isn't in this space any more.",
+            "the run's person isn't in the nano's space",
+        )
+    }
+
     pub fn kept_going() -> Self {
         Self::new(
             "It kept trying things that are blocked, so it was stopped. Check your rules in Settings, under Approvals.",

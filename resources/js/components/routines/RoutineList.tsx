@@ -77,13 +77,25 @@ function Row({ routine, archived, onOpen }: RowProps) {
                     <span className="block text-label text-muted-foreground">
                         {going ? RUN_STATES[going.status] : whatIsNext(routine, timezone)}
                     </span>
+                    {routine.owner && (
+                        <span className="block text-label wrap-anywhere text-muted-foreground">
+                            For {routine.owner}
+                        </span>
+                    )}
                     {routine.unchecked && (
                         <span className="block text-label text-warning">
-                            Not checked. Written after reading something from outside.
+                            Not checked.{' '}
+                            {routine.by_nano
+                                ? 'Written after reading something from outside.'
+                                : 'Written by someone else.'}
                         </span>
                     )}
                 </button>
-                <RunButton routine={routine} disabled={archived} onError={setError} />
+                <RunButton
+                    routine={routine}
+                    disabled={archived || routine.owner !== null}
+                    onError={setError}
+                />
                 <ActiveSwitch routine={routine} onError={setError} />
             </div>
             {error && (

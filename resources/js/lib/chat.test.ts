@@ -24,6 +24,7 @@ const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
     approvals: [],
     approval_offer: null,
     approvals_in: null,
+    waiting_for: null,
     queued: [],
     draft: saved,
     working: true,

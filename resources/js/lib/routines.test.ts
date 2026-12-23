@@ -17,12 +17,15 @@ const routine: Routine = {
     id: 1,
     name: 'News',
     instruction: 'Go.',
+    owner: null,
     unchecked: false,
+    by_nano: false,
     when: switchTo('manual', NEW_WHEN),
     active: true,
     next_run_at: null,
     gave_up: false,
     over: false,
+    has_webhook: false,
     webhook_id: null,
     webhook_version: 0,
     runs: [],
@@ -37,11 +40,11 @@ test('a routine is on the run that has not ended', () => {
 
 test('the summary says what starts it', () => {
     expect(summarise(routine)).toBe('Only when you start it');
-    expect(summarise({ ...routine, webhook_id: 'a' })).toBe('When its webhook is called');
+    expect(summarise({ ...routine, has_webhook: true })).toBe('When its webhook is called');
     expect(
         summarise({
             ...routine,
-            webhook_id: 'a',
+            has_webhook: true,
             when: { ...routine.when, kind: 'hourly', minute: 0 },
         }),
     ).toBe('Every hour, or by webhook');

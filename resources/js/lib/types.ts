@@ -102,6 +102,8 @@ export interface Memory {
     by_owner: boolean;
     /** Whether a nano saved it after reading something from outside, and nobody checked it. */
     unchecked: boolean;
+    /** Who wrote it, or for whom a nano did, if that's someone else. */
+    writer: string | null;
     author_id: number | null;
     updated_at: string;
 }
@@ -150,6 +152,8 @@ export interface Said {
     kind: 'said';
     key: string;
     by: 'user' | 'assistant';
+    /** Who wrote it, if that's someone else. */
+    writer?: string | null;
     text: string;
     trigger: 'message' | 'recovery' | 'routine';
     /** The routine it belongs to. */
@@ -167,6 +171,8 @@ export interface ToolUse {
     output: ToolOutput | null;
     failed: boolean;
     denied: boolean;
+    /** Whether it was for someone else, so what it says isn't here. */
+    private?: boolean;
 }
 
 export interface ToolOutput {
@@ -198,7 +204,9 @@ export interface Chat {
     approval_offer: Offer | null;
     /** The message those calls are in. */
     approvals_in: number | null;
-    queued: { id: number; text: string; files: SentFile[] }[];
+    /** Who has to answer first, if that's someone else. */
+    waiting_for: string | null;
+    queued: { id: number; writer: string | null; text: string; files: SentFile[] }[];
     draft: Draft;
     working: boolean;
     error: string | null;
@@ -323,10 +331,14 @@ export interface RoutineRun {
 
 export interface Routine {
     id: number;
+    /** Who it's for, if that's someone else. */
+    owner: string | null;
     name: string;
     instruction: string;
-    /** Its nano wrote some of that after reading something from outside, and nobody checked it. */
+    /** Nobody checked it since its nano wrote it, after reading something from outside, or since it was
+     * someone else's. */
     unchecked: boolean;
+    by_nano: boolean;
     when: When;
     active: boolean;
     next_run_at: string | null;
@@ -334,6 +346,8 @@ export interface Routine {
     gave_up: boolean;
     /** Its only time has passed. */
     over: boolean;
+    has_webhook: boolean;
+    /** Only for whoever the routine is for. */
     webhook_id: string | null;
     /** How many keys its webhook has had. */
     webhook_version: number;

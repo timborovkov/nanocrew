@@ -1,7 +1,8 @@
 use laravel::db;
 use laravel::model::{create, update};
+use serde::Serialize;
 
-use crate::models::{Memory, Nano, Person};
+use crate::models::{Memory, Nano, Person, User};
 use crate::services::feed::{Audience, Feed, FeedEvent};
 
 /// How much one nano can keep, and how much a space's nanos can keep together.
@@ -36,6 +37,32 @@ impl<T: Into<Person>> From<T> for Author {
             unchecked: false,
         }
     }
+}
+
+/// A memory, as a page shows it.
+#[derive(Serialize)]
+pub struct Card {
+    #[serde(flatten)]
+    memory: Memory,
+    /// Who wrote it, or for whom a nano did, if that's someone other than whoever is looking.
+    writer: Option<String>,
+}
+
+pub async fn cards(memories: Vec<Memory>, viewer: impl Into<Person>) -> laravel::Result<Vec<Card>> {
+    let viewer = viewer.into();
+    let ids: Vec<u64> = memories.iter().map(|memory| memory.writer_id).collect();
+    let writers = User::query().filter(User::id.is_in(ids)).get().await?;
+
+    Ok(memories
+        .into_iter()
+        .map(|memory| Card {
+            writer: writers
+                .iter()
+                .find(|user| user.id == memory.writer_id && user.id != viewer.id())
+                .map(|user| user.name.clone()),
+            memory,
+        })
+        .collect())
 }
 
 /// What a nano remembers by itself, oldest first.

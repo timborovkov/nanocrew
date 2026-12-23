@@ -7,6 +7,7 @@ import ApprovalCard from '@/components/chat/ApprovalCard';
 import { Bubble, HiddenRuns, UserBubble } from '@/components/chat/Bubble';
 import SignInCard from '@/components/chat/SignInCard';
 import ToolBlock from '@/components/chat/ToolBlock';
+import WaitingCard from '@/components/chat/WaitingCard';
 import { Button } from '@/components/ui/button';
 import { isHeld } from '@/lib/approvals';
 import { currentEntries } from '@/lib/chat';
@@ -117,11 +118,19 @@ export default function Conversation({ nano, chat, services, scroller }: Props) 
                             services={services}
                         />
                     )}
+                    {chat.waiting_for && <WaitingCard nano={nano} person={chat.waiting_for} />}
                     {signInsNeeded(entries, services).map((service) => (
                         <SignInCard key={service.id} service={service} />
                     ))}
-                    {chat.queued.map(({ id, text, files }) => (
-                        <UserBubble key={id} nanoId={nano.id} text={text} files={files} queued />
+                    {chat.queued.map(({ id, writer, text, files }) => (
+                        <UserBubble
+                            key={id}
+                            nanoId={nano.id}
+                            writer={writer}
+                            text={text}
+                            files={files}
+                            queued
+                        />
                     ))}
                     {chat.error && (
                         <p role="alert" className="py-1 text-body text-destructive">

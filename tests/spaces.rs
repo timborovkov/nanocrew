@@ -237,7 +237,8 @@ async fn nothing_is_lost_when_nanos_move_into_spaces(app: Application) -> larave
     // Each nano and memory is where its person is, and says what it said...
     for (id, user_id, name, job) in owners {
         let nano = Nano::find_or_fail(id).await?;
-        assert_eq!((nano.creator_id, nano.job_by), (user_id, Some(user_id)));
+        assert_eq!(nano.creator_id, user_id);
+        assert_eq!([nano.name_by, nano.role_by, nano.job_by], [Some(user_id); 3]);
         assert_eq!((nano.name, nano.job), (name, job));
         assert_eq!(
             nano.space_id,
@@ -290,8 +291,17 @@ async fn nothing_is_lost_when_nanos_move_into_spaces(app: Application) -> larave
             .is_err()
     );
 
+    // The oldest messages don't say which run they were for, so they say who wrote them...
+    let unsigned = db::query!(
+        "SELECT COUNT(*) FROM agent_conversation_messages
+         WHERE json_extract(meta, '$.run_id') IS NULL AND json_extract(meta, '$.user_id') IS NULL"
+    )
+    .scalar::<i64>()
+    .await?;
+    assert_eq!(unsigned, Some(0));
+
     for nano in Nano::query().get().await? {
-        let chat = serde_json::to_value(chats::load(&nano).await?)?.to_string();
+        let chat = serde_json::to_value(chats::load(&nano, app::testing::owner(&nano).await?).await?)?.to_string();
         assert!(
             chat.contains("What's here?") && chat.contains("note.txt") && chat.contains("Done."),
             "{chat}"

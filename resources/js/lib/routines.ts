@@ -21,12 +21,12 @@ export function summarise(routine: Routine): string {
     const { kind } = routine.when;
 
     if (kind === 'manual') {
-        return routine.webhook_id ? 'When its webhook is called' : 'Only when you start it';
+        return routine.has_webhook ? 'When its webhook is called' : 'Only when you start it';
     }
 
     const when = describeWhen(routine.when);
 
-    return routine.webhook_id ? `${when}, or by webhook` : when;
+    return routine.has_webhook ? `${when}, or by webhook` : when;
 }
 
 /** What it means for a routine's runs that nobody checked it. */

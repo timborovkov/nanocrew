@@ -93,11 +93,13 @@ async fn statuses(nano: &Nano) -> laravel::Result<Vec<RunStatus>> {
 }
 
 async fn chat(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(chats::load(nano).await?)?)
+    Ok(serde_json::to_value(chats::load(nano, owner(nano).await?).await?)?)
 }
 
 async fn cards(nano: &Nano) -> laravel::Result<Value> {
-    Ok(serde_json::to_value(routine_cards::load(nano).await?)?)
+    Ok(serde_json::to_value(
+        routine_cards::load(nano, owner(nano).await?).await?,
+    )?)
 }
 
 /// What the model was told, as it's kept in the conversation.

@@ -60,5 +60,10 @@ function matchDrafted(entries: Entry[], tools: ToolUse[]): Map<Entry, ToolUse> {
 function isSameCall(saved: ToolUse, drafted: ToolUse): boolean {
     const isOver = saved.output !== null && drafted.output === null;
 
+    // What it says only shows once it's done, so there may be nothing to compare...
+    if (saved.private || drafted.private) {
+        return !isOver && saved.tool === drafted.tool;
+    }
+
     return !isOver && JSON.stringify(saved.arguments) === JSON.stringify(drafted.arguments);
 }

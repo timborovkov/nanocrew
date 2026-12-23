@@ -22,7 +22,14 @@ export function Bubble({ nanoId, entry }: { nanoId: number; entry: Said }) {
     }
 
     if (entry.by === 'user') {
-        return <UserBubble nanoId={nanoId} text={entry.text} files={entry.files} />;
+        return (
+            <UserBubble
+                nanoId={nanoId}
+                writer={entry.writer}
+                text={entry.text}
+                files={entry.files}
+            />
+        );
     }
 
     return (
@@ -66,14 +73,21 @@ export function HiddenRuns({ routine, runs }: Hidden) {
 
 interface UserBubbleProps {
     nanoId: number;
+    /** Who wrote it, if that's someone else. */
+    writer?: string | null;
     text: string;
     files: SentFile[];
     queued?: boolean;
 }
 
-export function UserBubble({ nanoId, text, files, queued = false }: UserBubbleProps) {
+export function UserBubble({ nanoId, writer, text, files, queued = false }: UserBubbleProps) {
     return (
         <div className={cn('flex flex-col items-end gap-2', queued && 'opacity-60')}>
+            {writer && (
+                <span className="-mb-1 max-w-full px-1 text-label wrap-anywhere text-muted-foreground">
+                    {writer}
+                </span>
+            )}
             {files.length > 0 && <Files nanoId={nanoId} files={files} />}
             {text && (
                 <Row text={text} className="flex-row-reverse">

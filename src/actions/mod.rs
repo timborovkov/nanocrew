@@ -11,6 +11,7 @@ pub mod memories;
 pub mod models;
 pub mod nano_choices;
 pub mod nanos;
+pub mod people;
 pub mod previews;
 pub mod routine_cards;
 pub mod routine_runs;

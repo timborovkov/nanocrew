@@ -57,7 +57,7 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
 
 /// What the nano's tools answered, as the page gets it.
 async fn entries(nano: &Nano) -> laravel::Result<serde_json::Value> {
-    let chat = serde_json::to_value(app::actions::chats::load(nano).await?)?;
+    let chat = serde_json::to_value(app::actions::chats::load(nano, app::testing::owner(nano).await?).await?)?;
 
     Ok(chat["entries"].clone())
 }

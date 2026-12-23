@@ -15,12 +15,13 @@ use crate::actions::deliveries::{self, Delivery};
 use crate::actions::history;
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::routine_runs;
+use crate::actions::spaces;
 use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
-use crate::actions::{connections, uploads};
+use crate::actions::{connections, people, uploads};
 use crate::ai::memory::Shown;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
-use crate::models::{Nano, Person, Purpose, Reviewed, Run, RunStatus, Trigger};
+use crate::models::{Nano, Person, Purpose, Reviewed, Run, RunStatus, Trigger, User};
 use crate::services::approvals::Declared;
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
@@ -105,6 +106,9 @@ async fn queue(
             return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
         }
 
+        // Or they may have left its space...
+        laravel::abort_unless(spaces::role(person, nano.space_id).await?.is_some(), 404)?;
+
         let run = create!(Run {
             nano: nano,
             user_id: person.id(),
@@ -136,7 +140,8 @@ async fn queue(
 
 /// Answer the approval a nano is waiting on, and let it carry on.
 ///
-/// Returns false if those exact calls aren't waiting for this person any more.
+/// Returns false if those exact calls aren't waiting any more. What someone else is asked doesn't
+/// exist for this person.
 pub async fn answer(
     nano: &Nano,
     person: impl Into<Person>,
@@ -149,7 +154,6 @@ pub async fn answer(
     let answered = db::transaction(async |_tx| {
         let waiting = Run::query()
             .filter(Run::nano_id.eq(nano.id))
-            .filter(Run::user_id.eq(person.id()))
             .filter(Run::status.eq(RunStatus::Waiting))
             .first()
             .await?;
@@ -158,6 +162,8 @@ pub async fn answer(
         let Some(mut run) = waiting else {
             return Ok(false);
         };
+
+        laravel::abort_unless(Person::from(&run) == person, 404)?;
 
         let asked = approvals::questions(nano, &run, transcript.pending_approvals()).await?;
 
@@ -213,8 +219,10 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
         .await
 }
 
-/// Stop what a nano is doing, and everything this person asked for before now. What others asked for
-/// and work that something else started keep their place in the queue.
+/// Stop what a nano is doing or waiting to do, whoever it's for, and everything this person asked for
+/// before now. What others asked for and work that something else started keep their place in the queue.
+///
+/// A stop is never a yes. What a run was waiting for doesn't happen.
 ///
 /// Messages the nano hasn't read stay in the chat. It reads them when the owner writes again.
 pub async fn stop(nano: &Nano, person: impl Into<Person>) -> laravel::Result<()> {
@@ -233,6 +241,17 @@ pub async fn stop(nano: &Nano, person: impl Into<Person>) -> laravel::Result<()>
             .status(RunStatus::Stopped)
             .await?;
 
+        let waiting = Run::query()
+            .filter(Run::nano_id.eq(nano.id))
+            .filter(Run::status.eq(RunStatus::Waiting))
+            .first()
+            .await?;
+
+        if let Some(run) = waiting {
+            Transcript::load(nano).await?.decline_pending_calls(nano).await?;
+            finish(&run, nano, RunStatus::Stopped, None).await?;
+        }
+
         // Written down first, so a crash before the run ends doesn't start it again...
         Run::query()
             .filter(Run::nano_id.eq(nano.id))
@@ -248,9 +267,8 @@ pub async fn stop(nano: &Nano, person: impl Into<Person>) -> laravel::Result<()>
         laravel::resolve::<Runner>().await?.stop(nano.id);
     }
 
-    laravel::resolve::<Feed>().await?.changed(nano);
-
-    Ok(())
+    // Others may have been in line behind it...
+    start(nano).await
 }
 
 /// Messages whose run ended before the nano read them, oldest first. Without a model, for example,
@@ -349,6 +367,15 @@ pub async fn start(nano: &Nano) -> laravel::Result<()> {
 
 /// Do one claimed run. A failure is saved on the run rather than returned, so the next one starts.
 pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::Result<()> {
+    // Whoever asked may have left since, and then nobody is there to work for...
+    if spaces::role(&run, nano.space_id).await?.is_none() {
+        Transcript::load(&nano).await?.decline_pending_calls(&nano).await?;
+        finish(&run, &nano, RunStatus::Stopped, None).await?;
+        progress.changed();
+
+        return Ok(());
+    }
+
     let outcome = task::select! {
         outcome = converse(&mut run, nano.clone(), progress) => Some(outcome),
         () = progress.stopped() => None,
@@ -413,6 +440,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     history::note_outside(&nano, run).await?;
 
+    let working_for = working_for(&nano, run, &transcript).await?;
+
     let earlier = history::Slot::default();
     let agent = || {
         NanoAgent::new(nano.clone(), gate.clone(), browser)
@@ -420,6 +449,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .taking_in(steering(run, progress))
             .continuing(shown.clone())
             .working_on(run, earlier.clone())
+            .working_for(working_for.clone())
     };
     let tools = agent().tools();
     let begin = || {
@@ -510,6 +540,18 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     }
 
     unreachable!("every way out of the loop returns")
+}
+
+/// The name of a run's person, if a nano has to tell them apart from others.
+async fn working_for(nano: &Nano, run: &Run, transcript: &Transcript) -> laravel::Result<Option<String>> {
+    let person = Person::from(run);
+    let is_shared = spaces::is_shared(nano.space_id).await? || people::others_wrote(nano, person, transcript).await?;
+
+    Ok(if is_shared {
+        Some(User::find_or_fail(person.id()).await?.name)
+    } else {
+        None
+    })
 }
 
 /// What to save with each message of a run, so the chat can tell where it came from.

@@ -88,5 +88,9 @@ function statusText(chat: Chat): string {
         return 'Needs your OK';
     }
 
+    if (chat.waiting_for) {
+        return `Waiting for ${chat.waiting_for}`;
+    }
+
     return chat.working ? 'Working' : 'Ready';
 }

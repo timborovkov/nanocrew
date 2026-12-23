@@ -579,6 +579,7 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
             })
             .to_vec(),
         outside: false,
+        others: false,
         connected: Default::default(),
     };
 

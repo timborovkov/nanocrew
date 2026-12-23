@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::actions::history;
 use crate::actions::transcripts::Transcript;
-use crate::actions::{connections, nano_choices, unread_tools, uploads};
+use crate::actions::{connections, nano_choices, people, spaces, unread_tools, uploads};
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
@@ -82,6 +82,7 @@ impl Gate {
 
         // Within one run it never goes back, however much comes after it...
         now.outside |= kept.as_ref().is_some_and(|kept| kept.outside);
+        now.others |= kept.as_ref().is_some_and(|kept| kept.others);
 
         if let Some(told) = self.told.get() {
             for (name, tool) in &mut now.connected {
@@ -225,6 +226,13 @@ impl Gate {
 /// caller loaded it.
 async fn standing(nano: &Nano, person: Person) -> laravel::Result<Standing> {
     let nano = Nano::find_or_fail(nano.id).await?;
+
+    // They may have left, or been removed, since the last step...
+    if spaces::role(person, nano.space_id).await?.is_none() {
+        return Err(RunFailure::no_longer_here().into());
+    }
+
+    let others = people::others_wrote(&nano, person, &Transcript::load(&nano).await?).await?;
     let mode = match nano_choices::of(&nano, person).await?.approval_mode {
         Some(mode) => mode,
         None => User::find_or_fail(person.id()).await?.approval_mode,
@@ -241,12 +249,14 @@ async fn standing(nano: &Nano, person: Person) -> laravel::Result<Standing> {
                 effect: rule.effect,
             })
             .collect(),
-        outside: has_outside_content(&nano).await?,
+        outside: others || has_outside_content(&nano).await?,
+        others,
         connected: connections::connected_tools(&nano, person).await?,
     })
 }
 
-/// Whether a stranger may have written anything the model is about to read.
+/// Whether a stranger may have written anything the model is about to read. What someone else who
+/// uses the nano wrote depends on who it works for, so `people::others_wrote` says that.
 ///
 /// This is worked out from the saved conversation each time, so a restart can't lose it. It clears
 /// only once outside content is out of the model's sight, as in Rakazo. The transcript covers twice
@@ -436,7 +446,10 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>) -> laravel::Result<F
             return Ok(Finding::Asked(Some(reason)));
         }
     };
-    let words = owner_words(run).await?;
+    let words = OwnerWords {
+        described_by_others: nano.is_described_by_others(run.into()),
+        ..owner_words(run).await?
+    };
 
     Ok(match reviewer::review(model.as_ref(), nano, &words, action).await {
         Some(reason) => Finding::Asked(Some(reason)),
@@ -465,8 +478,14 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
         ..OwnerWords::default()
     };
 
-    // What the owner wrote for a routine is what they ask of its run...
-    let asks = |other: &Run| other.id == run.id && other.trigger == Trigger::Routine && !other.written_by_nano;
+    // What the owner wrote for a routine is what they ask of its run. One they took over from someone
+    // else says what that person wanted, until they've checked it...
+    let asks = |other: &Run| {
+        other.id == run.id
+            && other.trigger == Trigger::Routine
+            && !other.written_by_nano
+            && !other.written_after_outside
+    };
 
     for other in recent
         .into_iter()
@@ -824,6 +843,7 @@ mod tests {
                 mode,
                 rules: Vec::new(),
                 outside: false,
+                others: false,
                 connected: HashMap::new(),
             };
             let decision = answer(&standing, true, Some(&reviewed), &call, true);

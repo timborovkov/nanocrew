@@ -66,6 +66,20 @@ pub struct Change {
     pub active: Option<bool>,
 }
 
+impl Change {
+    pub fn only_pauses(&self) -> bool {
+        matches!(
+            self,
+            Self {
+                name: None,
+                instruction: None,
+                when: None,
+                active: Some(false),
+            }
+        )
+    }
+}
+
 /// How saving a routine went.
 pub enum Saved {
     Done(Box<Routine>),
@@ -141,11 +155,23 @@ pub async fn add(
     Ok(saved)
 }
 
-pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::Result<Saved> {
-    let now = laravel::now().timestamp();
+/// Change a routine for this person. If it was someone else's, it's theirs from now on, unless all they
+/// do is pause it.
+pub async fn change(
+    routine: &Routine,
+    person: impl Into<Person>,
+    change: &Change,
+    by: Author,
+) -> laravel::Result<Saved> {
+    let (person, now) = (person.into(), laravel::now().timestamp());
 
     let saved = db::transaction(async |_tx| {
         let mut routine = Routine::find_or_fail(routine.id).await?;
+
+        if Person::from(&routine) != person && !change.only_pauses() {
+            hand_over(&mut routine, person, now).await?;
+        }
+
         let zone = zone(&routine).await?;
         let archived = Nano::find_or_fail(routine.nano_id).await?.archived_at.is_some();
 
@@ -238,6 +264,50 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
     announce(routine.nano_id).await?;
 
     Ok(saved)
+}
+
+/// Make someone else's routine this person's, so it uses their accounts and rules and goes by their
+/// timezone.
+pub async fn take_over(routine: &Routine, person: impl Into<Person>) -> laravel::Result<()> {
+    let (person, now) = (person.into(), laravel::now().timestamp());
+
+    db::transaction(async |_tx| {
+        let mut routine = Routine::find_or_fail(routine.id).await?;
+
+        if Person::from(&routine) == person {
+            return Ok(());
+        }
+
+        hand_over(&mut routine, person, now).await
+    })
+    .await?;
+
+    announce(routine.nano_id).await
+}
+
+/// Call it in a transaction. The words were someone else's, so they only count as this person's once
+/// they've checked or rewritten them. Whoever had the key of its webhook got it from someone else.
+async fn hand_over(routine: &mut Routine, person: Person, now: Timestamp) -> laravel::Result<()> {
+    // What's in the queue would still be for the one who had it...
+    routine_runs::call_off(routine.id).await?;
+
+    let next = match routine.next_run_at {
+        Some(_) if routine.schedule.follows_the_clock() => routine.schedule.next(None, &zone(person).await?, now),
+        next => next,
+    };
+    let active = routine.active && (next.is_some() || !routine.schedule.is_over(now));
+
+    update!(routine {
+        user_id: person.id(),
+        written_after_outside: true,
+        named_after_outside: true,
+        webhook_id: None::<String>,
+        encrypted_webhook_key: None::<String>,
+        next_run_at: next,
+        active: active,
+        failures: 0_u32,
+    })
+    .await
 }
 
 /// Take a routine's mark away, now that its owner says it looks right. That only counts for what they
