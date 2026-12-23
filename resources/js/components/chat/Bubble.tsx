@@ -7,16 +7,22 @@ import QuoteLine from '@/components/chat/QuoteLine';
 import type { HiddenRuns as Hidden, Nano, Quote, Said, SentFile } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
-interface Actions {
-    nano: Nano;
-    /** Left out while the nano can't be written to. */
+export interface Actions {
+    nano: Pick<Nano, 'id' | 'name'>;
+    /** Left out where messages can't be answered. */
     onReply?: (message: Pick<Said, 'key' | 'by' | 'text' | 'files' | 'forwarded'>) => void;
-    /** Go to the message with this key. */
-    onJump: (key: string) => void;
+    /** Go to the message with this key. Left out where none answers another. */
+    onJump?: (key: string) => void;
+}
+
+interface BubbleProps extends Actions {
+    entry: Said;
+    /** The nano that said it, where there's more than one. */
+    author?: string;
 }
 
 /** Something that was said, by the owner or the nano. */
-export function Bubble({ entry, ...actions }: Actions & { entry: Said }) {
+export function Bubble({ entry, author, ...actions }: BubbleProps) {
     const { key, by, text, files, forwarded, trigger, routine, skill, at, reply_to: quote } = entry;
     const { onReply } = actions;
 
@@ -25,6 +31,7 @@ export function Bubble({ entry, ...actions }: Actions & { entry: Said }) {
             <Message
                 name={key}
                 from="nano"
+                label={author && `Message from ${author}`}
                 text={text}
                 heading={routine && <RoutineName name={routine} />}
                 // Until it's saved, there's nothing yet to answer...
@@ -125,7 +132,7 @@ export function UserBubble({
             from="owner"
             text={text}
             heading={forwarded && 'Forwarded'}
-            quote={quote && <QuoteLine quote={quote} nano={nano.name} onJump={onJump} />}
+            quote={quote && onJump && <QuoteLine quote={quote} nano={nano.name} onJump={onJump} />}
             note={notes.join(', ')}
             onReply={onReply && (() => onReply({ key: name, by: 'user', text, files, forwarded }))}
         >

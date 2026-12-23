@@ -1,8 +1,21 @@
 use laravel::auth::{Access, policy};
+use laravel::db::Json;
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
 
-use super::{Nano, Schedule, User};
+use super::{ApprovalMode, Nano, Schedule, User};
+
+/// The nano that work is really for. That goes by what this one may do too, or a nano could get
+/// around its own limits by asking another.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnBehalf {
+    /// Empty once it's deleted.
+    pub nano_id: Option<u64>,
+    pub name: String,
+    /// The strictest mode on the way.
+    pub mode: ApprovalMode,
+}
 
 /// Work a nano does again and again, or once at a set time, without being asked each time.
 #[model]
@@ -20,6 +33,8 @@ pub struct Routine {
     /// The same for the name.
     #[default]
     pub named_after_outside: bool,
+    /// Set when a request from another nano led to it.
+    pub on_behalf: Option<Json<OnBehalf>>,
     pub schedule: Schedule,
     pub active: bool,
     /// Empty when nothing is planned, such as while it's paused or its nano is archived.

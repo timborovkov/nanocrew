@@ -92,16 +92,32 @@ pub async fn of(nano_id: u64) -> laravel::Result<Vec<Page>> {
 
 /// A nano's pages. `carded` are the ones that the chat shows a card for.
 pub async fn list(nano_id: u64, carded: &HashSet<u64>) -> laravel::Result<Vec<Listed>> {
-    let pages = of(nano_id).await?.into_iter().map(|page| Listed {
+    let pages = of(nano_id).await?;
+
+    Ok(pages.into_iter().map(|page| listed(page, carded)).collect())
+}
+
+/// The pages that a group shows a card for, made by any of its nanos.
+pub async fn list_carded(nano_ids: Vec<u64>, carded: &HashSet<u64>) -> laravel::Result<Vec<Listed>> {
+    let pages = Page::query()
+        .filter(Page::nano_id.is_in(nano_ids))
+        .filter(Page::id.is_in(carded.iter().copied()))
+        .order_by(Page::id.asc())
+        .get()
+        .await?;
+
+    Ok(pages.into_iter().map(|page| listed(page, carded)).collect())
+}
+
+fn listed(page: Page, carded: &HashSet<u64>) -> Listed {
+    Listed {
         preview: carded.contains(&page.id).then(|| Block::preview(&page.preview.0)),
         id: page.id,
         shared: page.share_key.is_some(),
         title: page.title,
         pinned: page.pinned,
         saved_at: page.saved_at.to_string(),
-    });
-
-    Ok(pages.collect())
+    }
 }
 
 pub async fn revision(page: &Page, number: u32) -> laravel::Result<Option<PageRevision>> {

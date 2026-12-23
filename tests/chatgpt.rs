@@ -409,6 +409,78 @@ async fn a_nano_works_on_the_plan(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
+async fn nanos_and_helpers_work_together_on_the_plan(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    signed_in(&app, &user, 3600).await?;
+    let (pip, scout) = (crew_of(&user).await?, crew_of(&user).await?);
+    let call = |id: &str, tool: &str, arguments: Value| {
+        says(&[json!({
+            "type": "function_call", "id": id, "call_id": id, "namespace": "nanocrew",
+            "name": tool, "arguments": arguments.to_string(),
+        })])
+    };
+    let http = client::fake()
+        .with(
+            "api.openai.com/v1/responses",
+            client::sequence()
+                .push(call(
+                    "one",
+                    "split_off",
+                    json!({ "parts": [{ "name": "a", "task": "Add it up." }] }),
+                ))
+                .push(says(&[text("Added up.")]))
+                .push(call(
+                    "two",
+                    "ask_nano",
+                    json!({ "id": scout.id, "request": "Look it up." }),
+                ))
+                // Pip ends while Scout starts, and then Pip hears the answer...
+                .push(says(&[text("Fine.")]))
+                .push(says(&[text("Fine.")]))
+                .push(says(&[text("Done.")])),
+        )
+        .prevent_stray_requests();
+
+    assert_eq!(send(&app, &user, &pip).await?, None);
+
+    for _ in 0..500 {
+        if http.sent().len() == 6 {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let sent: Vec<Value> = http.sent().iter().map(client::Request::data).collect();
+    assert_eq!(sent.len(), 6);
+
+    for request in &sent {
+        assert_eq!(
+            (&request["store"], &request["stream"]),
+            (&json!(false), &json!(true)),
+            "{request}"
+        );
+        assert_eq!(request["tools"].as_array().map(Vec::len), Some(1));
+        assert_eq!(request["tools"][0]["type"], "namespace");
+        assert!(
+            !request["input"].to_string().contains(r#""role":"system""#),
+            "{request}"
+        );
+    }
+
+    let offers = |request: &Value, name: &str| {
+        let tools = request["tools"][0]["tools"].as_array().expect("the tools");
+        tools.iter().any(|tool| tool["name"] == name)
+    };
+    assert!(offers(&sent[0], "split_off") && offers(&sent[0], "ask_nano"));
+    assert!(!offers(&sent[1], "split_off") && !offers(&sent[1], "ask_nano"));
+    assert!(sent[2]["input"].to_string().contains("Added up."));
+    assert!(sent[5]["input"].to_string().contains("Fine."));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn tokens_are_renewed_once_and_a_sign_in_can_end(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let connection = signed_in(&app, &user, 60).await?;

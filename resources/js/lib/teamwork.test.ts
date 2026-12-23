@@ -1,0 +1,108 @@
+import { expect, test } from 'bun:test';
+
+import { approvalNote, exchangeIn, helpersOf, waitingText } from '@/lib/teamwork';
+import type { Entry, Exchange, Helper, ToolUse } from '@/lib/types';
+
+const exchange: Exchange = {
+    id: 5,
+    asker_id: 1,
+    asker_name: 'Pip',
+    asked_id: 2,
+    asked_name: 'Scout',
+    status: 'open',
+    request: 'Where is it?',
+    answer: null,
+};
+
+const use = (tool: string, value?: unknown): ToolUse => ({
+    key: 'a',
+    id: 'call-1',
+    tool,
+    run_id: null,
+    arguments: {},
+    output: value === undefined ? null : { kind: 'json', value },
+    failed: false,
+    denied: false,
+});
+
+const said = (trigger: 'request' | 'answer' | 'message', by: 'user' | 'assistant'): Entry => ({
+    kind: 'said',
+    key: 'b',
+    by,
+    text: 'Hi',
+    trigger,
+    exchange_id: trigger === 'message' ? null : 5,
+    files: [],
+    reply_to: null,
+});
+
+const helper = (id: number, run_id: number, call_id = 'call-1'): Helper => ({
+    id,
+    run_id,
+    call_id,
+    name: 'One',
+    task: 'Do one',
+    status: 'done',
+    result: null,
+});
+
+test('each side of an exchange names the other nano', () => {
+    const part = (entry: Entry, change = {}) => exchangeIn(entry, [{ ...exchange, ...change }]);
+    const call: Entry = { kind: 'used', ...use('ask_nano', { exchange: 5 }) };
+
+    expect(part(call)).toEqual({
+        kind: 'sent',
+        name: 'Scout',
+        nanoId: 2,
+        text: 'Where is it?',
+        status: 'waiting',
+    });
+    expect(part(call, { status: 'failed' })?.status).toBe('failed');
+    expect(part(said('request', 'user'))).toMatchObject({
+        kind: 'received',
+        name: 'Pip',
+        nanoId: 1,
+        text: 'Where is it?',
+    });
+    expect(part(said('answer', 'user'), { status: 'answered', answer: 'Here.' })).toMatchObject({
+        kind: 'received',
+        name: 'Scout',
+        nanoId: 2,
+        text: 'Here.',
+    });
+    expect(part(said('answer', 'user'), { status: 'failed' })?.text).toContain('couldn’t answer');
+    expect(part(said('request', 'assistant'))).toBeUndefined();
+    expect(part(said('message', 'user'))).toBeUndefined();
+    expect(part({ kind: 'used', ...use('ask_nano', 'None of them has that id.') })).toBeUndefined();
+});
+
+test('a call finds its own helpers', () => {
+    const helpers = [helper(1, 1), helper(2, 2), helper(3, 2), helper(4, 2, 'call-2')];
+    const ids = (call: ToolUse) => helpersOf(call, helpers).map(({ id }) => id);
+
+    expect(ids(use('split_off', { helpers: [{ helper: 1 }] }))).toEqual([1]);
+    expect(ids(use('split_off'))).toEqual([2, 3]);
+    expect(helpersOf(use('split_off'), [])).toEqual([]);
+});
+
+test('a card says who it is for and where', () => {
+    expect(approvalNote('Pip', null)).toBeNull();
+    expect(approvalNote('Pip', null, 'Launch')).toBeNull();
+    expect(approvalNote('Scout', { from: 'Pip', through: null, group: 'Launch' }, 'Launch')).toBe(
+        'Scout needs this for Pip.',
+    );
+    expect(approvalNote('Scout', { from: 'Pip', through: null, group: 'Launch' })).toBe(
+        'Scout needs this for Pip, in Launch.',
+    );
+    expect(approvalNote('Rex', { from: 'Pip', through: 'Scout', group: null })).toBe(
+        'Rex needs this for Pip, through Scout.',
+    );
+});
+
+test('a chat says who it waits for', () => {
+    const waiting = (names: string[]) =>
+        waitingText({ exchanges: [], waiting_for: names, stuck: null });
+
+    expect(waiting([])).toBeUndefined();
+    expect(waiting(['Scout', 'Rex'])).toBe('Waiting for Scout and Rex');
+});

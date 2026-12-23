@@ -4,9 +4,12 @@ use laravel::model::{create, update};
 use serde_json::{Value, json};
 
 use super::{chat_address, page_address};
+use crate::actions::delegation;
 use crate::actions::pages::in_one_line;
 use crate::actions::transcripts::page_in;
-use crate::models::{Nano, Page, Run, RunStatus, TelegramAccount, TelegramCard, TelegramOutgoing, TelegramRequest};
+use crate::models::{
+    ChatId, Nano, Page, Run, RunStatus, TelegramAccount, TelegramCard, TelegramOutgoing, TelegramRequest,
+};
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::Rich;
 
@@ -85,16 +88,18 @@ pub async fn send_pages(account: &TelegramAccount, nano: &Nano, run_id: u64, aft
         text.push("”");
     }
 
-    send(account, nano, &headed(account, nano, text)).await
+    send(account, nano, ChatId::Nano(nano.id), &headed(account, nano, text)).await
 }
 
-/// A message from Telegram that has no answer yet, and its run as it is now.
+/// A message from Telegram that has no answer yet, or not all of it, and its run as it is now.
 struct Open {
     request: TelegramRequest,
     run: Run,
+    /// The chain of whatever answers it, which is another's if it joined that.
+    chain: String,
 }
 
-async fn open(account: &TelegramAccount, nano: &Nano) -> laravel::Result<Vec<Open>> {
+async fn open(account: &TelegramAccount) -> laravel::Result<Vec<Open>> {
     let mut open = Vec::new();
     let requests = TelegramRequest::query()
         .filter(TelegramRequest::telegram_account_id.eq(account.id))
@@ -105,40 +110,33 @@ async fn open(account: &TelegramAccount, nano: &Nano) -> laravel::Result<Vec<Ope
 
     for request in requests {
         let run = Run::find_or_fail(request.run_id).await?;
+        let joined = match run.joined.filter(|_| run.status == RunStatus::Steered) {
+            Some(id) => Run::find(id).await?,
+            None => None,
+        };
+        let chain = joined.map_or_else(|| run.chain.clone(), |joined| joined.chain);
 
-        if run.nano_id == nano.id {
-            open.push(Open { request, run });
-        }
+        open.push(Open { request, run, chain });
     }
 
     Ok(open)
 }
 
 impl Open {
-    /// Whether this run is what answers it, by itself or because the message joined it.
+    /// Whether this run answers it: its own, the one it joined, or one that brings what the nano
+    /// asked another for.
     fn is_answered_by(&self, run: &Run) -> bool {
-        // Before that was written down, a nano had only one run at work...
-        let joined = || self.run.status == RunStatus::Steered && self.run.joined.is_none_or(|id| id == run.id);
+        let is_reply = run.nano_id == self.run.nano_id && run.group_id.is_none() && run.exchange_id.is_none();
 
-        self.run.id == run.id || joined()
+        self.run.id == run.id || is_reply && self.led_to(run)
     }
 
-    /// Whether its answer may still come, even though `ended` is over.
-    async fn is_going(&self, ended: &Run) -> laravel::Result<bool> {
-        let status = match self.run.joined {
-            Some(id) if self.run.status == RunStatus::Steered && id != ended.id => {
-                Run::find(id).await?.map(|run| run.status)
-            }
-            _ => Some(self.run.status),
-        };
-
-        Ok(matches!(
-            status,
-            Some(RunStatus::Queued | RunStatus::Running | RunStatus::Waiting)
-        ))
+    /// Whether a run is part of the work on it, by whichever nano.
+    fn led_to(&self, run: &Run) -> bool {
+        !self.chain.is_empty() && self.chain == run.chain
     }
 
-    /// The message in the chat that this joined a run with, or zero if it started the run.
+    /// The message in the chat that this joined a run with, or zero if it started the work.
     fn asked(&self, run: &Run) -> u64 {
         if self.run.id == run.id {
             0
@@ -153,15 +151,19 @@ impl Open {
     }
 }
 
-/// Send on what a run said until now, if Telegram waits for it. Returns whether it does.
+/// Send on what a run said until now, if Telegram waits for it. Returns whether it does. What another
+/// nano says stays in the app, but its question is one that Telegram waits for too.
 pub async fn said_so_far(run: &Run, nano: &Nano, account: &TelegramAccount) -> laravel::Result<bool> {
-    let mut open = open(account, nano).await?;
+    let mut open = open(account).await?;
+    let is_awaited = open.iter().any(|open| open.is_answered_by(run) || open.led_to(run));
     open.retain(|open| open.is_answered_by(run));
+    pass_on(run, nano, account, open).await?;
 
-    pass_on(run, nano, account, open).await
+    Ok(is_awaited)
 }
 
-/// Answer the messages from Telegram that a run took care of. Returns whether there were any.
+/// Answer the messages from Telegram that a run took care of. Returns whether there were any. They
+/// stay open while the nano waits for another, because its answer is part of theirs.
 pub async fn answer(
     run: &Run,
     nano: &Nano,
@@ -169,15 +171,24 @@ pub async fn answer(
     status: RunStatus,
     error: Option<&str>,
 ) -> laravel::Result<bool> {
-    let mut over = Vec::new();
+    let mut over = open(account).await?;
+    over.retain(|open| {
+        let is_going = matches!(
+            open.run.status,
+            RunStatus::Queued | RunStatus::Running | RunStatus::Waiting
+        );
 
-    for open in open(account, nano).await? {
-        if !open.is_going(run).await? {
-            over.push(open);
+        open.run.nano_id == nano.id && !is_going
+    });
+
+    let mut ids = Vec::new();
+
+    for open in &over {
+        if !delegation::goes_on(&open.chain).await? {
+            ids.push(open.request.id);
         }
     }
 
-    let ids: Vec<_> = over.iter().map(|open| open.request.id).collect();
     let answered: Vec<_> = over.into_iter().filter(|open| open.is_answered_by(run)).collect();
     let mut any = !answered.is_empty();
     let asked = answered.iter().map(|open| open.asked(run)).min();
@@ -190,7 +201,7 @@ pub async fn answer(
         }
 
         if let Some(error) = error.filter(|_| any) {
-            send(account, nano, &headed(account, nano, Rich::plain(error))).await?;
+            send(account, nano, run.chat(), &headed(account, nano, Rich::plain(error))).await?;
         }
     }
 
@@ -210,7 +221,13 @@ async fn pass_on(run: &Run, nano: &Nano, account: &TelegramAccount, open: Vec<Op
     let said = said(nano, run.id, seen).await?;
 
     for part in &said {
-        send(account, nano, &headed(account, nano, Rich::markdown(&part.content))).await?;
+        send(
+            account,
+            nano,
+            run.chat(),
+            &headed(account, nano, Rich::markdown(&part.content)),
+        )
+        .await?;
     }
 
     if let Some(last) = said.last() {
@@ -236,13 +253,13 @@ pub fn headed(account: &TelegramAccount, nano: &Nano, text: Rich) -> Rich {
     headed
 }
 
-/// Send something a nano has to say, in as many messages as it takes.
-pub async fn send(account: &TelegramAccount, nano: &Nano, text: &Rich) -> laravel::Result<()> {
+/// Send something a nano has to say in one of its chats, in as many messages as it takes.
+pub async fn send(account: &TelegramAccount, nano: &Nano, chat: ChatId, text: &Rich) -> laravel::Result<()> {
     let mut parts = text.split();
 
     if parts.len() > MAX_PARTS {
         parts.truncate(MAX_PARTS - 1);
-        parts.push(Rich::plain(&format!("The rest is in the app: {}", chat_address(nano))));
+        parts.push(Rich::plain(&format!("The rest is in the app: {}", chat_address(chat))));
     }
 
     for part in parts {
