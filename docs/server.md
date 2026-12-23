@@ -3,7 +3,7 @@
 You need a server with [Docker](https://docs.docker.com/engine/install/), and a domain that points to it. Ports 80 and 443 must be open. Do these steps before you start Nanocrew for the first time, so that nobody else can claim it.
 
 > [!WARNING]
-> Nanocrew uses the server's Docker, and that amounts to root on the server. Someone who breaks into Nanocrew has the whole machine. Give it a server of its own, without anything else you care about.
+> Nanocrew uses the server's Docker, through its socket. The app doesn't run as root in its container, but its user can open that socket, and whoever can do that has root on the server. So someone who breaks into Nanocrew has the whole machine. Give it a server of its own, without anything else you care about.
 
 ## Set it up
 

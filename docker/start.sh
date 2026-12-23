@@ -2,6 +2,8 @@
 # Starts Nanocrew in its image, or runs one of its commands, like `start.sh backup`. Hosts like Railway give the volume to root, so only this part runs as root.
 set -eu
 
+cd /app
+
 mkdir -p storage/app storage/logs
 
 # A restore holds this lock. The database can't be touched meanwhile, so don't even migrate.

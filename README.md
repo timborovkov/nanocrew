@@ -108,6 +108,8 @@ Add `SIGN_UP_CODE` too, with something long and random that only you know.
 4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`. Nanos can chat without it, but have no computer.
 5. Give the service a domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
 
+[Back it up](docs/backups.md#on-railway) before you deploy a new version.
+
 Keep it at one replica, and don't turn on app sleeping: nanos work in the background.
 
 A nano's files only exist in its sandbox. Deleting the sandbox in Railway deletes them. Programs a nano left running stop when its sandbox sleeps. Nanos can't have a browser on Railway yet.
