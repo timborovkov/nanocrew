@@ -23,6 +23,7 @@ use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{connections, people, unread_tools, uploads};
 use crate::ai::memory::Shown;
+use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
 use crate::models::{Nano, Person, Purpose, Reviewed, Run, RunStatus, Trigger, User};
 use crate::services::approvals::Declared;
@@ -554,7 +555,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let model = ChosenModel::of(&nano, &*run).await?;
     let browser = laravel::resolve::<Sandbox>().await?.browser().await;
     let (approved, reviewed) = (run.approved, run.review.take());
-    let (shown, gate) = (Shown::default(), Gate::of(run));
+    let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
 
     // An answer counts once. If this stops partway, asking again beats running something twice...
     let browser_moved = db::transaction(async |_tx| {
@@ -587,7 +588,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         NanoAgent::new(nano.clone(), gate.clone(), browser)
             .connected_to(connections.clone())
             .taking_in(steering(run, progress))
-            .continuing(shown.clone())
+            .continuing(shown.clone(), thinking.clone())
             .working_on(run, earlier.clone())
             .working_for(working_for.clone())
     };
@@ -648,6 +649,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             &nano,
             &model,
             &gate,
+            &thinking,
             progress,
         )
         .await
@@ -768,6 +770,7 @@ async fn follow(
     nano: &Nano,
     model: &ChosenModel,
     gate: &Gate,
+    thinking: &Thinking,
     progress: &Progress,
 ) -> laravel::Result<Outcome> {
     let mut events: Stream<String> = prompt.stream();
@@ -790,7 +793,10 @@ async fn follow(
             return Err(laravel::abort_with(502, "the reply ended before it was finished"));
         };
 
-        match event? {
+        let event = event?;
+        thinking.hear(&event);
+
+        match event {
             // The framework saves everything before it starts the next step...
             Event::StepStart { .. } => {
                 draft.clear();

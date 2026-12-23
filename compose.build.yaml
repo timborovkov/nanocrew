@@ -1,0 +1,13 @@
+# Builds the image from this folder instead of downloading it:
+#
+#     printf 'COMPOSE_FILE=compose.yaml:compose.build.yaml\nCOMPOSE_PATH_SEPARATOR=:\n' >> .env
+#     docker compose up --build --detach --wait
+#
+# The lines in .env make every other `docker compose` command use that image too.
+
+services:
+    nanocrew:
+        image: nanocrew
+        build:
+            context: .
+            target: docker

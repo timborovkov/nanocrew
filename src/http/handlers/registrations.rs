@@ -38,7 +38,10 @@ pub async fn create() -> laravel::Result<Page> {
 
     Ok(inertia::render(
         "Auth/Register",
-        props! { needs_code => first_code().await?.is_some() },
+        props! {
+            needs_code => first_code().await?.is_some(),
+            lacks_code => lacks_code().await?,
+        },
     ))
 }
 
@@ -47,6 +50,9 @@ pub async fn store(auth: Auth<User>, Valid(form): Valid<SignUp>) -> laravel::Res
     let user = laravel::db::transaction(async |_tx| {
         ensure_open().await?;
 
+        if lacks_code().await? {
+            invalid!(code => "This server has no SIGN_UP_CODE yet.");
+        }
         if let Some(code) = first_code().await?
             && !matches(form.code.as_deref().unwrap_or_default(), &code)
         {
@@ -77,13 +83,23 @@ async fn first_code() -> laravel::Result<Option<String>> {
     }
 }
 
+/// Whether a stranger could take this install. An `https` address is one that others can usually reach,
+/// and whoever signs up first there gets everything, so it needs a code. Nothing changes once someone has.
+async fn lacks_code() -> laravel::Result<bool> {
+    let is_public = laravel::config().app.url.trim().to_lowercase().starts_with("https://");
+
+    Ok(is_public && User::query().count().await? == 0 && first_code().await?.is_none())
+}
+
 fn matches(given: &str, code: &str) -> bool {
     given.trim().as_bytes().ct_eq(code.trim().as_bytes()).into()
 }
 
 /// Say in the log that anyone could take this install, if nothing prevents it.
 pub async fn warn_if_unclaimed() -> laravel::Result<()> {
-    if User::query().count().await? == 0 && first_code().await?.is_none() {
+    if lacks_code().await? {
+        tracing::warn!("nobody can sign up yet. Set SIGN_UP_CODE to something long that only you know, and restart.");
+    } else if User::query().count().await? == 0 && first_code().await?.is_none() {
         tracing::warn!(
             "nobody has signed up yet, and whoever does first owns this install. If others can reach it, set \
              SIGN_UP_CODE."

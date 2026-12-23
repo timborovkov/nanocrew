@@ -1,0 +1,158 @@
+name: Release
+
+# Publishes the image that compose.yaml downloads. Nothing but a version tag starts it.
+on:
+    push:
+        tags: ['v[0-9]*.[0-9]*.[0-9]*']
+
+permissions: {}
+
+concurrency:
+    group: ${{ github.workflow }}
+
+# Named, because only then a failure inside a pipe counts.
+defaults:
+    run:
+        shell: bash
+
+env:
+    IMAGE: ghcr.io/${{ github.repository_owner }}/nanocrew
+
+jobs:
+    check:
+        name: Check the commit
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            contents: read
+            checks: read
+        env:
+            GH_TOKEN: ${{ github.token }}
+            REPOSITORY: repos/${{ github.repository }}
+        steps:
+            - name: Check that it's on main
+              run: |
+                  status=$(gh api "$REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+                  echo "Compared with main, it's $status."
+                  [[ "$status" == identical || "$status" == behind ]]
+
+            - name: Check that CI passed there
+              run: |
+                  for name in Rust Frontend Dependencies Spelling; do
+                      result=$(gh api "$REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=$name&app_id=15368" \
+                          --jq '.check_runs[0].conclusion // "not finished"')
+                      echo "$name: $result"
+                      [[ "$result" == success ]]
+                  done
+
+            # That only runs when something that can break the image changes.
+            - name: Check that the app image passed, if it was tested there
+              run: |
+                  result=$(gh api "$REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=App%20image&app_id=15368" \
+                      --jq 'if .total_count == 0 then "not tested" else .check_runs[0].conclusion // "not finished" end')
+                  echo "App image: $result"
+                  [[ "$result" == success || "$result" == "not tested" ]]
+
+    build:
+        name: Build for ${{ matrix.arch }}
+        needs: check
+        strategy:
+            matrix:
+                include:
+                    - { arch: amd64, runner: ubuntu-latest }
+                    - { arch: arm64, runner: ubuntu-24.04-arm }
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 45
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Check that the tag is the version in Cargo.toml
+              run: grep --quiet --line-regexp --fixed-strings "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+
+            - name: Build
+              env:
+                  SOURCE: ${{ github.server_url }}/${{ github.repository }}
+                  ARCH: ${{ matrix.arch }}
+              run: |
+                  docker build --pull --target docker \
+                      --label "org.opencontainers.image.source=$SOURCE" \
+                      --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" \
+                      --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+                      --label org.opencontainers.image.licenses=Apache-2.0 \
+                      --tag "$IMAGE:${GITHUB_REF_NAME#v}-$ARCH" .
+
+            # The token only comes in once nothing more is downloaded or run.
+            - name: Log in
+              env:
+                  TOKEN: ${{ github.token }}
+              run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+            - name: Push
+              env:
+                  ARCH: ${{ matrix.arch }}
+              run: |
+                  # The registry sometimes loses part of an upload...
+                  for wait in 5 20 0; do
+                      docker push "$IMAGE:${GITHUB_REF_NAME#v}-$ARCH" && exit
+                      sleep "$wait"
+                  done
+                  exit 1
+
+    publish:
+        name: Publish
+        needs: build
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            packages: write
+        steps:
+            - name: Log in
+              env:
+                  TOKEN: ${{ github.token }}
+              run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+            # Not after an older one, like a fix for 0.1 once there's a 0.2, or when an old one runs again. Only what
+            # was published counts, because a tag can be a mistake that never became an image.
+            - name: Find out whether this is the newest version
+              id: newest
+              env:
+                  TOKEN: ${{ github.token }}
+              run: |
+                  image="${IMAGE#ghcr.io/}"
+                  token=$(curl --fail --silent --show-error --retry 3 --user "$GITHUB_ACTOR:$TOKEN" \
+                      "https://ghcr.io/token?service=ghcr.io&scope=repository:$image:pull" | jq --raw-output .token)
+                  echo "::add-mask::$token"
+
+                  # The registry gives 1000 tags at a time, and the address of the next ones.
+                  next="/v2/$image/tags/list?n=1000"
+                  published=
+                  while [[ -n "$next" ]]; do
+                      page=$(curl --fail --silent --show-error --retry 3 --header "Authorization: Bearer $token" \
+                          --dump-header headers "https://ghcr.io$next" | jq --raw-output '.tags[]')
+                      published+="$page"$'\n'
+                      next=$(sed --quiet --regexp-extended 's/^link: *<([^>]+)>.*/\1/Ip' headers)
+                  done
+
+                  newest=$(printf '%s\n' "$published" "${GITHUB_REF_NAME#v}" |
+                      grep --extended-regexp '^[0-9]+\.[0-9]+\.[0-9]+$' | sort --version-sort | tail -1 || true)
+                  echo "The newest version is ${newest:-a test version}."
+                  echo "version=$newest" >> "$GITHUB_OUTPUT"
+
+            - name: Join both into one tag
+              env:
+                  NEWEST: ${{ steps.newest.outputs.version }}
+              run: |
+                  version="${GITHUB_REF_NAME#v}"
+                  tags=(--tag "$IMAGE:$version")
+
+                  # What people without a version get. A test version like 1.2.0-beta.1 is never the newest.
+                  if [[ "$version" == "$NEWEST" ]]; then
+                      tags+=(--tag "$IMAGE:latest")
+                  fi
+
+                  docker buildx imagetools create "${tags[@]}" "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"
