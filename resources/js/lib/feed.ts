@@ -183,6 +183,7 @@ const LIVE_PROPS = [
     'members',
     'invites',
     'places',
+    'backups',
 ];
 
 function subscribe(listener: () => void): () => void {

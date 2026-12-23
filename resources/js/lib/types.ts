@@ -21,6 +21,54 @@ export interface SharedProps {
 
 export type Place = 'local' | 'railway' | 'e2b' | 'daytona';
 
+/** Everything the backups page shows. */
+export interface BackupsCard {
+    schedule: BackupSchedule;
+    /** How the last attempt went, but not one that's still going. */
+    last: {
+        automatic: boolean;
+        worked: boolean;
+        problem: string | null;
+        /** What isn't in it that you may expect. */
+        notes: string[];
+        at: string;
+    } | null;
+    making: (BackupStep & { bytes: number }) | null;
+    /** The newest first. */
+    saved: SavedBackup[];
+    free_bytes: number | null;
+    /** Why they can't be listed. */
+    problem: string | null;
+    /** The place nanos' files are in, if backups can't reach it. */
+    files_at: string | null;
+}
+
+export interface BackupSchedule {
+    enabled: boolean;
+    /** From 1 for Monday to 7 for Sunday. */
+    days: number[];
+    time: string;
+    /** How many automatic ones stay. */
+    keep: number;
+    next_run_at: string | null;
+}
+
+export type BackupStep =
+    { step: 'database' | 'uploads' | 'checking' } | { step: 'nanos'; number: number; of: number };
+
+export interface SavedBackup {
+    name: string;
+    bytes: number;
+    made_at: string;
+    /** A schedule made it, here or in the install this one was restored from. */
+    automatic: boolean;
+    /** It's deleted by itself once enough newer ones are there. */
+    expires: boolean;
+    /** Why it isn't, though it's old enough. */
+    kept: string | null;
+    workspaces: boolean;
+}
+
 /** Somewhere nanos' computers can be. */
 export interface PlaceCard {
     place: Place;

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use laravel::time::SignedDuration;
 
+use crate::actions::backup_schedules::PAGE as BACKUPS;
 use crate::actions::delegation::Errand;
 use crate::actions::telegram::{self, cards, replies};
 use crate::actions::{delegation, nano_choices, previews, push};
@@ -247,6 +248,45 @@ async fn at_their_limit(first: &Run, group_id: u64) -> laravel::Result<Vec<u64>>
         .into_iter()
         .filter_map(|(id, reached)| reached.then_some(id))
         .collect())
+}
+
+/// Automatic backups stopped working. Only whoever runs the install hears it. Call it in the transaction
+/// that saves they were told.
+pub async fn backup_failed(user: &User, problem: &str) -> laravel::Result<()> {
+    about_backups(user, "Automatic backup failed", "An automatic backup failed.", problem).await
+}
+
+/// Automatic backups work, but some nanos' files are gone.
+pub async fn backup_misses_files(user: &User, problem: &str) -> laravel::Result<()> {
+    let what = "An automatic backup doesn’t have all nanos’ files.";
+
+    about_backups(user, "Files are missing in a backup", what, problem).await
+}
+
+async fn about_backups(user: &User, title: &str, what: &str, problem: &str) -> laravel::Result<()> {
+    let is_private = user.private_notifications;
+    let account = telegram::accounts::of(user.id).await?;
+
+    if let Some(account) = account.filter(|account| account.notices && !account.blocked) {
+        let reason = if is_private { "" } else { problem };
+        let text = [what, reason, &telegram::backups_address()].join("\n");
+        replies::tell(account.telegram_id, &text.replace("\n\n", "\n")).await?;
+    }
+
+    push::queue_for_install(
+        user,
+        BACKUPS,
+        &push::Notice {
+            title: if is_private {
+                laravel::config().app.name.clone()
+            } else {
+                title.to_owned()
+            },
+            body: if is_private { what.to_owned() } else { shorten(problem) },
+            tag: "backup",
+        },
+    )
+    .await
 }
 
 /// Work that's done, for whoever isn't looking.

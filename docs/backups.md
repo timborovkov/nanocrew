@@ -1,6 +1,26 @@
 # Back up and restore
 
-## Back up
+## Automatic backups
+
+Whoever runs the install, which is the first account, has a page for them: Settings, under Backups. They're off until you turn them on there. Choose the days, the time and how many to keep. The time goes by your timezone, and moves with it when you change that.
+
+- **Back up now** makes one right away. Nanocrew and your nanos go on working.
+- If one was due while the server was off, it's made once after the start, however many were missed. If the server stops in the middle of one, it starts that over once.
+- An old one is only deleted after a new one was made and read back. Only those the schedule made here are deleted, and only while they're the file it made. The ones you make stay, and so does any other file in the folder.
+- For each nano, up to three automatic backups are never deleted by themselves, even when they're older than those you keep: the newest one with its files, the newest from before the latest loss of its files, and the newest from before the first loss on the computer it has now. After a reset or a restore, losses from before that don't count any more. The page says why one is still there. It stays until it's none of the three, you delete it on the page, or you delete the nano.
+- Files are lost when a nano's volume is gone and nobody reset its computer or restored a backup, such as after `docker volume prune -a`. The backup is made with what's there. The page names the nano, also when it already has a new, empty volume, and you hear of each loss once. That's only if an earlier backup has the lost files.
+- If nothing comes from Docker for five minutes, the backup fails and says so.
+- It needs room for one more than you keep. It leaves a twentieth of the disk free, from 50 MB to 2 GB, and fails rather than fill it.
+- When one fails, the page says why. You also hear it once in notifications and Telegram if you have those on, and again only after one has worked in between.
+
+> [!WARNING]
+> Backups are on the same disk as Nanocrew. They help when something was deleted or an update went wrong, but not when the disk breaks. Copy them to another machine now and then.
+
+When nanos have their computers in another place, like Railway, E2B or Daytona, automatic backups don't have nanos' own files. The page says so too.
+
+**Download** asks for your password, because whoever has the file can read every key in it. The link only works in the browser you confirmed it in, for five minutes. Only do it over HTTPS, or on the machine itself. Behind a proxy that limits how long an answer takes, copy a large one from the server instead.
+
+## Back up with a command
 
 ```sh
 docker compose exec nanocrew nanocrew backup
@@ -22,7 +42,9 @@ It's saved in the same volume as Nanocrew's data, so copy it off the machine:
 docker compose cp nanocrew:/app/storage/backups/nanocrew-0.1.0-20270101-080000.tar .
 ```
 
-The command says how big it is, and what all of them take up. It refuses when there isn't enough room, and never replaces an older one. Old backups aren't deleted for you. `docker compose exec nanocrew ls -lh storage/backups` lists them, and `docker compose exec nanocrew rm storage/backups/FILE` deletes one. A backup that was killed leaves a copy of the database in a folder called `.unfinished-…`, which the next one into the same folder deletes.
+The command says how big it is, and what all of them take up. It refuses when there isn't enough room, and never replaces an older one. Those you make with the command are never deleted for you. `docker compose exec nanocrew ls -lh storage/backups` lists them, and `docker compose exec nanocrew rm storage/backups/FILE` deletes one. A backup that was killed leaves a copy of the database in a folder called `.unfinished-…`, which the next one into the same folder deletes.
+
+Only one backup is made at a time, so the command refuses while the server makes one.
 
 Not in the file:
 
@@ -53,6 +75,8 @@ A backup from an older version works too. Its database is updated when Nanocrew 
 It has the same key and the same connections, so it goes on where the backup was made: routines run on schedule, webhooks work once your domain points there, and a nano that was busy starts on that task again. If the old Nanocrew still runs, both do all of that, with the same accounts.
 
 To look around first, add `--pause-routines` to `restore`. It switches every routine off, and you turn on the ones you want. Work that wasn't finished still goes on.
+
+Automatic backups stay on if they were, also with `--pause-routines`. They only write to this machine, and it's worse to believe you have some. They go on at the next time you chose, and don't make up for what was missed. Backups are never inside a backup, so the new machine starts without any. Those in the folder that are newer than the one you restored stay until you delete them.
 
 A Telegram bot should also only be used by one, or each misses some of your messages. Only one Nanocrew can use a ChatGPT sign-in, because it changes whenever it's used. If nanos can't use it after a restore, sign in again in Settings, under Models.
 

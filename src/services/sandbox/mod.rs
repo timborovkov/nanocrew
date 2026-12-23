@@ -42,7 +42,7 @@ pub use places::{Build, Key};
 pub use screen::{Screen, ScreenInput};
 pub use starting::Stage;
 pub use view_only::ViewOnly;
-pub use workspaces::Workspaces;
+pub use workspaces::{NotPacked, Unavailable, Unread, Workspaces};
 
 use crate::config::services::SandboxConfig;
 use crate::models::{Computer, Place};

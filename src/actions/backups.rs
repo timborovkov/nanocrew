@@ -4,20 +4,27 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use laravel::config::database::{ConnectionConfig, Database, Source};
 use laravel::db::{self, Connection, DatabaseError, DatabaseManager};
-use laravel::time::Dates;
+use laravel::time::civil::DateTime;
+use laravel::time::tz::TimeZone;
+use laravel::time::{Dates, Timestamp};
 use laravel::{Error, storage, task};
 
 use crate::actions::{nanos, places};
-use crate::models::{Computer, Place};
+use crate::models::{Computer, NanoFiles, Place};
 use crate::services::archive::{self, About, DATABASE, KEY, UPLOADS};
-use crate::services::sandbox::Workspaces;
+use crate::services::backing_up::{Reporter, Step};
+use crate::services::sandbox::{Unavailable, Workspaces};
 use crate::services::server_lock::{self, Held};
 
 /// Where `docker/start.sh` keeps the key it made.
 const KEY_FILE: &str = "app/app.key";
+
+/// What a backup is called until it's whole, in a folder of its own.
+const PART: &str = "backup.tar";
 
 /// Backups and restores are put together in folders that start like this.
 const UNFINISHED: &str = ".unfinished-";
@@ -45,6 +52,18 @@ pub struct Backup {
     pub all_bytes: u64,
     /// What the owner should know about what isn't in it.
     pub warnings: Vec<String>,
+    /// The nanos whose files are in it.
+    pub nanos: BTreeMap<String, NanoFiles>,
+    /// Those with a computer here that has no files, each with which computer that is.
+    pub missing: BTreeMap<String, String>,
+    /// Of the whole file. Only the server takes the time for it.
+    pub checksum: Option<String>,
+}
+
+/// A backup that's whole, but doesn't have its name yet. Dropping it deletes it.
+pub struct Ready {
+    unfinished: Unfinished,
+    pub backup: Backup,
 }
 
 pub struct Restored {
@@ -65,18 +84,95 @@ pub struct Restore {
     pub pause_routines: bool,
 }
 
+/// One the server makes by itself, or because someone pressed the button. It's read back before it counts.
+pub struct FromServer {
+    pub automatic: bool,
+    /// How big the last one like it was, because nobody knows how much nanos have before it's packed.
+    pub likely_bytes: u64,
+    pub report: Arc<Reporter>,
+}
+
+/// Keeps every other backup of this install away until it's dropped, also one in another process.
+#[derive(Debug)]
+pub struct Making(#[expect(dead_code, reason = "dropping it lets go of the lock")] Held);
+
+/// Nothing if one is being made already.
+pub async fn hold() -> laravel::Result<Option<Making>> {
+    let path = beside(&database_file().await?, ".backup-lock");
+    let file = File::options().create(true).write(true).truncate(false).open(path)?;
+
+    Ok(Held::at_once(file).map(Making))
+}
+
+/// Where backups go, unless the command says otherwise.
+pub fn usual_folder() -> PathBuf {
+    laravel::config().app.storage_path("backups")
+}
+
 /// Save everything to a new file in `folder`. The server can keep running.
 pub async fn create(
     folder: Option<PathBuf>,
     without_workspaces: bool,
     database: &DatabaseManager,
 ) -> laravel::Result<Backup> {
+    let making = hold()
+        .await?
+        .ok_or_else(|| Error::msg("Another backup is being made right now. Try again once it's done."))?;
+
+    make(
+        &making,
+        folder.unwrap_or_else(usual_folder),
+        without_workspaces,
+        None,
+        database,
+    )
+    .await?
+    .publish()
+    .await
+}
+
+impl Ready {
+    /// Give it its name.
+    pub async fn publish(self) -> laravel::Result<Backup> {
+        task::spawn_blocking(move || {
+            let Self { unfinished, mut backup } = self;
+            let folder = backup.path.parent().ok_or_else(|| Error::msg("There's no folder."))?;
+
+            // Unlike a rename, this never takes the place of another backup...
+            fs::hard_link(unfinished.0.join(PART), &backup.path).map_err(|error| match error.kind() {
+                io::ErrorKind::AlreadyExists => Error::msg("Another backup was made this very second. Try again."),
+                _ => error.into(),
+            })?;
+            File::open(folder)?.sync_all()?;
+            backup.all_bytes = size_of_backups(folder)?;
+
+            Ok(backup)
+        })
+        .await?
+    }
+}
+
+/// Make one in the server, with nanos' files if those are on this machine.
+pub async fn create_in_server(
+    making: &Making,
+    options: FromServer,
+    database: &DatabaseManager,
+) -> laravel::Result<Ready> {
+    make(making, usual_folder(), false, Some(options), database).await
+}
+
+async fn make(
+    _making: &Making,
+    folder: PathBuf,
+    without_workspaces: bool,
+    server: Option<FromServer>,
+    database: &DatabaseManager,
+) -> laravel::Result<Ready> {
     let app = &laravel::config().app;
     let key = app
         .key
         .clone()
         .ok_or_else(|| Error::msg("There's no APP_KEY to back up."))?;
-    let folder = folder.unwrap_or_else(|| app.storage_path("backups"));
     let mut warnings = Vec::new();
 
     if !app.previous_keys.is_empty() {
@@ -104,9 +200,14 @@ pub async fn create(
             .try_fold(0, |sum, path| Ok::<_, io::Error>(sum + size_of(path)?))?;
 
         // The database is copied first, and then goes into the backup too...
-        2 * database + sent
+        let likely = server.as_ref().map_or(0, |server| server.likely_bytes);
+        database + (database + sent).max(likely)
     };
-    make_sure_of_room(&folder, needed)?;
+    let spare = match &server {
+        Some(_) => spare_for_server(&folder)?,
+        None => SPARE,
+    };
+    make_sure_of_room(&folder, needed, spare)?;
 
     // Before the files, because a message's files are on disk before its row is saved...
     let copy = unfinished.0.join(DATABASE);
@@ -114,8 +215,17 @@ pub async fn create(
     db::query!("VACUUM INTO {target}").statement().await?;
 
     let contents = Contents::read(&open(database, &copy, "ro")?).await?;
-    let workspaces = usable(&contents, without_workspaces)?;
-    let about = About::new(workspaces.is_some());
+    let is_elsewhere = server.is_some() && contents.place() != stored(Place::Local);
+    let workspaces = usable(&contents, without_workspaces || is_elsewhere)?;
+    let mut about = About::new(workspaces.is_some());
+    about.automatic = server.as_ref().is_some_and(|server| server.automatic);
+
+    // The same look a restore takes at it. Nobody may be there to read what this says about it later...
+    if server.is_some() {
+        check_database(&open(database, &copy, "ro")?, &about).await?;
+    }
+
+    let report = server.map(|server| server.report);
     let name = format!(
         "nanocrew-{}-{}.tar",
         about.version,
@@ -123,17 +233,25 @@ pub async fn create(
     );
 
     task::spawn_blocking(move || {
-        let part = unfinished.0.join("backup.tar");
+        let part = unfinished.0.join(PART);
         let out = Careful {
             file: archive::create_file(&part)?,
             folder: folder.clone(),
             unchecked: 0,
+            spare,
+            report: report.clone(),
+        };
+        let at = |step| {
+            if let Some(report) = &report {
+                report.at(step);
+            }
         };
         let mut tar = archive::Writer::new(out, &about)?;
 
         tar.add(KEY, |out| out.write_all(key.as_bytes()))?;
         tar.add(DATABASE, |out| io::copy(&mut File::open(&copy)?, out))?;
 
+        at(Step::Uploads);
         let mut saved = BTreeSet::new();
 
         for path in files_in(&uploads)? {
@@ -161,16 +279,34 @@ pub async fn create(
             ));
         }
 
-        let mut packed = 0;
+        let mut nanos = BTreeMap::new();
+        let mut missing = BTreeMap::new();
 
         if let Some(workspaces) = workspaces {
-            for sandbox in contents.nanos.keys() {
-                if workspaces.exists(sandbox)? {
+            for (index, (sandbox, nano)) in contents.nanos.iter().enumerate() {
+                at(Step::Nanos {
+                    number: index + 1,
+                    of: contents.nanos.len(),
+                });
+
+                let computer = contents.made_here.get(sandbox).cloned();
+
+                if let Some(made_at) = workspaces.made_at(sandbox)? {
                     tar.add(&archive::workspace(sandbox), |out| workspaces.pack(sandbox, out))?;
-                    packed += 1;
+                    nanos.insert(nano.clone(), NanoFiles { made_at, computer });
+                } else if let Some(computer) = computer {
+                    // One that never had a computer here has no files to miss...
+                    missing.insert(nano.clone(), computer);
+
+                    if report.is_none() {
+                        warnings.push(format!(
+                            "{sandbox} had a computer here, but no files of it were found, so none are in this backup."
+                        ));
+                    }
                 }
             }
-        } else {
+        } else if report.is_none() {
+            // The page says it with every backup...
             warnings.push("The nanos' own files aren't in this backup.".to_owned());
         }
 
@@ -180,19 +316,26 @@ pub async fn create(
         let bytes = file.metadata()?.len();
         let path = folder.join(name);
 
-        // Unlike a rename, this never takes the place of another backup...
-        fs::hard_link(&part, &path).map_err(|error| match error.kind() {
-            io::ErrorKind::AlreadyExists => Error::msg("Another backup was made this very second. Try again."),
-            _ => error.into(),
-        })?;
-        File::open(&folder)?.sync_all()?;
+        // Before it gets its name, so whatever has one is whole...
+        let checksum = if report.is_some() {
+            at(Step::Checking);
+            Some(archive::check(File::open(&part)?)?.1)
+        } else {
+            None
+        };
 
-        Ok(Backup {
-            path,
-            bytes,
-            all_bytes: size_of_backups(&folder)?,
-            workspaces: packed,
-            warnings,
+        Ok(Ready {
+            unfinished,
+            backup: Backup {
+                path,
+                bytes,
+                all_bytes: 0,
+                workspaces: nanos.len(),
+                warnings,
+                nanos,
+                missing,
+                checksum,
+            },
         })
     })
     .await?
@@ -519,27 +662,50 @@ pub async fn restore(
 /// What a backup always leaves free. The server is still writing to the same disk.
 const SPARE: u64 = 50_000_000;
 
+/// The most a backup leaves free when nobody is there to look at the disk.
+const MOST_SPARE: u64 = 2_000_000_000;
+
 /// How much is written between two looks at the free space.
 const STRIDE: u64 = 8_000_000;
 
-fn make_sure_of_room(folder: &Path, needed: u64) -> laravel::Result<()> {
+/// A twentieth of the disk, so that a small one still has room for backups.
+fn spare_for_server(folder: &Path) -> io::Result<u64> {
+    let disk = rustix::fs::statvfs(folder)?;
+    let size = disk.f_blocks.saturating_mul(disk.f_frsize);
+
+    Ok((size / 20).clamp(SPARE, MOST_SPARE))
+}
+
+/// There's less room than a backup needs.
+#[derive(Debug)]
+pub struct NoRoom(String);
+
+impl std::fmt::Display for NoRoom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoRoom {}
+
+fn make_sure_of_room(folder: &Path, needed: u64, spare: u64) -> laravel::Result<()> {
     let free = free_space(folder)?;
 
-    if free >= needed.saturating_add(SPARE) {
+    if free >= needed.saturating_add(spare) {
         return Ok(());
     }
 
-    Err(Error::msg(format!(
+    Err(Error::from(NoRoom(format!(
         "There isn't enough room for a backup in {}. It needs at least {} MB, and {} MB are free. The backups already \
          there take up {} MB, so delete the ones you've copied somewhere else.",
         folder.display(),
-        megabytes(needed.saturating_add(SPARE)),
+        megabytes(needed.saturating_add(spare)),
         free / 1_000_000,
         megabytes(size_of_backups(folder)?)
-    )))
+    ))))
 }
 
-fn free_space(folder: &Path) -> io::Result<u64> {
+pub fn free_space(folder: &Path) -> io::Result<u64> {
     let disk = rustix::fs::statvfs(folder)?;
 
     Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
@@ -565,7 +731,7 @@ fn size_of_backups(folder: &Path) -> io::Result<u64> {
         let name = entry.file_name();
         let name = name.to_string_lossy();
 
-        if name.starts_with("nanocrew-") && name.ends_with(".tar") {
+        if is_backup(&name) {
             sum += size_of(&entry.path())?;
         }
     }
@@ -579,13 +745,22 @@ struct Careful {
     file: File,
     folder: PathBuf,
     unchecked: u64,
+    spare: u64,
+    /// Only in the server, where others need the disk too.
+    report: Option<Arc<Reporter>>,
 }
 
 impl Write for Careful {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if self.unchecked >= STRIDE {
             self.unchecked = 0;
-            make_sure_of_room(&self.folder, STRIDE).map_err(io::Error::other)?;
+            make_sure_of_room(&self.folder, STRIDE, self.spare).map_err(io::Error::other)?;
+
+            if let Some(report) = &self.report {
+                // Or all of it would be written at the end, and every save would wait for that...
+                self.file.sync_data()?;
+                report.wrote(STRIDE);
+            }
         }
 
         let written = self.file.write(bytes)?;
@@ -807,6 +982,137 @@ fn lists_in(home: &Path) -> io::Result<Vec<PathBuf>> {
         .collect())
 }
 
+/// A backup in the folder, as it says itself.
+pub struct Saved {
+    pub name: String,
+    pub bytes: u64,
+    pub made_at: Timestamp,
+    /// Whether a schedule made it. That can also have been another install's.
+    pub automatic: bool,
+    pub workspaces: bool,
+}
+
+/// Every backup in the usual folder, the newest first. Other files there are left out.
+pub fn saved() -> io::Result<Vec<Saved>> {
+    let folder = usual_folder();
+    let mut found = Vec::new();
+    let entries = match fs::read_dir(&folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(found),
+        entries => entries?,
+    };
+
+    for entry in entries {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+
+        if !is_backup(&name) || !entry.file_type()?.is_file() {
+            continue;
+        }
+
+        // One that can't be read isn't ours, or isn't one...
+        let Ok(about) = File::open(entry.path()).map_err(Error::from).and_then(About::of) else {
+            continue;
+        };
+        let file = entry.metadata()?;
+        let changed = file.modified().ok().and_then(|at| Timestamp::try_from(at).ok());
+
+        found.push(Saved {
+            bytes: file.len(),
+            // A copy has a new date, but not a new name...
+            made_at: made_at(&name).or(changed).unwrap_or(Timestamp::UNIX_EPOCH),
+            automatic: about.automatic,
+            workspaces: about.workspaces,
+            name,
+        });
+    }
+
+    found.sort_by(|one, other| (other.made_at, &other.name).cmp(&(one.made_at, &one.name)));
+
+    Ok(found)
+}
+
+fn is_backup(name: &str) -> bool {
+    name.starts_with("nanocrew-") && name.ends_with(".tar")
+}
+
+/// The moment in a backup's name.
+fn made_at(name: &str) -> Option<Timestamp> {
+    let (rest, time) = name.strip_suffix(".tar")?.rsplit_once('-')?;
+    let (_, day) = rest.rsplit_once('-')?;
+    let shown = DateTime::strptime("%Y%m%d-%H%M%S", format!("{day}-{time}")).ok()?;
+
+    TimeZone::UTC.to_timestamp(shown).ok()
+}
+
+/// Where a backup in the usual folder is. Nothing for any other name.
+pub fn find(name: &str) -> io::Result<Option<PathBuf>> {
+    let is_there = saved()?.iter().any(|saved| saved.name == name);
+
+    Ok(is_there.then(|| usual_folder().join(name)))
+}
+
+/// Whether a backup in the usual folder is there, and still what it was.
+pub fn is_unchanged(name: &str, checksum: &str) -> io::Result<bool> {
+    match find(name)? {
+        Some(path) => Ok(archive::checksum(File::open(path)?)? == checksum),
+        None => Ok(false),
+    }
+}
+
+/// Delete one of the backups in the usual folder, and nothing else.
+pub fn remove(name: &str) -> io::Result<()> {
+    match find(name)? {
+        Some(path) => remove_if_there(&path),
+        None => Ok(()),
+    }
+}
+
+/// Remove what a backup in the usual folder left when the server was killed.
+pub async fn sweep_after_backups() -> laravel::Result<()> {
+    task::spawn_blocking(|| {
+        let folder = usual_folder();
+
+        if folder.is_dir() { Ok(sweep(&folder)?) } else { Ok(()) }
+    })
+    .await?
+}
+
+/// What went wrong with a backup in the server, for whoever runs the install.
+pub fn explain(error: &Error) -> String {
+    let folder = usual_folder();
+    let folder = folder.display();
+    let full =
+        || format!("The disk with {folder} is full. Free some space, or delete backups you’ve copied elsewhere.");
+    let denied = || {
+        format!(
+            "Nanocrew may not read or write everything it has to in {folder} or its data. Check who owns those files."
+        )
+    };
+
+    for cause in error.chain() {
+        if let Some(unavailable) = cause.downcast_ref::<Unavailable>() {
+            return unavailable.reason();
+        }
+
+        match cause.downcast_ref::<io::Error>().map(io::Error::kind) {
+            Some(io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded) => return full(),
+            Some(io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem) => return denied(),
+            _ => {}
+        }
+    }
+
+    match code_of(error).map(|code| code & 0xff) {
+        Some(FULL) => full(),
+        Some(READONLY | CANTOPEN) => denied(),
+        Some(CORRUPT | NOTADB) => {
+            "The database is damaged, so it can’t be backed up. Restore the last backup that worked.".to_owned()
+        }
+        _ => error.to_string(),
+    }
+}
+
 /// Delete copies of the database that a killed restore left beside it. The list of its volumes
 /// stays for the next restore, which can tell which of them are still in use.
 pub async fn sweep_after_restores() -> laravel::Result<()> {
@@ -1017,6 +1323,26 @@ async fn adjust(
         }
     }
 
+    // One that was being made is the backup itself, and what the old install missed is no reason to hurry...
+    if has_table(database, "backup_runs").await? {
+        database
+            .query("DELETE FROM backup_runs WHERE status = 'running'")
+            .delete()
+            .await?;
+        // What's on the computers now needn't be what these had from them, and that's no loss...
+        database
+            .query(
+                "UPDATE backup_runs SET nanos = (SELECT json_group_object(key, json_set(value, '$.computer', NULL)) \
+                 FROM json_each(nanos))",
+            )
+            .update()
+            .await?;
+        database
+            .query("UPDATE backup_schedules SET next_run_at = NULL, told = 0")
+            .update()
+            .await?;
+    }
+
     if pause_routines {
         database
             .query("UPDATE routines SET active = 0, next_run_at = NULL")
@@ -1035,6 +1361,8 @@ struct Contents {
     nanos: BTreeMap<String, String>,
     /// The computers that were made and not removed, each with its place. Trials are among them.
     computers: BTreeSet<(String, String)>,
+    /// Those on this machine, each with which one it is. After a reset it's another one.
+    made_here: BTreeMap<String, String>,
     /// Whether the database says where they are. Before it did, the server's configuration decided.
     knows_places: bool,
     /// The place the owner chose.
@@ -1108,6 +1436,17 @@ impl Contents {
         if has("computers") {
             contents.knows_places = true;
             contents.computers = computers_in(database).await?;
+            let here = stored(Place::Local);
+            let rows = db::query!(
+                database,
+                "SELECT sandbox, id || ' ' || COALESCE(created_at, '') FROM computers WHERE place = {here}"
+            )
+            .select()
+            .await?;
+
+            for row in rows {
+                contents.made_here.insert(row.try_get(0)?, row.try_get(1)?);
+            }
         } else {
             let mut made: Vec<String> = contents.nanos.keys().cloned().collect();
 
@@ -1218,6 +1557,9 @@ fn read_only(database: &DatabaseManager, path: &Path) -> laravel::Result<Connect
 
 /// SQLite's codes, with their details in the higher bits.
 const BUSY: u32 = 5;
+const READONLY: u32 = 8;
+const FULL: u32 = 13;
+const CANTOPEN: u32 = 14;
 const READONLY_ROLLBACK: u32 = 8 | 3 << 8;
 const IOERR_READ: u32 = 10 | 1 << 8;
 const IOERR_SHORT_READ: u32 = 10 | 2 << 8;
@@ -1807,6 +2149,8 @@ mod tests {
             // Nobody can say how much room there is here...
             folder: folder.0.join("nowhere"),
             unchecked: 0,
+            spare: SPARE,
+            report: None,
         };
 
         out.write_all(&vec![0; usize::try_from(STRIDE).expect("a size")])?;

@@ -34,7 +34,7 @@ async fn backup(
          read it, so keep it that way.",
     );
     console.info(format!(
-        "Backups in that folder take up {} MB together. Nothing deletes old ones for you.",
+        "Backups in that folder take up {} MB together. Nothing deletes the ones you make yourself.",
         megabytes(backup.all_bytes)
     ));
 
