@@ -13,7 +13,7 @@ use app::testing::{join, owner};
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, Request};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
@@ -1302,6 +1302,61 @@ async fn nanos_only_find_the_pages_of_their_own_space(app: Application) -> larav
     assert_eq!(call(&nano, "list_pages", json!({})).await?, json!({ "pages": [] }));
     let refused = call(&nano, "look_at_page", json!({ "id": made["page"] })).await?;
     assert!(refused.to_string().contains("no page with that id"), "{refused}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_reads_the_same_pages_whoever_it_works_for(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (ann, nano) = nano(false).await?;
+    let (ben, bens_own) = self::nano(false).await?;
+    join(&ben, nano.space_id).await?;
+    let elsewhere = spaces::create("Private", &ann).await?;
+    let mut anns_own = nano_of(&ann, false).await?;
+    update!(anns_own { space_id: elsewhere.id }).await?;
+
+    // What Ben asked for is the nano's page, so it's everyone's here...
+    let _fake = NanoAgent::fake().script([
+        Reply::call("make_page", json!({ "title": "Shared", "blocks": [text("Ours")] })),
+        Reply::text("OK."),
+    ]);
+    runs::enqueue(&nano, &ben, Trigger::Message, "Make a page").await?;
+    settle(&nano).await?;
+    let shared = Page::query().first_or_fail().await?;
+    assert_eq!(shared.nano_id, nano.id);
+    let private = [page(&anns_own, "Ann's").await?, page(&bens_own, "Ben's").await?];
+
+    for person in [&ann, &ben] {
+        app.get(format!("/pages/{}", shared.id))
+            .acting_as(person)
+            .await
+            .assert_ok();
+        let seen = async |tool: &str, arguments: Value| -> laravel::Result<Value> {
+            let _fake = NanoAgent::fake().script([Reply::call(tool, arguments), Reply::text("OK.")]);
+            runs::enqueue(&nano, person, Trigger::Message, "Go").await?;
+            settle(&nano).await?;
+            let chat = serde_json::to_value(chats::load(&nano, person).await?)?;
+            let entries = chat["entries"].as_array().expect("a list");
+            let used = entries.iter().rfind(|entry| entry["kind"] == "used").expect("a tool");
+
+            Ok(used["output"]["value"].clone())
+        };
+
+        // Neither the other pages of whoever hired it, nor those of who it works for...
+        let listed = seen("list_pages", json!({})).await?;
+        assert_eq!(listed["pages"].as_array().map(Vec::len), Some(1), "{listed}");
+        assert_eq!(listed["pages"][0]["id"], shared.id);
+        assert_eq!(
+            seen("look_at_page", json!({ "id": shared.id })).await?["title"],
+            "Shared"
+        );
+
+        for page in &private {
+            let hidden = seen("look_at_page", json!({ "id": page.id })).await?.to_string();
+            assert!(hidden.contains("no page with that id"), "{hidden}");
+        }
+    }
 
     Ok(())
 }

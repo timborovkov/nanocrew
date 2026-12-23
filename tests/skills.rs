@@ -574,6 +574,11 @@ async fn files_of_a_skill_thats_gone_go_with_the_next_load(app: Application) -> 
     // The nano's own, though it looks like one...
     let own = ".skills/own-7/notes.txt";
     sandbox.write_file(&nano.sandbox, own, b"mine").await?;
+    // No skill can have this number, but a command can write anything...
+    let made_up = format!(".skills/x-{}", u64::MAX);
+    sandbox
+        .write_file(&nano.sandbox, &format!("{made_up}.version"), b"1")
+        .await?;
 
     for skill in [&gone, &renamed, &emptied, &kept] {
         skills::unpack(&nano, skill).await?;
@@ -584,7 +589,7 @@ async fn files_of_a_skill_thats_gone_go_with_the_next_load(app: Application) -> 
     rewrite(&emptied, STEPS, &[]).await?;
     skills::unpack(&nano, &emptied).await?;
 
-    for folder in old {
+    for folder in old.into_iter().chain([made_up]) {
         assert!(!is_there(&folder).await, "{folder}");
     }
 
@@ -1523,7 +1528,7 @@ async fn a_nano_uses_and_saves_the_skills_of_who_it_works_for(app: Application) 
         .await?;
     join(&ben, nano.space_id).await?;
     let anns = with_script(&ann).await?;
-    Skill::factory()
+    let bens = Skill::factory()
         .for_(Skill::user, &ben)
         .state(|skill, _| skill.steps("Write it Ben's way."))
         .create()
@@ -1551,9 +1556,127 @@ async fn a_nano_uses_and_saves_the_skills_of_who_it_works_for(app: Application) 
     assert_eq!(names(&ben).await?, ["new", "weekly-report"]);
     assert_eq!(names(&ann).await?, ["weekly-report"]);
 
-    // Ann's work may go on with the files it was told about...
-    let script = format!("{}/scripts/report.sh", folder_of(&anns));
-    assert!(sandbox.read_file(&nano.sandbox, &script, 100).await.is_ok());
+    // Ann's work may go on with the files it was told about, and Ben's too...
+    create!(SkillFile {
+        skill_id: bens.id,
+        path: "scripts/report.sh",
+        content: "echo hello",
+    })
+    .await?;
+    for skill in [&bens, &anns, &bens] {
+        skills::unpack(&nano, skill).await?;
+
+        for script in [&anns, &bens].map(|skill| format!("{}/scripts/report.sh", folder_of(skill))) {
+            assert!(sandbox.read_file(&nano.sandbox, &script, 100).await.is_ok(), "{script}");
+        }
+    }
+
+    Ok(())
+}
+
+/// Ann, whose nano it is, and Ben, each with a weekly report of their own. Only Ann's is for all nanos.
+async fn two_reports() -> laravel::Result<(User, User, Nano)> {
+    let (ann, nano) = nano_in(ApprovalMode::Ask).await?;
+    let ben = User::factory().create().await?;
+    join(&ben, nano.space_id).await?;
+    skill_of(&ann).await?;
+    let bens = Skill::factory()
+        .for_(Skill::user, &ben)
+        .state(|skill, _| skill.description("For Ben's report.").steps("Write it Ben's way."))
+        .create()
+        .await?;
+    skills::share(&bens, false, &[nano.id]).await?;
+
+    Ok((ann, ben, nano))
+}
+
+#[laravel::test]
+async fn the_model_only_hears_of_the_skills_of_who_it_works_for(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (_, ben, nano) = two_reports().await?;
+    let (_http, requests) = provider(&ben, &nano).await?;
+
+    runs::enqueue(&nano, &ben, Trigger::Message, "Hello").await?;
+    settle(&nano).await?;
+
+    let requests = requests.lock().expect("lock");
+    assert!(requests[0].contains("For Ben's report."), "{requests:?}");
+    assert!(!requests[0].contains("When someone asks"), "{requests:?}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_change_is_to_the_skill_of_who_it_works_for(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+
+    // Its card also shows what's there when the nano didn't load it first...
+    for loads in [true, false] {
+        let (ann, ben, nano) = two_reports().await?;
+        let change = Reply::call("change_skill", json!({ "name": "weekly-report", "steps": "Shorter." }));
+        let replies = if loads {
+            vec![load("weekly-report"), change, done()]
+        } else {
+            vec![change, done()]
+        };
+        let _fake = ai::fake().script::<NanoAgent>(replies).prevent_stray_prompts();
+
+        runs::enqueue(&nano, &ben, Trigger::Message, "Make the report shorter").await?;
+        settle(&nano).await?;
+
+        let chat = serde_json::to_value(chats::load(&nano, &ben).await?)?;
+        let card = &chat["cards"][0];
+        let before = &card["questions"][0]["skill"];
+        assert_eq!(
+            (&before["description"], &before["steps"], &before["shared"]),
+            (
+                &json!("For Ben's report."),
+                &json!("Write it Ben's way."),
+                &json!(false)
+            )
+        );
+
+        app.post(format!("/nanos/{}/approvals", nano.id))
+            .acting_as(&ben)
+            .json(json!({
+                "message_id": card["message_id"],
+                "calls": [card["questions"][0]["id"]],
+                "approve": true,
+                "always": false,
+            }))
+            .await
+            .assert_redirect();
+        settle(&nano).await?;
+
+        assert_eq!(the_skill(&ben).await?.expect("a skill").steps, "Shorter.");
+        assert_eq!(the_skill(&ann).await?.expect("a skill").steps, STEPS);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_skill_saved_for_one_nano_works_for_who_asked_for_it(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (ann, nano) = nano_in(ApprovalMode::Never).await?;
+    let ben = User::factory()
+        .state(|user, _| user.approval_mode(ApprovalMode::Never))
+        .create()
+        .await?;
+    join(&ben, nano.space_id).await?;
+    let new = json!({ "name": "new", "description": "When asked.", "steps": "Do it.", "shared": false });
+    let _fake = ai::fake()
+        .script::<NanoAgent>([Reply::call("save_skill", new), done()])
+        .prevent_stray_prompts();
+
+    runs::enqueue(&nano, &ben, Trigger::Message, "Keep this").await?;
+    settle(&nano).await?;
+
+    let usable = skills::usable(&nano, &ben).await?;
+    assert_eq!(usable.len(), 1);
+    assert_eq!((usable[0].name.as_str(), usable[0].all_nanos), ("new", false));
+    assert!(skills::of(&ann).await?.is_empty());
+    assert!(skills::usable(&nano_of(&ben).await?, &ben).await?.is_empty());
 
     Ok(())
 }

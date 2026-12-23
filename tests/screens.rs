@@ -1,8 +1,8 @@
 use std::time::Duration;
 
-use app::actions::{computers, members};
+use app::actions::{approvals, computers, members};
 use app::http::handlers::screens::attend;
-use app::models::{Nano, Screenshot, SpaceMember, User};
+use app::models::{Effect, Nano, RuleKind, Screenshot, SpaceMember, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::{join, space_of};
@@ -221,6 +221,24 @@ async fn whoever_is_removed_is_cut_off_from_the_screen(app: Application) -> lara
         assert!(members::remove(&membership, &ann).await?);
         end(open).await;
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_browser_keeps_out_of_what_whoever_has_control_blocked(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_screen());
+    let (ann, ben, nano) = shared(&sandbox).await?;
+
+    for (person, site) in [(&ann, "anns.example.com"), (&ben, "bens.example.com")] {
+        approvals::set_rule(person, RuleKind::Site, site, Effect::Block).await?;
+    }
+
+    let (mut page, _shown) = show(&ben, &nano, true).await?;
+    sees_the_screen(&mut page).await;
+    let blocked = sandbox.blocked_hosts(&nano.sandbox);
+    assert!(blocked.contains(&"bens.example.com".to_owned()), "{blocked:?}");
+    assert!(!blocked.contains(&"anns.example.com".to_owned()), "{blocked:?}");
 
     Ok(())
 }

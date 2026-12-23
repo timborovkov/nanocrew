@@ -578,6 +578,8 @@ async fn tidy(nano: &Nano, sandbox: &Sandbox, loading: &Skill, contents: &Conten
         .entries
         .iter()
         .filter_map(|entry| entry.name.strip_suffix(MARKER)?.rsplit_once('-')?.1.parse().ok())
+        // The database has none above this, and refuses to look for one...
+        .filter(|id| i64::try_from(*id).is_ok())
         .collect();
     let kept: Vec<_> = Skill::query()
         .filter(Skill::id.is_in(ids))
