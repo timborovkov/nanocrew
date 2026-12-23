@@ -5,6 +5,7 @@ use std::time::Duration;
 use app::models::{Nano, Place, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use laravel::http::client;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 
@@ -219,6 +220,41 @@ async fn only_its_owner_brings_a_nanos_files_over(app: Application) -> laravel::
         .assert_redirect();
     done(&sandbox).await;
     assert_eq!(before(&app, &stranger, &theirs).await["state"], "done");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn files_can_come_along_again_after_a_move_to_another_account(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let owner = User::factory().create().await?;
+    let save_key = async |environment: &str| {
+        let _http = client::fake()
+            .with(
+                "backboard.railway.com/*",
+                json!({ "data": { "projectToken": { "environmentId": environment } } }),
+            )
+            .prevent_stray_requests();
+
+        app.put("/settings/computers/railway/key")
+            .acting_as(&owner)
+            .json(json!({ "key": "a-railway-token-1234", "forget": true }))
+            .await
+    };
+    save_key("one").await.assert_redirect();
+    let nano = moved(&app, &sandbox, &owner).await?;
+    bring(&app, &owner, &nano).await.assert_redirect();
+    done(&sandbox).await;
+    rest().await;
+    assert_eq!(before(&app, &owner, &nano).await["state"], "done");
+
+    // Not while files are on their way...
+    let bringing = sandbox.start_bringing(Place::Local, "another");
+    save_key("two").await.assert_invalid(&["account"]);
+    drop(bringing);
+
+    save_key("two").await.assert_redirect();
+    assert_eq!(before(&app, &owner, &nano).await["state"], "waiting");
 
     Ok(())
 }

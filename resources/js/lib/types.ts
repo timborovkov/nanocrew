@@ -21,7 +21,14 @@ export interface PlaceCard {
     /** Nanos have their computers here now. */
     chosen: boolean;
     needs_key: boolean;
-    key: { from: 'none' | 'server' } | { from: 'settings'; hint: string | null };
+    key:
+        | { from: 'none' | 'server' }
+        | {
+              from: 'settings';
+              hint: string | null;
+              /** The server’s own key opens the same account. */
+              also_server: boolean;
+          };
     /** Why it can't be used, unless it only needs a key. */
     problem: string | null;
     /** How many were made here and not removed. */

@@ -103,7 +103,10 @@ function Cleanup({ card, usable, disabled, onStart }: CleanupProps) {
                     disabled={disabled}
                     onConfirm={() => onStart('disconnect')}
                 >
-                    This deletes the saved key. {left && forgetting(card)}
+                    This deletes the saved key.{' '}
+                    {card.key.also_server
+                        ? 'Nanocrew goes back to the one in the server’s configuration, and nothing else changes.'
+                        : left && forgetting(card)}
                 </ConfirmButton>
             )}
             {left && !usable && (

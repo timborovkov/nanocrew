@@ -83,6 +83,29 @@ async fn nanos_have_a_browser_until_their_image_turns_out_to_lack_one(_app: Appl
 }
 
 #[laravel::test]
+async fn a_token_for_another_environment_is_noticed(_app: Application) {
+    let answer = |environment: &str| json!({ "data": { "projectToken": { "environmentId": environment } } });
+
+    {
+        let _http = client::fake()
+            .with("backboard.railway.com/*", answer("the-environment"))
+            .prevent_stray_requests();
+        assert!(railway().check(Place::Railway).await.is_ok());
+    }
+
+    let _http = client::fake()
+        .with("backboard.railway.com/*", answer("another"))
+        .prevent_stray_requests();
+    let error = railway()
+        .check(Place::Railway)
+        .await
+        .expect_err("it's another")
+        .to_string();
+
+    assert!(error.contains("another environment"), "{error}");
+}
+
+#[laravel::test]
 async fn looking_at_a_sleeping_computer_does_not_wake_it(_app: Application) -> laravel::Result<()> {
     let http = fake("SLEEPING", client::sequence());
     let sandbox = railway();

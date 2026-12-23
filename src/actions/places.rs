@@ -52,6 +52,8 @@ enum KeyCard {
     Server,
     Settings {
         hint: Option<String>,
+        /// Whether the server's own key opens the same account, so computers there stay reachable.
+        also_server: bool,
     },
 }
 
@@ -114,6 +116,11 @@ fn server_key() -> Option<Result<Key, &'static str>> {
     })
 }
 
+/// Whether the server's own key opens this account.
+fn server_reaches(place: Place, account: &str) -> bool {
+    matches!(server_key(), Some(Ok(key)) if key.place == place && key.account == account)
+}
+
 fn read_key(saved: &ComputerPlace) -> Option<Result<Key, &'static str>> {
     let encrypted = saved.encrypted_key.as_ref()?;
 
@@ -147,7 +154,10 @@ pub async fn cards(sandbox: &Sandbox) -> laravel::Result<Vec<PlaceCard>> {
     for place in Place::ALL {
         let saved = saved.remove(&place).filter(|place| place.encrypted_key.is_some());
         let key = match saved {
-            Some(saved) => KeyCard::Settings { hint: saved.key_hint },
+            Some(saved) => KeyCard::Settings {
+                also_server: saved.account.is_some_and(|account| server_reaches(place, &account)),
+                hint: saved.key_hint,
+            },
             None if place == Place::Railway && server_key().is_some() => KeyCard::Server,
             None => KeyCard::None,
         };
@@ -176,33 +186,73 @@ async fn computers_in(place: Place) -> laravel::Result<u64> {
     Computer::query().filter(Computer::place.eq(place)).count().await
 }
 
-/// Check a key with its provider and keep it.
+/// Keep a key its provider has taken. With `forget`, it may be another account's, which leaves the
+/// computers in the one before behind.
 pub async fn connect(
-    place: Place,
-    secret: String,
+    key: Key,
+    forget: bool,
+    owner: &User,
     sandbox: &Sandbox,
     client: &Client,
+    runner: &Runner,
+    feed: &Feed,
 ) -> laravel::Result<Result<(), Refusal>> {
-    let key = match Key::read(place, secret, client).await {
-        Ok(key) => key,
-        Err(reason) => return Ok(Err(Refusal(reason))),
-    };
+    let place = key.place;
     let _changing = sandbox.changing().await;
+    let left = computers_in(place).await?;
 
     // With another account's key, the computers that are there would be lost without a word...
-    if computers_in(place).await? > 0 && account_of(place).await?.is_some_and(|account| account != key.account) {
-        return Ok(Err(Refusal::new(format!(
-            "This key is for another account or environment, and there are still computers in the one before. Use a \
-             key for that one, or remove those computers first. They're at {}.",
-            place.label()
-        ))));
+    if left == 0 || account_of(place).await?.is_none_or(|account| account == key.account) {
+        save_key(key, sandbox, client).await?;
+
+        return Ok(Ok(()));
     }
 
+    if !forget {
+        return Ok(Err(Refusal(left_behind(place, left))));
+    }
+
+    if let Some(refusal) = still_bringing(sandbox) {
+        return Ok(Err(refusal));
+    }
+
+    while_nanos_rest(owner, runner, feed, async || {
+        stop_all(place, sandbox).await?;
+        sandbox.forget_all(place).await?;
+
+        // Nanos start empty, so what was brought here before can be brought again...
+        if sandbox.place() == place {
+            for other in Place::ALL.into_iter().filter(|other| *other != place) {
+                bringing::start_over(other).await?;
+            }
+        }
+
+        save_key(key, sandbox, client).await
+    })
+    .await
+}
+
+fn left_behind(place: Place, computers: u64) -> String {
+    let (count, them) = if computers == 1 {
+        ("1 computer".to_owned(), "it")
+    } else {
+        (format!("{computers} computers"), "them")
+    };
+    let name = place.label();
+
+    format!(
+        "This key is for another account or environment. You still have {count} with files in the one before. To keep \
+         {them}, use a key for that one. Otherwise Nanocrew forgets {them}: nanos can't get those files back, and \
+         you may go on paying for {them} until you delete {them} at {name} yourself."
+    )
+}
+
+async fn save_key(key: Key, sandbox: &Sandbox, client: &Client) -> laravel::Result<()> {
     let encrypted_key = crypt::encrypt_string(&key.secret)?;
     let key_hint = (key.secret.len() >= MIN_HINTED_KEY).then(|| key.secret[key.secret.len() - 4..].to_owned());
 
     ComputerPlace::update_or_create(
-        ComputerPlace::place.eq(place),
+        ComputerPlace::place.eq(key.place),
         create!(ComputerPlace {
             encrypted_key: Some(encrypted_key),
             key_hint: key_hint,
@@ -213,7 +263,7 @@ pub async fn connect(
     .await?;
     sandbox.connect(key, client.clone());
 
-    Ok(Ok(()))
+    Ok(())
 }
 
 /// The account whose key opens a place now.
@@ -232,8 +282,8 @@ async fn account_of(place: Place) -> laravel::Result<Option<String>> {
     }))
 }
 
-/// Delete a place's key, and forget the computers there. They aren't removed: this is also the way out
-/// when the account is gone.
+/// Delete a place's key, and forget the computers there, unless the server's own key still reaches them.
+/// They aren't removed: this is also the way out when the account is gone.
 pub async fn disconnect(place: Place, sandbox: &Sandbox, client: &Client) -> laravel::Result<Result<(), Refusal>> {
     let _changing = sandbox.changing().await;
 
@@ -243,10 +293,10 @@ pub async fn disconnect(place: Place, sandbox: &Sandbox, client: &Client) -> lar
         )));
     }
 
-    let has_saved_key = ComputerPlace::query()
+    let saved = ComputerPlace::query()
         .filter(ComputerPlace::place.eq(place))
         .filter(ComputerPlace::encrypted_key.is_not_null())
-        .exists()
+        .first()
         .await?;
 
     if let Some(refusal) = still_bringing(sandbox) {
@@ -254,7 +304,7 @@ pub async fn disconnect(place: Place, sandbox: &Sandbox, client: &Client) -> lar
     }
 
     // Forgetting its computers would leave them running, and the key would be back at once...
-    if !has_saved_key && sandbox.problem(place).is_none() {
+    if saved.is_none() && sandbox.problem(place).is_none() {
         return Ok(Err(Refusal::new(
             "This key is in the server's configuration. Take it out there first.",
         )));
@@ -265,7 +315,12 @@ pub async fn disconnect(place: Place, sandbox: &Sandbox, client: &Client) -> lar
         .delete()
         .await?;
     sandbox.disconnect(place);
-    sandbox.forget_all(place).await?;
+
+    let account = saved.and_then(|saved| saved.account);
+
+    if !account.is_some_and(|account| server_reaches(place, &account)) {
+        sandbox.forget_all(place).await?;
+    }
 
     if let Some(Ok(key)) = server_key()
         && key.place == place
@@ -309,6 +364,16 @@ pub async fn choose(
         }
     }
 
+    while_nanos_rest(owner, runner, feed, async || switch(before, place, sandbox).await).await
+}
+
+/// Change something about every nano's computer while none of them can work.
+async fn while_nanos_rest(
+    owner: &User,
+    runner: &Runner,
+    feed: &Feed,
+    change: impl AsyncFnOnce() -> laravel::Result<()>,
+) -> laravel::Result<Result<(), Refusal>> {
     let nanos = Nano::query().get().await?;
     let mut workers = Vec::new();
     let mut busy = None;
@@ -332,7 +397,7 @@ pub async fn choose(
         Some(_) => Ok(Err(Refusal::new(
             "Someone else's nano is working. Try again when it's done.",
         ))),
-        None => switch(before, place, sandbox).await.map(Ok),
+        None => change().await.map(Ok),
     };
 
     // Messages sent meanwhile are waiting for this...
@@ -347,11 +412,22 @@ pub async fn choose(
 }
 
 async fn switch(before: Place, place: Place, sandbox: &Sandbox) -> laravel::Result<()> {
-    let old = Computer::query().filter(Computer::place.eq(before)).get().await?;
+    stop_all(before, sandbox).await?;
+    // Nanos have worked there since anything was last brought over from it...
+    bringing::start_over(before).await?;
+    save_choice(place).await?;
+    sandbox.choose(place);
 
-    // Commands can leave programs running, and nobody would see them there. Files stay...
+    Ok(())
+}
+
+/// Stop the computers in a place that nanos leave. Commands can leave programs running, and nobody
+/// would see them there. Files stay.
+async fn stop_all(place: Place, sandbox: &Sandbox) -> laravel::Result<()> {
+    let old = Computer::query().filter(Computer::place.eq(place)).get().await?;
+
     let stopped = stream::iter(old).for_each_concurrent(AT_ONCE, async |computer| {
-        if let Err(error) = sandbox.interrupt_at(before, &computer.sandbox).await {
+        if let Err(error) = sandbox.interrupt_at(place, &computer.sandbox).await {
             tracing::warn!(sandbox = computer.sandbox, %error, "couldn't stop a computer before a switch");
         }
     });
@@ -359,11 +435,6 @@ async fn switch(before: Place, place: Place, sandbox: &Sandbox) -> laravel::Resu
     if timeout(STOP_LIMIT, stopped).await.is_err() {
         tracing::warn!("some computers may still be running where they were before the switch");
     }
-
-    // Nanos have worked there since anything was last brought over from it...
-    bringing::start_over(before).await?;
-    save_choice(place).await?;
-    sandbox.choose(place);
 
     Ok(())
 }
