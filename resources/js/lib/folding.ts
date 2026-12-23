@@ -1,10 +1,12 @@
 import { useSyncExternalStore } from 'react';
 
+import { keep, kept } from '@/lib/kept';
+
 const NAME = 'tool-calls';
 const listeners = new Set<() => void>();
 
 function read(): boolean {
-    return localStorage.getItem(NAME) !== 'shown';
+    return kept('localStorage', NAME) !== 'shown';
 }
 
 function notify(): void {
@@ -31,7 +33,7 @@ export function useFolding(): [boolean, (folds: boolean) => void] {
     return [
         folds,
         (choice) => {
-            localStorage.setItem(NAME, choice ? 'folded' : 'shown');
+            keep('localStorage', NAME, choice ? 'folded' : 'shown');
             notify();
         },
     ];

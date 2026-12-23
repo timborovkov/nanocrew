@@ -13,7 +13,9 @@ use crate::actions::history;
 use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
-use crate::actions::{connections, delegation, nano_choices, people, spaces, unread_tools, uploads, web_search};
+use crate::actions::{
+    connections, delegation, nano_choices, people, spaces, unread_tools, uploads, web_pages, web_search,
+};
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
@@ -1005,8 +1007,12 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 Finding::Asked(reason) => reason.clone(),
                 _ => None,
             });
+            let is_passed_on = call.tool == "fetch_page"
+                && call.arguments["address"]
+                    .as_str()
+                    .is_some_and(|address| !web_pages::lets_someone_in(address));
             let sent_on = reader
-                .filter(|_| call.tool == "fetch_page")
+                .filter(|_| is_passed_on)
                 .map(|service| format!("If Nanocrew can't read the page itself, {service} gets this address."));
 
             Some(Question {

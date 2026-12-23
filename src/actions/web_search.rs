@@ -16,6 +16,9 @@ const LATELY: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 const OFF: &str = "Web search is turned off. Whoever installed Nanocrew can turn it on in Settings, under Web search.";
 
+const NO_KEY: &str = "Treg needs a key, and none is saved, so this wasn't done. Whoever installed Nanocrew can enter one \
+    in Settings, under Web search.";
+
 /// What a search found, and who was asked.
 pub struct Results {
     pub service: &'static str,
@@ -129,6 +132,19 @@ pub async fn choose(
     Ok(Ok(()))
 }
 
+/// Forget the saved key. Searches still go to the same service, if it works without one.
+pub async fn forget_key() -> laravel::Result<()> {
+    if let Some(mut setting) = saved().await? {
+        update!(setting {
+            encrypted_key: None::<String>,
+            shared: false,
+        })
+        .await?;
+    }
+
+    Ok(())
+}
+
 /// Search the web with the service that was chosen. If it fails, no other one gets the words. Pages of
 /// sites the owner blocked are left out.
 pub async fn search(gate: &Gate, query: &str) -> laravel::Result<Results> {
@@ -164,9 +180,9 @@ pub async fn search(gate: &Gate, query: &str) -> laravel::Result<Results> {
 
 /// Which service may get the address of a page this person's nanos want to read.
 pub async fn page_reader(person: Person) -> laravel::Result<Option<&'static str>> {
-    let service = current_for(person).await?.service;
+    let current = current_for(person).await?;
 
-    Ok(service.reads_pages().then(|| service.label()))
+    Ok(current.reads_pages().then(|| current.service.label()))
 }
 
 /// Have the service that was chosen read a page that Nanocrew can't, if it's one that does that. Check
@@ -175,7 +191,7 @@ pub async fn read_page(gate: &Gate, address: &str) -> laravel::Result<Option<(&'
     let current = current_for(gate.person()).await?;
     let service = current.service;
 
-    if !service.reads_pages() {
+    if !current.reads_pages() {
         return Ok(None);
     }
 
@@ -240,10 +256,23 @@ async fn pay(gate: &Gate) -> laravel::Result<()> {
 impl Current {
     /// Whether someone pays for each search.
     fn costs(&self) -> bool {
-        self.encrypted_key.is_some()
+        self.encrypted_key.is_some() || self.service == SearchService::Treg
+    }
+
+    /// Whether it also reads pages that Nanocrew can't.
+    fn reads_pages(&self) -> bool {
+        match self.service {
+            SearchService::Firecrawl => true,
+            SearchService::Treg => self.encrypted_key.is_some(),
+            SearchService::Off | SearchService::Keenable | SearchService::Searxng => false,
+        }
     }
 
     fn key(&self) -> laravel::Result<Option<String>> {
+        if self.service == SearchService::Treg && self.encrypted_key.is_none() {
+            return Err(laravel::abort_with(422, NO_KEY));
+        }
+
         let key = self.encrypted_key.as_deref().map(decrypt_string).transpose();
 
         key.map_err(|_| {

@@ -36,11 +36,6 @@ pub enum SearchService {
 }
 
 impl SearchService {
-    /// Whether it also reads pages that Nanocrew can't.
-    pub fn reads_pages(self) -> bool {
-        matches!(self, Self::Firecrawl | Self::Treg)
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Off => "Off",

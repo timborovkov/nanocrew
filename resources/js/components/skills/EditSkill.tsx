@@ -22,7 +22,7 @@ export default function EditSkill({ id, contents, fingerprint }: Props) {
     }
 
     return (
-        <form onSubmit={submit} className="space-y-4">
+        <form autoComplete="off" onSubmit={submit} className="space-y-4">
             <SkillFields
                 contents={form.data}
                 errors={form.errors}

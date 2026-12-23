@@ -90,7 +90,7 @@ Then choose "Your own SearXNG" in Settings, under Web search, with the address `
 
 If it fails, nanos hear that the search failed. Their words never go to another service instead.
 
-[Firecrawl](https://www.firecrawl.dev) is another choice there. With your own key it charges your account. Each request gets up to 10 paid searches and pages, together with everything it leads to, such as work for other nanos. It also reads pages that only let browsers in, and gets the address of those, unless they want someone to sign in. Without a key it's free, up to a limit a day that Firecrawl doesn't name. [Treg](https://treg.to) works the same with a key, and hands each request on to one of many services. Nanocrew never lets a single one cost more than one cent there.
+[Firecrawl](https://www.firecrawl.dev) is another choice there. With your own key it charges your account. Each request gets up to 10 paid searches and pages, together with everything it leads to, such as work for other nanos. It also reads pages that only let browsers in, and gets the address of those, unless they want someone to sign in or the address has something like a key in it. Without a key it's free, up to a limit a day that Firecrawl doesn't name. [Treg](https://treg.to) works the same with a key, and hands each request on to one of many services. Nanocrew never lets a single one cost more than one cent there.
 
 If others use your install, their searches don't cost you anything unless you say so in Settings. Until then they go to Keenable, also when you pay for Firecrawl or Treg yourself.
 

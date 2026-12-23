@@ -37,7 +37,7 @@ export default function Create() {
                 <h1 className="text-heading3 font-medium">New nano</h1>
             </PageHeader>
             <div className="min-h-0 flex-1 overflow-y-auto p-5 md:p-8">
-                <form onSubmit={create} className="mx-auto max-w-lg space-y-5">
+                <form autoComplete="off" onSubmit={create} className="mx-auto max-w-lg space-y-5">
                     <fieldset>
                         <legend className="mb-2 text-body text-muted-foreground">
                             Pick a starting point, then change anything you like.

@@ -42,7 +42,11 @@ export default function Create() {
                         </Link>
                     </div>
                 ) : (
-                    <form onSubmit={create} className="mx-auto max-w-lg space-y-5">
+                    <form
+                        autoComplete="off"
+                        onSubmit={create}
+                        className="mx-auto max-w-lg space-y-5"
+                    >
                         <Field label="Name" error={errors.name}>
                             {(control) => (
                                 <Input

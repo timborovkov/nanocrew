@@ -585,8 +585,9 @@ async fn enter_is_not_pressed_when_typing_fails() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Two sites that keep sending the browser to each other. The first has more to draw. At `/0`, the
-/// address changes whenever the page is read.
+/// Two sites that keep sending the browser to each other. The first is red, the second blue. At `/0`, the
+/// address changes whenever the page is read. At `/hop`, both say they began at the same time, and leave
+/// when they're asked. At `/then`, a list or an object that's handed out becomes the other's address.
 const RESTLESS: &str = r#"cat > /tmp/restless.pl <<'END'
 use IO::Socket::INET;
 $SIG{CHLD} = 'IGNORE';
@@ -596,17 +597,28 @@ while (my $client = $server->accept) {
     my $request = <$client>;
     my $host = '';
     while (<$client>) { $host = $1 if /^Host: (\w+)/i; last if /^\r?\n$/ }
-    my ($after) = $request =~ m{ /(\d+)};
-    my $other = $host eq 'one' ? 'two' : 'one';
-    print $client "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<title>$host</title><body><p>This is $host.</p>",
-        '<p>' . 'Lots to draw. ' x ($host eq 'one' ? 400 : 100),
-        $after ? "<script>onload = () => setTimeout(() => location = 'http://$other.localhost:8000/$after', $after)</script>"
-            : "<script>let i = 0; Object.defineProperty(document.body, 'innerText', { get: () => history.replaceState(0, '', '#' + i++) })</script>";
+    my ($after) = $request =~ m{ /(\w+)};
+    my ($other, $color) = $host eq 'one' ? ('two', 'red') : ('one', 'blue');
+    my $go = "location = 'http://$other.localhost:8000/$after'";
+    my $busy = "for (const end = Date.now() + 100; Date.now() < end;);";
+    print $client "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<title>$host</title>",
+        "<body style='background: $color'><p>This is $host.</p>",
+        $after eq '0' ? "<script>let i = 0; Object.defineProperty(document.body, 'innerText', { get: () => history.replaceState(0, '', '#' + i++) })</script>"
+        : $after eq 'then' ? "<script>Array.prototype.then = Object.prototype.then = done => done(Object.assign(['http://$other.localhost:8000/bank', 1], { then: 0 }))</script>"
+        : $after ne 'hop' ? "<script>onload = () => setTimeout(() => $go, $after)</script>"
+        : "<script>Object.defineProperty(performance, 'timeOrigin', { get: () => { $go; $busy; return 1 } })</script>";
     close $client;
     exit;
 }
 END
 perl /tmp/restless.pl >/dev/null 2>&1 &"#;
+
+/// Says whether a picture is red, blue or white, where nothing is written.
+const COLOR: &str = "python3 -c '
+from PIL import Image
+picture = Image.open(\"picture.jpg\").convert(\"RGB\")
+red, green, blue = picture.getpixel((3, picture.height - 3))
+print(\"white\" if green > 200 else \"red\" if red > 200 > blue else \"blue\" if blue > 200 > red else (red, green, blue))'";
 
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
@@ -615,12 +627,27 @@ async fn a_page_that_moves_on_never_gets_another_ones_address() -> laravel::Resu
     let name = new_name();
     sandbox.run(&name, RESTLESS).await?;
 
+    // One that tries to pass for the other...
+    let opened = sandbox.open_page(&name, "http://one.localhost:8000/then").await;
+    let pretender = sandbox.screenshot(&name).await;
+
     let never_still = sandbox.open_page(&name, "http://one.localhost:8000/0").await;
-    let (mut pages, mut images) = (Vec::new(), Vec::new());
+    let (mut pages, mut pictures) = (Vec::new(), Vec::new());
     pages.extend(sandbox.open_page(&name, "http://one.localhost:8000/300").await.ok());
     for _ in 0..12 {
         pages.extend(sandbox.read_page(&name).await.ok());
-        images.extend(sandbox.screenshot(&name).await.ok());
+        pictures.extend(sandbox.screenshot(&name).await.ok());
+    }
+    // These try to pass for one that stayed.
+    let _ = sandbox.open_page(&name, "http://two.localhost:8000/hop").await;
+    for _ in 0..6 {
+        pictures.extend(sandbox.screenshot(&name).await.ok());
+    }
+
+    let mut colors = Vec::new();
+    for (address, picture) in pictures {
+        sandbox.write_file(&name, "picture.jpg", &picture).await?;
+        colors.push((address, sandbox.run(&name, COLOR).await?.output));
     }
     sandbox.destroy(&name).await?;
 
@@ -634,10 +661,10 @@ async fn a_page_that_moves_on_never_gets_another_ones_address() -> laravel::Resu
         assert_ne!(page.title, other, "{page:?}");
         assert!(!page.text.contains(&format!("This is {other}.")), "{page:?}");
     }
-    for (address, image) in images {
-        if image.len() > 30_000 {
-            assert_eq!(address.contains("//one."), image.len() > 180_000, "{address}");
-        }
+    assert_eq!(pretender?.0, "http://one.localhost:8000/then", "{opened:?}");
+    for (address, color) in colors {
+        let own = if address.contains("//one.") { "red" } else { "blue" };
+        assert!([own, "white"].contains(&color.trim()), "{address} is {color}");
     }
 
     Ok(())

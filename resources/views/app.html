@@ -7,7 +7,14 @@
         <script nonce="{{ csp_nonce() }}">
             // Runs before the first paint, so a light page never flashes dark...
             (() => {
-                const choice = localStorage.getItem('theme') ?? 'system';
+                let choice = 'system';
+
+                try {
+                    choice = localStorage.getItem('theme') ?? choice;
+                } catch {
+                    // Someone turned storage off...
+                }
+
                 const light = matchMedia('(prefers-color-scheme: light)').matches;
                 document.documentElement.dataset.theme =
                     choice === 'system' ? (light ? 'light' : 'dark') : choice;

@@ -176,6 +176,7 @@ pub fn routes(route: &mut Router) {
 
         route.get("/settings/search", search_settings::show);
         route.put("/settings/search", search_settings::update);
+        route.delete("/settings/search/key", search_settings::forget_key);
         route.get("/settings/messaging", telegram_accounts::index);
         route.patch("/settings/messaging/account", telegram_accounts::update);
         route.delete("/settings/messaging/account", telegram_accounts::destroy);

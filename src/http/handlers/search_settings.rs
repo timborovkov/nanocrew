@@ -57,3 +57,10 @@ pub async fn update(Valid(input): Valid<SearchSettings>) -> laravel::Result<Redi
 
     Ok(redirect!(show))
 }
+
+pub async fn forget_key(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
+    user.authorize(InstallPolicy::manage, ()).await?;
+    web_search::forget_key().await?;
+
+    Ok(redirect!(show))
+}

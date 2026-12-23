@@ -94,7 +94,7 @@ function AddMemory({ action }: { action: string }) {
     }
 
     return (
-        <form onSubmit={add} className="space-y-2">
+        <form autoComplete="off" onSubmit={add} className="space-y-2">
             <Field label="Add something to remember" error={errors.text}>
                 {(control) => (
                     <Textarea
@@ -214,7 +214,7 @@ function EditMemory({ memory, gone, action, onClose }: EditMemoryProps) {
     }
 
     return (
-        <form onSubmit={save} className="space-y-2">
+        <form autoComplete="off" onSubmit={save} className="space-y-2">
             <Field label="Edit" error={errors.text}>
                 {(control) => (
                     <Textarea

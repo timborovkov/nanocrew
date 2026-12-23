@@ -134,6 +134,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/computers/{place}/files", Installer),
     ("GET /settings/search", SignedIn),
     ("PUT /settings/search", Installer),
+    ("DELETE /settings/search/key", Installer),
     ("GET /settings/usage", SignedIn),
     ("GET /settings/models", SignedIn),
     ("POST /settings/models", SignedIn),

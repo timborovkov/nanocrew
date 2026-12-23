@@ -34,6 +34,8 @@ const ACCEPT: &str =
 
 const NO_TEXT: &str = "That page has no text without running its scripts. If you have a browser, open it there.";
 
+const TOO_LONG: &str = "That page takes too long to read this way.";
+
 /// Taking a large page apart is work for the processor, so only a few go at once.
 static AT_ONCE: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
 
@@ -127,7 +129,7 @@ async fn fetch(gate: &Gate, address: &str) -> laravel::Result<ReadPage> {
     .map_err(|_| laravel::abort_with(422, "That site took too long to answer."))?;
 
     // Where someone has to sign in, no service gets further, and the address may be what lets them in...
-    let is_shut = matches!(answer, Err(Failure::Status(401)));
+    let stays_here = matches!(answer, Err(Failure::Status(401))) || lets_someone_in(address);
     let reason = match answer {
         Ok(download) => {
             let page = extract(download).await?;
@@ -144,7 +146,7 @@ async fn fetch(gate: &Gate, address: &str) -> laravel::Result<ReadPage> {
         Err(failure) => return Err(failure.into()),
     };
 
-    if is_shut {
+    if stays_here {
         return Err(laravel::abort_with(422, reason));
     }
 
@@ -185,27 +187,26 @@ fn of_service(
 }
 
 async fn extract(download: Download) -> laravel::Result<ReadPage> {
-    let kind = Kind::of(&download).map_err(|reason| laravel::abort_with(422, reason))?;
     let until = Instant::now() + EXTRACT_FOR;
-    let too_long = || laravel::abort_with(422, "That page takes too long to read this way.");
     let turn = tokio::time::timeout_at(until.into(), AT_ONCE.acquire())
         .await
-        .map_err(|_| too_long())??;
+        .map_err(|_| laravel::abort_with(422, TOO_LONG))??;
 
     let page = task::spawn_blocking(move || {
         // Nobody can stop this from outside. So it looks at the clock itself, and keeps its turn until
         // it's really over...
         let _turn = turn;
         let text = decode(&download);
+        let kind = Kind::of(download.media_type.as_deref(), &text).ok_or(NOT_TEXT)?;
         let PageText { title, text } = match (kind, Url::parse(&download.address)) {
-            (Kind::Html, Ok(address)) => page_text::read(&text, &address, until)?,
+            (Kind::Html, Ok(address)) => page_text::read(&text, &address, until).ok_or(TOO_LONG)?,
             _ => PageText {
                 title: String::new(),
                 text,
             },
         };
 
-        Some(ReadPage {
+        Ok(ReadPage {
             address: download.address,
             title: cut(&title, MAX_TITLE_CHARS),
             text: cut(text.trim(), MAX_CHARS),
@@ -215,7 +216,7 @@ async fn extract(download: Download) -> laravel::Result<ReadPage> {
     })
     .await?;
 
-    page.ok_or_else(too_long)
+    page.map_err(|reason: &str| laravel::abort_with(422, reason))
 }
 
 #[derive(Clone, Copy)]
@@ -225,27 +226,27 @@ enum Kind {
 }
 
 impl Kind {
-    fn of(download: &Download) -> Result<Self, String> {
-        let media_type = download.media_type.as_deref().unwrap_or_default();
-        let media_type = media_type.split(';').next().unwrap_or_default().trim();
-        let media_type = media_type.to_ascii_lowercase();
+    /// What kind of page this is, going by what its site says and what's in it. None if it isn't one.
+    fn of(media_type: Option<&str>, text: &str) -> Option<Self> {
+        let media_type = media_type.unwrap_or_default().split(';').next().unwrap_or_default();
+        let media_type = media_type.trim().to_ascii_lowercase();
         let is_data = |kind: &str| {
             media_type == format!("application/{kind}")
                 || (media_type.starts_with("application/") && media_type.ends_with(&format!("+{kind}")))
         };
 
         // Some say one thing and send another...
-        if download.bytes.contains(&0) {
-            return Err(NOT_TEXT.to_owned());
+        if text.contains('\0') {
+            return None;
         }
 
         match media_type.as_str() {
-            "text/html" | "application/xhtml+xml" => Ok(Self::Html),
-            "" if download.bytes.trim_ascii_start().starts_with(b"<") => Ok(Self::Html),
-            "" => Ok(Self::Plain),
-            _ if media_type.starts_with("text/") => Ok(Self::Plain),
-            _ if ["json", "xml", "yaml", "javascript"].into_iter().any(is_data) => Ok(Self::Plain),
-            _ => Err(NOT_TEXT.to_owned()),
+            "text/html" | "application/xhtml+xml" => Some(Self::Html),
+            "" if text.trim_start().starts_with('<') => Some(Self::Html),
+            "" => Some(Self::Plain),
+            _ if media_type.starts_with("text/") => Some(Self::Plain),
+            _ if ["json", "xml", "yaml", "javascript"].into_iter().any(is_data) => Some(Self::Plain),
+            _ => None,
         }
     }
 }
@@ -253,16 +254,18 @@ impl Kind {
 const NOT_TEXT: &str = "That's a file, such as a PDF or a picture, and not a page with text. If your computer has \
     internet access, download it there.";
 
-/// Older pages aren't always in UTF-8.
+/// Older pages aren't always in UTF-8. The mark that some start with says more than their site does.
 fn decode(download: &Download) -> String {
+    let encoding = |name: String| encoding_rs::Encoding::for_label(name.as_bytes());
     let start = &download.bytes[..download.bytes.len().min(1024)];
-    let named = download
-        .media_type
-        .as_deref()
-        .and_then(charset)
-        .or_else(|| charset(&String::from_utf8_lossy(start)));
+    let named = download.media_type.as_deref().and_then(charset).and_then(encoding);
     let encoding = named
-        .and_then(|name| encoding_rs::Encoding::for_label(name.as_bytes()))
+        // One that can be read before knowing how isn't in two bytes a letter, whatever it says...
+        .or_else(|| {
+            charset(&String::from_utf8_lossy(start))
+                .and_then(encoding)
+                .map(encoding_rs::Encoding::output_encoding)
+        })
         .unwrap_or(encoding_rs::UTF_8);
 
     encoding.decode(&download.bytes).0.into_owned()
@@ -293,10 +296,56 @@ fn part(page: &ReadPage, from: usize) -> Option<Part> {
 
 /// Nothing goes out without encryption, and nearly every site has it.
 fn with_encryption(address: &str) -> String {
-    match (address.strip_prefix("http://"), Url::parse(address)) {
-        (Some(rest), Ok(url)) if url.port().is_none() => format!("https://{rest}"),
-        _ => address.to_owned(),
+    let Ok(mut url) = Url::parse(address) else {
+        return address.to_owned();
+    };
+
+    // On a port of its own, there's only one of the two...
+    if url.scheme() == "http" && url.port().is_none() {
+        let _ = url.set_scheme("https");
     }
+
+    url.into()
+}
+
+/// Whether there seems to be a key or something like it in an address. Whoever has that gets in, so no
+/// one else may see it.
+pub fn lets_someone_in(address: &str) -> bool {
+    const PARTS: [&str; 15] = [
+        "sig",
+        "key",
+        "hmac",
+        "auth",
+        "jwt",
+        "pass",
+        "passwd",
+        "pwd",
+        "sid",
+        "sessionid",
+        "session",
+        "credential",
+        "credentials",
+        "otp",
+        "ticket",
+    ];
+    const ENDS: [&str; 7] = [
+        "token",
+        "signature",
+        "secret",
+        "password",
+        "apikey",
+        "accesskey",
+        "authkey",
+    ];
+    let is_one = |part: &str| PARTS.contains(&part) || ENDS.iter().any(|end| part.ends_with(end));
+
+    Url::parse(address).is_ok_and(|url| {
+        url.query_pairs().any(|(name, _)| {
+            name.to_ascii_lowercase()
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(is_one)
+        })
+    })
 }
 
 fn cut(text: &str, chars: usize) -> String {

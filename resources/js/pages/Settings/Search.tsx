@@ -1,8 +1,9 @@
-import { Head, useForm } from '@inertiajs/react';
+import { Head, router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
 import Choice from '@/components/Choice';
+import ConfirmButton from '@/components/ConfirmButton';
 import { SecretField } from '@/components/connections/SecretFields';
 import Field from '@/components/Field';
 import SwitchField from '@/components/SwitchField';
@@ -69,8 +70,6 @@ function SearchForm({ service, address, hasKey, shared, paidLookups }: Omit<Prop
     } = useForm({ service, address: address ?? '', key: '', shared });
     const keepsKey = hasKey && data.service === service;
     const chosen = SERVICES.find(({ id }) => id === data.service);
-    // Without a key it's free, so there's nothing to share...
-    const costs = chosen?.wants === 'key' && (keepsKey || data.key !== '');
 
     function save(event: FormEvent) {
         event.preventDefault();
@@ -125,32 +124,16 @@ function SearchForm({ service, address, hasKey, shared, paidLookups }: Omit<Prop
                 </Field>
             )}
             {chosen?.wants === 'key' && (
-                <SecretField
-                    label={keyLabel(keepsKey, chosen.optional)}
-                    hint={
-                        keepsKey
-                            ? 'Leave it empty to keep the one that’s saved.'
-                            : 'You can’t see it again.'
-                    }
+                <KeyFields
+                    keepsKey={keepsKey}
+                    optional={chosen.optional}
                     value={data.key}
                     error={errors.key}
-                    required={!keepsKey && !chosen.optional}
+                    shared={data.shared}
+                    paidLookups={paidLookups}
                     onChange={(key) => setData('key', key)}
+                    onShare={(next) => setData('shared', next)}
                 />
-            )}
-            {costs && (
-                <SwitchField
-                    label="Other people’s nanos may use this too, at your cost"
-                    hint="While this is off, their searches go to Keenable, which is free and keeps the words."
-                    checked={data.shared}
-                    onChange={(next) => setData('shared', next)}
-                />
-            )}
-            {chosen?.wants === 'key' && (
-                <p className="text-body-sm text-muted-foreground">
-                    Each request gets up to 10 paid searches and pages, together with everything it
-                    leads to, such as work for other nanos. {paidNote(paidLookups)}
-                </p>
             )}
             <div className="flex items-center gap-3">
                 <Button type="submit" disabled={processing}>
@@ -159,8 +142,106 @@ function SearchForm({ service, address, hasKey, shared, paidLookups }: Omit<Prop
                 <p role="status" className="text-body-sm text-muted-foreground">
                     {recentlySuccessful && !isDirty ? 'Saved' : ''}
                 </p>
+                {keepsKey && chosen && (
+                    <RemoveKey
+                        label={chosen.label}
+                        worksWithout={chosen.optional}
+                        disabled={processing}
+                        onOffline={setOffline}
+                        // The next key may be someone else's to share...
+                        onRemoved={() => setData((form) => ({ ...form, key: '', shared: false }))}
+                    />
+                )}
             </div>
         </form>
+    );
+}
+
+interface KeyFieldsProps {
+    /** Whether the service has one already. */
+    keepsKey: boolean;
+    optional?: boolean;
+    value: string;
+    error?: string;
+    shared: boolean;
+    paidLookups: number | null;
+    onChange: (key: string) => void;
+    onShare: (shared: boolean) => void;
+}
+
+function KeyFields({
+    keepsKey,
+    optional,
+    value,
+    error,
+    shared,
+    paidLookups,
+    onChange,
+    onShare,
+}: KeyFieldsProps) {
+    return (
+        <>
+            <SecretField
+                label={keyLabel(keepsKey, optional)}
+                hint={
+                    keepsKey
+                        ? 'Leave it empty to keep the one that’s saved.'
+                        : 'You can’t see it again.'
+                }
+                value={value}
+                error={error}
+                required={!keepsKey && !optional}
+                onChange={onChange}
+            />
+            {/* Without a key it's free, so there's nothing to share... */}
+            {(keepsKey || value !== '') && (
+                <SwitchField
+                    label="Other people’s nanos may use this too, at your cost"
+                    hint="While this is off, their searches go to Keenable, which is free and keeps the words."
+                    checked={shared}
+                    onChange={onShare}
+                />
+            )}
+            <p className="text-body-sm text-muted-foreground">
+                Each request gets up to 10 paid searches and pages, together with everything it
+                leads to, such as work for other nanos. {paidNote(paidLookups)}
+            </p>
+        </>
+    );
+}
+
+interface RemoveKeyProps {
+    /** The service it's for, which stays the one that's chosen. */
+    label: string;
+    worksWithout?: boolean;
+    disabled: boolean;
+    onOffline: (reason?: string) => void;
+    onRemoved: () => void;
+}
+
+function RemoveKey({ label, worksWithout, disabled, onOffline, onRemoved }: RemoveKeyProps) {
+    function remove() {
+        onOffline(undefined);
+        router.delete('/settings/search/key', {
+            preserveScroll: true,
+            ...ifOffline(onOffline),
+            onSuccess: onRemoved,
+        });
+    }
+
+    return (
+        <ConfirmButton
+            label="Remove key"
+            title={`Remove the key for ${label}?`}
+            action="Remove"
+            disabled={disabled}
+            onConfirm={remove}
+        >
+            This deletes the saved key.{' '}
+            {worksWithout
+                ? `${label} stays chosen and is free without one, up to its limit a day.`
+                : `${label} stays chosen, but searches fail until you enter a new one.`}
+        </ConfirmButton>
     );
 }
 
