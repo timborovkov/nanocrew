@@ -1,0 +1,216 @@
+//! Connects APIs by their description. They're kept as connected servers, so who may use one, when a
+//! nano asks and what counts as outside content are the same as for those.
+
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::Duration;
+
+use laravel::db::Json;
+use laravel::http::client::reqwest::Url;
+use laravel::task;
+use serde::Serialize;
+use tokio::sync::{OwnedMutexGuard, Semaphore};
+
+use crate::actions::{connections, sign_ins};
+use crate::models::{McpServer, SignIn};
+use crate::services::addresses::Address;
+use crate::services::api::description::{self, Description};
+use crate::services::api::{self, Api};
+use crate::services::mcp::schemas::Offered;
+use crate::services::mcp::{Failure, Session};
+
+const HAS_KEY: &str = "There seems to be a key in that address, and Nanocrew would save it where it can be read. \
+     Paste the description instead.";
+const BUSY: &str = "Another description of yours is still being read. Try again in a minute.";
+const BUSY_FOR_OTHERS: &str = "Nanocrew is still reading other people's descriptions. Try again in a minute.";
+const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Who has a description read right now, because each can take a processor and a lot of memory.
+static READING: LazyLock<Mutex<HashMap<u64, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Mutex::default);
+
+/// Everyone's are read one after the other. Whoever fetches one isn't in this line yet, or a slow site
+/// would hold up all the others.
+pub static ROOM: Semaphore = Semaphore::const_new(1);
+
+/// A description someone wants to use.
+pub enum Source {
+    At(Address),
+    /// Pasted, so there's nowhere to read it again.
+    Text(String),
+}
+
+/// What a description comes to, for its owner to look at before anything is saved.
+#[derive(Debug, Serialize)]
+pub struct Preview {
+    title: String,
+    /// Where the API is, for its owner to confirm. None if the description doesn't say, or if
+    /// it's somewhere it may not send them.
+    address: Option<String>,
+    /// The other host it says the API is on, if it's not the one the description is from.
+    elsewhere: Option<String>,
+    sign_in: SignIn,
+    header_name: Option<String>,
+    advice: Option<&'static str>,
+    reads: usize,
+    changes: usize,
+    /// How many can't be used, and how many more there are than fit.
+    unusable: usize,
+    left_out: usize,
+}
+
+/// Read the address of a description, which may have a query. A key in it would be saved and shown
+/// like the rest of the address, so it isn't taken.
+pub async fn read_place(user_id: u64, address: &str) -> laravel::Result<Result<Address, &'static str>> {
+    let place = connections::read_with(user_id, |trusted| Address::parse_endpoint(address, trusted)).await?;
+
+    Ok(place.and_then(|place| if has_key(&place.url) { Err(HAS_KEY) } else { Ok(place) }))
+}
+
+/// Whether something in the query of an address looks like a key.
+fn has_key(address: &str) -> bool {
+    let Ok(address) = Url::parse(address) else {
+        return false;
+    };
+
+    address
+        .query_pairs()
+        .any(|(name, value)| is_key_name(&name) || is_key(&value))
+}
+
+fn is_key_name(name: &str) -> bool {
+    let name = name.to_lowercase();
+    let mut words = name.split(|c: char| !c.is_ascii_alphanumeric());
+
+    ["token", "secret", "password", "credential", "signature", "apikey"]
+        .iter()
+        .any(|part| name.contains(part))
+        || words.any(|word| ["key", "sig", "auth", "pass", "pwd", "jwt", "sas"].contains(&word))
+}
+
+/// Long and without any sense, as nobody would write it.
+fn is_key(value: &str) -> bool {
+    let has = |is: fn(&char) -> bool| value.chars().any(|c| is(&c));
+    let is_mixed = has(char::is_ascii_uppercase) && has(char::is_ascii_lowercase);
+    let is_hex = value.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+
+    value.len() >= 24
+        && has(char::is_ascii_digit)
+        && (is_mixed || is_hex)
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_+/=.~ ".contains(c))
+}
+
+/// Wait until nothing else reads a description for this person, and keep it that way until the
+/// guard is dropped.
+pub async fn reading(user_id: u64) -> OwnedMutexGuard<()> {
+    let own = {
+        let mut all = READING.lock().unwrap_or_else(PoisonError::into_inner);
+        all.entry(user_id).or_default().clone()
+    };
+
+    own.lock_owned().await
+}
+
+pub async fn read(user_id: u64, source: &Source) -> laravel::Result<Result<Description, Failure>> {
+    let Ok(reading) = tokio::time::timeout(WAIT_TIMEOUT, reading(user_id)).await else {
+        return Ok(Err(Failure::Busy(BUSY)));
+    };
+    let (text, place) = match source {
+        Source::Text(text) => (text.clone(), None),
+        Source::At(address) => match api::fetch(address).await {
+            Ok(text) => (text, Some(address.url.clone())),
+            Err(failure) => return Ok(Err(failure)),
+        },
+    };
+
+    let Ok(room) = tokio::time::timeout(WAIT_TIMEOUT, ROOM.acquire()).await else {
+        return Ok(Err(Failure::Busy(BUSY_FOR_OTHERS)));
+    };
+    let room = room.map_err(laravel::Error::from)?;
+
+    // A few megabytes take a while. Nothing stops this once it has started, so it keeps the next one
+    // waiting even if whoever asked is gone...
+    let read = task::spawn_blocking(move || {
+        let _reading = (reading, room);
+
+        description::read(&text, place.as_deref())
+    })
+    .await?;
+
+    Ok(read.map_err(Failure::Description))
+}
+
+impl Preview {
+    pub fn of(description: &Description, source: &Source) -> Self {
+        let address = description.address.as_deref().and_then(|address| match source {
+            Source::At(place) => place.follow(address).ok(),
+            Source::Text(_) => Address::parse_exact(address, false).ok(),
+        });
+        let from = match source {
+            Source::At(place) => Some(&place.host),
+            Source::Text(_) => None,
+        };
+        let usable = || description.tools.iter().filter(|tool| tool.problem.is_none());
+        let reads = usable().filter(|tool| tool.read_only).count();
+
+        Self {
+            title: description.title.clone(),
+            elsewhere: address
+                .as_ref()
+                .filter(|address| from.is_some_and(|from| *from != address.host))
+                .map(|address| address.host.clone()),
+            address: address.map(|address| address.url.trim_end_matches('/').to_owned()),
+            sign_in: description.sign_in,
+            header_name: description.header_name.clone(),
+            advice: description.advice,
+            reads,
+            changes: usable().count() - reads,
+            unusable: description.tools.len() - usable().count(),
+            left_out: description.left_out,
+        }
+    }
+}
+
+/// Read an API's description again, for what changed in it. Where the API is stays as its owner
+/// confirmed it, whatever the description says now.
+pub async fn open(server: &McpServer, place: &str) -> laravel::Result<Result<Session, Failure>> {
+    let place = match read_place(server.user_id, place).await? {
+        Ok(place) => place,
+        Err(reason) => return Ok(Err(Failure::Address(reason))),
+    };
+
+    match read(server.user_id, &Source::At(place)).await? {
+        Ok(description) => with(server, description.tools).await,
+        Err(failure) => Ok(Err(failure)),
+    }
+}
+
+/// Use an API as its description was the last time.
+pub async fn as_saved(server: &McpServer) -> laravel::Result<Result<Session, Failure>> {
+    let tools = connections::tools_of(server).await?;
+    let tools = tools.into_iter().map(|tool| Offered {
+        name: tool.name,
+        description: tool.description,
+        input_schema: tool.input_schema,
+        read_only: tool.read_only,
+        problem: None,
+        fingerprint: tool.fingerprint,
+        operation: tool.operation.map(|Json(operation)| operation),
+    });
+
+    with(server, tools.collect()).await
+}
+
+async fn with(server: &McpServer, tools: Vec<Offered>) -> laravel::Result<Result<Session, Failure>> {
+    let address = match connections::read_address(server.user_id, &server.address).await? {
+        Ok(address) => address,
+        Err(reason) => return Ok(Err(Failure::Address(reason))),
+    };
+    let credential = match sign_ins::credential(server, &address, None).await? {
+        Ok(credential) => credential,
+        Err(failure) => return Ok(Err(failure)),
+    };
+
+    Ok(Api::new(address, credential).map(|api| Session::of_api(api, tools)))
+}

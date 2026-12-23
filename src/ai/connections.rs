@@ -3,13 +3,15 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use laravel::ai::{Tool, ToolOutput};
+use laravel::db::Json;
+use laravel::task;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use crate::actions::approvals::Gate;
-use crate::actions::{connections, tool_places};
+use crate::actions::{apis, connections, tool_places};
 use crate::ai::NanoAgent;
-use crate::models::{McpServer, McpTool, Nano, Person, Review, SignIn};
+use crate::models::{McpServer, McpTool, Nano, Person, Review, ServerKind, SignIn};
 use crate::services::approvals::{CHANGED, GONE, Versions};
 use crate::services::mcp::schemas::model_name;
 use crate::services::mcp::{Failure, Returned, Session, SharedSession};
@@ -42,12 +44,23 @@ struct Line {
 }
 
 impl Connections {
-    /// What a nano may use now for the gate's person, after asking servers it hasn't heard from in a
+    /// What a nano may use now for the gate's person, after asking MCP servers it hasn't heard from in a
     /// while. The tools it `asked_about` always get a place, so a yes to them still means something.
     /// The gate holds the run to the tools as they are now.
     pub async fn of(nano: &Nano, gate: &Gate, asked_about: &Versions) -> laravel::Result<Self> {
         let servers = servers_of(nano, gate.person()).await?;
-        join_all(servers.iter().filter(|server| is_old(server)).map(refresh)).await;
+        let (apis, others): (Vec<_>, Vec<_>) = servers
+            .iter()
+            .filter(|server| is_old(server))
+            .partition(|server| server.kind == ServerKind::Api);
+
+        // A description can be big, and a run can do without: an API's tools are called as they were
+        // when their owner last saw them, and the gate stops the ones that turn out to have changed...
+        if !apis.is_empty() {
+            task::background(connections::read_again(apis.into_iter().cloned().collect()))?;
+        }
+
+        join_all(others.into_iter().map(refresh)).await;
 
         let connections = Self::offered_by(nano, gate, servers, asked_about).await?;
         gate.tell_about(nano, connections.versions(), connections.unread())
@@ -174,7 +187,7 @@ async fn servers_of(nano: &Nano, person: Person) -> laravel::Result<Vec<McpServe
 fn is_old(server: &McpServer) -> bool {
     let now = laravel::now().timestamp().as_second();
 
-    !server.needs_sign_in && server.checked_at.is_none_or(|at| now - at.as_second() > MAX_AGE)
+    !server.needs_sign_in && !server.is_pasted() && server.checked_at.is_none_or(|at| now - at.as_second() > MAX_AGE)
 }
 
 /// Hear about new and changed tools. A server that's down only matters once it's needed.
@@ -224,6 +237,10 @@ impl Line {
             return Err(refuse("That's more than this tool can take. Send less."));
         }
 
+        let request = tool
+            .operation
+            .as_ref()
+            .map(|Json(operation)| operation.shown(&arguments));
         let (mut answer, session) = self.ask(tool, &arguments, None).await?;
 
         // The token ran out during the run. The server turned the call away, so nothing happened yet...
@@ -232,9 +249,21 @@ impl Line {
             (answer, _) = self.ask(tool, &arguments, session.token()).await?;
         }
 
+        // Kept with the answer, because the tool may do something else later...
+        let refuse = |text: String| match &request {
+            Some(request) => refuse(format!("{request}\n{text}")),
+            None => refuse(text),
+        };
+
         match answer {
             Ok(Returned { text, failed: false }) => {
-                Ok(ToolOutput::json(json!({ "warning": UNTRUSTED, "result": text })))
+                let mut output = json!({ "warning": UNTRUSTED, "result": text });
+
+                if let Some(request) = request {
+                    output["request"] = json!(request);
+                }
+
+                Ok(ToolOutput::json(output))
             }
             Ok(Returned { text, .. }) | Err(Failure::Refused(text)) => Err(refuse(format!(
                 "{} said no. Its words follow. {UNTRUSTED}\n\n{text}",
@@ -299,13 +328,17 @@ impl Line {
             return Err(refuse(GONE));
         };
 
-        Ok(connections::check_without(&server, rejected)
-            .await?
-            .map(|opened: Session| {
-                let opened = Arc::new(opened);
-                *session = Some(Arc::clone(&opened));
-                opened
-            }))
+        let opened = match server.kind {
+            ServerKind::Mcp => connections::check_without(&server, rejected).await?,
+            // Its description is read again in the background, if that's due...
+            ServerKind::Api => apis::as_saved(&server).await?,
+        };
+
+        Ok(opened.map(|opened: Session| {
+            let opened = Arc::new(opened);
+            *session = Some(Arc::clone(&opened));
+            opened
+        }))
     }
 }
 

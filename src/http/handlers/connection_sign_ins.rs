@@ -6,7 +6,7 @@ use laravel::url;
 use crate::actions::connections::{self, NewServer};
 use crate::actions::sign_ins::{self, Failed, Purpose, TypedClient};
 use crate::http::handlers::connections::{self as pages, no_way_in, refused};
-use crate::models::{McpServer, McpServerPolicy, SignIn, User};
+use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::addresses::Address;
 use crate::services::mcp::Credential;
 use crate::services::mcp::oauth::{self, Callback, Problem};
@@ -57,9 +57,12 @@ pub async fn store(
         None => Credential::Bearer(secret.clone()),
     };
 
-    connections::connect(user.id, &address, &credential)
-        .await?
-        .map_err(|failure| no_way_in(&failure, mcp_server.sign_in))?;
+    // An API has nothing to try a key on that's sure to change nothing...
+    if mcp_server.kind == ServerKind::Mcp {
+        connections::connect(user.id, &address, &credential)
+            .await?
+            .map_err(|failure| no_way_in(&failure, mcp_server.sign_in))?;
+    }
 
     connections::replace_secret(&mcp_server, &secret).await?;
     check_again(mcp_server.id).await
@@ -101,7 +104,9 @@ pub async fn show(
             let opened = connections::connect(user.id, &address, &Credential::Bearer(grant.access_token)).await?;
             let new = NewServer {
                 name,
+                kind: ServerKind::Mcp,
                 address,
+                description_address: None,
                 sign_in: SignIn::Oauth,
                 header_name: None,
                 secret: Some(secret),

@@ -23,8 +23,10 @@ use rmcp::transport::streamable_http_client::{
 use rmcp::{RoleClient, model::ClientCapabilities};
 
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
+use crate::services::api::Api;
 use meter::{Meter, MeteredClient};
 use results::Results;
+pub use results::cut;
 use schemas::Offered;
 
 /// Long enough for a server that has to wake up first, and for an older one that ignores the
@@ -73,18 +75,26 @@ pub enum Failure {
     Redirects,
     TooLarge,
     NotMcp,
+    /// What an API says about itself can't be used, and why.
+    Description(&'static str),
+    /// Nothing was asked, because there's too much going on here.
+    Busy(&'static str),
     Status(u16),
     /// The server answered, and turned this down in its own words.
     Refused(String),
 }
 
-/// An open connection to a server, closed when it's dropped.
+/// An open connection to a server, closed when it's dropped, or an API that's ready to use.
 pub struct Session {
-    running: RunningService<RoleClient, ClientConfig>,
-    meter: Meter,
+    way: Way,
     /// The token it was opened with, to say which one was turned down.
     token: Option<String>,
     pub tools: Vec<Offered>,
+}
+
+enum Way {
+    Mcp(Box<RunningService<RoleClient, ClientConfig>>, Meter),
+    Api(Api),
 }
 
 /// What a tool sent back, for the model to read.
@@ -144,8 +154,7 @@ impl Session {
             .map_err(|error| read_error(&error))?;
 
         Ok(Self {
-            running,
-            meter,
+            way: Way::Mcp(Box::new(running), meter),
             token: match credential {
                 Credential::Bearer(token) => Some(token.clone()),
                 _ => None,
@@ -154,18 +163,36 @@ impl Session {
         })
     }
 
+    /// An API, with the tools its description makes. Nothing is sent before one is used.
+    pub fn of_api(api: Api, tools: Vec<Offered>) -> Self {
+        Self {
+            way: Way::Api(api),
+            token: None,
+            tools,
+        }
+    }
+
     pub fn token(&self) -> Option<&str> {
         self.token.as_deref()
     }
 
     pub async fn call(&self, tool: &str, arguments: JsonObject) -> Result<Returned, Failure> {
+        let (running, meter) = match &self.way {
+            Way::Mcp(running, meter) => (running, meter),
+            Way::Api(api) => {
+                let offered = self.tools.iter().find(|offered| offered.name == tool);
+                let operation = offered.and_then(|offered| offered.operation.as_ref());
+
+                return api.call(operation.ok_or(Failure::NotMcp)?, &arguments).await;
+            }
+        };
         let request = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
-        self.meter.reset();
+        meter.reset();
 
         let answer = tokio::select! {
             biased;
-            () = self.meter.overflowed() => return Err(Failure::TooLarge),
-            answer = self.running.call_tool_once(request) => answer.map_err(|error| read_error(&error))?,
+            () = meter.overflowed() => return Err(Failure::TooLarge),
+            answer = running.call_tool_once(request) => answer.map_err(|error| read_error(&error))?,
             () = tokio::time::sleep(CALL_TIMEOUT) => return Err(Failure::TimedOut),
         };
 
@@ -187,7 +214,7 @@ impl Session {
 }
 
 impl Credential {
-    fn header(&self) -> Result<Option<(HeaderName, HeaderValue)>, Failure> {
+    pub fn header(&self) -> Result<Option<(HeaderName, HeaderValue)>, Failure> {
         let (name, value) = match self {
             Self::None => return Ok(None),
             Self::Bearer(token) => (AUTHORIZATION, format!("Bearer {token}")),
@@ -226,7 +253,7 @@ impl Failure {
     /// Say what went wrong, to the owner or to the nano. `name` is what the owner calls the server.
     pub fn explain(&self, name: &str) -> String {
         match self {
-            Self::Address(reason) => (*reason).to_owned(),
+            Self::Address(reason) | Self::Description(reason) | Self::Busy(reason) => (*reason).to_owned(),
             Self::NeedsSignIn => format!("{name} needs you to sign in again."),
             Self::NeedsMore(_) => format!(
                 "{name} doesn't allow this with the current sign-in. Sign in again, or use a token that may do more."

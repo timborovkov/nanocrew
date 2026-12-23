@@ -7,6 +7,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::actions::app_offers::offered_app;
 use crate::actions::deliveries::CUT_SHORT;
 use crate::actions::groups;
 use crate::actions::people::Writer;
@@ -81,6 +82,17 @@ pub struct ToolUse {
     pub denied: bool,
     /// Whether it was for someone else, and what it says is only for them.
     pub private: bool,
+    /// What's left of a card with an app on it, for anyone who can't connect that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offered: Option<Offered>,
+}
+
+/// An app that someone else can connect.
+#[derive(Debug, Clone, Serialize)]
+pub struct Offered {
+    name: String,
+    /// Whose turn it is.
+    person: String,
 }
 
 impl ToolUse {
@@ -318,13 +330,14 @@ pub struct Transcript {
 
 static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 
-/// A skill is its owner's, so its steps are too.
-const SKILL_TOOLS: [&str; 3] = ["use_skill", "save_skill", "change_skill"];
+/// A skill is its owner's, so its steps are too. Only whoever was offered an app can connect it, and the
+/// answer to that may say what they have connected.
+const PERSONAL_TOOLS: [&str; 4] = ["use_skill", "save_skill", "change_skill", "offer_app"];
 
 /// Whether everyone who uses a nano may see what one call was given and what came of it, and not only
 /// the person it worked for.
 pub fn is_public(tool: &str, answered: bool, denied: bool) -> bool {
-    !is_connected(tool) && !SKILL_TOOLS.contains(&tool) && answered && !denied
+    !is_connected(tool) && !PERSONAL_TOOLS.contains(&tool) && answered && !denied
 }
 
 /// What others see a tool called. Which connection it's from is only for whoever has that.
@@ -344,17 +357,25 @@ impl ToolUse {
             failed: false,
             denied: false,
             private: false,
+            offered: None,
         }
     }
 
     /// What someone other than its run's person gets to see. What was done on the computer is there for
     /// everyone, but not what was only asked for, and never what went to or came from a connected server.
-    fn for_others(self) -> Self {
+    /// `person` is who it was for, if there's a name to go by.
+    fn for_others(self, person: Option<&str>) -> Self {
         if is_public(&self.tool, self.output.is_some(), self.denied) {
             return self;
         }
 
         Self {
+            offered: person.and_then(|person| {
+                Some(Offered {
+                    name: offered_app(&self.tool, self.output.as_ref()?)?.name.to_owned(),
+                    person: person.to_owned(),
+                })
+            }),
             tool: name_for_others(&self.tool).to_owned(),
             arguments: json!({}),
             output: self.output.map(|_| ToolOutput::text("")),
@@ -412,7 +433,7 @@ impl Draft {
     /// The part of it that this person may see.
     pub fn seen_by(mut self, person: Person) -> Self {
         if self.person != Some(person) {
-            self.tools = self.tools.into_iter().map(ToolUse::for_others).collect();
+            self.tools = self.tools.into_iter().map(|used| used.for_others(None)).collect();
         }
 
         self
@@ -730,7 +751,7 @@ impl Transcript {
     ) -> Vec<Entry> {
         let mut hidden = hidden.iter().peekable();
         let mut entries = Vec::new();
-        let mut of_others = HashSet::new();
+        let mut of_others = HashMap::new();
 
         for saved in self.messages.iter().filter(|saved| !saved.set_aside) {
             while let Some(runs) = hidden.next_if(|runs| saved.asked_by().is_some_and(|run_id| run_id > runs.newest)) {
@@ -744,8 +765,8 @@ impl Transcript {
 
             saved.show(said, other.as_deref(), files, quotes, &mut entries);
 
-            if other.is_some() {
-                of_others.extend(before..entries.len());
+            if let Some(other) = other {
+                of_others.extend((before..entries.len()).map(|index| (index, other.clone())));
             }
         }
 
@@ -765,7 +786,7 @@ impl Transcript {
     ) -> Vec<(Timestamp, Entry)> {
         let mut entries = Vec::new();
         let mut times = Vec::new();
-        let mut of_others = HashSet::new();
+        let mut of_others = HashMap::new();
         // What it said along with a call stays behind when the call moves, and isn't the answer...
         let last_of_run: HashMap<_, _> = self.messages.iter().map(|saved| (saved.run_id, saved.id)).collect();
         let is_answer = |saved: &Saved| {
@@ -791,8 +812,8 @@ impl Transcript {
 
             saved.show(&saved.said, None, &HashMap::new(), &HashMap::new(), &mut entries);
 
-            if other.is_some() {
-                of_others.extend(times.len()..entries.len());
+            if let Some(other) = other {
+                of_others.extend((times.len()..entries.len()).map(|index| (index, other.clone())));
             }
 
             times.resize(entries.len(), saved.at);
@@ -1048,13 +1069,13 @@ async fn not_shown(nano: &Nano, shown: Vec<u64>) -> laravel::Result<Vec<Hidden>>
 
 /// Leave out what these entries say that's only for whoever they were for. Only once all of them are
 /// there, because it depends on how each call ended.
-fn for_viewer(entries: Vec<Entry>, of_others: &HashSet<usize>) -> Vec<Entry> {
+fn for_viewer(entries: Vec<Entry>, of_others: &HashMap<usize, String>) -> Vec<Entry> {
     entries
         .into_iter()
         .enumerate()
-        .map(|(index, entry)| match entry {
-            Entry::Used(used) if of_others.contains(&index) => Entry::Used(used.for_others()),
-            entry => entry,
+        .map(|(index, entry)| match (entry, of_others.get(&index)) {
+            (Entry::Used(used), Some(person)) => Entry::Used(used.for_others(Some(person))),
+            (entry, _) => entry,
         })
         .collect()
 }

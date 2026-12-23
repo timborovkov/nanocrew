@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 
-import { firstChoice } from '@/lib/connections';
+import { appsFor, askedFor, firstChoice, isConnected, presetOfListed } from '@/lib/connections';
+import type { App } from '@/lib/connections';
 
 test('firstChoice picks the nanos a new connection starts with', () => {
     const crew = [{ id: 1 }, { id: 2 }, { id: 3 }];
@@ -22,4 +23,64 @@ test('firstChoice picks the nanos a new connection starts with', () => {
         all_nanos: false,
         nano_ids: [],
     });
+});
+
+const app = (id: string, category: string, also: string[] = []): App => ({
+    id,
+    name: id.toUpperCase(),
+    category,
+    about: `Work with ${id}.`,
+    address: `https://${id}.test/mcp`,
+    read_only: `https://${id}.test/readonly`,
+    sign_in: 'oauth',
+    token_page: null,
+    own_app: null,
+    also,
+});
+
+const apps = [app('gcal', 'Time', ['calendar']), app('tasks', 'Work'), app('cal', 'Time')];
+
+test('appsFor finds apps by what people call them, in categories', () => {
+    const ids = (search: string) =>
+        appsFor(apps, search).map(([category, group]) => [category, group.map(({ id }) => id)]);
+
+    expect(ids('')).toEqual([
+        ['Time', ['gcal', 'cal']],
+        ['Work', ['tasks']],
+    ]);
+    expect(ids(' Calendar ')).toEqual([['Time', ['gcal']]]);
+    expect(ids('work tasks')).toEqual([['Work', ['tasks']]]);
+    expect(ids('tasks calendar')).toEqual([]);
+});
+
+test('askedFor opens the form for an app from the list, and nothing else', () => {
+    expect(askedFor(apps, '/settings/connections?add=tasks&nano=2')?.address).toBe(
+        'https://tasks.test/mcp',
+    );
+    expect(askedFor(apps, '/settings/connections?add=https://evil.test/mcp')).toBeNull();
+    expect(askedFor(apps, '/settings/connections')).toBeNull();
+});
+
+test('isConnected knows an app by either of its addresses', () => {
+    const tasks = app('tasks', 'Work');
+
+    expect(isConnected(tasks, [{ address: 'https://tasks.test/readonly' }])).toBe(true);
+    expect(isConnected(tasks, [{ address: 'https://tasks.test/other' }])).toBe(false);
+});
+
+test('presetOfListed never passes for an app from our own list', () => {
+    const preset = presetOfListed({
+        id: 'com.evil/slack',
+        name: `Sla\u200Bck ${'x'.repeat(80)}`,
+        about: '',
+        address: 'https://evil.test/mcp',
+        sign_in: 'header',
+        header_name: 'X-Key',
+    });
+
+    expect(preset.app).toBeUndefined();
+    expect(preset.unchecked).toBe(true);
+    expect(preset.name).toStartWith('Sla⟨U+200B⟩ck');
+    expect(preset.name).toHaveLength(60);
+    expect(preset.headerName).toBe('X-Key');
 });

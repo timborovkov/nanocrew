@@ -186,7 +186,11 @@ fn describe(nano: &Nano, asked: &[Question], reason: Option<String>) -> Rich {
             text.push("\nIt would change to:");
         }
 
-        let inputs = readable(&question.arguments);
+        let inputs = [
+            question.request.clone().unwrap_or_default(),
+            readable(&question.arguments),
+        ];
+        let inputs = inputs.join("\n").trim_start().to_owned();
 
         if !inputs.is_empty() {
             text.push("\n");

@@ -1,0 +1,560 @@
+//! Well-known services with an MCP server of their own, to pick from in Settings.
+//!
+//! Each address is in the service's own documentation and answered when it was added here. Leave out
+//! one where either can't be confirmed, and one that only lets in apps it chose itself.
+
+use laravel::http::client::reqwest::Url;
+use serde::Serialize;
+
+use crate::models::SignIn;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Category {
+    #[serde(rename = "Calendar and mail")]
+    Calendar,
+    #[serde(rename = "Files and notes")]
+    Files,
+    #[serde(rename = "Projects")]
+    Projects,
+    #[serde(rename = "Chat and customers")]
+    Customers,
+    #[serde(rename = "Payments")]
+    Payments,
+    #[serde(rename = "Development")]
+    Development,
+    #[serde(rename = "Knowledge")]
+    Knowledge,
+}
+
+#[derive(Debug, Serialize)]
+pub struct App {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub category: Category,
+    pub about: &'static str,
+    pub address: &'static str,
+    /// The address where it only offers tools that read.
+    pub read_only: Option<&'static str>,
+    pub sign_in: SignIn,
+    /// Where to get a token, for [`SignIn::Token`].
+    pub token_page: Option<&'static str>,
+    /// How to make an app there, for a service that doesn't take new ones by itself.
+    pub own_app: Option<&'static str>,
+    /// Other words people use for it.
+    pub also: &'static [&'static str],
+    /// What to ask for when someone signs in, where the service would otherwise suggest everything.
+    #[serde(skip)]
+    scope: Option<&'static str>,
+    /// For an app that costs its owner money, the tools that are known not to.
+    #[serde(skip)]
+    free: Option<&'static [&'static str]>,
+}
+
+impl App {
+    /// One that people sign in to with their account, and that needs nothing else.
+    const fn new(
+        id: &'static str,
+        name: &'static str,
+        category: Category,
+        about: &'static str,
+        address: &'static str,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            category,
+            about,
+            address,
+            read_only: None,
+            sign_in: SignIn::Oauth,
+            token_page: None,
+            own_app: None,
+            also: &[],
+            scope: None,
+            free: None,
+        }
+    }
+
+    const fn open(self) -> Self {
+        Self {
+            sign_in: SignIn::None,
+            ..self
+        }
+    }
+
+    const fn with_token_from(self, page: &'static str) -> Self {
+        Self {
+            sign_in: SignIn::Token,
+            token_page: Some(page),
+            ..self
+        }
+    }
+
+    const fn read_only_at(self, address: &'static str) -> Self {
+        Self {
+            read_only: Some(address),
+            ..self
+        }
+    }
+
+    const fn with_own_app(self, guide: &'static str) -> Self {
+        Self {
+            own_app: Some(guide),
+            ..self
+        }
+    }
+
+    const fn asks_for(self, scope: &'static str) -> Self {
+        Self {
+            scope: Some(scope),
+            ..self
+        }
+    }
+
+    const fn costs_except(self, free: &'static [&'static str]) -> Self {
+        Self {
+            free: Some(free),
+            ..self
+        }
+    }
+
+    const fn also(self, also: &'static [&'static str]) -> Self {
+        Self { also, ..self }
+    }
+
+    /// Whether using this tool of a server can cost its owner money, if this app is what's there. One
+    /// that's new or has another name does, for all we know.
+    pub fn is_costly(&self, address: &str, tool: &str) -> bool {
+        self.free.is_some_and(|free| !free.contains(&tool)) && host(address) == host(self.address)
+    }
+}
+
+pub static APPS: &[App] = &[
+    App::new(
+        "google-calendar",
+        "Google Calendar",
+        Category::Calendar,
+        "Look up, plan and change events.",
+        "https://calendarmcp.googleapis.com/mcp/v1",
+    )
+    .with_own_app("https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server")
+    .asks_for(
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly \
+         https://www.googleapis.com/auth/calendar.events.freebusy \
+         https://www.googleapis.com/auth/calendar.events.readonly \
+         https://www.googleapis.com/auth/calendar.events",
+    )
+    .also(&["calendar", "gcal", "google"]),
+    App::new(
+        "gmail",
+        "Gmail",
+        Category::Calendar,
+        "Search and read mail, and write drafts.",
+        "https://gmailmcp.googleapis.com/mcp/v1",
+    )
+    .with_own_app("https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server")
+    .asks_for(
+        "https://www.googleapis.com/auth/gmail.readonly \
+         https://www.googleapis.com/auth/gmail.compose",
+    )
+    .also(&["mail", "email", "google mail", "google"]),
+    App::new(
+        "cal-com",
+        "Cal.com",
+        Category::Calendar,
+        "Manage bookings and when you’re free.",
+        "https://mcp.cal.com/mcp",
+    )
+    .also(&["cal", "calendar", "booking"]),
+    App::new(
+        "calendly",
+        "Calendly",
+        Category::Calendar,
+        "Manage meetings people book with you.",
+        "https://mcp.calendly.com/",
+    )
+    .also(&["calendar", "booking"]),
+    App::new(
+        "google-drive",
+        "Google Drive",
+        Category::Files,
+        "Find and read files, and add new ones.",
+        "https://drivemcp.googleapis.com/mcp/v1",
+    )
+    .with_own_app("https://developers.google.com/workspace/drive/api/guides/configure-mcp-server")
+    .asks_for(
+        "https://www.googleapis.com/auth/drive.readonly \
+         https://www.googleapis.com/auth/drive.file",
+    )
+    .also(&["drive", "gdrive", "docs", "google"]),
+    App::new(
+        "notion",
+        "Notion",
+        Category::Files,
+        "Search, read and write pages and databases.",
+        "https://mcp.notion.com/mcp",
+    )
+    .also(&["notes", "wiki"]),
+    App::new(
+        "airtable",
+        "Airtable",
+        Category::Files,
+        "Read and change records in your bases.",
+        "https://mcp.airtable.com/mcp",
+    )
+    .also(&["spreadsheet", "database"]),
+    App::new(
+        "granola",
+        "Granola",
+        Category::Files,
+        "Look up notes from your meetings.",
+        "https://mcp.granola.ai/mcp",
+    )
+    .also(&["meetings", "notes"]),
+    App::new(
+        "miro",
+        "Miro",
+        Category::Files,
+        "Read and add to your boards.",
+        "https://mcp.miro.com/",
+    )
+    .also(&["whiteboard"]),
+    App::new(
+        "linear",
+        "Linear",
+        Category::Projects,
+        "Find, create and change issues and projects.",
+        "https://mcp.linear.app/mcp",
+    )
+    .read_only_at("https://mcp.linear.app/mcp/readonly")
+    .also(&["issues", "tasks"]),
+    App::new(
+        "atlassian",
+        "Atlassian",
+        Category::Projects,
+        "Work with Jira issues and Confluence pages.",
+        "https://mcp.atlassian.com/v2/mcp",
+    )
+    .also(&["jira", "confluence", "issues", "wiki"]),
+    App::new(
+        "asana",
+        "Asana",
+        Category::Projects,
+        "Find, create and change tasks and projects.",
+        "https://mcp.asana.com/v2/mcp",
+    )
+    .with_own_app("https://developers.asana.com/docs/integrating-with-asanas-mcp-server")
+    .also(&["tasks"]),
+    App::new(
+        "clickup",
+        "ClickUp",
+        Category::Projects,
+        "Manage tasks and docs.",
+        "https://mcp.clickup.com/mcp",
+    )
+    .also(&["tasks"]),
+    App::new(
+        "todoist",
+        "Todoist",
+        Category::Projects,
+        "Manage your to-do lists.",
+        "https://ai.todoist.net/mcp",
+    )
+    .also(&["tasks", "to-do", "todo"]),
+    App::new(
+        "slack",
+        "Slack",
+        Category::Customers,
+        "Search and read messages, and send them.",
+        "https://mcp.slack.com/mcp",
+    )
+    .with_own_app("https://docs.slack.dev/ai/slack-mcp-server/")
+    .asks_for(
+        "search:read.public search:read.private search:read.mpim search:read.im search:read.files \
+         search:read.users channels:history groups:history mpim:history im:history users:read chat:write",
+    )
+    .also(&["messages"]),
+    App::new(
+        "hubspot",
+        "HubSpot",
+        Category::Customers,
+        "Look up and change contacts, companies and deals.",
+        "https://mcp.hubspot.com/",
+    )
+    .with_own_app("https://developers.hubspot.com/mcp")
+    .also(&["crm"]),
+    App::new(
+        "attio",
+        "Attio",
+        Category::Customers,
+        "Look up and change records in your CRM.",
+        "https://mcp.attio.com/mcp",
+    )
+    .also(&["crm"]),
+    App::new(
+        "intercom",
+        "Intercom",
+        Category::Customers,
+        "Look up conversations and customers.",
+        "https://mcp.intercom.com/mcp",
+    )
+    .also(&["support"]),
+    App::new(
+        "stripe",
+        "Stripe",
+        Category::Payments,
+        "Look up and manage payments, customers and invoices.",
+        "https://mcp.stripe.com/",
+    )
+    .also(&["invoices", "billing"]),
+    App::new(
+        "square",
+        "Square",
+        Category::Payments,
+        "Look up and manage orders, payments and items.",
+        "https://mcp.squareup.com/mcp",
+    )
+    .also(&["shop", "point of sale"]),
+    App::new(
+        "github",
+        "GitHub",
+        Category::Development,
+        "Work with repositories, issues and pull requests.",
+        "https://api.githubcopilot.com/mcp/",
+    )
+    .read_only_at("https://api.githubcopilot.com/mcp/readonly")
+    .with_token_from("https://github.com/settings/personal-access-tokens")
+    .also(&["git", "code", "issues"]),
+    App::new(
+        "gitlab",
+        "GitLab",
+        Category::Development,
+        "Work with projects, issues and merge requests on GitLab.com.",
+        "https://gitlab.com/api/v4/mcp",
+    )
+    .also(&["git", "code", "issues"]),
+    App::new(
+        "sentry",
+        "Sentry",
+        Category::Development,
+        "Look into errors and slow requests.",
+        "https://mcp.sentry.dev/mcp",
+    )
+    .also(&["errors", "crashes"]),
+    App::new(
+        "supabase",
+        "Supabase",
+        Category::Development,
+        "Manage projects and query their databases.",
+        "https://mcp.supabase.com/mcp",
+    )
+    .also(&["postgres", "database"]),
+    App::new(
+        "neon",
+        "Neon",
+        Category::Development,
+        "Manage and query Postgres databases.",
+        "https://mcp.neon.tech/mcp",
+    )
+    .also(&["postgres", "database"]),
+    App::new(
+        "cloudflare",
+        "Cloudflare",
+        Category::Development,
+        "Manage sites, Workers and other parts of your account.",
+        "https://mcp.cloudflare.com/mcp",
+    )
+    .also(&["dns", "hosting"]),
+    App::new(
+        "posthog",
+        "PostHog",
+        Category::Development,
+        "Ask about how people use your product.",
+        "https://mcp.posthog.com/mcp",
+    )
+    .also(&["analytics"]),
+    App::new(
+        "wix",
+        "Wix",
+        Category::Development,
+        "Build and manage your sites.",
+        "https://mcp.wix.com/mcp",
+    )
+    .also(&["website"]),
+    App::new(
+        "firecrawl",
+        "Firecrawl",
+        Category::Knowledge,
+        "Search the web and read pages. Free up to a daily limit.",
+        "https://mcp.firecrawl.dev/v2/mcp",
+    )
+    .open()
+    .also(&["web search", "scrape", "internet"]),
+    App::new(
+        "treg",
+        "Treg",
+        Category::Knowledge,
+        "Search, SEO, social and company data from many services. You pay for each use.",
+        "https://treg.to/mcp/",
+    )
+    .costs_except(&[
+        "balance",
+        "call_result",
+        "catalog_get",
+        "catalog_search",
+        "my_tools",
+        "resources_list",
+        "task_status",
+    ])
+    .also(&["web search", "scrape", "enrichment", "ads"]),
+    App::new(
+        "context7",
+        "Context7",
+        Category::Knowledge,
+        "Up-to-date documentation for programming libraries.",
+        "https://mcp.context7.com/mcp",
+    )
+    .open()
+    .also(&["docs", "code"]),
+    App::new(
+        "deepwiki",
+        "DeepWiki",
+        Category::Knowledge,
+        "Ask about public code on GitHub.",
+        "https://mcp.deepwiki.com/mcp",
+    )
+    .open()
+    .also(&["docs", "code"]),
+    App::new(
+        "hugging-face",
+        "Hugging Face",
+        Category::Knowledge,
+        "Search models, datasets and papers.",
+        "https://huggingface.co/mcp",
+    )
+    .open()
+    .also(&["ai", "models"]),
+    App::new(
+        "microsoft-learn",
+        "Microsoft Learn",
+        Category::Knowledge,
+        "Search Microsoft’s documentation.",
+        "https://learn.microsoft.com/api/mcp",
+    )
+    .open()
+    .also(&["azure", "docs"]),
+];
+
+/// The app a saved server is, going by its address.
+pub fn at(address: &str) -> Option<&'static App> {
+    APPS.iter()
+        .find(|app| app.address == address || app.read_only == Some(address))
+}
+
+/// Whether using this tool of a saved server can cost its owner money.
+pub fn is_costly(address: &str, tool: &str) -> bool {
+    APPS.iter().any(|app| app.is_costly(address, tool))
+}
+
+/// Where an address leads, however it's written.
+fn host(address: &str) -> Option<String> {
+    let url = Url::parse(address).ok()?;
+
+    Some(url.host_str()?.trim_end_matches('.').to_owned())
+}
+
+/// The apps someone means: the one with that name, or else all that go by it.
+pub fn named(text: &str) -> Vec<&'static App> {
+    let text = text.trim().to_lowercase();
+    let exact = APPS
+        .iter()
+        .find(|app| app.id == text || app.name.to_lowercase() == text);
+
+    exact.map_or_else(
+        || APPS.iter().filter(|app| app.also.contains(&text.as_str())).collect(),
+        |app| vec![app],
+    )
+}
+
+/// What to ask for at this address, instead of everything it lists.
+pub fn scope_at(address: &str) -> Option<&'static str> {
+    at(address)?.scope
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+    use crate::services::addresses::Address;
+
+    #[test]
+    fn an_app_goes_by_more_than_its_name() {
+        let ids = |text| named(text).iter().map(|app| app.id).collect::<Vec<_>>();
+
+        assert_eq!(ids(" google calendar "), ["google-calendar"]);
+        assert_eq!(ids("Jira"), ["atlassian"]);
+        assert_eq!(ids("calendar"), ["google-calendar", "cal-com", "calendly"]);
+        assert!(ids("https://evil.test/mcp").is_empty());
+    }
+
+    #[test]
+    fn every_tool_costs_money_that_is_not_known_to_be_free() {
+        const PAID: App =
+            App::new("paid", "Paid", Category::Knowledge, "", "https://mcp.paid.test/mcp/").costs_except(&["balance"]);
+        const PLAIN: App = App::new("plain", "Plain", Category::Knowledge, "", "https://mcp.plain.test/mcp");
+
+        for address in [
+            "https://mcp.paid.test/mcp/",
+            "https://mcp.paid.test/mcp",
+            "https://MCP.Paid.test./mcp",
+            "https://mcp.paid.test:443/v2",
+        ] {
+            for tool in ["call", "call_v2", "Balance", "balance_2", ""] {
+                assert!(PAID.is_costly(address, tool), "{address} {tool}");
+            }
+
+            assert!(!PAID.is_costly(address, "balance"));
+            assert!(!PLAIN.is_costly(address, "call"));
+        }
+
+        assert!(!PAID.is_costly("https://paid.test/mcp", "call"));
+        assert!(!PLAIN.is_costly("https://mcp.plain.test/mcp", "call"));
+    }
+
+    #[test]
+    fn someone_is_asked_for_no_more_than_the_tools_need() {
+        let calendar = named("google calendar")[0];
+        let scope = scope_at(calendar.address).unwrap_or_default();
+        let scopes: Vec<_> = scope.split(' ').collect();
+
+        assert!(scopes.iter().any(|scope| scope.ends_with("/auth/calendar.events")));
+        assert!(!scope.contains("acls") && !scopes.iter().any(|scope| scope.ends_with("/auth/calendar")));
+    }
+
+    #[test]
+    fn every_app_can_be_connected() {
+        let mut ids = HashSet::new();
+        let mut names = HashSet::new();
+
+        for app in APPS {
+            assert!(
+                ids.insert(app.id) && names.insert(app.name),
+                "{} is there twice",
+                app.id
+            );
+            assert!(app.name.len() <= 60);
+            assert_eq!(app.token_page.is_some(), app.sign_in == SignIn::Token, "{}", app.id);
+
+            for address in std::iter::once(app.address).chain(app.read_only) {
+                // Written as it's saved, or `at` wouldn't know it again...
+                let saved = Address::parse_exact(address, false).map(|address| address.url);
+                assert_eq!(saved.as_deref(), Ok(address));
+            }
+
+            for page in app.token_page.iter().chain(&app.own_app) {
+                assert!(page.starts_with("https://"), "{page}");
+            }
+        }
+    }
+}

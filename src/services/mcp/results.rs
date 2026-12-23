@@ -41,7 +41,7 @@ fn read_block(block: &ContentBlock) -> String {
     }
 }
 
-fn cut(text: &str) -> String {
+pub fn cut(text: &str) -> String {
     let Some((end, _)) = text.char_indices().nth(MAX_RESULT_CHARS) else {
         return text.to_owned();
     };
