@@ -1307,11 +1307,7 @@ async fn a_site_to_ask_about_is_asked_about_even_after_a_visit(app: Application)
 
         start_slow_step(&nano, &sandbox).await?;
         rule(&user, RuleKind::Site, "example.com", Effect::Ask).await?;
-        Nano::query()
-            .filter(Nano::id.eq(nano.id))
-            .update()
-            .approval_mode(ApprovalMode::Auto)
-            .await?;
+        nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Auto)).await?;
         sandbox.finish_command();
         settle(&nano).await?;
 
