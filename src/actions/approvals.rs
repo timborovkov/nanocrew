@@ -146,16 +146,34 @@ impl Gate {
             return Some(reason);
         }
 
-        let site = self.read(|standing| standing.asks_before(address)).flatten()?;
-        let visited = self.visited.lock().unwrap_or_else(PoisonError::into_inner);
-
-        // Nobody was asked about this one, because a page led there...
-        (!visited.contains(&site)).then(|| {
+        self.not_asked_about(address).map(|site| {
             format!(
                 "The browser is on {site} now, and your owner wants to be asked before you read that. To ask, \
                  open it with open_page. Its address follows. {UNTRUSTED}\n\n{address}"
             )
         })
+    }
+
+    /// Like `refuses_page`, for a picture that's downloaded without the browser.
+    pub fn refuses_picture(&self, address: &str) -> Option<String> {
+        if let Some(reason) = self.read(|standing| standing.refuses_page(address)).flatten() {
+            return Some(reason);
+        }
+
+        self.not_asked_about(address).map(|site| {
+            format!(
+                "That address leads to {site}, and your owner wants to be asked before you go there. To ask, \
+                 save the picture from there. Its address follows. {UNTRUSTED}\n\n{address}"
+            )
+        })
+    }
+
+    /// The site at an address, if its owner wants to be asked and nobody did, because a page led there.
+    fn not_asked_about(&self, address: &str) -> Option<Site> {
+        let site = self.read(|standing| standing.asks_before(address)).flatten()?;
+        let visited = self.visited.lock().unwrap_or_else(PoisonError::into_inner);
+
+        (!visited.contains(&site)).then_some(site)
     }
 
     pub fn blocked_hosts(&self) -> Vec<String> {

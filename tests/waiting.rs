@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::skills::{self, Contents};
-use app::actions::{approvals, chats, routine_runs, routines, runs, unread_tools};
+use app::actions::{approvals, chats, routine_runs, routines, runs, unread_tools, waiting};
 use app::models::{
     ApprovalMode, Effect, ModelConnection, Nano, Provider, RuleKind, Run, RunStatus, Skill, Trigger, User,
 };
@@ -1573,12 +1573,20 @@ async fn a_routines_takeover_expires_unless_its_owner_is_at_it(app: Application)
     let control = laravel::resolve::<Runner>().await?.reserve(nano.id);
     app.tick("expire-approvals").await?;
     assert_eq!(statuses(&nano).await?, [RunStatus::Waiting]);
+
+    // After a restart, a run that was cut off still says that it's running...
+    runs::enqueue(&nano, Trigger::Message, "Sleep").await?;
+    db::query!("UPDATE runs SET status = 'running' WHERE nano_id = {nano.id} AND prompt = 'Sleep'")
+        .statement()
+        .await?;
+    app.tick("expire-approvals").await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting, RunStatus::Running]);
     drop(control);
 
     // Being busy with something else is no reason to keep it any longer...
     set_mode(&nano, ApprovalMode::Never).await?;
-    runs::enqueue(&nano, Trigger::Message, "Sleep").await?;
-    wait_until("the command", async || sandbox.is_running(&nano.sandbox).await).await?;
+    app.tick("recover-runs").await?;
+    wait_until("the command", async || Ok(!sandbox.commands().is_empty())).await?;
     app.tick("expire-approvals").await?;
     assert_eq!(statuses(&nano).await?, [RunStatus::Queued, RunStatus::Running]);
 
@@ -1586,6 +1594,70 @@ async fn a_routines_takeover_expires_unless_its_owner_is_at_it(app: Application)
     settle(&nano).await?;
     assert_eq!(statuses(&nano).await?, [RunStatus::Completed; 2]);
     assert!(!chat(&nano).await?.to_string().contains("gave the browser back"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_yes_to_a_click_is_strict_once_its_owner_had_the_browser(app: Application) -> laravel::Result<()> {
+    let item = |id: u8| Page {
+        address: format!("https://example.com/items/{id}"),
+        title: "Item".to_owned(),
+        controls: "- button \"Delete\" [ref=e1]".to_owned(),
+        text: String::new(),
+        note: None,
+        dismissed: None,
+    };
+
+    for (case, moves) in [
+        ("left alone", true),
+        ("taken", true),
+        ("taken", false),
+        ("taken and set aside", true),
+        ("taken before", true),
+        ("in one step", true),
+    ] {
+        let sandbox = app.swap(Sandbox::fake_with_browser());
+        let (user, nano) = nano().await?;
+        let mut asks = vec![call(
+            "click",
+            &json!({ "site": "https://example.com", "target": "e1", "label": "Delete" }),
+        )];
+
+        if case == "in one step" {
+            let mut takeover = call("request_takeover", &json!({ "reason": "Look." }));
+            takeover.0["id"] = json!("other");
+            asks.insert(0, takeover);
+        }
+
+        let (_http, _) = provider(vec![answers(&asks, "tool_use"), says("One."), says("Two.")]);
+        sandbox.show_page(item(1));
+
+        // It only counts for what was asked before...
+        if case == "taken before" {
+            waiting::browser_taken(&nano).await?;
+        }
+
+        say(&nano, "Delete it").await?;
+        let card = chat(&nano).await?["cards"][0].clone();
+
+        if case.starts_with("taken") && case != "taken before" {
+            waiting::browser_taken(&nano).await?;
+        }
+
+        if case == "taken and set aside" {
+            say(&nano, "Hello").await?;
+        }
+
+        sandbox.show_page(item(if moves { 2 } else { 1 }));
+        answer(&app, &user, &nano, &card, true).await.assert_redirect();
+        settle(&nano).await?;
+
+        let after = chat(&nano).await?.to_string();
+        let refused = after.contains("Read the page again before");
+        let strict = !matches!(case, "left alone" | "taken before");
+        assert_eq!(refused, strict && moves, "{case}, {moves}: {after}");
+    }
 
     Ok(())
 }

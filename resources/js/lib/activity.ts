@@ -1,4 +1,5 @@
 import { cardOf } from '@/lib/approvals';
+import { savedPage } from '@/lib/pages';
 import { describeTool } from '@/lib/tools';
 import type { Card, Entry, HiddenRuns, Question, Said, ToolUse, Work } from '@/lib/types';
 
@@ -218,7 +219,7 @@ function latestCalls(entries: Entry[]): Set<Entry> {
 
 /** Whether a call simply went well. Everything else is something its owner should see. */
 function isPlain(use: ToolUse): boolean {
-    if (!use.output || use.failed || use.denied) {
+    if (!use.output || use.failed || use.denied || savedPage(use) !== undefined) {
         return false;
     }
 

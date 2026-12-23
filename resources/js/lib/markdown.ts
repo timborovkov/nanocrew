@@ -91,10 +91,51 @@ function withoutHalfTable(block: string): string {
 
 /** Show a link's text until its address is complete, and nothing of a half-written image. */
 function withoutHalfLink(block: string): string {
-    return block
-        .replace(/!\[[^\]\n]*(?:\](?:\([^)\n]*)?)?$/, '')
-        .replace(/\[([^\]\n]*)\]\([^)\n]*$/, '$1')
-        .replace(/!$/, '');
+    const start = block.lastIndexOf('\n') + 1;
+    let line = block.slice(start);
+    const image = findHalf('![', line);
+
+    if (image) {
+        line = line.slice(0, image.start);
+    }
+
+    const link = findHalf('[', line);
+
+    if (link?.hasAddress) {
+        line = line.slice(0, link.start) + line.slice(link.start + 1, link.end);
+    }
+
+    return block.slice(0, start) + line.replace(/!$/, '');
+}
+
+interface Half {
+    start: number;
+    /** Where its text ends. */
+    end: number;
+    hasAddress: boolean;
+}
+
+/**
+ * The first link or image in a line that isn't complete. It's found bracket by bracket, because a
+ * pattern would read the rest of the line again for every bracket that a model writes.
+ */
+function findHalf(opening: '[' | '![', line: string): Half | undefined {
+    const lastClosed = line.lastIndexOf(')');
+    let from = 0;
+
+    for (const text of line.split(']')) {
+        const end = from + text.length;
+        const hasAddress = line[end + 1] === '(' && end > lastClosed;
+        const start = text.indexOf(opening);
+
+        if (start !== -1 && (hasAddress || end >= line.length - 1)) {
+            return { start: from + start, end, hasAddress };
+        }
+
+        from = end + 1;
+    }
+
+    return undefined;
 }
 
 const LONG_RUN = '`'.repeat(100);

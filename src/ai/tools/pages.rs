@@ -1,0 +1,218 @@
+use laravel::ai::{self, ToolContext};
+use laravel::container::Inject;
+use laravel::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::actions::pages::{self, Content, Edit};
+use crate::actions::pictures;
+use crate::ai::NanoAgent;
+use crate::models::{NewBlock, Page};
+use crate::services::sandbox::Sandbox;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
+#[serde(rename_all = "snake_case")]
+pub enum EditKind {
+    /// Put `blocks` in place of the block.
+    Replace,
+    /// Add `blocks` below the block, or at the top of the page if its number is 0.
+    InsertAfter,
+    /// Take the block away.
+    Remove,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ai::Schema)]
+pub struct BlockEdit {
+    /// The block's number from look_at_page. Every edit goes by those numbers, whatever the others do.
+    pub block: usize,
+    pub action: EditKind,
+    pub blocks: Option<Vec<NewBlock>>,
+}
+
+/// Make a page: a report, a dashboard, a status board or anything else your owner will want to look at
+/// again. They see it as a card in the chat and can open it full screen. Prefer changing a page you
+/// already have to making another one about the same thing. Only your owner sees it, and only they can
+/// share it.
+#[ai::tool(sequential)]
+pub async fn make_page(
+    agent: &NanoAgent,
+    call: ToolContext,
+    sandbox: Inject<Sandbox>,
+    /// What it's about, in a few words. It's shown above the page, so don't repeat it in the first
+    /// block.
+    #[validate(min_length = 1, max_length = 120)]
+    title: String,
+    /// The page from top to bottom. Start with what matters most.
+    blocks: Vec<NewBlock>,
+) -> laravel::Result<Value> {
+    agent.check(&call, "make_page", json!({})).await?;
+
+    let outside = agent.gate.has_outside();
+    let page = pages::make(&agent.nano, &sandbox, &title, blocks, outside).await?;
+
+    Ok(saved(&page))
+}
+
+/// Change one of your pages. Look at it first. Every version is kept, so your owner can go back.
+#[ai::tool(sequential)]
+#[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
+pub async fn change_page(
+    agent: &NanoAgent,
+    call: ToolContext,
+    sandbox: Inject<Sandbox>,
+    /// The page's id.
+    id: u64,
+    /// The revision you saw. If the page has changed since, nothing is saved.
+    revision: u32,
+    /// A new title. Leave it out to keep the one it has.
+    #[validate(max_length = 120)]
+    title: Option<String>,
+    /// Changes to some of its blocks. Everything else stays.
+    edits: Option<Vec<BlockEdit>>,
+    /// The whole new page instead, if most of it changes.
+    blocks: Option<Vec<NewBlock>>,
+) -> laravel::Result<Value> {
+    agent.check(&call, "change_page", json!({})).await?;
+
+    let page = find(agent, id)
+        .await?
+        .filter(|page| page.nano_id == agent.nano.id)
+        .ok_or_else(|| {
+            laravel::abort_with(
+                404,
+                "You have no page with that id. You can only change your own pages.",
+            )
+        })?;
+    let content = match (edits, blocks) {
+        (Some(_), Some(_)) => return Err(laravel::abort_with(422, "Give either `edits` or `blocks`.")),
+        (None, None) => Content::Same,
+        (None, Some(blocks)) => Content::Whole(blocks),
+        (Some(edits), None) => Content::Edits(edits.into_iter().map(BlockEdit::into_edit).collect()),
+    };
+
+    let page = pages::change(
+        &agent.nano,
+        &sandbox,
+        &page,
+        revision,
+        title.as_deref(),
+        content,
+        agent.gate.has_outside(),
+    )
+    .await?;
+
+    Ok(saved(&page))
+}
+
+/// See which pages you and your owner's other nanos made.
+#[ai::tool]
+pub async fn list_pages(agent: &NanoAgent, call: ToolContext) -> laravel::Result<Value> {
+    agent.check(&call, "list_pages", json!({})).await?;
+
+    let found = Page::query()
+        .filter(Page::user_id.eq(agent.nano.user_id))
+        .with(Page::nano)
+        .order_by(Page::saved_at.desc())
+        .limit(200)
+        .get()
+        .await?;
+
+    if found.iter().any(|page| page.titled_after_outside) {
+        agent.gate.saw_outside().await?;
+    }
+
+    let listed: Vec<_> = found
+        .iter()
+        .map(|page| {
+            json!({
+                "id": page.id,
+                "title": page.title,
+                "made_by": if page.nano_id == agent.nano.id { "you" } else { page.nano.name.as_str() },
+                "changed": page.saved_at.to_string(),
+            })
+        })
+        .collect();
+
+    Ok(json!({ "pages": listed }))
+}
+
+/// Read a page, with a number for each block. Do this before you change it.
+#[ai::tool]
+pub async fn look_at_page(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// The page's id, from make_page or list_pages.
+    id: u64,
+) -> laravel::Result<Value> {
+    agent.check(&call, "look_at_page", json!({})).await?;
+
+    let page = find(agent, id)
+        .await?
+        .ok_or_else(|| laravel::abort_with(404, "There's no page with that id. Look with list_pages."))?;
+    let latest = pages::latest(&page).await?;
+
+    if latest.outside || page.titled_after_outside {
+        agent.gate.saw_outside().await?;
+    }
+
+    let blocks = latest.blocks.0.iter().enumerate();
+
+    Ok(json!({
+        "id": page.id,
+        "title": page.title,
+        "revision": page.revision,
+        "blocks": blocks.map(|(index, block)| json!({ "number": index + 1, "block": block })).collect::<Vec<_>>(),
+    }))
+}
+
+/// Save a picture from the web in your workspace, so you can put it on a page. Returns its path.
+#[ai::tool(sequential)]
+pub async fn save_picture(
+    agent: &NanoAgent,
+    call: ToolContext,
+    sandbox: Inject<Sandbox>,
+    /// The address of the picture itself, starting with https://.
+    #[validate(min_length = 1, max_length = 2000)]
+    address: String,
+) -> laravel::Result<Value> {
+    agent
+        .check(&call, "save_picture", json!({ "address": address }))
+        .await?;
+
+    let picture = pictures::download(&address, |address| agent.gate.refuses_picture(address)).await?;
+    let path = format!(
+        "pictures/{}.{}",
+        laravel::str::random(8).to_lowercase(),
+        picture.ending()
+    );
+
+    sandbox.write_file(&agent.nano.sandbox, &path, &picture.bytes).await?;
+
+    Ok(json!({ "path": path, "width": picture.width, "height": picture.height }))
+}
+
+impl BlockEdit {
+    fn into_edit(self) -> Edit {
+        let blocks = self.blocks.unwrap_or_default();
+
+        match self.action {
+            EditKind::Replace => Edit::Replace(self.block, blocks),
+            EditKind::InsertAfter => Edit::InsertAfter(self.block, blocks),
+            EditKind::Remove => Edit::Remove(self.block),
+        }
+    }
+}
+
+/// A page of the same owner. Anyone else's looks like it isn't there.
+async fn find(agent: &NanoAgent, id: u64) -> laravel::Result<Option<Page>> {
+    Page::query()
+        .filter(Page::id.eq(id))
+        .filter(Page::user_id.eq(agent.nano.user_id))
+        .first()
+        .await
+}
+
+/// `lib/pages.ts` reads the id, to show the page's card.
+fn saved(page: &Page) -> Value {
+    json!({ "page": page.id, "title": page.title, "revision": page.revision })
+}

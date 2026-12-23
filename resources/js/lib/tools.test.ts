@@ -151,6 +151,28 @@ describe('describeTool', () => {
         );
     });
 
+    test('says which page it made, changed or read', () => {
+        const blocks = [{ kind: 'text', text: 'Hi\u202E' }];
+
+        const made = describeTool(use('make_page', { title: 'Tea\u202E', blocks }));
+        expect(made.title).toBe('Make a page: Tea⟨U+202E⟩');
+        expect(made.input).toContain('Hi⟨U+202E⟩');
+        expect(describeTool(use('change_page', { id: 1, revision: 2 })).title).toBe(
+            'Change a page',
+        );
+        expect(describeTool(use('look_at_page', { id: 1 }, { title: 'Tea' })).title).toBe(
+            'Read the page “Tea”',
+        );
+        expect(
+            describeTool(
+                use('save_picture', { address: 'https://a.test/b' }, { path: 'pictures/a.jpg' }),
+            ),
+        ).toMatchObject({
+            title: 'Save the picture at https://a.test/b',
+            output: '/workspace/pictures/a.jpg',
+        });
+    });
+
     test('copes with arguments and results of the wrong shape', () => {
         for (const tool of [
             'run_command',
@@ -159,6 +181,9 @@ describe('describeTool', () => {
             'create_routine',
             'change_routine',
             'list_routines',
+            'make_page',
+            'look_at_page',
+            'save_picture',
             'mystery',
         ]) {
             expect(describeTool(use(tool, { command: 4, label: null }, 'It failed')).output).toBe(

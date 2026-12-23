@@ -190,7 +190,7 @@ async fn open(nano: &Nano) -> laravel::Result<Vec<Run>> {
 /// Make room for `run` in the conversation: set aside every other step that waits, and bring its own
 /// back if its owner answered it. Call it in the transaction that uses up the answer.
 ///
-/// Returns whether another run used the browser while it waited.
+/// Returns whether anyone may have used the browser since its owner was asked.
 pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<bool> {
     let others: Vec<_> = open(nano)
         .await?
@@ -214,16 +214,32 @@ pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<bool> {
 
     if let (Some(_), Some(message_id)) = (run.approved, run.waits_in)
         && let Some(step) = Step::load(nano, message_id).await?
-        // Otherwise nothing came after it, so it's the latest step already...
-        && step.set_aside().is_some()
     {
-        let browser_moved = used_browser_since(nano, message_id).await?;
-        step.move_to_the_end(nano).await?;
+        let hands_over = step.message.tool_calls().any(|call| call.name == "request_takeover");
+        let browser_moved = run.browser_taken || hands_over || used_browser_since(nano, message_id).await?;
+
+        // Otherwise nothing came after it, so it's the latest step already...
+        if step.set_aside().is_some() {
+            step.move_to_the_end(nano).await?;
+        }
 
         return Ok(browser_moved);
     }
 
     Ok(false)
+}
+
+/// Remember that a nano's owner takes control of its browser. Call it before they can do anything
+/// there, while nothing else can act on the nano. Every step that waits by then was asked about before.
+pub async fn browser_taken(nano: &Nano) -> laravel::Result<()> {
+    Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::waits_in.is_not_null())
+        .update()
+        .browser_taken(true)
+        .await?;
+
+    Ok(())
 }
 
 async fn used_browser_since(nano: &Nano, message_id: u64) -> laravel::Result<bool> {

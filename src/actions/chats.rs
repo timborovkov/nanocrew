@@ -1,11 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
 use crate::actions::approvals::{self, Offer, Question};
 use crate::actions::replies::{self, Quote};
 use crate::actions::runs;
-use crate::actions::transcripts::{Draft, Entry, Transcript};
+use crate::actions::transcripts::{Draft, Entry, ToolUse, Transcript};
 use crate::actions::uploads::{self, Sent};
 use crate::actions::waiting::Step;
 use crate::models::{Nano, Run, RunStatus, Trigger};
@@ -66,6 +66,18 @@ pub struct Earlier {
     /// Whether there are messages between this part and what's around it that aren't here.
     gap_before: bool,
     gap_after: bool,
+}
+
+impl Chat {
+    /// The pages it shows a card for.
+    pub fn pages(&self) -> HashSet<u64> {
+        let used = self.entries.iter().filter_map(|entry| match entry {
+            Entry::Used(tool) => Some(tool),
+            _ => None,
+        });
+
+        used.chain(&self.draft.tools).filter_map(ToolUse::made_page).collect()
+    }
 }
 
 pub async fn load(nano: &Nano) -> laravel::Result<Chat> {

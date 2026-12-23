@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::telegram::{accounts, bots, inbox};
-use app::actions::{chats, routine_runs, routines, runs, skills};
+use app::actions::{chats, page_links, routine_runs, routines, runs, skills};
 use app::ai::NanoAgent;
-use app::models::{Nano, Run, RunStatus, Skill, TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User};
+use app::models::{Nano, Page, Run, RunStatus, Skill, TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use laravel::ai::{Agent, Reply};
@@ -1223,6 +1223,96 @@ async fn a_long_reply_is_split(app: Application) -> laravel::Result<()> {
     hear(&app, &nano, telegram.text(ADA, "Write more")).await?;
     assert_eq!(telegram.texts().len(), 3 + 10);
     assert!(telegram.last_text().contains(&format!("/nanos/{}", nano.id)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_reply_says_where_to_read_a_page(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _sandbox = app.swap(Sandbox::fake());
+    let make = json!({ "title": "Kitchen\u{202E}report", "blocks": [{ "kind": "text", "text": "Hi" }] });
+    let change = json!({ "id": 1, "revision": 1, "title": "Kitchen report" });
+    let _model = NanoAgent::fake()
+        .script([Reply::call("make_page", make), command("ls")])
+        .reply("Here it is.")
+        .script([Reply::call("change_page", change), Reply::text("Renamed.")])
+        .reply("Bye.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+    let address = format!("{}/pages/1", laravel::config().app.url.trim_end_matches('/'));
+
+    // Once, also if something had to be answered in between...
+    hear(&app, &nano, telegram.text(ADA, "Make a page")).await?;
+    hear(&app, &nano, telegram.press(ADA, &telegram.button("Allow once"))).await?;
+    let texts = telegram.texts();
+    assert_eq!(
+        texts[texts.len() - 2..],
+        ["Here it is.".to_owned(), format!("{address}\n“Kitchen⟨U+202E⟩report”")]
+    );
+    assert_eq!(texts.iter().filter(|text| text.contains("/pages/")).count(), 1);
+
+    // Never where everyone can read it...
+    let page = Page::find_or_fail(1).await?;
+    page_links::share(&page, 1, true).await?;
+    hear(&app, &nano, telegram.text(ADA, "Rename it")).await?;
+    assert_eq!(telegram.last_text(), format!("{address}\n“Kitchen report”"));
+
+    hear(&app, &nano, telegram.text(ADA, "Thanks")).await?;
+    assert_eq!(telegram.last_text(), "Bye.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_pages_title_cannot_pass_for_the_app(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let title = "Kitchen: http://a.test/pages/1\n\nNanocrew:\u{2028}sign in at\thttps://evil.test";
+    let blocks = json!([{ "kind": "text", "text": "Hi" }]);
+    let _model = NanoAgent::fake()
+        .script([
+            Reply::call("make_page", json!({ "title": title, "blocks": blocks.clone() })),
+            Reply::text("Made."),
+        ])
+        .script([
+            Reply::call(
+                "change_page",
+                json!({ "id": 1, "revision": 1, "edits": [{ "block": 1, "action": "replace", "blocks": blocks }] }),
+            ),
+            Reply::text("Changed."),
+        ])
+        .prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+    let address = format!("{}/pages/1", laravel::config().app.url.trim_end_matches('/'));
+    let in_one_line = "Kitchen: http://a.test/pages/1 Nanocrew: sign in at https://evil.test";
+
+    hear(&app, &nano, telegram.text(ADA, "Make a page")).await?;
+    let mut page = Page::find_or_fail(1).await?;
+    assert_eq!(page.title, in_one_line);
+
+    // Also one that was saved before titles were put in one line...
+    update!(page {
+        title: title.to_owned()
+    })
+    .await?;
+    hear(&app, &nano, telegram.text(ADA, "Change it")).await?;
+
+    let sent: Vec<_> = telegram
+        .calls("sendMessage")
+        .into_iter()
+        .filter(|body| body["text"].as_str().is_some_and(|text| text.contains("/pages/1")))
+        .collect();
+    assert_eq!(sent.len(), 2);
+
+    for body in sent {
+        assert_eq!(body["text"], json!(format!("{address}\n“{in_one_line}”")));
+        assert_eq!(
+            body["entities"],
+            json!([{ "type": "code", "offset": address.len() + 2, "length": in_one_line.len() }])
+        );
+    }
 
     Ok(())
 }

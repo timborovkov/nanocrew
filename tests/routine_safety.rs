@@ -549,6 +549,9 @@ async fn guessing_only_holds_up_whoever_guesses(app: Application) -> laravel::Re
             .await
     };
 
+    // The limit gives a try back every second...
+    app.freeze_time();
+
     for _ in 0..60 {
         post("203.0.113.7", "wrong").await.assert_status(401);
     }
@@ -563,6 +566,9 @@ async fn guessing_only_holds_up_whoever_guesses(app: Application) -> laravel::Re
 
 #[laravel::test]
 async fn nobody_can_make_up_an_address(app: Application) -> laravel::Result<()> {
+    // The limit gives a try back every second...
+    app.freeze_time();
+
     for number in 0..60 {
         app.post("/api/webhooks/nothing-here")
             .header("x-forwarded-for", format!("203.0.113.{number}"))

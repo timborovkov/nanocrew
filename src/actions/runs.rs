@@ -593,6 +593,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                     .update()
                     .review(Some(Json(reviewed)))
                     .waits_in(step)
+                    .browser_taken(false)
                     .waiting_since(Some(laravel::now()))
                     .await?;
 
