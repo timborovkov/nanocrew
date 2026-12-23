@@ -12,6 +12,7 @@ import Glyph from '@/components/Glyph';
 import SpaceMenu from '@/components/spaces/SpaceMenu';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
+import { forgetDrafts } from '@/lib/drafts';
 import { shortTime } from '@/lib/time';
 import type { Archived, Member, SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -57,7 +58,7 @@ export default function Sidebar({ className }: { className?: string }) {
             <Link
                 // From a nano's own page, what they connect starts out as only for that one...
                 href={`/settings/connections${nanoId ? `?nano=${nanoId}` : ''}`}
-                className="mx-3 mt-2 flex shrink-0 items-center gap-2 rounded-lg px-2 py-2 text-body outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
+                className="mx-3 mt-2 flex shrink-0 items-center gap-2 rounded-lg px-2 py-2 pointer-coarse:min-h-10 text-body outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
             >
                 <PlugIcon className="size-4 text-muted-foreground" /> Connect apps
             </Link>
@@ -73,6 +74,7 @@ export default function Sidebar({ className }: { className?: string }) {
                     method="post"
                     as="button"
                     aria-label="Log out"
+                    onSuccess={forgetDrafts}
                     className={iconLink}
                 >
                     <LogOutIcon />

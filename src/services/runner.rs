@@ -257,19 +257,9 @@ impl Progress {
     }
 }
 
-/// Take the oldest queued run, unless an earlier one is still waiting for an answer.
+/// Take the oldest queued run. One that waits for an answer keeps nothing else off the nano.
 async fn claim_next(nano_id: u64) -> laravel::Result<Option<Run>> {
     db::transaction(async |_tx| {
-        let waiting = Run::query()
-            .filter(Run::nano_id.eq(nano_id))
-            .filter(Run::status.eq(RunStatus::Waiting))
-            .exists()
-            .await?;
-
-        if waiting {
-            return Ok(None);
-        }
-
         let Some(mut run) = Run::query()
             .filter(Run::nano_id.eq(nano_id))
             .filter(Run::status.eq(RunStatus::Queued))

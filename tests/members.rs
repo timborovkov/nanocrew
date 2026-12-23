@@ -17,6 +17,7 @@ use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::model::update;
 use laravel::testing::prelude::*;
+use serde_json::Value;
 
 /// Ann, who owns a space with a nano, and Ben and Cat, who are in it.
 struct Home {
@@ -443,6 +444,49 @@ async fn the_sidebar_only_asks_the_one_who_can_answer(app: Application) -> larav
             .equals("crew.0.status", status);
     }
     assert_eq!(Person::from(&Run::query().first_or_fail().await?), Person::from(&ben));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_leavers_card_goes_and_others_keep_theirs(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let Home { ann, ben, cat, nano } = home().await?;
+    let _fake = NanoAgent::fake()
+        .script([command("ls /bens")])
+        .script([command("ls /cats")])
+        .reply("For Cat.")
+        .prevent_stray_prompts();
+
+    for person in [&ben, &cat] {
+        runs::enqueue(&nano, person, Trigger::Message, "Look").await?;
+        settle(&nano).await?;
+    }
+    let cards = async || -> laravel::Result<Value> {
+        Ok(serde_json::to_value(chats::load(&nano, &cat).await?)?["cards"].clone())
+    };
+    assert_eq!(cards().await?.as_array().map(Vec::len), Some(2));
+
+    members::remove(&member(&ben, nano.space_id).await?, &ann).await?;
+    settle(&nano).await?;
+
+    let left = cards().await?;
+    assert_eq!(left.as_array().map(Vec::len), Some(1));
+    assert_eq!(left[0]["questions"][0]["arguments"]["command"], "ls /cats");
+    assert_eq!(runs_of(&ben).await?, [RunStatus::Stopped]);
+
+    app.post(format!("/nanos/{}/approvals", nano.id))
+        .acting_as(&cat)
+        .json(json!({
+            "message_id": left[0]["message_id"],
+            "calls": [left[0]["questions"][0]["id"]],
+            "approve": true,
+        }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+    assert_eq!(sandbox.commands(), ["ls /cats"]);
+    assert_eq!(runs_of(&cat).await?, [RunStatus::Completed]);
 
     Ok(())
 }

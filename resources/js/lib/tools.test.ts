@@ -9,6 +9,7 @@ import {
     toolLabel,
     toolNames,
     wasStopped,
+    whileRunning,
     whyNotRun,
     workspacePath,
 } from '@/lib/tools';
@@ -16,6 +17,7 @@ import type { Entry, ToolUse } from '@/lib/types';
 
 const use = (tool: string, input: Record<string, unknown>, value?: unknown): ToolUse => ({
     key: 'a',
+    run_id: 1,
     id: 'a',
     tool,
     arguments: input,
@@ -23,6 +25,13 @@ const use = (tool: string, input: Record<string, unknown>, value?: unknown): Too
         value === undefined ? null : { kind: typeof value === 'string' ? 'text' : 'json', value },
     failed: false,
     denied: false,
+});
+
+test('says when a call waits for the computer', () => {
+    expect(whileRunning(use('write_file', {}), true)).toBe('starting its computer');
+    expect(whileRunning(use('write_file', {}), false)).toBe('running');
+    expect(whileRunning(use('list_routines', {}), true)).toBe('running');
+    expect(whileRunning(use('my_notes__read_file', {}), true)).toBe('running');
 });
 
 describe('describeTool', () => {
@@ -273,6 +282,7 @@ describe('signInsNeeded', () => {
         text: 'Hi',
         trigger: 'message',
         files: [],
+        reply_to: null,
         at: '2026-01-01T00:00:00Z',
     });
     const called = (tool: string, failed: boolean): Entry => ({

@@ -4,6 +4,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::Notify;
 
+use super::starting::{Stage, Start};
 use super::{CommandOutput, Entry, Folder, Kind, Page};
 
 /// Stands in for Docker in tests.
@@ -17,7 +18,10 @@ pub struct Fake {
     interrupted: AtomicBool,
     finished: Notify,
     removals: tokio::sync::Mutex<()>,
+    starts: tokio::sync::Mutex<()>,
+    refuses_starts: AtomicBool,
     refuses_removals: AtomicBool,
+    page: Mutex<Option<Page>>,
 }
 
 impl Fake {
@@ -56,7 +60,32 @@ impl Fake {
         self.finished.notify_one();
     }
 
-    pub fn set_running(&self, running: bool) {
+    /// Like Docker, there's nothing to do when it's on.
+    pub async fn start(&self, start: &Start<'_>) -> laravel::Result<()> {
+        if self.is_running() {
+            return Ok(());
+        }
+
+        start.is(Stage::Starting);
+        let _held = self.starts.lock().await;
+
+        if self.refuses_starts.load(Ordering::Relaxed) {
+            return Err(laravel::abort_with(503, "The computer can't start now."));
+        }
+
+        self.set_running(true);
+        Ok(())
+    }
+
+    pub async fn hold_starts(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.starts.lock().await
+    }
+
+    pub fn refuse_starts(&self, refuse: bool) {
+        self.refuses_starts.store(refuse, Ordering::Relaxed);
+    }
+
+    fn set_running(&self, running: bool) {
         self.running.store(running, Ordering::Relaxed);
     }
 
@@ -146,16 +175,19 @@ impl Fake {
         self.is_running().then(|| lock(&self.files).remove(path))?.map(|_| ())
     }
 
-    #[expect(clippy::unused_self, reason = "every fake page is the same")]
+    pub fn show_page(&self, page: Page) {
+        *lock(&self.page) = Some(page);
+    }
+
     pub fn page(&self) -> Page {
-        Page {
+        lock(&self.page).clone().unwrap_or_else(|| Page {
             address: "https://example.com/".to_owned(),
             title: "Example".to_owned(),
             controls: "- link \"More\" [ref=e1]".to_owned(),
             text: "An example page.".to_owned(),
             note: None,
             dismissed: None,
-        }
+        })
     }
 }
 

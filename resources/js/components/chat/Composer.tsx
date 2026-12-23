@@ -1,9 +1,10 @@
 import { router } from '@inertiajs/react';
 import { ArrowUpIcon, PlusIcon, SquareIcon } from 'lucide-react';
-import { useRef } from 'react';
-import type { ClipboardEvent, KeyboardEvent } from 'react';
+import { useId, useRef } from 'react';
+import type { ClipboardEvent, KeyboardEvent, RefObject } from 'react';
 
 import Picks from '@/components/chat/Picks';
+import ReplyChip from '@/components/chat/ReplyChip';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { MAX_TEXT, MESSAGE_BOX } from '@/lib/message';
@@ -14,11 +15,15 @@ interface Props {
     nano: Nano;
     working: boolean;
     message: MessageForm;
+    /** Where the text goes, for whatever else wants to put the focus there. */
+    box: RefObject<HTMLTextAreaElement | null>;
 }
 
 /** Where a message is written, with its files and what's going on with the last one. */
-export default function Composer({ nano, working, message }: Props) {
-    const { text, picks, sending, problem, canSend, write, add, remove, send } = message;
+export default function Composer({ nano, working, message, box }: Props) {
+    const { text, picks, answers, sending, problem, canSend, write, add, remove, reply, send } =
+        message;
+    const chipId = useId();
     const label = `Message ${nano.name}`;
 
     return (
@@ -43,12 +48,25 @@ export default function Composer({ nano, working, message }: Props) {
                 </p>
             )}
             <div className="chat-box focus-within:border-muted-foreground">
+                {answers && (
+                    <ReplyChip
+                        id={chipId}
+                        reply={answers}
+                        nano={nano.name}
+                        onCancel={() => {
+                            reply(undefined);
+                            box.current?.focus();
+                        }}
+                    />
+                )}
                 {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
                 <div className="flex items-end gap-1">
                     <FileButton onFiles={add} />
                     <textarea
                         id={MESSAGE_BOX}
+                        ref={box}
                         rows={1}
+                        aria-describedby={answers && chipId}
                         aria-label={label}
                         placeholder={label}
                         maxLength={MAX_TEXT}
@@ -58,6 +76,9 @@ export default function Composer({ nano, working, message }: Props) {
                             if (isSend(event)) {
                                 event.preventDefault();
                                 send();
+                            } else if (answers && isCancel(event)) {
+                                event.preventDefault();
+                                reply(undefined);
                             }
                         }}
                         onPaste={(event) => {
@@ -134,6 +155,11 @@ function StopButton({ nano }: { nano: Nano }) {
 /** Enter sends, unless it starts a new line or picks a word in an input method. */
 function isSend({ key, shiftKey, nativeEvent }: KeyboardEvent): boolean {
     return key === 'Enter' && !shiftKey && !nativeEvent.isComposing;
+}
+
+/** Escape also closes the list of an input method. */
+function isCancel({ key, nativeEvent }: KeyboardEvent): boolean {
+    return key === 'Escape' && !nativeEvent.isComposing;
 }
 
 /** The files in what's pasted. Text copied from a document can bring a picture of itself along. */

@@ -11,7 +11,7 @@ use app::actions::nanos;
 use app::config::services::SandboxConfig;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
 use app::services::approvals::{Rule, Standing};
-use app::services::sandbox::{Act, Kind, Sandbox, Target};
+use app::services::sandbox::{Act, Kind, PageMark, Sandbox, Target};
 use laravel::stream::{StreamExt, TryStreamExt};
 use laravel::testing::prelude::*;
 
@@ -471,6 +471,87 @@ async fn an_approved_action_stays_on_the_site_it_was_for() -> laravel::Result<()
     assert_eq!(after.address, "http://localhost:8000/");
     assert!(!after.controls.contains("secret"), "{}", after.controls);
     assert!(after.text.contains("none"), "{}", after.text);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn stopping_never_hangs_when_something_starts_meanwhile() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let name = new_name();
+    sandbox.run(&name, "true").await?;
+
+    let stops = async {
+        for _ in 0..12 {
+            sandbox.interrupt(&name).await?;
+        }
+
+        Ok::<_, laravel::Error>(())
+    };
+    // Those that were cut off fail, and the next one starts it again at once...
+    let commands = async {
+        loop {
+            let _ = sandbox.run(&name, "true").await;
+        }
+    };
+    let rounds = async {
+        tokio::select! {
+            stopped = stops => stopped,
+            () = commands => Ok(()),
+        }
+    };
+    let done = tokio::time::timeout(Duration::from_secs(40), rounds).await;
+    let after = sandbox.run(&name, "true").await;
+    sandbox.destroy(&name).await?;
+    done.expect("stopping hung")?;
+    after?;
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_page_is_known_by_its_address_and_what_is_on_it() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let name = new_name();
+    let home = "http://127.0.0.1:8000/";
+
+    let off = sandbox.page_now(&name).await?;
+    let was_started = sandbox.is_running(&name).await?;
+    sandbox.run(&name, SITE).await?;
+    let blank = sandbox.page_now(&name).await?;
+
+    let page = sandbox.open_page(&name, home).await?;
+    let reference = target(&page.controls, "Search");
+    let look = async || -> laravel::Result<Option<PageMark>> {
+        Ok(sandbox.page_now(&name).await?.and_then(|page| page.mark(&reference)))
+    };
+    let first = look().await?;
+    let again = look().await?;
+
+    let search = Target {
+        site: home,
+        reference: &reference,
+        label: "Search",
+    };
+    let typing = Act::Type {
+        text: "words",
+        submit: false,
+    };
+    sandbox.use_control(&name, &search, typing).await?;
+    let filled = look().await?;
+    sandbox.open_page(&name, "http://127.0.0.1:8000/next").await?;
+    let other = look().await?;
+    // Opening it again gives everything on it a new ref, so what was asked about is gone...
+    sandbox.open_page(&name, home).await?;
+    let back = look().await?;
+    sandbox.destroy(&name).await?;
+
+    assert!(off.is_none() && !was_started && blank.is_none());
+    assert!(first.is_some() && first == again);
+    assert!(!first.expect("a page").is_still(&filled.expect("a page"), false));
+    assert_eq!((other, back), (None, None));
 
     Ok(())
 }

@@ -1,0 +1,265 @@
+import { cardOf } from '@/lib/approvals';
+import { describeTool } from '@/lib/tools';
+import type { Card, Entry, HiddenRuns, Question, Said, ToolUse, Work } from '@/lib/types';
+
+type Used = Extract<Entry, { kind: 'used' }>;
+
+/** One line of a chat, with a key that stays the same from the first word of it to the last. */
+export type Line =
+    | { kind: 'said'; key: string; entry: Said }
+    | { kind: 'hidden'; key: string; entry: HiddenRuns }
+    | {
+          kind: 'used';
+          key: string;
+          use: ToolUse;
+          /** Set while its owner has to answer it. */
+          asked?: Question;
+          /** Whether it waits, for its own answer or another one in its step. */
+          waits: boolean;
+          /** Whether it may still get a result. */
+          running: boolean;
+      }
+    /** Messages that belong here aren't on the page. */
+    | { kind: 'gap'; key: string }
+    | { kind: 'card'; key: string; card: Card; held: number }
+    | { kind: 'fold'; key: string; runId: number; text: string; open: boolean };
+
+interface Options {
+    cards: Card[];
+    /** How each run went, by its ID. */
+    runs: Record<string, Work>;
+    /** Whether what a run did is folded once it's over. */
+    folds: boolean;
+    /** The runs whose calls are all shown. */
+    opened: ReadonlySet<number>;
+    /** The calls someone is looking into, by their line's key. */
+    kept: ReadonlySet<string>;
+    /** The keys of the entries that some are missing before. */
+    gapsBefore?: ReadonlySet<string>;
+}
+
+/**
+ * What to show of a chat, in order. The calls of a run fold into one line where the first of them was.
+ * Unfolding shows each one in its own place, so what's read out never changes order.
+ */
+export function linesOf(entries: Entry[], options: Options): Line[] {
+    const { cards, runs, folds, opened, kept, gapsBefore } = options;
+    const calls = callsOf(entries);
+    const latest = latestCalls(entries);
+    const lines: Line[] = [];
+    const started = new Set<number>();
+    const placed = new Set<Card>();
+
+    // A step that waits may be older than what the page has...
+    for (const card of cards.filter((card) => !entries.some((entry) => isIn(entry, card)))) {
+        placed.add(card);
+        lines.push(...card.questions.map((question) => askedIn(card, question)));
+        lines.push({ kind: 'card', key: keyOf(card), card, held: 0 });
+    }
+
+    for (const [index, entry] of entries.entries()) {
+        if (gapsBefore?.has(entry.key)) {
+            lines.push({ kind: 'gap', key: `gap-${entry.key}` });
+        }
+
+        if (entry.kind === 'said') {
+            lines.push({ kind: 'said', key: entry.key, entry });
+        } else if (entry.kind === 'hidden') {
+            lines.push({ kind: 'hidden', key: entry.key, entry });
+        } else {
+            const card = cardOf(entry, cards);
+            const key = calls.keys.get(entry) ?? entry.key;
+            const runId = entry.run_id;
+            const run = runId === null ? undefined : runs[runId];
+            const running = isAtWork(run);
+            const folded =
+                folds &&
+                !card &&
+                !kept.has(key) &&
+                !(running && latest.has(entry)) &&
+                isPlain(entry);
+
+            if (folded && runId !== null && run) {
+                if (!started.has(runId)) {
+                    started.add(runId);
+                    lines.splice(startOf(lines, runId), 0, {
+                        kind: 'fold',
+                        key: `fold-${runId}`,
+                        runId,
+                        text: summary(run, calls.counts.get(runId) ?? 1),
+                        open: opened.has(runId),
+                    });
+                }
+            }
+
+            if (!folded || !run || opened.has(runId ?? 0)) {
+                lines.push({
+                    kind: 'used',
+                    key,
+                    use: entry,
+                    asked: card?.questions.find(({ id }) => id === entry.id),
+                    waits: card !== undefined,
+                    running,
+                });
+            }
+        }
+
+        // Its last call may have a result already, and the card still comes after it...
+        const next = entries[index + 1];
+        const card = cards.find((card) => isIn(entry, card) && !(next && isIn(next, card)));
+
+        if (card && !placed.has(card)) {
+            placed.add(card);
+            lines.push({
+                kind: 'card',
+                key: keyOf(card),
+                card,
+                held: entries.filter(
+                    (other) =>
+                        other.kind === 'used' &&
+                        cardOf(other, [card]) &&
+                        !card.questions.some(({ id }) => id === other.id),
+                ).length,
+            });
+        }
+    }
+
+    return lines;
+}
+
+/** Your oldest card that has something after it, so it may be out of sight. */
+export function passedCard(lines: Line[]): Card | undefined {
+    const index = lines.findIndex((line) => line.kind === 'card' && !line.card.person);
+    const line = lines[index];
+
+    return line?.kind === 'card' && index < lines.length - 1 ? line.card : undefined;
+}
+
+function keyOf(card: Card): string {
+    return `card-${card.message_id}`;
+}
+
+/** Whether an entry was saved in the message a card is about. */
+function isIn(entry: Entry, card: Card): boolean {
+    return entry.key.startsWith(`${card.message_id}-`);
+}
+
+function askedIn(card: Card, question: Question): Line {
+    const { id, tool, arguments: values } = question;
+    const key = `${card.message_id}-${id}`;
+
+    return {
+        kind: 'used',
+        key,
+        use: {
+            key,
+            id,
+            tool,
+            run_id: null,
+            arguments: values,
+            output: null,
+            failed: false,
+            denied: false,
+        },
+        asked: question,
+        waits: true,
+        running: false,
+    };
+}
+
+/** The line goes above the run's first call, also when that one is always shown. */
+function startOf(lines: Line[], runId: number): number {
+    const first = lines.findIndex((line) => line.kind === 'used' && line.use.run_id === runId);
+
+    return first === -1 ? lines.length : first;
+}
+
+/**
+ * How many calls each run made, and a key for each. A call is saved under another key than it was
+ * streamed with, and moves when it waited for an answer, so its key comes from its run and its own ID.
+ * Some providers use an ID again, so it counts those too.
+ */
+function callsOf(entries: Entry[]): { counts: Map<number, number>; keys: Map<Used, string> } {
+    const counts = new Map<number, number>();
+    const keys = new Map<Used, string>();
+    const seen = new Map<string, number>();
+
+    for (const entry of entries) {
+        if (entry.kind === 'used') {
+            const name = `${entry.run_id}/${entry.id}`;
+            const times = seen.get(name) ?? 0;
+
+            seen.set(name, times + 1);
+            keys.set(entry, `${name}/${times}`);
+
+            if (entry.run_id !== null) {
+                counts.set(entry.run_id, (counts.get(entry.run_id) ?? 0) + 1);
+            }
+        }
+    }
+
+    return { counts, keys };
+}
+
+/** The last call of each run, unless something was said after it. */
+function latestCalls(entries: Entry[]): Set<Entry> {
+    const latest = new Map<number, Entry>();
+
+    for (const entry of entries) {
+        if (entry.kind === 'used' && entry.run_id !== null) {
+            latest.set(entry.run_id, entry);
+        } else if (entry.kind === 'said' && entry.by === 'assistant') {
+            latest.clear();
+        }
+    }
+
+    return new Set(latest.values());
+}
+
+/** Whether a call simply went well. Everything else is something its owner should see. */
+function isPlain(use: ToolUse): boolean {
+    if (!use.output || use.failed || use.denied) {
+        return false;
+    }
+
+    const { exitCode, screenshot } = describeTool(use);
+
+    return !exitCode && exitCode !== null && screenshot === undefined;
+}
+
+function isAtWork(run: Work | undefined): boolean {
+    return run?.status === 'running' || run?.status === 'queued';
+}
+
+const OUTCOMES: Record<Work['status'], string> = {
+    queued: 'Working',
+    running: 'Working',
+    waiting: 'Waiting for an OK',
+    steered: 'Done',
+    completed: 'Done',
+    failed: 'Failed',
+    stopped: 'Stopped',
+};
+
+/** What a run did, in a few words: “Done, 5 tools, 12s”. */
+function summary({ status, worked_ms: worked }: Work, count: number): string {
+    const isOver = OUTCOMES[status] !== 'Working';
+
+    return [
+        OUTCOMES[status],
+        count === 1 ? '1 tool' : `${count} tools`,
+        // Runs from before this was measured have no time...
+        ...(isOver && worked > 0 ? [duration(worked)] : []),
+    ].join(', ');
+}
+
+export function duration(milliseconds: number): string {
+    const seconds = Math.max(1, Math.round(milliseconds / 1000));
+    const [hours, minutes] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60];
+
+    if (hours > 0) {
+        return `${hours}h ${minutes}m`;
+    }
+
+    return minutes > 0 ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+}

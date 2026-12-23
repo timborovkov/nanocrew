@@ -26,12 +26,34 @@
         }
     }
 
-    /* Leaves room beside it for its copy button. */
+    /* Leaves room beside it for its buttons: two small ones, or a single larger one. */
     .chat-message {
-        @apply max-w-[min(100%-2.75rem,var(--chat-measure))];
+        @apply max-w-[min(100%-4.25rem,var(--chat-measure))] outline-none pointer-coarse:max-w-[min(100%-2.75rem,var(--chat-measure))];
     }
 
-    .chat-copy {
+    /* What someone jumped to, until they've seen it. */
+    :is(.chat-message, .chat-card)[data-found] {
+        @apply rounded-2xl outline-2 outline-offset-4 outline-ring outline-solid;
+    }
+
+    .chat-quote {
+        @apply mb-1 flex max-w-full items-center gap-1 text-label text-muted-foreground;
+
+        [data-from='owner'] & {
+            @apply ms-auto;
+        }
+    }
+
+    /* A mouse finds them beside the message it's on. */
+    .chat-actions {
+        @apply transition-opacity pointer-fine:opacity-0;
+
+        .chat-message:hover &,
+        &:focus-within,
+        &:has([data-result]) {
+            @apply opacity-100;
+        }
+
         [data-from='nano'] & {
             @apply left-full ml-1;
         }
@@ -51,7 +73,7 @@
             anchor-name: --last-bubble;
         }
 
-        .chat-copy {
+        .chat-actions {
             position-anchor: --last-bubble;
 
             [data-from='nano'] & {
@@ -114,7 +136,7 @@
     }
 
     .chat-card {
-        @apply w-full max-w-(--chat-measure) rounded-2xl border p-3 text-body;
+        @apply outline-none w-full max-w-(--chat-measure) rounded-2xl border p-3 text-body;
     }
 
     /* Where a message is written, or why it can't be. */

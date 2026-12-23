@@ -105,6 +105,15 @@ impl Declared {
         }
     }
 
+    /// The tools that can leave the browser on another page, or change the one it's on. A command can,
+    /// because the browser is a program on the same computer.
+    pub const MOVE_THE_BROWSER: [&'static str; 4] = ["open_page", "click", "type_text", "run_command"];
+
+    /// Whether a call uses something on the page that's open, so it means nothing on another one.
+    pub fn uses_page(tool: &str) -> bool {
+        matches!(tool, "click" | "type_text")
+    }
+
     /// The site a call goes to, if it goes to one.
     pub fn site(self, arguments: &Value) -> Option<Site> {
         match self.reach {

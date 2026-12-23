@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::actions::people::Writer;
+use crate::actions::replies::{self, Quote};
 use crate::actions::uploads::Sent;
 use crate::models::{Nano, Person, Trigger};
 use crate::services::approvals::{Declared, is_connected};
@@ -16,6 +17,11 @@ use crate::services::mcp::schemas::SEPARATOR;
 /// How many messages a chat shows, besides what the nano's routines did.
 const MAX_ROWS: u64 = 200;
 
+/// How many messages to show on each side of an earlier one.
+const AROUND: u64 = 20;
+
+/// The status of results that only say a call still waits for the owner.
+pub const SET_ASIDE: &str = "set_aside";
 /// How much it shows of what they did, which is more than the nano itself gets. Only whole runs, and
 /// always the newest, so its calls can be answered.
 const RUNS_PER_ROUTINE: u64 = 10;
@@ -42,6 +48,8 @@ pub enum Entry {
         /// Someone else wrote it, and the owner passed it on.
         forwarded: bool,
         files: Vec<Sent>,
+        /// The message this one answers.
+        reply_to: Option<Quote>,
         at: Timestamp,
     },
     Used(ToolUse),
@@ -56,6 +64,8 @@ pub enum Entry {
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolUse {
     pub key: String,
+    /// The run it belongs to, so a page can fold everything one did.
+    pub run_id: Option<u64>,
     pub id: String,
     pub tool: String,
     pub arguments: Value,
@@ -71,6 +81,7 @@ pub struct ToolUse {
 pub struct Draft {
     /// Only goes up, so a page can tell which of two drafts is newer.
     pub version: u64,
+    pub run_id: Option<u64>,
     pub text: String,
     pub tools: Vec<ToolUse>,
     /// Who the nano is working for.
@@ -81,6 +92,7 @@ pub struct Draft {
 #[derive(db::FromRow)]
 struct Row {
     id: u64,
+    role: String,
     status: String,
     content: String,
     payload: String,
@@ -89,7 +101,7 @@ struct Row {
 }
 
 #[derive(db::FromRow)]
-struct Hidden {
+pub struct Hidden {
     routine: String,
     runs: u64,
     newest: u64,
@@ -114,6 +126,9 @@ struct Saved {
     said: String,
     trigger: Trigger,
     run_id: Option<u64>,
+    /// Its results only say that the calls still wait.
+    set_aside: bool,
+    awaiting_approval: bool,
     routine: Option<String>,
     user_id: Option<u64>,
     forwarded: bool,
@@ -134,6 +149,56 @@ impl Saved {
         self.run_id
             .filter(|_| self.message.role == Role::User && self.trigger != Trigger::Recovery)
     }
+
+    /// The key of the first thing it shows in the chat.
+    fn first_key(&self) -> Option<String> {
+        if self.message.role == Role::User {
+            return Some(self.key());
+        }
+
+        self.shown()
+            .find(|(_, part)| !matches!(part, ContentPart::ToolResult(_)))
+            .map(|(key, _)| key)
+    }
+
+    /// What's in it for the chat, each with its key. Texts and calls are counted on their own, so a
+    /// text keeps its key when the calls next to it move.
+    fn shown(&self) -> impl Iterator<Item = (String, &ContentPart)> {
+        let (mut texts, mut calls) = (0, 0);
+
+        self.message.content.iter().filter_map(move |part| {
+            let key = match part {
+                ContentPart::Text { text } if !text.is_empty() => {
+                    texts += 1;
+                    replies::key_of_text(self.id, texts - 1)
+                }
+                ContentPart::ToolCall(_) => {
+                    calls += 1;
+                    format!("{}-call-{}", self.id, calls - 1)
+                }
+                ContentPart::ToolResult(_) => String::new(),
+                _ => return None,
+            };
+
+            Some((key, part))
+        })
+    }
+
+    /// The key of a message from the owner, or of whatever started a run.
+    fn key(&self) -> String {
+        self.asked_by()
+            .map_or_else(|| replies::key_of_text(self.id, 0), replies::key_of_run)
+    }
+}
+
+/// Part of a chat that `Transcript::load` leaves out.
+pub struct Part {
+    pub transcript: Transcript,
+    /// The key of what comes after it in the chat, if anything does.
+    pub before: Option<String>,
+    /// Whether more is left out between it and what's around it.
+    pub gap_before: bool,
+    pub gap_after: bool,
 }
 
 pub struct Transcript {
@@ -155,9 +220,10 @@ pub fn name_for_others(tool: &str) -> &str {
 }
 
 impl ToolUse {
-    fn new(key: String, call: ToolCall) -> Self {
+    fn new(key: String, run_id: Option<u64>, call: ToolCall) -> Self {
         Self {
             key,
+            run_id,
             id: call.id,
             tool: call.name,
             arguments: call.arguments,
@@ -192,8 +258,15 @@ impl ToolUse {
 }
 
 impl Draft {
+    pub fn of(run_id: u64) -> Self {
+        Self {
+            run_id: Some(run_id),
+            ..Self::default()
+        }
+    }
+
     pub fn called(&mut self, call: ToolCall) {
-        self.tools.push(ToolUse::new(call.id.clone(), call));
+        self.tools.push(ToolUse::new(call.id.clone(), self.run_id, call));
     }
 
     pub fn returned(&mut self, result: &ToolResult) {
@@ -217,7 +290,10 @@ impl Draft {
     }
 
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            run_id: self.run_id,
+            ..Self::default()
+        };
     }
 
     /// The part of it that this person may see.
@@ -243,7 +319,7 @@ impl Transcript {
         let (nano_id, conversation_id) = (nano.id, nano.conversation_id.as_str());
 
         // The join and the `+` let the index find the few runs, instead of reading the whole chat...
-        let rows: Vec<Row> = db::query!(
+        let rows = db::query!(
             "WITH RECURSIVE each(routine) AS (
                 SELECT MIN(COALESCE(routine_id, routine_name)) FROM runs
                 WHERE nano_id = {nano_id} AND trigger = 'routine'
@@ -254,7 +330,7 @@ impl Transcript {
                     AND COALESCE(routine_id, routine_name) > each.routine
                 ) FROM each WHERE each.routine IS NOT NULL
             )
-            SELECT id, status, content, payload, meta, created_at FROM agent_conversation_messages
+            SELECT id, role, status, content, payload, meta, created_at FROM agent_conversation_messages
             WHERE id IN (
                 SELECT id FROM (
                     SELECT id FROM agent_conversation_messages
@@ -285,40 +361,86 @@ impl Transcript {
         .select_as()
         .await?;
 
-        let mut messages = Vec::with_capacity(rows.len());
-        let mut awaiting_approval = false;
+        Ok(Self::of(saved(rows)?))
+    }
 
-        for row in rows {
-            let message: Message = serde_json::from_str(&row.payload)?;
+    /// The chat as it was right after this message, without what routines did.
+    pub async fn until(nano: &Nano, message_id: u64) -> laravel::Result<Self> {
+        let rows = rows_of(nano)
+            .filter(db::col("id").le(message_id))
+            .filter(db::raw!("json_extract(meta, '$.routine') IS NULL"));
 
-            if message.role == Role::Assistant {
-                awaiting_approval = row.status == "awaiting_approval";
-            }
+        Ok(Self::of(saved(newest(rows, MAX_ROWS).await?)?))
+    }
 
-            let meta: Meta = row
-                .meta
-                .as_deref()
-                .map(serde_json::from_str)
-                .transpose()?
-                .unwrap_or_default();
+    /// The run that wrote a message, if that's known.
+    pub async fn writer_of(nano: &Nano, message_id: u64) -> laravel::Result<Option<u64>> {
+        let row = rows_of(nano)
+            .filter(db::col("id").eq(message_id))
+            .first::<Row>()
+            .await?;
 
-            messages.push(Saved {
-                id: row.id,
-                message,
-                said: row.content,
-                run_id: meta.run_id,
-                trigger: meta.trigger.unwrap_or(Trigger::Message),
-                routine: meta.routine,
-                user_id: meta.user_id,
-                forwarded: meta.forwarded.unwrap_or(false),
-                at: row.created_at,
-            });
+        Ok(match row {
+            Some(row) => saved(vec![row])?.first().and_then(|saved| saved.run_id),
+            None => None,
+        })
+    }
+
+    /// The messages around one that isn't here, as far as the ones that are. Nothing if it is here.
+    pub async fn around(&self, nano: &Nano, message_id: u64) -> laravel::Result<Option<Part>> {
+        let place = self.messages.partition_point(|saved| saved.id < message_id);
+
+        if self.messages.get(place).is_some_and(|saved| saved.id == message_id) {
+            return Ok(None);
         }
 
-        Ok(Self {
+        let previous = place.checked_sub(1).map_or(0, |index| self.messages[index].id);
+        let next = self.messages.get(place).map_or(u64::MAX >> 1, |saved| saved.id);
+        let between = || {
+            rows_of(nano)
+                .filter(db::col("id").gt(previous))
+                .filter(db::col("id").lt(next))
+        };
+
+        let mut rows = newest(between().filter(db::col("id").le(message_id)), AROUND).await?;
+        let gap_before = previous > 0
+            && match rows.first() {
+                Some(first) => between().filter(db::col("id").lt(first.id)).exists().await?,
+                None => false,
+            };
+        let mut after = between()
+            .filter(db::col("id").gt(message_id))
+            .order_by(db::col("id").asc())
+            .limit(MAX_ROWS)
+            .get::<Row>()
+            .await?;
+        let all = after.len();
+
+        // A step's results come after it, and without them it would look unfinished...
+        let end = after
+            .iter()
+            .enumerate()
+            .position(|(index, row)| index >= AROUND as usize && row.role != "tool")
+            .unwrap_or(all);
+        after.truncate(end);
+        rows.extend(after);
+
+        Ok(Some(Part {
+            transcript: Self::of(saved(rows)?),
+            before: self.messages[place..].iter().find_map(Saved::first_key),
+            gap_before,
+            gap_after: end < all,
+        }))
+    }
+
+    fn of(messages: Vec<Saved>) -> Self {
+        Self {
+            awaiting_approval: messages
+                .iter()
+                .rfind(|saved| saved.message.role == Role::Assistant)
+                .is_some_and(|saved| saved.awaiting_approval),
             messages,
-            awaiting_approval,
-        })
+        }
     }
 
     /// Leave out what routines did.
@@ -452,22 +574,29 @@ impl Transcript {
         })
     }
 
-    /// What to show this person, with the files that came with each run's message.
-    pub async fn entries(
+    /// The runs of routines that aren't here, oldest first. This counts every run there ever was, so
+    /// only the page asks for it.
+    pub async fn hidden(&self, nano: &Nano) -> laravel::Result<Vec<Hidden>> {
+        let routines = self.messages.iter().filter(|saved| saved.routine.is_some());
+
+        not_shown(nano, routines.filter_map(Saved::asked_by).collect()).await
+    }
+
+    /// What to show this person, with the files that came with each run's message, and the message it
+    /// answers.
+    pub fn entries(
         &self,
-        nano: &Nano,
         viewer: Person,
         writers: &HashMap<u64, Writer>,
         files: &HashMap<u64, Vec<Sent>>,
-    ) -> laravel::Result<Vec<Entry>> {
-        let routines = self.messages.iter().filter(|saved| saved.routine.is_some());
-        // This counts every run there ever was, so only the page asks for it...
-        let hidden = not_shown(nano, routines.filter_map(Saved::asked_by).collect()).await?;
+        quotes: &HashMap<u64, Quote>,
+        hidden: &[Hidden],
+    ) -> Vec<Entry> {
         let mut hidden = hidden.iter().peekable();
         let mut entries = Vec::new();
         let mut of_others = HashSet::new();
 
-        for saved in &self.messages {
+        for saved in self.messages.iter().filter(|saved| !saved.set_aside) {
             while let Some(runs) = hidden.next_if(|runs| saved.asked_by().is_some_and(|run_id| run_id > runs.newest)) {
                 entries.push(runs.entry());
             }
@@ -478,28 +607,28 @@ impl Transcript {
                 .map(|(_, name)| name.unwrap_or("Someone else").to_owned());
 
             if saved.message.role == Role::User {
+                let run_id = saved.asked_by();
+
                 entries.push(Entry::Said {
-                    key: format!("{}-0", saved.id),
+                    key: saved.key(),
                     by: Role::User,
                     writer: other,
                     text: saved.said.clone(),
                     trigger: saved.trigger,
                     routine: saved.routine.clone(),
                     forwarded: saved.forwarded,
-                    files: saved
-                        .asked_by()
-                        .and_then(|run_id| files.get(&run_id).cloned())
-                        .unwrap_or_default(),
+                    files: run_id.and_then(|id| files.get(&id).cloned()).unwrap_or_default(),
+                    reply_to: run_id.and_then(|id| quotes.get(&id).cloned()),
                     at: saved.at,
                 });
 
                 continue;
             }
 
-            for (index, part) in saved.message.content.iter().enumerate() {
+            for (key, part) in saved.shown() {
                 match part {
-                    ContentPart::Text { text } if !text.is_empty() => entries.push(Entry::Said {
-                        key: format!("{}-{index}", saved.id),
+                    ContentPart::Text { text } => entries.push(Entry::Said {
+                        key,
                         by: saved.message.role,
                         writer: None,
                         text: text.clone(),
@@ -507,6 +636,7 @@ impl Transcript {
                         routine: saved.routine.clone(),
                         forwarded: false,
                         files: Vec::new(),
+                        reply_to: None,
                         at: saved.at,
                     }),
                     ContentPart::ToolCall(call) => {
@@ -515,7 +645,7 @@ impl Transcript {
                         }
 
                         // Its own ID may come back in a later message...
-                        entries.push(Entry::Used(ToolUse::new(format!("{}-{index}", saved.id), call.clone())));
+                        entries.push(Entry::Used(ToolUse::new(key, saved.run_id, call.clone())));
                     }
                     ContentPart::ToolResult(result) => record_result(&mut entries, result),
                     _ => {}
@@ -526,14 +656,14 @@ impl Transcript {
         entries.extend(hidden.map(Hidden::entry));
 
         // Only now, because what may be shown depends on how each call ended...
-        Ok(entries
+        entries
             .into_iter()
             .enumerate()
             .map(|(index, entry)| match entry {
                 Entry::Used(used) if of_others.contains(&index) => Entry::Used(used.for_others()),
                 entry => entry,
             })
-            .collect())
+            .collect()
     }
 
     /// The ID of the nano's latest message, which is the one its waiting calls are in.
@@ -637,6 +767,58 @@ impl Transcript {
     }
 }
 
+fn saved(rows: Vec<Row>) -> laravel::Result<Vec<Saved>> {
+    let mut messages = Vec::with_capacity(rows.len());
+    let mut latest_run = None;
+
+    for row in rows {
+        let message: Message = serde_json::from_str(&row.payload)?;
+        let meta: Meta = row
+            .meta
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default();
+
+        // Work that went on after an answer didn't always say whose it was...
+        latest_run = meta.run_id.or(latest_run);
+
+        messages.push(Saved {
+            id: row.id,
+            said: row.content,
+            user_id: meta.user_id,
+            run_id: if message.role == Role::User {
+                meta.run_id
+            } else {
+                latest_run
+            },
+            set_aside: row.status == SET_ASIDE,
+            awaiting_approval: row.status == "awaiting_approval",
+            trigger: meta.trigger.unwrap_or(Trigger::Message),
+            routine: meta.routine,
+            forwarded: meta.forwarded.unwrap_or(false),
+            at: row.created_at,
+            message,
+        });
+    }
+
+    Ok(messages)
+}
+
+fn rows_of(nano: &Nano) -> db::Builder {
+    db::table("agent_conversation_messages")
+        .select(["id", "role", "status", "content", "payload", "meta", "created_at"])
+        .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
+}
+
+/// The last of these, oldest first.
+async fn newest(rows: db::Builder, limit: u64) -> laravel::Result<Vec<Row>> {
+    let mut rows = rows.order_by(db::col("id").desc()).limit(limit).get::<Row>().await?;
+    rows.reverse();
+
+    Ok(rows)
+}
+
 impl Hidden {
     fn entry(&self) -> Entry {
         Entry::Hidden {
@@ -698,7 +880,7 @@ fn record_result(entries: &mut [Entry], result: &ToolResult) {
     }
 }
 
-fn declined(call: ToolCall) -> ToolResult {
+pub fn declined(call: ToolCall) -> ToolResult {
     ToolResult {
         output: ToolOutput::text("This was never answered, so it never ran."),
         failed: false,
@@ -708,7 +890,7 @@ fn declined(call: ToolCall) -> ToolResult {
 }
 
 /// The chat's `wasStopped` in `resources/js/lib/tools.ts` goes by how this starts.
-fn interrupted(call: ToolCall) -> ToolResult {
+pub fn interrupted(call: ToolCall) -> ToolResult {
     ToolResult {
         id: call.id,
         name: call.name,

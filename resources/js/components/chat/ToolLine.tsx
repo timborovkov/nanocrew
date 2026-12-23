@@ -19,6 +19,8 @@ interface Props {
     pinned?: boolean;
     /** Whether it starts unfolded. */
     open?: boolean;
+    /** Called when someone unfolds it. */
+    onOpen?: () => void;
     /** What unfolds under the line. */
     children?: ReactNode;
 }
@@ -38,6 +40,7 @@ export default function ToolLine({
     code = false,
     pinned = false,
     open = false,
+    onOpen,
     children,
 }: Props) {
     const [isOpen, setIsOpen] = useState(open);
@@ -75,7 +78,13 @@ export default function ToolLine({
             data-from="tool"
             open={open}
             className="chat-tool group/tool"
-            onToggle={(event) => setIsOpen(event.currentTarget.open)}
+            onToggle={(event) => {
+                setIsOpen(event.currentTarget.open);
+
+                if (event.currentTarget.open) {
+                    onOpen?.();
+                }
+            }}
         >
             <summary className="-mx-1.5 flex w-fit max-w-[calc(100%+0.75rem)] cursor-pointer list-none gap-2 rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.75 [&::-webkit-details-marker]:hidden">
                 <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />

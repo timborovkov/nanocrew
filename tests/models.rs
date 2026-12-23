@@ -580,8 +580,8 @@ async fn an_answer_only_counts_for_the_message_it_was_given_to(app: Application)
 
     let chat = serde_json::to_value(chats::load(&nano, owner(&nano).await?).await?)?;
     let answer = json!({
-        "message_id": chat["approvals_in"],
-        "calls": [chat["approvals"][0]["id"]],
+        "message_id": chat["cards"][0]["message_id"],
+        "calls": [chat["cards"][0]["questions"][0]["id"]],
         "approve": true,
     });
     let approve = async || {
@@ -595,7 +595,10 @@ async fn an_answer_only_counts_for_the_message_it_was_given_to(app: Application)
     settle(&nano).await?;
 
     let next = serde_json::to_value(chats::load(&nano, owner(&nano).await?).await?)?;
-    assert_eq!(next["approvals"][0]["id"], chat["approvals"][0]["id"], "the IDs repeat");
+    assert_eq!(
+        next["cards"][0]["questions"][0]["id"], chat["cards"][0]["questions"][0]["id"],
+        "the IDs repeat"
+    );
     assert_ne!(next["entries"][1]["key"], next["entries"][2]["key"]);
     assert!(next["entries"][1]["output"].is_object());
     assert!(next["entries"][2]["output"].is_null());

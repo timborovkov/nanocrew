@@ -3,16 +3,46 @@ import { ClockIcon } from 'lucide-react';
 import Files from '@/components/chat/Files';
 import Markdown from '@/components/chat/Markdown';
 import Message from '@/components/chat/Message';
-import type { HiddenRuns as Hidden, Said, SentFile } from '@/lib/types';
+import QuoteLine from '@/components/chat/QuoteLine';
+import type { HiddenRuns as Hidden, Nano, Quote, Said, SentFile } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
+interface Actions {
+    nano: Nano;
+    /** Left out while the nano can't be written to. */
+    onReply?: (
+        message: Pick<Said, 'key' | 'by' | 'writer' | 'text' | 'files' | 'forwarded'>,
+    ) => void;
+    /** Go to the message with this key. */
+    onJump: (key: string) => void;
+}
+
 /** Something that was said, by the owner or the nano. */
-export function Bubble({ nanoId, entry }: { nanoId: number; entry: Said }) {
-    const { by, writer, text, files, forwarded, trigger, routine, at } = entry;
+export function Bubble({ entry, ...actions }: Actions & { entry: Said }) {
+    const {
+        key,
+        by,
+        writer,
+        text,
+        files,
+        forwarded,
+        trigger,
+        routine,
+        at,
+        reply_to: quote,
+    } = entry;
+    const { onReply } = actions;
 
     if (by === 'assistant') {
         return (
-            <Message from="nano" text={text} heading={routine && <RoutineName name={routine} />}>
+            <Message
+                name={key}
+                from="nano"
+                text={text}
+                heading={routine && <RoutineName name={routine} />}
+                // Until it's saved, there's nothing yet to answer...
+                onReply={at && onReply ? () => onReply(entry) : undefined}
+            >
                 <Markdown inBubbles text={text} streaming={!at} />
             </Message>
         );
@@ -26,10 +56,12 @@ export function Bubble({ nanoId, entry }: { nanoId: number; entry: Said }) {
         <p className="chat-note">The server restarted, so it picked up where it left off.</p>
     ) : (
         <UserBubble
-            nanoId={nanoId}
+            {...actions}
+            name={key}
             writer={writer}
             text={text}
             files={files}
+            quote={quote}
             forwarded={forwarded}
         />
     );
@@ -74,34 +106,45 @@ export function HiddenRuns({ routine, runs }: Hidden) {
     );
 }
 
-interface UserBubbleProps {
-    nanoId: number;
+interface UserBubbleProps extends Actions {
+    name: string;
     /** Who wrote it, if that's someone else. */
     writer?: string | null;
     text: string;
     files: SentFile[];
+    quote: Quote | null;
     forwarded?: boolean;
     /** Whether the nano hasn't read it yet. It's an outline until then. */
     queued?: boolean;
 }
 
 export function UserBubble({
-    nanoId,
+    nano,
+    name,
     writer,
     text,
     files,
+    quote,
     forwarded = false,
     queued = false,
+    onReply,
+    onJump,
 }: UserBubbleProps) {
     return (
         <Message
+            name={name}
             from="owner"
             text={text}
             writer={writer}
             heading={[writer, forwarded && 'Forwarded'].filter(Boolean).join(' · ')}
+            quote={quote && <QuoteLine quote={quote} nano={nano.name} onJump={onJump} />}
             note={queued ? 'Not read yet' : undefined}
+            onReply={
+                onReply &&
+                (() => onReply({ key: name, by: 'user', writer, text, files, forwarded }))
+            }
         >
-            {files.length > 0 && <Files nanoId={nanoId} files={files} />}
+            {files.length > 0 && <Files nanoId={nano.id} files={files} />}
             {text && (
                 <p
                     dir="auto"

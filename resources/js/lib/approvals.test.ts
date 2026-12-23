@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
-import { alsoHeld, isHeld, offered, question, reasons, ruleScope, ruleSite } from '@/lib/approvals';
-import type { Question, ToolUse } from '@/lib/types';
+import { alsoHeld, cardOf, offered, question, reasons, ruleScope, ruleSite } from '@/lib/approvals';
+import type { Card, Question, ToolUse } from '@/lib/types';
 
 const asked = (tool: string, reason: string | null = null): Question => ({
     id: tool,
@@ -98,9 +98,10 @@ test('ruleSite shows the site that will be saved', () => {
     }
 });
 
-test('isHeld is about calls without a result in the step that waits', () => {
+test('cardOf finds the card of a call without a result', () => {
     const use: ToolUse = {
         key: '12-1',
+        run_id: 1,
         id: 'a',
         tool: 'remember',
         arguments: {},
@@ -109,15 +110,16 @@ test('isHeld is about calls without a result in the step that waits', () => {
         denied: false,
     };
 
-    const open = { approvals_in: 12, approvals: [asked('run_command')], waiting_for: null };
+    const card = (id: number): Card => ({
+        message_id: id,
+        person: null,
+        questions: [asked('run_command')],
+        offer: null,
+    });
 
-    expect(isHeld(use, open)).toBe(true);
-    expect(isHeld(use, { ...open, approvals_in: 1 })).toBe(false);
-    expect(isHeld({ ...use, output: { kind: 'text', value: '' } }, open)).toBe(false);
-    // Without a card it's running, or it was stopped...
-    expect(isHeld(use, { ...open, approvals: [] })).toBe(false);
-    // Someone else has the card...
-    expect(isHeld(use, { ...open, approvals: [], waiting_for: 'Ben' })).toBe(true);
+    expect(cardOf(use, [card(1), card(12)])?.message_id).toBe(12);
+    expect(cardOf(use, [card(1)])).toBeUndefined();
+    expect(cardOf({ ...use, output: { kind: 'text', value: '' } }, [card(12)])).toBeUndefined();
 });
 
 test('alsoHeld says what Deny covers', () => {

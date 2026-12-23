@@ -1,0 +1,229 @@
+import { describe, expect, test } from 'bun:test';
+
+import { duration, linesOf, passedCard } from '@/lib/activity';
+import type { Line } from '@/lib/activity';
+import type { Card, Entry, ToolUse, Work } from '@/lib/types';
+
+const used = (key: string, runId: number | null, change: Partial<ToolUse> = {}): Entry => ({
+    kind: 'used',
+    key,
+    run_id: runId,
+    id: key,
+    tool: 'run_command',
+    arguments: { command: key },
+    output: { kind: 'json', value: { exit_code: 0, output: '' } },
+    failed: false,
+    denied: false,
+    ...change,
+});
+
+const said = (key: string, by: 'user' | 'assistant' = 'assistant'): Entry => ({
+    kind: 'said',
+    key,
+    by,
+    text: key,
+    trigger: 'message',
+    files: [],
+    reply_to: null,
+});
+
+const card = (messageId: number, ...ids: string[]): Card => ({
+    message_id: messageId,
+    person: null,
+    questions: ids.map((id) => ({
+        id,
+        tool: 'run_command',
+        arguments: { command: id },
+        reason: null,
+        entry: null,
+        outdated: false,
+    })),
+    offer: null,
+});
+
+const work = (status: Work['status'], worked = 12_000): Work => ({ status, worked_ms: worked });
+
+const lines = (entries: Entry[], options: Partial<Parameters<typeof linesOf>[1]> = {}): Line[] =>
+    linesOf(entries, {
+        cards: [],
+        runs: { 1: work('completed') },
+        folds: true,
+        opened: new Set(),
+        kept: new Set(),
+        ...options,
+    });
+
+/** Each line in a word or two. */
+const read = (shown: Line[]): string[] =>
+    shown.map((line) => {
+        switch (line.kind) {
+            case 'said':
+            case 'hidden':
+                return line.key;
+            case 'used':
+                return `${line.use.key}${line.asked ? '?' : line.waits ? ' waits' : ''}`;
+            case 'card':
+                return `card ${line.card.message_id}`;
+            case 'fold':
+                return line.text;
+            case 'gap':
+                return '…';
+        }
+    });
+
+describe('a run that’s over', () => {
+    const entries = [said('ask', 'user'), used('5-0', 1), said('5-1'), used('6-0', 1), said('7-0')];
+
+    test('folds its calls into one line', () => {
+        expect(read(lines(entries))).toEqual(['ask', 'Done, 2 tools, 12s', '5-1', '7-0']);
+    });
+
+    test('shows each call in its own place once unfolded', () => {
+        expect(read(lines(entries, { opened: new Set([1]) }))).toEqual([
+            'ask',
+            'Done, 2 tools, 12s',
+            '5-0',
+            '5-1',
+            '6-0',
+            '7-0',
+        ]);
+    });
+
+    test('shows everything when nothing folds', () => {
+        expect(read(lines(entries, { folds: false }))).toEqual(entries.map(({ key }) => key));
+    });
+
+    test('says how it ended', () => {
+        const one = [used('5-0', 1)];
+
+        for (const [status, text] of [
+            ['stopped', 'Stopped, 1 tool, 12s'],
+            ['failed', 'Failed, 1 tool, 12s'],
+            ['waiting', 'Waiting for an OK, 1 tool, 12s'],
+        ] as const) {
+            expect(read(lines(one, { runs: { 1: work(status) } }))).toEqual([text]);
+        }
+
+        expect(read(lines(one, { runs: { 1: work('completed', 0) } }))).toEqual(['Done, 1 tool']);
+    });
+});
+
+test('what an owner should see never folds', () => {
+    const shown = [
+        used('a', 1, { failed: true, output: { kind: 'text', value: 'No.' } }),
+        used('b', 1, { denied: true, output: { kind: 'text', value: 'No.' } }),
+        used('c', 1, { output: { kind: 'json', value: { exit_code: 2, output: '' } } }),
+        used('d', 1, { output: { kind: 'json', value: { exit_code: null, output: '' } } }),
+        used('e', 1, {
+            tool: 'take_screenshot',
+            output: { kind: 'json', value: { screenshot: 4 } },
+        }),
+        used('f', 1, { output: null }),
+        // Nobody knows how this one went...
+        used('g', null),
+    ];
+
+    expect(read(lines(shown))).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g']);
+    expect(read(lines([...shown, used('h', 1)]))).toEqual([
+        'Done, 7 tools, 12s',
+        'a',
+        'b',
+        'c',
+        'd',
+        'e',
+        'f',
+        'g',
+    ]);
+});
+
+describe('a run at work', () => {
+    const runs = { 1: work('running') };
+
+    test('shows only its current call', () => {
+        const entries = [used('5-0', 1), used('6-0', 1), used('7-0', 1, { output: null })];
+
+        expect(read(lines(entries, { runs }))).toEqual(['Working, 3 tools', '7-0']);
+        // Between two calls, the last one is still the news...
+        expect(read(lines(entries.slice(0, 2), { runs }))).toEqual(['Working, 2 tools', '6-0']);
+        expect(read(lines([...entries.slice(0, 2), said('7-0')], { runs }))).toEqual([
+            'Working, 2 tools',
+            '7-0',
+        ]);
+    });
+
+    test('keeps a call someone unfolded', () => {
+        const entries = [used('5-0', 1), used('6-0', 1, { output: null })];
+        const [first] = lines(entries, { runs, folds: false });
+
+        expect(read(lines(entries, { runs, kept: new Set([first?.key ?? '']) }))).toEqual([
+            '5-0',
+            '6-0',
+        ]);
+    });
+});
+
+test('a call keeps its key when it’s saved, and when it moves', () => {
+    const before = [used('4-0', 1, { id: 'x' }), used('x', 1, { id: 'x', output: null })];
+    const after = [used('4-0', 1, { id: 'x' }), said('5-0'), used('9-0', 1, { id: 'x' })];
+    const keys = (entries: Entry[]) =>
+        lines(entries, { folds: false }).flatMap((line) => (line.kind === 'used' ? line.key : []));
+
+    expect(keys(after)).toEqual(keys(before));
+    expect(new Set(keys(after)).size).toBe(2);
+});
+
+describe('a card', () => {
+    const open = { output: null };
+    const step = [used('5-0', 1, { id: 'a', ...open }), used('5-1', 1, { id: 'b', ...open })];
+    const runs = { 1: work('waiting'), 2: work('completed') };
+
+    test('comes right after its step, whatever was said since', () => {
+        const shown = lines([...step, said('6-0', 'user'), said('7-0')], {
+            cards: [card(5, 'a')],
+            runs,
+        });
+
+        expect(read(shown)).toEqual(['5-0?', '5-1 waits', 'card 5', '6-0', '7-0']);
+        expect(shown.find(({ kind }) => kind === 'card')).toMatchObject({ held: 1 });
+        expect(passedCard(shown)?.message_id).toBe(5);
+    });
+
+    test('only needs you when it’s yours', () => {
+        const other = { ...card(5), person: 'Ben' };
+        const shown = lines([...step, said('9-0')], { cards: [other], runs });
+
+        expect(read(shown)).toContain('card 5');
+        expect(passedCard(shown)).toBeUndefined();
+    });
+
+    test('isn’t passed by anything while it’s the latest', () => {
+        expect(passedCard(lines(step, { cards: [card(5, 'a')], runs }))).toBeUndefined();
+        expect(passedCard(lines([said('5-0')]))).toBeUndefined();
+    });
+
+    test('comes first with its calls when its step isn’t on the page', () => {
+        expect(read(lines([said('9-0')], { cards: [card(5, 'a')], runs }))).toEqual([
+            '5-a?',
+            'card 5',
+            '9-0',
+        ]);
+    });
+});
+
+test('what a busy routine did besides keeps its place', () => {
+    const hidden: Entry = { kind: 'hidden', key: 'hidden-4', routine: 'News', runs: 2 };
+
+    expect(read(lines([hidden, said('8-0')]))).toEqual(['hidden-4', '8-0']);
+});
+
+test('a gap shows where messages are missing', () => {
+    expect(read(lines([said('1-0'), said('8-0')], { gapsBefore: new Set(['8-0']) }))).toEqual([
+        '1-0',
+        '…',
+        '8-0',
+    ]);
+});
+
+test('duration is short', () => {
+    expect([200, 12_400, 65_000, 7_260_000].map(duration)).toEqual(['1s', '12s', '1m 5s', '2h 1m']);
+});

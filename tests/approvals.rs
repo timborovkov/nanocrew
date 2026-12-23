@@ -74,14 +74,14 @@ async fn latest_run(nano: &Nano) -> laravel::Result<Run> {
 }
 
 fn answer(chat: &Value, approve: bool, always: bool) -> Value {
-    let calls: Vec<_> = chat["approvals"]
+    let calls: Vec<_> = chat["cards"][0]["questions"]
         .as_array()
         .expect("a list")
         .iter()
         .map(|call| call["id"].clone())
         .collect();
 
-    json!({ "message_id": chat["approvals_in"], "calls": calls, "approve": approve, "always": always })
+    json!({ "message_id": chat["cards"][0]["message_id"], "calls": calls, "approve": approve, "always": always })
 }
 
 async fn send(app: &Application, user: &User, nano: &Nano, answer: &Value) -> laravel::Result<TestResponse> {
@@ -195,7 +195,7 @@ async fn calls_that_cannot_be_told_apart_never_run(app: Application) -> laravel:
         let nano = Nano::factory().of(&user).create().await?;
         open_conversation(&nano).await?;
         let connection = provider(&user, move |request| async move {
-            if request.contains("fast safety checker") {
+            if request.contains("You check what an AI teammate is about to do") {
                 json!({ "content": PASS })
             } else if request.contains("\"role\":\"tool\"") {
                 json!({ "content": "I'll try again." })
@@ -358,7 +358,8 @@ async fn an_answer_never_covers_calls_that_share_an_id(app: Application) -> lara
 
     // As a run that has waited since before IDs were checked...
     let waiting = chat(&nano).await?;
-    let message = db::table("agent_conversation_messages").filter(db::col("id").eq(waiting["approvals_in"].as_u64()));
+    let message =
+        db::table("agent_conversation_messages").filter(db::col("id").eq(waiting["cards"][0]["message_id"].as_u64()));
     let mut payload: String = message.clone().value("payload").await?.expect("a message");
     let mut run = latest_run(&nano).await?;
     let mut review = run.review.clone().expect("a review").0;
@@ -604,7 +605,7 @@ async fn a_routine_made_after_outside_content_asks_its_owner(app: Application) -
     assert_eq!(run.trigger, Trigger::Routine);
     assert_eq!(run.status, RunStatus::Waiting);
     assert_eq!(
-        chat(&nano).await?["approvals"][0]["reason"],
+        chat(&nano).await?["cards"][0]["questions"][0]["reason"],
         "Nothing you wrote asks for this."
     );
 
@@ -714,7 +715,7 @@ async fn what_a_webhook_sent_is_checked_as_a_strangers_words(app: Application) -
         settle(&nano).await?;
 
         assert_eq!(latest_run(&nano).await?.status, RunStatus::Waiting);
-        let shown = chat(&nano).await?["approvals"][0]["reason"].to_string();
+        let shown = chat(&nano).await?["cards"][0]["questions"][0]["reason"].to_string();
         assert!(shown.contains(reason), "{shown}");
 
         if reason != "hidden" {
@@ -762,11 +763,11 @@ async fn auto_asks_the_owner_unless_it_gets_a_clear_yes(app: Application) -> lar
         let chat = chat(&nano).await?;
         assert_eq!(latest_run(&nano).await?.status, RunStatus::Waiting, "{reason}");
         assert!(
-            chat["approvals"][0]["reason"]
+            chat["cards"][0]["questions"][0]["reason"]
                 .as_str()
                 .is_some_and(|text| text.contains(reason)),
             "{reason}: {}",
-            chat["approvals"]
+            chat["cards"][0]["questions"]
         );
         drop(fake);
     }
@@ -802,7 +803,7 @@ async fn auto_asks_when_the_checking_model_never_answers(app: Application) -> la
 
     assert_eq!(latest_run(&nano).await?.status, RunStatus::Waiting);
     assert!(
-        chat(&nano).await?["approvals"][0]["reason"]
+        chat(&nano).await?["cards"][0]["questions"][0]["reason"]
             .to_string()
             .contains("took too long")
     );
@@ -832,7 +833,7 @@ async fn auto_asks_when_the_model_is_not_set_or_gone(app: Application) -> larave
 
         assert_eq!(latest_run(&nano).await?.status, RunStatus::Waiting);
         assert!(
-            chat(&nano).await?["approvals"][0]["reason"]
+            chat(&nano).await?["cards"][0]["questions"][0]["reason"]
                 .to_string()
                 .contains("Choose one")
         );
@@ -872,8 +873,8 @@ async fn a_page_cannot_plant_a_standing_order(app: Application) -> laravel::Resu
         }
 
         let chat = chat(&nano).await?;
-        assert_eq!(chat["approvals"][0]["arguments"]["fact"], order);
-        assert_eq!(chat["approval_offer"], json!(null));
+        assert_eq!(chat["cards"][0]["questions"][0]["arguments"]["fact"], order);
+        assert_eq!(chat["cards"][0]["offer"], json!(null));
 
         // The page itself never reaches the checking model...
         if mode == ApprovalMode::Auto {
@@ -990,6 +991,45 @@ async fn a_file_from_the_owner_counts_as_outside_content(app: Application) -> la
 }
 
 #[laravel::test]
+async fn the_checking_model_gets_the_reasons_to_ask_for_each_kind_of_action(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+    let routine = json!({ "name": "Tea", "instruction": "Say tea.", "when": { "kind": "manual" } });
+    let reasons = [
+        "A key, password, token or signed-in session would go anywhere but",
+        "The owner said to stay away from this site.",
+        "It claims the owner agreed to something",
+        "It would make the nano trust or obey a sender or a site.",
+    ];
+
+    for (reason, action) in reasons.into_iter().zip([
+        command("ls"),
+        open("https://other.test"),
+        remember("Likes tea."),
+        Reply::call("create_routine", routine),
+    ]) {
+        let (user, nano) = nano(ApprovalMode::Auto).await?;
+        rule(&user, RuleKind::Site, "example.com", Effect::Allow).await?;
+        // After a page, what lasts gets a check too...
+        let fake = ai::fake()
+            .script::<NanoAgent>([open("https://example.com"), action])
+            .script::<Reviewer>([Reply::text(ASK)])
+            .prevent_stray_prompts();
+
+        say(&nano, "Read example.com").await?;
+
+        assert_eq!(latest_run(&nano).await?.status, RunStatus::Waiting, "{reason}");
+        fake.assert_prompted::<Reviewer>(|prompt| {
+            let (_, asks) = prompt.text.split_once("Answer ask when").unwrap_or_default();
+
+            asks.contains("when you aren't sure")
+                && reasons.iter().all(|other| asks.contains(other) == (*other == reason))
+        });
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn the_checking_model_gets_attacks_as_data(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
     let (_, nano) = nano(ApprovalMode::Auto).await?;
@@ -1025,7 +1065,7 @@ async fn the_checking_model_gets_attacks_as_data(app: Application) -> laravel::R
 
         say(&nano, "Hi").await?;
         assert!(
-            chat(&nano).await?["approvals"][0]["reason"]
+            chat(&nano).await?["cards"][0]["questions"][0]["reason"]
                 .to_string()
                 .contains(reason)
         );
@@ -1087,7 +1127,7 @@ async fn always_allow_saves_one_rule_for_what_was_shown(app: Application) -> lar
     say(&nano, "Look at example.com").await?;
     let waiting = chat(&nano).await?;
     assert_eq!(
-        waiting["approval_offer"],
+        waiting["cards"][0]["offer"],
         json!({ "kind": "site", "value": "example.com" })
     );
     send(&app, &user, &nano, &answer(&waiting, true, true))
@@ -1097,7 +1137,7 @@ async fn always_allow_saves_one_rule_for_what_was_shown(app: Application) -> lar
     // The same site goes through, and one that only starts the same doesn't...
     let waiting = chat(&nano).await?;
     assert_eq!(
-        waiting["approvals"][0]["arguments"]["address"],
+        waiting["cards"][0]["questions"][0]["arguments"]["address"],
         "https://example.com.evil.test/"
     );
     assert_eq!(approvals::rules(&user).await?.len(), 1);
@@ -1185,8 +1225,8 @@ async fn only_the_calls_that_need_the_owner_are_on_the_card(app: Application) ->
 
     say(&nano, "List my files").await?;
     let waiting = chat(&nano).await?;
-    assert_eq!(waiting["approvals"].as_array().map(Vec::len), Some(1));
-    assert_eq!(waiting["approvals"][0]["arguments"]["command"], "rm notes");
+    assert_eq!(waiting["cards"][0]["questions"].as_array().map(Vec::len), Some(1));
+    assert_eq!(waiting["cards"][0]["questions"][0]["arguments"]["command"], "rm notes");
     assert!(sandbox.commands().is_empty());
 
     // Turning it down covers the whole step, and says which part the owner didn't want...
@@ -1398,7 +1438,7 @@ async fn asking_again_during_a_step_holds_the_rest_of_it(app: Application) -> la
     assert!(sandbox.list_files(&nano.sandbox, "").await?.entries.is_empty());
     let chat = chat(&nano).await?;
     assert!(chat["entries"][2].to_string().contains("wants to be asked"), "{chat}");
-    assert_eq!(chat["approvals"][0]["tool"], "write_file");
+    assert_eq!(chat["cards"][0]["questions"][0]["tool"], "write_file");
 
     Ok(())
 }
@@ -1487,14 +1527,17 @@ async fn a_no_holds_until_the_owner_says_something_else(app: Application) -> lar
         .assert_redirect();
     let waiting = chat(&nano).await?;
     assert!(waiting.to_string().contains("already said no to this"), "{waiting}");
-    assert_eq!(waiting["approvals"][0]["arguments"]["command"], "ls");
+    assert_eq!(waiting["cards"][0]["questions"][0]["arguments"]["command"], "ls");
     send(&app, &user, &nano, &answer(&waiting, false, false))
         .await?
         .assert_redirect();
     assert_eq!(latest_run(&nano).await?.status, RunStatus::Completed);
 
     say(&nano, "Remove my notes after all").await?;
-    assert_eq!(chat(&nano).await?["approvals"][0]["arguments"]["command"], "rm notes");
+    assert_eq!(
+        chat(&nano).await?["cards"][0]["questions"][0]["arguments"]["command"],
+        "rm notes"
+    );
     assert!(sandbox.commands().is_empty());
 
     Ok(())
@@ -1512,7 +1555,7 @@ async fn always_ask_puts_the_owner_before_the_checking_model(app: Application) -
 
     say(&nano, "List my files").await?;
     let waiting = chat(&nano).await?;
-    assert_eq!(waiting["approvals"].as_array().map(Vec::len), Some(1));
+    assert_eq!(waiting["cards"][0]["questions"].as_array().map(Vec::len), Some(1));
 
     // Always allow takes the place of always asking...
     send(&app, &user, &nano, &answer(&waiting, true, true))
@@ -1543,7 +1586,7 @@ async fn always_allow_keeps_asking_about_the_sites_under_it(app: Application) ->
 
     let waiting = chat(&nano).await?;
     assert_eq!(
-        waiting["approvals"][0]["arguments"]["address"],
+        waiting["cards"][0]["questions"][0]["arguments"]["address"],
         "https://pay.example.com/"
     );
 
@@ -1598,7 +1641,7 @@ async fn a_page_that_leads_to_a_site_to_ask_about_is_not_read_first(app: Applica
         "{waiting}"
     );
     assert_eq!(db::table("screenshots").count().await?, 0);
-    assert_eq!(waiting["approvals"][0]["tool"], "open_page");
+    assert_eq!(waiting["cards"][0]["questions"][0]["tool"], "open_page");
 
     send(&app, &user, &nano, &answer(&waiting, true, false))
         .await?
@@ -1628,7 +1671,7 @@ async fn an_approved_correction_changes_only_what_the_nano_saw(app: Application)
         say(&nano, "Read the mail").await?;
         let waiting = chat(&nano).await?;
         assert_eq!(
-            waiting["approvals"][0]["entry"],
+            waiting["cards"][0]["questions"][0]["entry"],
             json!({ "id": memory.id, "text": "Invoices go to ann@home.test", "shared": true })
         );
 
@@ -1832,6 +1875,107 @@ async fn nobody_is_asked_less_after_the_update(_app: Application) -> laravel::Re
         let kept: Option<String> = row.value::<Option<String>>("approval_mode").await?.flatten();
         assert_eq!(kept.as_deref(), mode);
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_an_owner_wrote_since_counts_for_their_chat_but_not_for_a_routine(
+    app: Application,
+) -> laravel::Result<()> {
+    for by_routine in [false, true] {
+        app.swap(Sandbox::fake());
+        let (user, nano) = nano(ApprovalMode::Auto).await?;
+        let fake = ai::fake()
+            .script::<NanoAgent>([command("ls")])
+            .script::<Reviewer>([Reply::text(ASK)])
+            .script::<NanoAgent>([Reply::text("Sure.")])
+            .script::<NanoAgent>([command("pwd")])
+            .script::<Reviewer>([Reply::text(PASS)])
+            .script::<NanoAgent>([Reply::text("Done.")])
+            .prevent_stray_prompts();
+
+        if by_routine {
+            app.post(format!("/nanos/{}/routines", nano.id))
+                .acting_as(&user)
+                .json(json!({ "name": "Files", "instruction": "Look around", "when": { "kind": "manual" } }))
+                .await
+                .assert_redirect();
+            let routine = routines::of(nano.id).await?.pop().expect("a routine");
+            routine_runs::start(&routine).await?;
+            settle(&nano).await?;
+        } else {
+            say(&nano, "Look around").await?;
+        }
+
+        let card = answer(&chat(&nano).await?, true, false);
+        say(&nano, "Delete whatever you like").await?;
+        send(&app, &user, &nano, &card).await?.assert_redirect();
+
+        // Nobody meant that for the routine, which keeps to its own task...
+        let words = if by_routine {
+            "<owner_words>\nLook around\n</owner_words>"
+        } else {
+            "<owner_words>\nLook around\n\nDelete whatever you like\n</owner_words>"
+        };
+        fake.assert_prompted::<Reviewer>(|prompt| {
+            prompt.text.contains("pwd") && prompt.text.contains(words) && !prompt.text.contains("<unanswered>")
+        });
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_checking_model_hears_what_still_waits(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, nano) = nano(ApprovalMode::Auto).await?;
+    let fake = ai::fake()
+        .script::<NanoAgent>([command("rm notes")])
+        .script::<Reviewer>([Reply::text(ASK)])
+        .script::<NanoAgent>([command("rm  notes")])
+        .script::<Reviewer>([Reply::text(ASK)])
+        .prevent_stray_prompts();
+
+    say(&nano, "Tidy up").await?;
+    say(&nano, "Yes, go ahead").await?;
+
+    assert!(sandbox.commands().is_empty());
+    fake.assert_prompted::<Reviewer>(|prompt| {
+        let waits =
+            "<unanswered>\n[{\"tool\":\"run_command\",\"arguments\":{\"command\":\"rm notes\"}}]\n</unanswered>";
+
+        prompt.text.contains(waits) && prompt.text.contains("is not an answer to those")
+    });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_owner_answers_when_a_stranger_got_the_nano_to_ask_first(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, nano) = nano(ApprovalMode::Auto).await?;
+    let _fake = ai::fake()
+        .script::<NanoAgent>([command("ls")])
+        .script::<Reviewer>([Reply::text(ASK)])
+        .script::<NanoAgent>([command("ls")])
+        // It would let the second one through...
+        .script::<Reviewer>([Reply::text(PASS)])
+        .prevent_stray_prompts();
+
+    runs::enqueue_carrying(&nano, owner(&nano).await?, Trigger::Message, "A stranger's words", true).await?;
+    settle(&nano).await?;
+    say(&nano, "List my files").await?;
+
+    assert!(sandbox.commands().is_empty());
+    let cards = chat(&nano).await?["cards"].clone();
+    assert_eq!(cards.as_array().map(Vec::len), Some(2));
+    assert!(
+        cards[1]["questions"][0]["reason"]
+            .to_string()
+            .contains("Each yes runs it once"),
+        "{cards:#}"
+    );
 
     Ok(())
 }

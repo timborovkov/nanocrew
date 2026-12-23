@@ -7,10 +7,11 @@ use laravel::db;
 use laravel::model::create;
 use laravel::time::Timestamp;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::actions::history;
 use crate::actions::transcripts::Transcript;
+use crate::actions::waiting::{self, Elsewhere};
 use crate::actions::{connections, nano_choices, people, spaces, unread_tools, uploads};
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
@@ -22,7 +23,7 @@ use crate::models::{
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected,
 };
-use crate::services::sandbox::UNTRUSTED;
+use crate::services::sandbox::{OpenPage, PageMark, Sandbox, UNTRUSTED};
 
 /// How many of the owner's earlier messages the checking model reads, and how old they may be.
 const EARLIER_MESSAGES: usize = 3;
@@ -259,21 +260,53 @@ async fn standing(nano: &Nano, person: Person) -> laravel::Result<Standing> {
 /// uses the nano wrote depends on who it works for, so `people::others_wrote` says that.
 ///
 /// This is worked out from the saved conversation each time, so a restart can't lose it. It clears
-/// only once outside content is out of the model's sight, as in Rakazo. The transcript covers twice
-/// as many messages as the model gets, so by then the replies that were written while the model
-/// could still see it are gone too.
+/// only once outside content is out of the model's sight. The transcript covers twice as many
+/// messages as the model gets, so by then the replies that were written while the model could
+/// still see it are gone too.
 pub async fn has_outside_content(nano: &Nano) -> laravel::Result<bool> {
     let transcript = Transcript::load(nano).await?;
 
-    // The owner may have sent a file without having read it...
-    Ok(transcript.brings_outside()
-        || history::shows_outside(nano).await?
-        || !uploads::of_runs(transcript.run_ids()).await?.is_empty()
-        || outside_runs(nano, &transcript).exists().await?
-        || runs_in_sight(nano, &transcript)
+    Ok(outside_in(nano, &transcript, None).await?
+        || runs_in_sight(nano, &transcript, None)
             .filter(db::raw!("EXISTS (SELECT 1 FROM unread_tools WHERE run_id = runs.id)"))
             .exists()
             .await?)
+}
+
+/// What a nano could see when it wrote something.
+#[derive(Default)]
+pub struct Sight {
+    /// Whether something from outside was in it. That counts for good.
+    pub outside: bool,
+    /// The runs in it. What unread tools told them only counts until their owner looks at those, so
+    /// pass it on with `unread_tools::carry_over`.
+    pub runs: Vec<u64>,
+}
+
+/// What the nano could see when it wrote an earlier message.
+pub async fn sight_of(nano: &Nano, message_id: u64, at: Timestamp) -> laravel::Result<Sight> {
+    let transcript = Transcript::until(nano, message_id).await?;
+    // What the nano saw of its routines then is long gone, but the run that wrote it knows...
+    let writer = Transcript::writer_of(nano, message_id).await?;
+    let is_marked = match writer {
+        Some(run_id) => Run::find(run_id).await?.is_some_and(|run| run.outside),
+        None => false,
+    };
+    let mut runs: Vec<_> = runs_in_sight(nano, &transcript, Some(at)).pluck(Run::id).await?;
+    runs.extend(writer);
+
+    Ok(Sight {
+        outside: is_marked || outside_in(nano, &transcript, Some(at)).await?,
+        runs,
+    })
+}
+
+async fn outside_in(nano: &Nano, transcript: &Transcript, until: Option<Timestamp>) -> laravel::Result<bool> {
+    // The owner may have sent a file without having read it...
+    Ok(transcript.brings_outside()
+        || (until.is_none() && history::shows_outside(nano).await?)
+        || !uploads::of_runs(transcript.run_ids()).await?.is_empty()
+        || outside_runs(nano, transcript, until).exists().await?)
 }
 
 /// The same for the chat alone, without what routines did and without tools nobody looked at, which
@@ -284,7 +317,7 @@ pub async fn chat_brings_outside(nano: &Nano) -> laravel::Result<bool> {
 
     Ok(chat.brings_outside()
         || !uploads::of_runs(chat.run_ids()).await?.is_empty()
-        || outside_runs(nano, &chat)
+        || outside_runs(nano, &chat, None)
             .filter(Run::trigger.ne(Trigger::Routine))
             .filter(Run::repeats_outside.eq(false))
             .exists()
@@ -295,32 +328,35 @@ pub async fn chat_brings_outside(nano: &Nano) -> laravel::Result<bool> {
 pub async fn chat_runs(nano: &Nano) -> laravel::Result<Vec<u64>> {
     let chat = Transcript::load(nano).await?.only_chat();
 
-    runs_in_sight(nano, &chat)
+    runs_in_sight(nano, &chat, None)
         .filter(Run::trigger.ne(Trigger::Routine))
         .pluck(Run::id)
         .await
 }
 
 /// The runs that wrote part of this conversation and brought in something the messages don't show.
-fn outside_runs(nano: &Nano, transcript: &Transcript) -> db::Builder<Run> {
-    runs_in_sight(nano, transcript).filter(Run::outside.eq(true))
+fn outside_runs(nano: &Nano, transcript: &Transcript, until: Option<Timestamp>) -> db::Builder<Run> {
+    runs_in_sight(nano, transcript, until).filter(Run::outside.eq(true))
 }
 
-fn runs_in_sight(nano: &Nano, transcript: &Transcript) -> db::Builder<Run> {
+fn runs_in_sight(nano: &Nano, transcript: &Transcript, until: Option<Timestamp>) -> db::Builder<Run> {
     let nano_id = nano.id;
     // Its row changed when it ended, so one from before the oldest message left nothing here...
     let oldest = transcript.reaches_back_to().unwrap_or(Timestamp::UNIX_EPOCH);
+    let until = until.unwrap_or_else(|| Timestamp::from(laravel::now()));
 
     // A routine's run counts for as long as the nano sees it, which `shows_outside` knows. Written as
     // two lists, because each has an index and a nano can have a very long past...
-    Run::query().filter(db::raw!(
-        "runs.id IN (
-            SELECT id FROM runs WHERE nano_id = {nano_id} AND status IN ('running', 'waiting')
-            UNION ALL
-            SELECT id FROM runs WHERE nano_id = {nano_id} AND trigger <> 'routine' AND prompt_saved
-            AND updated_at >= {oldest}
-        )"
-    ))
+    Run::query()
+        .filter(db::raw!(
+            "runs.id IN (
+                SELECT id FROM runs WHERE nano_id = {nano_id} AND status IN ('running', 'waiting')
+                UNION ALL
+                SELECT id FROM runs WHERE nano_id = {nano_id} AND trigger <> 'routine' AND prompt_saved
+                AND updated_at >= {oldest}
+            )"
+        ))
+        .filter(Run::created_at.le(until))
 }
 
 /// What a nano hears about a call its owner turned down. The chat's `whyNotRun` in
@@ -328,8 +364,16 @@ fn runs_in_sight(nano: &Nano, transcript: &Transcript) -> db::Builder<Run> {
 const TURNED_DOWN: &str = "Your owner said no to this.";
 const TURNED_DOWN_BEFORE: &str = "Your owner already said no to this. Don't try it again unless they ask for it.";
 
+/// Said when a nano asks for exactly what already waits, so a message can't get a second card for it.
+const ALREADY_ASKED: &str =
+    "Your owner has already been asked for exactly this, and hasn't answered yet. It runs if they say yes.";
+
+const ASKED_TWICE: &str = "This also waits in another request. Each yes runs it once.";
 const CHANGED_MEANWHILE: &str =
     "This tool changed since you asked, so it wasn't used. Read its description again before you ask again.";
+
+const ANOTHER_PAGE: &str = "The browser isn't on the same page as when you asked, or that page changed, so this \
+                            wasn't done. Read the page again before you ask again.";
 
 const ASK_AGAIN: &str = "Your owner wants to be asked about this. Try it again.";
 
@@ -356,17 +400,23 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
     }
 
     let pending = transcript.pending_approvals();
+    let elsewhere = waiting::elsewhere(nano, run).await?;
     let standing = gate.refresh(nano).await?;
     let mut reviewed = Vec::with_capacity(pending.len());
 
     for call in pending {
         let entry = entry(shown, &call).await?;
+        let same: Vec<_> = same_call(&elsewhere, &call, version(&standing, &call.tool)).collect();
         let finding = match standing.decide(&call.tool, &call.arguments) {
             Verdict::Allow => Finding::Allowed,
             Verdict::Refuse(reason) => Finding::Refused(reason),
             _ if transcript.was_refused(&call.tool, &call.arguments, TURNED_DOWN) => {
                 Finding::Refused(TURNED_DOWN_BEFORE.into())
             }
+            _ if same.iter().any(|other| other.is_owners) => Finding::Refused(ALREADY_ASKED.into()),
+            // A stranger may have got the nano to ask first. That can't keep the owner from being asked
+            // for their own request, and it's no reason to let a message count as their yes either...
+            _ if !same.is_empty() => Finding::Asked(Some(ASKED_TWICE.into())),
             Verdict::Ask => Finding::Asked(None),
             Verdict::Review if !may_review => Finding::Asked(Some(
                 "It has done a lot in one go, so have a look before it carries on.".into(),
@@ -379,12 +429,13 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
                     connected: standing.connected.get(&call.tool),
                 };
 
-                check(run, nano, &action).await?
+                check(run, nano, &action, &elsewhere).await?
             }
         };
 
         reviewed.push(Reviewed {
             version: version(&standing, &call.tool),
+            page: None,
             call: call.id,
             tool: call.tool,
             arguments: call.arguments,
@@ -401,6 +452,14 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
     }
 
     if reviewed.iter().any(needs_owner) {
+        if reviewed.iter().any(|item| Declared::uses_page(&item.tool)) {
+            let page = open_page(nano, gate).await;
+
+            for item in reviewed.iter_mut().filter(|item| Declared::uses_page(&item.tool)) {
+                item.page = mark(page.as_ref(), &item.arguments);
+            }
+        }
+
         return Ok(Settled::Waiting(reviewed));
     }
 
@@ -419,6 +478,18 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
     )))
 }
 
+fn same_call<'a>(
+    elsewhere: &'a [Elsewhere],
+    call: &'a PendingApproval,
+    version: Option<String>,
+) -> impl Iterator<Item = &'a Elsewhere> {
+    elsewhere
+        .iter()
+        .filter(|other| other.call.tool == call.tool && other.call.arguments == call.arguments)
+        // One about a tool that changed since can't run any more, so it's no reason not to ask...
+        .filter(move |other| other.version == version)
+}
+
 /// What still holds of a finding under the rules as they are now.
 fn again(verdict: Verdict, finding: Finding) -> Finding {
     match (verdict, finding) {
@@ -435,11 +506,18 @@ fn version(standing: &Standing, tool: &str) -> Option<String> {
     standing.connected.get(tool).map(Connected::version)
 }
 
+/// The version of a connected tool that a run asked about in a call.
+pub fn version_asked_about(run: &Run, call: &str) -> Option<String> {
+    let reviewed = run.review.as_ref()?;
+
+    reviewed.iter().find(|item| item.call == call)?.version.clone()
+}
+
 fn needs_owner(item: &Reviewed) -> bool {
     matches!(item.finding, Finding::Asked(_))
 }
 
-async fn check(run: &Run, nano: &Nano, action: &Action<'_>) -> laravel::Result<Finding> {
+async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhere]) -> laravel::Result<Finding> {
     let model = match ChosenModel::for_approvals(run).await {
         Ok(model) => model,
         Err(error) => {
@@ -451,6 +529,10 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>) -> laravel::Result<F
     };
     let words = OwnerWords {
         described_by_others: nano.is_described_by_others(run.into()),
+        unanswered: elsewhere
+            .iter()
+            .map(|other| json!({ "tool": other.call.tool, "arguments": other.call.arguments }))
+            .collect(),
         ..owner_words(run).await?
     };
 
@@ -460,8 +542,9 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>) -> laravel::Result<F
     })
 }
 
-/// What the owner wrote for this run, what joined it, and a little from before. For a run of a
-/// routine, also what else there is to know about where its work comes from.
+/// What the owner wrote for this run, what they wrote since as far as the nano read it, and a little
+/// from before. For a run of a routine, also what else there is to know about where its work comes
+/// from.
 async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
     let recent = Run::query()
         .filter(Run::nano_id.eq(run.nano_id))
@@ -494,11 +577,12 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
         .into_iter()
         .filter(|other| other.is_owners_words() || asks(other))
     {
-        let joined = other.id > run.id && other.status == RunStatus::Steered;
+        // It may have waited while they wrote more. A routine keeps to its own task...
+        let since_asked = other.id > run.id && (run.trigger.is_owner() || other.status == RunStatus::Steered);
 
-        if other.id == run.id || joined {
+        if other.id == run.id || since_asked {
             words.now.push(other.prompt);
-        } else if other.id < run.id && other.created_at >= since && words.earlier.len() < EARLIER_MESSAGES {
+        } else if other.created_at >= since && words.earlier.len() < EARLIER_MESSAGES {
             words.earlier.push(other.prompt);
         }
     }
@@ -535,6 +619,7 @@ pub async fn resolve(
     reviewed: Option<&[Reviewed]>,
     pending: &[PendingApproval],
     gate: &Gate,
+    browser_moved: bool,
     offers: impl Fn(&str) -> bool,
 ) -> laravel::Result<Decisions> {
     // Runs that waited before this was checked...
@@ -546,11 +631,26 @@ pub async fn resolve(
     let asked = reviewed.and_then(|reviewed| reviewed.iter().find(|item| needs_owner(item)));
     let turned_down = asked.map_or("something", |item| item.tool.as_str());
 
+    // Only once, because what runs first in the step may well change the page for the rest...
+    let uses_page = approved && pending.iter().any(|call| Declared::uses_page(&call.tool));
+    let page_now = if uses_page { open_page(nano, gate).await } else { None };
+    let is_same_page = |call: &PendingApproval| {
+        let then = reviewed
+            .and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id))
+            .and_then(|item| item.page.as_ref());
+
+        then.zip(mark(page_now.as_ref(), &call.arguments))
+            .is_some_and(|(then, now)| then.is_still(&now, browser_moved))
+    };
+
     Ok(pending.iter().fold(Decisions::new(), |decisions, call| {
         let decision = match answer(&standing, approved, reviewed, call, offers(&call.tool)) {
             Decision::Approve if !approved => Decision::reject(format!(
                 "Your owner said no to {turned_down} in the same step, so this didn't run either."
             )),
+            Decision::Approve if Declared::uses_page(&call.tool) && !is_same_page(call) => {
+                Decision::reject(ANOTHER_PAGE)
+            }
             Decision::Approve => {
                 gate.said_yes(&call.id, &found(reviewed, call).unwrap_or(Finding::Allowed));
                 Decision::approve()
@@ -560,6 +660,25 @@ pub async fn resolve(
 
         decisions.with(&call.id, decision)
     }))
+}
+
+/// What the browser has open. If that can't be told, a call that uses it can't count on it either.
+async fn open_page(nano: &Nano, gate: &Gate) -> Option<OpenPage> {
+    let look = async {
+        let sandbox = laravel::resolve::<Sandbox>().await?;
+        sandbox.block_hosts(&nano.sandbox, gate.blocked_hosts());
+
+        sandbox.page_now(&nano.sandbox).await
+    };
+
+    look.await.unwrap_or_else(|error| {
+        laravel::report(error);
+        None
+    })
+}
+
+fn mark(page: Option<&OpenPage>, arguments: &Value) -> Option<PageMark> {
+    page?.mark(arguments["target"].as_str()?)
 }
 
 /// What was found about a waiting call. Nothing if this isn't the call that was looked at.
@@ -835,6 +954,7 @@ mod tests {
             finding: Finding::Allowed,
             entry: None,
             version: None,
+            page: None,
         }];
 
         for (mode, approves) in [

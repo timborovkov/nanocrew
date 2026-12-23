@@ -2,7 +2,7 @@ use laravel::http::UploadedFile;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
-use crate::actions::{runs, uploads};
+use crate::actions::{replies, runs, uploads};
 use crate::models::{Nano, NanoPolicy, Trigger, User};
 
 /// Room for four files of the largest size, and the message.
@@ -19,6 +19,9 @@ pub struct NewMessage {
     )]
     #[serde(default)]
     pub files: Vec<UploadedFile>,
+    /// The key of the message in this chat that it answers.
+    #[validate(max_length(60))]
+    pub reply_to: Option<String>,
 }
 
 pub async fn store(
@@ -32,7 +35,15 @@ pub async fn store(
 
     let message = input.message.unwrap_or_default();
 
-    runs::enqueue_with_files(&nano, &user, Trigger::Message, &message, &input.files).await?;
+    if let Some(key) = input.reply_to {
+        let Some(original) = replies::find(&nano, &key).await? else {
+            invalid!("reply_to" => "The message you answered isn’t in this chat any more.");
+        };
+
+        runs::enqueue_reply(&nano, &user, &message, &input.files, &original).await?;
+    } else {
+        runs::enqueue_with_files(&nano, &user, Trigger::Message, &message, &input.files).await?;
+    }
 
     Ok(Redirect::back())
 }

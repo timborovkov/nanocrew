@@ -381,6 +381,38 @@ async fn stopping_and_catching_up_keep_to_ones_own_messages(app: Application) ->
 }
 
 #[laravel::test]
+async fn what_one_person_was_asked_is_nothing_to_the_next(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (ann, mut ben, nano) = shared().await?;
+    let _fake = NanoAgent::fake()
+        .script([command("cat notes.txt")])
+        .script([command("cat notes.txt")])
+        .prevent_stray_prompts();
+
+    // The same call, once for each of them, so each is asked for themselves...
+    say(&nano, &ann, "Read them").await?;
+    say(&nano, &ben, "Read them").await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting; 2]);
+    drop(_fake);
+
+    // And the model that checks for Ben hears nothing of what waits for Ann...
+    runs::stop(&nano, &ben).await?;
+    update!(ben {
+        approval_mode: ApprovalMode::Auto,
+        approval_model_name: app::ai::chosen_model::server_model()
+    })
+    .await?;
+    let fake = ai::fake()
+        .script::<NanoAgent>([command("ls"), Reply::text("Done.")])
+        .script::<Reviewer>([Reply::text(r#"{"decision":"pass","reason":"Fine."}"#)])
+        .prevent_stray_prompts();
+    say(&nano, &ben, "List them").await?;
+    fake.assert_prompted::<Reviewer>(|prompt| !prompt.text.contains("notes.txt"));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_routine_works_for_whoever_set_it_up(_app: Application) -> laravel::Result<()> {
     let (mut ann, mut ben, nano) = shared().await?;
     update!(ann {
@@ -525,24 +557,35 @@ async fn only_the_one_it_works_for_sees_what_a_nano_asks(app: Application) -> la
     let _fake = NanoAgent::fake()
         .script([command("cat secret-of-ben")])
         .script([Reply::text("For Ann.")])
+        .script([Reply::text("For Ben.")])
         .prevent_stray_prompts();
 
     say(&nano, &ben, "Look").await?;
+    let busy = laravel::resolve::<Runner>()
+        .await?
+        .reserve(nano.id)
+        .expect("a free nano");
     runs::enqueue(&nano, &ann, Trigger::Message, "Me next").await?;
 
     let theirs = chat(&nano, &ann).await?;
-    assert_eq!(theirs["waiting_for"], json!(ben.name));
-    assert_eq!(theirs["approvals"], json!([]));
-    assert_eq!(theirs["approval_offer"], json!(null));
+    let card = &theirs["cards"][0];
+    assert_eq!(card["person"], json!(ben.name));
+    assert_eq!((&card["questions"], &card["offer"]), (&json!([]), &json!(null)));
     assert_eq!(theirs["entries"][0]["writer"], json!(ben.name));
     assert_eq!(theirs["entries"][1]["private"], json!(true));
     assert!(!theirs.to_string().contains("secret-of-ben"), "{theirs}");
 
     let own = chat(&nano, &ben).await?;
-    assert_eq!(own["waiting_for"], json!(null));
-    assert_eq!(own["approvals"][0]["arguments"]["command"], "cat secret-of-ben");
+    let card = &own["cards"][0];
+    assert_eq!(card["person"], json!(null));
+    assert_eq!(card["questions"][0]["arguments"]["command"], "cat secret-of-ben");
     assert_eq!(own["entries"][0]["writer"], json!(null));
     assert_eq!(own["queued"][0]["writer"], json!(ann.name));
+    let (message, call) = (card["message_id"].clone(), card["questions"][0]["id"].clone());
+
+    drop(busy);
+    runs::start(&nano).await?;
+    settle(&nano).await?;
 
     // Neither do the drafts they get while it works...
     for (stream, sees_it) in [(&mut anns, false), (&mut bens, true)] {
@@ -559,26 +602,28 @@ async fn only_the_one_it_works_for_sees_what_a_nano_asks(app: Application) -> la
         }
     }
 
-    // Ann can't answer it...
-    let transcript = Transcript::load(&nano).await?;
-    let calls: Vec<_> = transcript.pending_approvals().into_iter().map(|call| call.id).collect();
-    app.post(format!("/nanos/{}/approvals", nano.id))
-        .acting_as(&ann)
-        .json(json!({ "message_id": transcript.latest_reply(), "calls": calls, "approve": true }))
-        .await
-        .assert_not_found();
-
-    // But she can stop it, and then it's her turn. That's no yes...
+    // It didn't hold up Ann. She can't answer it, and her stop leaves it alone...
+    settle(&nano).await?;
+    assert_eq!(said(&nano).await?, ["Look", "Me next", "For Ann."]);
+    let answer = async |person: &User| {
+        app.post(format!("/nanos/{}/approvals", nano.id))
+            .acting_as(person)
+            .json(json!({ "message_id": message, "calls": [call], "approve": true }))
+            .await
+    };
+    answer(&ann).await.assert_not_found();
     app.post(format!("/nanos/{}/stop", nano.id))
         .acting_as(&ann)
         .await
         .assert_redirect();
     settle(&nano).await?;
     assert!(sandbox.commands().is_empty());
-    assert_eq!(statuses(&nano).await?, [RunStatus::Stopped, RunStatus::Stopped]);
+    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting, RunStatus::Completed]);
 
-    say(&nano, &ann, "Go on").await?;
-    assert_eq!(said(&nano).await?, ["Look", "Me next", "Go on", "For Ann."]);
+    answer(&ben).await.assert_redirect();
+    settle(&nano).await?;
+    assert_eq!(sandbox.commands(), ["cat secret-of-ben"]);
+    assert_eq!(statuses(&nano).await?, [RunStatus::Completed; 2]);
 
     Ok(())
 }
@@ -959,6 +1004,29 @@ fn next_time(routine: &Routine, user: &User) -> String {
     let next = routine.next_run_at.expect("a time").to_zoned_datetime(user.zone());
 
     next.strftime("%H:%M").to_string()
+}
+
+#[laravel::test]
+async fn a_nano_tells_the_time_where_its_person_is(_app: Application) -> laravel::Result<()> {
+    let (ann, ben, nano) = shared().await?;
+
+    for person in [
+        in_zone(ann, "Asia/Tokyo").await?,
+        in_zone(ben, "Europe/Copenhagen").await?,
+    ] {
+        let _fake = NanoAgent::fake()
+            .script([Reply::call("list_routines", json!({})), Reply::text("It’s late.")])
+            .prevent_stray_prompts();
+        say(&nano, &person, "What time is it?").await?;
+
+        let chat = serde_json::to_value(chats::load(&nano, owner(&nano).await?).await?)?;
+        let entries = chat["entries"].as_array().expect("entries");
+        let listed = entries.iter().rfind(|entry| entry["tool"] == json!("list_routines"));
+        let now = listed.expect("a call")["output"]["value"]["now"].to_string();
+        assert!(now.contains(person.zone().iana_name().expect("a zone")), "{now}");
+    }
+
+    Ok(())
 }
 
 #[laravel::test]

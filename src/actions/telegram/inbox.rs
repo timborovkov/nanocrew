@@ -12,7 +12,7 @@ use super::cards::{self, Pressed};
 use super::commands::{self, Command, HELP};
 use super::{bots, replies};
 use crate::actions::{runs, uploads};
-use crate::models::{self, Nano, Run, RunStatus, TelegramAccount, TelegramBot, TelegramRequest, Trigger};
+use crate::models::{self, RunStatus, TelegramAccount, TelegramBot, TelegramRequest, Trigger};
 use crate::services::hidden::reveal;
 use crate::services::telegram::updates::{Attached, Message, Person, Press, Update};
 use crate::services::telegram::{Api, Refusal};
@@ -502,10 +502,15 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
 
         // Stopping ends what's in progress for whoever it is, and otherwise only what's theirs...
         let person = models::Person::from(account);
-        let open = runs::unfinished(vec![nano.id]).await?;
-        let is_stopped = open.iter().any(|run| {
-            run.status != RunStatus::Queued || run.trigger == Trigger::Message && models::Person::from(run) == person
+        let mut open = runs::unfinished(vec![nano.id]).await?;
+        open.retain(|run| run.status == RunStatus::Running || models::Person::from(run) == person);
+        let is_stopped = open.iter().any(|run| match run.status {
+            RunStatus::Waiting | RunStatus::Queued => run.trigger == Trigger::Message,
+            _ => true,
         });
+        let routine_waits = open
+            .iter()
+            .any(|run| run.status == RunStatus::Waiting && run.trigger == Trigger::Routine);
         let running = Box::pin(runs::record_stop(&nano, person)).await?;
 
         let name = reveal(&nano.name);
@@ -517,6 +522,10 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
 
         if drop_messages(&earlier).await? {
             answer.push_str(" What you sent just before that wasn’t passed on.");
+        }
+
+        if routine_waits {
+            answer.push_str(" A routine still waits for your answer.");
         }
 
         replies::tell(account.telegram_id, &answer).await?;
@@ -682,11 +691,8 @@ async fn deliver(
         }
 
         let work = runs::Work {
-            person: account.into(),
-            trigger: Trigger::Message,
-            prompt: words,
-            outside: forwarded,
             forwarded,
+            ..runs::Work::new(account, Trigger::Message, words)
         };
         let run = runs::save(&nano, &work, &kept).await?;
 
@@ -695,15 +701,6 @@ async fn deliver(
             telegram_account_id: account.id,
         })
         .await?;
-
-        if is_waiting(&nano, account).await? {
-            let name = reveal(&nano.name);
-            replies::tell(
-                account.telegram_id,
-                &format!("{name} reads this once you’ve answered its question. Or send /stop to drop that."),
-            )
-            .await?;
-        }
 
         Ok(true)
     })
@@ -726,16 +723,6 @@ async fn deliver(
     }
 
     Ok(())
-}
-
-/// Whether the nano waits for an answer from them. What it waits for from others isn't theirs to know.
-async fn is_waiting(nano: &Nano, account: &TelegramAccount) -> laravel::Result<bool> {
-    Run::query()
-        .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::user_id.eq(account.user_id))
-        .filter(Run::status.eq(RunStatus::Waiting))
-        .exists()
-        .await
 }
 
 /// Someone pressed a button. It only counts for the person it was sent to.

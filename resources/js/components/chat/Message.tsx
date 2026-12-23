@@ -1,9 +1,12 @@
 import type { ReactNode } from 'react';
 
-import CopyButton from '@/components/chat/CopyButton';
+import MessageActions from '@/components/chat/MessageActions';
+import { messageId } from '@/lib/jump';
 import { cn } from '@/lib/utils';
 
 interface Props {
+    /** Its key in the chat, so something else can point to it. */
+    name: string;
     from: 'nano' | 'owner';
     /** What copying it gives, all of it, however many bubbles it's shown in. */
     text: string;
@@ -11,8 +14,12 @@ interface Props {
     writer?: string | null;
     /** Above the message, such as what it belongs to. */
     heading?: ReactNode;
+    /** Above the message: what it answers. */
+    quote?: ReactNode;
     /** Under the message, such as whether it was read. */
     note?: string;
+    /** Left out where it can't be answered. */
+    onReply?: () => void;
     /** One or more elements with the class `bubble`. */
     children: ReactNode;
 }
@@ -21,12 +28,26 @@ interface Props {
  * One message, on the side of whoever wrote it. `chat.css` joins the corners of messages in a row and
  * sets the space between them, going by `data-from`.
  */
-export default function Message({ from, writer, text, heading, note, children }: Props) {
+export default function Message({
+    name,
+    from,
+    writer,
+    text,
+    heading,
+    quote,
+    note,
+    onReply,
+    children,
+}: Props) {
     const isOwn = from === 'owner';
 
     return (
         <article
-            aria-label={writer ? `Message from ${writer}` : isOwn ? 'Your message' : 'Reply'}
+            id={messageId(name)}
+            tabIndex={-1}
+            aria-label={
+                writer ? `Message from ${writer}` : isOwn ? 'Your message' : 'Nano’s message'
+            }
             data-from={from}
             className={cn('chat-message group/message', isOwn && 'self-end')}
         >
@@ -40,15 +61,10 @@ export default function Message({ from, writer, text, heading, note, children }:
                     {heading}
                 </p>
             )}
+            {quote}
             <div className="relative">
                 <div className="bubbles">{children}</div>
-                {text && (
-                    <CopyButton
-                        label="Copy message"
-                        read={() => text}
-                        className="chat-copy absolute bottom-1 pointer-coarse:-bottom-0.5 pointer-fine:opacity-0 pointer-fine:group-hover/message:opacity-100"
-                    />
-                )}
+                <MessageActions text={text} onReply={onReply} />
             </div>
             {note && <p className="mt-1 text-right text-label text-muted-foreground">{note}</p>}
         </article>

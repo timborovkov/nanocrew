@@ -2,20 +2,19 @@ import { router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 import DropZone from '@/components/chat/DropZone';
-import ConfirmButton from '@/components/ConfirmButton';
+import ComputerStatus from '@/components/computer/ComputerStatus';
 import FileBrowser from '@/components/computer/FileBrowser';
 import type { Place } from '@/components/computer/FileBrowser';
+import ResetButton from '@/components/computer/ResetButton';
 import Screenshot from '@/components/Screenshot';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useLiveProp } from '@/lib/feed';
 import type { Computer, Nano } from '@/lib/types';
-import { uploadProblem } from '@/lib/workspace';
-
-const STATES = { on: 'On', off: 'Asleep', unavailable: 'Not available' };
+import { isStarting, uploadProblem } from '@/lib/workspace';
 
 export default function ComputerPanel({ nano }: { nano: Nano }) {
-    const { props } = usePage<{ computer?: Computer; isShared: boolean }>();
+    const { props } = usePage<{ computer?: Computer }>();
     const [place, setPlace] = useState<Place>({ folder: '' });
     const [computer, setComputer] = useState(props.computer);
     const [error, setError] = useState<string | null>(null);
@@ -60,6 +59,7 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
     const url = `/nanos/${nano.id}/computer`;
     // An archived nano takes no new work, and neither does its computer...
     const archived = nano.archived_at !== null;
+    const starting = isStarting(computer);
 
     /** Upload files one after another, until one fails. */
     function upload(files: File[]) {
@@ -110,6 +110,10 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
             return 'Wait until it’s done with the last change, then try again.';
         }
 
+        if (starting) {
+            return 'Wait until the computer has started, then try again.';
+        }
+
         return computer?.state === 'on'
             ? uploadProblem(files)
             : 'Start the computer first, then add your files.';
@@ -140,14 +144,7 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                     </figure>
                 )}
                 <div className="flex flex-wrap items-center gap-2">
-                    <div className="min-w-0 flex-1">
-                        <p className="text-body font-medium" role="status">
-                            {STATES[computer.state]}
-                        </p>
-                        <p className="text-label text-muted-foreground">
-                            {about(computer, archived)}
-                        </p>
-                    </div>
+                    <ComputerStatus computer={computer} archived={archived} />
                     {computer.state === 'on' && (
                         <Button
                             variant="secondary"
@@ -157,7 +154,7 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                             Stop
                         </Button>
                     )}
-                    {computer.state !== 'on' && !archived && (
+                    {computer.state !== 'on' && !starting && !archived && (
                         <Button
                             variant="secondary"
                             disabled={busy}
@@ -167,22 +164,16 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                         </Button>
                     )}
                     {!archived && (
-                        <ConfirmButton
-                            label="Reset"
-                            title={`Reset ${nano.name}’s computer?`}
-                            action="Reset computer"
-                            disabled={busy}
+                        <ResetButton
+                            nano={nano}
+                            disabled={busy || starting}
                             onConfirm={() =>
                                 router.delete(url, {
                                     ...visit,
                                     onSuccess: () => setPlace({ folder: '' }),
                                 })
                             }
-                        >
-                            This deletes every file on it, everything installed on it, and its
-                            screenshots. Its chat and memory stay.
-                            {props.isShared && ' That’s for everyone in the space, not only you.'}
-                        </ConfirmButton>
+                        />
                     )}
                 </div>
                 {error && (
@@ -208,26 +199,4 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
             </div>
         </DropZone>
     );
-}
-
-function about({ state, browser }: Computer, archived: boolean): string {
-    if (state === 'unavailable') {
-        return 'It isn’t answering. Check that Docker is running or, on Railway, that RAILWAY_SANDBOX_TOKEN is set.';
-    }
-
-    if (archived) {
-        return state === 'on'
-            ? 'Its nano is archived, so you can only look.'
-            : 'It stays asleep while its nano is archived. Its files are kept.';
-    }
-
-    if (state === 'off') {
-        return 'It wakes up when the nano needs it. Start it to see its files.';
-    }
-
-    return {
-        ready: 'It has internet access and a browser.',
-        offline: 'It has no internet access.',
-        missing: 'It has internet access, but no browser.',
-    }[browser];
 }

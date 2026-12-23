@@ -1,11 +1,13 @@
 use laravel::container::singleton;
 use serde::Serialize;
+use tokio::select;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::{self, Receiver, Sender};
 
-use crate::actions::spaces;
 use crate::actions::transcripts::Draft;
+use crate::actions::{computers, spaces};
 use crate::models::{Nano, Person};
+use crate::services::sandbox::Sandbox;
 
 const BUFFERED_EVENTS: usize = 256;
 
@@ -83,6 +85,7 @@ impl Feed {
             // After subscribing, so nobody is removed in between without this hearing of it...
             spaces: space_ids(person).await?,
             events,
+            starts: laravel::resolve::<Sandbox>().await?.starts(),
         })
     }
 }
@@ -92,13 +95,27 @@ pub struct Following {
     person: Person,
     spaces: Vec<u64>,
     events: Receiver<Envelope>,
+    /// The name of each computer that begins to start, or is done with it.
+    starts: Receiver<String>,
 }
 
 impl Following {
     /// The next event for this person, or nothing once the feed is over.
     pub async fn next(&mut self) -> laravel::Result<Option<FeedEvent>> {
         loop {
-            let Envelope { audience, event } = match self.events.recv().await {
+            let received = select! {
+                // First, because one of these may say that they left the space a computer is in...
+                biased;
+                received = self.events.recv() => received,
+                started = self.starts.recv() => match started {
+                    Ok(name) => match computers::starting_changed(&name, &self.spaces).await? {
+                        Some(event) => return Ok(Some(event)),
+                        None => continue,
+                    },
+                    Err(error) => Err(error),
+                },
+            };
+            let Envelope { audience, event } = match received {
                 Ok(envelope) => envelope,
                 // This page fell behind, and may have missed that its person left a space...
                 Err(RecvError::Lagged(_)) => {

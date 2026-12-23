@@ -2,19 +2,16 @@ use laravel::ai::PendingStep;
 use laravel::db;
 
 use crate::actions::deliveries::{self, Delivery};
-use crate::actions::runs;
+use crate::actions::{runs, waiting};
 use crate::models::{Nano, Person, Run, RunStatus, Trigger};
 
-/// Whether a new message may join the work in progress. One sent while an approval is waiting is
-/// about something else, so it keeps its own turn.
+/// Whether a new message may join the work in progress. A run that waits for an answer isn't at work.
 pub async fn allowed(nano: &Nano) -> laravel::Result<bool> {
-    let ahead = Run::query()
+    Run::query()
         .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
-        .get()
-        .await?;
-
-    Ok(!ahead.is_empty() && ahead.iter().all(|run| run.status != RunStatus::Waiting))
+        .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
+        .exists()
+        .await
 }
 
 /// What a run needs to take in messages while it works.
@@ -55,6 +52,8 @@ pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> larave
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.eq(RunStatus::Queued))
         .filter(Run::trigger.eq(Trigger::Message))
+        // One that's back in the queue has been read, such as after its owner's answer...
+        .filter(Run::prompt_saved.eq(false))
         .order_by(Run::id.asc())
         .get()
         .await?;
@@ -90,6 +89,7 @@ pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> larave
                     .status(RunStatus::Steered)
                     .prompt_saved(true)
                     .message_id(Some(message_id))
+                    .joined(Some(steering.run_id))
                     .await?;
             }
         }
@@ -126,6 +126,7 @@ pub async fn release(nano: &Nano) -> laravel::Result<()> {
             .status(RunStatus::Queued)
             .prompt_saved(false)
             .message_id(None::<u64>)
+            .joined(None::<u64>)
             .await?;
     }
 
@@ -159,10 +160,13 @@ async fn leave(unanswered: Vec<Run>) -> laravel::Result<()> {
 }
 
 async fn unanswered(nano: &Nano) -> laravel::Result<Vec<Run>> {
+    // What came before a step that waits is still being worked on...
+    let settled = deliveries::last_answer(nano).await?.max(waiting::latest(nano).await?);
+
     Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.eq(RunStatus::Steered))
-        .filter(Run::message_id.gt(deliveries::last_answer(nano).await?))
+        .filter(Run::message_id.gt(settled))
         .get()
         .await
 }

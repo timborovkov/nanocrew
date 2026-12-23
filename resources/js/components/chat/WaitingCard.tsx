@@ -1,30 +1,16 @@
-import { router } from '@inertiajs/react';
-
 import ChatCard from '@/components/chat/ChatCard';
-import { Button } from '@/components/ui/button';
-import { inBackground } from '@/lib/saves';
-import type { Nano } from '@/lib/types';
+import { cardId } from '@/lib/jump';
+import type { Card, Nano } from '@/lib/types';
 
-/** Someone else has to answer first. What they're asked is only for them. */
-export default function WaitingCard({ nano, person }: { nano: Nano; person: string }) {
-    const title = `Waiting for ${person}`;
+/** Someone else has to answer. What they're asked is only for them. */
+export default function WaitingCard({ nano, card }: { nano: Nano; card: Card }) {
+    const title = `Waiting for ${card.person}`;
 
     return (
-        <ChatCard
-            label={title}
-            title={title}
-            actions={
-                <Button
-                    variant="secondary"
-                    onClick={() => router.post(`/nanos/${nano.id}/stop`, {}, inBackground)}
-                >
-                    Stop {nano.name}
-                </Button>
-            }
-        >
+        <ChatCard id={cardId(card.message_id)} label={title} title={title}>
             <p>
-                {nano.name} needs {person}’s OK before it can go on. If you stop it, what it asked
-                for won’t happen.
+                {nano.name} needs {card.person}’s OK for something. You can go on chatting
+                meanwhile.
             </p>
         </ChatCard>
     );

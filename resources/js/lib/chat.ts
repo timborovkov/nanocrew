@@ -27,6 +27,7 @@ export function currentEntries(chat: Chat, streamed: Draft | undefined): Entry[]
             text: draft.text,
             trigger: 'message',
             files: [],
+            reply_to: null,
         });
     }
 
@@ -47,14 +48,19 @@ function matchDrafted(entries: Entry[], tools: ToolUse[]): Map<Entry, ToolUse> {
     const matches = new Map<Entry, ToolUse>();
 
     for (const tool of tools) {
-        const latest = entries.findLast((entry) => entry.kind === 'used' && entry.id === tool.id);
+        const latest = entries.findLast((entry) => isFrom(entry, tool));
 
-        if (latest?.kind === 'used' && isSameCall(latest, tool)) {
+        if (latest && isSameCall(latest, tool)) {
             matches.set(latest, tool);
         }
     }
 
     return matches;
+}
+
+/** Another run may use the same ID. Chats from before runs were noted don't say whose a call is. */
+function isFrom(entry: Entry, { id, run_id }: ToolUse): entry is ToolUse & { kind: 'used' } {
+    return entry.kind === 'used' && entry.id === id && [null, run_id].includes(entry.run_id);
 }
 
 function isSameCall(saved: ToolUse, drafted: ToolUse): boolean {

@@ -1,19 +1,26 @@
 import { CircleAlertIcon } from 'lucide-react';
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import type { RefObject } from 'react';
 
 import ApprovalCard from '@/components/chat/ApprovalCard';
 import { Bubble, HiddenRuns, UserBubble } from '@/components/chat/Bubble';
+import CardLink from '@/components/chat/CardLink';
 import DayHeading from '@/components/chat/DayHeading';
+import FoldLine from '@/components/chat/FoldLine';
 import SignInCard from '@/components/chat/SignInCard';
 import Timeline from '@/components/chat/Timeline';
 import ToolBlock from '@/components/chat/ToolBlock';
 import WaitingCard from '@/components/chat/WaitingCard';
 import Glyph from '@/components/Glyph';
-import { isHeld } from '@/lib/approvals';
+import { linesOf, passedCard } from '@/lib/activity';
+import type { Line } from '@/lib/activity';
 import { currentEntries } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
+import { LoadEarlier, useReach } from '@/lib/earlier';
 import { useDraft } from '@/lib/feed';
+import { useFolding } from '@/lib/folding';
+import { answered } from '@/lib/replies';
+import type { Answered } from '@/lib/replies';
 import { signInsNeeded } from '@/lib/tools';
 import type { Chat, Nano, Service } from '@/lib/types';
 
@@ -22,74 +29,126 @@ interface Props {
     chat: Chat;
     services: Service[];
     scroller: RefObject<HTMLDivElement | null>;
+    /** Left out while the nano can't be written to. */
+    onReply?: (answers: Answered) => void;
 }
 
-export default function Conversation({ nano, chat, services, scroller }: Props) {
-    const { approvals, queued, working, error } = chat;
-    const entries = currentEntries(chat, useDraft(nano.id));
+export default function Conversation({ nano, chat, services, scroller, onReply }: Props) {
+    const { cards, queued, error } = chat;
+    const reach = useReach(chat, currentEntries(chat, useDraft(nano.id)));
+    const [folds] = useFolding();
+    const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
+    const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
+
+    const { entries, runs, gapsBefore, jump } = reach;
+    const lines = linesOf(entries, { cards, runs, folds, opened, kept, gapsBefore });
     const headings = dayHeadings(entries);
-    const questions = new Map(approvals.map((question) => [question.id, question]));
-    // Calls that nobody has to answer, but that wait for the answer to another one in their step...
-    const held = new Set(
-        entries.filter(
-            (entry) => entry.kind === 'used' && isHeld(entry, chat) && !questions.has(entry.id),
-        ),
-    );
+    const own = cards.filter(({ person }) => person === null);
+    const passed = queued.length > 0 ? own[0] : passedCard(lines);
+    const actions = {
+        nano,
+        onJump: jump,
+        onReply:
+            onReply && ((message: Parameters<typeof answered>[0]) => onReply(answered(message))),
+    };
+
+    function toggle(runId: number, isOpen: boolean) {
+        const others = [...opened].filter((id) => id !== runId);
+
+        setOpened(new Set(isOpen ? others : [...others, runId]));
+
+        // Folding it puts away what someone looked into as well...
+        if (isOpen) {
+            setKept(new Set([...kept].filter((key) => !key.startsWith(`${runId}/`))));
+        }
+    }
 
     if (entries.length === 0 && queued.length === 0 && !error) {
         return <Beginning nano={nano} />;
     }
 
+    function show(line: Line) {
+        switch (line.kind) {
+            case 'said':
+                return (
+                    <>
+                        <DayHeading text={headings.get(line.key)} />
+                        <Bubble {...actions} entry={line.entry} />
+                    </>
+                );
+            case 'hidden':
+                return <HiddenRuns {...line.entry} />;
+            case 'used':
+                return (
+                    <ToolBlock
+                        nanoId={nano.id}
+                        use={line.use}
+                        services={services}
+                        asked={line.asked}
+                        held={line.waits}
+                        working={line.running}
+                        startingComputer={chat.starting_computer}
+                        onOpen={() => setKept((keys) => new Set([...keys, line.key]))}
+                    />
+                );
+            case 'fold':
+                return (
+                    <FoldLine
+                        text={line.text}
+                        open={line.open}
+                        onToggle={() => toggle(line.runId, line.open)}
+                    />
+                );
+            case 'card':
+                return line.card.person ? (
+                    <WaitingCard nano={nano} card={line.card} />
+                ) : (
+                    <ApprovalCard
+                        nano={nano}
+                        card={line.card}
+                        held={line.held}
+                        services={services}
+                    />
+                );
+            case 'gap':
+                return <p className="chat-note">Some messages in between aren’t shown.</p>;
+        }
+    }
+
     return (
-        <Timeline scroller={scroller}>
-            {entries.map((entry) => (
-                <Fragment key={entry.key}>
-                    <DayHeading text={headings.get(entry.key)} />
-                    {entry.kind === 'said' && <Bubble nanoId={nano.id} entry={entry} />}
-                    {entry.kind === 'hidden' && <HiddenRuns {...entry} />}
-                    {entry.kind === 'used' && (
-                        <ToolBlock
-                            nanoId={nano.id}
-                            use={entry}
-                            services={services}
-                            asked={entry.output ? undefined : questions.get(entry.id)}
-                            held={held.has(entry)}
-                            working={working}
-                        />
-                    )}
-                </Fragment>
-            ))}
-            {approvals.length > 0 && (
-                <ApprovalCard
-                    nano={nano}
-                    messageId={chat.approvals_in}
-                    asked={approvals}
-                    held={held.size}
-                    offer={chat.approval_offer}
-                    services={services}
-                />
-            )}
-            {chat.waiting_for && <WaitingCard nano={nano} person={chat.waiting_for} />}
-            {signInsNeeded(entries, services).map((service) => (
-                <SignInCard key={service.id} service={service} />
-            ))}
-            {queued.map(({ id, writer, text, files }) => (
-                <UserBubble
-                    key={id}
-                    nanoId={nano.id}
-                    writer={writer}
-                    text={text}
-                    files={files}
-                    queued
-                />
-            ))}
-            {error && (
-                <p role="alert" className="flex gap-2 text-body-sm text-destructive">
-                    <CircleAlertIcon aria-hidden="true" className="mt-px size-4 shrink-0" />
-                    {error}
-                </p>
-            )}
-        </Timeline>
+        <>
+            {reach.around && <LoadEarlier around={reach.around} />}
+            <Timeline
+                scroller={scroller}
+                loading={reach.loading}
+                notice={passed && <CardLink card={passed} count={own.length} scroller={scroller} />}
+            >
+                {lines.map((line) => (
+                    <Fragment key={line.key}>{show(line)}</Fragment>
+                ))}
+                {signInsNeeded(entries, services).map((service) => (
+                    <SignInCard key={service.id} service={service} />
+                ))}
+                {queued.map(({ key, writer, text, files, reply_to: quote }) => (
+                    <UserBubble
+                        {...actions}
+                        key={key}
+                        name={key}
+                        writer={writer}
+                        text={text}
+                        files={files}
+                        quote={quote}
+                        queued
+                    />
+                ))}
+                {error && (
+                    <p role="alert" className="flex gap-2 text-body-sm text-destructive">
+                        <CircleAlertIcon aria-hidden="true" className="mt-px size-4 shrink-0" />
+                        {error}
+                    </p>
+                )}
+            </Timeline>
+        </>
     );
 }
 

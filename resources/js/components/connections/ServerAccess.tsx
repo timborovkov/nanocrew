@@ -2,6 +2,7 @@ import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import NanoChoice from '@/components/connections/NanoChoice';
+import Problem from '@/components/Problem';
 import { NOT_SAVED, inBackground, inTurn, orSay } from '@/lib/saves';
 import type { Server } from '@/lib/types';
 
@@ -27,8 +28,8 @@ export default function ServerAccess({ server }: { server: Server }) {
     }
 
     return (
-        <section aria-labelledby="access" className="space-y-3">
-            <h2 id="access" className="text-body-lg font-medium">
+        <section aria-labelledby="access" className="space-y-4">
+            <h2 id="access" className="text-heading3 font-medium">
                 Who may use it
             </h2>
             <p className="text-body-sm text-muted-foreground">
@@ -36,11 +37,7 @@ export default function ServerAccess({ server }: { server: Server }) {
                 from it, and it asks you each time unless you always allow a tool.
             </p>
             <NanoChoice access={server} onChange={save} />
-            {problem && (
-                <p role="alert" className="text-body-sm text-destructive">
-                    {problem}
-                </p>
-            )}
+            <Problem text={problem} />
         </section>
     );
 }

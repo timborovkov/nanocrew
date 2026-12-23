@@ -1,4 +1,5 @@
 import { describeWhen } from '@/lib/schedules';
+import { dateAndTime } from '@/lib/time';
 import type { ApprovalMode, Routine, RoutineRun, When } from '@/lib/types';
 
 export interface RoutineForm {
@@ -28,6 +29,21 @@ export function summarise(routine: Routine): string {
     const when = describeWhen(routine.when);
 
     return routine.has_webhook ? `${when}, or by webhook` : when;
+}
+
+/** What it's doing now, or else when it will do something again. */
+export function whatIsNext(routine: Routine, timezone: string | null): string | undefined {
+    const run = currentRun(routine);
+
+    if (run) {
+        return RUN_STATES[run.status];
+    }
+
+    if (routine.over || !routine.active) {
+        return routine.over ? 'Over' : 'Paused';
+    }
+
+    return routine.next_run_at ? `Next: ${dateAndTime(routine.next_run_at, timezone)}` : undefined;
 }
 
 /** What it means for a routine's runs that nobody checked it. */
