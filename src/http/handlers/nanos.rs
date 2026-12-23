@@ -98,7 +98,7 @@ pub async fn show(
     user.authorize(NanoPolicy::manage, &nano).await?;
 
     let chat = actions::chats::load(&nano).await?;
-    let (looked_at, scrolled) = (nano.clone(), nano.clone());
+    let (looked_at, scrolled, planned) = (nano.clone(), nano.clone(), nano.clone());
     let memories = actions::memories::own(&nano).await?;
     let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
 
@@ -114,8 +114,10 @@ pub async fn show(
             earlier => inertia::optional(async move || {
                 actions::chats::around(&scrolled, &place.around.unwrap_or_default()).await
             }),
+            routines => inertia::optional(async move || actions::routine_cards::load(&planned).await),
             memories => memories,
             memoryFitsShared => memory_fits_shared,
+            nanoUsage => actions::usage::of_nano(&nano).await?,
             accountApprovalMode => user.approval_mode,
             modelGroups => inertia::optional(async move || actions::models::groups(user.id).await),
         },

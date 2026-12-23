@@ -1,0 +1,84 @@
+use laravel::auth::{Access, policy};
+use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
+use laravel::time::Timestamp;
+
+use super::{Nano, Schedule, User};
+
+/// Work a nano does again and again, or once at a set time, without being asked each time.
+#[model]
+pub struct Routine {
+    pub id: u64,
+    pub user_id: u64,
+    pub nano_id: u64,
+    pub name: String,
+    pub instruction: String,
+    /// Whether the nano wrote the instruction, and if so, whether it had read words from outside.
+    #[default]
+    pub written_by_nano: bool,
+    #[default]
+    pub written_after_outside: bool,
+    /// The same for the name.
+    #[default]
+    pub named_after_outside: bool,
+    pub schedule: Schedule,
+    pub active: bool,
+    /// Empty when nothing is planned, such as while it's paused or its nano is archived.
+    pub next_run_at: Option<Timestamp>,
+    /// Whether a run of a routine set that time, instead of the owner or a chat with them.
+    #[default]
+    pub planned_by_run: bool,
+    /// How many runs in a row have failed.
+    #[default]
+    pub failures: u32,
+    /// The part of its webhook's address that can't be guessed.
+    pub webhook_id: Option<String>,
+    /// Encrypted instead of hashed, because checking a signature takes the key itself.
+    #[serde(skip)]
+    pub encrypted_webhook_key: Option<String>,
+    /// Goes up with every new key, so a page can tell that the one it shows is old.
+    #[default]
+    pub webhook_version: u32,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    #[belongs_to]
+    pub user: BelongsTo<User>,
+    #[belongs_to]
+    pub nano: BelongsTo<Nano>,
+}
+
+impl Routine {
+    /// Whether a stranger may have shaped its words. The nano reads both of these, and nothing else
+    /// about a routine is text.
+    pub fn is_marked(&self) -> bool {
+        self.written_after_outside || self.named_after_outside
+    }
+}
+
+pub struct RoutinePolicy;
+
+#[policy]
+impl RoutinePolicy {
+    pub fn manage(user: &User, routine: &Routine) -> Access {
+        if user.id == routine.user_id {
+            Access::allow()
+        } else {
+            Access::deny_as_not_found()
+        }
+    }
+}
+
+#[factory(Routine)]
+pub struct RoutineFactory;
+
+impl RoutineFactory {
+    fn definition(_fake: &mut Faker) -> impl IntoCreate<Routine> {
+        create!(Routine {
+            user: User::factory(),
+            nano: Nano::factory(),
+            name: "Morning summary",
+            instruction: "Summarise what happened.",
+            schedule: Schedule::Manual,
+            active: true,
+        })
+    }
+}

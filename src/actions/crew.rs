@@ -63,11 +63,17 @@ struct Latest {
     conversation_id: String,
     role: String,
     content: String,
+    routine: Option<String>,
     created_at: Timestamp,
 }
 
 impl Latest {
     fn preview(&self) -> String {
+        // Nobody wrote its instruction as a message...
+        if let Some(name) = self.routine.as_ref().filter(|_| self.role == "user") {
+            return format!("Routine started: {name}");
+        }
+
         let start: String = self.content.chars().take(READ_CHARS).collect();
         // Only a nano's words are shown as Markdown in the chat...
         let start = if self.role == "assistant" {
@@ -94,7 +100,8 @@ pub async fn load(user: &User) -> laravel::Result<Vec<Member>> {
     let unfinished = runs::unfinished(ids).await?;
 
     let latest: Vec<Latest> = db::query!(
-        "SELECT conversation_id, role, content, created_at FROM agent_conversation_messages WHERE id IN (
+        "SELECT conversation_id, role, content, json_extract(meta, '$.routine') AS routine, created_at
+        FROM agent_conversation_messages WHERE id IN (
             SELECT MAX(messages.id) FROM agent_conversation_messages AS messages
             JOIN nanos ON nanos.conversation_id = messages.conversation_id
             WHERE nanos.user_id = {user_id} AND messages.role IN ('user', 'assistant') AND messages.content != ''

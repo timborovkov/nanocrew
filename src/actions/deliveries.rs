@@ -4,7 +4,7 @@ use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message};
 use laravel::db::{self, values};
 use serde_json::json;
 
-use crate::actions::{replies, uploads};
+use crate::actions::{replies, routine_runs, uploads};
 use crate::models::{Nano, Run, Trigger, Upload};
 use crate::services::sandbox::Sandbox;
 
@@ -25,9 +25,9 @@ const MAX_OLDER_IMAGE_BYTES: u64 = 9_000_000;
 pub struct Delivery {
     run_id: u64,
     said: String,
-    /// Tells the model where the files are, and which message this one answers. The owner never
-    /// sees it.
-    note: Option<String>,
+    /// What the model reads, if that's more: where the files are, which message this one answers, or
+    /// which routine this is.
+    told: Option<String>,
     images: Vec<Image>,
 }
 
@@ -77,21 +77,23 @@ impl Delivery {
             .into_iter()
             .flatten()
             .collect();
+        let with_notes = (!notes.is_empty()).then(|| {
+            format!("{}\n\n{}", run.prompt, notes.join("\n\n"))
+                .trim_start()
+                .to_owned()
+        });
 
         Ok(Self {
             run_id: run.id,
             said: run.prompt.clone(),
-            note: (!notes.is_empty()).then(|| notes.join("\n\n")),
+            told: routine_runs::told(nano, run).await?.or(with_notes),
             images,
         })
     }
 
     /// What the model reads.
     pub fn text(&self) -> String {
-        match &self.note {
-            Some(note) => format!("{}\n\n{note}", self.said).trim_start().to_owned(),
-            None => self.said.clone(),
-        }
+        self.told.as_ref().unwrap_or(&self.said).clone()
     }
 
     pub fn attachments(&self) -> impl Iterator<Item = Attachment> {
@@ -135,13 +137,13 @@ impl Delivery {
         Ok(u64::try_from(id)?)
     }
 
-    /// Write down that the framework saved the message. It saves the note as if the owner had
-    /// written it, and a copy of every image, so tidy that too.
+    /// Write down that the framework saved the message. It saves what the model reads as if the
+    /// owner had written it, and a copy of every image, so tidy that too.
     pub async fn settle(&self, conversation_id: &str) -> laravel::Result<()> {
         let (said, payload, run_id) = (self.said.as_str(), self.saved()?, self.run_id);
 
         db::transaction(async |_tx| {
-            if self.note.is_some() {
+            if self.told.is_some() {
                 db::query!(
                     "UPDATE agent_conversation_messages SET content = {said}, payload = {payload}
                     WHERE conversation_id = {conversation_id} AND role = 'user'

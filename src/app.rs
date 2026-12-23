@@ -5,7 +5,8 @@ use laravel::validation::InvalidInput;
 use laravel::{Application, inertia, model};
 use serde_json::json;
 
-use crate::actions::uploads;
+use crate::actions::{nanos, routine_runs, uploads, usage};
+use crate::config::services::{Proxies, TrustedProxies};
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
 use crate::routes;
@@ -43,8 +44,26 @@ pub fn configure() -> ApplicationBuilder {
                 .immediately()
                 .when(|host| host.is_server());
             ticks
+                .every(1.minute(), usage::price_new)
+                .name("price-usage")
+                .when(|host| host.is_server());
+            ticks
+                .every(15.seconds(), routine_runs::start_due)
+                .name("start-due-routines")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(1.minute(), routine_runs::expire_approvals)
+                .name("expire-approvals")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
                 .every(1.hour(), uploads::sweep)
                 .name("sweep-uploads")
+                .when(|host| host.is_server());
+            ticks
+                .every(10.minutes(), nanos::remove_leftover_computers)
+                .name("remove-leftover-computers")
                 .when(|host| host.is_server());
         })
         .with_routing(|routing, _| {
@@ -54,9 +73,21 @@ pub fn configure() -> ApplicationBuilder {
                 .channels(routes::channels::routes)
                 .health("/up");
         })
-        .with_middleware(|middleware, _| {
+        .with_middleware(|middleware, config| {
+            let TrustedProxies(proxies) = &config.section::<Proxies>().trusted;
+
+            if !proxies.is_empty() {
+                middleware.trust_proxies(proxies);
+            }
+
             // "report " and "report" are two files, and deleting one mustn't delete the other...
             middleware.replace(TrimStrings::except(["path", "folder", "file"]));
+
+            // Signing in with ChatGPT comes back to this one, whatever people opened...
+            if host_of(&config.app.url) == "localhost" {
+                middleware.trust_hosts(["localhost", "*.localhost", "127.0.0.1"]);
+            }
+
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
@@ -69,4 +100,10 @@ async fn recover_runs(runner: Inject<Runner>) -> laravel::Result<()> {
 
 pub fn create() -> Application {
     configure().create()
+}
+
+pub fn host_of(url: &str) -> &str {
+    let host = url.split_once("://").map_or(url, |(_, rest)| rest);
+
+    host.split([':', '/']).next().unwrap_or_default()
 }

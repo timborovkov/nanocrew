@@ -1,12 +1,13 @@
 import { cardOf } from '@/lib/approvals';
 import { describeTool } from '@/lib/tools';
-import type { Card, Entry, Question, Said, ToolUse, Work } from '@/lib/types';
+import type { Card, Entry, HiddenRuns, Question, Said, ToolUse, Work } from '@/lib/types';
 
 type Used = Extract<Entry, { kind: 'used' }>;
 
 /** One line of a chat, with a key that stays the same from the first word of it to the last. */
 export type Line =
     | { kind: 'said'; key: string; entry: Said }
+    | { kind: 'hidden'; key: string; entry: HiddenRuns }
     | {
           kind: 'used';
           key: string;
@@ -18,7 +19,7 @@ export type Line =
           /** Whether it may still get a result. */
           running: boolean;
       }
-    /** Messages between here and the rest aren't on the page. */
+    /** Messages that belong here aren't on the page. */
     | { kind: 'gap'; key: string }
     | { kind: 'card'; key: string; card: Card; held: number }
     | { kind: 'fold'; key: string; runId: number; text: string; open: boolean };
@@ -33,8 +34,8 @@ interface Options {
     opened: ReadonlySet<number>;
     /** The calls someone is looking into, by their line's key. */
     kept: ReadonlySet<string>;
-    /** The key of the entry that some are missing before. */
-    gapBefore?: string;
+    /** The keys of the entries that some are missing before. */
+    gapsBefore?: ReadonlySet<string>;
 }
 
 /**
@@ -42,7 +43,7 @@ interface Options {
  * Unfolding shows each one in its own place, so what's read out never changes order.
  */
 export function linesOf(entries: Entry[], options: Options): Line[] {
-    const { cards, runs, folds, opened, kept, gapBefore } = options;
+    const { cards, runs, folds, opened, kept, gapsBefore } = options;
     const calls = callsOf(entries);
     const latest = latestCalls(entries);
     const lines: Line[] = [];
@@ -57,12 +58,14 @@ export function linesOf(entries: Entry[], options: Options): Line[] {
     }
 
     for (const [index, entry] of entries.entries()) {
-        if (entry.key === gapBefore) {
-            lines.push({ kind: 'gap', key: 'gap' });
+        if (gapsBefore?.has(entry.key)) {
+            lines.push({ kind: 'gap', key: `gap-${entry.key}` });
         }
 
         if (entry.kind === 'said') {
             lines.push({ kind: 'said', key: entry.key, entry });
+        } else if (entry.kind === 'hidden') {
+            lines.push({ kind: 'hidden', key: entry.key, entry });
         } else {
             const card = cardOf(entry, cards);
             const key = calls.keys.get(entry) ?? entry.key;

@@ -3,7 +3,7 @@ import { Fragment, useState } from 'react';
 import type { RefObject } from 'react';
 
 import ApprovalCard from '@/components/chat/ApprovalCard';
-import { Bubble, UserBubble } from '@/components/chat/Bubble';
+import { Bubble, HiddenRuns, UserBubble } from '@/components/chat/Bubble';
 import CardLink from '@/components/chat/CardLink';
 import DayHeading from '@/components/chat/DayHeading';
 import FoldLine from '@/components/chat/FoldLine';
@@ -36,8 +36,8 @@ export default function Conversation({ nano, chat, scroller, onReply }: Props) {
     const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
     const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
 
-    const { entries, runs, gapBefore, jump } = reach;
-    const lines = linesOf(entries, { cards, runs, folds, opened, kept, gapBefore });
+    const { entries, runs, gapsBefore, jump } = reach;
+    const lines = linesOf(entries, { cards, runs, folds, opened, kept, gapsBefore });
     const headings = dayHeadings(entries);
     const passed = queued.length > 0 ? cards[0] : passedCard(lines);
     const actions = {
@@ -71,6 +71,8 @@ export default function Conversation({ nano, chat, scroller, onReply }: Props) {
                         <Bubble {...actions} entry={line.entry} />
                     </>
                 );
+            case 'hidden':
+                return <HiddenRuns {...line.entry} />;
             case 'used':
                 return (
                     <ToolBlock

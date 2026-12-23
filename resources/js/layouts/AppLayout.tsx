@@ -5,6 +5,7 @@ import Sidebar from '@/components/Sidebar';
 import { useNoStrayDrops } from '@/lib/drops';
 import { useFeed } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
+import { useDetectedTimezone } from '@/lib/timezone';
 import { cn } from '@/lib/utils';
 
 /** The sidebar and the page beside it. On a phone, the home page is the sidebar. */
@@ -14,6 +15,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     useFeed();
     useTheme();
     useNoStrayDrops();
+    useDetectedTimezone();
 
     return (
         <div className="flex h-dvh overflow-hidden">

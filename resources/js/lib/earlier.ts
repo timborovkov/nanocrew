@@ -9,11 +9,11 @@ import type { Chat, Earlier, Entry } from '@/lib/types';
 export type Around = Record<'around', string>;
 
 interface Reach {
-    /** What's on the page: the earlier part if there is one, then the rest. */
+    /** What's on the page: the latest part, with an earlier one in its place if there is one. */
     entries: Entry[];
     runs: Chat['runs'];
-    /** The entry that some are missing before. */
-    gapBefore?: string;
+    /** The entries that some are missing before. */
+    gapsBefore: ReadonlySet<string>;
     around?: Around;
     loading: boolean;
     /** Go to a message, wherever it is. */
@@ -34,7 +34,17 @@ export function useReach(chat: Chat, latest: Entry[]): Reach {
 
     const shown = around ? earlier : undefined;
     const has = new Set(latest.map(({ key }) => key));
-    const before = shown?.entries.filter(({ key }) => !has.has(key)) ?? [];
+    const part = shown?.entries.filter(({ key }) => !has.has(key)) ?? [];
+    // What it comes before may have left the page by now, and then all of the page is newer...
+    const place = Math.max(
+        0,
+        latest.findIndex(({ key }) => key === shown?.before),
+    );
+    const entries = [...latest.slice(0, place), ...part, ...latest.slice(place)];
+    const gaps = [
+        shown?.gap_before && place > 0 ? part[0]?.key : undefined,
+        shown?.gap_after ? latest[place]?.key : undefined,
+    ];
 
     useEffect(() => {
         if (wanted.current && jumpTo(messageId(wanted.current), false)) {
@@ -43,14 +53,14 @@ export function useReach(chat: Chat, latest: Entry[]): Reach {
     }, [shown]);
 
     return {
-        entries: [...before, ...latest],
+        entries,
         runs: { ...shown?.runs, ...chat.runs },
-        gapBefore: shown?.gap ? latest[0]?.key : undefined,
+        gapsBefore: new Set(gaps.filter((key) => key !== undefined)),
         around,
         loading:
             around !== undefined &&
             shown !== null &&
-            ![...before, ...latest].some(({ key }) => key === around.around),
+            !entries.some(({ key }) => key === around.around),
         jump: (key) => {
             if (!jumpTo(messageId(key))) {
                 wanted.current = key;

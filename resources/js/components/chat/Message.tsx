@@ -10,6 +10,8 @@ interface Props {
     from: 'nano' | 'owner';
     /** What copying it gives, all of it, however many bubbles it's shown in. */
     text: string;
+    /** Above the message: what it belongs to, such as a routine. */
+    label?: ReactNode;
     /** Above the message: what it answers. */
     quote?: ReactNode;
     /** Under the message, such as whether it was read. */
@@ -24,7 +26,16 @@ interface Props {
  * One message, on the side of whoever wrote it. `chat.css` joins the corners of messages in a row and
  * sets the space between them, going by `data-from`.
  */
-export default function Message({ name, from, text, quote, note, onReply, children }: Props) {
+export default function Message({
+    name,
+    from,
+    text,
+    label,
+    quote,
+    note,
+    onReply,
+    children,
+}: Props) {
     const isOwn = from === 'owner';
 
     return (
@@ -35,6 +46,11 @@ export default function Message({ name, from, text, quote, note, onReply, childr
             data-from={from}
             className={cn('chat-message group/message', isOwn && 'self-end')}
         >
+            {label && (
+                <p className="mb-1 flex items-center gap-1.5 text-label text-muted-foreground">
+                    {label}
+                </p>
+            )}
             {quote}
             <div className="relative">
                 <div className="bubbles">{children}</div>

@@ -1,8 +1,10 @@
+import { ClockIcon } from 'lucide-react';
+
 import Files from '@/components/chat/Files';
 import Markdown from '@/components/chat/Markdown';
 import Message from '@/components/chat/Message';
 import QuoteLine from '@/components/chat/QuoteLine';
-import type { Nano, Quote, Said, SentFile } from '@/lib/types';
+import type { HiddenRuns as Hidden, Nano, Quote, Said, SentFile } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 interface Actions {
@@ -15,7 +17,7 @@ interface Actions {
 
 /** Something that was said, by the owner or the nano. */
 export function Bubble({ entry, ...actions }: Actions & { entry: Said }) {
-    const { key, by, text, files, trigger, at, reply_to: quote } = entry;
+    const { key, by, text, files, trigger, routine, at, reply_to: quote } = entry;
     const { onReply } = actions;
 
     if (by === 'assistant') {
@@ -25,6 +27,14 @@ export function Bubble({ entry, ...actions }: Actions & { entry: Said }) {
                 name={key}
                 from="nano"
                 text={text}
+                label={
+                    routine && (
+                        <>
+                            <ClockIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                            <span className="min-w-0 wrap-anywhere">{routine}</span>
+                        </>
+                    )
+                }
                 onReply={at && onReply ? () => onReply(entry) : undefined}
             >
                 <Markdown inBubbles text={text} streaming={!at} />
@@ -32,10 +42,40 @@ export function Bubble({ entry, ...actions }: Actions & { entry: Said }) {
         );
     }
 
-    return trigger === 'recovery' ? (
-        <p className="chat-note">The server restarted, so it picked up where it left off.</p>
+    if (trigger === 'recovery') {
+        return (
+            <p className="chat-note">The server restarted, so it picked up where it left off.</p>
+        );
+    }
+
+    return routine ? (
+        <RoutineStart name={routine} instruction={text} />
     ) : (
         <UserBubble {...actions} name={key} text={text} files={files} quote={quote} />
+    );
+}
+
+/** Nobody typed this, so it doesn't look like a message. */
+function RoutineStart({ name, instruction }: { name: string; instruction: string }) {
+    return (
+        <details className="chat-note wrap-anywhere">
+            <summary className="cursor-pointer rounded-md outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+                Routine started: {name}
+            </summary>
+            <p dir="auto" className="pt-2 whitespace-pre-wrap">
+                {instruction}
+            </p>
+        </details>
+    );
+}
+
+/** Says that a busy routine did more than the chat shows. */
+export function HiddenRuns({ routine, runs }: Hidden) {
+    return (
+        <p className="chat-note wrap-anywhere">
+            {runs === 1 ? '1 earlier run' : `${runs} earlier runs`} of {routine}{' '}
+            {runs === 1 ? 'isn’t' : 'aren’t'} shown.
+        </p>
     );
 }
 

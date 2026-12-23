@@ -265,8 +265,10 @@ async fn of_rows(nano: &Nano, parts: &HashMap<u64, Vec<usize>>) -> laravel::Resu
 
         for &part in parts.get(&row.id).into_iter().flatten() {
             let text = match message.role {
-                // Nobody wrote the note about a restart...
-                Role::User if part == 0 && row.trigger.as_deref() != Some("recovery") => Some(&row.content),
+                // Nobody wrote the note about a restart, or what starts a routine...
+                Role::User if part == 0 && matches!(row.trigger.as_deref(), None | Some("message")) => {
+                    Some(&row.content)
+                }
                 Role::Assistant => message.content.get(part).and_then(|part| match part {
                     ContentPart::Text { text } if !text.is_empty() => Some(text),
                     _ => None,

@@ -3,10 +3,11 @@ use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    approval_rules, approval_settings, approvals, archives, computers, connection_tests, feed, files, images, memories,
-    messages, model_choices, model_connections, nanos, registrations, screenshots, sessions, settings, shared_memories,
-    stops, uploads,
+    approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computers, connection_tests, feed, files,
+    images, memories, messages, model_choices, model_connections, nanos, registrations, routine_runs, routine_webhooks,
+    routines, screenshots, sessions, settings, shared_memories, stops, timezones, uploads, usage, vouches,
 };
+use crate::services::chatgpt::CALLBACK_PATH;
 
 pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -60,16 +61,30 @@ pub fn routes(route: &mut Router) {
         route.patch("/memories/{memory}", memories::update);
         route.delete("/memories/{memory}", memories::destroy);
 
+        route.post("/nanos/{nano}/routines", routines::store);
+        route.patch("/routines/{routine}", routines::update);
+        route.delete("/routines/{routine}", routines::destroy);
+        route.post("/routines/{routine}/run", routine_runs::store);
+        route.delete("/routines/{routine}/run", routine_runs::destroy);
+        route.post("/routines/{routine}/vouch", vouches::store);
+        route.post("/routines/{routine}/webhook", routine_webhooks::store);
+        route.delete("/routines/{routine}/webhook", routine_webhooks::destroy);
+
         route.get("/settings", settings::index);
         route.get("/settings/appearance", settings::appearance);
         route.get("/settings/memory", shared_memories::index);
         route.post("/settings/memory", shared_memories::store);
+        route.get("/settings/usage", usage::index);
         route.get("/settings/models", model_connections::index);
         route.post("/settings/models", model_connections::store);
+        route.get("/settings/chatgpt/sign-in", chatgpt_sign_ins::create);
+        route.post("/settings/chatgpt/sign-in", chatgpt_sign_ins::store);
         route.put("/settings/models/{model_connection}", model_connections::update);
         route.delete("/settings/models/{model_connection}", model_connections::destroy);
         route.post("/settings/models/{model_connection}/test", connection_tests::store);
         route.put("/settings/main-model", model_choices::main);
+        route.get("/settings/timezone", timezones::show);
+        route.put("/settings/timezone", timezones::update);
         route.get("/settings/approvals", approval_settings::index);
         route.put("/settings/approvals", approval_settings::update);
         route.put("/settings/approval-model", model_choices::approvals);
@@ -77,6 +92,9 @@ pub fn routes(route: &mut Router) {
         route.patch("/settings/approval-rules/{approval_rule}", approval_rules::update);
         route.delete("/settings/approval-rules/{approval_rule}", approval_rules::destroy);
     });
+
+    // OpenAI comes back to 127.0.0.1, where someone who uses localhost isn't logged in...
+    route.get(CALLBACK_PATH, chatgpt_sign_ins::show);
 
     // Answers guests itself, so logging in never lands someone on a stream...
     route.get("/feed", feed::show);

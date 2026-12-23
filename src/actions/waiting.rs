@@ -227,10 +227,15 @@ async fn set_aside(nano: &Nano, run: &Run) -> laravel::Result<()> {
         && (Transcript::load(nano).await?.brings_outside()
             || approvals::had_outside_content(nano, message_id, run.updated_at).await?)
     {
-        Run::query().filter(Run::id.eq(run.id)).update().outside(true).await?;
+        Run::query()
+            .filter(Run::id.eq(run.id))
+            .update()
+            .outside(true)
+            .repeats_outside(true)
+            .await?;
     }
 
-    write_results(nano, results, SET_ASIDE).await
+    write_results(nano, &step.row, results, SET_ASIDE).await
 }
 
 /// Settle a run's step because its owner won't answer it any more. It never ran.
@@ -251,7 +256,7 @@ pub async fn close(nano: &Nano, run: &Run) -> laravel::Result<()> {
                 })
                 .await?;
         } else if !results.is_empty() {
-            write_results(nano, results, "completed").await?;
+            write_results(nano, &step.row, results, "completed").await?;
         }
     }
 
@@ -303,7 +308,8 @@ pub async fn latest(nano: &Nano) -> laravel::Result<u64> {
     Ok(steps.into_iter().filter_map(|run| run.waits_in).max().unwrap_or(0))
 }
 
-async fn write_results(nano: &Nano, results: Vec<ToolResult>, status: &str) -> laravel::Result<()> {
+/// They say whose they are like the step does, or a routine's would look like part of the chat.
+async fn write_results(nano: &Nano, step: &Row, results: Vec<ToolResult>, status: &str) -> laravel::Result<()> {
     db::table(MESSAGES)
         .insert(values! {
             conversation_id: nano.conversation_id.as_str(),
@@ -312,6 +318,7 @@ async fn write_results(nano: &Nano, results: Vec<ToolResult>, status: &str) -> l
             status: status,
             content: "",
             payload: serde_json::to_string(&Message::tool_results(results))?,
+            meta: step.meta.as_deref(),
             created_at: laravel::now(),
         })
         .await?;

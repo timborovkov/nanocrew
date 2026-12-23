@@ -324,7 +324,7 @@ async fn an_original_out_of_reach_comes_with_what_is_around_it(app: Application)
     assert_eq!(entries[1]["tool"], "run_command");
     assert_eq!(entries[2]["key"], oldest);
     assert_eq!(entries.len(), 23);
-    assert_eq!(part["gap"], true);
+    assert_eq!(part["gap_after"], true);
     assert_eq!(part["runs"][entries[1]["run_id"].to_string()]["status"], "completed");
 
     // What the page has already isn't loaded twice, and nothing is what an unknown key gets...

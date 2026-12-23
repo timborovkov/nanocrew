@@ -6,6 +6,8 @@ export interface SharedProps {
     crew: Member[];
     archived: Archived[];
     mainModel: MainModel | null;
+    /** Empty until the browser has said where they are. */
+    timezone: string | null;
 }
 
 export type ApprovalMode = 'ask' | 'auto' | 'never';
@@ -90,7 +92,8 @@ export interface MainModel {
     server: string | null;
 }
 
-export type Provider = 'anthropic' | 'open_ai' | 'open_router' | 'gemini' | 'xai' | 'compatible';
+export type Provider =
+    'anthropic' | 'open_ai' | 'chat_gpt' | 'open_router' | 'gemini' | 'xai' | 'compatible';
 
 /** A provider someone connected. Its key stays on the server. */
 export interface Connection {
@@ -101,6 +104,7 @@ export interface Connection {
     has_key: boolean;
     /** Whether the key was seen to work. */
     checked: boolean;
+    /** The end of the key, or the email of a ChatGPT account. */
     key_hint: string | null;
 }
 
@@ -131,7 +135,9 @@ export interface Said {
     key: string;
     by: 'user' | 'assistant';
     text: string;
-    trigger: 'message' | 'recovery';
+    trigger: 'message' | 'recovery' | 'routine';
+    /** The routine it belongs to. */
+    routine?: string | null;
     files: SentFile[];
     /** The message this one answers. */
     reply_to: Quote | null;
@@ -156,7 +162,15 @@ export interface ToolOutput {
     value: unknown;
 }
 
-export type Entry = Said | ({ kind: 'used' } & ToolUse);
+/** Older runs of a routine that the chat leaves out. */
+export interface HiddenRuns {
+    kind: 'hidden';
+    key: string;
+    routine: string;
+    runs: number;
+}
+
+export type Entry = Said | ({ kind: 'used' } & ToolUse) | HiddenRuns;
 
 /** What a nano has done in its current step, before it's saved. */
 export interface Draft {
@@ -182,12 +196,15 @@ export interface Work {
     worked_ms: number;
 }
 
-/** Part of a chat from before what `Chat` has, around one message. */
+/** Part of a chat that `Chat` leaves out, around one message. */
 export interface Earlier {
     entries: Entry[];
     runs: Record<string, Work>;
-    /** Whether messages between this part and the rest are missing. */
-    gap: boolean;
+    /** The key of the entry it comes before. */
+    before: string | null;
+    /** Whether messages between this part and what's around it are missing. */
+    gap_before: boolean;
+    gap_after: boolean;
 }
 
 export interface Chat {
@@ -228,8 +245,116 @@ export interface Computer {
     error: string | null;
 }
 
+export type WhenKind =
+    | 'manual'
+    | 'hourly'
+    | 'daily'
+    | 'weekdays'
+    | 'weekly'
+    | 'monthly'
+    | 'interval'
+    | 'cron'
+    | 'once';
+
+/** When a routine runs. Only what its kind needs is filled in. */
+export type When = {
+    kind: WhenKind;
+    minute: number | null;
+    time: string | null;
+    /** From 1 for Monday. */
+    weekday: number | null;
+    day: number | null;
+    minutes: number | null;
+    cron: string | null;
+    at: string | null;
+};
+
+export interface RoutineRun {
+    id: number;
+    status: 'queued' | 'running' | 'waiting' | 'completed' | 'failed' | 'stopped';
+    result: string;
+    /** It asked for something, and nobody answered in time. */
+    expired: boolean;
+    started_at: string;
+    webhook: boolean;
+}
+
+export interface Routine {
+    id: number;
+    name: string;
+    instruction: string;
+    /** Its nano wrote some of that after reading something from outside, and nobody checked it. */
+    unchecked: boolean;
+    when: When;
+    active: boolean;
+    next_run_at: string | null;
+    /** It was paused because it kept failing. */
+    gave_up: boolean;
+    /** Its only time has passed. */
+    over: boolean;
+    webhook_id: string | null;
+    /** How many keys its webhook has had. */
+    webhook_version: number;
+    runs: RoutineRun[];
+}
+
 export type FeedEvent =
     | { type: 'connected' }
     | { type: 'changed'; nano_id: number }
     | { type: 'shared_changed' }
     | { type: 'draft'; nano_id: number; draft: Draft };
+
+/** What some calls to models took. */
+export interface Figures {
+    calls: number;
+    /** With what came from the provider's cache. */
+    input_tokens: number;
+    cached_tokens: number;
+    output_tokens: number;
+    /** An estimate in dollars, without what a plan covers. */
+    cost: number;
+    /** What the part on a ChatGPT plan would have cost with a key. */
+    plan_value: number;
+    /** Calls outside a plan whose cost isn't known. */
+    unpriced: number;
+}
+
+export type UsageRange = 'today' | 'week' | 'month' | 'all';
+
+export interface UsageChoice {
+    value: string;
+    label: string;
+}
+
+export interface UsageReport {
+    range: UsageRange;
+    nano: number | null;
+    model: string | null;
+    /** The first day, or null for everything. */
+    from: string | null;
+    to: string;
+    totals: Figures;
+    /** Only the days with something on them. */
+    days: (Figures & { date: string })[];
+    models: (Figures & { key: string; model: string; provider: string; on_plan: boolean })[];
+    nanos: (Figures & { id: number; name: string })[];
+    nano_choices: UsageChoice[];
+    model_choices: UsageChoice[];
+}
+
+/** The tokens nanos used of one ChatGPT plan. */
+export interface PlanUse {
+    id: number;
+    account: string | null;
+    five_hours: number;
+    week: number;
+    month: number;
+}
+
+/** What OpenRouter says is left on a key, in dollars. */
+export interface Allowance {
+    limit: { total: number; left: number; resets: string | null } | null;
+    spent_today: number;
+    spent_this_week: number;
+    spent_this_month: number;
+}

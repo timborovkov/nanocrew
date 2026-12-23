@@ -5,13 +5,14 @@ use laravel::ai::{ContentPart, Message, PendingApproval, Role, ToolCall, ToolOut
 use laravel::db::{self, values};
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::actions::replies::{self, Quote};
 use crate::actions::uploads::Sent;
 use crate::models::{Nano, Trigger};
 use crate::services::approvals::Declared;
 
+/// How many messages a chat shows, besides what the nano's routines did.
 const MAX_ROWS: u64 = 200;
 
 /// How many messages to show on each side of an earlier one.
@@ -19,6 +20,13 @@ const AROUND: u64 = 20;
 
 /// The status of results that only say a call still waits for the owner.
 pub const SET_ASIDE: &str = "set_aside";
+/// How much it shows of what they did, which is more than the nano itself gets. Only whole runs, and
+/// always the newest, so its calls can be answered.
+const RUNS_PER_ROUTINE: u64 = 10;
+const MAX_ROUTINE_ROWS: u64 = 300;
+
+/// How many routines that aren't shown at all are named one by one.
+const MAX_NAMED: usize = 3;
 
 /// One thing shown in a chat.
 #[derive(Debug, Clone, Serialize)]
@@ -31,12 +39,20 @@ pub enum Entry {
         text: String,
         /// What started this, for messages nobody typed.
         trigger: Trigger,
+        /// The routine it belongs to.
+        routine: Option<String>,
         files: Vec<Sent>,
         /// The message this one answers.
         reply_to: Option<Quote>,
         at: Timestamp,
     },
     Used(ToolUse),
+    /// Runs of a routine that aren't shown.
+    Hidden {
+        key: String,
+        routine: String,
+        runs: u64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -73,10 +89,20 @@ struct Row {
     created_at: Timestamp,
 }
 
+#[derive(db::FromRow)]
+struct Hidden {
+    routine: String,
+    runs: u64,
+    newest: u64,
+    /// Whether other runs of the same routine are shown.
+    partly: bool,
+}
+
 #[derive(Default, Deserialize)]
 struct Meta {
     trigger: Option<Trigger>,
     run_id: Option<u64>,
+    routine: Option<String>,
 }
 
 struct Saved {
@@ -88,6 +114,8 @@ struct Saved {
     run_id: Option<u64>,
     /// Its results only say that the calls still wait.
     set_aside: bool,
+    awaiting_approval: bool,
+    routine: Option<String>,
     at: Timestamp,
 }
 
@@ -97,10 +125,45 @@ impl Saved {
         self.run_id
             .filter(|_| self.message.role == Role::User && self.trigger != Trigger::Recovery)
     }
+
+    /// The key of the first thing it shows in the chat.
+    fn first_key(&self) -> Option<String> {
+        if self.message.role == Role::User {
+            return Some(self.key());
+        }
+
+        self.message
+            .content
+            .iter()
+            .position(|part| match part {
+                ContentPart::Text { text } => !text.is_empty(),
+                ContentPart::ToolCall(_) => true,
+                _ => false,
+            })
+            .map(|part| replies::key_of_part(self.id, part))
+    }
+
+    /// The key of a message from the owner, or of whatever started a run.
+    fn key(&self) -> String {
+        self.asked_by()
+            .map_or_else(|| replies::key_of_part(self.id, 0), replies::key_of_run)
+    }
+}
+
+/// Part of a chat that `Transcript::load` leaves out.
+pub struct Part {
+    pub transcript: Transcript,
+    /// The key of what comes after it in the chat, if anything does.
+    pub before: Option<String>,
+    /// Whether more is left out between it and what's around it.
+    pub gap_before: bool,
+    pub gap_after: bool,
 }
 
 pub struct Transcript {
     messages: Vec<Saved>,
+    /// The runs of routines that aren't here, oldest first.
+    hidden: Vec<Hidden>,
     awaiting_approval: bool,
 }
 
@@ -177,30 +240,101 @@ impl Draft {
 
 impl Transcript {
     pub async fn load(nano: &Nano) -> laravel::Result<Self> {
-        Self::of(newest(rows_of(nano), MAX_ROWS).await?)
+        let (nano_id, conversation_id) = (nano.id, nano.conversation_id.as_str());
+
+        // The join and the `+` let the index find the few runs, instead of reading the whole chat...
+        let rows = db::query!(
+            "SELECT id, role, status, content, payload, meta, created_at FROM agent_conversation_messages
+            WHERE id IN (
+                SELECT id FROM (
+                    SELECT id FROM agent_conversation_messages
+                    WHERE conversation_id = {conversation_id} AND json_extract(meta, '$.routine') IS NULL
+                    ORDER BY id DESC LIMIT {MAX_ROWS}
+                )
+            ) OR id IN (
+                SELECT messages.id FROM (
+                    SELECT id FROM (
+                        SELECT recent.id, ROW_NUMBER() OVER latest AS place, SUM(COUNT(*)) OVER latest AS total
+                        FROM (
+                            SELECT id FROM (
+                                SELECT id, ROW_NUMBER() OVER (
+                                    PARTITION BY COALESCE(routine_id, routine_name) ORDER BY id DESC
+                                ) AS place
+                                FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
+                                AND (prompt_saved OR status IN ('running', 'waiting'))
+                            ) WHERE place <= {RUNS_PER_ROUTINE}
+                        ) AS recent CROSS JOIN agent_conversation_messages AS messages
+                        ON messages.conversation_id = {conversation_id}
+                        AND json_extract(messages.meta, '$.run_id') = +recent.id
+                        GROUP BY recent.id WINDOW latest AS (ORDER BY MAX(messages.id) DESC)
+                    ) WHERE place = 1 OR total <= {MAX_ROUTINE_ROWS}
+                ) AS whole CROSS JOIN agent_conversation_messages AS messages
+                ON messages.conversation_id = {conversation_id}
+                AND json_extract(messages.meta, '$.run_id') = +whole.id
+            ) ORDER BY id"
+        )
+        .select_as()
+        .await?;
+
+        let messages = saved(rows)?;
+        let shown = messages
+            .iter()
+            .filter(|saved| saved.routine.is_some())
+            .filter_map(Saved::asked_by)
+            .collect();
+
+        Ok(Self {
+            hidden: not_shown(nano, shown).await?,
+            ..Self::of(messages)
+        })
     }
 
-    /// The conversation as it was right after this message.
+    /// The chat as it was right after this message, without what routines did.
     pub async fn until(nano: &Nano, message_id: u64) -> laravel::Result<Self> {
-        Self::of(newest(rows_of(nano).filter(db::col("id").le(message_id)), MAX_ROWS).await?)
+        let rows = rows_of(nano)
+            .filter(db::col("id").le(message_id))
+            .filter(db::raw!("json_extract(meta, '$.routine') IS NULL"));
+
+        Ok(Self::of(saved(newest(rows, MAX_ROWS).await?)?))
     }
 
-    /// A few messages around an earlier one, all from before `self`. The second value says whether
-    /// some between the two are missing.
-    pub async fn around(&self, nano: &Nano, message_id: u64) -> laravel::Result<Option<(Self, bool)>> {
-        let Some(start) = self
-            .messages
-            .first()
-            .map(|saved| saved.id)
-            .filter(|start| message_id < *start)
-        else {
+    /// The run that wrote a message, if that's known.
+    pub async fn writer_of(nano: &Nano, message_id: u64) -> laravel::Result<Option<u64>> {
+        let row = rows_of(nano)
+            .filter(db::col("id").eq(message_id))
+            .first::<Row>()
+            .await?;
+
+        Ok(match row {
+            Some(row) => saved(vec![row])?.first().and_then(|saved| saved.run_id),
+            None => None,
+        })
+    }
+
+    /// The messages around one that isn't here, as far as the ones that are. Nothing if it is here.
+    pub async fn around(&self, nano: &Nano, message_id: u64) -> laravel::Result<Option<Part>> {
+        let place = self.messages.partition_point(|saved| saved.id < message_id);
+
+        if self.messages.get(place).is_some_and(|saved| saved.id == message_id) {
             return Ok(None);
+        }
+
+        let previous = place.checked_sub(1).map_or(0, |index| self.messages[index].id);
+        let next = self.messages.get(place).map_or(u64::MAX >> 1, |saved| saved.id);
+        let between = || {
+            rows_of(nano)
+                .filter(db::col("id").gt(previous))
+                .filter(db::col("id").lt(next))
         };
 
-        let mut rows = newest(rows_of(nano).filter(db::col("id").le(message_id)), AROUND).await?;
-        let mut after = rows_of(nano)
+        let mut rows = newest(between().filter(db::col("id").le(message_id)), AROUND).await?;
+        let gap_before = previous > 0
+            && match rows.first() {
+                Some(first) => between().filter(db::col("id").lt(first.id)).exists().await?,
+                None => false,
+            };
+        let mut after = between()
             .filter(db::col("id").gt(message_id))
-            .filter(db::col("id").lt(start))
             .order_by(db::col("id").asc())
             .limit(MAX_ROWS)
             .get::<Row>()
@@ -216,57 +350,38 @@ impl Transcript {
         after.truncate(end);
         rows.extend(after);
 
-        Ok(Some((Self::of(rows)?, end < all)))
+        Ok(Some(Part {
+            transcript: Self::of(saved(rows)?),
+            before: self.messages[place..].iter().find_map(Saved::first_key),
+            gap_before,
+            gap_after: end < all,
+        }))
     }
 
-    fn of(rows: Vec<Row>) -> laravel::Result<Self> {
-        let mut messages = Vec::with_capacity(rows.len());
-        let mut awaiting_approval = false;
-        let mut latest_run = None;
-
-        for row in rows {
-            let message: Message = serde_json::from_str(&row.payload)?;
-
-            if message.role == Role::Assistant {
-                awaiting_approval = row.status == "awaiting_approval";
-            }
-
-            let meta: Meta = row
-                .meta
-                .as_deref()
-                .map(serde_json::from_str)
-                .transpose()?
-                .unwrap_or_default();
-
-            // Work that went on after an answer didn't always say whose it was...
-            latest_run = meta.run_id.or(latest_run);
-
-            messages.push(Saved {
-                id: row.id,
-                said: row.content,
-                run_id: if message.role == Role::User {
-                    meta.run_id
-                } else {
-                    latest_run
-                },
-                set_aside: row.status == SET_ASIDE,
-                trigger: meta.trigger.unwrap_or(Trigger::Message),
-                at: row.created_at,
-                message,
-            });
-        }
-
-        Ok(Self {
+    fn of(messages: Vec<Saved>) -> Self {
+        Self {
+            awaiting_approval: messages
+                .iter()
+                .rfind(|saved| saved.message.role == Role::Assistant)
+                .is_some_and(|saved| saved.awaiting_approval),
+            hidden: Vec::new(),
             messages,
-            awaiting_approval,
-        })
+        }
+    }
+
+    /// Leave out what routines did.
+    pub fn only_chat(mut self) -> Self {
+        self.messages.retain(|saved| saved.routine.is_none());
+
+        self
     }
 
     /// When the oldest message here was written, if there may be older ones the model can't see.
     pub fn reaches_back_to(&self) -> Option<Timestamp> {
-        let full = self.messages.len() as u64 >= MAX_ROWS;
+        let mut said = self.messages.iter().filter(|saved| saved.routine.is_none());
+        let oldest = said.next()?;
 
-        self.messages.first().filter(|_| full).map(|saved| saved.at)
+        (said.count() as u64 + 1 >= MAX_ROWS).then_some(oldest.at)
     }
 
     /// Give the calls in the latest step IDs of their own, if some have none or share one. Returns
@@ -380,16 +495,22 @@ impl Transcript {
     /// What to show, with the files that came with each run's message, and the message it answers.
     pub fn entries(&self, files: &HashMap<u64, Vec<Sent>>, quotes: &HashMap<u64, Quote>) -> Vec<Entry> {
         let mut entries = Vec::new();
+        let mut hidden = self.hidden.iter().peekable();
 
         for saved in self.messages.iter().filter(|saved| !saved.set_aside) {
+            while let Some(runs) = hidden.next_if(|runs| saved.asked_by().is_some_and(|run_id| run_id > runs.newest)) {
+                entries.push(runs.entry());
+            }
+
             if saved.message.role == Role::User {
                 let run_id = saved.asked_by();
 
                 entries.push(Entry::Said {
-                    key: run_id.map_or_else(|| replies::key_of_part(saved.id, 0), replies::key_of_run),
+                    key: saved.key(),
                     by: Role::User,
                     text: saved.said.clone(),
                     trigger: saved.trigger,
+                    routine: saved.routine.clone(),
                     files: run_id.and_then(|id| files.get(&id).cloned()).unwrap_or_default(),
                     reply_to: run_id.and_then(|id| quotes.get(&id).cloned()),
                     at: saved.at,
@@ -407,6 +528,7 @@ impl Transcript {
                         by: saved.message.role,
                         text: text.clone(),
                         trigger: saved.trigger,
+                        routine: saved.routine.clone(),
                         files: Vec::new(),
                         reply_to: None,
                         at: saved.at,
@@ -420,6 +542,8 @@ impl Transcript {
                 }
             }
         }
+
+        entries.extend(hidden.map(Hidden::entry));
 
         entries
     }
@@ -467,10 +591,17 @@ impl Transcript {
         self.repair_call_ids().await?;
 
         let results: Vec<_> = self.unanswered_calls().into_iter().map(answer).collect();
+        let calls = self
+            .messages
+            .iter()
+            .rfind(|saved| saved.message.role == Role::Assistant);
 
-        if results.is_empty() {
+        let Some(calls) = calls.filter(|_| !results.is_empty()) else {
             return Ok(());
-        }
+        };
+
+        // The answers belong to the same run as the calls...
+        let meta = json!({ "trigger": calls.trigger, "run_id": calls.run_id, "routine": calls.routine });
 
         db::table("agent_conversation_messages")
             .insert(values! {
@@ -480,6 +611,7 @@ impl Transcript {
                 status: "completed",
                 content: "",
                 payload: serde_json::to_string(&Message::tool_results(results))?,
+                meta: meta.to_string(),
                 created_at: laravel::now(),
             })
             .await?;
@@ -517,6 +649,42 @@ impl Transcript {
     }
 }
 
+fn saved(rows: Vec<Row>) -> laravel::Result<Vec<Saved>> {
+    let mut messages = Vec::with_capacity(rows.len());
+    let mut latest_run = None;
+
+    for row in rows {
+        let message: Message = serde_json::from_str(&row.payload)?;
+        let meta: Meta = row
+            .meta
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default();
+
+        // Work that went on after an answer didn't always say whose it was...
+        latest_run = meta.run_id.or(latest_run);
+
+        messages.push(Saved {
+            id: row.id,
+            said: row.content,
+            run_id: if message.role == Role::User {
+                meta.run_id
+            } else {
+                latest_run
+            },
+            set_aside: row.status == SET_ASIDE,
+            awaiting_approval: row.status == "awaiting_approval",
+            trigger: meta.trigger.unwrap_or(Trigger::Message),
+            routine: meta.routine,
+            at: row.created_at,
+            message,
+        });
+    }
+
+    Ok(messages)
+}
+
 fn rows_of(nano: &Nano) -> db::Builder {
     db::table("agent_conversation_messages")
         .select(["id", "role", "status", "content", "payload", "meta", "created_at"])
@@ -529,6 +697,56 @@ async fn newest(rows: db::Builder, limit: u64) -> laravel::Result<Vec<Row>> {
     rows.reverse();
 
     Ok(rows)
+}
+
+impl Hidden {
+    fn entry(&self) -> Entry {
+        Entry::Hidden {
+            key: format!("hidden-{}", self.newest),
+            routine: self.routine.clone(),
+            runs: self.runs,
+        }
+    }
+}
+
+/// What the chat leaves out of the routines, if these are the runs it shows.
+async fn not_shown(nano: &Nano, shown: Vec<u64>) -> laravel::Result<Vec<Hidden>> {
+    if shown.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let (nano_id, shown) = (nano.id, serde_json::to_string(&shown)?);
+
+    let hidden: Vec<Hidden> = db::query!(
+        "WITH every AS (
+            SELECT id, routine_name, COALESCE(routine_id, routine_name) AS routine,
+                id IN (SELECT value FROM json_each({shown})) AS shown
+            FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine' AND prompt_saved
+        )
+        SELECT routine_name AS routine, COUNT(*) AS runs, MAX(id) AS newest,
+            every.routine IN (SELECT routine FROM every WHERE shown) AS partly
+        FROM every WHERE NOT shown GROUP BY every.routine ORDER BY newest"
+    )
+    .select_as()
+    .await?;
+
+    let (mut notes, gone): (Vec<_>, Vec<_>) = hidden.into_iter().partition(|routine| routine.partly);
+
+    // Reminders add up over the years, so many of them share a note...
+    if gone.len() > MAX_NAMED {
+        notes.push(Hidden {
+            routine: format!("{} other routines", gone.len()),
+            runs: gone.iter().map(|routine| routine.runs).sum(),
+            newest: gone.last().map_or(0, |routine| routine.newest),
+            partly: false,
+        });
+    } else {
+        notes.extend(gone);
+    }
+
+    notes.sort_by_key(|routine| routine.newest);
+
+    Ok(notes)
 }
 
 fn record_result(entries: &mut [Entry], result: &ToolResult) {

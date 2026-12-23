@@ -1,9 +1,10 @@
 use laravel::db::{self, values};
 use laravel::model::{create, update};
+use laravel::prelude::Inject;
 use laravel::time::Timestamp;
 
-use crate::actions::{steering, uploads, waiting};
-use crate::models::{ApprovalMode, Color, Memory, Nano, Run, RunStatus, User};
+use crate::actions::{routine_runs, routines, runs, steering, uploads, waiting};
+use crate::models::{ApprovalMode, Color, LeftoverComputer, Memory, Nano, Run, RunStatus, UsageRecord, User};
 use crate::services::sandbox::Sandbox;
 
 /// The participant type stored conversations are filed under.
@@ -128,6 +129,10 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
         })
         .await?;
 
+        for run in runs::unfinished(vec![nano.id]).await? {
+            routine_runs::forget_webhook(&run).await?;
+        }
+
         update!(Run::query()
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting])) {
@@ -135,6 +140,7 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
         })
         .await?;
 
+        routines::set_aside(nano).await?;
         steering::let_go(nano).await
     })
     .await?;
@@ -148,16 +154,23 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
 }
 
 pub async fn restore(nano: &mut Nano) -> laravel::Result<()> {
-    update!(nano {
-        archived_at: None::<Timestamp>
+    db::transaction(async |_tx| {
+        update!(nano {
+            archived_at: None::<Timestamp>
+        })
+        .await?;
+
+        routines::take_up(nano).await
     })
     .await
 }
 
 /// Delete a nano. `keep_memory` leaves what it remembered to the rest of the crew.
 pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel::Result<()> {
-    if let Err(error) = sandbox.retire(&nano.sandbox).await {
-        tracing::warn!(sandbox = nano.sandbox, %error, "couldn't remove a retired nano's container");
+    let removed = sandbox.retire(&nano.sandbox).await;
+
+    if let Err(error) = &removed {
+        tracing::warn!(sandbox = nano.sandbox, %error, "couldn't remove a retired nano's computer, will try again");
     }
 
     let nano_id = nano.id;
@@ -172,6 +185,12 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
             .await?;
         }
 
+        // What it used stays, under the name it had last...
+        update!(UsageRecord::query().filter(UsageRecord::nano_id.eq(nano.id)) {
+            nano_name: nano.name.clone(),
+        })
+        .await?;
+
         db::table("agent_conversation_messages")
             .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))
             .delete()
@@ -181,6 +200,10 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
             .filter(db::col("id").eq(nano.conversation_id.as_str()))
             .delete()
             .await?;
+
+        if removed.is_err() {
+            create!(LeftoverComputer { sandbox: &nano.sandbox }).await?;
+        }
 
         nano.delete().await
     })
@@ -195,4 +218,18 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
 
     // Afterwards, so a file sent meanwhile has no nano to belong to and cleans up after itself...
     uploads::remove_all(nano_id).await
+}
+
+/// Remove what `retire` couldn't. Otherwise the files stay for good, and on Railway a machine does too.
+pub async fn remove_leftover_computers(sandbox: Inject<Sandbox>) -> laravel::Result<()> {
+    for leftover in LeftoverComputer::query().get().await? {
+        match sandbox.retire(&leftover.sandbox).await {
+            Ok(()) => leftover.delete().await?,
+            Err(error) => {
+                tracing::warn!(sandbox = leftover.sandbox, %error, "still couldn't remove a deleted nano's computer");
+            }
+        }
+    }
+
+    Ok(())
 }

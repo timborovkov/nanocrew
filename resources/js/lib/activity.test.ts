@@ -56,6 +56,7 @@ const read = (shown: Line[]): string[] =>
     shown.map((line) => {
         switch (line.kind) {
             case 'said':
+            case 'hidden':
                 return line.key;
             case 'used':
                 return `${line.use.key}${line.asked ? '?' : line.waits ? ' waits' : ''}`;
@@ -199,8 +200,14 @@ describe('a card', () => {
     });
 });
 
+test('what a busy routine did besides keeps its place', () => {
+    const hidden: Entry = { kind: 'hidden', key: 'hidden-4', routine: 'News', runs: 2 };
+
+    expect(read(lines([hidden, said('8-0')]))).toEqual(['hidden-4', '8-0']);
+});
+
 test('a gap shows where messages are missing', () => {
-    expect(read(lines([said('1-0'), said('8-0')], { gapBefore: '8-0' }))).toEqual([
+    expect(read(lines([said('1-0'), said('8-0')], { gapsBefore: new Set(['8-0']) }))).toEqual([
         '1-0',
         '…',
         '8-0',

@@ -8,7 +8,7 @@ use crate::actions::runs;
 use crate::actions::transcripts::{Draft, Entry, Transcript};
 use crate::actions::uploads::{self, Sent};
 use crate::actions::waiting::Step;
-use crate::models::{Nano, Run, RunStatus};
+use crate::models::{Nano, Run, RunStatus, Trigger};
 use crate::services::runner::Runner;
 
 /// Everything a chat page shows.
@@ -53,13 +53,16 @@ struct Work {
     worked_ms: u64,
 }
 
-/// Part of a chat from before what the page shows, around one message.
+/// Part of a chat that the page doesn't show, around one message.
 #[derive(Serialize)]
 pub struct Earlier {
     entries: Vec<Entry>,
     runs: HashMap<u64, Work>,
-    /// Whether there are messages between this part and the rest that aren't here.
-    gap: bool,
+    /// The key of the entry it comes before.
+    before: Option<String>,
+    /// Whether there are messages between this part and what's around it that aren't here.
+    gap_before: bool,
+    gap_after: bool,
 }
 
 pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
@@ -78,6 +81,8 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
     let unread: Vec<Run> = held
         .into_iter()
         .chain(unfinished)
+        // Nobody wrote a routine's message, so it only shows once there's work to go with it...
+        .filter(|run| run.trigger != Trigger::Routine)
         .filter(|run| !run.prompt_saved && !read.contains(&run.id))
         .collect();
     let mut files = files_of(&read, &unread).await?;
@@ -108,25 +113,36 @@ pub async fn load(nano: &Nano) -> laravel::Result<Chat> {
             })
             .collect(),
         draft: runner.draft(nano.id),
-        error: latest.filter(|_| !working).and_then(|run| run.error),
+        error: latest.filter(|_| !working).and_then(why_it_failed),
     })
 }
 
-/// The chat around a message that's too old for `load`. Nothing if it's gone, or `load` has it.
+fn why_it_failed(run: Run) -> Option<String> {
+    let error = run.error?;
+
+    Some(match run.routine_name {
+        Some(name) => format!("The routine “{name}” failed. {error}"),
+        None => error,
+    })
+}
+
+/// The chat around a message that `load` leaves out. Nothing if it's gone, or `load` has it.
 pub async fn around(nano: &Nano, key: &str) -> laravel::Result<Option<Earlier>> {
     let Some(row) = replies::find(nano, key).await?.and_then(|original| original.row) else {
         return Ok(None);
     };
-    let Some((transcript, gap)) = Transcript::load(nano).await?.around(nano, row).await? else {
+    let Some(part) = Transcript::load(nano).await?.around(nano, row).await? else {
         return Ok(None);
     };
-    let files = files_of(&transcript.run_ids(), &[]).await?;
-    let (runs, quotes) = runs_of(nano, &transcript, &[]).await?;
+    let files = files_of(&part.transcript.run_ids(), &[]).await?;
+    let (runs, quotes) = runs_of(nano, &part.transcript, &[]).await?;
 
     Ok(Some(Earlier {
-        entries: transcript.entries(&files, &quotes),
+        entries: part.transcript.entries(&files, &quotes),
         runs,
-        gap,
+        before: part.before,
+        gap_before: part.gap_before,
+        gap_after: part.gap_after,
     }))
 }
 

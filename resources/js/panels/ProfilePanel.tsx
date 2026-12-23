@@ -7,6 +7,7 @@ import Field from '@/components/Field';
 import Glyph from '@/components/Glyph';
 import LookPicker from '@/components/LookPicker';
 import NanoModel from '@/components/models/NanoModel';
+import NanoUsage from '@/components/usage/NanoUsage';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -89,6 +90,7 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
             </div>
             <Approvals nano={nano} />
             <NanoModel nano={nano} />
+            <NanoUsage nano={nano} />
             <Instructions nano={nano} />
         </div>
     );
