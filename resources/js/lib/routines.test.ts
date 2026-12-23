@@ -1,6 +1,14 @@
 import { expect, test } from 'bun:test';
 
-import { asksMore, changes, currentRun, newKey, summarise, whyRefused } from '@/lib/routines';
+import {
+    asksMore,
+    changes,
+    currentRun,
+    newKey,
+    summarise,
+    whatIsNext,
+    whyRefused,
+} from '@/lib/routines';
 import { NEW_WHEN, switchTo } from '@/lib/schedules';
 import type { Routine, RoutineRun } from '@/lib/types';
 
@@ -47,6 +55,18 @@ test('the summary says what starts it', () => {
         }),
     ).toBe('Every hour, or by webhook');
     expect(summarise({ ...routine, gave_up: true })).toStartWith('Paused');
+});
+
+test('what comes next is the run it is on, before anything else', () => {
+    const next = { ...routine, next_run_at: '2027-01-08T08:00:00Z' };
+
+    expect(whatIsNext({ ...next, runs: [run('waiting')], active: false }, 'UTC')).toBe(
+        'Needs your OK',
+    );
+    expect(whatIsNext(next, 'UTC')).toStartWith('Next: ');
+    expect(whatIsNext({ ...next, active: false }, 'UTC')).toBe('Paused');
+    expect(whatIsNext({ ...next, active: false, over: true }, 'UTC')).toBe('Over');
+    expect(whatIsNext(routine, 'UTC')).toBeUndefined();
 });
 
 test('a key is only shown while it works', () => {
