@@ -1,0 +1,10 @@
+# Builds the image from this folder instead of downloading it:
+#
+#     docker compose --file compose.yaml --file compose.build.yaml up --build --detach --wait
+
+services:
+    nanocrew:
+        image: nanocrew
+        build:
+            context: .
+            target: docker
