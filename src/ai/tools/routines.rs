@@ -4,12 +4,13 @@ use serde_json::{Value, json};
 
 use super::super::NanoAgent;
 use crate::actions::delegation;
-use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved};
+use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved, Starts};
 use crate::models::{OnBehalf, Person, Routine, Whens};
 
 /// Set up a routine: something you do by yourself later, once or again and again. Use it for
 /// requests like "every weekday at 8, summarise the news" and "remind me in 20 minutes".
 #[ai::tool(sequential)]
+#[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
 pub async fn create_routine(
     agent: &NanoAgent,
     call: ToolContext,
@@ -22,6 +23,9 @@ pub async fn create_routine(
     /// When it runs, in your owner's timezone: up to 5 schedules, or an empty list for only when your
     /// owner starts it.
     when: Whens,
+    /// Words or phrases, if events should only start it when they hold one of these. Upper and lower
+    /// case are the same.
+    only_when: Option<Vec<String>>,
 ) -> laravel::Result<Value> {
     let approved = agent.check(&call, "create_routine", json!({})).await?;
 
@@ -34,7 +38,10 @@ pub async fn create_routine(
             agent.gate.person(),
             name,
             instruction,
-            when,
+            Starts {
+                when,
+                only_when: only_when.unwrap_or_default(),
+            },
             author(agent, approved).await?,
         )
         .await?,
@@ -81,6 +88,9 @@ pub async fn change_routine(
     when: Option<Whens>,
     /// False pauses it, and true starts it again.
     active: Option<bool>,
+    /// Words or phrases an event has to hold one of to start it, all of them from now on. An empty list
+    /// lets every event start it.
+    only_when: Option<Vec<String>>,
 ) -> laravel::Result<Value> {
     let approved = agent.check(&call, "change_routine", json!({})).await?;
 
@@ -94,6 +104,7 @@ pub async fn change_routine(
         name,
         instruction,
         when,
+        only_when,
         active,
         to_telegram: None,
     };
@@ -209,6 +220,7 @@ async fn describe(routine: &Routine) -> laravel::Result<Value> {
         "instruction": routine.instruction,
         "active": routine.active,
         "when": routine.timers.written(&zone),
+        "only_when": routine.only_when,
         "next_run": routine
             .next_run_at
             .map(|next| next.to_zoned_datetime(zone.clone()).strftime("%A %Y-%m-%dT%H:%M, %Q").to_string()),

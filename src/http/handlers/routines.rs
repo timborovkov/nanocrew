@@ -28,6 +28,8 @@ pub struct EditRoutine {
     #[validate(required, max_length(10000))]
     pub instruction: Sometimes<String>,
     pub when: Sometimes<Value>,
+    /// Checked where it's saved, because a nano can write these too.
+    pub only_when: Sometimes<Vec<String>>,
     pub active: Sometimes<bool>,
     pub to_telegram: Sometimes<bool>,
 }
@@ -65,6 +67,7 @@ pub async fn update(routine: Routine, Valid(input): Valid<EditRoutine>) -> larav
         name: input.name.present().cloned(),
         instruction: input.instruction.present().cloned(),
         when: input.when.present().map(schedules).transpose()?,
+        only_when: input.only_when.present().cloned(),
         active: input.active.present().copied(),
         to_telegram: input.to_telegram.present().copied(),
     };

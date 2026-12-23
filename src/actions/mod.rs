@@ -33,6 +33,7 @@ pub mod runs;
 pub mod sign_ins;
 pub mod skill_imports;
 pub mod skills;
+pub mod skipped_events;
 pub mod starter_skills;
 pub mod steering;
 pub mod telegram;

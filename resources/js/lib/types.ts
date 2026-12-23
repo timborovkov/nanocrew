@@ -539,6 +539,13 @@ export interface RoutineRun {
     webhook: boolean;
 }
 
+/** An event that came in and didn't start a routine. */
+export interface SkippedEvent {
+    id: number;
+    reason: 'words';
+    created_at: string;
+}
+
 export interface Routine {
     id: number;
     name: string;
@@ -549,6 +556,8 @@ export interface Routine {
     on_behalf: { nano_id: number | null; name: string; mode: ApprovalMode } | null;
     /** Its schedules. Without any, only its owner or an event starts it. */
     when: When[];
+    /** What an event has to hold one of to start it. */
+    only_when: string[];
     active: boolean;
     /** Whether what it comes to also goes to Telegram. */
     to_telegram: boolean;
@@ -561,6 +570,8 @@ export interface Routine {
     /** How many keys its webhook has had. */
     webhook_version: number;
     runs: RoutineRun[];
+    /** The latest events that didn't start it. */
+    skipped: SkippedEvent[];
 }
 
 /** A skill to pick in a chat. */

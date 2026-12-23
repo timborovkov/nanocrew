@@ -153,6 +153,20 @@ describe('describeTool', () => {
         expect(
             describeTool(use('change_routine', { current_name: 'Call', when: twice })).title,
         ).toBe('Change the routine “Call”\nEvery hour\nEvery 90 minutes');
+        expect(
+            describeTool(
+                use('create_routine', {
+                    ...routine,
+                    when: [],
+                    only_when: ['urgent', 'a\u202E', 4],
+                }),
+            ).title,
+        ).toBe(
+            'Set up a routine: Call⟨U+202E⟩\nOnly when started\nEvents only start it with “urgent” or “a⟨U+202E⟩” or “4”',
+        );
+        expect(
+            describeTool(use('change_routine', { current_name: 'Call', only_when: [] })).title,
+        ).toBe('Change the routine “Call”\nEvery event starts it, whatever it says');
         expect(describeTool(use('delete_routine', { id: 4, name: 'Call' })).title).toBe(
             'Delete the routine “Call”',
         );

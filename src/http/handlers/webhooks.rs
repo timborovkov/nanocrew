@@ -17,6 +17,10 @@ pub async fn store(Params(webhook): Params<String>, request: Request) -> laravel
 
     let (status, message) = match webhooks::receive(&webhook, proof(&request), body).await? {
         Answer::Started => (StatusCode::ACCEPTED, "Started."),
+        Answer::Skipped => (
+            StatusCode::OK,
+            "Skipped, because it has none of the words this routine needs.",
+        ),
         Answer::Repeated => (StatusCode::OK, "This was received before."),
         Answer::Refused => {
             count_refusal(&request).await?;

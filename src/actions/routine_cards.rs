@@ -5,8 +5,9 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::routine_runs::MAX_FAILURES;
+use crate::actions::skipped_events::{self, Skipped};
 use crate::actions::{previews, routines};
-use crate::models::{Nano, OnBehalf, RunStatus, When};
+use crate::models::{Nano, OnBehalf, RunStatus, When, Words};
 
 const MAX_RUNS: u64 = 10;
 
@@ -27,6 +28,8 @@ pub struct Card {
     on_behalf: Option<Json<OnBehalf>>,
     /// Its schedules. Without any, only its owner or an event starts it.
     when: Vec<When>,
+    /// What an event has to hold to start it. One of these is enough.
+    only_when: Words,
     active: bool,
     to_telegram: bool,
     next_run_at: Option<Timestamp>,
@@ -38,6 +41,8 @@ pub struct Card {
     webhook_version: u32,
     /// Newest first.
     runs: Vec<Past>,
+    /// The latest events that didn't start it, newest first.
+    skipped: Vec<Skipped>,
 }
 
 /// One run, going or gone.
@@ -85,7 +90,9 @@ pub async fn load(nano: &Nano) -> laravel::Result<Vec<Card>> {
             when: routine.timers.written(&routines::zone(&routine).await?),
             unchecked: routine.is_marked(),
             over: routine.is_over(now),
+            skipped: skipped_events::of(&routine).await?,
             on_behalf: routine.on_behalf,
+            only_when: routine.only_when,
             webhook_version: routine.webhook_version,
             runs: history.remove(&routine.id).unwrap_or_default(),
             gave_up: !routine.active && routine.failures >= MAX_FAILURES,

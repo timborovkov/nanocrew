@@ -139,7 +139,11 @@ export function describeTool(
             return { title: 'Ask you to use its browser', input: text('reason'), output: plain };
         case 'create_routine':
             return {
-                title: `Set up a routine: ${text('name')}\n${reveal(describeSchedules(use.arguments.when))}`,
+                title: [
+                    `Set up a routine: ${text('name')}`,
+                    reveal(describeSchedules(use.arguments.when)),
+                    ...eventChanges(use.arguments),
+                ].join('\n'),
                 input: text('instruction'),
                 output: nextRun(result) || plain,
             };
@@ -438,7 +442,8 @@ function listing(entries: unknown): string {
               .join('\n');
 }
 
-function routineChanges({ name, when, active }: Record<string, unknown>): string[] {
+function routineChanges(change: Record<string, unknown>): string[] {
+    const { name, when, active } = change;
     const changes = [];
 
     if (typeof name === 'string') {
@@ -449,11 +454,30 @@ function routineChanges({ name, when, active }: Record<string, unknown>): string
         changes.push(reveal(describeSchedules(when)));
     }
 
+    changes.push(...eventChanges(change));
+
     if (typeof active === 'boolean') {
         changes.push(active ? 'Start it again' : 'Pause it');
     }
 
     return changes;
+}
+
+/** What a nano says about the events that start a routine. */
+function eventChanges({ only_when: words }: Record<string, unknown>): string[] {
+    if (words === undefined || words === null) {
+        return [];
+    }
+
+    if (Array.isArray(words) && words.length === 0) {
+        return ['Every event starts it, whatever it says'];
+    }
+
+    const quoted = Array.isArray(words)
+        ? words.map((word) => `“${typeof word === 'string' ? word : JSON.stringify(word)}”`)
+        : [JSON.stringify(words)];
+
+    return [`Events only start it with ${reveal(quoted.join(' or '))}`];
 }
 
 function nextRun({ active, next_run: next }: Record<string, unknown>): string {

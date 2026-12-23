@@ -5,7 +5,7 @@ use laravel::time::{SignedDuration, Timestamp};
 
 use crate::actions::{routine_runs, webhooks};
 use crate::models::{
-    BadSchedule, MAX_TIMERS, MIN_MINUTES, Nano, OnBehalf, Person, Routine, Schedule, Timer, Timers, User, Whens,
+    BadSchedule, MAX_TIMERS, MIN_MINUTES, Nano, OnBehalf, Person, Routine, Schedule, Timer, Timers, User, Whens, Words,
 };
 use crate::services::feed::Feed;
 
@@ -76,6 +76,23 @@ impl Author {
     }
 }
 
+/// What starts a new routine, besides its owner.
+#[derive(Default)]
+pub struct Starts {
+    pub when: Whens,
+    /// What an event has to hold one of.
+    pub only_when: Vec<String>,
+}
+
+impl<T: Into<Whens>> From<T> for Starts {
+    fn from(when: T) -> Self {
+        Self {
+            when: when.into(),
+            ..Self::default()
+        }
+    }
+}
+
 /// What to change about a routine. `None` leaves a part alone.
 #[derive(Default)]
 pub struct Change {
@@ -83,6 +100,8 @@ pub struct Change {
     pub instruction: Option<String>,
     /// All its schedules, also those that stay.
     pub when: Option<Whens>,
+    /// All the words an event needs one of.
+    pub only_when: Option<Vec<String>>,
     pub active: Option<bool>,
     pub to_telegram: Option<bool>,
 }
@@ -95,7 +114,7 @@ pub enum Saved {
     Refused(Refused),
 }
 
-/// Why a routine's schedules can't be used.
+/// Why something about a routine can't be used.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Refused {
     /// Which field to fix, like `when.0.time`.
@@ -108,6 +127,13 @@ impl Refused {
         Self {
             field: format!("when.{index}.{}", bad.field),
             message: bad.message,
+        }
+    }
+
+    fn field(field: &str, message: &'static str) -> Self {
+        Self {
+            field: field.to_owned(),
+            message,
         }
     }
 }
@@ -133,17 +159,21 @@ pub async fn add(
     person: impl Into<Person>,
     name: &str,
     instruction: &str,
-    when: impl Into<Whens>,
+    starts: impl Into<Starts>,
     by: Author,
 ) -> laravel::Result<Saved> {
-    let (person, when) = (person.into(), when.into());
+    let (person, starts) = (person.into(), starts.into());
     let now = laravel::now().timestamp();
 
     let saved = db::transaction(async |_tx| {
         let zone = zone(person).await?;
-        let mut timers = match read(&when, &Timers::default(), &zone, now) {
+        let mut timers = match read(&starts.when, &Timers::default(), &zone, now) {
             Ok(timers) => timers,
             Err(refused) => return Ok(Saved::Refused(refused)),
+        };
+        let only_when = match Words::read(&starts.only_when) {
+            Ok(words) => words,
+            Err(message) => return Ok(Saved::Refused(Refused::field("only_when", message))),
         };
         let archived = Nano::find_or_fail(nano.id).await?.archived_at.is_some();
 
@@ -163,6 +193,8 @@ pub async fn add(
             written_by_nano: by.is_nano(),
             written_after_outside: by.is_marked(),
             named_after_outside: by.is_marked(),
+            words_after_outside: by.is_marked() && !only_when.is_empty(),
+            only_when: only_when,
             next_run_at: timers.first().filter(|_| !archived),
             planned_by_run: by.in_routine(),
             on_behalf: by.keeps(None, true),
@@ -187,6 +219,11 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
         let mut routine = Routine::find_or_fail(routine.id).await?;
         let zone = zone(&routine).await?;
         let archived = Nano::find_or_fail(routine.nano_id).await?.archived_at.is_some();
+        let only_when = match change.only_when.as_deref().map(Words::read) {
+            Some(Ok(words)) => words,
+            Some(Err(message)) => return Ok(Saved::Refused(Refused::field("only_when", message))),
+            None => routine.only_when.clone(),
+        };
 
         let rescheduled = change.when.is_some();
         let mut timers = match &change.when {
@@ -248,6 +285,11 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
         } else {
             by.marks(routine.named_after_outside)
         };
+        let words_after_outside = if only_when == routine.only_when {
+            routine.words_after_outside
+        } else {
+            !only_when.is_empty() && by.marks(routine.words_after_outside)
+        };
         let by_run = if planned {
             by.in_routine()
         } else {
@@ -266,6 +308,8 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
             written_by_nano: by_nano,
             written_after_outside: after_outside,
             named_after_outside: named_after_outside,
+            only_when: only_when,
+            words_after_outside: words_after_outside,
             timers: timers,
             active: active,
             next_run_at: next,
@@ -297,17 +341,24 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
 
 /// Take a routine's marks away, now that its owner says it looks right. That only counts for what they
 /// saw, so it returns false if it says something else by now.
-pub async fn vouch(routine: &Routine, name: &str, instruction: &str) -> laravel::Result<bool> {
+pub async fn vouch(routine: &Routine, name: &str, instruction: &str, only_when: &[String]) -> laravel::Result<bool> {
     let vouched = db::transaction(async |_tx| {
         let mut routine = Routine::find_or_fail(routine.id).await?;
 
-        if (routine.name.as_str(), routine.instruction.as_str()) != (name, instruction) {
+        let says = (
+            routine.name.as_str(),
+            routine.instruction.as_str(),
+            &*routine.only_when.0,
+        );
+
+        if says != (name, instruction, only_when) {
             return Ok(false);
         }
 
         update!(routine {
             written_after_outside: false,
             named_after_outside: false,
+            words_after_outside: false,
             on_behalf: None::<Json<OnBehalf>>,
         })
         .await?;
@@ -329,10 +380,7 @@ fn read(when: &Whens, before: &Timers, zone: &TimeZone, now: Timestamp) -> Resul
 
     for (index, when) in when.each().enumerate() {
         if index == MAX_TIMERS {
-            return Err(Refused {
-                field: "when".to_owned(),
-                message: "A routine can have 5 schedules.",
-            });
+            return Err(Refused::field("when", "A routine can have 5 schedules."));
         }
 
         let open = |timer: &&Timer| timer.next.is_some() || !timer.schedule.is_over(now);

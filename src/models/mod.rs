@@ -22,6 +22,7 @@ pub mod timer;
 pub mod upload;
 pub mod usage_record;
 pub mod user;
+pub mod words;
 
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
 pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSource, Series, Tone};
@@ -49,3 +50,4 @@ pub use timer::{MAX_TIMERS, Timer, Timers, Whens};
 pub use upload::Upload;
 pub use usage_record::{Purpose, UsageRecord};
 pub use user::{InstallPolicy, User};
+pub use words::Words;

@@ -4,7 +4,7 @@ use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{ApprovalMode, Nano, Timers, User};
+use super::{ApprovalMode, Nano, Timers, User, Words};
 
 /// The nano that work is really for. That goes by what this one may do too, or a nano could get
 /// around its own limits by asking another.
@@ -35,6 +35,12 @@ pub struct Routine {
     pub named_after_outside: bool,
     /// Set when a request from another nano led to it.
     pub on_behalf: Option<Json<OnBehalf>>,
+    /// What an event has to hold to start it.
+    #[default]
+    pub only_when: Words,
+    /// Whether the nano wrote those after it had read words from outside.
+    #[default]
+    pub words_after_outside: bool,
     #[default]
     pub timers: Timers,
     pub active: bool,
@@ -66,10 +72,10 @@ pub struct Routine {
 }
 
 impl Routine {
-    /// Whether a stranger may have shaped its words. The nano reads both of these, and nothing else
+    /// Whether a stranger may have shaped its words. The nano reads all of these, and nothing else
     /// about a routine is text.
     pub fn is_marked(&self) -> bool {
-        self.written_after_outside || self.named_after_outside
+        self.written_after_outside || self.named_after_outside || self.words_after_outside
     }
 
     /// Whether something outside Nanocrew can start it.

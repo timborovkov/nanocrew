@@ -11,6 +11,7 @@ use subtle::ConstantTimeEq;
 
 use crate::actions::routine_runs::{self, Cause, Start};
 use crate::actions::runs;
+use crate::actions::skipped_events::{self, Reason};
 use crate::models::{Nano, Routine};
 
 /// How far a signed request's clock may be off. Older ones could be a copy someone kept.
@@ -102,6 +103,8 @@ pub enum Answer {
     Refused,
     Paused,
     Busy,
+    /// It holds none of the words this routine needs.
+    Skipped,
 }
 
 /// Start the routine a webhook belongs to, if the request proves it may.
@@ -122,10 +125,19 @@ pub async fn receive(webhook_id: &str, proof: Option<Proof<'_>>, body: &[u8]) ->
         return Ok(Answer::Refused);
     }
 
+    let nano = Nano::find_or_fail(routine.nano_id).await?;
+    let is_on = routine.active && nano.archived_at.is_none();
+
+    // Before the limit, so events that don't matter can't hold up one that does...
+    if is_on && !routine.only_when.fit(body) {
+        skipped_events::record(routine, Reason::Words).await?;
+
+        return Ok(Answer::Skipped);
+    }
+
     // Only counts callers with the key, so nobody else can use it up...
     rate_limit::attempt(&format!("webhook:{}", routine.id), Limit::per_minute(20)).await??;
 
-    let nano = Nano::find_or_fail(routine.nano_id).await?;
     let sent = Sent::new(body);
 
     let answer = db::transaction(async |_tx| {

@@ -1,18 +1,25 @@
 import { stricter } from '@/lib/approvals';
 import { describeSchedules } from '@/lib/schedules';
 import { dateAndTime } from '@/lib/time';
-import type { ApprovalMode, Routine, RoutineRun, When } from '@/lib/types';
+import type { ApprovalMode, Routine, RoutineRun, SkippedEvent, When } from '@/lib/types';
 
 export interface RoutineForm {
     name: string;
     instruction: string;
     when: When[];
+    /** One per line, as they're typed. */
+    only_when: string[];
     to_telegram: boolean;
 }
 
 /** The run a routine is on, or that waits for its turn. */
 export function currentRun({ runs }: Routine): RoutineRun | undefined {
     return runs.find(({ status }) => ['queued', 'running', 'waiting'].includes(status));
+}
+
+/** Whether something outside Nanocrew can start it. */
+export function takesEvents(routine?: Routine): boolean {
+    return !!routine?.webhook_id;
 }
 
 /** The line under a routine's name. */
@@ -121,6 +128,13 @@ export function changes(before: RoutineForm, after: RoutineForm): Partial<Routin
         changed.when = after.when;
     }
 
+    // Someone who types leaves empty lines behind...
+    const words = after.only_when.filter((word) => word.trim() !== '');
+
+    if (JSON.stringify(words) !== JSON.stringify(before.only_when)) {
+        changed.only_when = words;
+    }
+
     if (after.to_telegram !== before.to_telegram) {
         changed.to_telegram = after.to_telegram;
     }
@@ -135,4 +149,9 @@ export const RUN_STATES: Record<RoutineRun['status'], string> = {
     completed: 'Done',
     failed: 'Failed',
     stopped: 'Stopped',
+};
+
+/** Why an event didn't start a routine. */
+export const SKIPPED: Record<SkippedEvent['reason'], string> = {
+    words: 'Has none of its words',
 };

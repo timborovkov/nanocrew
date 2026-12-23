@@ -15,14 +15,14 @@ interface Props {
 
 /** What a nano wrote that may be a stranger's idea or another nano's, for its owner to read and vouch for. */
 export default function UncheckedRoutine({ routine, mode }: Props) {
-    const { id, name, instruction } = routine;
+    const { id, name, instruction, only_when } = routine;
     const { transform, post, processing, errors, setError } = useForm({ instruction: '' });
 
     function vouch(event: MouseEvent<HTMLButtonElement>) {
         const editor = event.currentTarget.closest<HTMLElement>('[data-routine-editor]');
 
         // The saved words shown here, and not what's being typed below...
-        transform(() => ({ name, instruction }));
+        transform(() => ({ name, instruction, only_when }));
         post(`/routines/${id}/vouch`, {
             ...inBackground,
             ...ifOffline((reason) => setError('instruction', reason)),
@@ -47,6 +47,11 @@ export default function UncheckedRoutine({ routine, mode }: Props) {
             <div className="space-y-1 wrap-anywhere">
                 <p className="font-medium">{reveal(name)}</p>
                 <p className="whitespace-pre-wrap">{reveal(instruction)}</p>
+                {only_when.length > 0 && (
+                    <p className="whitespace-pre-wrap">
+                        Only when an event contains: {reveal(only_when.join(', '))}
+                    </p>
+                )}
             </div>
             <Problem text={errors.instruction} />
             <Button variant="secondary" size="sm" disabled={processing} onClick={vouch}>
