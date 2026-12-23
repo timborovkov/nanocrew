@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::actions::marks::{self, Mark};
 use crate::actions::runs::{self, Ending, Place};
-use crate::actions::{approvals, groups, routine_runs, spaces, steering, unread_tools, waiting};
+use crate::actions::{approvals, github_deliveries, groups, routine_runs, spaces, steering, unread_tools, waiting};
 use crate::models::{ApprovalMode, Exchange, ExchangeStatus, Group, Nano, OnBehalf, Person, Run, RunStatus, Trigger};
 use crate::services::runner::Runner;
 
@@ -377,6 +377,8 @@ async fn abandon(exchange: &Exchange) -> laravel::Result<Aftermath> {
 pub async fn stop(mut chains: Vec<String>) -> laravel::Result<Aftermath> {
     // Without one, it isn't known to belong to anything...
     chains.retain(|chain| !chain.is_empty());
+    // What waits behind a routine would start right after it...
+    github_deliveries::forget_behind(&chains).await?;
 
     Exchange::query()
         .filter(Exchange::chain.is_in(chains.clone()))

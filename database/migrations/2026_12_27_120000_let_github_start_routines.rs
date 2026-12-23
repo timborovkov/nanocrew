@@ -7,6 +7,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.text("encrypted_github_secret").nullable();
             table.integer("github_version").default(0);
             table.json("github_events").default("[]");
+            table.boolean("events_after_outside").default(false);
         })
         .await?;
 
@@ -31,7 +32,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.string("signature");
             table.text("body").nullable();
             table.integer("bytes");
-            table.boolean("cut");
+            table.foreign_id("run_id").nullable().constrained().null_on_delete();
             table.timestamp("created_at");
             table.unique(["routine_id", "delivery_id"]);
             table.unique(["routine_id", "signature"]);

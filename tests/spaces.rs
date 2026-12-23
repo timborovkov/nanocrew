@@ -412,6 +412,9 @@ async fn spaces_can_come_after_newer_changes(app: Application) -> laravel::Resul
         );
     }
 
+    let started: Vec<Option<u64>> = db::table("github_deliveries").pluck("run_id").await?;
+    assert!(started.iter().all(Option::is_some));
+
     for routine in Routine::query().get().await? {
         assert_eq!(routine.timers.first(), routine.next_run_at);
         assert!(routine.github_events.0.contains(&GithubEvent::Issues));

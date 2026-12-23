@@ -861,7 +861,6 @@ async fn a_routine_changes_hands_only_on_purpose(app: Application) -> laravel::R
             signature: "sha256=1",
             body: "{}",
             bytes: 2,
-            cut: false,
             created_at: laravel::now().timestamp(),
         }
     };

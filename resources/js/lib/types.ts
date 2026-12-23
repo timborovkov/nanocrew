@@ -603,7 +603,7 @@ export type GithubEvent = 'push' | 'issues' | 'pull_request';
 /** An event that came in and didn't start a routine. */
 export interface SkippedEvent {
     id: number;
-    reason: 'words' | 'event' | 'full';
+    reason: 'words' | 'event' | 'full' | 'often';
     /** What happened on GitHub, if it came from there. */
     github_event: string | null;
     created_at: string;

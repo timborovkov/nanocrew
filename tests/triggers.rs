@@ -7,7 +7,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::routines::{Author, Change};
 use app::actions::{chats, routine_cards, routines, runs};
 use app::ai::NanoAgent;
-use app::models::{Nano, Routine, Run, RunStatus, Trigger, User};
+use app::models::{GithubEvent, Nano, Routine, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::owner;
@@ -425,11 +425,6 @@ async fn words_from_outside_are_marked_until_the_owner_reads_them(app: Applicati
     vouch(seen).await.assert_redirect();
     assert!(!fresh(&routine).await?.is_marked());
 
-    // With none left, there's nothing to check.
-    routines::change(&routine, &routine, &words(&["again"]), by.clone()).await?;
-    routines::change(&routine, &routine, &words(&[]), by).await?;
-    assert!(!fresh(&routine).await?.is_marked());
-
     Ok(())
 }
 
@@ -721,7 +716,6 @@ async fn what_waited_starts_in_order_unless_the_routine_is_off(app: Application)
                     signature: id,
                     bytes: body.len() as u64,
                     body: body,
-                    cut: false,
                     created_at: laravel::now().timestamp(),
                 })
                 .await?;
@@ -855,6 +849,326 @@ async fn a_schedule_and_an_event_at_once_start_one_run(app: Application) -> lara
     assert!([202, 409].contains(&called.status().as_u16()));
     assert_eq!(all_runs(&nano).await?.len(), 1);
     assert_eq!(fresh(&routine).await?.next_run_at, Some(at("2027-01-09T09:00:00Z")));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_copy_of_an_event_cannot_pass_for_another(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app).await?;
+    let _fake = NanoAgent::fake().reply("Seen.").prevent_stray_prompts();
+    let routine = plan(&app, &user, &nano, json!([])).await?;
+    let github = Github::open(&app, &user, &routine).await?;
+    let body = issue(1, "It broke");
+    let signature = github.sign(&body);
+
+    github.send(&app, "issues", "1", &body).await.assert_status(202);
+    settle(&nano).await?;
+    let shouted = format!("sha256={}", signature["sha256=".len()..].to_uppercase());
+    let copy = github.send_as(&app, "issues", "2", &body, &shouted).await;
+    assert_ne!(copy.status().as_u16(), 202);
+    assert_eq!(all_runs(&nano).await?.len(), 1);
+
+    Ok(())
+}
+
+/// Keep a nano busy with a message of its owner's, so whatever comes next waits in the queue.
+async fn occupy(nano: &Nano) -> laravel::Result<()> {
+    runs::enqueue(nano, owner(nano).await?, Trigger::Message, "Look around").await?;
+
+    while all_runs(nano).await?[0].status != RunStatus::Running {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_reminder_takes_only_its_own_work_with_it(app: Application) -> laravel::Result<()> {
+    // The reminder comes later, is due but has nothing in the queue yet, or is what's in the queue...
+    for (at_noon, now, kept) in [
+        (true, "2027-01-08T09:00:05Z", RunStatus::Queued),
+        (true, "2027-01-08T11:00:05Z", RunStatus::Queued),
+        (false, "2027-01-08T11:00:05Z", RunStatus::Stopped),
+    ] {
+        let (user, nano) = nano(&app).await?;
+        app.swap(Sandbox::fake_that_never_finishes());
+        let _fake = NanoAgent::fake()
+            .script([Reply::call("run_command", json!({ "command": "ls" }))])
+            .prevent_stray_prompts();
+        let reminder = json!({ "kind": "once", "at": "2027-01-08T12:00" });
+        let when = if at_noon {
+            json!([daily("10:00"), reminder])
+        } else {
+            json!([reminder])
+        };
+        let routine = plan(&app, &user, &nano, when).await?;
+        occupy(&nano).await?;
+
+        if at_noon {
+            app.travel_to(at("2027-01-08T09:00:05Z"));
+            app.tick("start-due-routines").await?;
+        }
+        app.travel_to(at(now));
+        app.tick("start-due-routines").await?;
+        assert_eq!(all_runs(&nano).await?[1].status, RunStatus::Queued, "{at_noon} {now}");
+
+        change(&app, &user, &routine, json!({ "when": [daily("10:00")] })).await?;
+        assert_eq!(all_runs(&nano).await?[1].status, kept, "{at_noon} {now}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stop_in_the_chat_drops_the_events_behind_it(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app).await?;
+    app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake()
+        .script([Reply::call("run_command", json!({ "command": "ls" }))])
+        .prevent_stray_prompts();
+    let routine = plan(&app, &user, &nano, json!([])).await?;
+    let github = Github::open(&app, &user, &routine).await?;
+
+    for number in 0..3 {
+        github
+            .send(&app, "issues", &number.to_string(), &issue(number, "It broke"))
+            .await
+            .assert_status(202);
+    }
+    while all_runs(&nano).await?[0].status != RunStatus::Running {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(card(&nano).await?["waiting"], 2);
+
+    app.post(format!("/nanos/{}/stop", nano.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+    assert_eq!(all_runs(&nano).await?[0].status, RunStatus::Stopped);
+    assert_eq!(card(&nano).await?["waiting"], 0);
+    app.tick("start-waiting-events").await?;
+    assert_eq!(all_runs(&nano).await?.len(), 1);
+
+    // What was stopped doesn't come back either.
+    github
+        .send(&app, "issues", "0", &issue(0, "It broke"))
+        .await
+        .assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_flood_from_github_leaves_one_line(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app).await?;
+    app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake()
+        .script([Reply::call("run_command", json!({ "command": "ls" }))])
+        .prevent_stray_prompts();
+    let routine = plan(&app, &user, &nano, json!([])).await?;
+    let github = Github::open(&app, &user, &routine).await?;
+    let send = async |number: u32| {
+        github
+            .send(&app, "issues", &number.to_string(), &issue(number, "It broke"))
+            .await
+            .status()
+            .as_u16()
+    };
+    let often = async || {
+        let skipped = card(&nano).await?["skipped"].clone();
+        let skipped = skipped.as_array().expect("a list").clone();
+
+        laravel::Result::<_>::Ok((
+            skipped.len(),
+            skipped.iter().filter(|skipped| skipped["reason"] == "often").count(),
+        ))
+    };
+
+    // The same again and again counts once, and leaves room for others...
+    assert_eq!(send(0).await, 202);
+    for _ in 0..70 {
+        assert_eq!(send(0).await, 200);
+    }
+    assert_eq!(send(1).await, 202);
+    assert_eq!(often().await?, (0, 0));
+
+    for number in 2..100 {
+        send(number).await;
+    }
+    assert_eq!(send(100).await, 429);
+    assert_eq!(often().await?, (10, 1));
+
+    // However long it goes on.
+    for minute in 1..4 {
+        app.travel_to(at(FRIDAY) + laravel::time::SignedDuration::from_mins(minute * 2));
+
+        for number in 0..70 {
+            send(1000 * u32::try_from(minute).expect("a few") + number).await;
+        }
+    }
+    assert_eq!(often().await?, (10, 1));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_waits_goes_when_it_no_longer_fits(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app).await?;
+    app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake()
+        .script([Reply::call("run_command", json!({ "command": "ls" }))])
+        .prevent_stray_prompts();
+    let routine = plan(&app, &user, &nano, json!([])).await?;
+    let github = Github::open(&app, &user, &routine).await?;
+    let long = format!("{} it <crashed> \"here\"", "x".repeat(20_000));
+
+    github
+        .send(&app, "issues", "0", &issue(0, "First"))
+        .await
+        .assert_status(202);
+    github
+        .send(&app, "issues", "1", &issue(1, "A question"))
+        .await
+        .assert_status(202);
+    // The word is after what a nano gets to see, and between characters that are written differently...
+    github
+        .send(&app, "issues", "2", &issue(2, &long))
+        .await
+        .assert_status(202);
+    let push = r#"{"ref":"it <crashed> \"here\""}"#;
+    github.send(&app, "push", "3", push).await.assert_status(202);
+    assert_eq!(card(&nano).await?["waiting"], 3);
+
+    change(&app, &user, &routine, json!({ "name": "Triage" })).await?;
+    assert_eq!(card(&nano).await?["waiting"], 3);
+    change(&app, &user, &routine, json!({ "only_when": ["<crashed> \"here\""] })).await?;
+    assert_eq!(card(&nano).await?["waiting"], 2);
+    change(&app, &user, &routine, json!({ "github": ["issues"] })).await?;
+    assert_eq!(card(&nano).await?["waiting"], 1);
+
+    // One that was dropped may come again.
+    change(&app, &user, &routine, json!({ "only_when": [] })).await?;
+    github
+        .send(&app, "issues", "1", &issue(1, "A question"))
+        .await
+        .assert_status(202);
+    assert_eq!(card(&nano).await?["waiting"], 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_event_whose_run_failed_may_come_again(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app).await?;
+    // No reply is lined up, so it fails...
+    let fake = NanoAgent::fake().prevent_stray_prompts();
+    let routine = plan(&app, &user, &nano, json!([])).await?;
+    let github = Github::open(&app, &user, &routine).await?;
+    let body = issue(1, "It broke");
+
+    github.send(&app, "issues", "1", &body).await.assert_status(202);
+    settle(&nano).await?;
+    assert_eq!(all_runs(&nano).await?[0].status, RunStatus::Failed);
+    drop(fake);
+
+    let _fake = NanoAgent::fake().reply("Labelled.").prevent_stray_prompts();
+    github.send(&app, "issues", "1", &body).await.assert_status(202);
+    settle(&nano).await?;
+    assert_eq!(all_runs(&nano).await?[1].status, RunStatus::Completed);
+    github.send(&app, "issues", "1", &body).await.assert_ok();
+    assert_eq!(all_runs(&nano).await?.len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_event_that_never_got_its_turn_may_come_again(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app).await?;
+    app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake()
+        .script([Reply::call("run_command", json!({ "command": "ls" }))])
+        .prevent_stray_prompts();
+    let routine = plan(&app, &user, &nano, json!([])).await?;
+    let github = Github::open(&app, &user, &routine).await?;
+    occupy(&nano).await?;
+
+    // The first has its run in the queue, and the second waits for that...
+    for id in ["1", "2"] {
+        let body = issue(1, id);
+        github.send(&app, "issues", id, &body).await.assert_status(202);
+    }
+    assert_eq!(all_runs(&nano).await?[1].status, RunStatus::Queued);
+
+    change(&app, &user, &routine, json!({ "active": false })).await?;
+    assert_eq!(all_runs(&nano).await?[1].status, RunStatus::Stopped);
+    change(&app, &user, &routine, json!({ "active": true })).await?;
+
+    for id in ["1", "2"] {
+        let body = issue(1, id);
+        github.send(&app, "issues", id, &body).await.assert_status(202);
+    }
+    assert_eq!(all_runs(&nano).await?.len(), 3);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn letting_more_in_after_reading_outside_is_marked(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app).await?;
+    let by = |after_outside| Author::Nano {
+        in_routine: false,
+        after_outside,
+        approved: false,
+        on_behalf: None,
+    };
+    let all = [GithubEvent::Push, GithubEvent::Issues, GithubEvent::PullRequest];
+    let words = |words: &[&str]| Change {
+        only_when: Some(words.iter().map(|&word| word.to_owned()).collect()),
+        ..Change::default()
+    };
+    let github = |events: &[GithubEvent]| Change {
+        github: Some(events.to_vec()),
+        ..Change::default()
+    };
+    let routine = plan(&app, &user, &nano, json!([])).await?;
+    let marked = async || laravel::Result::<_>::Ok(fresh(&routine).await?.is_marked());
+    let vouch = async |events: Value| {
+        app.post(format!("/routines/{}/vouch", routine.id))
+            .acting_as(&user)
+            .json(json!({ "name": routine.name, "instruction": routine.instruction, "github": events }))
+            .await
+    };
+
+    routines::change(&routine, &routine, &words(&["bug"]), Author::Owner).await?;
+    routines::change(&routine, &routine, &github(&all[..2]), Author::Owner).await?;
+
+    // Less may come in...
+    routines::change(&routine, &routine, &github(&all[..1]), by(true)).await?;
+    assert!(!marked().await?);
+
+    // More, and what a clean nano does next doesn't change that, only the owner's yes to all of it...
+    routines::change(&routine, &routine, &words(&[]), by(true)).await?;
+    assert!(marked().await?);
+    vouch(json!(["push"])).await.assert_redirect();
+    assert!(!marked().await?);
+
+    routines::change(&routine, &routine, &github(&all), by(true)).await?;
+    assert!(marked().await?);
+    routines::change(&routine, &routine, &github(&all[..2]), by(false)).await?;
+    assert!(marked().await?);
+    vouch(json!(["push"])).await.assert_invalid(&["instruction"]);
+    vouch(json!(["push", "issues"])).await.assert_redirect();
+    assert!(!marked().await?);
+
+    // Or when the owner chooses.
+    routines::change(&routine, &routine, &github(&all), by(true)).await?;
+    change(&app, &user, &routine, json!({ "github": ["issues"] })).await?;
+    assert!(!marked().await?);
+    routines::change(&routine, &routine, &words(&["bug"]), by(false)).await?;
+    routines::change(&routine, &routine, &github(&all), by(false)).await?;
+    assert!(!marked().await?);
 
     Ok(())
 }

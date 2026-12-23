@@ -54,10 +54,15 @@ impl Timers {
             .any(|timer| timer.schedule.is_once() && timer.next.is_some_and(|next| next <= now))
     }
 
-    /// Whether a reminder in here isn't in the new ones.
-    pub fn lose_reminder(&self, new: &Self) -> bool {
+    /// The time of a reminder in here that has come, and that isn't in the new ones.
+    pub fn lost_reminder(&self, new: &Self, now: Timestamp) -> Option<Timestamp> {
         self.iter()
-            .any(|old| old.schedule.is_once() && !new.iter().any(|timer| timer.schedule == old.schedule))
+            .filter(|old| !new.iter().any(|timer| timer.schedule == old.schedule))
+            .filter_map(|old| match old.schedule {
+                Schedule::Once { at } if at <= now => Some(at),
+                _ => None,
+            })
+            .min()
     }
 
     pub fn forget_times(&mut self) {
