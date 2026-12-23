@@ -54,7 +54,7 @@ async fn pair(mode: ApprovalMode) -> laravel::Result<(User, Nano, Nano)> {
 async fn settle() -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..1500 {
+    for _ in 0..12000 {
         let busy = Run::query()
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
             .exists()

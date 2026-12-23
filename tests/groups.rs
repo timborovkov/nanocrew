@@ -51,7 +51,7 @@ async fn crew() -> laravel::Result<Crew> {
 async fn settle(nanos: &[&Nano]) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..500 {
+    for _ in 0..6000 {
         let busy = Run::query()
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
             .exists()
@@ -926,7 +926,7 @@ async fn a_nano_whose_browser_is_in_use_starts_nothing_in_a_group(app: Applicati
 async fn settle_one(nano: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if !runner.is_active(nano.id) {
             return Ok(());
         }

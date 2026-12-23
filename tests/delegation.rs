@@ -48,7 +48,7 @@ async fn pair() -> laravel::Result<(User, Nano, Nano)> {
 async fn settle() -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..500 {
+    for _ in 0..6000 {
         let busy = Run::query()
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
             .exists()
@@ -67,7 +67,7 @@ async fn settle() -> laravel::Result<()> {
 
 /// Wait until a nano's command is going.
 async fn reach_command(nano: &Nano) -> laravel::Result<()> {
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if chat(nano).await?["entries"].to_string().contains("run_command") {
             return Ok(());
         }

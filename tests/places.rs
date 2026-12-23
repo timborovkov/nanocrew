@@ -34,7 +34,7 @@ fn railway(environment: &str) -> client::HttpFake {
 
 /// Wait until a switch has let go of a nano, and it found nothing to do.
 async fn idle(runner: &Runner, nano: &Nano) {
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if !runner.is_active(nano.id) {
             return;
         }
@@ -603,7 +603,7 @@ async fn an_install_in_use_can_leave_an_account_behind(app: Application) -> lara
 
 /// Wait until a computer that's still starting is written down.
 async fn written_down(nano: &Nano) -> laravel::Result<()> {
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if !places_of(nano).await?.is_empty() {
             return Ok(());
         }

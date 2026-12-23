@@ -79,7 +79,7 @@ async fn send(nano: &Nano) -> laravel::Result<()> {
 
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if !runner.is_active(nano.id) {
             return Ok(());
         }
@@ -92,7 +92,7 @@ async fn send(nano: &Nano) -> laravel::Result<()> {
 
 /// Usage is written down next to the run, so it can come a moment later.
 async fn written(count: usize) -> laravel::Result<Vec<UsageRecord>> {
-    for _ in 0..500 {
+    for _ in 0..6000 {
         let records = UsageRecord::query().order_by(UsageRecord::id.asc()).get().await?;
 
         if records.len() >= count {

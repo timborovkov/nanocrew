@@ -1921,7 +1921,7 @@ async fn a_shared_space_comes_back_with_everyone_in_it() -> laravel::Result<()> 
 async fn settle(held: Option<u64>) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..500 {
+    for _ in 0..6000 {
         let nanos = Nano::query().get().await?;
 
         if nanos

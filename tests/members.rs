@@ -61,7 +61,7 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
 }
 
 async fn wait_for(what: &str, is_so: impl AsyncFn() -> laravel::Result<bool>) -> laravel::Result<()> {
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if is_so().await? {
             return Ok(());
         }

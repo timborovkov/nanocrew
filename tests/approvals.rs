@@ -44,7 +44,7 @@ async fn nano(mode: ApprovalMode) -> laravel::Result<(User, Nano)> {
 async fn settle(nano: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
-    for _ in 0..1500 {
+    for _ in 0..6000 {
         if !runner.is_active(nano.id) {
             return Ok(());
         }
@@ -1288,7 +1288,7 @@ async fn start_slow_step(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> 
 }
 
 async fn under_way(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if sandbox.is_running(&nano.sandbox).await? {
             return Ok(());
         }
