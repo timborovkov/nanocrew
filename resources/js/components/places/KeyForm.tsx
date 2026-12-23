@@ -2,6 +2,7 @@ import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import Field from '@/components/Field';
+import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PLACES } from '@/lib/places';
@@ -53,11 +54,7 @@ export default function KeyForm({ card, onClose }: { card: PlaceCard; onClose: (
                     />
                 )}
             </Field>
-            {leftBehind && (
-                <p role="alert" className="text-body-sm text-destructive">
-                    {leftBehind}
-                </p>
-            )}
+            <Problem text={leftBehind} />
             <div className="flex flex-wrap gap-2">
                 <Button type="submit" disabled={processing}>
                     {processing ? 'Checking' : 'Save'}
