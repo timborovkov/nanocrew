@@ -18,8 +18,8 @@ const MESSAGES: &str = "agent_conversation_messages";
 const STILL_OPEN: &str = "Your owner hasn't answered this yet, so it hasn't run. They still can, and it runs if they \
     say yes. Don't ask for it again, and don't try to get the same result another way.";
 
-const LEAVE_THE_PAGE: &str = "They need the page that's open in your browser, so don't use it until then unless they \
-    ask you to.";
+const LEAVE_THE_PAGE: &str = "They need the page that's open in your browser, so you can't open another one, click or \
+    type until they answer. Don't change it with a command either.";
 
 /// More than one step can have after it.
 const MAX_RESULT_ROWS: u64 = 10;
@@ -344,6 +344,17 @@ pub async fn elsewhere(nano: &Nano, run: &Run) -> laravel::Result<Vec<Elsewhere>
     }
 
     Ok(calls)
+}
+
+/// Whether a nano waits for its owner to use its browser.
+pub async fn has_takeover(nano: &Nano) -> laravel::Result<bool> {
+    let steps = open(nano).await?;
+    let mut asked = steps
+        .iter()
+        .filter_map(|run| run.review.as_ref())
+        .flat_map(|items| items.iter());
+
+    Ok(asked.any(|item| item.tool == "request_takeover"))
 }
 
 /// The latest step that waits, or 0. A run read everything before it, and isn't done with it.

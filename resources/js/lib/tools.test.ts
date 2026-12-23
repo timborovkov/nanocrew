@@ -330,6 +330,7 @@ test('whyNotRun knows a block or a stop while the step ran, and leaves real fail
         'not run',
     );
     expect(whyNotRun(failed('You may not use this tool any more.'))).toBe('not run');
+    expect(whyNotRun(failed('Your owner was asked to use your browser, so…'))).toBe('not run');
     expect(whyNotRun(failed("That isn't a text file."))).toBeUndefined();
 });
 

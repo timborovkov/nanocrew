@@ -230,6 +230,7 @@ async fn standing(nano: &Nano) -> laravel::Result<Standing> {
             .collect(),
         outside: has_outside_content(&nano).await?,
         connected: connections::connected_tools(&nano).await?,
+        awaits_takeover: waiting::has_takeover(&nano).await?,
     })
 }
 
@@ -973,6 +974,7 @@ mod tests {
                 rules: Vec::new(),
                 outside: false,
                 connected: HashMap::new(),
+                awaits_takeover: false,
             };
             let decision = answer(&standing, true, Some(&reviewed), &call, true);
 

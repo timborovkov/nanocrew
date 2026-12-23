@@ -1480,7 +1480,7 @@ async fn a_takeover_waits_through_messages_and_restarts(app: Application) -> lar
         say(&nano, "I'm done, go on").await?;
         assert_eq!(chat(&nano).await?["cards"], json!([card]));
         let told = requests.lock().expect("lock")[1].to_string();
-        assert!(told.contains("so don't use it until then"), "{told}");
+        assert!(told.contains("click or type until they answer"), "{told}");
 
         answer(&app, &user, &nano, &card, done).await.assert_redirect();
         settle(&nano).await?;
@@ -1629,6 +1629,90 @@ async fn a_yes_to_a_click_is_strict_after_a_takeover(app: Application) -> larave
         let after = chat(&nano).await?.to_string();
         assert_eq!(after.contains("Read the page again before"), changed, "{after}");
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_page_stays_as_it_is_until_its_owner_took_over(app: Application) -> laravel::Result<()> {
+    let site = "https://example.com";
+    let control = json!({ "site": site, "target": "e1", "label": "More" });
+    let mut typing = control.clone();
+    typing["text"] = json!("a");
+    typing["submit"] = json!(false);
+
+    for (tool, arguments) in [
+        ("open_page", json!({ "address": site })),
+        ("click", control),
+        ("type_text", typing),
+        ("request_takeover", json!({ "reason": "Sign in to the shop." })),
+    ] {
+        app.swap(Sandbox::fake_with_browser());
+        let (user, nano) = nano().await?;
+        // Neither a rule nor the mode gets it past this...
+        set_mode(&nano, ApprovalMode::Never).await?;
+        approvals::set_rule(user.id, RuleKind::Site, "example.com", Effect::Allow).await?;
+        let tries = || answers(&[call(tool, &arguments)], "tool_use");
+        let reads = answers(&[call("read_page", &json!({}))], "tool_use");
+        let (_http, _) = provider(vec![
+            asks_for_a_takeover(),
+            tries(),
+            reads,
+            says("I'm waiting."),
+            says("Skipped."),
+            tries(),
+            says("Done."),
+        ]);
+        let last = async |tool: &str| {
+            let entries = chat(&nano).await?["entries"].clone();
+            let used = entries
+                .as_array()
+                .and_then(|all| all.iter().rfind(|entry| entry["tool"] == tool).cloned());
+            Ok::<_, laravel::Error>(used.expect("a call"))
+        };
+
+        say(&nano, "Get my statement").await?;
+        let card = chat(&nano).await?["cards"][0].clone();
+        say(&nano, "Look at the shop").await?;
+
+        assert_eq!(chat(&nano).await?["cards"], json!([card]), "{tool}");
+        let refused = last(tool).await?;
+        assert!(refused.to_string().contains("asked to use your browser"), "{refused}");
+        assert_eq!(last("read_page").await?["failed"], false);
+
+        answer(&app, &user, &nano, &card, false).await.assert_redirect();
+        settle(&nano).await?;
+        say(&nano, "Now look").await?;
+        let after = last(tool).await?;
+        assert!(!after.to_string().contains("asked to use your browser"), "{after}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_yes_to_a_click_does_not_count_while_a_takeover_waits(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano().await?;
+    let more = call(
+        "click",
+        &json!({ "site": "https://example.com", "target": "e1", "label": "More" }),
+    );
+    let (_http, _) = provider(vec![
+        answers(&[more], "tool_use"),
+        asks_for_a_takeover(),
+        says("I'll wait."),
+    ]);
+
+    say(&nano, "Show me more").await?;
+    say(&nano, "Get my statement").await?;
+    let cards = chat(&nano).await?["cards"].clone();
+    answer(&app, &user, &nano, &cards[0], true).await.assert_redirect();
+    settle(&nano).await?;
+
+    let after = chat(&nano).await?;
+    assert_eq!(after["cards"], json!([cards[1]]));
+    assert!(after.to_string().contains("asked to use your browser"), "{after}");
 
     Ok(())
 }

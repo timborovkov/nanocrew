@@ -281,6 +281,9 @@ pub struct Rule {
     pub effect: Effect,
 }
 
+const IN_THEIR_HANDS: &str = "Your owner was asked to use your browser, so its page stays as it is until they answer. Do \
+    what you can without it, or tell them that you're waiting.";
+
 /// What applies to a nano's actions right now.
 #[derive(Clone, Debug)]
 pub struct Standing {
@@ -290,6 +293,8 @@ pub struct Standing {
     pub outside: bool,
     /// The tools its connections have for it, by the name models use.
     pub connected: HashMap<String, Connected>,
+    /// Whether its owner was asked to use its browser and hasn't answered.
+    pub awaits_takeover: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -333,6 +338,11 @@ impl Standing {
                 return Verdict::Refuse("That isn't a full web address.".into());
             }
             _ => {}
+        }
+
+        // They may be about to type a password there, so it has to stay on the page they were asked about...
+        if self.awaits_takeover && matches!(declared.reach, Reach::Visits(_) | Reach::HandsOver) {
+            return Verdict::Refuse(IN_THEIR_HANDS.into());
         }
 
         let site = site.flatten();
@@ -459,6 +469,7 @@ mod tests {
             rules,
             outside,
             connected: HashMap::new(),
+            awaits_takeover: false,
         }
     }
 
@@ -480,6 +491,7 @@ mod tests {
     fn connected(mode: ApprovalMode, tool: Connected, rules: Vec<Rule>) -> Verdict {
         let standing = Standing {
             connected: HashMap::from([(SEARCH.to_owned(), tool)]),
+            awaits_takeover: false,
             ..standing(mode, false, rules)
         };
 
