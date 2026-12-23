@@ -627,7 +627,7 @@ async fn answers_are_marked_with_and_without_their_thinking(app: Application) ->
     let requests = seen.requests();
     let mark = json!({ "type": "ephemeral" });
     let hello = json!({ "type": "text", "text": "Hello.", "cache_control": mark });
-    assert_eq!(sent_as(&requests[1], "Hello."), [hello.clone()]);
+    assert_eq!(sent_as(&requests[1], "Hello."), std::slice::from_ref(&hello));
     assert_eq!(sent_as(&requests[2], "Hello."), [hello]);
     let looked = sent_as(&requests[2], "Let me look.");
     let types: Vec<_> = looked.iter().map(|block| block["type"].as_str()).collect();
