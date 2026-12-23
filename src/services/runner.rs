@@ -6,8 +6,8 @@ use laravel::db;
 use laravel::task;
 use tokio::sync::Notify;
 
-use crate::actions::runs;
 use crate::actions::transcripts::Draft;
+use crate::actions::{runs, usage};
 use crate::models::{Nano, Run, RunStatus};
 use crate::services::feed::{Feed, FeedEvent};
 
@@ -158,7 +158,9 @@ impl Worker {
                     nano_id: nano.id,
                 };
 
-                runs::execute(run, nano, &progress).await?;
+                let done = runs::execute(run, nano, &progress).await;
+                usage::settle().await;
+                done?;
 
                 // A stop meant for this run shouldn't end the next one...
                 self.runner.with_active(|active| {
