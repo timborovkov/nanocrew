@@ -51,6 +51,17 @@ async fn choose(app: &Application, user: &User, place: &str) -> TestResponse {
         .await
 }
 
+/// `choose`, once the last switch has let go of every nano.
+async fn choose_next(app: &Application, user: &User, place: &str) -> TestResponse {
+    let runner = laravel::resolve::<Runner>().await.expect("a runner");
+
+    for nano in Nano::query().get().await.expect("the nanos") {
+        idle(&runner, &nano).await;
+    }
+
+    choose(app, user, place).await
+}
+
 async fn save_key(app: &Application, user: &User, key: &str) -> TestResponse {
     app.put("/settings/computers/railway/key")
         .acting_as(user)
@@ -81,7 +92,7 @@ async fn only_the_owner_of_the_install_sees_or_changes_it(app: Application) -> l
         .acting_as(&other)
         .await
         .assert_not_found();
-    choose(&app, &other, "railway").await.assert_not_found();
+    choose_next(&app, &other, "railway").await.assert_not_found();
     save_key(&app, &other, KEY).await.assert_not_found();
     app.delete("/settings/computers/railway/key")
         .acting_as(&other)
@@ -154,13 +165,13 @@ async fn a_switch_keeps_the_old_computers_and_can_be_undone(app: Application) ->
     let (owner, nano) = owner().await?;
     sandbox.write_file(&nano.sandbox, "a.txt", b"kept").await?;
 
-    choose(&app, &owner, "railway").await.assert_redirect();
+    choose_next(&app, &owner, "railway").await.assert_redirect();
 
     assert_eq!(sandbox.place(), Place::Railway);
     assert!(sandbox.list_files(&nano.sandbox, "").await?.entries.is_empty());
     assert_eq!(places_of(&nano).await?, [Place::Local, Place::Railway]);
 
-    choose(&app, &owner, "local").await.assert_redirect();
+    choose_next(&app, &owner, "local").await.assert_redirect();
 
     // It was stopped, so nothing carries on where nobody looks...
     assert!(!sandbox.is_running(&nano.sandbox).await?);
@@ -211,7 +222,7 @@ async fn a_place_that_does_not_answer_is_not_chosen(app: Application) -> laravel
     let (owner, _) = owner().await?;
     sandbox.break_down(Place::Railway, true);
 
-    choose(&app, &owner, "railway").await.assert_invalid(&["place"]);
+    choose_next(&app, &owner, "railway").await.assert_invalid(&["place"]);
 
     assert_eq!(sandbox.place(), Place::Local);
     assert_eq!(ComputerPlace::query().count().await?, 0);
@@ -224,7 +235,7 @@ async fn a_deleted_nano_loses_its_computers_everywhere(app: Application) -> lara
     let sandbox = app.swap(Sandbox::fake());
     let (owner, nano) = owner().await?;
     sandbox.start(&nano.sandbox).await?;
-    choose(&app, &owner, "railway").await.assert_redirect();
+    choose_next(&app, &owner, "railway").await.assert_redirect();
     sandbox.start(&nano.sandbox).await?;
     sandbox.refuse_removals(true);
 
@@ -236,7 +247,7 @@ async fn a_deleted_nano_loses_its_computers_everywhere(app: Application) -> lara
     // The one that couldn't be removed is still known, and gets removed after another switch too...
     assert_eq!(places_of(&nano).await?, [Place::Railway]);
     sandbox.refuse_removals(false);
-    choose(&app, &owner, "local").await.assert_redirect();
+    choose_next(&app, &owner, "local").await.assert_redirect();
     app::actions::nanos::remove_leftover_computers(laravel::resolve().await?).await?;
     assert!(places_of(&nano).await?.is_empty());
 
@@ -253,14 +264,14 @@ async fn old_computers_go_when_the_owner_says_so(app: Application) -> laravel::R
         .acting_as(&owner)
         .await
         .assert_invalid(&["place"]);
-    choose(&app, &owner, "railway").await.assert_redirect();
+    choose_next(&app, &owner, "railway").await.assert_redirect();
     app.delete("/settings/computers/local")
         .acting_as(&owner)
         .await
         .assert_redirect();
     assert!(places_of(&nano).await?.is_empty());
 
-    choose(&app, &owner, "local").await.assert_redirect();
+    choose_next(&app, &owner, "local").await.assert_redirect();
     assert!(sandbox.list_files(&nano.sandbox, "").await?.entries.is_empty());
 
     Ok(())
@@ -274,7 +285,7 @@ async fn another_accounts_key_is_refused_while_computers_are_there(app: Applicat
         let _http = railway("one");
         save_key(&app, &owner, KEY).await.assert_redirect();
     }
-    choose(&app, &owner, "railway").await.assert_redirect();
+    choose_next(&app, &owner, "railway").await.assert_redirect();
     sandbox.start(&nano.sandbox).await?;
 
     {
@@ -292,7 +303,7 @@ async fn another_accounts_key_is_refused_while_computers_are_there(app: Applicat
         .await
         .assert_invalid(&["place"]);
 
-    choose(&app, &owner, "local").await.assert_redirect();
+    choose_next(&app, &owner, "local").await.assert_redirect();
     app.delete("/settings/computers/railway/key")
         .acting_as(&owner)
         .await
@@ -313,9 +324,9 @@ async fn another_accounts_key_is_refused_while_computers_are_there(app: Applicat
 async fn a_key_from_the_servers_configuration_is_not_disconnected(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let (owner, nano) = owner().await?;
-    choose(&app, &owner, "railway").await.assert_redirect();
+    choose_next(&app, &owner, "railway").await.assert_redirect();
     sandbox.start(&nano.sandbox).await?;
-    choose(&app, &owner, "local").await.assert_redirect();
+    choose_next(&app, &owner, "local").await.assert_redirect();
 
     app.delete("/settings/computers/railway/key")
         .acting_as(&owner)
