@@ -1,7 +1,7 @@
 use laravel::http::client::Client;
 use laravel::prelude::*;
 
-use crate::actions::places::{self, Refusal};
+use crate::actions::places::{self, KeyRefusal, Refusal};
 use crate::http::handlers::computer_places::{self, refused};
 use crate::models::{InstallPolicy, Place, User};
 use crate::services::feed::Feed;
@@ -49,7 +49,10 @@ pub async fn update(
         &feed,
     )
     .await?
-    .map_err(|refusal| refused("account", refusal))?;
+    .map_err(|refusal| match refusal {
+        KeyRefusal::Key(refusal) => refused("key", refusal),
+        KeyRefusal::Account(refusal) => refused("account", refusal),
+    })?;
 
     Ok(redirect!(computer_places::index))
 }

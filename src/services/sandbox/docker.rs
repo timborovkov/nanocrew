@@ -2,7 +2,6 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -13,7 +12,7 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout, timeout_at};
 
-use super::railway::Railway;
+use super::remote::Remote;
 use super::starting::{Stage, Start, Starts};
 use super::{CommandOutput, STOP_LIMIT};
 use crate::config::services::SandboxConfig;
@@ -63,14 +62,17 @@ pub struct Docker {
     program: PathBuf,
     answers_within: Duration,
     downloads_within: Duration,
+    /// Whether nothing done with this counts as using a computer.
+    only_looks: bool,
 }
 
 /// Where the containers are.
+#[derive(Clone)]
 pub enum Host {
     /// On this machine, all of them together.
     Local,
     /// Each on a machine of its own.
-    Railway(Arc<Railway>),
+    Remote(Remote),
 }
 
 /// A `docker` command that's running. Dropping it ends the command, though not always what it started
@@ -139,7 +141,7 @@ impl Docker {
     pub fn new(config: SandboxConfig, host: Host) -> Self {
         let answers_within = match host {
             Host::Local => ANSWERS_WITHIN,
-            Host::Railway(_) => ANSWERS_FROM_AFAR_WITHIN,
+            Host::Remote(_) => ANSWERS_FROM_AFAR_WITHIN,
         };
 
         Self {
@@ -149,6 +151,20 @@ impl Docker {
             program: "docker".into(),
             answers_within,
             downloads_within: DOWNLOADS_WITHIN,
+            only_looks: false,
+        }
+    }
+
+    /// The same computers, for someone who only looks at them. A machine that costs money while it's on
+    /// isn't kept on for that.
+    pub fn for_looking(&self) -> Self {
+        Self {
+            config: self.config.clone(),
+            host: self.host.clone(),
+            lacks_browser: AtomicBool::new(self.lacks_browser.load(Ordering::Relaxed)),
+            program: self.program.clone(),
+            only_looks: true,
+            ..*self
         }
     }
 
@@ -161,13 +177,13 @@ impl Docker {
     pub async fn check(&self) -> laravel::Result<()> {
         match &self.host {
             Host::Local => self.docker("", &["ps", "--quiet", "--latest"]).await.map(drop),
-            Host::Railway(railway) => railway.check().await,
+            Host::Remote(remote) => remote.check().await,
         }
     }
 
     pub async fn is_running(&self, name: &str) -> laravel::Result<bool> {
-        if let Host::Railway(railway) = &self.host
-            && !railway.is_awake(name).await?
+        if let Host::Remote(remote) = &self.host
+            && !remote.is_awake(name, !self.only_looks).await?
         {
             return Ok(false);
         }
@@ -184,11 +200,11 @@ impl Docker {
     /// A container keeps what it was made with, so turning the network off, or rebuilding the image,
     /// has to replace it. Its workspace is a volume, which carries over.
     pub async fn ensure_running(&self, name: &str, start: &Start<'_>) -> laravel::Result<()> {
-        if let Host::Railway(railway) = &self.host
-            && !railway.is_awake(name).await?
+        if let Host::Remote(remote) = &self.host
+            && !remote.is_awake(name, true).await?
         {
             start.is(Stage::Starting);
-            railway.wake(name).await?;
+            remote.wake(name).await?;
         }
 
         let config = &self.config;
@@ -448,8 +464,8 @@ impl Docker {
 
     /// Delete the container and its files.
     pub async fn remove(&self, name: &str) -> laravel::Result<()> {
-        if let Host::Railway(railway) = &self.host {
-            return railway.remove(name).await;
+        if let Host::Remote(remote) = &self.host {
+            return remote.remove(name).await;
         }
 
         self.docker(name, &["rm", "--force", "--volumes", name]).await?;
@@ -472,8 +488,8 @@ impl Docker {
     /// Read everything in a nano's workspace as a tar archive, without starting its container. There's
     /// none if it never had one here.
     pub async fn export(&self, name: &str) -> laravel::Result<Option<Process>> {
-        if let Host::Railway(railway) = &self.host
-            && !railway.wake_existing(name).await?
+        if let Host::Remote(remote) = &self.host
+            && !remote.wake_existing(name).await?
         {
             return Ok(None);
         }
@@ -513,7 +529,7 @@ impl Docker {
             .map(Some)
     }
 
-    /// Whether the image has a web browser. On Railway each nano's machine has its own images, so
+    /// Whether the image has a web browser. At a provider each nano's machine has its own images, so
     /// there's no one to ask until a computer has started. Until then it counts as having one.
     pub async fn has_browser(&self) -> laravel::Result<bool> {
         let format = r#"{{index .Config.Labels "nanocrew.browser"}}"#;
@@ -527,7 +543,7 @@ impl Docker {
                     label => Ok(label?.trim() == "1"),
                 }
             }
-            Host::Railway(_) => Ok(!self.lacks_browser.load(Ordering::Relaxed)),
+            Host::Remote(_) => Ok(!self.lacks_browser.load(Ordering::Relaxed)),
         }
     }
 
@@ -642,7 +658,7 @@ impl Docker {
 
         match self.host {
             Host::Local => answer.map_err(how_to_fix),
-            Host::Railway(_) => answer,
+            Host::Remote(_) => answer,
         }
     }
 
@@ -656,7 +672,10 @@ impl Docker {
     ) -> laravel::Result<Process> {
         match &self.host {
             Host::Local => start_here(&self.program, arguments, input),
-            Host::Railway(railway) => railway.docker(name, arguments, input, limit, max_output).await,
+            Host::Remote(remote) => {
+                let is_used = !self.only_looks;
+                remote.docker(name, arguments, input, limit, max_output, is_used).await
+            }
         }
     }
 }
