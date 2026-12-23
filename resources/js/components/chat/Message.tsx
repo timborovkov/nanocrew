@@ -66,7 +66,12 @@ export default function Message({
                 <MessageActions text={text} onReply={onReply} />
             </div>
             {note && (
-                <p className="mt-1 text-right text-label wrap-anywhere text-muted-foreground">
+                <p
+                    className={cn(
+                        'mt-1 px-1 text-label wrap-anywhere text-muted-foreground',
+                        isOwn && 'text-right',
+                    )}
+                >
                     {note}
                 </p>
             )}

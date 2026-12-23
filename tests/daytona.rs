@@ -507,6 +507,7 @@ async fn looking_does_not_keep_a_machine_on(app: Application) -> laravel::Result
 
     sandbox.run("nano-1", "true").await?;
     assert!(sandbox.is_running("nano-1").await?);
+    let _ = sandbox.browser_moved_at("nano-1").await;
 
     // Every command counts as use there, so after a while nobody asks any more...
     app.travel(11.minutes());

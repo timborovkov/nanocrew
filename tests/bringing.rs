@@ -395,6 +395,7 @@ async fn a_copy_that_a_restart_cut_off_says_so_and_leaves_nothing(app: Applicati
         brought: saved.brought,
         brought_to: saved.brought_to,
         bring_problem: saved.bring_problem,
+        may_have_left: saved.may_have_left,
     })
     .await?;
     sandbox
@@ -417,6 +418,19 @@ async fn a_copy_that_a_restart_cut_off_says_so_and_leaves_nothing(app: Applicati
             .is_err()
     );
     assert_eq!(sandbox.read_file(&nano.sandbox, "a.txt", 10).await?, b"old");
+
+    // Once is enough, or a machine that costs money would stay on for it. The next try clears up too...
+    sandbox
+        .write_file(&nano.sandbox, ".nanocrew-before/b.txt", b"half")
+        .await?;
+    app::actions::bringing::clear_cut_off(laravel::resolve().await?, laravel::resolve().await?).await?;
+    assert!(
+        sandbox
+            .read_file(&nano.sandbox, ".nanocrew-before/b.txt", 10)
+            .await
+            .is_ok()
+    );
+    assert_eq!(before(&app, &owner, &nano).await["problem"], told["problem"]);
 
     Ok(())
 }

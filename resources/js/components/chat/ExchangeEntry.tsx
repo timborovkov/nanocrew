@@ -17,7 +17,7 @@ interface Props {
 /** What two nanos said to each other: that one asked, or the words that came in from the other. */
 export default function ExchangeEntry({ part, name: key }: Props) {
     const { crew, archived } = usePage<SharedProps>().props;
-    const { name, nanoId, text } = part;
+    const { name, nanoId, text, problem } = part;
     const other = [...crew, ...archived].find(({ id }) => id === nanoId);
 
     if (part.kind === 'received') {
@@ -28,6 +28,7 @@ export default function ExchangeEntry({ part, name: key }: Props) {
                 label={`Message from ${name}`}
                 text={text}
                 heading={<Speaker face={other} name={name} />}
+                note={problem ? `Why: ${problem}` : undefined}
             >
                 <Markdown inBubbles text={text} />
             </Message>

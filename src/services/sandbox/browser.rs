@@ -612,7 +612,7 @@ impl Sandbox {
     /// When the browser of a computer that's on left its old sign-ins behind, if it did.
     pub async fn browser_moved_at(&self, name: &str) -> laravel::Result<Option<Timestamp>> {
         match &*self.here()? {
-            Mode::Docker(docker) => docker.browser_moved_at(name).await,
+            Mode::Docker(docker) => docker.for_looking().browser_moved_at(name).await,
             Mode::Fake(fake) => Ok(fake.browser_moved_at()),
         }
     }
