@@ -1,4 +1,4 @@
-import type { Place, PlaceCard } from '@/lib/types';
+import type { FilesBefore, OldComputer, Place, PlaceCard } from '@/lib/types';
 
 interface Details {
     /** What it's for, in one line. */
@@ -59,7 +59,7 @@ export function whose({ computers, others }: PlaceCard): string {
         : ` ${others} of them belong to other people’s nanos.`;
 }
 
-function where({ place, name }: PlaceCard): string {
+function where({ place, name }: Pick<PlaceCard, 'place' | 'name'>): string {
     return place === 'local' ? 'on this machine' : `at ${name}`;
 }
 
@@ -81,18 +81,20 @@ export function filesText({ files }: PlaceCard): string {
         return '';
     }
 
-    const { waiting, moving, done, problem } = files;
+    const { waiting, moving, done, gone, problem } = files;
     const all = waiting + moving + done;
+    const lost = gone > 0 ? `${countComputers(gone)} no longer there.` : '';
 
     if (moving > 0) {
         return `Bringing files over: ${done} of ${all} done.`;
     }
 
-    if (problem) {
-        return `Files brought over from ${done} of ${all}. ${problem}`;
-    }
+    const brought =
+        done > 0 || problem
+            ? `Files brought over from ${done === all ? 'all' : `${done} of ${all}`}.`
+            : '';
 
-    return done > 0 ? `Files brought over from ${done === all ? 'all' : `${done} of ${all}`}.` : '';
+    return [brought, lost, problem].filter(Boolean).join(' ');
 }
 
 export function bringWarning(card: PlaceCard): string {
@@ -106,4 +108,39 @@ export function removeWarning(card: PlaceCard): string {
         : '';
 
     return `This deletes their files for good.${lost}${whose(card)} Nanos keep the computers they have now.`;
+}
+
+/** What to know about the files a nano has on the computers it had before. */
+export function filesBefore({ state, computers }: FilesBefore): string {
+    const left = computers.filter(({ brought }) => brought === null);
+    const from = left
+        .map(({ place, name }) => (place === 'local' ? 'this machine' : name))
+        .join(' and ');
+
+    switch (state) {
+        case 'waiting':
+            return `This nano also had a computer ${left.map(where).join(' and ')}. Its files there don’t come along by themselves.`;
+        case 'in_line':
+            return `In line to bring files over from ${from}. That starts once the nano is idle and others are done.`;
+        case 'moving':
+            return `Bringing files over from ${from}. The nano waits until that’s done.`;
+        case 'done':
+            return computers.map(outcome).join(' ');
+    }
+}
+
+function outcome(old: OldComputer): string {
+    if (old.brought === 'gone') {
+        return `The computer it had ${where(old)} is gone, so nothing could be brought over from there.`;
+    }
+
+    if (old.brought === 'nothing') {
+        return `There were no files on the computer it had ${where(old)}.`;
+    }
+
+    const files = `The files it had ${where(old)}`;
+
+    return old.folder
+        ? `${files} are in ${old.folder}, next to the others.`
+        : `${files} were brought over.`;
 }

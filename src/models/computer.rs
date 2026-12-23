@@ -27,6 +27,17 @@ impl Place {
     }
 }
 
+/// What there was to bring over from an old computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Brought {
+    Files,
+    /// Its workspace was empty.
+    Nothing,
+    /// The computer isn't there any more.
+    Gone,
+}
+
 /// A computer that was made, and where. It's written down before the computer is made and crossed
 /// out once it's gone, so none is forgotten: not after a switch, a crash or a failed removal.
 #[model]
@@ -35,8 +46,8 @@ pub struct Computer {
     /// What `Nano::sandbox` is, or was if the nano is gone.
     pub sandbox: String,
     pub place: Place,
-    /// When its files were brought over to where nanos have their computers now.
-    pub brought_over_at: Option<Timestamp>,
+    /// What came of bringing its files to where nanos have their computers now.
+    pub brought: Option<Brought>,
     /// The folder they're in there, unless they're where they were.
     pub brought_to: Option<String>,
     /// Why they couldn't be brought over.

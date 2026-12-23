@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout, timeout_at};
 
 use super::railway::Railway;
-use super::starting::{Stage, Start};
+use super::starting::{Stage, Start, Starts};
 use super::{CommandOutput, STOP_LIMIT};
 use crate::config::services::SandboxConfig;
 
@@ -128,6 +128,11 @@ impl Docker {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn with_program(self, program: PathBuf) -> Self {
+        Self { program, ..self }
+    }
+
     /// Whether the place answers, without starting anything.
     pub async fn check(&self) -> laravel::Result<()> {
         match &self.host {
@@ -165,7 +170,7 @@ impl Docker {
         let config = &self.config;
         // Before anything is removed, so a missing image never costs a nano the computer it has...
         let image = self.image_id(name, &config.image, start).await?;
-        let settings = format!("{image} {} {} {} profile", config.network, config.memory, config.cpus);
+        let settings = self.settings(&image);
         let format = r#"{{.State.Running}} {{index .Config.Labels "nanocrew.settings"}}"#;
 
         if let Ok(found) = self
@@ -187,53 +192,61 @@ impl Docker {
         }
 
         start.is(Stage::Starting);
+
+        self.make(name, &["run", "--detach"], &settings).await
+    }
+
+    /// Make a nano's container, with the files that are left if it had one before.
+    async fn make(&self, name: &str, how: &[&str], settings: &str) -> laravel::Result<()> {
+        let config = &self.config;
         let volume = format!("{name}:/workspace");
         // Holds what the browser is signed in to, away from the nano's files...
         let browser = format!("{}:/home/browser", browser_volume(name));
         let settings = format!("nanocrew.settings={settings}");
 
-        self.docker(
+        let options = [
+            "--init",
+            "--name",
             name,
-            &[
-                "run",
-                "--detach",
-                "--init",
-                "--name",
-                name,
-                "--label",
-                "app=nanocrew",
-                "--label",
-                &settings,
-                "--hostname",
-                "nano",
-                "--network",
-                &config.network,
-                "--memory",
-                &config.memory,
-                "--memory-swap",
-                &config.memory,
-                "--cpus",
-                &config.cpus,
-                "--pids-limit",
-                "256",
-                "--cap-drop",
-                "ALL",
-                "--security-opt",
-                "no-new-privileges",
-                "--volume",
-                &volume,
-                "--volume",
-                &browser,
-                "--workdir",
-                "/workspace",
-                &config.image,
-                "sleep",
-                "infinity",
-            ],
-        )
-        .await?;
+            "--label",
+            "app=nanocrew",
+            "--label",
+            &settings,
+            "--hostname",
+            "nano",
+            "--network",
+            &config.network,
+            "--memory",
+            &config.memory,
+            "--memory-swap",
+            &config.memory,
+            "--cpus",
+            &config.cpus,
+            "--pids-limit",
+            "256",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--volume",
+            &volume,
+            "--volume",
+            &browser,
+            "--workdir",
+            "/workspace",
+            &config.image,
+            "sleep",
+            "infinity",
+        ];
 
-        Ok(())
+        self.docker(name, &[how, &options].concat()).await.map(drop)
+    }
+
+    /// What a container is made with, as its label says. Another one has to replace it when that changes.
+    fn settings(&self, image: &str) -> String {
+        let config = &self.config;
+
+        format!("{image} {} {} {} profile", config.network, config.memory, config.cpus)
     }
 
     /// The ID of the image itself, because a rebuilt one keeps its name. Downloads it if it isn't here.
@@ -309,14 +322,15 @@ impl Docker {
                 .docker(name, &["volume", "ls", "--quiet", "--filter", &named])
                 .await?;
 
-            // Files without a container can't be read like this, and mustn't pass for none...
-            return if volume.trim().is_empty() {
-                Ok(None)
-            } else {
-                Err(unavailable(
-                    "its old container is gone, though its files are still there",
-                ))
-            };
+            if volume.trim().is_empty() {
+                return Ok(None);
+            }
+
+            // `docker container prune` leaves the files behind, and only a container can read them...
+            let image = self
+                .image_id(name, &self.config.image, &Starts::default().begin(name))
+                .await?;
+            self.make(name, &["create"], &self.settings(&image)).await?;
         }
 
         // Whatever still runs there could change files while they're read...
@@ -635,7 +649,6 @@ pub fn unavailable(reason: impl std::fmt::Display) -> laravel::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::super::starting::Starts;
     use super::*;
 
     #[test]

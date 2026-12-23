@@ -34,9 +34,18 @@ export interface PlaceCard {
     /** How many were made here and not removed. */
     computers: number;
     /** How many nanos' files from here were brought over, unless nanos use these computers now. */
-    files: { waiting: number; moving: number; done: number; problem: string | null } | null;
+    files: FilesProgress | null;
     /** How many of those belong to other people's nanos. */
     others: number;
+}
+
+export interface FilesProgress {
+    waiting: number;
+    moving: number;
+    done: number;
+    /** There wasn't even a computer any more. */
+    gone: number;
+    problem: string | null;
 }
 
 export type ApprovalMode = 'ask' | 'auto' | 'never';
@@ -369,10 +378,18 @@ export interface Computer {
     error: string | null;
 }
 
+/** A computer a nano had before computers moved. */
+export interface OldComputer {
+    place: Place;
+    name: string;
+    brought: 'files' | 'nothing' | 'gone' | null;
+    /** The folder its files are in now, unless they're where they were. */
+    folder: string | null;
+}
+
 export interface FilesBefore {
-    state: 'waiting' | 'moving' | 'done';
-    /** The folders they're in now, if they'd have been in the way of newer ones. */
-    folders: string[];
+    state: 'waiting' | 'in_line' | 'moving' | 'done';
+    computers: OldComputer[];
     problem: string | null;
 }
 

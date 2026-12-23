@@ -59,7 +59,7 @@ pub struct Sandbox {
     recorded: bool,
     changing: tokio::sync::Mutex<()>,
     /// The old computers whose files are being brought over.
-    bringing: Arc<Mutex<HashSet<(Place, String)>>>,
+    bringing: bring::InHand,
     /// How many times computers went somewhere else, so a start can tell that it's too late.
     moves: watch::Sender<u64>,
     /// While this is set, no computer starts.
@@ -588,6 +588,15 @@ impl Sandbox {
             && let Mode::Fake(fake) = &*mode
         {
             fake.uninstall();
+        }
+    }
+
+    /// Have the fake computers in a place disappear, as when someone deletes them at the provider.
+    pub fn lose(&self, place: Place) {
+        if let Ok(mode) = self.at(place)
+            && let Mode::Fake(fake) = &*mode
+        {
+            fake.lose();
         }
     }
 

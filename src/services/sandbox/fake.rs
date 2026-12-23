@@ -6,10 +6,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use tokio::sync::{Notify, mpsc};
 
-use super::bring::FOLDER;
 use super::docker::{Exit, Process, did_not_start, unavailable};
 use super::starting::{Stage, Start};
 use super::{CommandOutput, Entry, Folder, Kind, Page};
+use crate::models::Brought;
 
 /// Stands in for Docker in tests.
 #[derive(Default)]
@@ -25,6 +25,7 @@ pub struct Fake {
     starts: Arc<tokio::sync::Mutex<()>>,
     broken: AtomicBool,
     uninstalled: AtomicBool,
+    lost: AtomicBool,
     refuses_removals: AtomicBool,
     page: Mutex<Option<Page>>,
     /// What was sent to its screen, if it has one.
@@ -149,26 +150,42 @@ impl Fake {
         lock(&self.commands).clone()
     }
 
-    pub fn files(&self) -> BTreeMap<String, Vec<u8>> {
-        lock(&self.files).clone()
+    /// Everything in its workspace, unless the computer isn't there any more.
+    pub fn files(&self) -> Option<BTreeMap<String, Vec<u8>>> {
+        (!self.lost.load(Ordering::Relaxed)).then(|| lock(&self.files).clone())
+    }
+
+    pub fn lose(&self) {
+        self.lost.store(true, Ordering::Relaxed);
     }
 
     /// Add files from another computer, in a folder of their own if there are some already.
-    pub fn take_in(&self, brought: BTreeMap<String, Vec<u8>>) -> Option<String> {
+    pub fn take_in(&self, brought: Option<BTreeMap<String, Vec<u8>>>, folder: &str) -> (Brought, Option<String>) {
+        let Some(brought) = brought else {
+            return (Brought::Gone, None);
+        };
         let mut files = lock(&self.files);
+
+        if brought.is_empty() {
+            return (Brought::Nothing, None);
+        }
 
         if files.is_empty() {
             *files = brought;
-            return None;
+            return (Brought::Files, None);
         }
 
         files.extend(
             brought
                 .into_iter()
-                .map(|(path, bytes)| (format!("{FOLDER}/{path}"), bytes)),
+                .map(|(path, bytes)| (format!("{folder}/{path}"), bytes)),
         );
 
-        Some(FOLDER.to_owned())
+        (Brought::Files, Some(folder.to_owned()))
+    }
+
+    pub fn discard_brought(&self) {
+        lock(&self.files).retain(|path, _| !path.starts_with(".nanocrew-before/"));
     }
 
     /// Like Docker, there's nothing to see while it's off.

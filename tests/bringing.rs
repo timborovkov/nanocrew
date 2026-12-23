@@ -2,10 +2,11 @@
 
 use std::time::Duration;
 
-use app::models::{Nano, Place, User};
+use app::models::{Computer, Nano, Place, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use laravel::http::client;
+use laravel::model::{create, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 
@@ -93,7 +94,7 @@ async fn files_from_before_come_along_when_the_owner_says_so(app: Application) -
         .equals("places.0.computers", 1)
         .equals(
             "places.0.files",
-            json!({ "waiting": 0, "moving": 0, "done": 1, "problem": null }),
+            json!({ "waiting": 0, "moving": 0, "done": 1, "gone": 0, "problem": null }),
         )
         .equals("places.1.files", json!(null));
 
@@ -102,6 +103,7 @@ async fn files_from_before_come_along_when_the_owner_says_so(app: Application) -
     choose(&app, &owner, "local").await.assert_redirect();
     assert_eq!(sandbox.read_file(&nano.sandbox, "a.txt", 10).await?, b"old");
     choose(&app, &owner, "railway").await.assert_redirect();
+    assert_eq!(before(&app, &owner, &nano).await["state"], "waiting");
     bring(&app, &owner, &nano).await.assert_redirect();
     done(&sandbox).await;
 
@@ -120,12 +122,23 @@ async fn newer_files_are_never_replaced(app: Application) -> laravel::Result<()>
 
     assert_eq!(sandbox.read_file(&nano.sandbox, "a.txt", 10).await?, b"new");
     assert_eq!(
-        sandbox.read_file(&nano.sandbox, "files-from-before/a.txt", 10).await?,
+        sandbox
+            .read_file(&nano.sandbox, "files-from-this-machine/a.txt", 10)
+            .await?,
         b"old"
     );
     assert_eq!(
         before(&app, &owner, &nano).await,
-        json!({ "state": "done", "folders": ["files-from-before"], "problem": null })
+        json!({
+            "state": "done",
+            "computers": [{
+                "place": "local",
+                "name": "This machine",
+                "brought": "files",
+                "folder": "files-from-this-machine",
+            }],
+            "problem": null,
+        })
     );
 
     // A new, empty computer can get them again...
@@ -161,14 +174,12 @@ async fn a_copy_that_fails_says_why_and_can_be_tried_again(app: Application) -> 
     assert!(sandbox.list_files(&nano.sandbox, "").await?.entries.is_empty());
     sandbox.break_down(Place::Local, false);
 
-    // Its files could change while it works...
+    // Its files could change while it works, so this waits...
     let worker = runner.reserve(nano.id).expect("the nano is idle");
     bring(&app, &owner, &nano).await.assert_redirect();
-    done(&sandbox).await;
-    drop(worker);
+    assert_eq!(before(&app, &owner, &nano).await["state"], "in_line");
     assert!(sandbox.list_files(&nano.sandbox, "").await?.entries.is_empty());
-
-    bring(&app, &owner, &nano).await.assert_redirect();
+    drop(worker);
     done(&sandbox).await;
     assert_eq!(sandbox.read_file(&nano.sandbox, "a.txt", 10).await?, b"old");
 
@@ -183,11 +194,16 @@ async fn nothing_moves_or_goes_away_meanwhile(app: Application) -> laravel::Resu
     let bringing = sandbox.start_bringing(Place::Local, &nano.sandbox);
 
     choose(&app, &owner, "local").await.assert_invalid(&["place"]);
+    app.delete("/settings/computers/local/key")
+        .acting_as(&owner)
+        .await
+        .assert_not_found();
     app.delete("/settings/computers/local")
         .acting_as(&owner)
         .await
         .assert_invalid(&["place"]);
     bring(&app, &owner, &nano).await.assert_invalid(&["computer"]);
+    bringing.as_ref().expect("it's the first").start();
     assert_eq!(before(&app, &owner, &nano).await["state"], "moving");
 
     drop(bringing);
@@ -256,6 +272,151 @@ async fn files_can_come_along_again_after_a_move_to_another_account(app: Applica
 
     save_key("two").await.assert_redirect();
     assert_eq!(before(&app, &owner, &nano).await["state"], "waiting");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_old_computer_that_is_gone_brings_nothing(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let owner = User::factory().create().await?;
+    let nano = moved(&app, &sandbox, &owner).await?;
+    sandbox.lose(Place::Local);
+
+    bring(&app, &owner, &nano).await.assert_redirect();
+    done(&sandbox).await;
+
+    let told = before(&app, &owner, &nano).await;
+    assert_eq!(
+        (&told["state"], &told["computers"][0]["brought"]),
+        (&json!("done"), &json!("gone"))
+    );
+    app.get("/settings/computers")
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .equals(
+            "places.0.files",
+            json!({ "waiting": 0, "moving": 0, "done": 0, "gone": 1, "problem": null }),
+        );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_key_stays_while_files_come_from_its_place(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let owner = User::factory().create().await?;
+    {
+        let _http = client::fake()
+            .with(
+                "backboard.railway.com/*",
+                json!({ "data": { "projectToken": { "environmentId": "one" } } }),
+            )
+            .prevent_stray_requests();
+        app.put("/settings/computers/railway/key")
+            .acting_as(&owner)
+            .json(json!({ "key": "a-railway-token-1234" }))
+            .await
+            .assert_redirect();
+    }
+    let disconnect = async || app.delete("/settings/computers/railway/key").acting_as(&owner).await;
+
+    let bringing = sandbox.start_bringing(Place::Railway, "nanocrew-1");
+    disconnect().await.assert_invalid(&["place"]);
+    drop(bringing);
+    disconnect().await.assert_redirect();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_sent_meanwhile_is_read_after(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let runner = laravel::resolve::<Runner>().await?;
+    let owner = User::factory().create().await?;
+    let nano = moved(&app, &sandbox, &owner).await?;
+    sandbox.interrupt(&nano.sandbox).await?;
+    // Starting the new computer takes a while...
+    let held = sandbox.hold_starts().await;
+    bring(&app, &owner, &nano).await.assert_redirect();
+
+    for _ in 0..500 {
+        if before(&app, &owner, &nano).await["state"] == "moving" {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    assert!(runner.is_active(nano.id));
+    let run = create!(Run {
+        nano: &nano,
+        user_id: owner.id,
+        trigger: Trigger::Message,
+        status: RunStatus::Queued,
+        prompt: "Hi.",
+        prompt_saved: false,
+        attempts: 0,
+    })
+    .await?;
+    runner.wake(nano.id)?;
+    drop(held);
+    done(&sandbox).await;
+
+    // Without a model it can only fail, but it was looked at...
+    for _ in 0..500 {
+        if Run::find_or_fail(run.id).await?.status != RunStatus::Queued {
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("nobody read it");
+}
+
+#[laravel::test]
+async fn a_copy_that_a_restart_cut_off_says_so_and_leaves_nothing(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let owner = User::factory().create().await?;
+    let nano = moved(&app, &sandbox, &owner).await?;
+    let held = sandbox.hold_starts().await;
+    bring(&app, &owner, &nano).await.assert_redirect();
+    // What a server that starts now finds in the database...
+    let saved = Computer::query()
+        .filter(Computer::place.eq(Place::Local))
+        .first_or_fail()
+        .await?;
+    drop(held);
+    done(&sandbox).await;
+    rest().await;
+    update!(Computer::query().filter(Computer::id.eq(saved.id)) {
+        brought: saved.brought,
+        brought_to: saved.brought_to,
+        bring_problem: saved.bring_problem,
+    })
+    .await?;
+    sandbox
+        .write_file(&nano.sandbox, ".nanocrew-before/b.txt", b"half")
+        .await?;
+
+    let told = before(&app, &owner, &nano).await;
+    assert_eq!(told["state"], "waiting");
+    assert!(
+        told["problem"]
+            .as_str()
+            .is_some_and(|problem| problem.contains("server stopped"))
+    );
+
+    app::actions::bringing::clear_cut_off(laravel::resolve().await?, laravel::resolve().await?).await?;
+    assert!(
+        sandbox
+            .read_file(&nano.sandbox, ".nanocrew-before/b.txt", 10)
+            .await
+            .is_err()
+    );
+    assert_eq!(sandbox.read_file(&nano.sandbox, "a.txt", 10).await?, b"old");
 
     Ok(())
 }

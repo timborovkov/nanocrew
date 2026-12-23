@@ -124,7 +124,7 @@ Known limit: a page can lay an invisible frame from another site over its own bu
 
 Settings, under Computers, says where every nano on the install has its computer: in Docker on this machine, which is the default and costs nothing extra, or at a provider. Only the first account sees that page. Until something is chosen there, the server's configuration decides.
 
-After a switch, nanos start with empty computers, and the old ones are stopped but kept, so you can switch back. "Bring files over" copies each workspace to the new computer, up to 5 GB each. What was installed outside `/workspace` stays behind, and so does what the browser is signed in to. Remove the old computers on the same page when you don't need them. A provider may charge for them until then.
+After a switch, nanos start with empty computers, and the old ones are stopped but kept, so you can switch back. "Bring files over" copies each workspace to the new computer, up to 5 GB each. It waits for nanos that are working, and never replaces a file: what would be in the way goes in a folder like `files-from-railway`. What was installed outside `/workspace` stays behind, and so does what the browser is signed in to. Remove the old computers on the same page when you don't need them. A provider may charge for them until then.
 
 Another engine works if it comes with a `docker` command, like Podman with its `podman-docker` package. That was tried with Podman 4.9 as root, but not with rootless Podman.
 
