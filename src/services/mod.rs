@@ -1,5 +1,7 @@
 pub mod addresses;
+pub mod api;
 pub mod approvals;
+pub mod apps;
 pub mod archive;
 pub mod chatgpt;
 pub mod controls;
@@ -12,6 +14,7 @@ pub mod own_sites;
 pub mod prices;
 pub mod providers;
 pub mod push;
+pub mod registry;
 pub mod runner;
 pub mod sandbox;
 pub mod server_lock;

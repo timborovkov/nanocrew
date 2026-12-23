@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{MAX_TOOLS, json_schema};
+use crate::services::api::Operation;
 
 /// Providers accept names of up to 64 letters, digits, `_` and `-`.
 const MAX_MODEL_NAME: usize = 64;
@@ -34,6 +35,8 @@ pub struct Offered {
     /// Why it can't be used, if it can't.
     pub problem: Option<&'static str>,
     pub fingerprint: String,
+    /// How to use it, for a tool of an API.
+    pub operation: Option<Operation>,
 }
 
 /// The tools a server offers, without repeats or names that can't be shown.
@@ -86,6 +89,7 @@ fn read_tool(tool: Tool) -> Offered {
         read_only: annotations.read_only_hint == Some(true) && annotations.destructive_hint != Some(true),
         problem,
         fingerprint,
+        operation: None,
     }
 }
 
@@ -206,7 +210,7 @@ pub fn slug(name: &str) -> String {
 }
 
 /// Stands for a value. The order of an object's fields doesn't matter.
-fn fingerprint(value: &Value) -> String {
+pub fn fingerprint(value: &Value) -> String {
     let mut text = String::new();
     write_sorted(value, &mut text);
 

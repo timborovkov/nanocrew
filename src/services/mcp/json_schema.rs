@@ -153,7 +153,7 @@ fn follow(reference: &Value, root: &Value) -> Result<(), &'static str> {
 }
 
 /// Undo the `%20` way of writing a character, which references use because they're addresses.
-fn decode(text: &str) -> Option<String> {
+pub fn decode(text: &str) -> Option<String> {
     let mut parts = text.split('%');
     let mut bytes = parts.next()?.as_bytes().to_vec();
 

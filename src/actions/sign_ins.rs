@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::actions::{connection_names, connections};
 use crate::models::{McpServer, Person, SignIn};
 use crate::services::addresses::Address;
+use crate::services::apps;
 use crate::services::mcp::oauth::{self, Callback, Client, Found, Grant, NotRenewed, Problem};
 use crate::services::mcp::{Credential, Failure};
 
@@ -81,6 +82,10 @@ pub async fn begin(
         Ok(found) => found,
         Err(problem) => return Ok(Err(problem)),
     };
+
+    if let Some(scope) = apps::scope_at(&address.url) {
+        found.scope = Some(scope.to_owned());
+    }
 
     // What it asked for after the last sign-in turned out not to allow enough...
     if let Some(scope) = before.and_then(|server| server.scope.clone()) {

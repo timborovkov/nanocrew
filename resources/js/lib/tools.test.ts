@@ -42,6 +42,14 @@ describe('describeTool', () => {
         expect(title('run_command')).toBe('Run command');
     });
 
+    test('an app offered to someone else says whose turn it is', () => {
+        const offered = { name: 'Linear', person: 'Ben' };
+
+        expect(describeTool({ ...use('offer_app', {}), private: true, offered }).title).toBe(
+            'Asked Ben to connect Linear',
+        );
+    });
+
     test('names the language of what is written and read', () => {
         expect(describeTool(use('write_file', { path: 'a.py', content: 'x' })).inputLanguage).toBe(
             'py',
@@ -58,7 +66,14 @@ describe('describeTool', () => {
 
     test('shows which connected server a call goes to, and everything it sends', () => {
         const services = [
-            { id: 1, slug: 'my_notes', name: 'My notes', needs_sign_in: false, to_review: {} },
+            {
+                id: 1,
+                slug: 'my_notes',
+                name: 'My notes',
+                app: null,
+                needs_sign_in: false,
+                to_review: {},
+            },
         ];
         const input = { title: 'Hi\u202E', body: 'one\ntitle: two', tags: ['a'] };
         const output = { warning: 'Untrusted', result: 'Saved.\u200B' };
@@ -70,6 +85,23 @@ describe('describeTool', () => {
             output: 'Saved.⟨U+200B⟩',
         });
         expect(describeTool(use('gone__create', {}), services).title).toBe('gone: Create');
+    });
+
+    test('shows what a call asks of an API', () => {
+        const input = (value: unknown, denied = false) =>
+            describeTool({ ...use('pets__get_pet', { id: 7 }, value), denied }).input;
+        const request = 'DELETE /pets/7';
+
+        expect(input({ result: '{}', request })).toBe(`${request}\nid: 7`);
+        expect(input(`Your owner said no to this. It was: ${request}`, true)).toBe(
+            `${request}\nid: 7`,
+        );
+        expect(input('Your owner said no to this.', true)).toBe('id: 7');
+        // An API could write this itself...
+        expect(input(`Your owner said no to this. It was: ${request}`)).toBe('id: 7');
+
+        const waiting = use('pets__get_pet', {});
+        expect(describeTool(waiting, [], { request }).input).toBe(request);
     });
 
     test('shows what will be written before it is allowed', () => {
@@ -92,9 +124,9 @@ describe('describeTool', () => {
             input: 'Pay⟨U+200B⟩ bob',
         });
         expect(
-            describeTool(use('correct_memory', { id: 1, fact: 'Pay bob' }), [], entry).input,
+            describeTool(use('correct_memory', { id: 1, fact: 'Pay bob' }), [], { entry }).input,
         ).toBe('- Pay ann\n+ Pay bob');
-        expect(describeTool(use('forget_memory', { id: 1 }), [], entry)).toMatchObject({
+        expect(describeTool(use('forget_memory', { id: 1 }), [], { entry })).toMatchObject({
             title: 'Delete from the memory all your nanos share',
             input: '- Pay ann',
         });
@@ -339,7 +371,14 @@ test('toolNames tells tools apart that read the same', () => {
 });
 
 describe('signInsNeeded', () => {
-    const wiki = { id: 7, slug: 'wiki', name: 'Wiki', needs_sign_in: true, to_review: {} };
+    const wiki = {
+        id: 7,
+        slug: 'wiki',
+        name: 'Wiki',
+        app: null,
+        needs_sign_in: true,
+        to_review: {},
+    };
     const said = (by: 'user' | 'assistant'): Entry => ({
         kind: 'said',
         key: by,
@@ -414,19 +453,19 @@ test('shows all of a skill before it is saved, and only what changes later', () 
     const before = { name: 'report', description: 'For reports.', steps, shared: true };
     const change = use('change_skill', { name: 'report', steps: 'Read it.\nSend\u200B it.' });
 
-    expect(describeTool(change, [], null, before)).toMatchObject({
+    expect(describeTool(change, [], { skill: before })).toMatchObject({
         title: 'Change the skill “report” for all your nanos',
         input: '…\n  \n  Read it.\n- Send it.\n+ Send⟨U+200B⟩ it.',
     });
     expect(
-        describeTool(change, [], null, { ...before, shared: false, also: ['Ada', 'B\u200Bo'] })
+        describeTool(change, [], { skill: { ...before, shared: false, also: ['Ada', 'B\u200Bo'] } })
             .title,
     ).toBe('Change the skill “report”, also used by Ada, B⟨U+200B⟩o');
-    expect(describeTool(change, [], null, { ...before, shared: false }).title).toBe(
+    expect(describeTool(change, [], { skill: { ...before, shared: false } }).title).toBe(
         'Change the skill “report”',
     );
     expect(
-        describeTool(use('change_skill', { name: 'report', steps }), [], null, before).input,
+        describeTool(use('change_skill', { name: 'report', steps }), [], { skill: before }).input,
     ).toBe('Everything stays the same.');
     // Without what was there, all that was sent shows...
     expect(describeTool(change).input).toBe('Read it.\nSend⟨U+200B⟩ it.');

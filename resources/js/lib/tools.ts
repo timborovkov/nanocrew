@@ -2,7 +2,7 @@ import { languageOf } from '@/lib/highlight';
 import { reveal } from '@/lib/reveal';
 import { describeSchedules } from '@/lib/schedules';
 import { changedLines, skillNote, whoElse } from '@/lib/skills';
-import type { Entry, MemoryEntry, Service, SkillBefore, ToolUse } from '@/lib/types';
+import type { Entry, Question, Service, ToolUse } from '@/lib/types';
 
 const LINES_ON_SCREEN = 12;
 
@@ -27,6 +27,9 @@ export interface ToolView {
     screenshot?: number;
 }
 
+/** What's known about a call that waits for an answer. */
+type Asked = Partial<Pick<Question, 'entry' | 'skill' | 'request'>>;
+
 /** What a tool did for someone else, where its name alone wouldn't say much. */
 const FOR_OTHERS: Record<string, string> = {
     ask_nano: 'Message another nano',
@@ -38,9 +41,12 @@ const FOR_OTHERS: Record<string, string> = {
 export function describeTool(
     use: ToolUse,
     services: Service[] = [],
-    entry?: MemoryEntry | null,
-    skill?: SkillBefore | null,
+    { entry, skill, request }: Asked = {},
 ): ToolView {
+    if (use.offered) {
+        return { title: `Asked ${use.offered.person} to connect ${use.offered.name}` };
+    }
+
     if (use.private) {
         return { title: FOR_OTHERS[use.tool] ?? toolLabel(use.tool) };
     }
@@ -60,7 +66,7 @@ export function describeTool(
         return {
             title: `${service.name}: ${service.tool}`,
             call: service.call,
-            input: readable(use.arguments),
+            input: [request ?? requestOf(use), readable(use.arguments)].filter(Boolean).join('\n'),
             output: reveal(returned || plain),
         };
     }
@@ -199,6 +205,11 @@ export function describeTool(
                 title: `Save the picture at ${text('address')}`,
                 output: result.path ? workspacePath(reveal(asText(result.path))) : plain,
             };
+        case 'offer_app':
+            return {
+                title: `Offer to connect ${text('app')}`,
+                output: asText(result.note) || plain,
+            };
         case 'use_skill':
             return { title: `Load the skill “${text('name')}”`, output: use.failed ? plain : '' };
         case 'save_skill':
@@ -277,6 +288,19 @@ export function serviceCall(name: string, services: Service[]) {
         tool: toolLabel(name.slice(at + 2)),
         review: service?.to_review[name],
     };
+}
+
+/**
+ * What a call asked of an API, as it was kept with the answer. One that failed has it in its output, and
+ * the words for one that was denied are in `src/actions/approvals.rs`.
+ */
+function requestOf({ output, denied }: ToolUse): string | null {
+    const value = output?.value;
+    const [, request = ''] = denied
+        ? (/^Your owner said no to this\. It was: (.+)$/.exec(asText(value)) ?? [])
+        : ['', asText(asRecord(value).request)];
+
+    return request && reveal(request);
 }
 
 interface NamedCall {

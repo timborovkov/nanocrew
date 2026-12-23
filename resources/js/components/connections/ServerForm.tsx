@@ -3,7 +3,8 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 
 import NanoChoice from '@/components/connections/NanoChoice';
-import { ClientFields, SecretField } from '@/components/connections/SecretFields';
+import { ClientFields } from '@/components/connections/SecretFields';
+import WayInFields from '@/components/connections/WayInFields';
 import Choice from '@/components/Choice';
 import Field from '@/components/Field';
 import Problem from '@/components/Problem';
@@ -12,7 +13,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SIGN_IN_OPTIONS } from '@/lib/connections';
-import type { Access, Preset } from '@/lib/connections';
+import type { Access, App, Preset } from '@/lib/connections';
 
 interface Props {
     preset: Preset;
@@ -24,7 +25,7 @@ interface Props {
 
 /** Connects a server. */
 export default function ServerForm({ preset, redirectAddress, access, onClose }: Props) {
-    const custom = preset.id === 'custom';
+    const { app } = preset;
     const [onlyRead, setOnlyRead] = useState(true);
     const form = useServerForm(preset, access);
     const oauth = form.data.sign_in === 'oauth';
@@ -35,7 +36,7 @@ export default function ServerForm({ preset, redirectAddress, access, onClose }:
         form.transform(({ all_nanos, nano_ids, ...fields }) => ({
             ...fields,
             nano_ids: all_nanos ? null : nano_ids,
-            address: onlyRead && preset.readOnly ? preset.readOnly : fields.address,
+            address: onlyRead && app?.read_only ? app.read_only : fields.address,
         }));
         form.post('/settings/connections', { preserveScroll: true });
     }
@@ -43,20 +44,37 @@ export default function ServerForm({ preset, redirectAddress, access, onClose }:
     return (
         <form onSubmit={submit} className="space-y-4 rounded-xl border p-4">
             <h3 className="text-body font-medium">
-                {custom ? 'Connect a server' : `Connect ${preset.name}`}
+                {app ? `Connect ${app.name}` : 'Connect a server'}
             </h3>
+            {app && (
+                <p className="text-body-sm wrap-anywhere text-muted-foreground">
+                    At {onlyRead && app.read_only ? app.read_only : app.address}
+                </p>
+            )}
+            {preset.unchecked && (
+                <p className="text-body-sm">
+                    This one is from the public list, and Nanocrew hasn’t checked it. Only connect
+                    it if you know whose address this is.
+                </p>
+            )}
             {/* The names of well-known ones only matter for a second account... */}
-            {(custom || form.errors.name || form.data.name !== preset.name) && (
+            {(!app || form.errors.name || form.data.name !== preset.name) && (
                 <NameField form={form} />
             )}
-            {custom && <CustomFields form={form} />}
+            {!app && <CustomFields form={form} />}
             {oauth ? (
-                <OwnPage form={form} name={preset.name} redirectAddress={redirectAddress} />
+                <OwnPage form={form} app={app} redirectAddress={redirectAddress} />
             ) : (
-                <Secret form={form} />
+                <WayInFields
+                    signIn={form.data.sign_in}
+                    header_name={form.data.header_name}
+                    secret={form.data.secret}
+                    errors={form.errors}
+                    onChange={(field, value) => form.setData(field, value)}
+                />
             )}
-            {preset.tokenPage && <TokenPage page={preset.tokenPage} />}
-            {preset.readOnly && (
+            {app?.token_page && <TokenPage page={app.token_page} />}
+            {app?.read_only && (
                 <Label className="items-start gap-3 text-body font-normal">
                     <Checkbox checked={onlyRead} onCheckedChange={setOnlyRead} />
                     <span>
@@ -74,7 +92,7 @@ export default function ServerForm({ preset, redirectAddress, access, onClose }:
                     onChange={(chosen) => form.setData((fields) => ({ ...fields, ...chosen }))}
                 />
             </fieldset>
-            {!custom && <Problem text={form.errors.address ?? form.errors.sign_in} />}
+            {app && <Problem text={form.errors.address ?? form.errors.sign_in} />}
             <div className="flex gap-2">
                 <Button type="submit" disabled={form.processing}>
                     {submitLabel(form.processing, oauth)}
@@ -92,7 +110,7 @@ function useServerForm(preset: Preset, access: Access) {
         name: preset.name,
         address: preset.address,
         sign_in: preset.signIn,
-        header_name: '',
+        header_name: preset.headerName,
         secret: '',
         client_id: '',
         client_secret: '',
@@ -163,60 +181,25 @@ function CustomFields({ form: { data, setData, errors } }: { form: ServerFormSta
     );
 }
 
-/** The token or header, for a server that wants one. */
-function Secret({ form: { data, setData, errors } }: { form: ServerFormState }) {
-    if (data.sign_in === 'none') {
-        return null;
-    }
-
-    const header = data.sign_in === 'header';
-
-    return (
-        <>
-            {header && (
-                <Field label="Header name" error={errors.header_name}>
-                    {(control) => (
-                        <Input
-                            {...control}
-                            value={data.header_name}
-                            autoComplete="off"
-                            spellCheck={false}
-                            placeholder="X-Api-Key"
-                            maxLength={100}
-                            required
-                            onChange={(event) => setData('header_name', event.target.value)}
-                        />
-                    )}
-                </Field>
-            )}
-            <SecretField
-                label={header ? 'Header value' : 'Token'}
-                hint="Stored encrypted and only sent to this server. You can replace it, but not see it again."
-                value={data.secret}
-                error={errors.secret}
-                onChange={(value) => setData('secret', value)}
-            />
-        </>
-    );
-}
-
 interface OwnPageProps {
     form: ServerFormState;
-    name: string;
+    app?: App;
     redirectAddress: string;
 }
 
-function OwnPage({ form: { data, setData, errors }, name, redirectAddress }: OwnPageProps) {
-    const [ownApp, setOwnApp] = useState(false);
+function OwnPage({ form: { data, setData, errors }, app, redirectAddress }: OwnPageProps) {
+    const guide = app?.own_app;
+    const [ownApp, setOwnApp] = useState(Boolean(guide));
 
     return (
         <>
             <p className="text-body-sm text-muted-foreground">
-                You’ll sign in on {name ? `${name}’s` : 'the server’s'} own page and then come back
-                here.
+                You’ll sign in on {app ? `${app.name}’s` : 'the server’s'} own page and then come
+                back here.
             </p>
             {ownApp || errors.client_id ? (
                 <ClientFields
+                    guide={guide ? { name: app.name, address: guide } : undefined}
                     redirectAddress={redirectAddress}
                     clientId={data.client_id}
                     clientSecret={data.client_secret}
@@ -239,12 +222,12 @@ function TokenPage({ page }: { page: string }) {
         <p className="text-body-sm text-muted-foreground">
             Get a token from{' '}
             <a
-                href={`https://${page}`}
+                href={page}
                 target="_blank"
                 rel="noreferrer"
                 className="break-words text-link hover:underline"
             >
-                {page}
+                {page.replace('https://', '')}
             </a>
             . Give it access to only what your nanos need.
         </p>

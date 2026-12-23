@@ -920,7 +920,15 @@ fn answer(
     match (verdict, finding) {
         (Verdict::Refuse(reason), _) | (_, Finding::Refused(reason)) => Decision::reject(reason),
         _ if asked_about != version(standing, &call.tool) => Decision::reject(CHANGED_MEANWHILE),
-        (_, Finding::Asked(_)) if !approved => Decision::reject(TURNED_DOWN),
+        (_, Finding::Asked(_)) if !approved => {
+            let tool = standing.connected.get(&call.tool);
+
+            // The chat reads this again, in `requestOf` in `resources/js/lib/tools.ts`...
+            match tool.and_then(|tool| tool.request(&call.arguments)) {
+                Some(request) => Decision::reject(format!("{TURNED_DOWN} It was: {request}")),
+                None => Decision::reject(TURNED_DOWN),
+            }
+        }
         // A setting may have taken the tool away while the call waited, and then it can't run...
         _ if !offered => Decision::reject("You don't have this tool any more."),
         (Verdict::Ask, Finding::Allowed | Finding::Passed) | (Verdict::Review, Finding::Allowed) => {
@@ -936,6 +944,8 @@ pub struct Question {
     pub id: String,
     pub tool: String,
     pub arguments: Value,
+    /// What it asks of an API, as in `DELETE /pets/7`.
+    pub request: Option<String>,
     /// Why this one needs them, if there's more to say than that.
     pub reason: Option<String>,
     /// The memory entry it changes.
@@ -981,6 +991,7 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
             Some(Question {
                 outdated: is_connected(&call.tool) && now.is_none(),
                 lent: lent.is_some(),
+                request: now.as_ref().and_then(|tool| tool.request(&call.arguments)),
                 reason: reason.or_else(|| match &item?.finding {
                     Finding::Asked(reason) => reason.clone(),
                     _ => None,
