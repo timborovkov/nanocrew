@@ -3,6 +3,7 @@ use laravel::prelude::*;
 
 use crate::actions::{crew, models};
 use crate::models::User;
+use crate::services::own_sites;
 
 use super::is_shared_page;
 
@@ -16,6 +17,11 @@ impl inertia::Middleware for HandleInertiaRequests {
         }
 
         let user = request.user::<User>().await?;
+
+        if let Some(user) = &user {
+            own_sites::opened(user.id, &request.origin());
+        }
+
         let (crew, archived) = match &user {
             Some(user) => (crew::load(user).await?, crew::archived(user).await?),
             None => (Vec::new(), Vec::new()),

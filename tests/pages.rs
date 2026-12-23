@@ -717,6 +717,23 @@ async fn visits_are_not_counted_while_everyone_may_seem_the_same(app: Applicatio
 }
 
 #[laravel::test]
+async fn a_nanos_browser_reads_only_what_is_shared(app: Application) -> laravel::Result<()> {
+    let agent = format!("Chrome/150.0.0.0 {}/1", app::services::sandbox::BROWSER_MARK);
+    let (user, nano) = nano(false).await?;
+    let page = page(&nano, "Hello").await?;
+    let link = share(&app, &user, &page, true).await?;
+
+    app.get(&link).header("User-Agent", &agent).await.assert_ok();
+    app.get(format!("/pages/{}", page.id))
+        .acting_as(&user)
+        .header("User-Agent", &agent)
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_link_stays_on_what_its_owner_shared(app: Application) -> laravel::Result<()> {
     let _sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(false).await?;
