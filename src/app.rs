@@ -5,7 +5,7 @@ use laravel::validation::InvalidInput;
 use laravel::{Application, inertia, model};
 use serde_json::json;
 
-use crate::actions::{nanos, routine_runs, uploads, usage};
+use crate::actions::{members, nanos, routine_runs, uploads, usage};
 use crate::config::services::{Proxies, TrustedProxies};
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
@@ -64,6 +64,11 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(10.minutes(), nanos::remove_leftover_computers)
                 .name("remove-leftover-computers")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.minute(), members::clear_deleted)
+                .name("clear-deleted-spaces")
+                .immediately()
                 .when(|host| host.is_server());
         })
         .with_routing(|routing, _| {

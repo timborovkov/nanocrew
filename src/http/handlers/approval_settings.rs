@@ -20,7 +20,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         "Settings/Approvals",
         props! {
             accountApprovalMode => user.approval_mode,
-            approvalModel => models::approval_model(&user),
+            approvalModel => models::approval_model(&user).await?,
             approvalRules => approvals::rules(&user).await?,
             approvalTools => tools(),
             modelGroups => inertia::optional(async move || models::groups(user_id).await),

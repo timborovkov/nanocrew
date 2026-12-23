@@ -11,7 +11,7 @@ void createInertiaApp({
     serverHead: true,
     progress: { color: '#4d9bff' },
     layout: (name) => {
-        if (name === 'Error' || name.startsWith('Auth/')) {
+        if (name === 'Error' || name === 'Invite' || name.startsWith('Auth/')) {
             return undefined;
         }
 

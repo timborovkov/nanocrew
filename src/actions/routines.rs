@@ -285,6 +285,18 @@ pub async fn take_over(routine: &Routine, person: impl Into<Person>) -> laravel:
     announce(routine.nano_id).await
 }
 
+/// Give someone's routine to the owner of the space they leave. It stays paused until that person has
+/// looked at it. Call it in the transaction that takes them out.
+pub async fn inherit(mut routine: Routine, heir: Person) -> laravel::Result<()> {
+    hand_over(&mut routine, heir, laravel::now().timestamp()).await?;
+
+    update!(routine {
+        active: false,
+        next_run_at: None::<Timestamp>,
+    })
+    .await
+}
+
 /// Call it in a transaction. The words were someone else's, so they only count as this person's once
 /// they've checked or rewritten them. Whoever had the key of its webhook got it from someone else.
 async fn hand_over(routine: &mut Routine, person: Person, now: Timestamp) -> laravel::Result<()> {

@@ -271,6 +271,38 @@ pub async fn stop(nano: &Nano, person: impl Into<Person>) -> laravel::Result<()>
     start(nano).await
 }
 
+/// End everything a nano does or has left to do for this person, or for everyone. Call it in a
+/// transaction. If it says so, something is still running, and `Runner::stop` ends that afterwards.
+pub async fn end_all(nano: &Nano, person: Option<Person>) -> laravel::Result<bool> {
+    let mut is_running = false;
+
+    for run in unfinished(vec![nano.id]).await? {
+        if person.is_some_and(|person| Person::from(&run) != person) {
+            continue;
+        }
+
+        match run.status {
+            RunStatus::Running => {
+                Run::query().filter(Run::id.eq(run.id)).update().stopping(true).await?;
+                is_running = true;
+            }
+            RunStatus::Waiting => {
+                Transcript::load(nano).await?.decline_pending_calls(nano).await?;
+                finish(&run, nano, RunStatus::Stopped, None).await?;
+            }
+            // `finish` would also let go of what someone else's run has taken in...
+            _ => routine_runs::drop_from_queue(run).await?,
+        }
+    }
+
+    match person {
+        Some(person) => steering::let_go_of(nano, person).await?,
+        None => steering::let_go(nano).await?,
+    }
+
+    Ok(is_running)
+}
+
 /// Messages whose run ended before the nano read them, oldest first. Without a model, for example,
 /// a run fails before it gets that far.
 pub async fn held(nano: &Nano) -> laravel::Result<Vec<Run>> {

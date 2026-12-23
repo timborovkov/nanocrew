@@ -18,12 +18,15 @@ impl inertia::Middleware for HandleInertiaRequests {
             Some(user) => Some(shown(request, user).await?),
             None => None,
         };
-        let (crew, archived) = match &space {
-            Some(space) => (crew::load(space.id).await?, crew::archived(space.id).await?),
-            None => (Vec::new(), Vec::new()),
+        let (crew, archived) = match (&space, &user) {
+            (Some(space), Some(user)) => (crew::load(space.id, user).await?, crew::archived(space.id).await?),
+            _ => (Vec::new(), Vec::new()),
         };
 
-        let main_model = user.as_ref().map(models::main_model);
+        let main_model = match &user {
+            Some(user) => Some(models::main_model(user).await?),
+            None => None,
+        };
 
         let timezone = user.as_ref().and_then(|user| user.timezone.clone());
 
@@ -38,6 +41,11 @@ impl inertia::Middleware for HandleInertiaRequests {
             timezone => timezone,
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
         })
+    }
+
+    /// Going back must not show a space to whoever comes after someone who logged out.
+    fn configure(&self, config: inertia::Config) -> inertia::Config {
+        config.encrypt_history(true)
     }
 
     fn error_page(&self) -> Option<&str> {

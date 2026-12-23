@@ -1,0 +1,49 @@
+use laravel::prelude::*;
+use laravel::validation::invalid;
+use serde_json::{Value, json};
+
+use crate::actions::invites;
+use crate::http::handlers::invites as invited;
+use crate::models::{Space, SpaceInvite, SpaceInvitePolicy, SpacePolicy, User};
+
+#[laravel::input]
+#[validate(authorize(SpacePolicy::own, route))]
+pub struct NewInvite {
+    /// Where to send it, if email is set up.
+    #[validate(email, max_length(255))]
+    pub email: Option<String>,
+}
+
+/// Make a link that lets one person in.
+///
+/// It's in this answer and nowhere else. A redirect would have to leave it in the session.
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    space: Space,
+    Valid(input): Valid<NewInvite>,
+) -> laravel::Result<Json<Value>> {
+    if input.email.is_some() && !invites::can_send() {
+        invalid!("email" => "This server can't send email yet.");
+    }
+
+    let Some((id, token)) = invites::invite(&space, &user, input.email.clone()).await? else {
+        invalid!("email" => "There are 20 open invites already. Cancel one first.");
+    };
+
+    // After the #, so it never reaches a server's log, or another site as the page people came from...
+    let link = format!("{}#{token}", route!(invited::show)?);
+    let sent = match &input.email {
+        Some(email) => invites::send(&space, &user, email, link.clone()).await,
+        None => false,
+    };
+
+    Ok(Json(json!({ "id": id, "link": link, "sent": sent })))
+}
+
+pub async fn destroy(Authenticated(user): Authenticated<User>, invite: SpaceInvite) -> laravel::Result<Redirect> {
+    user.authorize(SpaceInvitePolicy::own, &invite).await?;
+
+    invites::cancel(invite).await?;
+
+    Ok(Redirect::back())
+}

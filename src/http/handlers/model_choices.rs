@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use crate::actions::nano_choices;
-use crate::ai::chosen_model::server_model;
+use crate::ai::chosen_model::server_model_for;
 use crate::http::handlers::{approval_settings, model_connections, nanos};
 use crate::models::{ModelConnection, ModelConnectionPolicy, Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
@@ -41,7 +41,7 @@ pub async fn approvals(
     Valid(input): Valid<ModelChoice>,
 ) -> laravel::Result<Redirect> {
     let (connection_id, model) = match (input.connection_id, &input.model) {
-        (None, Some(model)) if server_model().as_ref() == Some(model) => (None, Some(model.clone())),
+        (None, Some(model)) if server_model_for(&user).await?.as_ref() == Some(model) => (None, Some(model.clone())),
         (None, Some(_)) => invalid!(model => "The server doesn't have this model any more."),
         _ => read(&user, input).await?.unzip(),
     };

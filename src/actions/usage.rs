@@ -1,6 +1,6 @@
 //! What nanos used, and what that costs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
 use laravel::ai::{BoxedMiddleware, StepResponse, middleware_fn};
@@ -329,11 +329,18 @@ pub async fn report(user: &User, selection: Selection) -> laravel::Result<Report
         .into_iter()
         .map(|nano| (nano.id, nano.name))
         .collect();
-    let name = |row: &Row| {
-        names
-            .get(&row.nano_id)
-            .cloned()
-            .unwrap_or_else(|| format!("{} (deleted)", row.nano_name))
+    // One in a space they left is still there, but its name now is none of their business...
+    let there: BTreeSet<u64> = Nano::query()
+        .filter(Nano::id.is_in(rows.iter().map(|row| row.nano_id).collect::<BTreeSet<_>>()))
+        .get()
+        .await?
+        .into_iter()
+        .map(|nano| nano.id)
+        .collect();
+    let name = |row: &Row| match names.get(&row.nano_id) {
+        Some(name) => name.clone(),
+        None if there.contains(&row.nano_id) => row.nano_name.clone(),
+        None => format!("{} (deleted)", row.nano_name),
     };
 
     let mut nano_choices = BTreeMap::new();

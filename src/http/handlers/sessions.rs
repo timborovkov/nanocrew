@@ -3,8 +3,9 @@ use laravel::hash::Password;
 use laravel::inertia::{self, Inertia, Page, props};
 use laravel::prelude::*;
 use laravel::rate_limit::Limit;
+use laravel::session::Session;
 
-use crate::http::handlers::{nanos, registrations};
+use crate::http::handlers::{invites, nanos, registrations};
 use crate::models::User;
 
 #[laravel::input]
@@ -24,11 +25,16 @@ pub async fn create() -> laravel::Result<Page> {
     Ok(inertia::render("Auth/Login", props! { can_register }))
 }
 
-pub async fn store(auth: Auth<User>, form: Valid<Login>) -> laravel::Result<Redirect> {
+pub async fn store(auth: Auth<User>, session: Session, form: Valid<Login>) -> laravel::Result<Redirect> {
     auth.attempt(&form.email, &form.password)
         .remember(true)
         .throttle(Limit::per_minute(5))
         .await?;
+
+    // They were about to answer one, so that page comes first...
+    if invites::opened(&session).is_some() {
+        return Ok(redirect!(invites::show));
+    }
 
     Ok(Redirect::intended(nanos::index, ()))
 }

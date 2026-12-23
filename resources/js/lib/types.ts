@@ -21,6 +21,26 @@ export interface Space {
     role: 'owner' | 'member';
 }
 
+/** Someone in a space. */
+export interface SpacePerson {
+    id: number;
+    name: string;
+    /** Only for owners. */
+    email: string | null;
+    role: Space['role'];
+    is_you: boolean;
+    joined_at: string;
+}
+
+/** A link that nobody used yet. The link itself can't be shown again. */
+export interface OpenInvite {
+    id: number;
+    inviter: string;
+    email: string | null;
+    created_at: string;
+    expires_at: string;
+}
+
 /** A nano to choose, from any of someone's spaces. */
 export interface Pickable {
     id: number;

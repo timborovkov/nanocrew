@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::{previews, runs};
-use crate::models::{Color, Nano, Run, RunStatus};
+use crate::models::{Color, Nano, Person, Run, RunStatus};
 
 const PREVIEW_CHARS: usize = 120;
 
@@ -41,16 +41,17 @@ pub struct Archived {
 enum Status {
     Ready,
     Working,
+    /// For an answer from whoever is looking.
     Waiting,
 }
 
 impl Status {
-    fn of(nano_id: u64, unfinished: &[Run]) -> Self {
+    fn of(nano_id: u64, unfinished: &[Run], viewer: Person) -> Self {
         let mut runs = unfinished.iter().filter(|run| run.nano_id == nano_id).peekable();
 
         if runs.peek().is_none() {
             Self::Ready
-        } else if runs.any(|run| run.status == RunStatus::Waiting) {
+        } else if runs.any(|run| run.status == RunStatus::Waiting && Person::from(run) == viewer) {
             Self::Waiting
         } else {
             Self::Working
@@ -86,7 +87,8 @@ impl Latest {
     }
 }
 
-pub async fn load(space_id: u64) -> laravel::Result<Vec<Member>> {
+pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<Vec<Member>> {
+    let viewer = viewer.into();
     let nanos = Nano::query()
         .filter(Nano::space_id.eq(space_id))
         .filter(Nano::archived_at.is_null())
@@ -124,7 +126,7 @@ pub async fn load(space_id: u64) -> laravel::Result<Vec<Member>> {
                 role: nano.role,
                 color: nano.color,
                 glyph: nano.glyph,
-                status: Status::of(nano.id, &unfinished),
+                status: Status::of(nano.id, &unfinished, viewer),
                 at: latest.as_ref().map(|message| message.created_at),
                 preview: latest.map_or_else(String::new, |message| message.preview()),
             }

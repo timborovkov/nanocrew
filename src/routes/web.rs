@@ -1,26 +1,36 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::{LimitUploads, Timeout};
+use laravel::http::middleware::{LimitUploads, Throttle, Timeout};
 use laravel::prelude::*;
 
 use crate::actions::sign_ins;
 use crate::http::handlers::{
     approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computers, connection_checks,
-    connection_sign_ins, connection_tests, connection_tools, connections, feed, files, images, memories, messages,
-    model_choices, model_connections, nanos, registrations, routine_owners, routine_runs, routine_webhooks, routines,
-    screenshots, sessions, settings, shared_memories, stops, timezones, uploads, usage, vouches,
+    connection_sign_ins, connection_tests, connection_tools, connections, feed, files, images, invited_accounts,
+    invites, joins, memories, messages, model_choices, model_connections, nanos, open_spaces, registrations,
+    routine_owners, routine_runs, routine_webhooks, routines, screenshots, sessions, settings, shared_memories,
+    space_invites, space_members, spaces, stops, timezones, uploads, usage, vouches,
 };
 use crate::services::chatgpt::CALLBACK_PATH;
 
 pub fn routes(route: &mut Router) {
+    route.get("/invite", invites::show);
+    route
+        .post("/invite", invites::store)
+        .middleware(Throttle::per_minute(30).bucket("invites"));
+
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", sessions::create);
         route.post("/login", sessions::store);
         route.get("/register", registrations::create);
         route.post("/register", registrations::store);
+        route
+            .post("/invite/account", invited_accounts::store)
+            .middleware(Throttle::per_minute(10).bucket("invited-accounts"));
     });
 
     route.middleware(Authenticate).group(|route| {
         route.post("/logout", sessions::destroy);
+        route.post("/invite/join", joins::store);
 
         route.get("/", nanos::index);
         route.get("/nanos/new", nanos::create);
@@ -77,6 +87,17 @@ pub fn routes(route: &mut Router) {
         route.get("/settings/appearance", settings::appearance);
         route.get("/settings/memory", shared_memories::index);
         route.post("/spaces/{space}/memories", shared_memories::store);
+        route.get("/settings/space", spaces::index);
+        route.post("/spaces", spaces::store);
+        route.patch("/spaces/{space}", spaces::update);
+        route.delete("/spaces/{space}", spaces::destroy);
+        route.post("/spaces/{space}/open", open_spaces::store);
+        route
+            .post("/spaces/{space}/invites", space_invites::store)
+            .middleware(Throttle::per_hour(60).bucket("new-invites"));
+        route.delete("/invites/{space_invite}", space_invites::destroy);
+        route.put("/members/{space_member}/owner", space_members::update);
+        route.delete("/members/{space_member}", space_members::destroy);
         route.get("/settings/usage", usage::index);
         route.get("/settings/models", model_connections::index);
         route.post("/settings/models", model_connections::store);

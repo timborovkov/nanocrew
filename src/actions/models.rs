@@ -47,10 +47,10 @@ pub struct Choice {
     pub model: String,
 }
 
-pub fn main_model(user: &User) -> MainModel {
-    let server = chosen_model::server_model();
+pub async fn main_model(user: &User) -> laravel::Result<MainModel> {
+    let server = chosen_model::server_model_for(user).await?;
 
-    match user.model_connection_id.zip(user.model_name.clone()) {
+    Ok(match user.model_connection_id.zip(user.model_name.clone()) {
         Some((connection_id, name)) => MainModel {
             connection_id: Some(connection_id),
             name: Some(name),
@@ -61,22 +61,22 @@ pub fn main_model(user: &User) -> MainModel {
             name: server.clone(),
             server,
         },
-    }
+    })
 }
 
 /// The model that checks actions on Auto. Empty until someone picks one, and again when it's gone.
-pub fn approval_model(user: &User) -> MainModel {
-    let server = chosen_model::server_model();
+pub async fn approval_model(user: &User) -> laravel::Result<MainModel> {
+    let server = chosen_model::server_model_for(user).await?;
     let name = user
         .approval_model_name
         .clone()
         .filter(|name| user.approval_connection_id.is_some() || server.as_ref() == Some(name));
 
-    MainModel {
+    Ok(MainModel {
         connection_id: user.approval_connection_id,
         name,
         server,
-    }
+    })
 }
 
 pub async fn cards(user_id: u64) -> laravel::Result<Vec<ConnectionCard>> {

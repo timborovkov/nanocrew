@@ -111,6 +111,30 @@ pub async fn open(user: &User, space_id: u64) -> laravel::Result<()> {
     Ok(())
 }
 
+/// What the space is called that someone gets with their account.
+pub fn own_name(name: &str) -> String {
+    let start: String = name.chars().take(50).collect();
+
+    format!("{start}'s space")
+}
+
+/// Make a space with only this person in it.
+pub async fn create(name: &str, owner: &User) -> laravel::Result<Space> {
+    db::transaction(async |_tx| {
+        let space = create!(Space { name: name }).await?;
+
+        create!(SpaceMember {
+            space_id: space.id,
+            user_id: owner.id,
+            role: Role::Owner,
+        })
+        .await?;
+
+        Ok(space)
+    })
+    .await
+}
+
 /// Someone new.
 pub struct NewAccount<'a> {
     pub name: &'a str,
@@ -120,15 +144,13 @@ pub struct NewAccount<'a> {
 
 /// Create an account, and the space that's only that person's. Every account is made here.
 pub async fn create_account(account: NewAccount<'_>) -> laravel::Result<User> {
-    let start: String = account.name.chars().take(50).collect();
-
     create!(User {
         name: account.name,
         email: account.email,
         password: account.password,
         memberships: [SpaceMember {
             space: Space {
-                name: format!("{start}'s space")
+                name: own_name(account.name)
             },
             role: Role::Owner,
         }],

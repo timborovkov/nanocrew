@@ -7,6 +7,8 @@ pub mod connections;
 pub mod crew;
 pub mod deliveries;
 pub mod history;
+pub mod invites;
+pub mod members;
 pub mod memories;
 pub mod models;
 pub mod nano_choices;

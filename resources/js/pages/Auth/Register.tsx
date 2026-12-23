@@ -1,5 +1,6 @@
 import { Form, Link } from '@inertiajs/react';
 
+import AccountFields from '@/components/AccountFields';
 import AuthPage from '@/components/AuthPage';
 import Field from '@/components/Field';
 import { Button } from '@/components/ui/button';
@@ -13,53 +14,7 @@ export default function Register({ needs_code }: Props) {
             <Form action="/register" method="post" className="space-y-5">
                 {({ errors, processing }) => (
                     <>
-                        <Field label="Name" error={errors.name}>
-                            {(control) => (
-                                <Input
-                                    {...control}
-                                    name="name"
-                                    size="lg"
-                                    autoComplete="name"
-                                    required
-                                />
-                            )}
-                        </Field>
-                        <Field label="Email" error={errors.email}>
-                            {(control) => (
-                                <Input
-                                    {...control}
-                                    name="email"
-                                    type="email"
-                                    size="lg"
-                                    autoComplete="email"
-                                    required
-                                />
-                            )}
-                        </Field>
-                        <Field label="Password" error={errors.password}>
-                            {(control) => (
-                                <Input
-                                    {...control}
-                                    name="password"
-                                    type="password"
-                                    size="lg"
-                                    autoComplete="new-password"
-                                    required
-                                />
-                            )}
-                        </Field>
-                        <Field label="Password again">
-                            {(control) => (
-                                <Input
-                                    {...control}
-                                    name="password_confirmation"
-                                    type="password"
-                                    size="lg"
-                                    autoComplete="new-password"
-                                    required
-                                />
-                            )}
-                        </Field>
+                        <AccountFields errors={errors} />
                         {needs_code && (
                             <Field
                                 label="Sign-up code"

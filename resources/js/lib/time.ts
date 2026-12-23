@@ -14,6 +14,11 @@ export function shortTime(iso: string, now = new Date()): string {
     );
 }
 
+/** A day, for something a few days away. */
+export function shortDate(iso: string): string {
+    return new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'long' });
+}
+
 /** A date and time in full, but without the year, by the clock routines go by. */
 export function dateAndTime(iso: string, timezone: string | null): string {
     const timeZone = timezone ?? 'UTC';

@@ -647,7 +647,7 @@ async fn the_sidebar_does_not_show_an_instruction_as_a_message(app: Application)
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    let crew = serde_json::to_value(crew::load(space_of(&user)).await?)?;
+    let crew = serde_json::to_value(crew::load(space_of(&user), &user).await?)?;
     assert_eq!(crew[0]["preview"], "Routine started: News");
 
     routine_runs::stop(&routine).await?;

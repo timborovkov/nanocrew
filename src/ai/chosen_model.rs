@@ -7,6 +7,7 @@ use laravel::http::client::{self, ConnectionError};
 
 use crate::actions::usage::Meter;
 use crate::actions::{chatgpt, nano_choices};
+use crate::config::services::Registration;
 use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, User};
 use crate::services::addresses::Address;
 use crate::services::providers::{self, Access, Refusal};
@@ -44,17 +45,21 @@ impl ChosenModel {
             }
         };
 
-        let Some((connection_id, model)) = choice else {
-            return Ok(Self {
-                person,
-                connected: None,
-            });
-        };
+        if let Some((connection_id, model)) = choice
+            && let Some(connected) = Self::connected(person, connection_id, model).await?
+        {
+            return Ok(connected);
+        }
 
-        Ok(Self::connected(person, connection_id, model).await?.unwrap_or(Self {
+        // The server's own costs whoever set it up...
+        if !may_use_server(person).await? {
+            return Err(RunFailure::new(NO_MODEL, "this person may not use the server's model").into());
+        }
+
+        Ok(Self {
             person,
             connected: None,
-        }))
+        })
     }
 
     /// The model someone picked to check actions, or nothing if they haven't or it's gone. It's never
@@ -65,7 +70,7 @@ impl ChosenModel {
 
         match (user.approval_connection_id, user.approval_model_name) {
             (Some(connection_id), Some(model)) => Self::connected(person, connection_id, model).await,
-            (None, Some(model)) if server_model().as_ref() == Some(&model) => Ok(Some(Self {
+            (None, Some(model)) if server_model_for(person).await?.as_ref() == Some(&model) => Ok(Some(Self {
                 person,
                 connected: None,
             })),
@@ -207,6 +212,20 @@ pub async fn is_install_owner(user_id: u64) -> laravel::Result<bool> {
     let first = User::query().order_by(User::id.asc()).first().await?;
 
     Ok(first.is_some_and(|first| first.id == user_id))
+}
+
+/// Whether someone may use the server's own model: the person who set it up, and others if it's shared.
+async fn may_use_server(person: Person) -> laravel::Result<bool> {
+    Ok(laravel::config().section::<Registration>().shares_model || is_install_owner(person.id()).await?)
+}
+
+/// The model in `.env`, if this person may use it.
+pub async fn server_model_for(person: impl Into<Person>) -> laravel::Result<Option<String>> {
+    if may_use_server(person.into()).await? {
+        Ok(server_model())
+    } else {
+        Ok(None)
+    }
 }
 
 /// The model in `.env`, if it's ready to use.

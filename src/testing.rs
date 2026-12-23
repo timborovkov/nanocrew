@@ -22,6 +22,8 @@ pub fn configure_without_database() -> ApplicationBuilder {
         ("APP_DEBUG", "true"),
         ("ALLOW_REGISTRATION", "false"),
         ("SIGN_UP_CODE", ""),
+        // Most tests are about someone who works alone, whoever signed up first...
+        ("SHARE_SERVER_MODEL", "true"),
         ("BCRYPT_ROUNDS", "4"),
         ("BROADCAST_CONNECTION", "discard"),
         ("CACHE_STORE", "memory"),

@@ -221,7 +221,7 @@ pub async fn forget_due(routine_id: u64) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn drop_from_queue(mut run: Run) -> laravel::Result<()> {
+pub async fn drop_from_queue(mut run: Run) -> laravel::Result<()> {
     forget_webhook(&run).await?;
 
     update!(run {
