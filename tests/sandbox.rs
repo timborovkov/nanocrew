@@ -518,9 +518,9 @@ END
 perl /tmp/restless.pl >/dev/null 2>&1 &"#;
 
 #[tokio::test]
-#[ignore = "needs Docker and the browser's image"]
+#[ignore = "needs Docker and the computer's image"]
 async fn a_page_that_moves_on_never_gets_another_ones_address() -> laravel::Result<()> {
-    let sandbox = Sandbox::docker(config("nanocrew-browser", "512m", 20));
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "512m", 20));
     let name = new_name();
     sandbox.run(&name, RESTLESS).await?;
 
