@@ -41,8 +41,8 @@ const MAX_RECONNECTS: u32 = 5;
 /// the next part waits until it's been read. A multiple of 3, so its Base64 has no padding.
 const PART_BYTES: usize = 3 * 1024 * 1024;
 const PART_CHARS: usize = PART_BYTES / 3 * 4;
-/// Railway takes 256 KiB, and the rest of the request needs some of it.
-const MAX_COMMAND_BYTES: usize = 250 * 1024;
+/// Linux takes less than this in one argument, and Railway takes 256 KiB for the whole request.
+const MAX_COMMAND_BYTES: usize = 128 * 1024;
 /// How long a command that stopped taking its input has to say why.
 const LAST_WORDS: Duration = Duration::from_secs(5);
 const INPUT_PART_BYTES: usize = 4 * 1024 * 1024;
@@ -469,9 +469,9 @@ impl Railway {
                 "kind": "sandbox",
                 "scope": "shell",
             }))
-            .ensure_successful()
             .await
-            .map_err(unavailable)?
+            .map_err(unavailable)
+            .and_then(successful)?
             .json()
             .map_err(|_| unreadable())?;
         let until = Instant::now() + Duration::from_secs(gateway.expires_in_sec.saturating_sub(60));
@@ -492,26 +492,31 @@ impl Railway {
             .await
             .map_err(unavailable)?;
 
-        if response.failed() {
-            if response.status() == 401 {
-                self.machine(name).lock().await.gateway = None;
-            }
-
-            return Err(unavailable(format!("Railway answered {}", response.status())));
+        if response.status() == 401 {
+            self.machine(name).lock().await.gateway = None;
         }
 
-        Ok(response)
+        successful(response)
     }
 }
 
 fn bash(script: &str) -> laravel::Result<String> {
     let command = format!("bash -c {}", quote(script));
 
-    if command.len() > MAX_COMMAND_BYTES {
+    if command.len() >= MAX_COMMAND_BYTES {
         return Err(unavailable("the command is too long, so put it in a file first"));
     }
 
     Ok(command)
+}
+
+/// Its status is all that's said about a refusal.
+fn successful(response: Response) -> laravel::Result<Response> {
+    if response.failed() {
+        return Err(unavailable(format!("Railway answered {}", response.status())));
+    }
+
+    Ok(response)
 }
 
 /// Never says what was in the answer, because it can hold a token.
@@ -651,6 +656,10 @@ impl Call {
             .await
             .map_err(unavailable)?;
 
+        if response.status() == 401 {
+            self.railway.machine(&self.name).lock().await.gateway = None;
+        }
+
         if !response.successful() {
             return Err(unavailable(format!("Railway answered {}", response.status())));
         }
@@ -767,6 +776,8 @@ mod tests {
     fn a_command_too_long_for_railway_is_refused() {
         assert_eq!(bash("it's").ok().as_deref(), Some(r"bash -c 'it'\''s'"));
         assert!(bash(&"'".repeat(100_000)).is_err());
+        assert!(bash(&"a".repeat(127 * 1024)).is_ok());
+        assert!(bash(&"a".repeat(128 * 1024)).is_err());
     }
 
     #[test]
