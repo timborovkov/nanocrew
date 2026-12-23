@@ -1201,6 +1201,49 @@ async fn what_a_step_had_done_already_moves_with_it(app: Application) -> laravel
     Ok(())
 }
 
+#[laravel::test]
+async fn what_a_step_gets_for_an_answer_says_whose_it_is(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+
+    for has_message in [true, false] {
+        let (user, nano) = nano().await?;
+        let (_http, _) = provider(vec![runs_command("ls"), says("Hi.")]);
+        app.post(format!("/nanos/{}/routines", nano.id))
+            .acting_as(&user)
+            .json(json!({ "name": "Files", "instruction": "Look.", "when": { "kind": "manual" } }))
+            .await
+            .assert_redirect();
+        let routine = routines::of(nano.id).await?.pop().expect("a routine");
+        routine_runs::start(&routine).await?;
+        settle(&nano).await?;
+        let run = Run::query().filter(Run::nano_id.eq(nano.id)).first_or_fail().await?;
+
+        let results = async || {
+            let mut rows = rows(&nano).await?;
+            rows.retain(|(message, _)| message["role"] == "tool");
+            Ok::<_, laravel::Error>(rows)
+        };
+        let is_its_own = |rows: &[(Value, Value)]| {
+            assert_eq!(rows.len(), 1, "{rows:#?}");
+            assert_eq!(rows[0].1["run_id"], run.id, "{rows:#?}");
+            assert_eq!(rows[0].1["routine"], "Files", "{rows:#?}");
+        };
+
+        if has_message {
+            say(&nano, "Hello").await?;
+            is_its_own(&results().await?);
+        }
+
+        app.post(format!("/nanos/{}/archive", nano.id))
+            .acting_as(&user)
+            .await
+            .assert_redirect();
+        is_its_own(&results().await?);
+    }
+
+    Ok(())
+}
+
 /// Note that a run was told about a tool nobody has looked at.
 async fn tell_about_a_tool(nano: &Nano, run: &Run) -> laravel::Result<()> {
     db::query!(

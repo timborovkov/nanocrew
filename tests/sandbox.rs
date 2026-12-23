@@ -482,29 +482,22 @@ async fn stopping_never_hangs_when_something_starts_meanwhile() -> laravel::Resu
     let name = new_name();
     sandbox.run(&name, "true").await?;
 
-    let stops = async {
-        for _ in 0..12 {
-            sandbox.interrupt(&name).await?;
-        }
-
-        Ok::<_, laravel::Error>(())
-    };
-    // Those that were cut off fail, and the next one starts it again at once...
-    let commands = async {
+    // Not through the sandbox, which wouldn't start it before it has stopped...
+    let start_again = || async {
         loop {
-            let _ = sandbox.run(&name, "true").await;
+            let _ = tokio::process::Command::new("docker")
+                .args(["start", &name])
+                .output()
+                .await;
         }
     };
-    let rounds = async {
-        tokio::select! {
-            stopped = stops => stopped,
-            () = commands => Ok(()),
-        }
+    let stopped = tokio::select! {
+        stopped = tokio::time::timeout(Duration::from_secs(30), sandbox.interrupt(&name)) => stopped,
+        () = async { tokio::join!(start_again(), start_again(), start_again()); } => unreachable!("they never end"),
     };
-    let done = tokio::time::timeout(Duration::from_secs(40), rounds).await;
     let after = sandbox.run(&name, "true").await;
     sandbox.destroy(&name).await?;
-    done.expect("stopping hung")?;
+    stopped.expect("stopping hung")?;
     after?;
 
     Ok(())
