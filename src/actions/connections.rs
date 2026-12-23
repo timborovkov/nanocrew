@@ -280,6 +280,19 @@ pub async fn usable_tools(server: &McpServer) -> laravel::Result<Vec<McpTool>> {
     Ok(tools_of(server).await?.into_iter().filter(McpTool::is_usable).collect())
 }
 
+/// The servers a nano may use when it works for this person.
+pub async fn usable_servers(nano: &Nano, person: Person) -> laravel::Result<HashSet<u64>> {
+    let mut usable = HashSet::new();
+
+    for server in servers(person).await? {
+        if may_use(nano, person, &server).await? {
+            usable.insert(server.id);
+        }
+    }
+
+    Ok(usable)
+}
+
 /// What this person's connections have for a nano now, by the name models use, blocked tools included.
 /// `Standing::decide` says which of them it may use.
 pub async fn connected_tools(nano: &Nano, person: impl Into<Person>) -> laravel::Result<HashMap<String, Connected>> {
@@ -314,6 +327,7 @@ pub fn connected_tool(server: &McpServer, tool: &McpTool) -> Connected {
         rule: tool.rule,
         review: tool.review(),
         is_news: false,
+        lent_to: None,
     }
 }
 

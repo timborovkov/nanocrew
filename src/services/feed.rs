@@ -25,7 +25,12 @@ pub enum FeedEvent {
     /// Something all of a person's nanos share was saved.
     SharedChanged,
     /// What a nano is writing right now, before it's saved.
-    Draft { nano_id: u64, draft: Draft },
+    Draft {
+        nano_id: u64,
+        /// The group it writes in, or None for its own chat.
+        group_id: Option<u64>,
+        draft: Draft,
+    },
 }
 
 impl Feed {

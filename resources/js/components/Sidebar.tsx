@@ -1,19 +1,29 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import {
     ArchiveRestoreIcon,
+    BotIcon,
     ChevronRightIcon,
     LogOutIcon,
     PlugIcon,
     PlusIcon,
     SettingsIcon,
+    UsersIcon,
 } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import Glyph from '@/components/Glyph';
+import GroupFace from '@/components/groups/GroupFace';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { forgetDrafts } from '@/lib/drafts';
 import { shortTime } from '@/lib/time';
-import type { Archived, Member, SharedProps } from '@/lib/types';
+import type { Archived, ListedGroup, Member, SharedProps, Status } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 const iconLink = cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'text-muted-foreground');
@@ -38,14 +48,31 @@ export default function Sidebar({ className }: { className?: string }) {
                 >
                     {props.appName}
                 </Link>
-                <Link href="/nanos/new" aria-label="New nano" className={iconLink}>
-                    <PlusIcon />
-                </Link>
+                <DropdownMenu>
+                    <DropdownMenuTrigger aria-label="Create" className={iconLink}>
+                        <PlusIcon />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-40">
+                        <DropdownMenuItem onClick={() => router.visit('/nanos/new')}>
+                            <BotIcon />
+                            New nano
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => router.visit('/groups/new')}>
+                            <UsersIcon />
+                            New group
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
             </header>
             <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
                 {props.crew.map((member) => (
                     <li key={member.id}>
                         <Row member={member} selected={path === `/nanos/${member.id}`} />
+                    </li>
+                ))}
+                {props.groups.map((group) => (
+                    <li key={`group-${group.id}`}>
+                        <GroupRow group={group} selected={path === `/groups/${group.id}`} />
                     </li>
                 ))}
                 {props.crew.length === 0 && (
@@ -128,42 +155,78 @@ const activity = {
     ready: '',
     working: 'Working',
     waiting: 'Needs your OK',
+    takeover: 'Needs you',
 };
 
 function Row({ member, selected }: { member: Member; selected: boolean }) {
     return (
-        <Link
+        <RowLink
             href={`/nanos/${member.id}`}
+            selected={selected}
+            face={
+                <Glyph
+                    seed={member.glyph}
+                    color={member.color}
+                    className="size-8"
+                    busy={member.status === 'working'}
+                />
+            }
+            name={member.name}
+            at={member.at}
+            status={member.status}
+            preview={member.preview || member.role || 'Say hello'}
+        />
+    );
+}
+
+function GroupRow({ group, selected }: { group: ListedGroup; selected: boolean }) {
+    return (
+        <RowLink
+            href={`/groups/${group.id}`}
+            selected={selected}
+            face={<GroupFace members={group.members} busy={group.working} />}
+            name={group.name}
+            at={group.at}
+            status={group.status}
+            preview={group.preview || group.members.map(({ name }) => name).join(', ')}
+        />
+    );
+}
+
+interface RowLinkProps {
+    href: string;
+    selected: boolean;
+    face: ReactNode;
+    name: string;
+    at: string | null;
+    status: Status;
+    preview: string;
+}
+
+function RowLink({ href, selected, face, name, at, status, preview }: RowLinkProps) {
+    return (
+        <Link
+            href={href}
             aria-current={selected ? 'page' : undefined}
             className="flex items-center gap-3 rounded-lg px-2.5 py-2 outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent"
         >
-            <Glyph
-                seed={member.glyph}
-                color={member.color}
-                className="size-8"
-                busy={member.status === 'working'}
-            />
+            {face}
             <span className="min-w-0 flex-1">
                 <span className="flex items-baseline gap-2">
-                    <span className="min-w-0 flex-1 truncate text-body font-medium">
-                        {member.name}
-                    </span>
-                    {member.at && (
-                        <time
-                            dateTime={member.at}
-                            className="shrink-0 text-label text-muted-foreground"
-                        >
-                            {shortTime(member.at)}
+                    <span className="min-w-0 flex-1 truncate text-body font-medium">{name}</span>
+                    {at && (
+                        <time dateTime={at} className="shrink-0 text-label text-muted-foreground">
+                            {shortTime(at)}
                         </time>
                     )}
                 </span>
                 <span
                     className={cn('block truncate text-body-sm text-muted-foreground', {
-                        'text-status-working': member.status === 'working',
-                        'text-warning': member.status === 'waiting',
+                        'text-status-working': status === 'working',
+                        'text-warning': status === 'waiting' || status === 'takeover',
                     })}
                 >
-                    {activity[member.status] || member.preview || member.role || 'Say hello'}
+                    {activity[status] || preview}
                 </span>
             </span>
         </Link>

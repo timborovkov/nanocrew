@@ -1,0 +1,309 @@
+[
+    {
+        "name": "a name in any case",
+        "text": "Hey @pip, look",
+        "picked": [],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": [1]
+    },
+    {
+        "name": "two names",
+        "text": "@Pip and @Scout",
+        "picked": [2],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": [1, 2]
+    },
+    {
+        "name": "the longest name wins",
+        "text": "@Pip Junior go",
+        "picked": [],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": [4]
+    },
+    {
+        "name": "unless it goes on",
+        "text": "@Pip Juniors go",
+        "picked": [],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": [1]
+    },
+    {
+        "name": "a shared name is for the picked one",
+        "text": "@Scout",
+        "picked": [3],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": [3]
+    },
+    {
+        "name": "or for both",
+        "text": "@Scout",
+        "picked": [],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": [2, 3]
+    },
+    {
+        "name": "a pick that was deleted from the text",
+        "text": "@Scout",
+        "picked": [1],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": [2, 3]
+    },
+    {
+        "name": "everyone",
+        "text": "@everyone hi",
+        "picked": [],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": "everyone"
+    },
+    {
+        "name": "all",
+        "text": "Hi @All!",
+        "picked": [],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": "everyone"
+    },
+    {
+        "name": "a nano called All",
+        "text": "Hi @all!",
+        "picked": [],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"],
+            [5, "All"]
+        ],
+        "to": [5]
+    },
+    {
+        "name": "a name without an @",
+        "text": "Pip, look",
+        "picked": [1],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": null
+    },
+    {
+        "name": "an email address",
+        "text": "mail me@pip.com",
+        "picked": [1],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": null
+    },
+    {
+        "name": "a longer word",
+        "text": "@Pipette",
+        "picked": [1],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": null
+    },
+    {
+        "name": "only an @",
+        "text": "@",
+        "picked": [1],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": null
+    },
+    {
+        "name": "a word that starts with all",
+        "text": "@allow it",
+        "picked": [1],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": null
+    },
+    {
+        "name": "a capital sigma is not a final one",
+        "text": "@Al ΝΊΚΟΣ go",
+        "picked": [],
+        "members": [
+            [1, "Al"],
+            [2, "Al Νίκος"]
+        ],
+        "to": [1]
+    },
+    {
+        "name": "the same final sigma",
+        "text": "@al νίκος go",
+        "picked": [],
+        "members": [
+            [1, "Al"],
+            [2, "Al Νίκος"]
+        ],
+        "to": [2]
+    },
+    {
+        "name": "a Hindi vowel sign goes on",
+        "text": "@राम and @रामा",
+        "picked": [],
+        "members": [
+            [1, "राम"],
+            [2, "सीता"]
+        ],
+        "to": [1]
+    },
+    {
+        "name": "only the longer Hindi word",
+        "text": "@रामा",
+        "picked": [],
+        "members": [
+            [1, "राम"],
+            [2, "सीता"]
+        ],
+        "to": null
+    },
+    {
+        "name": "an Arabic vowel sign goes on",
+        "text": "@علٌ",
+        "picked": [],
+        "members": [[1, "عل"]],
+        "to": null
+    },
+    {
+        "name": "a Thai vowel sign goes on",
+        "text": "@สมั",
+        "picked": [],
+        "members": [[1, "สม"]],
+        "to": null
+    },
+    {
+        "name": "a circled letter goes on",
+        "text": "@PipⒶ",
+        "picked": [],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": null
+    },
+    {
+        "name": "a circled letter before the @",
+        "text": "Ⓐ@Pip",
+        "picked": [],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": null
+    },
+    {
+        "name": "a letter outside the basic plane before the @",
+        "text": "𝒜@Pip",
+        "picked": [],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": null
+    },
+    {
+        "name": "a combining accent does not go on",
+        "text": "@Piṕ",
+        "picked": [],
+        "members": [
+            [1, "Pip"],
+            [2, "Scout"],
+            [3, "Scout"],
+            [4, "Pip Junior"]
+        ],
+        "to": [1]
+    },
+    {
+        "name": "a dotted capital I",
+        "text": "@İpek",
+        "picked": [],
+        "members": [[1, "İpek"]],
+        "to": [1]
+    },
+    {
+        "name": "a plain i is another letter",
+        "text": "@ipek",
+        "picked": [],
+        "members": [[1, "İpek"]],
+        "to": null
+    },
+    {
+        "name": "an emoji in the name",
+        "text": "Hi @bo🙂!",
+        "picked": [],
+        "members": [
+            [1, "Bo🙂"],
+            [2, "Bo"]
+        ],
+        "to": [1]
+    }
+]

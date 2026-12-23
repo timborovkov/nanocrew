@@ -17,7 +17,7 @@ import type { Ending, OpenScreen } from '@/lib/screen';
 import type { Nano } from '@/lib/types';
 
 interface Props {
-    nano: Nano;
+    nano: Pick<Nano, 'id' | 'name'>;
     /** What the nano wants done, if it asked. */
     request?: string;
     variant?: ComponentProps<typeof Button>['variant'];

@@ -1,10 +1,10 @@
-use laravel::db;
+use laravel::db::{self, Json};
 use laravel::model::{create, update};
 use laravel::time::tz::TimeZone;
 use laravel::time::{SignedDuration, Timestamp};
 
 use crate::actions::{routine_runs, webhooks};
-use crate::models::{BadSchedule, MIN_MINUTES, Nano, Person, Routine, Schedule, User, When};
+use crate::models::{BadSchedule, MIN_MINUTES, Nano, OnBehalf, Person, Routine, Schedule, User, When};
 use crate::services::feed::Feed;
 
 /// How many routines one nano can have. Reminders that are over don't count.
@@ -17,7 +17,7 @@ const MAX_OVER: usize = 10;
 pub const GAP: SignedDuration = SignedDuration::from_mins(MIN_MINUTES as i64);
 
 /// Who saves a routine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Author {
     Owner,
     Nano {
@@ -27,15 +27,17 @@ pub enum Author {
         after_outside: bool,
         /// Its owner saw exactly this and said yes.
         approved: bool,
+        /// Because another nano asked for it.
+        on_behalf: Option<OnBehalf>,
     },
 }
 
 impl Author {
-    fn is_nano(self) -> bool {
+    fn is_nano(&self) -> bool {
         matches!(self, Self::Nano { .. })
     }
 
-    fn is_marked(self) -> bool {
+    fn is_marked(&self) -> bool {
         matches!(
             self,
             Self::Nano {
@@ -48,11 +50,26 @@ impl Author {
 
     /// Whether a text is marked once they've rewritten it. Whatever a nano makes of one from outside
     /// still comes from there, until the owner writes it or says yes to it.
-    fn marks(self, was_marked: bool) -> bool {
+    fn marks(&self, was_marked: bool) -> bool {
         self.is_marked() || was_marked && matches!(self, Self::Nano { approved: false, .. })
     }
 
-    fn in_routine(self) -> bool {
+    /// Who a routine is for once they've changed it. The owner makes it their own with new words.
+    fn keeps(self, on_behalf: Option<Json<OnBehalf>>, is_rewritten: bool) -> Option<Json<OnBehalf>> {
+        match self {
+            Self::Owner => on_behalf.filter(|_| !is_rewritten),
+            Self::Nano { on_behalf: now, .. } => match (now, on_behalf) {
+                // Whoever asked last shaped it last, but nobody makes it freer than it was...
+                (Some(now), Some(before)) => Some(Json(OnBehalf {
+                    mode: now.mode.stricter(before.mode),
+                    ..now
+                })),
+                (now, before) => now.map(Json).or(before),
+            },
+        }
+    }
+
+    fn in_routine(&self) -> bool {
         matches!(self, Self::Nano { in_routine: true, .. })
     }
 }
@@ -109,7 +126,7 @@ pub async fn add(
             Err(refused) => return Ok(Saved::Refused(refused)),
         };
         let archived = Nano::find_or_fail(nano.id).await?.archived_at.is_some();
-        let next = match first_time(&schedule, &zone, now, by, nano.id, None).await? {
+        let next = match first_time(&schedule, &zone, now, &by, nano.id, None).await? {
             Ok(next) => next.filter(|_| !archived),
             Err(refused) => return Ok(Saved::Refused(refused)),
         };
@@ -128,6 +145,7 @@ pub async fn add(
             named_after_outside: by.is_marked(),
             next_run_at: next,
             planned_by_run: by.in_routine(),
+            on_behalf: by.keeps(None, true),
             schedule: schedule,
             active: true,
         })
@@ -175,7 +193,7 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
         let next = if !active || archived {
             None
         } else if planned {
-            match first_time(&schedule, &zone, now, by, routine.nano_id, Some(routine.id)).await? {
+            match first_time(&schedule, &zone, now, &by, routine.nano_id, Some(routine.id)).await? {
                 Ok(next) => next,
                 Err(refused) => return Ok(Saved::Refused(refused)),
             }
@@ -205,6 +223,9 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
         } else {
             routine.planned_by_run
         };
+        let on_behalf = by
+            .clone()
+            .keeps(routine.on_behalf.clone(), instruction != routine.instruction);
         let failures = if resumed { 0 } else { routine.failures };
         let to_telegram = change.to_telegram.unwrap_or(routine.to_telegram);
         let moved = routine.schedule.is_once() && schedule != routine.schedule;
@@ -219,6 +240,7 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
             active: active,
             next_run_at: next,
             planned_by_run: by_run,
+            on_behalf: on_behalf,
             failures: failures,
             to_telegram: to_telegram,
         })
@@ -243,7 +265,7 @@ pub async fn change(routine: &Routine, change: &Change, by: Author) -> laravel::
     Ok(saved)
 }
 
-/// Take a routine's mark away, now that its owner says it looks right. That only counts for what they
+/// Take a routine's marks away, now that its owner says it looks right. That only counts for what they
 /// saw, so it returns false if it says something else by now.
 pub async fn vouch(routine: &Routine, name: &str, instruction: &str) -> laravel::Result<bool> {
     let vouched = db::transaction(async |_tx| {
@@ -256,6 +278,7 @@ pub async fn vouch(routine: &Routine, name: &str, instruction: &str) -> laravel:
         update!(routine {
             written_after_outside: false,
             named_after_outside: false,
+            on_behalf: None::<Json<OnBehalf>>,
         })
         .await?;
         routine_runs::revise(&routine).await?;
@@ -277,7 +300,7 @@ async fn first_time(
     schedule: &Schedule,
     zone: &TimeZone,
     now: Timestamp,
-    by: Author,
+    by: &Author,
     nano_id: u64,
     routine_id: Option<u64>,
 ) -> laravel::Result<Result<Option<Timestamp>, BadSchedule>> {

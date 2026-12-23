@@ -1,15 +1,23 @@
+use std::collections::HashMap;
+
 use laravel::time::SignedDuration;
 
+use crate::actions::delegation::Errand;
 use crate::actions::telegram::{self, cards, replies};
-use crate::actions::{previews, push};
-use crate::models::{Nano, Notify, Routine, Run, RunStatus, TelegramAccount, Trigger, User};
+use crate::actions::{delegation, previews, push};
+use crate::models::{
+    ChatId, Group, GroupMessage, Nano, Notify, Person, Routine, Run, RunStatus, TelegramAccount, Trigger, User,
+};
 use crate::services::telegram::format::Rich;
 use crate::services::watchers::Watchers;
 
-/// From how long on work counts as a long task, waiting included.
+/// From how long on work counts as a long task.
 const LONG: SignedDuration = SignedDuration::from_mins(1);
 
 const PREVIEW_CHARS: usize = 280;
+
+const LIMITED: &str = "A nano reached its limit, so it may not be done.";
+const FAILED: &str = "A nano couldn’t finish.";
 
 /// A run waits for its owner. Call it in the transaction that makes it wait.
 pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
@@ -23,7 +31,7 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
         return cards::ask(account, &run, nano, false).await;
     }
 
-    if nano.notify == Notify::Nothing || is_open(nano).await? {
+    if nano.notify == Notify::Nothing || is_open(run.chat()).await? {
         return Ok(());
     }
 
@@ -37,15 +45,20 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
         "A nano needs your answer.".to_owned()
     } else {
         let asked = cards::questions(&run, nano).await?;
+        let asked = asked.iter().map(cards::name).collect::<Vec<_>>().join(", ");
 
-        shorten(&asked.iter().map(cards::name).collect::<Vec<_>>().join(", "))
+        shorten(&match Errand::of(&run).await? {
+            Some(errand) => format!("{asked}, for {}", errand.from),
+            None => asked,
+        })
     };
 
     push::queue(
         &run,
         nano,
+        run.chat(),
         &push::Notice {
-            title: title(nano, "needs your answer", is_private),
+            title: title(&name_in(nano, run.group_id).await?, "needs your answer", is_private),
             body,
             tag: "asked",
         },
@@ -55,6 +68,9 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
 
 /// A run is over. Call it last in the transaction that ends it, because by then it's clear which
 /// messages it answered.
+///
+/// What one request led to is told once, when all of it is done, in the chat where it began. What a
+/// nano did for another is part of that one's answer.
 pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str>) -> laravel::Result<()> {
     let account = reachable(run).await?;
 
@@ -64,15 +80,33 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
         return Ok(());
     }
 
-    if status == RunStatus::Stopped {
+    if status == RunStatus::Stopped || run.exchange_id.is_some() || delegation::goes_on(&run.chain).await? {
         return Ok(());
     }
 
-    let (error, note) = if status == RunStatus::Completed {
+    let (failure, note) = if status == RunStatus::Completed {
         (None, error)
     } else {
         (error, None)
     };
+    let first = delegation::beginning(run).await?;
+
+    match run.group_id {
+        Some(group_id) => group_done(&first, group_id, nano, account, failure).await,
+        None => nano_done(run, &first, nano, account, failure, note).await,
+    }
+}
+
+/// Tell about work in a nano's own chat, which began with `first`. It failed, or there may be something
+/// to note about how it went.
+async fn nano_done(
+    run: &Run,
+    first: &Run,
+    nano: &Nano,
+    account: Option<TelegramAccount>,
+    error: Option<&str>,
+    note: Option<&str>,
+) -> laravel::Result<()> {
     let came_to = match error {
         Some(error) => error.to_owned(),
         None => replies::said(nano, run.id, 0)
@@ -84,12 +118,12 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
     let reached_limit = run.reached_limit && error.is_none();
     let sent_on = match &account {
         Some(account) => {
-            reports_to_telegram(run).await? && !came_to.is_empty() && {
+            reports_to_telegram(first).await? && !came_to.is_empty() && {
                 let mut text = Rich::default();
                 text.push_bold(&format!(
                     "{}: {}{}",
                     nano.name,
-                    run.routine_name.as_deref().unwrap_or("Routine"),
+                    first.routine_name.as_deref().unwrap_or("Routine"),
                     if reached_limit { " (reached its limit)" } else { "" }
                 ));
                 text.push("\n");
@@ -97,7 +131,7 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
                 if let Some(note) = note {
                     text.push(&format!("\n\n{note}"));
                 }
-                replies::send(account, nano, &text).await?;
+                replies::send(account, nano, run.chat(), &text).await?;
                 replies::send_pages(account, nano, run.id, 0).await?;
 
                 true
@@ -106,52 +140,151 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
         None => false,
     };
 
-    let is_routine = run.trigger == Trigger::Routine;
-    let is_long = laravel::now().timestamp().duration_since(run.created_at) >= LONG;
+    let is_routine = first.trigger == Trigger::Routine;
 
-    if nano.notify != Notify::Everything || !(is_routine || is_long) || is_open(nano).await? {
+    if nano.notify != Notify::Everything || !(is_routine || is_long(first)) {
         return Ok(());
     }
 
-    let is_private = User::find_or_fail(run.user_id).await?.private_notifications;
-    let what = match (is_routine, error) {
-        (true, None) if reached_limit => "A routine reached its limit, so it may not be done.",
-        (false, None) if reached_limit => "A nano reached its limit, so it may not be done.",
-        (true, None) => "A routine has something for you.",
-        (true, Some(_)) => "A routine failed.",
-        (false, None) => "A nano is done.",
-        (false, Some(_)) => "A nano couldn’t finish.",
+    let done = Done {
+        chat: run.chat(),
+        name: nano.name.clone(),
+        what: match (&first.routine_name, error) {
+            (Some(name), None) if reached_limit => format!("{name} (reached its limit)"),
+            (Some(name), _) => name.clone(),
+            (None, None) if reached_limit => "reached its limit".to_owned(),
+            (None, None) => "done".to_owned(),
+            (None, Some(_)) => "couldn’t finish".to_owned(),
+        },
+        plainly: match (is_routine, error) {
+            (true, None) if reached_limit => "A routine reached its limit, so it may not be done.",
+            (false, None) if reached_limit => LIMITED,
+            (true, None) => "A routine has something for you.",
+            (true, Some(_)) => "A routine failed.",
+            (false, None) => "A nano is done.",
+            (false, Some(_)) => FAILED,
+        },
+        came_to,
     };
-    let ended = match (&run.routine_name, error) {
-        (Some(name), None) if reached_limit => format!("{name} (reached its limit)"),
-        (Some(name), _) => name.clone(),
-        (None, None) if reached_limit => "reached its limit".to_owned(),
-        (None, None) => "done".to_owned(),
-        (None, Some(_)) => "couldn’t finish".to_owned(),
-    };
-    let preview = shorten(&previews::plain(&came_to));
 
-    if let Some(account) = account.filter(|account| account.notices && !sent_on) {
+    tell(run.into(), nano, account.filter(|_| !sent_on), &done).await
+}
+
+/// Tell about a group that's done with a message, with the last thing that someone said there. `last`
+/// is the nano that finished last, which may have had nothing to add.
+async fn group_done(
+    first: &Run,
+    group_id: u64,
+    last: &Nano,
+    account: Option<TelegramAccount>,
+    error: Option<&str>,
+) -> laravel::Result<()> {
+    if !is_long(first) {
+        return Ok(());
+    }
+
+    let mut replies = GroupMessage::query()
+        .filter(GroupMessage::group_id.eq(group_id))
+        .filter(GroupMessage::id.gt(first.group_message_id.unwrap_or_default()))
+        .filter(GroupMessage::nano_id.is_not_null())
+        .order_by(GroupMessage::id.desc())
+        .limit(20)
+        .get()
+        .await?;
+    let limited = at_their_limit(first, group_id).await?;
+    let has_reached = |nano_id: Option<u64>| nano_id.is_some_and(|id| limited.contains(&id));
+    // Whoever may not be done matters more than whoever spoke last...
+    replies.sort_by_key(|reply| !has_reached(reply.nano_id));
+    let mut found = None;
+
+    // Each nano has its own choice of what its owner hears...
+    for reply in replies {
+        if let Some(id) = reply.nano_id
+            && let Some(nano) = Nano::find(id).await?.filter(|nano| nano.notify == Notify::Everything)
+        {
+            found = Some(if limited.contains(&id) {
+                (nano, reply.text, "reached its limit", LIMITED)
+            } else {
+                (nano, reply.text, "done", "A nano is done.")
+            });
+            break;
+        }
+    }
+
+    let failed = error.filter(|_| last.notify == Notify::Everything);
+    let found = found.or_else(|| failed.map(|error| (last.clone(), error.to_owned(), "couldn’t finish", FAILED)));
+
+    let Some((nano, came_to, what, plainly)) = found else {
+        return Ok(());
+    };
+
+    let done = Done {
+        chat: ChatId::Group(group_id),
+        name: name_in(&nano, Some(group_id)).await?,
+        what: what.to_owned(),
+        plainly,
+        came_to,
+    };
+
+    tell(first.into(), &nano, account, &done).await
+}
+
+/// The nanos whose latest work on a message in a group used all its steps.
+async fn at_their_limit(first: &Run, group_id: u64) -> laravel::Result<Vec<u64>> {
+    let runs = Run::query()
+        .filter(Run::chain.eq(first.chain.as_str()))
+        .filter(Run::group_id.eq(group_id))
+        .order_by(Run::id.asc())
+        .get()
+        .await?;
+    let latest: HashMap<u64, bool> = runs.into_iter().map(|run| (run.nano_id, run.reached_limit)).collect();
+
+    Ok(latest
+        .into_iter()
+        .filter_map(|(id, reached)| reached.then_some(id))
+        .collect())
+}
+
+/// Work that's done, for whoever isn't looking.
+struct Done {
+    chat: ChatId,
+    name: String,
+    what: String,
+    /// What to say when names and words are private.
+    plainly: &'static str,
+    came_to: String,
+}
+
+async fn tell(person: Person, nano: &Nano, account: Option<TelegramAccount>, done: &Done) -> laravel::Result<()> {
+    if is_open(done.chat).await? {
+        return Ok(());
+    }
+
+    let is_private = User::find_or_fail(person.id()).await?.private_notifications;
+    let preview = shorten(&previews::plain(&done.came_to));
+
+    if let Some(account) = account.filter(|account| account.notices) {
         let mut text = Rich::default();
 
         if is_private {
-            text.push(what);
+            text.push(done.plainly);
         } else {
-            text.push_bold(&title(nano, &ended, false));
+            text.push_bold(&title(&done.name, &done.what, false));
             text.push(&format!("\n{preview}"));
         }
 
-        text.push(&format!("\n{}", telegram::chat_address(nano)));
-        replies::send(&account, nano, &text).await?;
+        text.push(&format!("\n{}", telegram::chat_address(done.chat)));
+        replies::send(&account, nano, done.chat, &text).await?;
     }
 
     push::queue(
-        run,
+        person,
         nano,
+        done.chat,
         &push::Notice {
-            title: title(nano, &ended, is_private),
+            title: title(&done.name, &done.what, is_private),
             body: if is_private || preview.is_empty() {
-                what.to_owned()
+                done.plainly.to_owned()
             } else {
                 preview
             },
@@ -161,6 +294,11 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
     .await
 }
 
+/// Whether it took so long that its owner may have gone, waiting included.
+fn is_long(first: &Run) -> bool {
+    laravel::now().timestamp().duration_since(first.created_at) >= LONG
+}
+
 /// Their Telegram account, unless they blocked the bot.
 async fn reachable(run: &Run) -> laravel::Result<Option<TelegramAccount>> {
     let account = telegram::accounts::of(run.user_id).await?;
@@ -168,16 +306,29 @@ async fn reachable(run: &Run) -> laravel::Result<Option<TelegramAccount>> {
     Ok(account.filter(|account| !account.blocked))
 }
 
-fn title(nano: &Nano, what: &str, is_private: bool) -> String {
+/// What to call a nano in a chat. In a group, that says which.
+async fn name_in(nano: &Nano, group_id: Option<u64>) -> laravel::Result<String> {
+    let group = match group_id {
+        Some(id) => Group::find(id).await?,
+        None => None,
+    };
+
+    Ok(match group {
+        Some(group) => format!("{} in {}", nano.name, group.name),
+        None => nano.name.clone(),
+    })
+}
+
+fn title(name: &str, what: &str, is_private: bool) -> String {
     if is_private {
         laravel::config().app.name.clone()
     } else {
-        format!("{}: {what}", nano.name)
+        format!("{name}: {what}")
     }
 }
 
-async fn is_open(nano: &Nano) -> laravel::Result<bool> {
-    Ok(laravel::resolve::<Watchers>().await?.is_watched(nano.id))
+async fn is_open(chat: ChatId) -> laravel::Result<bool> {
+    Ok(laravel::resolve::<Watchers>().await?.is_watched(chat))
 }
 
 async fn reports_to_telegram(run: &Run) -> laravel::Result<bool> {

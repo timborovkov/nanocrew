@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::skills::{self, Contents};
-use app::actions::{chats, memories, runs};
+use app::actions::{chats, groups, memories, runs};
 use app::ai::MAX_STEPS;
 use app::models::{ModelConnection, Nano, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
@@ -19,7 +19,7 @@ use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
-use Part::{Remember, Run as Command, Say, Think};
+use Part::{Ask, Remember, Run as Command, Say, Split, Think};
 
 /// A part of an answer.
 #[derive(Clone, Copy)]
@@ -28,6 +28,10 @@ enum Part {
     Say(&'static str),
     Run(&'static str),
     Remember(&'static str),
+    /// Ask the nano with this ID for something.
+    Ask(u64),
+    /// Give a helper this to do.
+    Split(&'static str),
 }
 
 /// What the provider got, and which thinking came with each request, by the number of the answer it
@@ -194,6 +198,8 @@ fn answer(prefix: &mut Prefix, number: usize, parts: &[Part]) -> client::FakeRes
             ),
             Command(command) => call("run_command", json!({ "command": command })),
             Remember(fact) => call("remember", json!({ "fact": fact })),
+            Ask(nano) => call("ask_nano", json!({ "id": nano, "request": "Look too" })),
+            Split(task) => call("split_off", json!({ "parts": [{ "name": "One", "task": task }] })),
         };
 
         if let Some(block) = whole {
@@ -562,6 +568,83 @@ async fn a_chat_that_was_stuck_goes_on(app: Application) -> laravel::Result<()> 
     let last = Run::query().order_by(Run::id.desc()).first_or_fail().await?;
     assert_eq!(last.status, RunStatus::Completed);
     assert_eq!(seen.thinking().pop(), Some(vec![]));
+
+    Ok(())
+}
+
+/// Nanos that work together each have thinking of their own, also when one asks the other.
+#[laravel::test]
+async fn work_in_a_group_keeps_each_nanos_own_thinking(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (user, pip) = nano(true).await?;
+    let scout = Nano::factory().for_(Nano::user, &user).trusted().create().await?;
+    open_conversation(&scout).await?;
+    remembers(&pip, "Likes oats").await?;
+    remembers(&scout, "Likes tea").await?;
+    let group = groups::start(&user, "Launch", &[pip.id, scout.id])
+        .await?
+        .expect("a group");
+    let (_http, seen) = claude(vec![
+        vec![Think, Command("ls")],
+        vec![Think, Command("pwd")],
+        vec![Think, Say("Two files.")],
+        vec![Think, Ask(scout.id)],
+        // Pip says it asked, and Scout begins, in whichever order...
+    ]);
+
+    groups::post(&group, &user, &format!("@{} what's there?", pip.name), &[pip.id])
+        .await?
+        .expect("sent");
+    settle(&pip).await?;
+    assert_eq!(seen.thinking(), [vec![], vec![0], vec![0, 1]]);
+
+    groups::post(&group, &user, &format!("@{} ask the other one", pip.name), &[pip.id])
+        .await?
+        .expect("sent");
+    for _ in 0..500 {
+        // The answer is the last to come...
+        let answered = Run::query()
+            .filter(Run::trigger.eq(Trigger::Answer))
+            .filter(Run::status.eq(RunStatus::Completed))
+            .exists()
+            .await?;
+        if answered {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    for nano in [&pip, &scout] {
+        settle(nano).await?;
+        assert_all_went_well(nano).await?;
+    }
+
+    // Only Pip's step after asking follows on from a thought. Everything else begins anew...
+    let mut after = seen.thinking().split_off(3);
+    after.sort();
+    assert_eq!(after, [vec![], vec![], vec![], vec![3]]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_helper_has_thinking_of_its_own(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (_, nano) = nano(true).await?;
+    let (_http, seen) = claude(vec![
+        vec![Think, Split("Look around")],
+        vec![Think, Command("ls")],
+        vec![Say("One file."), Think, Command("pwd")],
+        vec![Think, Say("Nothing else.")],
+        vec![Think, Say("All done.")],
+    ]);
+
+    say(&nano, "Have someone look").await?;
+
+    assert_all_went_well(&nano).await?;
+    assert_eq!(seen.thinking(), [vec![], vec![], vec![1], vec![1], vec![0]]);
+    assert!(chat(&nano).await?["helpers"].to_string().contains("Nothing else."));
 
     Ok(())
 }
