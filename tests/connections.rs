@@ -490,6 +490,34 @@ async fn a_connection_only_works_for_whoever_made_it(app: Application) -> larave
 }
 
 #[laravel::test(app = at_home)]
+async fn a_question_is_about_the_connection_of_who_was_asked(app: Application) -> laravel::Result<()> {
+    // Whoever set the install up is the only one who may use a server on this machine...
+    let (ben, ann) = (User::factory().create().await?, User::factory().create().await?);
+    let nano = crew_of(&ann, false).await?;
+    let bens = FakeServer::start().await;
+    connect(&app, &ben, &bens).await?;
+
+    let fake = NanoAgent::fake().script([searches()]).prevent_stray_prompts();
+    runs::enqueue(&nano, &ben, Trigger::Message, "What do I need?").await?;
+    settle(&nano).await?;
+    assert_eq!(status(&nano).await?, RunStatus::Waiting);
+    drop(fake);
+
+    // Ann, who hired the nano, has no such tool...
+    let _fake = NanoAgent::fake().reply("Milk.").prevent_stray_prompts();
+    let transcript = Transcript::load(&nano).await?;
+    let calls: Vec<_> = transcript.pending_approvals().into_iter().map(|call| call.id).collect();
+    let message = transcript.latest_reply().expect("a reply");
+    assert!(runs::answer(&nano, &ben, message, &calls, true).await?);
+    settle(&nano).await?;
+
+    assert_eq!(status(&nano).await?, RunStatus::Completed);
+    assert_eq!(bens.calls("tools/call").len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
 async fn a_new_connection_is_only_for_the_nanos_it_was_added_for(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let chosen = crew_of(&user, true).await?;

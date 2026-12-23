@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::super::NanoAgent;
 use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved};
-use crate::models::{Nano, Routine, When};
+use crate::models::{Person, Routine, When};
 
 /// Set up a routine: something you do by yourself later, once or again and again. Use it for
 /// requests like "every weekday at 8, summarise the news" and "remind me in 20 minutes".
@@ -49,9 +49,15 @@ pub async fn list_routines(agent: &NanoAgent, call: ToolContext) -> laravel::Res
     let all = routines::of(agent.nano.id).await?;
     show(agent, &all).await?;
 
+    let mut described = Vec::with_capacity(all.len());
+
+    for routine in &all {
+        described.push(describe(routine).await?);
+    }
+
     Ok(json!({
         "now": laravel::now().timestamp().to_zoned_datetime(zone.clone()).strftime("%A %Y-%m-%dT%H:%M, %Q").to_string(),
-        "routines": all.iter().map(|routine| describe(routine, &zone)).collect::<Vec<_>>(),
+        "routines": described,
     }))
 }
 
@@ -76,7 +82,7 @@ pub async fn change_routine(
 ) -> laravel::Result<Value> {
     let approved = agent.check(&call, "change_routine", json!({})).await?;
 
-    let routine = find(&agent.nano, id, &current_name).await?;
+    let routine = find(agent, id, &current_name).await?;
 
     for text in name.iter().chain(&instruction) {
         written(text)?;
@@ -108,7 +114,7 @@ pub async fn delete_routine(
 ) -> laravel::Result<String> {
     agent.check(&call, "delete_routine", json!({})).await?;
 
-    let routine = find(&agent.nano, id, &name).await?;
+    let routine = find(agent, id, &name).await?;
     let done = format!("Deleted: {}", routine.name);
 
     routines::remove(routine).await?;
@@ -116,13 +122,14 @@ pub async fn delete_routine(
     Ok(done)
 }
 
-/// A routine of this nano. Another nano's looks like it isn't there.
+/// A routine of this nano, for the person it works for now. Any other looks like it isn't there.
 ///
 /// The owner may have said yes to the name they saw, so that has to be right too.
-async fn find(nano: &Nano, id: u64, name: &str) -> laravel::Result<Routine> {
+async fn find(agent: &NanoAgent, id: u64, name: &str) -> laravel::Result<Routine> {
     Routine::find(id)
         .await?
-        .filter(|routine| routine.nano_id == nano.id && routine.name == name.trim())
+        .filter(|routine| routine.nano_id == agent.nano.id && routine.name == name.trim())
+        .filter(|routine| Person::from(routine) == agent.gate.person())
         .ok_or_else(|| {
             laravel::abort_with(
                 404,
@@ -165,7 +172,7 @@ async fn outcome(agent: &NanoAgent, saved: Saved) -> laravel::Result<Value> {
         Saved::Done(routine) => {
             show(agent, std::slice::from_ref(&*routine)).await?;
 
-            Ok(describe(&routine, &routines::zone(&*routine).await?))
+            describe(&routine).await
         }
         Saved::Full => Err(laravel::abort_with(
             422,
@@ -178,15 +185,18 @@ async fn outcome(agent: &NanoAgent, saved: Saved) -> laravel::Result<Value> {
     }
 }
 
-fn describe(routine: &Routine, zone: &TimeZone) -> Value {
-    json!({
+/// Its times are in the timezone of whoever it's for.
+async fn describe(routine: &Routine) -> laravel::Result<Value> {
+    let zone: TimeZone = routines::zone(routine).await?;
+
+    Ok(json!({
         "id": routine.id,
         "name": routine.name,
         "instruction": routine.instruction,
         "active": routine.active,
-        "when": routine.schedule.written(zone),
+        "when": routine.schedule.written(&zone),
         "next_run": routine
             .next_run_at
             .map(|next| next.to_zoned_datetime(zone.clone()).strftime("%A %Y-%m-%dT%H:%M, %Q").to_string()),
-    })
+    }))
 }
