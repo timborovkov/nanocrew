@@ -204,18 +204,30 @@ async fn said(nano: &Nano, end: u64, limit: u64) -> laravel::Result<Vec<Row>> {
 
 /// The runs of routines that a nano gets to see, newest first. Once a routine is gone, only its name
 /// is left to tell them apart.
+///
+/// It steps from routine to routine in the index, because one with a busy webhook can have a great
+/// many runs. `Transcript::load` does the same.
 pub async fn recent_runs(nano: &Nano) -> laravel::Result<Vec<Run>> {
     let nano_id = nano.id;
 
     db::query!(
         "SELECT * FROM runs WHERE id IN (
-            SELECT id FROM (
-                SELECT id, ROW_NUMBER() OVER (
-                    PARTITION BY COALESCE(routine_id, routine_name) ORDER BY id DESC
-                ) AS place
-                FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
+            WITH RECURSIVE each(routine) AS (
+                SELECT MIN(COALESCE(routine_id, routine_name)) FROM runs
+                WHERE nano_id = {nano_id} AND trigger = 'routine'
+                UNION ALL
+                SELECT (
+                    SELECT MIN(COALESCE(routine_id, routine_name)) FROM runs
+                    WHERE nano_id = {nano_id} AND trigger = 'routine'
+                    AND COALESCE(routine_id, routine_name) > each.routine
+                ) FROM each WHERE each.routine IS NOT NULL
+            )
+            SELECT latest.id FROM each CROSS JOIN runs AS latest ON latest.id IN (
+                SELECT id FROM runs WHERE nano_id = {nano_id} AND trigger = 'routine'
+                AND COALESCE(routine_id, routine_name) = each.routine
                 AND (status = 'completed' OR status IN ('failed', 'stopped') AND prompt_saved)
-            ) WHERE place <= {RUNS_PER_ROUTINE} ORDER BY id DESC LIMIT {MAX_RUNS}
+                ORDER BY id DESC LIMIT {RUNS_PER_ROUTINE}
+            ) ORDER BY latest.id DESC LIMIT {MAX_RUNS}
         ) ORDER BY id DESC"
     )
     .select_as()
@@ -331,12 +343,10 @@ fn cut_short(run: &Run, rows: &[Row]) -> laravel::Result<String> {
 /// Whether the runs of routines that a nano gets to see brought in words from outside, however long
 /// ago that was, or were told about a connected tool that its owner still hasn't looked at.
 pub async fn shows_outside(nano: &Nano) -> laravel::Result<bool> {
-    let told = unread_tools::runs(nano).await?;
+    let recent = recent_runs(nano).await?;
+    let ids: Vec<_> = recent.iter().map(|run| run.id).collect();
 
-    Ok(recent_runs(nano)
-        .await?
-        .iter()
-        .any(|run| run.outside || told.contains(&run.id)))
+    Ok(recent.iter().any(|run| run.outside) || unread_tools::were_told(&ids).await?)
 }
 
 /// Remember that a run may repeat words from outside that it could see, for when those are out of

@@ -92,7 +92,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
     Ok(Chat {
         approvals_in: transcript.latest_reply(),
         waiting_for: asks_other.and_then(other),
-        entries: transcript.entries(viewer, &writers, &files),
+        entries: transcript.entries(nano, viewer, &writers, &files).await?,
         approval_offer: questions.as_deref().and_then(approvals::offer),
         approvals: questions.unwrap_or_default(),
         working,
