@@ -8,6 +8,8 @@ mod docker;
 mod fake;
 mod files;
 mod railway;
+mod screen;
+mod starting;
 mod workspaces;
 
 use std::collections::HashMap;
@@ -21,17 +23,22 @@ use serde::Serialize;
 
 pub use browser::{Act, Browser, Page, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
+pub use screen::{Screen, ScreenInput};
+pub use starting::Stage;
 pub use workspaces::Workspaces;
 
 use crate::config::services::{RailwayConfig, SandboxConfig};
 use docker::{Docker, Host};
 use fake::Fake;
 use railway::Railway;
+use starting::Starts;
+use tokio::sync::broadcast::Receiver;
 
 /// Runs each nano's computer.
 pub struct Sandbox {
     mode: Mode,
     lifecycles: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Lifecycle>>>>,
+    starts: Starts,
     /// The hosts each nano's browser may not reach.
     blocked: Mutex<HashMap<String, Vec<String>>>,
 }
@@ -87,6 +94,7 @@ impl Sandbox {
         Self {
             mode,
             lifecycles: Mutex::default(),
+            starts: Starts::default(),
             blocked: Mutex::default(),
         }
     }
@@ -109,13 +117,22 @@ impl Sandbox {
             return Err(laravel::abort_with(410, "This nano was deleted."));
         }
 
+        let start = self.starts.begin(name);
+
         match &self.mode {
-            Mode::Docker(docker) => docker.ensure_running(name).await,
-            Mode::Fake(fake) => {
-                fake.set_running(true);
-                Ok(())
-            }
+            Mode::Docker(docker) => docker.ensure_running(name, &start).await,
+            Mode::Fake(fake) => fake.start(&start).await,
         }
+    }
+
+    /// What a computer that's starting is doing. Nothing while it's on or off.
+    pub fn starting(&self, name: &str) -> Option<Stage> {
+        self.starts.stage(name)
+    }
+
+    /// The names of computers whose `starting` changes, as it does.
+    pub fn starts(&self) -> Receiver<String> {
+        self.starts.subscribe()
     }
 
     pub async fn is_running(&self, name: &str) -> laravel::Result<bool> {
@@ -190,6 +207,21 @@ impl Sandbox {
         match &self.mode {
             Mode::Docker(_) => None,
             Mode::Fake(fake) => Some(fake.hold_removals().await),
+        }
+    }
+
+    /// Keep a fake computer from starting until this is dropped.
+    pub async fn hold_starts(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        match &self.mode {
+            Mode::Docker(_) => None,
+            Mode::Fake(fake) => Some(fake.hold_starts().await),
+        }
+    }
+
+    /// Whether a fake computer fails to start.
+    pub fn refuse_starts(&self, refuse: bool) {
+        if let Mode::Fake(fake) = &self.mode {
+            fake.refuse_starts(refuse);
         }
     }
 

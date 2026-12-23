@@ -28,6 +28,7 @@ Not in the file:
 
 - Your `.env`. Keep a copy of it too.
 - Anything a nano installed outside `/workspace`.
+- What nanos' browsers are signed in to. A nano that gets a new computer from a restore has to sign in again.
 - On Railway, nanos' own files. See [below](#on-railway).
 
 A file that a nano is writing during the backup may be half written in it. If that matters, wait until your nanos are done.
@@ -63,15 +64,17 @@ docker compose run --rm nanocrew nanocrew restore --replace storage/backups/nano
 docker compose up --detach --wait
 ```
 
-Nanos you created after the backup are gone then, but the volumes with their files aren't. The command lists them, so you can delete them yourself.
+Nanos you created after the backup are gone then, but their computers aren't. The command lists those, so you can delete them yourself. The replaced computers are deleted, and with them what their browsers were signed in to.
 
-This also works when the database is damaged. The damaged one is kept beside the new one, as `database.sqlite.damaged-…`. Nanocrew can't tell then which computers its nanos had, so it leaves them all alone and says how to find them.
+This also works when the database is damaged. The damaged one is kept beside the new one, as `database.sqlite.damaged-…`, and so is its key. Nanocrew can't tell then which computers its nanos had, so it leaves them all alone and says how to find them.
 
 ### If it's cut off
 
 You have either everything from before or everything from the backup, never a mix. Nanocrew doesn't start while a restore runs. After one that was killed, it starts with whichever is in place.
 
 Restore again if it didn't get that far. What was left behind is in `storage/app`: a folder called `.unfinished-…` or `.restoring`, which can hold a copy of your data. There can also be volumes for the nanos it was unpacking. The next restore removes all of it, and Nanocrew already deletes the copy in `.unfinished-…` when it starts. Don't delete the folders yourself: they say which volumes to remove, and `.restoring` can hold the key.
+
+A restore never deletes a key. If the backup brings another one, yours is kept as `app.key.old-…` in `storage/app`. Without it, nothing that was encrypted before can be read, so keep it as long as you have older backups or a damaged database from then.
 
 If `restore` says the key isn't in place, saved keys can't be read yet. Start Nanocrew again, which tries once more, or move the file as it says.
 

@@ -4,7 +4,7 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use laravel::Error;
 
-use super::docker::{Docker, Host};
+use super::docker::{Docker, Host, browser_volume};
 use super::{Mode, Sandbox};
 
 /// The volumes with nanos' files, for backups.
@@ -98,7 +98,12 @@ impl Workspaces {
         Ok(())
     }
 
-    /// Delete a nano's volume and every container that uses it, if there are any. Besides the nano's own,
+    /// A nano's volumes. Only its workspace goes into backups, not what its browser is signed in to.
+    pub fn volumes(name: &str) -> [String; 2] {
+        [name.to_owned(), browser_volume(name)]
+    }
+
+    /// Delete a nano's volumes and every container that uses its files, if there are any. Besides the nano's own,
     /// that's one which was unpacking when a restore was killed.
     pub fn remove(&self, name: &str) -> laravel::Result<()> {
         let users = Command::new("docker")
@@ -119,7 +124,10 @@ impl Workspaces {
             docker(&["rm", "--force"], &users)?;
         }
 
-        let status = docker(&["volume", "rm", "--force"], &[name])?;
+        let status = docker(
+            &["volume", "rm", "--force"],
+            &Self::volumes(name).each_ref().map(String::as_str),
+        )?;
 
         if !status.success() {
             return Err(failed("delete", name, status));

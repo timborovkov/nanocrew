@@ -3,6 +3,7 @@ import { Head, router, usePage } from '@inertiajs/react';
 import { CheckIcon, ChevronDownIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import Problem from '@/components/Problem';
 import { ifOffline, inBackground, inTurn } from '@/lib/saves';
 import { timezones } from '@/lib/timezone';
 import type { SharedProps } from '@/lib/types';
@@ -39,7 +40,7 @@ export default function Timezone() {
             <h2 id="timezone" className="mb-1 text-heading3 font-medium">
                 Timezone
             </h2>
-            <p className="mb-5 text-body text-muted-foreground">
+            <p className="mb-4 text-body text-muted-foreground">
                 Routines go by this clock and move along when you change it. A reminder for one set
                 time stays at the moment you chose.
             </p>
@@ -55,7 +56,7 @@ export default function Timezone() {
             >
                 <Combobox.Trigger
                     aria-label={`Timezone: ${readable(current)}`}
-                    className="flex h-9 w-full items-center gap-2 rounded-lg border border-input px-3 text-left text-body outline-none hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    className="flex h-8 w-full items-center gap-2 rounded-lg border border-input px-3 text-left text-body outline-none hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-10 dark:bg-input/30"
                 >
                     <span className="min-w-0 flex-1 truncate">{readable(current)}</span>
                     <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -80,7 +81,7 @@ export default function Timezone() {
                                     <Combobox.Item
                                         key={timezone}
                                         value={timezone}
-                                        className="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-body outline-none select-none data-highlighted:bg-accent"
+                                        className="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-body outline-none select-none data-highlighted:bg-accent pointer-coarse:min-h-10"
                                     >
                                         <span className="min-w-0 flex-1 truncate">
                                             {readable(timezone)}
@@ -95,11 +96,7 @@ export default function Timezone() {
                     </Combobox.Positioner>
                 </Combobox.Portal>
             </Combobox.Root>
-            {error && (
-                <p role="alert" className="mt-1.5 text-body-sm text-destructive">
-                    {error}
-                </p>
-            )}
+            <Problem text={error} className="mt-1.5" />
         </section>
     );
 }

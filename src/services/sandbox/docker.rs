@@ -7,16 +7,20 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
+use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout_at};
 
 use super::CommandOutput;
 use super::railway::Railway;
+use super::starting::{Stage, Start};
 use crate::config::services::SandboxConfig;
 
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;
 /// For what Docker itself says, like the ID of an image.
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
 pub const MAX_ERROR_BYTES: usize = 4 * 1024;
+
+const NOTHING: &[u8] = &[];
 
 /// How long to keep waiting after `timeout` should have ended a command inside the container.
 const GRACE: Duration = Duration::from_secs(10);
@@ -42,6 +46,20 @@ pub enum Host {
 pub struct Process {
     pub output: Pin<Box<dyn AsyncRead + Send>>,
     pub end: End,
+}
+
+/// What a command reads.
+pub enum Input {
+    /// All of it, if there's any.
+    Whole(Vec<u8>),
+    /// Whatever comes, until the sender is dropped.
+    Live(mpsc::Receiver<Vec<u8>>),
+}
+
+impl From<&[u8]> for Input {
+    fn from(bytes: &[u8]) -> Self {
+        Self::Whole(bytes.to_vec())
+    }
 }
 
 pub type End = Pin<Box<dyn Future<Output = laravel::Result<Exit>> + Send>>;
@@ -79,15 +97,18 @@ impl Docker {
     ///
     /// A container keeps what it was made with, so turning the network off, or rebuilding the image,
     /// has to replace it. Its workspace is a volume, which carries over.
-    pub async fn ensure_running(&self, name: &str) -> laravel::Result<()> {
-        if let Host::Railway(railway) = &self.host {
+    pub async fn ensure_running(&self, name: &str, start: &Start<'_>) -> laravel::Result<()> {
+        if let Host::Railway(railway) = &self.host
+            && !railway.is_awake(name).await?
+        {
+            start.is(Stage::Starting);
             railway.wake(name).await?;
         }
 
         let config = &self.config;
         // Before anything is removed, so a missing image never costs a nano the computer it has...
-        let image = self.image_id(name, &config.image).await?;
-        let settings = format!("{image} {} {} {}", config.network, config.memory, config.cpus);
+        let image = self.image_id(name, &config.image, start).await?;
+        let settings = format!("{image} {} {} {} profile", config.network, config.memory, config.cpus);
         let format = r#"{{.State.Running}} {{index .Config.Labels "nanocrew.settings"}}"#;
 
         if let Ok(found) = self
@@ -97,16 +118,21 @@ impl Docker {
             match found.trim().split_once(' ') {
                 Some(("true", made_with)) if made_with == settings => return Ok(()),
                 Some((_, made_with)) if made_with == settings => {
+                    start.is(Stage::Starting);
                     self.docker(name, &["start", name]).await?;
                     return Ok(());
                 }
                 _ => {
+                    start.is(Stage::Starting);
                     self.docker(name, &["rm", "--force", name]).await?;
                 }
             }
         }
 
+        start.is(Stage::Starting);
         let volume = format!("{name}:/workspace");
+        // Holds what the browser is signed in to, away from the nano's files...
+        let browser = format!("{}:/home/browser", browser_volume(name));
         let settings = format!("nanocrew.settings={settings}");
 
         self.docker(
@@ -139,6 +165,8 @@ impl Docker {
                 "no-new-privileges",
                 "--volume",
                 &volume,
+                "--volume",
+                &browser,
                 "--workdir",
                 "/workspace",
                 &config.image,
@@ -152,13 +180,14 @@ impl Docker {
     }
 
     /// The ID of the image itself, because a rebuilt one keeps its name. Downloads it if it isn't here.
-    async fn image_id(&self, name: &str, image: &str) -> laravel::Result<String> {
+    async fn image_id(&self, name: &str, image: &str, start: &Start<'_>) -> laravel::Result<String> {
         let format = "{{.Id}} {{json .Config}}";
         let inspect = ["image", "inspect", "--format", format, image];
 
         let found = if let Ok(id) = self.docker(name, &inspect).await {
             id
         } else {
+            start.is(Stage::Downloading);
             self.docker(name, &["pull", "--quiet", image]).await?;
             self.docker(name, &inspect).await?
         };
@@ -188,7 +217,8 @@ impl Docker {
         }
 
         self.docker(name, &["rm", "--force", "--volumes", name]).await?;
-        self.docker(name, &["volume", "rm", "--force", name]).await?;
+        self.docker(name, &["volume", "rm", "--force", name, &browser_volume(name)])
+            .await?;
 
         Ok(())
     }
@@ -212,7 +242,7 @@ impl Docker {
         let seconds = limit.as_secs().to_string();
         let arguments = ["exec", name, "sh", "-c", script, "sh", &seconds, command];
         let process = self
-            .start(name, &arguments, &[], Some(limit), Some(MAX_OUTPUT_BYTES))
+            .start(name, &arguments, NOTHING, Some(limit), Some(MAX_OUTPUT_BYTES))
             .await?;
 
         // `timeout` can't stop a detached child that keeps the pipe open, so stop waiting here too...
@@ -260,8 +290,23 @@ impl Docker {
         self.start(name, &arguments, input, Some(limit), max_output).await
     }
 
+    /// Run a script that reads and writes for as long as both sides want. It may only write text, which
+    /// is all Railway passes on, and at most 8 MiB more than was read, which is all it keeps.
+    pub async fn converse(
+        &self,
+        name: &str,
+        options: &[&str],
+        (script, arguments): (&str, &[&str]),
+        input: mpsc::Receiver<Vec<u8>>,
+    ) -> laravel::Result<Process> {
+        let command = [name, "sh", "-c", script, "sh"];
+        let arguments = [&["exec", "--interactive"], options, &command, arguments].concat();
+
+        self.start(name, &arguments, Input::Live(input), None, None).await
+    }
+
     async fn docker(&self, name: &str, arguments: &[&str]) -> laravel::Result<String> {
-        self.start(name, arguments, &[], None, Some(MAX_ANSWER_BYTES))
+        self.start(name, arguments, NOTHING, None, Some(MAX_ANSWER_BYTES))
             .await?
             .answer()
             .await
@@ -271,10 +316,12 @@ impl Docker {
         &self,
         name: &str,
         arguments: &[&str],
-        input: &[u8],
+        input: impl Into<Input>,
         limit: Option<Duration>,
         max_output: Option<usize>,
     ) -> laravel::Result<Process> {
+        let input = input.into();
+
         match &self.host {
             Host::Local => start_here(arguments, input),
             Host::Railway(railway) => railway.docker(name, arguments, input, limit, max_output).await,
@@ -314,17 +361,20 @@ impl Process {
     }
 }
 
-async fn local(arguments: &[&str]) -> laravel::Result<String> {
-    start_here(arguments, &[])?.answer().await
+pub(super) fn browser_volume(name: &str) -> String {
+    format!("{name}-browser")
 }
 
-fn start_here(arguments: &[&str], input: &[u8]) -> laravel::Result<Process> {
+async fn local(arguments: &[&str]) -> laravel::Result<String> {
+    start_here(arguments, NOTHING.into())?.answer().await
+}
+
+fn start_here(arguments: &[&str], input: Input) -> laravel::Result<Process> {
     let mut child = Command::new("docker")
         .args(arguments)
-        .stdin(if input.is_empty() {
-            Stdio::null()
-        } else {
-            Stdio::piped()
+        .stdin(match &input {
+            Input::Whole(bytes) if bytes.is_empty() => Stdio::null(),
+            _ => Stdio::piped(),
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -333,11 +383,20 @@ fn start_here(arguments: &[&str], input: &[u8]) -> laravel::Result<Process> {
         .map_err(did_not_start)?;
 
     if let Some(mut stdin) = child.stdin.take() {
-        let input = input.to_vec();
-
         tokio::spawn(async move {
             // A script that gives up early closes this, and its exit code says why...
-            let _ = stdin.write_all(&input).await;
+            match input {
+                Input::Whole(bytes) => {
+                    let _ = stdin.write_all(&bytes).await;
+                }
+                Input::Live(mut input) => {
+                    while let Some(bytes) = input.recv().await {
+                        if stdin.write_all(&bytes).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
         });
     }
 

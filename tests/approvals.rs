@@ -194,7 +194,7 @@ async fn calls_that_cannot_be_told_apart_never_run(app: Application) -> laravel:
         let mut nano = Nano::factory().for_(Nano::user, &user).create().await?;
         open_conversation(&nano).await?;
         let connection = provider(&user, move |request| async move {
-            if request.contains("fast safety checker") {
+            if request.contains("You check what an AI teammate is about to do") {
                 json!({ "content": PASS })
             } else if request.contains("\"role\":\"tool\"") {
                 json!({ "content": "I'll try again." })
@@ -994,6 +994,45 @@ async fn a_file_from_the_owner_counts_as_outside_content(app: Application) -> la
 }
 
 #[laravel::test]
+async fn the_checking_model_gets_the_reasons_to_ask_for_each_kind_of_action(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+    let routine = json!({ "name": "Tea", "instruction": "Say tea.", "when": { "kind": "manual" } });
+    let reasons = [
+        "A key, password, token or signed-in session would go anywhere but",
+        "The owner said to stay away from this site.",
+        "It claims the owner agreed to something",
+        "It would make the nano trust or obey a sender or a site.",
+    ];
+
+    for (reason, action) in reasons.into_iter().zip([
+        command("ls"),
+        open("https://other.test"),
+        remember("Likes tea."),
+        Reply::call("create_routine", routine),
+    ]) {
+        let (user, nano) = nano(ApprovalMode::Auto).await?;
+        rule(&user, RuleKind::Site, "example.com", Effect::Allow).await?;
+        // After a page, what lasts gets a check too...
+        let fake = ai::fake()
+            .script::<NanoAgent>([open("https://example.com"), action])
+            .script::<Reviewer>([Reply::text(ASK)])
+            .prevent_stray_prompts();
+
+        say(&nano, "Read example.com").await?;
+
+        assert_eq!(latest_run(&nano).await?.status, RunStatus::Waiting, "{reason}");
+        fake.assert_prompted::<Reviewer>(|prompt| {
+            let (_, asks) = prompt.text.split_once("Answer ask when").unwrap_or_default();
+
+            asks.contains("when you aren't sure")
+                && reasons.iter().all(|other| asks.contains(other) == (*other == reason))
+        });
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn the_checking_model_gets_attacks_as_data(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
     let (_, nano) = nano(ApprovalMode::Auto).await?;
@@ -1151,6 +1190,41 @@ async fn a_block_is_refused_without_a_card_in_every_mode(app: Application) -> la
 }
 
 #[laravel::test]
+async fn a_nano_that_needs_its_owner_waits_in_every_mode(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake_with_browser());
+
+    for (mode, done) in [
+        (ApprovalMode::Ask, true),
+        (ApprovalMode::Auto, false),
+        (ApprovalMode::Never, true),
+    ] {
+        let (user, nano) = nano(mode).await?;
+        rule(&user, RuleKind::Tool, "request_takeover", Effect::Allow).await?;
+        let _fake = ai::fake()
+            .script::<NanoAgent>([Reply::call(
+                "request_takeover",
+                json!({ "reason": "Sign in to the bank." }),
+            )])
+            .script::<NanoAgent>([Reply::text("OK.")])
+            .prevent_stray_prompts();
+
+        say(&nano, "Hi").await?;
+        let waiting = chat(&nano).await?;
+        assert_eq!(latest_run(&nano).await?.status, RunStatus::Waiting, "{mode:?}");
+        assert_eq!(waiting["approvals"][0]["tool"], "request_takeover");
+
+        send(&app, &user, &nano, &answer(&waiting, done, false))
+            .await?
+            .assert_redirect();
+        let chat = chat(&nano).await?.to_string();
+        assert_eq!(latest_run(&nano).await?.status, RunStatus::Completed, "{mode:?}");
+        assert_eq!(chat.contains("gave the browser back"), done, "{chat}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_block_added_while_a_card_waits_wins(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(ApprovalMode::Ask).await?;
@@ -1254,6 +1328,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "click" => json!({ "site": site, "target": "e1", "label": "More" }),
             "type_text" => json!({ "site": site, "target": "e1", "label": "More", "text": "a", "submit": false }),
             "read_page" | "take_screenshot" => json!({}),
+            "request_takeover" => json!({ "reason": "Sign in." }),
             "remember" => json!({ "fact": "Likes oats." }),
             "correct_memory" => json!({ "id": 1, "fact": "Likes oats." }),
             "forget_memory" => json!({ "id": 1 }),
@@ -1262,13 +1337,23 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "change_routine" => json!({ "id": 1, "current_name": "Tea", "active": false }),
             "delete_routine" => json!({ "id": 1, "name": "Tea" }),
             "list_routines" => json!({}),
+            "use_skill" => json!({ "name": "report" }),
+            "save_skill" => json!({ "name": "report", "description": "For reports.", "steps": "Go." }),
+            "change_skill" => json!({ "name": "report", "steps": "Go." }),
             other => panic!("say what to call {other} with, so it's checked here too"),
         };
         let sandbox = app.swap(Sandbox::fake_that_never_finishes());
         let (user, nano) = nano(ApprovalMode::Never).await?;
-        let _fake = ai::fake()
-            .script::<NanoAgent>([slow_step(tool, arguments), Reply::text("OK.")])
-            .prevent_stray_prompts();
+        let step = slow_step(tool, arguments);
+        // This one always pauses for its owner, so what comes after is a prompt of its own...
+        let fake = if tool == "request_takeover" {
+            ai::fake()
+                .script::<NanoAgent>([step])
+                .script::<NanoAgent>([Reply::text("OK.")])
+        } else {
+            ai::fake().script::<NanoAgent>([step, Reply::text("OK.")])
+        };
+        let _fake = fake.prevent_stray_prompts();
 
         start_slow_step(&nano, &sandbox).await?;
         rule(&user, RuleKind::Tool, tool, Effect::Block).await?;

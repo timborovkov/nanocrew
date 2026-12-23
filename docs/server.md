@@ -50,7 +50,7 @@ Put them in `.env`, and run `docker compose up --detach --wait` again.
 
 ### Your own proxy
 
-Leave `COMPOSE_PROFILES` out, and let your proxy pass requests on to `127.0.0.1:8000`. To Nanocrew they come from Docker's gateway, so set:
+Leave `COMPOSE_PROFILES` out, and let your proxy pass requests on to `127.0.0.1:8000`, WebSockets too. The live view of a nano's browser needs those. To Nanocrew they come from Docker's gateway, so set:
 
 ```sh
 TRUSTED_PROXIES=10.213.47.1

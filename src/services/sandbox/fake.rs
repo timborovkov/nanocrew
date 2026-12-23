@@ -4,6 +4,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::Notify;
 
+use super::starting::{Stage, Start};
 use super::{CommandOutput, Entry, Folder, Kind, Page};
 
 /// Stands in for Docker in tests.
@@ -17,6 +18,8 @@ pub struct Fake {
     interrupted: AtomicBool,
     finished: Notify,
     removals: tokio::sync::Mutex<()>,
+    starts: tokio::sync::Mutex<()>,
+    refuses_starts: AtomicBool,
     refuses_removals: AtomicBool,
 }
 
@@ -56,7 +59,32 @@ impl Fake {
         self.finished.notify_one();
     }
 
-    pub fn set_running(&self, running: bool) {
+    /// Like Docker, there's nothing to do when it's on.
+    pub async fn start(&self, start: &Start<'_>) -> laravel::Result<()> {
+        if self.is_running() {
+            return Ok(());
+        }
+
+        start.is(Stage::Starting);
+        let _held = self.starts.lock().await;
+
+        if self.refuses_starts.load(Ordering::Relaxed) {
+            return Err(laravel::abort_with(503, "The computer can't start now."));
+        }
+
+        self.set_running(true);
+        Ok(())
+    }
+
+    pub async fn hold_starts(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.starts.lock().await
+    }
+
+    pub fn refuse_starts(&self, refuse: bool) {
+        self.refuses_starts.store(refuse, Ordering::Relaxed);
+    }
+
+    fn set_running(&self, running: bool) {
         self.running.store(running, Ordering::Relaxed);
     }
 
@@ -130,11 +158,15 @@ impl Fake {
             .flatten()
     }
 
-    /// Returns false if it's off, or something is there already and shouldn't be replaced.
+    /// Returns false if it's off, or something is there already and shouldn't or can't be replaced.
     pub fn write(&self, path: String, bytes: &[u8], replace: bool) -> bool {
         let mut files = lock(&self.files);
 
-        if !self.is_running() || (!replace && files.contains_key(&path)) {
+        let is_folder = files
+            .keys()
+            .any(|kept| kept.strip_prefix(&path).is_some_and(|rest| rest.starts_with('/')));
+
+        if !self.is_running() || is_folder || (!replace && files.contains_key(&path)) {
             return false;
         }
 
@@ -144,6 +176,14 @@ impl Fake {
 
     pub fn delete(&self, path: &str) -> Option<()> {
         self.is_running().then(|| lock(&self.files).remove(path))?.map(|_| ())
+    }
+
+    /// Delete a file, or everything in a folder.
+    pub fn clear(&self, path: &str) {
+        lock(&self.files).retain(|kept, _| {
+            kept.strip_prefix(path)
+                .is_none_or(|rest| !rest.is_empty() && !rest.starts_with('/'))
+        });
     }
 
     #[expect(clippy::unused_self, reason = "every fake page is the same")]

@@ -1,20 +1,30 @@
 import {
     BookmarkIcon,
+    BookOpenIcon,
     CameraIcon,
     ClockIcon,
     FileTextIcon,
     FolderIcon,
     GlobeIcon,
+    HandIcon,
     PlugIcon,
     SquareTerminalIcon,
     WrenchIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
+import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolText } from '@/components/chat/ToolLine';
 import Screenshot from '@/components/Screenshot';
 import { Spinner } from '@/components/ui/spinner';
-import { describeTool, lineCount, memoryNote, wasStopped, whyNotRun } from '@/lib/tools';
+import {
+    describeTool,
+    lineCount,
+    shortNote,
+    wasStopped,
+    whileRunning,
+    whyNotRun,
+} from '@/lib/tools';
 import type { ToolView } from '@/lib/tools';
 import type { Question, Service, ToolUse } from '@/lib/types';
 
@@ -29,6 +39,7 @@ const ICONS: Record<string, LucideIcon> = {
     click: GlobeIcon,
     type_text: GlobeIcon,
     take_screenshot: CameraIcon,
+    request_takeover: HandIcon,
     remember: BookmarkIcon,
     correct_memory: BookmarkIcon,
     forget_memory: BookmarkIcon,
@@ -37,6 +48,9 @@ const ICONS: Record<string, LucideIcon> = {
     change_routine: ClockIcon,
     delete_routine: ClockIcon,
     list_routines: ClockIcon,
+    use_skill: BookOpenIcon,
+    save_skill: BookOpenIcon,
+    change_skill: BookOpenIcon,
 };
 
 interface Props {
@@ -49,13 +63,22 @@ interface Props {
     held: boolean;
     /** Whether the nano is still at it. A call left without a result is over once it stops. */
     working: boolean;
+    startingComputer: boolean;
 }
 
-export default function ToolBlock({ nanoId, use, services, asked, held, working }: Props) {
-    const view = describeTool(use, services, asked?.entry);
+export default function ToolBlock({
+    nanoId,
+    use,
+    services,
+    asked,
+    held,
+    working,
+    startingComputer,
+}: Props) {
+    const view = describeTool(use, services, asked?.entry, asked?.skill);
     const icon = view.call ? PlugIcon : (ICONS[use.tool] ?? WrenchIcon);
     const isWaiting = Boolean(asked) || held;
-    const note = isWaiting ? undefined : memoryNote(use);
+    const note = isWaiting ? undefined : shortNote(use);
 
     if (note) {
         return <ToolLine icon={icon} title={note} />;
@@ -80,7 +103,10 @@ export default function ToolBlock({ nanoId, use, services, asked, held, working 
                         'waiting'
                     )
                 ) : (
-                    <Status text={statusOf(use, view, working)} />
+                    <Status
+                        text={statusOf(use, view, working, startingComputer)}
+                        busy={working && !use.output}
+                    />
                 )
             }
         >
@@ -104,7 +130,12 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
     return (
         <>
             {/* What waits for an answer stays plain. A colour can make part of it look harmless. */}
-            {input && <ToolText language={waiting ? undefined : inputLanguage}>{input}</ToolText>}
+            {input &&
+                (waiting ? (
+                    <ToolInput text={input} />
+                ) : (
+                    <ToolText language={inputLanguage}>{input}</ToolText>
+                ))}
             {screenshot && (
                 <Screenshot
                     nanoId={nanoId}
@@ -117,21 +148,26 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
     );
 }
 
-function Status({ text }: { text: string }) {
+function Status({ text, busy }: { text: string; busy: boolean }) {
     if (text === 'done') {
         return <span className="sr-only">done</span>;
     }
 
-    return text === 'running' ? (
+    return busy ? (
         <span className="flex items-center gap-1.5">
-            <Spinner className="size-3" /> running
+            <Spinner className="size-3" /> {text}
         </span>
     ) : (
         <span className="text-warning">{text}</span>
     );
 }
 
-function statusOf(use: ToolUse, view: ToolView, working: boolean): string {
+function statusOf(
+    use: ToolUse,
+    view: ToolView,
+    working: boolean,
+    startingComputer: boolean,
+): string {
     const reason = whyNotRun(use);
 
     if (reason) {
@@ -147,7 +183,7 @@ function statusOf(use: ToolUse, view: ToolView, working: boolean): string {
     }
 
     if (!use.output) {
-        return working ? 'running' : 'stopped';
+        return working ? whileRunning(use, startingComputer) : 'stopped';
     }
 
     if (view.exitCode === null) {

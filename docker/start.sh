@@ -16,7 +16,14 @@ fi
 # A restore puts its key in place right after its database. If it was killed in between, finish that.
 ready=storage/app/.restoring
 if [ -s "$ready/app.key" ] && [ ! -e "$ready/database.sqlite" ]; then
-    mv "$ready/app.key" storage/app/app.key
+    # The key that's there may be the only copy, so it's kept...
+    old="storage/app/app.key.old-$(date +%Y%m%d-%H%M%S-%N)"
+
+    if [ -s storage/app/app.key ] && ! cmp --quiet "$ready/app.key" storage/app/app.key; then
+        ln storage/app/app.key "$old"
+    fi
+
+    mv "$ready/app.key" storage/app/app.key || { rm --force "$old"; exit 1; }
 fi
 
 # Without an APP_KEY, make one the first time and keep it. Saved provider keys can't be read without it.

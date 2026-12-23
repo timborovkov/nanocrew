@@ -201,21 +201,25 @@ pub async fn restore(
     database: &DatabaseManager,
     sandbox: &Sandbox,
 ) -> laravel::Result<Restored> {
-    let live = database_file().await?;
+    // Without opening it. SQLite could change a damaged one while it only looks...
+    let live = match configured_file() {
+        Some(live) => live,
+        None => database_file().await?,
+    };
     let _lock = server_lock::hold_for_restore(&live)?;
     let home = live.parent().unwrap_or(Path::new(".")).to_path_buf();
     let uploads = uploads_folder()?;
     let key_file = laravel::config().app.storage_path(KEY_FILE);
     let current_key = finish_key(&home, &key_file)?;
 
-    let (own, is_damaged) = match read_own().await {
+    let (own, is_damaged) = match read_own(database, &live).await {
         Ok(own) => (own, false),
         Err(error) if !is_damage(&error) => return Err(error),
         Err(_) if options.replace => (Contents::default(), true),
         Err(error) => {
             return Err(Error::msg(format!(
                 "The database here is damaged: {error}. Nothing was changed. To put the backup in its place, add \
-                 --replace. The damaged one is kept beside it."
+                 --replace. The damaged one is kept beside it, with its key."
             )));
         }
     };
@@ -336,14 +340,15 @@ pub async fn restore(
     if !strangers.is_empty() {
         warnings.push(format!(
             "These computers belong to nanos that aren't in the backup. Once you're sure, delete them with \
-             `docker volume rm`, or in your Railway project: {}",
+             `docker volume rm`, or in your Railway project: {}. In Docker, what a nano's browser is signed in to \
+             is in another volume, with `-browser` after the name.",
             strangers.join(" ")
         ));
     }
 
     let restored = workspaces.as_ref().map_or(0, |_| packed.len());
     let used: BTreeSet<String> = new_names.values().chain(&leftovers).cloned().collect();
-    let aside = is_damaged.then(|| beside(&live, &format!(".damaged-{}", laravel::now().format("%Y%m%d-%H%M%S"))));
+    let aside = is_damaged.then(|| unused(&live, "damaged"));
 
     let switched = async {
         if let Some(workspaces) = workspaces {
@@ -397,13 +402,28 @@ pub async fn restore(
         ));
     }
 
-    if let Some(aside) = aside {
+    if let Some(aside) = &aside {
         warnings.push(format!(
             "The database here was damaged, so Nanocrew can't tell which computers its nanos had. Those are still there. \
              `docker volume ls --filter name=nanocrew-` lists every nano's on this machine, with the ones that are in \
              use. The damaged database is now {}. It has private data, so once you don't need it, delete it and any file \
              beside it that starts the same.",
             aside.display()
+        ));
+    }
+
+    let old_key = match &key_moved {
+        Ok(Some(old_key)) => Some(old_key.display().to_string()),
+        // It's still the one in place...
+        Ok(None) => aside.as_ref().map(|_| key_file.display().to_string()),
+        Err(_) => None,
+    };
+
+    if options.replace
+        && let Some(old_key) = old_key
+    {
+        warnings.push(format!(
+            "The key this install had is in {old_key}. Only that one can read what the old database encrypted."
         ));
     }
 
@@ -542,7 +562,11 @@ async fn clear_leftovers(home: &Path, workspaces: Option<Workspaces>, used: BTre
     task::spawn_blocking(move || {
         let mut failed = None;
 
-        for folder in leftovers_in(&home)? {
+        for mut folder in leftovers_in(&home)? {
+            if folder == home.join(READY) {
+                folder = retire(&home)?;
+            }
+
             let removed = || -> laravel::Result<()> {
                 if let Some(workspaces) = &workspaces {
                     for volume in volumes_of(&folder, &used)? {
@@ -563,6 +587,16 @@ async fn clear_leftovers(home: &Path, workspaces: Option<Workspaces>, used: BTre
         failed.map_or(Ok(()), Err)
     })
     .await?
+}
+
+/// Take `READY` away in one step, before anything in it is deleted. If it were killed in between, a key
+/// without its database would say that the backup is in place.
+fn retire(home: &Path) -> io::Result<PathBuf> {
+    let folder = home.join(format!("{UNFINISHED}{}", laravel::str::uuid7()));
+    fs::rename(home.join(READY), &folder)?;
+    File::open(home)?.sync_all()?;
+
+    Ok(folder)
 }
 
 /// Delete copies of the database that a killed restore left beside it. The list of its volumes
@@ -662,7 +696,8 @@ fn leftovers_in(home: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(folders)
 }
 
-/// Whether the database that goes with this key is in place, and only the key isn't.
+/// Whether the database that goes with this key is in place, and only the key isn't. `READY` comes and
+/// goes with both of them in one step, so only moving that database leaves the key alone there.
 fn has_only_a_key(ready: &Path) -> bool {
     ready.join(KEY).exists() && !ready.join(DATABASE).exists()
 }
@@ -688,13 +723,15 @@ fn left_behind(home: &Path, used: &BTreeSet<String>) -> Option<String> {
         .iter()
         .flat_map(|folder| volumes_of(folder, used).unwrap_or_default())
         .collect();
+    let containers = volumes.join(" ");
+    let volumes: Vec<String> = volumes.iter().flat_map(|name| Workspaces::volumes(name)).collect();
     let folders: Vec<String> = folders.iter().map(|folder| folder.display().to_string()).collect();
     let mut said = "The next restore removes what's left. To do it yourself:".to_owned();
 
     if !volumes.is_empty() {
         let names = volumes.join(" ");
         said.push_str(&format!(
-            " nanos' files nobody uses are in Docker volumes, so run `docker rm --force {names}` and `docker volume \
+            " nanos' files nobody uses are in Docker volumes, so run `docker rm --force {containers}` and `docker volume \
              rm --force {names}`. Then"
         ));
     }
@@ -812,12 +849,42 @@ impl Contents {
     }
 }
 
-async fn read_own() -> laravel::Result<Contents> {
-    Contents::read(&db::default_connection()?).await
+/// The live database has a page that can't be read.
+#[derive(Debug)]
+struct Damaged(String);
+
+impl std::fmt::Display for Damaged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Damaged {}
+
+/// Read-only, because closing any other connection can write the log into a damaged file.
+async fn read_own(database: &DatabaseManager, live: &Path) -> laravel::Result<Contents> {
+    if !live.exists() {
+        return Ok(Contents::default());
+    }
+
+    let own = database.connect(ConnectionConfig::new(format!(
+        "{}?mode=ro&busy_timeout=5000",
+        url(live)
+    )))?;
+    let health: Option<String> = db::query!(own, "PRAGMA quick_check(1)").scalar().await?;
+
+    match health.as_deref() {
+        Some("ok") => Contents::read(&own).await,
+        problem => Err(Damaged(problem.unwrap_or("it can't be checked").to_owned()).into()),
+    }
 }
 
 /// Whether the database file itself is the problem, and not someone who's using it.
 fn is_damage(error: &Error) -> bool {
+    if error.downcast_ref::<Damaged>().is_some() {
+        return true;
+    }
+
     match error.downcast_ref::<DatabaseError>() {
         Some(DatabaseError::ColumnDecode { .. }) => true,
         Some(DatabaseError::Database(error)) => {
@@ -887,7 +954,7 @@ fn finish_key(home: &Path, key_file: &Path) -> laravel::Result<String> {
     let is_from_file = fs::read_to_string(key_file).is_ok_and(|saved| saved.trim() == current.trim());
     let key = fs::read_to_string(&waiting)?;
 
-    fs::rename(&waiting, key_file).map_err(|error| {
+    place_key(&waiting, key_file).map_err(|error| {
         Error::msg(format!(
             "The key of the last restore isn't in place yet. Move {} to {} first. Nothing was changed: {error}",
             waiting.display(),
@@ -896,6 +963,49 @@ fn finish_key(home: &Path, key_file: &Path) -> laravel::Result<String> {
     })?;
 
     Ok(if is_from_file { key } else { current })
+}
+
+/// Move a key into place. The one that was there may be the only copy, so it's kept, and this says where.
+fn place_key(waiting: &Path, key_file: &Path) -> io::Result<Option<PathBuf>> {
+    let current = match fs::read(key_file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        current => current?,
+    };
+    let is_needed = !current.trim_ascii().is_empty() && current.trim_ascii() != fs::read(waiting)?.trim_ascii();
+    let kept = is_needed.then(|| unused(key_file, "old"));
+
+    if let Some(kept) = &kept {
+        fs::hard_link(key_file, kept)?;
+    }
+
+    if let Err(error) = fs::rename(waiting, key_file) {
+        if let Some(kept) = &kept {
+            let _ = fs::remove_file(kept);
+        }
+
+        return Err(error);
+    }
+
+    Ok(kept)
+}
+
+/// A name beside a file that nothing has yet, also not with one of SQLite's endings.
+fn unused(file: &Path, what: &str) -> PathBuf {
+    let name = beside(file, &format!(".{what}-{}", laravel::now().format("%Y%m%d-%H%M%S")));
+    let is_free = |path: &PathBuf| {
+        ["", "-wal", "-journal"]
+            .iter()
+            .all(|ending| !beside(path, ending).exists())
+    };
+    let mut free = name.clone();
+    let mut number = 2;
+
+    while !is_free(&free) {
+        free = beside(&name, &format!(".{number}"));
+        number += 1;
+    }
+
+    free
 }
 
 /// The key to save, if this install doesn't use the backup's yet.
@@ -934,27 +1044,30 @@ async fn empty_log(live: &Path) -> laravel::Result<()> {
 /// if this is killed in between.
 ///
 /// An error means the old database is still there. If only the key didn't get where it belongs, that's
-/// the inner one. With `aside`, the old database is kept there.
+/// the inner one, which otherwise says where the old key is. With `aside`, the old database is kept there.
 fn switch(
     live: &Path,
     database: &Path,
     key: Option<&str>,
     key_file: &Path,
     aside: Option<&Path>,
-) -> laravel::Result<io::Result<()>> {
+) -> laravel::Result<io::Result<Option<PathBuf>>> {
     let home = live.parent().unwrap_or(Path::new("."));
     let ready = home.join(READY);
-    archive::create_folder(&ready)?;
-    // The key goes in second. Without the database, it means that one is in place...
-    fs::rename(database, ready.join(DATABASE))?;
+    let next = Unfinished::new(home)?;
+    fs::rename(database, next.0.join(DATABASE))?;
 
     if let Some(key) = key {
-        let mut file = archive::create_file(&ready.join(KEY))?;
+        let mut file = archive::create_file(&next.0.join(KEY))?;
         file.write_all(key.as_bytes())?;
         file.sync_all()?;
     }
 
-    File::open(&ready)?.sync_all()?;
+    File::open(&next.0)?.sync_all()?;
+    // Never with only one of the two...
+    fs::rename(&next.0, &ready)?;
+    next.keep();
+    File::open(home)?.sync_all()?;
 
     if let Some(aside) = aside {
         // With its logs, which may help someone who tries to repair it...
@@ -977,8 +1090,8 @@ fn switch(
     }
 
     Ok(match key {
-        Some(_) => fs::rename(ready.join(KEY), key_file),
-        None => Ok(()),
+        Some(_) => place_key(&ready.join(KEY), key_file),
+        None => Ok(None),
     })
 }
 
@@ -1011,7 +1124,7 @@ async fn database_file() -> laravel::Result<PathBuf> {
     }
 }
 
-/// Where the settings say the database is, if it's there.
+/// Where the settings say the database is, or will be.
 fn configured_file() -> Option<PathBuf> {
     let config = laravel::config();
     let databases = config.section::<Database>();
@@ -1022,22 +1135,38 @@ fn configured_file() -> Option<PathBuf> {
     let path = url.strip_prefix("sqlite:")?.split('?').next()?;
     let path = path.strip_prefix("//").unwrap_or(path);
 
+    if path.is_empty() || path == ":memory:" || path.contains('%') || url.contains("mode=memory") {
+        return None;
+    }
+
     // The same path as SQLite's, because the lock is beside it...
-    fs::canonicalize(config.app.base_path.join(path)).ok()
+    let path = config.app.base_path.join(path);
+
+    match fs::canonicalize(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Some(fs::canonicalize(path.parent()?).ok()?.join(path.file_name()?))
+        }
+        found => found.ok(),
+    }
 }
 
 fn open(database: &DatabaseManager, path: &Path, mode: &str) -> laravel::Result<Connection> {
-    // Without a log beside it, everything is in the one file, which is all that's ever moved. Only
-    // options come after a `?`...
+    // Without a log beside it, everything is in the one file, which is all that's ever moved...
+    database.connect(ConnectionConfig::new(format!(
+        "{}?mode={mode}&journal_mode=delete",
+        url(path)
+    )))
+}
+
+/// A database's address, to which options can be added.
+fn url(path: &Path) -> String {
     let path = path
         .to_string_lossy()
         .replace('%', "%25")
         .replace('?', "%3f")
         .replace('#', "%23");
 
-    database.connect(ConnectionConfig::new(format!(
-        "sqlite://{path}?mode={mode}&journal_mode=delete"
-    )))
+    format!("sqlite://{path}")
 }
 
 fn uploads_folder() -> laravel::Result<PathBuf> {
@@ -1146,7 +1275,10 @@ mod tests {
 
         let said = left_behind(&home, &BTreeSet::from([used.to_owned()])).expect("a folder is left");
 
-        assert!(said.contains(&format!("docker volume rm --force {gone}`")), "{said}");
+        assert!(
+            said.contains(&format!("docker volume rm --force {gone} {gone}-browser`")),
+            "{said}"
+        );
         assert!(said.contains(&folder.display().to_string()), "{said}");
         assert!(!said.contains(used) && !said.contains("someone-elses"), "{said}");
 
@@ -1206,10 +1338,38 @@ mod tests {
         fs::create_dir(&key_file)?;
 
         assert!(switch(&live, &new, Some("key"), &key_file, None)?.is_err());
+        fs::remove_dir(&key_file)?;
 
         assert_eq!(fs::read(&live)?, b"new");
         assert!(leftovers_in(&home.0)?.is_empty());
         assert_eq!(fs::read(home.0.join(READY).join(KEY))?, b"key");
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_key_never_takes_the_only_copy_of_another() -> laravel::Result<()> {
+        let home = Folder::new()?;
+        let (waiting, key_file) = (home.0.join("waiting"), home.0.join("app.key"));
+        fs::write(&waiting, "first")?;
+        assert_eq!(place_key(&waiting, &key_file)?, None);
+
+        let mut kept = Vec::new();
+        let app = crate::configure().for_testing(&home.0).create();
+        for key in ["second", "third"] {
+            fs::write(&waiting, key)?;
+            // Also twice in the same second...
+            let old = app.scope(async || place_key(&waiting, &key_file)).await?;
+            kept.push(old.expect("the old key"));
+        }
+
+        assert_eq!(fs::read(&key_file)?, b"third");
+        assert_eq!(fs::read(&kept[0])?, b"first");
+        assert_eq!(fs::read(&kept[1])?, b"second");
+
+        // The same one again needs no copy...
+        fs::write(&waiting, "third\n")?;
+        assert_eq!(place_key(&waiting, &key_file)?, None);
 
         Ok(())
     }

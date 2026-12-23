@@ -26,6 +26,8 @@ pub enum Reach {
     Visits(&'static str),
     /// What it saves is still there in later chats.
     Lasts(Lasting),
+    /// It hands the screen to the owner, so only they can say when it's done.
+    HandsOver,
     /// Nobody said, so its owner decides every time.
     Unknown,
 }
@@ -35,11 +37,12 @@ pub enum Reach {
 pub enum Lasting {
     Memory,
     Routine,
+    Skill,
     Instructions,
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 18] = [
+const TOOLS: [&str; 22] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -50,6 +53,7 @@ const TOOLS: [&str; 18] = [
     "read_file",
     "read_page",
     "take_screenshot",
+    "request_takeover",
     "remember",
     "correct_memory",
     "forget_memory",
@@ -58,6 +62,9 @@ const TOOLS: [&str; 18] = [
     "change_routine",
     "delete_routine",
     "list_routines",
+    "use_skill",
+    "save_skill",
+    "change_skill",
 ];
 
 #[derive(Serialize)]
@@ -92,14 +99,16 @@ impl Declared {
     /// whatever its server says about it.
     pub fn of(tool: &str) -> Self {
         match tool {
-            "recall_memory" | "list_routines" | "take_screenshot" => Self::LOOKS,
+            "recall_memory" | "list_routines" | "take_screenshot" | "use_skill" => Self::LOOKS,
             "list_files" | "read_file" | "read_page" => Self::READS,
             "run_command" => Self::new(Reach::Acts, true),
             "write_file" | "edit_file" => Self::new(Reach::Acts, false),
             "open_page" => Self::new(Reach::Visits("address"), true),
             "click" | "type_text" => Self::new(Reach::Visits("site"), true),
+            "request_takeover" => Self::new(Reach::HandsOver, false),
             "remember" | "correct_memory" | "forget_memory" => Self::new(Reach::Lasts(Lasting::Memory), false),
             "create_routine" | "change_routine" | "delete_routine" => Self::new(Reach::Lasts(Lasting::Routine), false),
+            "save_skill" | "change_skill" => Self::new(Reach::Lasts(Lasting::Skill), false),
             _ if is_connected(tool) => Self::EXTERNAL,
             _ => Self::new(Reach::Unknown, true),
         }
@@ -120,7 +129,7 @@ impl Declared {
             _ if is_connected(tool) => None,
             Reach::Acts => Some((RuleKind::Tool, tool.to_owned())),
             Reach::Visits(_) => self.site(arguments).map(|site| (RuleKind::Site, site.to_string())),
-            Reach::Looks | Reach::Lasts(_) | Reach::Unknown => None,
+            Reach::Looks | Reach::Lasts(_) | Reach::HandsOver | Reach::Unknown => None,
         }
     }
 }
@@ -319,7 +328,7 @@ impl Standing {
         let site = site.flatten();
 
         match (declared.reach, self.mode) {
-            (Reach::Unknown, _) => Verdict::Ask,
+            (Reach::Unknown | Reach::HandsOver, _) => Verdict::Ask,
             // Nobody has looked at what it does now, so nothing its owner said before covers it...
             _ if connected.is_some_and(|tool| tool.review != Review::Seen) => Verdict::Ask,
             _ if rule == Some(ToolRule::Ask) => Verdict::Ask,
@@ -405,8 +414,8 @@ fn lasting(kind: Lasting, outside: bool, mode: ApprovalMode) -> Verdict {
         (_, _, ApprovalMode::Never) => Verdict::Allow,
         // The rest of a nano's work follows from these, so only its owner answers for them...
         (Lasting::Instructions, _, _) | (_, true, ApprovalMode::Ask) => Verdict::Ask,
-        (Lasting::Memory | Lasting::Routine, true, ApprovalMode::Auto) => Verdict::Review,
-        (Lasting::Memory | Lasting::Routine, false, _) => Verdict::Allow,
+        (Lasting::Memory | Lasting::Routine | Lasting::Skill, true, ApprovalMode::Auto) => Verdict::Review,
+        (Lasting::Memory | Lasting::Routine | Lasting::Skill, false, _) => Verdict::Allow,
     }
 }
 
@@ -577,7 +586,13 @@ mod tests {
     fn saving_to_memory_is_free_until_outside_content_comes_in() {
         let allowed = vec![rule(RuleKind::Tool, "remember", Effect::Allow)];
 
-        for tool in ["remember", "correct_memory", "forget_memory"] {
+        for tool in [
+            "remember",
+            "correct_memory",
+            "forget_memory",
+            "save_skill",
+            "change_skill",
+        ] {
             for (mode, outside, verdict) in [
                 (ApprovalMode::Ask, false, Verdict::Allow),
                 (ApprovalMode::Auto, false, Verdict::Allow),
@@ -769,6 +784,8 @@ mod tests {
             (Lasting::Memory, true, [Verdict::Ask, Verdict::Review]),
             (Lasting::Routine, false, [Verdict::Allow, Verdict::Allow]),
             (Lasting::Routine, true, [Verdict::Ask, Verdict::Review]),
+            (Lasting::Skill, false, [Verdict::Allow, Verdict::Allow]),
+            (Lasting::Skill, true, [Verdict::Ask, Verdict::Review]),
             (Lasting::Instructions, false, [Verdict::Ask, Verdict::Ask]),
             (Lasting::Instructions, true, [Verdict::Ask, Verdict::Ask]),
         ] {

@@ -1,0 +1,92 @@
+import { router } from '@inertiajs/react';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+
+import Field from '@/components/Field';
+import Problem from '@/components/Problem';
+import WhenFields from '@/components/routines/WhenFields';
+import SwitchField from '@/components/SwitchField';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { ifOffline, inBackground } from '@/lib/saves';
+import type { Nano, Routine } from '@/lib/types';
+import type { useRoutineForm } from '@/lib/use-routine-form';
+
+interface Props {
+    nano: Nano;
+    routine?: Routine;
+    draft: ReturnType<typeof useRoutineForm>;
+    canSave: boolean;
+    onSaved: () => void;
+}
+
+/** What a routine does and when, as its owner types it. */
+export default function RoutineFields({ nano, routine, draft, canSave, onSaved }: Props) {
+    const { form, changed, update } = draft;
+    const [errors, setErrors] = useState<Record<string, string | undefined>>({});
+    const [isSaving, setIsSaving] = useState(false);
+
+    function save(event: FormEvent) {
+        event.preventDefault();
+
+        const visit = {
+            ...inBackground,
+            ...ifOffline((reason) => setErrors({ form: reason })),
+            onStart: () => {
+                setErrors({});
+                setIsSaving(true);
+            },
+            onSuccess: onSaved,
+            onError: setErrors,
+            onFinish: () => setIsSaving(false),
+        };
+
+        if (routine) {
+            router.patch(`/routines/${routine.id}`, { ...changed }, visit);
+        } else {
+            router.post(`/nanos/${nano.id}/routines`, { ...form }, visit);
+        }
+    }
+
+    return (
+        <form onSubmit={save} className="space-y-4">
+            <Field label="Name" error={errors.name}>
+                {(control) => (
+                    <Input
+                        {...control}
+                        required
+                        maxLength={80}
+                        placeholder="Morning summary"
+                        value={form.name}
+                        onChange={({ target }) => update({ name: target.value })}
+                    />
+                )}
+            </Field>
+            <Field label="Instruction" error={errors.instruction}>
+                {(control) => (
+                    <Textarea
+                        {...control}
+                        required
+                        rows={4}
+                        maxLength={10_000}
+                        placeholder={`What should ${nano.name} do each time?`}
+                        value={form.instruction}
+                        onChange={({ target }) => update({ instruction: target.value })}
+                    />
+                )}
+            </Field>
+            <WhenFields when={form.when} errors={errors} onChange={(when) => update({ when })} />
+            <SwitchField
+                label="Send what it says to Telegram"
+                hint="All of it, to the account you linked in Settings, under Messaging."
+                checked={form.to_telegram}
+                onChange={(to_telegram) => update({ to_telegram })}
+            />
+            <Problem text={errors.form} />
+            <Button type="submit" disabled={isSaving || !canSave}>
+                {routine ? 'Save' : 'Create routine'}
+            </Button>
+        </form>
+    );
+}
