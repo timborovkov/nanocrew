@@ -7,8 +7,9 @@
 //!
 //! Those are the sender, recipients, subject, date and text, and how the text is to be read. A line for
 //! one of them has to be on the signature's list even if the mail has none, or nobody would notice
-//! that it was taken out. Only what `layout` finds certain by itself may be missing there, because
-//! large providers leave it out.
+//! that it was taken out. Only two things may be missing there, because many leave them out: a `Cc`
+//! that the mail doesn't have, so one can have been taken out, and what `layout` finds certain by
+//! itself.
 //!
 //! What it can't tell: whether the domain checks which of its own people writes, whether someone else
 //! is in that mailbox, and whether the same mail came before. `Proof::fingerprints` is for the last.
@@ -135,7 +136,7 @@ pub enum Why {
     LayoutNotSigned,
     /// The sender, subject and text are proven, and only who it was for isn't. Someone who has the mail
     /// could have sent it on to a nano, so never take it as said to one.
-    RecipientsNotSigned(Proof),
+    RecipientsNotSigned(Box<Proof>),
     Expired,
     /// It was signed later than now.
     FromTheFuture,
@@ -357,7 +358,7 @@ async fn check(mail: &Mail, dns: &impl Dns, received: Timestamp, look_up_for: Du
     } else if is_unsure {
         Verdict::CantTell(domain.to_owned())
     } else if let Some(proof) = only_sender {
-        Verdict::NotVerified(Why::RecipientsNotSigned(with_all(proof)))
+        Verdict::NotVerified(Why::RecipientsNotSigned(Box::new(with_all(proof))))
     } else {
         Verdict::NotVerified(problem.unwrap_or(Why::Garbled))
     }
