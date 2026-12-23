@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use laravel::ai::{Agent, Decisions, Event, ForUser, PendingPrompt, Stream};
+use laravel::ai::{Agent, Decisions, Event, ForUser, PendingPrompt, StoppedBy, Stream};
 use laravel::db::{self, Json};
 use laravel::http::UploadedFile;
 use laravel::model::{create, update};
@@ -20,7 +20,7 @@ use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::{connections, uploads};
 use crate::ai::memory::Shown;
-use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
+use crate::ai::{ChosenModel, Connections, MAX_STEPS, NanoAgent, RunFailure};
 use crate::models::{Nano, Purpose, Reviewed, Run, RunStatus, Trigger};
 use crate::services::approvals::Declared;
 use crate::services::feed::Feed;
@@ -38,8 +38,16 @@ const NOBODY_ANSWERED: &str = "Nobody answered within 30 minutes, so this wasn't
 /// How many times one run may carry on after a check that the owner wasn't needed for.
 const MAX_CHECKS: usize = 20;
 
+/// What the owner sees when a nano used all its steps and didn't say how far it got either.
+const NO_ANSWER_AT_LIMIT: &str = "It reached the limit of what it can do in one go, and didn’t say what is done and \
+    what isn’t. Write “go on” to let it carry on.";
+
 enum Outcome {
     Finished,
+    /// It used all its steps, and `answered` if it told its owner how far it got.
+    ReachedLimit {
+        answered: bool,
+    },
     NeedsApproval,
 }
 
@@ -348,6 +356,7 @@ async fn finish(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str>) 
             .update()
             .status(status)
             .error(error.map(ToOwned::to_owned))
+            .reached_limit(run.reached_limit)
             .await?;
 
         routine_runs::ended(run, status).await?;
@@ -388,6 +397,15 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 
     match outcome {
         Some(Ok(Outcome::Finished)) => finish(&run, &nano, RunStatus::Completed, None).await?,
+        Some(Ok(Outcome::ReachedLimit { answered })) => {
+            run.reached_limit = true;
+
+            if answered {
+                finish(&run, &nano, RunStatus::Completed, None).await?;
+            } else {
+                finish(&run, &nano, RunStatus::Failed, Some(NO_ANSWER_AT_LIMIT)).await?;
+            }
+        }
         Some(Ok(Outcome::NeedsApproval)) => {
             let waiting = db::transaction(async |_tx| {
                 let waiting = Run::query()
@@ -506,12 +524,17 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         }
     };
 
+    let mut steps = 0;
+
     for checks in 0.. {
         // Only now, because answering old calls and adding held messages both change it...
         if let Some(before) = history::before(&nano, run).await? {
             prompt = prompt.max_conversation_messages(before.own);
             earlier.fill(before);
         }
+
+        // What a check lets through goes on in the same run, so it doesn't get new steps...
+        prompt = prompt.max_steps(MAX_STEPS.saturating_sub(steps));
 
         match follow(
             model.apply(prompt, &nano, Purpose::Work),
@@ -520,6 +543,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             &model,
             &gate,
             progress,
+            &mut steps,
         )
         .await
         {
@@ -530,8 +554,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                 return Err(RunFailure::refused_image().into());
             }
             Err(error) => return Err(model.explain(error)),
-            Ok(Outcome::Finished) => return Ok(Outcome::Finished),
             Ok(Outcome::NeedsApproval) => {}
+            Ok(outcome) => return Ok(outcome),
         }
 
         let decisions = match approvals::settle(run, &nano, &gate, &shown, checks < MAX_CHECKS).await? {
@@ -616,6 +640,7 @@ async fn follow(
     model: &ChosenModel,
     gate: &Gate,
     progress: &Progress,
+    steps: &mut usize,
 ) -> laravel::Result<Outcome> {
     let mut events: Stream<String> = prompt.stream();
     let mut draft = Draft::default();
@@ -669,10 +694,19 @@ async fn follow(
                 }
             }
             Event::Finished(response) => {
-                return Ok(if response.is_awaiting_approval() {
-                    Outcome::NeedsApproval
-                } else {
-                    Outcome::Finished
+                *steps += response.steps.len();
+
+                if response.is_awaiting_approval() {
+                    return Ok(Outcome::NeedsApproval);
+                }
+
+                if *steps < MAX_STEPS {
+                    return Ok(Outcome::Finished);
+                }
+
+                // Some servers let a model call tools on its last turn anyway. That isn't an answer...
+                return Ok(Outcome::ReachedLimit {
+                    answered: response.stopped_by == StoppedBy::Model && !response.text.trim().is_empty(),
                 });
             }
             _ => {}

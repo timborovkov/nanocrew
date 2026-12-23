@@ -4,7 +4,7 @@ use laravel::ai::{Attachment, AttachmentSource, ContentPart, Message};
 use laravel::db::{self, values};
 use serde_json::json;
 
-use crate::actions::{routine_runs, uploads};
+use crate::actions::{routine_runs, routines, uploads};
 use crate::ai::skills;
 use crate::models::{Nano, Run, Trigger, Upload};
 use crate::services::sandbox::Sandbox;
@@ -27,9 +27,9 @@ pub struct Delivery {
     run_id: u64,
     forwarded: bool,
     said: String,
-    /// What the model reads, if that's more: the skill it asks for, where the files are, which routine
-    /// this is, or that someone else wrote it.
-    told: Option<String>,
+    /// What the model reads: also when it was sent, the skill it asks for, where the files are, which
+    /// routine this is, or that someone else wrote it.
+    told: String,
     images: Vec<Image>,
 }
 
@@ -85,20 +85,21 @@ impl Delivery {
         } else {
             run.prompt.clone()
         };
-        let told = (run.forwarded || !more.is_empty()).then(|| format!("{words}{more}").trim_start().to_owned());
+        let sent = sent_at(nano, run).await?;
+        let told = format!("{words}{more}\n\n{sent}").trim_start().to_owned();
 
         Ok(Self {
             run_id: run.id,
             forwarded: run.forwarded,
             said: run.prompt.clone(),
-            told: routine_runs::told(nano, run).await?.or(told),
+            told: routine_runs::told(nano, run).await?.unwrap_or(told),
             images,
         })
     }
 
     /// What the model reads.
     pub fn text(&self) -> String {
-        self.told.as_ref().unwrap_or(&self.said).clone()
+        self.told.clone()
     }
 
     pub fn attachments(&self) -> impl Iterator<Item = Attachment> {
@@ -149,20 +150,26 @@ impl Delivery {
         let (said, payload, run_id) = (self.said.as_str(), self.saved()?, self.run_id);
 
         db::transaction(async |_tx| {
-            if self.told.is_some() {
-                db::query!(
-                    "UPDATE agent_conversation_messages SET content = {said}, payload = {payload}
-                    WHERE conversation_id = {conversation_id} AND role = 'user'
-                    AND json_extract(meta, '$.run_id') = {run_id}"
-                )
-                .update()
-                .await?;
-            }
+            db::query!(
+                "UPDATE agent_conversation_messages SET content = {said}, payload = {payload}
+                WHERE conversation_id = {conversation_id} AND role = 'user'
+                AND json_extract(meta, '$.run_id') = {run_id}"
+            )
+            .update()
+            .await?;
 
             mark_saved(run_id).await
         })
         .await
     }
+}
+
+/// When a message was sent, on its owner's clock. It's saved with the message and stays the same, so
+/// providers can keep using their cache of the conversation.
+async fn sent_at(nano: &Nano, run: &Run) -> laravel::Result<String> {
+    let sent = run.created_at.to_zoned_datetime(routines::zone(nano.user_id).await?);
+
+    Ok(format!("[Sent {}]", sent.strftime("%A %-d %B %Y at %H:%M, %Q")))
 }
 
 /// How the model reads a message the owner passed on. It can't close its tag and go on as the owner.

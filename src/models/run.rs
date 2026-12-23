@@ -70,6 +70,9 @@ pub struct Run {
     #[default]
     pub expired: bool,
     pub error: Option<String>,
+    /// It used all the steps a run gets, so there may be work left.
+    #[default]
+    pub reached_limit: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]

@@ -322,6 +322,8 @@ export interface RoutineRun {
     result: string;
     /** It asked for something, and nobody answered in time. */
     expired: boolean;
+    /** It used all its steps, so there may be work left. */
+    reached_limit: boolean;
     started_at: string;
     webhook: boolean;
 }

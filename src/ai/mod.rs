@@ -9,5 +9,5 @@ pub mod tools;
 
 pub use chosen_model::{ChosenModel, RunFailure};
 pub use connections::Connections;
-pub use nano_agent::NanoAgent;
+pub use nano_agent::{MAX_STEPS, NanoAgent};
 pub use reviewer::Reviewer;

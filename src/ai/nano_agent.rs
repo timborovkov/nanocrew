@@ -1,5 +1,8 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use laravel::ai::{
-    self, Agent, Approval, ContentPart, Message, PendingStep, Role, Tool, ToolContext, ToolDefinition, Tools,
+    self, Agent, Approval, ContentPart, Message, PendingStep, Role, Tool, ToolChoice, ToolContext, ToolDefinition,
+    Tools,
 };
 use laravel::container::Inject;
 use laravel::prelude::*;
@@ -15,6 +18,17 @@ use crate::actions::steering::{self, Steering};
 use crate::models::{Nano, Run, Trigger};
 use crate::services::sandbox::{Browser, Sandbox};
 
+/// How often a run calls the model, the last turn included. Every step sends the whole conversation
+/// again and adds up to two messages to it, so this many still leave room for what was asked in the
+/// messages that the next run gets to see.
+pub const MAX_STEPS: usize = 40;
+
+/// What the model reads on its last turn. It isn't kept in the conversation.
+const LAST_TURN: &str = "This is an automatic note, not a message from your owner. You have reached the limit of what \
+    you can do in one go, so you can't use your tools now. Reply with what you did and found, and with what is still \
+    left. Don't say or suggest that something is done when it isn't. If anything is left, add that your owner can \
+    write “go on” to let you carry on.";
+
 pub struct NanoAgent {
     pub nano: Nano,
     pub browser: Browser,
@@ -29,6 +43,8 @@ pub struct NanoAgent {
     earlier: Slot,
     /// Whether this is a run of a routine, so nobody asked for it just now.
     pub(super) in_routine: bool,
+    /// Whether it may only answer now.
+    on_last_turn: AtomicBool,
 }
 
 impl NanoAgent {
@@ -42,6 +58,7 @@ impl NanoAgent {
             connections: Connections::default(),
             earlier: Slot::default(),
             in_routine: false,
+            on_last_turn: AtomicBool::new(false),
         }
     }
 
@@ -131,7 +148,7 @@ async fn run_command(
     Ok(json!(result))
 }
 
-#[ai::agent(max_steps = 20, max_conversation_messages = 100, timeout = 15.minutes(), repair_unknown_tools = true)]
+#[ai::agent(max_steps = MAX_STEPS, max_conversation_messages = 100, timeout = 30.minutes(), repair_unknown_tools = true)]
 impl Agent for NanoAgent {
     fn instructions(&self) -> String {
         let Nano { name, role, job, .. } = &self.nano;
@@ -184,6 +201,9 @@ impl Agent for NanoAgent {
     }
 
     async fn prepare_step(&self, step: PendingStep) -> laravel::Result<PendingStep> {
+        let is_last = step.is_final();
+        self.on_last_turn.store(is_last, Ordering::Relaxed);
+
         let step = match self.earlier.take() {
             Some(earlier) => {
                 let messages = earlier.before(step.messages());
@@ -199,8 +219,19 @@ impl Agent for NanoAgent {
 
         let step = memory::include(self, without_empty_replies(step)).await?;
 
-        skill_list::include(self, step).await
+        let step = skill_list::include(self, step).await?;
+
+        Ok(if is_last { only_answer(step) } else { step })
     }
+}
+
+/// Have the model say how far it got. The tools stay in the request, because some providers refuse a
+/// conversation with calls in it when they're gone, and all of it would miss their cache.
+fn only_answer(step: PendingStep) -> PendingStep {
+    let mut messages = step.messages().to_vec();
+    messages.push(Message::user(LAST_TURN));
+
+    step.with_messages(messages).with_tool_choice(ToolChoice::None)
 }
 
 /// Hold a call back unless the gate lets it through. What happens to it then is up to
@@ -209,10 +240,10 @@ fn gated(tool: Tool<NanoAgent>) -> Tool<NanoAgent> {
     let name = tool.name().to_owned();
 
     tool.require_approval_when(move |agent: &NanoAgent, arguments| {
-        agent
-            .gate
-            .holds(&name, arguments)
-            .then(|| Approval::from("This nano checks before it does this."))
+        // A call on the last turn never runs, so nobody has to answer for it...
+        let holds = !agent.on_last_turn.load(Ordering::Relaxed) && agent.gate.holds(&name, arguments);
+
+        holds.then(|| Approval::from("This nano checks before it does this."))
     })
 }
 
