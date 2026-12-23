@@ -6,6 +6,7 @@ pub mod archive;
 pub mod backing_up;
 pub mod chatgpt;
 pub mod controls;
+pub mod csv;
 pub mod feed;
 pub mod github;
 pub mod github_payload;

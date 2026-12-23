@@ -35,7 +35,18 @@ export type Block =
           height: number;
           alt: string;
           caption: string | null;
-      };
+      }
+    // What's in a list comes apart from the page, in a `ListView`...
+    | {
+          kind: 'records';
+          title: string | null;
+          view: 'table' | 'board' | 'form';
+          group_by: string | null;
+      }
+    | { kind: 'totals'; title: string | null }
+    | { kind: 'breakdown'; title: string | null }
+    /** In place of a list, for whoever only has the link. */
+    | { kind: 'private' };
 
 /** A page, as the chat and the panel list it. */
 export interface ListedPage {
@@ -46,6 +57,13 @@ export interface ListedPage {
     saved_at: string;
     /** The start of it, if its card is in the chat that's loaded. */
     preview?: Block[];
+}
+
+/** A list of the space, as the panel shows it. */
+export interface ListedList {
+    id: number;
+    name: string;
+    records: number;
 }
 
 export interface PageLink {
@@ -124,6 +142,10 @@ export function revealed(block: Block): Block {
                     note: maybe(card.note),
                 })),
             };
+        case 'records':
+        case 'totals':
+        case 'breakdown':
+            return { ...block, title: maybe(block.title) };
         case 'picture':
             return { ...block, alt: reveal(block.alt), caption: maybe(block.caption) };
         default:

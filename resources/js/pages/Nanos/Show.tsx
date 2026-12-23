@@ -3,9 +3,13 @@ import { useState } from 'react';
 
 import Chat from '@/components/chat/Chat';
 import SidePanel from '@/components/SidePanel';
+import { useListProps } from '@/lib/feed';
 import type { Chat as ChatData, Nano, Service } from '@/lib/types';
 import { useWatching } from '@/lib/watching';
 import { PANELS } from '@/panels';
+
+/** How many records each one has, for the panel with the pages. */
+const LISTS = ['lists'];
 
 export default function Show({
     nano,
@@ -18,6 +22,7 @@ export default function Show({
 }) {
     const [openPanel, setOpenPanel] = useState<string | null>(null);
     useWatching(`/nanos/${nano.id}`);
+    useListProps(LISTS);
     const panel = PANELS.find(({ id }) => id === openPanel);
 
     return (

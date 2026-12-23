@@ -24,10 +24,11 @@ interface Props {
     /** The version on screen, which is the one that gets shared. */
     shown: number;
     nanoName: string;
+    hasLists: boolean;
 }
 
 /** Who can see the page. Only people in its space get here, and nanos have no way to do any of this. */
-export default function ShareButton({ page, shown, nanoName }: Props) {
+export default function ShareButton({ page, shown, nanoName, hasLists }: Props) {
     const { isShared } = usePage<{ isShared: boolean }>().props;
     const id = useId();
     const [error, setError] = useState<string>();
@@ -80,6 +81,12 @@ export default function ShareButton({ page, shown, nanoName }: Props) {
                         saving={saving}
                         onShare={share}
                     />
+                )}
+                {hasLists && (
+                    <p className="text-body-sm text-muted-foreground">
+                        The lists on it, and everything counted from them, never show up for someone
+                        with the link.
+                    </p>
                 )}
                 <Problem text={error} />
             </PopoverContent>

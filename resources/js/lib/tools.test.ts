@@ -245,6 +245,37 @@ describe('describeTool', () => {
         });
     });
 
+    test('says which list it made or read, and shows all of what it saves', () => {
+        expect(describeTool(use('make_list', { name: 'Tea\u202E', fields: [] })).title).toBe(
+            'Make a list: Tea⟨U+202E⟩',
+        );
+        expect(describeTool(use('read_records', { list: 1 }, { list: 'Tea' })).title).toBe(
+            'Read the list “Tea”',
+        );
+
+        const records = [{ values: [{ field: 'IBAN\u202E', value: 'X1' }] }];
+        const saved = describeTool(use('save_records', { list: 1, records }));
+        expect(saved.input).toContain('IBAN⟨U+202E⟩');
+        expect(saved.input).toContain('X1');
+    });
+
+    test('says in words what a call would do to a list, while it waits', () => {
+        const list = {
+            title: 'Delete 2 records from “Tea\u202E”',
+            what: '- “A\u202E”\n- “B”',
+            covers: null,
+            list: 1,
+        };
+        const waiting = describeTool(use('delete_records', { list: 1 }), [], { list });
+        expect(waiting.title).toBe('Delete 2 records from “Tea⟨U+202E⟩”');
+        expect(waiting.input).toBe('- “A⟨U+202E⟩”\n- “B”');
+
+        // The call says all there is to say about this one...
+        const change = { title: 'Change the list “Tea”', what: '', covers: null, list: 1 };
+        const named = use('change_list', { list: 1, name: 'Oats' });
+        expect(describeTool(named, [], { list: change }).input).toContain('name: Oats');
+    });
+
     test('shows where a search and a page came from', () => {
         const results = [
             { title: 'Oats\u202E', address: 'https://a.test/oats', text: '## They **keep**.' },
@@ -308,6 +339,9 @@ describe('describeTool', () => {
             'make_page',
             'look_at_page',
             'save_picture',
+            'make_list',
+            'read_records',
+            'save_records',
             'web_search',
             'fetch_page',
             'mystery',

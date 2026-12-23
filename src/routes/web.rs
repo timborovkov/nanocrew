@@ -7,13 +7,14 @@ use crate::actions::sign_ins;
 use crate::http::handlers::{
     apis, approval_rules, approval_settings, approvals, archives, backup_downloads, backups, chatgpt_sign_ins,
     computer_places, computers, connection_checks, connection_sign_ins, connection_tests, connection_tools,
-    connections, feed, files, group_messages, group_stops, groups, images, invited_accounts, invites, joins, memories,
-    messages, model_choices, model_connections, nanos, notifications, old_files, open_spaces, page_links,
-    page_versions, pages, place_computers, place_files, place_keys, place_tests, push_subscriptions, registrations,
-    routine_github, routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings,
-    sessions, settings, shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
-    space_invites, space_members, spaces, starter_skills, stops, telegram_accounts, telegram_bots, telegram_codes,
-    timezones, uploads, usage, vouches, watches,
+    connections, feed, files, group_messages, group_stops, groups, images, invited_accounts, invites, joins,
+    list_exports, list_imports, lists, memories, messages, model_choices, model_connections, nanos, notifications,
+    old_files, open_spaces, page_links, page_records, page_versions, pages, place_computers, place_files, place_keys,
+    place_tests, push_subscriptions, registrations, restored_records, routine_github, routine_owners, routine_runs,
+    routine_webhooks, routines, screens, screenshots, search_settings, sessions, settings, shared_memories,
+    skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces,
+    starter_skills, stops, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, vouches,
+    watches,
 };
 use crate::http::middleware::{limit_pictures, limit_visits, refuse_nanos_browser};
 use crate::services::chatgpt::CALLBACK_PATH;
@@ -108,6 +109,29 @@ pub fn routes(route: &mut Router) {
         route.post("/pages/{page}/versions", page_versions::store);
         route.put("/pages/{page}/link", page_links::update);
         route.delete("/pages/{page}/link", page_links::destroy);
+
+        // Enough for someone who types fast, and an end to anything that doesn't stop...
+        route
+            .middleware(Throttle::per_minute(120).bucket("records"))
+            .group(|route| {
+                route.post("/pages/{page}/records", page_records::store);
+                route.patch("/pages/{page}/records/{record}", page_records::update);
+                route.delete("/pages/{page}/records/{record}", page_records::destroy);
+                route.post("/lists/{list}/records/{record}/restore", restored_records::store);
+                route.post(
+                    "/lists/{list}/deletions/{deletion}/restore",
+                    restored_records::store_all,
+                );
+                route.delete("/lists/{list}/imports/{import}", list_imports::destroy);
+            });
+
+        route.get("/lists/{list}", lists::show);
+        route.delete("/lists/{list}", lists::destroy);
+        route.get("/lists/{list}/export", list_exports::show);
+        route
+            .post("/lists/{list}/import", list_imports::store)
+            .middleware(LimitUploads::megabytes(2))
+            .middleware(Throttle::per_minute(10).bucket("imports"));
 
         route.get("/settings", settings::index);
         route.get("/settings/appearance", settings::appearance);

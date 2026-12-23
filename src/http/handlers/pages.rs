@@ -4,7 +4,7 @@ use laravel::validation::Sometimes;
 use serde_json::json;
 
 use super::images::inline;
-use crate::actions::{self, page_links, pages, spaces};
+use crate::actions::{self, page_links, page_lists, pages, spaces};
 use crate::models::{Nano, Page, PagePicture, PagePolicy, User};
 
 #[laravel::input]
@@ -21,6 +21,11 @@ pub struct Version {
     pub revision: Option<u32>,
     /// The key of an earlier message to show the chat around.
     pub around: Option<String>,
+    /// What to show of the lists on it, as JSON. See `page_lists::Looks`.
+    pub looks: Option<String>,
+    /// The ids of the lists that changed, with commas between them, when an open page only wants what
+    /// those are part of.
+    pub touched: Option<String>,
 }
 
 pub async fn show(
@@ -49,6 +54,15 @@ pub async fn show(
         })
     });
 
+    let looks = page_lists::read_looks(version.looks.as_deref());
+    let touched: Option<Vec<u64>> = version
+        .touched
+        .as_ref()
+        .map(|ids| ids.split(',').filter_map(|id| id.parse().ok()).collect());
+    let is_part = touched.is_some();
+    let (looked_at, revision, looker) = (page.clone(), shown.clone(), user.clone());
+    let with_forms = page.clone();
+
     Ok(inertia::render(
         "Pages/Show",
         props! {
@@ -64,6 +78,12 @@ pub async fn show(
                 "saved_at": shown.created_at,
                 "blocks": shown.blocks.0,
             }),
+            // Reading whole lists takes a while, so only when they're asked for...
+            views => inertia::lazy(async move || {
+                page_lists::views(&looked_at, &revision, &looker, &looks, touched.as_deref()).await
+            })
+            .when(is_part, |views| views.merge().match_on("block")),
+            options => inertia::optional(async move || page_lists::options(&with_forms).await),
             versions => pages::versions(&page).await?,
             nano => &nano,
             chat => chat,

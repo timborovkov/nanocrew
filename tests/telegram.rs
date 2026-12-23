@@ -2,13 +2,14 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use app::actions::lists::{self, Entry, NewField};
 use app::actions::nanos::open_conversation;
 use app::actions::telegram::{accounts, bots, inbox};
 use app::actions::{chats, groups, nano_choices, page_links, routine_runs, routines, runs, skills};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, Exchange, ExchangeStatus, McpServer, McpTool, Nano, Page, Run, RunStatus, ServerKind, Skill,
-    TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User,
+    ApprovalMode, Exchange, ExchangeStatus, FieldKind, McpServer, McpTool, Nano, Page, Record, Run, RunStatus,
+    ServerKind, Skill, TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User,
 };
 use app::services::api::Operation;
 use app::services::runner::Runner;
@@ -1567,6 +1568,64 @@ async fn a_card_shows_everything_and_counts_once(app: Application) -> laravel::R
         telegram.calls("answerCallbackQuery").pop().expect("an answer")["text"],
         json!("This isn’t waiting any more.")
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_card_names_the_records_it_is_about(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+    let what = NewField {
+        name: "What".to_owned(),
+        kind: FieldKind::Text,
+        choices: Vec::new(),
+        currency: None,
+        list: None,
+    };
+    let list = lists::make(nano.space_id, &user, "Costs", vec![what])
+        .await?
+        .expect("a list");
+    let entries = (0..60)
+        .map(|number| Entry {
+            seen: None,
+            values: [("f1".to_owned(), format!("Oats {number}\u{202e}"))].into(),
+        })
+        .collect();
+    let records = lists::save(&list, &user, entries).await?.expect("it's fine");
+    let delete = |some: &[Record]| {
+        let some: Vec<_> = some
+            .iter()
+            .map(|record| json!({ "id": record.id, "version": 1 }))
+            .collect();
+
+        Reply::call("delete_records", json!({ "list": list.id, "records": some }))
+    };
+    let _model = NanoAgent::fake()
+        .script([delete(&records[..50]), delete(&records[50..57])])
+        .script([delete(&records[57..]), Reply::text("Done.")])
+        .prevent_stray_prompts();
+
+    hear(&app, &nano, telegram.text(ADA, "Clean up")).await?;
+
+    let card = telegram.last_text();
+    for part in [
+        "Delete 7 records from “Costs”",
+        "Oats 50⟨U+202E⟩",
+        "And 2 more. The app shows them all: ",
+        "Allow for this request",
+    ] {
+        assert!(card.contains(part), "{part}: {card}");
+    }
+    let labels: Vec<_> = telegram.buttons().into_iter().map(|(label, _)| label).collect();
+    assert_eq!(labels, ["Allow once", "Deny", "Allow for this request"]);
+    let allow = telegram.button("Allow for this request");
+    hear(&app, &nano, telegram.press(ADA, &allow)).await?;
+    assert_eq!(telegram.last_text(), "Done.");
+    assert_eq!(telegram.buttons()[0].0, "Allowed for this request");
+    assert!(lists::records(&list).await?.is_empty());
 
     Ok(())
 }

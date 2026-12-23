@@ -3,7 +3,7 @@ use laravel::model::update;
 
 use super::pages::{self, announce};
 use crate::actions::spaces;
-use crate::models::{Nano, Page, PagePicture, PageRevision};
+use crate::models::{Block, Nano, Page, PagePicture, PageRevision};
 
 /// Where people with a link read a page. The key comes after it.
 pub const PATH: &str = "/p";
@@ -11,7 +11,7 @@ pub const PATH: &str = "/p";
 /// As hard to guess as a 256-bit key.
 const KEY_CHARS: usize = 43;
 
-/// What someone with the link gets to see.
+/// What someone with the link gets to see. There's never anything of a list in it.
 pub struct Shared {
     pub title: String,
     pub revision: PageRevision,
@@ -81,7 +81,20 @@ pub async fn open(key: &str) -> laravel::Result<Shared> {
     }
 
     let number = page.shared_revision.unwrap_or(page.revision);
-    let revision = pages::revision(&page, number).await?.ok_or_else(missing)?;
+    let mut revision = pages::revision(&page, number).await?.ok_or_else(missing)?;
+
+    // Records are only for the space, whatever the page around them says...
+    for block in &mut revision.blocks.0 {
+        if block.list().is_some() {
+            *block = Block::Private;
+        }
+    }
+
+    // One note is enough for several in a row...
+    revision
+        .blocks
+        .0
+        .dedup_by(|one, other| *one == Block::Private && *other == Block::Private);
 
     Ok(Shared {
         title: page.shared_title.unwrap_or(page.title),

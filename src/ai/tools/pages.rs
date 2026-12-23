@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use crate::actions::pages::{self, Content, Edit};
 use crate::actions::{pictures, spaces};
 use crate::ai::NanoAgent;
+use crate::ai::tools::lists::saw_named;
 use crate::models::{Nano, NewBlock, Page};
 use crate::services::sandbox::Sandbox;
 
@@ -48,6 +49,7 @@ pub async fn make_page(
     agent.check(&call, "make_page", json!({})).await?;
 
     let outside = agent.gate.has_outside();
+    saw_named(agent, blocks.iter().flat_map(NewBlock::lists)).await?;
     let page = agent.used(pages::make(&agent.nano, &sandbox, &title, blocks, outside).await)?;
 
     Ok(saved(&page))
@@ -90,6 +92,14 @@ pub async fn change_page(
         (Some(edits), None) => Content::Edits(edits.into_iter().map(BlockEdit::into_edit).collect()),
     };
 
+    let outside = agent.gate.has_outside();
+    let named = match &content {
+        Content::Same => Vec::new(),
+        Content::Whole(blocks) => blocks.iter().flat_map(NewBlock::lists).collect(),
+        Content::Edits(edits) => edits.iter().flat_map(Edit::blocks).flat_map(NewBlock::lists).collect(),
+    };
+    saw_named(agent, named.into_iter()).await?;
+
     let changed = pages::change(
         &agent.nano,
         &sandbox,
@@ -97,7 +107,7 @@ pub async fn change_page(
         revision,
         title.as_deref(),
         content,
-        agent.gate.has_outside(),
+        outside,
     )
     .await;
     let page = agent.used(changed)?;

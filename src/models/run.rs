@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use laravel::db::Json;
 use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
@@ -77,6 +79,12 @@ pub struct Run {
     #[default]
     pub forwarded: bool,
     pub attempts: u32,
+    /// How many records it changed or deleted that were there already. See `Standing::changed`.
+    #[default]
+    pub changed_records: u32,
+    /// What its owner said yes to for as long as it works on this. Read it with `list_changes::covered`.
+    #[serde(skip)]
+    pub yes_to_lists: Option<Json<Vec<YesToList>>>,
     /// The routine it belongs to, and what that was called at the time.
     pub routine_id: Option<u64>,
     pub routine_name: Option<String>,
@@ -233,6 +241,36 @@ pub struct Reviewed {
     /// The skill it changes, as the nano saw it.
     #[serde(default)]
     pub skill: Option<SkillBefore>,
+    /// What it would do to a list.
+    #[serde(default)]
+    pub list: Option<ListChange>,
+}
+
+/// What a call would do to a list, in words. Much of it may be a stranger's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListChange {
+    pub title: String,
+    /// Which records, and what those say now. Empty if the call says it all.
+    pub what: String,
+    /// What else a yes covers, if it covers more than this call.
+    pub covers: Option<String>,
+    pub list: u64,
+    /// The names of the list's fields by their ids, as whoever said yes saw them.
+    #[serde(default)]
+    pub fields: BTreeMap<String, String>,
+    /// Whether something from outside was in sight, or in the records.
+    pub outside: bool,
+}
+
+/// Its owner lets a run go on with one kind of change to one list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct YesToList {
+    pub tool: String,
+    pub list: u64,
+    /// Whether they said it with something from outside in sight. Otherwise it ends once there is.
+    pub outside: bool,
+    /// How many messages the run had taken in by then.
+    pub joined: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

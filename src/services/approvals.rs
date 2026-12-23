@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::actions::page_links;
-use crate::models::{ApprovalMode, Effect, Review, RuleKind, ToolRule};
+use crate::models::{ApprovalMode, Effect, Review, RuleKind, ToolRule, YesToList};
 use crate::services::api::Operation;
 use crate::services::mcp::schemas::SEPARATOR;
 use crate::services::search_words::carry_something;
@@ -27,6 +27,10 @@ pub enum Reach {
     Acts,
     /// It reaches the web address in this argument.
     Visits(&'static str),
+    /// It changes a list. Everyone sees what's in one, a deleted record comes back, and each record says
+    /// itself whether a stranger may have shaped it, so nothing passes for the owner's words later. Many
+    /// changes at once are another matter, see `CHANGED_FREELY`.
+    Keeps,
     /// It looks something up with the words in this argument, which leave for a search service.
     Searches(&'static str),
     /// What it saves is still there in later chats.
@@ -47,7 +51,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 32] = [
+const TOOLS: [&str; 38] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -76,6 +80,12 @@ const TOOLS: [&str; 32] = [
     "list_pages",
     "look_at_page",
     "save_picture",
+    "make_list",
+    "change_list",
+    "list_lists",
+    "read_records",
+    "save_records",
+    "delete_records",
     "use_skill",
     "save_skill",
     "change_skill",
@@ -89,12 +99,27 @@ pub struct ListedTool {
     can_allow: bool,
 }
 
+/// How many records that were there already one request may change or delete before its owner has a say.
+/// What a changed one said before is gone for good.
+const CHANGED_FREELY: u64 = 50;
+
+/// How many records that are there already a call would change or delete.
+pub fn records_changed(tool: &str, arguments: &Value) -> u64 {
+    let records = arguments["records"].as_array().map_or(&[][..], Vec::as_slice);
+
+    match tool {
+        "delete_records" => records.len() as u64,
+        "save_records" => records.iter().filter(|record| !record["id"].is_null()).count() as u64,
+        _ => 0,
+    }
+}
+
 pub fn tools() -> Vec<ListedTool> {
     let listed = TOOLS.iter().map(|&name| ListedTool {
         name,
         can_allow: matches!(
             Declared::of(name).reach,
-            Reach::Acts | Reach::Visits(_) | Reach::Searches(_)
+            Reach::Acts | Reach::Keeps | Reach::Visits(_) | Reach::Searches(_)
         ),
     });
 
@@ -123,6 +148,9 @@ impl Declared {
             // A page is only for its owner's eyes until they share it, which no tool can do. The ones
             // that show a page tell the gate when a stranger may have written some of it...
             "make_page" | "change_page" | "list_pages" | "look_at_page" => Self::LOOKS,
+            // The ones that show records tell the gate too, for each record...
+            "list_lists" | "read_records" => Self::LOOKS,
+            "make_list" | "change_list" | "save_records" | "delete_records" => Self::new(Reach::Keeps, false),
             // It only shows its owner a card, about an app from our own list...
             "offer_app" => Self::LOOKS,
             // Helpers only get tools that need no yes, but they do read files...
@@ -167,7 +195,7 @@ impl Declared {
     pub fn lasting_yes(self, tool: &str, arguments: &Value) -> Option<(RuleKind, String)> {
         match self.reach {
             _ if is_connected(tool) => None,
-            Reach::Acts | Reach::Searches(_) => Some((RuleKind::Tool, tool.to_owned())),
+            Reach::Acts | Reach::Keeps | Reach::Searches(_) => Some((RuleKind::Tool, tool.to_owned())),
             Reach::Visits(_) => self.site(arguments).map(|site| (RuleKind::Site, site.to_string())),
             Reach::Looks | Reach::Lasts(_) | Reach::HandsOver | Reach::Unknown => None,
         }
@@ -351,6 +379,10 @@ pub struct Standing {
     pub own_sites: HashSet<Site>,
     /// Whether its owner was asked to use its browser and hasn't answered.
     pub awaits_takeover: bool,
+    /// How many records everything that works on the same request has changed or deleted.
+    pub changed: u64,
+    /// What its owner said yes to for the rest of this request.
+    pub yes_to_lists: Vec<YesToList>,
     /// Whether its computer has no network, so only what Nanocrew does for it can carry anything out.
     pub offline: bool,
 }
@@ -437,11 +469,14 @@ impl Standing {
             (Reach::Visits(_), _) if site.as_ref().is_some_and(|site| self.asks(site)) => Verdict::Ask,
             _ if self.has_for(tool, Effect::Ask) => Verdict::Ask,
             (Reach::Looks, _) => Verdict::Allow,
+            // Only the owner's own words are behind it...
+            (Reach::Keeps, _) if !self.outside && !self.changes_many(tool, arguments) => Verdict::Allow,
+            (Reach::Keeps, _) if self.is_covered(tool, arguments) => Verdict::Allow,
             // These are what planted text aims for, so no rule skips the check...
             (Reach::Lasts(kind), mode) => lasting(kind, self.outside, mode),
             _ if rule == Some(ToolRule::Allow) => Verdict::Allow,
             // Another server could get the same name one day, so only a connected tool's own rule allows it...
-            (Reach::Acts | Reach::Visits(_) | Reach::Searches(_), _)
+            (Reach::Acts | Reach::Keeps | Reach::Visits(_) | Reach::Searches(_), _)
                 if connected.is_none() && self.has_for(tool, Effect::Allow) =>
             {
                 Verdict::Allow
@@ -449,9 +484,34 @@ impl Standing {
             // Only the search service gets the words, not whoever wrote what the nano reads. So they matter
             // only if there's something in them that nobody needs to look something up...
             (Reach::Searches(argument), _) if !carry_something(&arguments[argument], self.outside) => Verdict::Allow,
-            (Reach::Acts | Reach::Visits(_) | Reach::Searches(_), ApprovalMode::Auto) => Verdict::Review,
-            (Reach::Acts | Reach::Visits(_) | Reach::Searches(_), ApprovalMode::Ask) => Verdict::Ask,
+            (Reach::Acts | Reach::Keeps | Reach::Visits(_) | Reach::Searches(_), ApprovalMode::Auto) => Verdict::Review,
+            (Reach::Acts | Reach::Keeps | Reach::Visits(_) | Reach::Searches(_), ApprovalMode::Ask) => Verdict::Ask,
         }
+    }
+
+    /// Whether a call would bring the records that a request changed or deleted above `CHANGED_FREELY`.
+    pub fn changes_many(&self, tool: &str, arguments: &Value) -> bool {
+        let changed = records_changed(tool, arguments);
+
+        changed > 0 && self.changed + changed > CHANGED_FREELY
+    }
+
+    /// Whether a yes to this call can go for more like it, with or without something from outside in sight.
+    /// With it, only for deleting: nobody would see what a stranger had written over the other records, and
+    /// an old value can't come back.
+    pub fn yes_can_cover(&self, tool: &str, arguments: &Value, outside: bool) -> bool {
+        records_changed(tool, arguments) > 0
+            && (!outside || tool == "delete_records")
+            && self.mode != ApprovalMode::Never
+            && !self.has(RuleKind::Tool, tool, Effect::Ask)
+    }
+
+    /// Whether its owner said yes to this kind of change to this list before, for the same request.
+    fn is_covered(&self, tool: &str, arguments: &Value) -> bool {
+        self.yes_can_cover(tool, arguments, self.outside)
+            && self.yes_to_lists.iter().any(|yes| {
+                yes.tool == tool && arguments["list"].as_u64() == Some(yes.list) && (yes.outside || !self.outside)
+            })
     }
 
     /// Why a nano may not see the page at an address, if its owner blocked the site. A page can lead
@@ -574,6 +634,8 @@ mod tests {
             connected: HashMap::new(),
             own_sites: HashSet::new(),
             awaits_takeover: false,
+            changed: 0,
+            yes_to_lists: Vec::new(),
             offline: false,
         }
     }

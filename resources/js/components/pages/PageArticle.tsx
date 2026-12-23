@@ -1,5 +1,6 @@
 import PageBlocks from '@/components/pages/PageBlocks';
 import type { Block } from '@/lib/pages';
+import type { PageLists } from '@/lib/records';
 import { reveal } from '@/lib/reveal';
 
 interface Props {
@@ -7,9 +8,10 @@ interface Props {
     savedAt: string;
     blocks: Block[];
     pictures: string;
+    lists?: PageLists;
 }
 
-export default function PageArticle({ title, savedAt, blocks, pictures }: Props) {
+export default function PageArticle({ title, savedAt, blocks, pictures, lists }: Props) {
     return (
         <article className="mx-auto w-full max-w-3xl space-y-7 px-5 py-8 md:px-8 print:max-w-none print:p-0">
             <header className="space-y-1">
@@ -26,7 +28,7 @@ export default function PageArticle({ title, savedAt, blocks, pictures }: Props)
                     </time>
                 </p>
             </header>
-            <PageBlocks blocks={blocks} pictures={pictures} />
+            <PageBlocks blocks={blocks} pictures={pictures} lists={lists} />
         </article>
     );
 }

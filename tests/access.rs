@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{groups, invites, members, spaces};
+use app::actions::{groups, invites, lists, members, spaces};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Effect, McpServer, Memory, ModelConnection, Nano, Page, PagePicture, PageRevision, Provider,
-    PushSubscription, Routine, RuleKind, Run, Screenshot, Skill, SpaceInvite, SpaceMember, TelegramAccount, Trigger,
-    Upload, User,
+    ApprovalRule, Block, Can, Effect, FieldKind, McpServer, Memory, ModelConnection, Nano, Page, PagePicture,
+    PageRevision, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run, Screenshot, Skill,
+    SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -102,6 +102,16 @@ const ROUTES: &[(&str, Who)] = &[
     ("PATCH /pages/{page}", Members),
     ("DELETE /pages/{page}", MakerOrOwners),
     ("GET /pages/{page}/pictures/{picture}", Members),
+    ("POST /pages/{page}/records", Members),
+    ("PATCH /pages/{page}/records/{record}", Members),
+    ("DELETE /pages/{page}/records/{record}", Members),
+    ("GET /lists/{list}", Members),
+    ("DELETE /lists/{list}", MakerOrOwners),
+    ("GET /lists/{list}/export", Members),
+    ("POST /lists/{list}/import", Members),
+    ("POST /lists/{list}/records/{record}/restore", Members),
+    ("POST /lists/{list}/deletions/{deletion}/restore", Members),
+    ("DELETE /lists/{list}/imports/{import}", Members),
     ("POST /pages/{page}/versions", MakerOrOwners),
     ("PUT /pages/{page}/link", MakerOrOwners),
     ("DELETE /pages/{page}/link", MakerOrOwners),
@@ -299,6 +309,25 @@ impl World {
             image: vec![1_u8],
         })
         .await?;
+        let list = lists::make(
+            space.id,
+            &holder,
+            "Expenses",
+            vec![lists::NewField {
+                name: "What".to_owned(),
+                kind: FieldKind::Text,
+                choices: Vec::new(),
+                currency: None,
+                list: None,
+            }],
+        )
+        .await?
+        .expect("a list");
+        let entry = lists::Entry {
+            seen: None,
+            values: [("f1".to_owned(), "Private tea".to_owned())].into(),
+        };
+        let records = lists::save(&list, &holder, vec![entry]).await?.expect("a record");
         let page = create!(Page {
             nano: &nano,
             title: "Sales",
@@ -310,7 +339,18 @@ impl World {
         create!(PageRevision {
             page_id: page.id,
             number: 1,
-            blocks: Json(Vec::new()),
+            blocks: Json(vec![Block::Records {
+                title: None,
+                part: RecordsPart {
+                    list: list.id,
+                    fields: vec!["f1".to_owned()],
+                    can: vec![Can::Add, Can::Change, Can::Delete],
+                    view: RecordsView::Table,
+                    group_by: None,
+                    sort_by: None,
+                    descending: None,
+                },
+            }]),
             pictures: Json(vec![format!("{PICTURE}{}", page.id)]),
         })
         .await?;
@@ -405,6 +445,8 @@ impl World {
                 ("{upload}", upload.id),
                 ("{screenshot}", screenshot.id),
                 ("{page}", page.id),
+                ("{list}", list.id),
+                ("{record}", records[0].id),
                 ("{memory}", memory.id),
                 ("{routine}", routine.id),
                 ("{model_connection}", connection.id),
@@ -463,6 +505,11 @@ impl World {
             // Only our own pages may open one. This still isn't a WebSocket, so it ends there...
             "GET /nanos/{nano}/screen" => request.header("Origin", &laravel::config().app.url).await,
             "PATCH /routines/{routine}" => request.json(json!({ "active": false })).await,
+            _ if path.ends_with("/records") || path.contains("/records/") => {
+                let record = json!({ "revision": 1, "block": 0, "version": 1, "values": { "f1": "Oats" } });
+
+                request.json(record).await
+            }
             _ if method == "GET" => request.await,
             _ => request.json(json!({})).await,
         }

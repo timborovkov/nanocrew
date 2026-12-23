@@ -1,12 +1,12 @@
 import { Link, usePage } from '@inertiajs/react';
-import { FileChartColumnIcon, GlobeIcon } from 'lucide-react';
+import { FileChartColumnIcon, GlobeIcon, ListIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import PageMenu from '@/components/pages/PageMenu';
 import Problem from '@/components/Problem';
 import { Input } from '@/components/ui/input';
 import { searchPages } from '@/lib/pages';
-import type { ListedPage } from '@/lib/pages';
+import type { ListedList, ListedPage } from '@/lib/pages';
 import { reveal } from '@/lib/reveal';
 import { shortTime } from '@/lib/time';
 import type { Nano } from '@/lib/types';
@@ -15,7 +15,7 @@ import type { Nano } from '@/lib/types';
 const SEARCH_FROM = 8;
 
 export default function PagesPanel({ nano }: { nano: Nano }) {
-    const { pages } = usePage<{ pages: ListedPage[] }>().props;
+    const { pages, lists } = usePage<{ pages: ListedPage[]; lists: ListedList[] }>().props;
     const [search, setSearch] = useState('');
     const [error, setError] = useState<string>();
     const found = searchPages(pages, search);
@@ -25,7 +25,8 @@ export default function PagesPanel({ nano }: { nano: Nano }) {
     return (
         <div className="space-y-4 p-4">
             <p className="text-body-sm text-muted-foreground">
-                Reports, dashboards and other pages {nano.name} makes. Ask for one in the chat.
+                Reports, dashboards, trackers and other pages {nano.name} makes. Ask for one in the
+                chat.
             </p>
             {pages.length >= SEARCH_FROM && (
                 <Input
@@ -50,7 +51,39 @@ export default function PagesPanel({ nano }: { nano: Nano }) {
                     onError={setError}
                 />
             )}
+            {lists.length > 0 && <Lists lists={lists} />}
         </div>
+    );
+}
+
+/** Every list of the space, whichever nano made it. */
+function Lists({ lists }: { lists: ListedList[] }) {
+    return (
+        <section className="space-y-2">
+            <h3 className="text-label text-muted-foreground">Lists in this space</h3>
+            <ul className="space-y-2">
+                {lists.map((list) => (
+                    <li key={list.id}>
+                        <Link
+                            href={`/lists/${list.id}`}
+                            className="flex items-center gap-3 rounded-xl border bg-card p-3 text-body outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                        >
+                            <ListIcon
+                                aria-hidden="true"
+                                className="size-5 shrink-0 text-muted-foreground"
+                            />
+                            <span className="min-w-0 flex-1 truncate font-medium">
+                                {reveal(list.name)}
+                            </span>
+                            <span className="text-label text-muted-foreground tabular-nums">
+                                {list.records}
+                                <span className="sr-only"> records</span>
+                            </span>
+                        </Link>
+                    </li>
+                ))}
+            </ul>
+        </section>
     );
 }
 

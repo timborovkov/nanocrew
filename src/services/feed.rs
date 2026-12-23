@@ -39,6 +39,10 @@ pub enum FeedEvent {
     Changed { nano_id: u64 },
     /// Something was saved that isn't about one nano.
     SharedChanged,
+    /// A list was made, changed or deleted, or something in it was.
+    ListChanged { list_id: u64 },
+    /// A page has another version, so what it shows of lists may be others.
+    PageChanged { page_id: u64 },
     /// The spaces this person is in are others now.
     Moved,
     /// What a nano is writing right now, before it's saved.
@@ -64,6 +68,15 @@ impl Feed {
     /// Something that a whole space shares changed.
     pub fn space_changed(&self, space_id: u64) {
         self.publish(Audience::Space(space_id), FeedEvent::SharedChanged);
+    }
+
+    /// Only what shows this list has to read it again.
+    pub fn list_changed(&self, space_id: u64, list_id: u64) {
+        self.publish(Audience::Space(space_id), FeedEvent::ListChanged { list_id });
+    }
+
+    pub fn page_changed(&self, space_id: u64, page_id: u64) {
+        self.publish(Audience::Space(space_id), FeedEvent::PageChanged { page_id });
     }
 
     /// Something changed that's only this person's.
