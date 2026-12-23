@@ -72,6 +72,13 @@ impl Rich {
         self.mark("bold", start);
     }
 
+    /// Text as it is. Telegram makes no links in it.
+    pub fn push_code(&mut self, text: &str) {
+        let start = self.len();
+        self.push(text);
+        self.mark("code", start);
+    }
+
     /// Text as it is, in a box of its own.
     pub fn push_block(&mut self, text: &str) {
         let start = self.len();

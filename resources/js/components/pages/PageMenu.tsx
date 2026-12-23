@@ -1,0 +1,159 @@
+import { router } from '@inertiajs/react';
+import { EllipsisIcon, PencilIcon, PinIcon, PinOffIcon, Trash2Icon } from 'lucide-react';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+
+import Field from '@/components/Field';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { reveal } from '@/lib/reveal';
+import { inBackground, orSay } from '@/lib/saves';
+
+interface Props {
+    page: { id: number; title: string; pinned: boolean };
+    onError: (problem?: string) => void;
+}
+
+/** Rename, pin or delete a page. */
+export default function PageMenu({ page, onError }: Props) {
+    const [open, setOpen] = useState<'rename' | 'delete' | null>(null);
+
+    function pin() {
+        router.patch(
+            `/pages/${page.id}`,
+            { pinned: !page.pinned },
+            { ...inBackground, ...orSay(onError), onStart: () => onError(undefined) },
+        );
+    }
+
+    return (
+        <>
+            <DropdownMenu>
+                <DropdownMenuTrigger
+                    render={
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`More for ${reveal(page.title)}`}
+                            className="text-muted-foreground"
+                        />
+                    }
+                >
+                    <EllipsisIcon />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-40">
+                    <DropdownMenuItem onClick={() => setOpen('rename')}>
+                        <PencilIcon /> Rename
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={pin}>
+                        {page.pinned ? <PinOffIcon /> : <PinIcon />}
+                        {page.pinned ? 'Unpin' : 'Pin'}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem variant="destructive" onClick={() => setOpen('delete')}>
+                        <Trash2Icon /> Delete
+                    </DropdownMenuItem>
+                </DropdownMenuContent>
+            </DropdownMenu>
+            <Dialog open={open === 'rename'} onOpenChange={() => setOpen(null)}>
+                <DialogContent>
+                    <RenameForm page={page} onDone={() => setOpen(null)} />
+                </DialogContent>
+            </Dialog>
+            <AlertDialog open={open === 'delete'} onOpenChange={() => setOpen(null)}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle className="break-words">
+                            Delete “{reveal(page.title)}”?
+                        </AlertDialogTitle>
+                        <AlertDialogDescription>
+                            This deletes every version of it, and its link stops working. You can’t
+                            undo it.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction
+                            variant="destructive"
+                            onClick={() => {
+                                setOpen(null);
+                                router.delete(`/pages/${page.id}`, {
+                                    preserveScroll: true,
+                                    ...orSay(onError),
+                                });
+                            }}
+                        >
+                            Delete page
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+        </>
+    );
+}
+
+function RenameForm({ page, onDone }: { page: Props['page']; onDone: () => void }) {
+    const [error, setError] = useState<string>();
+
+    function save(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        router.patch(
+            `/pages/${page.id}`,
+            { title: new FormData(event.currentTarget).get('title') },
+            {
+                preserveScroll: true,
+                preserveState: true,
+                ...orSay(setError),
+                onError: (errors) => setError(errors.title),
+                onSuccess: onDone,
+            },
+        );
+    }
+
+    return (
+        <form onSubmit={save} className="space-y-4">
+            <DialogHeader>
+                <DialogTitle>Rename page</DialogTitle>
+            </DialogHeader>
+            <Field label="Title" error={error}>
+                {(control) => (
+                    <Input
+                        {...control}
+                        name="title"
+                        defaultValue={page.title}
+                        maxLength={120}
+                        required
+                    />
+                )}
+            </Field>
+            <DialogFooter>
+                <Button type="button" variant="ghost" onClick={onDone}>
+                    Cancel
+                </Button>
+                <Button type="submit">Save</Button>
+            </DialogFooter>
+        </form>
+    );
+}

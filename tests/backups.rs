@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use app::models::{Nano, Routine, Run, RunStatus, Trigger, Upload, User};
+use app::actions::{page_links, pages};
+use app::models::{Block, Nano, Page, PagePicture, PageRevision, Routine, Run, RunStatus, Trigger, Upload, User};
 use app::services::archive::{self, About, Writer};
 use app::services::server_lock;
 use laravel::Application;
 use laravel::config::database::ConnectionConfig;
-use laravel::db::{self, Connection, DatabaseManager};
+use laravel::db::{self, Connection, DatabaseManager, Json};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -210,6 +211,89 @@ async fn a_backup_comes_back_on_an_empty_machine() -> laravel::Result<()> {
     assert!(is_tidy(&new));
 
     Ok(())
+}
+
+#[tokio::test]
+async fn pages_come_back_with_their_versions_and_pictures() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    let nano = fill(&old).await?;
+    let image: Vec<u8> = (0..=255).cycle().take(300_000).collect();
+    let text = |text: &str| Block::Text { text: text.into() };
+    let picture = Block::Picture {
+        picture: "a-key".into(),
+        width: 4,
+        height: 3,
+        alt: "A chart".into(),
+        caption: None,
+    };
+    let versions = [vec![text("First")], vec![text("Second"), picture]];
+
+    let link = old
+        .app
+        .scope(async || {
+            let page = create!(Page {
+                user_id: nano.user_id,
+                nano: &nano,
+                title: "Report",
+                revision: 2_u32,
+                preview: Json(versions[1].clone()),
+                saved_at: laravel::time::Timestamp::now(),
+            })
+            .await?;
+
+            for (number, blocks) in (1_u32..).zip(&versions) {
+                create!(PageRevision {
+                    page_id: page.id,
+                    number: number,
+                    blocks: Json(blocks.clone()),
+                    pictures: Json(if number == 2 { vec!["a-key".to_owned()] } else { vec![] }),
+                })
+                .await?;
+            }
+
+            create!(PagePicture {
+                page_id: page.id,
+                key: "a-key",
+                digest: "digest",
+                media_type: "image/png",
+                width: 4_u32,
+                height: 3_u32,
+                image: image.clone(),
+            })
+            .await?;
+            page_links::share(&page, 1, false).await?;
+
+            laravel::Result::<String>::Ok(Page::find_or_fail(page.id).await?.share_key.expect("a link"))
+        })
+        .await?;
+
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let new = Install::new().await?;
+    new.app
+        .command_args(["restore", &old.only_backup().to_string_lossy()])
+        .await
+        .assert_successful();
+
+    // Like the server that starts after a restore...
+    app_in(&new.folder)
+        .scope(async || {
+            let page = Page::query().first().await?.expect("the page");
+            assert_eq!((page.title.as_str(), page.revision), ("Report", 2));
+            assert_eq!(page.preview.0, versions[1]);
+
+            for (number, blocks) in (1_u32..).zip(&versions) {
+                let found = pages::revision(&page, number).await?.expect("the version");
+                assert_eq!(&found.blocks.0, blocks);
+            }
+
+            let found = PagePicture::query().first().await?.expect("the picture");
+            assert_eq!((found.page_id, found.key.as_str()), (page.id, "a-key"));
+            assert!(found.image == image);
+            assert_eq!(page_links::open(&link).await?.revision.number, 1);
+
+            laravel::Result::Ok(())
+        })
+        .await
 }
 
 #[tokio::test]

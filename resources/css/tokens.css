@@ -42,6 +42,14 @@
     --warning: oklch(0.495 0.105 75);
     --status-working: oklch(0.475 0.085 172);
 
+    /* A chart's series, in an order that people with a colour deficiency can tell apart. */
+    --series-1: #257de0;
+    --series-2: #f47230;
+    --series-3: #00b894;
+    --series-4: #f2a600;
+    --series-5: #ee7fac;
+    --series-6: #008a17;
+
     --border: oklch(0.9 0.01 65);
     --input: oklch(0.83 0.014 60);
     --ring: oklch(0.6 0.168 40);
@@ -93,6 +101,13 @@
     --destructive: oklch(0.755 0.135 18);
     --warning: oklch(0.8 0.125 78);
     --status-working: oklch(0.77 0.1 172);
+
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
 
     --border: oklch(0.31 0.013 50);
     --input: oklch(0.4 0.017 50);

@@ -2,7 +2,7 @@
 
 `backup` saves one file, and Nanocrew can keep running. In it are:
 
-- the database, as it was at one moment
+- the database, as it was at one moment, with your chats and your nanos' pages, their versions and pictures
 - the files you sent to nanos
 - the key that saved API keys are encrypted with
 - each nano's own files, from `/workspace`, when they're on the same machine
@@ -86,11 +86,13 @@ cargo run --release -- restore nanocrew-0.1.0-20270101-080000.tar
 
 Everything is unpacked and checked before anything changes, so you need free space for the backup twice. A backup that's damaged, or has files Nanocrew wouldn't have put there, is refused. Still, restore only your own: a backup decides who can log in, and what your nanos do.
 
+Links to pages come back as they were too. If you stopped sharing a page after the backup, its old link works again, so turn it off once more.
+
 A backup from an older version works too. Its database is updated when Nanocrew starts. One from a newer version is refused.
 
 It doesn't restore over data. `--replace` deletes what's there, so make a backup of that first, and stop the server. Nanos you created after the backup are gone then, but their computers aren't. The command lists those, so you can delete them yourself. The replaced computers are deleted, and with them what their browsers were signed in to.
 
-This also works when the database is damaged. The damaged one is kept beside the new one, as `database.sqlite.damaged-…`, and so is its key. While it's there, restores don't delete the computers they replace, because it may still need them. They say which ones stay. Nanocrew can't tell then which computers its nanos had, so it leaves them all alone and says how to find them.
+This also works when the database is damaged. The damaged one is kept beside the new one, as `database.sqlite.damaged-…`, and so is its key. Nanocrew can't tell then which computers its nanos had, so it leaves them all alone and says how to find them. As long as the damaged one is there, later restores keep the computers they replace too, and name them.
 
 ### The new machine takes over
 
