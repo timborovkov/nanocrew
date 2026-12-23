@@ -893,11 +893,11 @@ async fn calls_left_from_before_are_ended(app: Application) -> laravel::Result<(
     let ours = format!("{}/api/telegram", laravel::config().app.url.trim_end_matches('/'));
     let api = bots::api(&bot).await?.expect("a readable token");
     called(&ours);
-    assert!(bots::end_old_calls(&bot, &api).await?);
+    assert_eq!(bots::end_old_calls(&bot, &api).await?, Ok(true));
     let mut old = TelegramBot::query().first_or_fail().await?;
     old.encrypted_token = encrypt_string(TOKEN)?;
     called(&ours);
-    assert!(!bots::end_old_calls(&old, &api).await?);
+    assert_eq!(bots::end_old_calls(&old, &api).await?, Ok(false));
     assert_eq!(telegram.calls("deleteWebhook").len(), 2);
     assert_eq!(telegram.calls("getWebhookInfo").len(), 2);
     telegram.answers.lock().expect("lock").clear();
@@ -907,6 +907,51 @@ async fn calls_left_from_before_are_ended(app: Application) -> laravel::Result<(
     called("https://elsewhere.test/api/telegram");
     app.tick("ask-telegram").await?;
     assert_eq!(telegram.calls("deleteWebhook").len(), 2);
+    let problem = TelegramBot::query().first_or_fail().await?.problem;
+    assert!(problem.expect("a problem").contains("Something else uses this bot"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_what_is_known_to_be_wrong_is_shown(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _ = install(true).await?;
+    let mut bot = TelegramBot::query().first_or_fail().await?;
+    update!(bot {
+        encrypted_secret: None::<String>
+    })
+    .await?;
+    let taken = || json!({ "ok": false, "description": "Conflict" });
+    let down = || json!({ "ok": false, "description": "Bad Gateway" });
+    let ours = format!("{}/api/telegram", laravel::config().app.url.trim_end_matches('/'));
+
+    // Telegram doesn't say who it calls...
+    telegram.answer("getUpdates", 409, taken());
+    telegram.answer("getWebhookInfo", 502, down());
+    app.tick("ask-telegram").await?;
+    assert_eq!(TelegramBot::query().first_or_fail().await?.problem, None);
+
+    // ...or doesn't stop calling this server yet. It's asked again soon, not after a minute...
+    app.travel(6.seconds());
+    telegram.answer("getUpdates", 409, taken());
+    telegram.answer("getWebhookInfo", 200, json!({ "ok": true, "result": { "url": ours } }));
+    telegram.answer("deleteWebhook", 502, down());
+    app.tick("ask-telegram").await?;
+    assert_eq!(telegram.calls("getUpdates").len(), 2);
+    assert_eq!(TelegramBot::query().first_or_fail().await?.problem, None);
+
+    // Its own question from before a restart was still open...
+    app.travel(12.seconds());
+    telegram.answer("getUpdates", 409, taken());
+    app.tick("ask-telegram").await?;
+    assert_eq!(telegram.calls("getUpdates").len(), 4);
+    assert_eq!(TelegramBot::query().first_or_fail().await?.problem, None);
+
+    // Something that keeps asking is another server...
+    telegram.answer("getUpdates", 409, taken());
+    telegram.answer("getUpdates", 409, taken());
+    app.tick("ask-telegram").await?;
     let problem = TelegramBot::query().first_or_fail().await?.problem;
     assert!(problem.expect("a problem").contains("Something else uses this bot"));
 

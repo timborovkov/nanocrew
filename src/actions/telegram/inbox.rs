@@ -80,8 +80,12 @@ pub async fn ask() -> laravel::Result<()> {
     let from = last.map_or(0, |last| last + 1);
     let mut news = api.news(from).await;
 
-    if matches!(news, Err(Refusal::Taken)) && bots::end_old_calls(&bot, &api).await? {
-        news = api.news(from).await;
+    if matches!(news, Err(Refusal::Taken)) {
+        match bots::end_old_calls(&bot, &api).await? {
+            Ok(true) => news = api.news(from).await,
+            Ok(false) => {}
+            Err(refusal) => news = Err(refusal),
+        }
     }
 
     match news {

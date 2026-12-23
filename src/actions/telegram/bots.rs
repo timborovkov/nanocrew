@@ -41,20 +41,29 @@ fn address() -> String {
 
 /// Telegram may still call an address of this server from before, and then it can't ask. Another
 /// server's address stays, because that one would go quiet without a word. Returns whether it's
-/// worth asking again.
-pub async fn end_old_calls(bot: &TelegramBot, api: &Api) -> laravel::Result<bool> {
+/// worth asking again, or why Telegram couldn't say.
+pub async fn end_old_calls(bot: &TelegramBot, api: &Api) -> laravel::Result<Result<bool, Refusal>> {
     let _arranging = ARRANGING.lock().await;
 
     if !is_current(bot).await? {
-        return Ok(false);
+        return Ok(Ok(false));
     }
 
-    let Ok(called) = api.called_address().await else {
-        return Ok(false);
+    let called = match api.called_address().await {
+        Ok(called) => called,
+        Err(refusal) => return Ok(Err(refusal)),
     };
-    let is_ours = called == address() || bot.webhook_address.as_ref() == Some(&called);
 
-    Ok(is_ours && api.stop_calling().await.is_ok())
+    // Then something else asked at the same time. It may only be this server from before a restart...
+    if called.is_empty() {
+        return Ok(Ok(true));
+    }
+
+    if called != address() && bot.webhook_address.as_ref() != Some(&called) {
+        return Ok(Ok(false));
+    }
+
+    Ok(api.stop_calling().await.map(|()| true))
 }
 
 /// Telegram's side of the bot, unless its token can't be read any more. That happens after `APP_KEY`
