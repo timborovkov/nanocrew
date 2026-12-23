@@ -1043,9 +1043,13 @@ async fn a_forwarded_message_never_picks_a_skill(app: Application) -> laravel::R
         let said = chat(&nano).await?["entries"][at * 2].clone();
         assert_eq!((&said["text"], &said["forwarded"]), (&json!(text), &json!(true)));
         assert_eq!(said["skill"], json!(null));
-        // Nothing comes after it...
-        let told = format!("<forwarded>\n{}\n</forwarded>", text.replace('<', "&lt;"));
-        model.assert_prompted(|prompt| prompt.text().ends_with(&told));
+        // Only the time comes after it...
+        let told = format!("<forwarded>\n{}\n</forwarded>\n\n[Sent ", text.replace('<', "&lt;"));
+        model.assert_prompted(|prompt| {
+            let after = prompt.text().split_once(&told).map(|(_, after)| after);
+
+            after.is_some_and(|after| after.ends_with(']') && !after.contains('\n'))
+        });
     }
 
     Ok(())

@@ -37,7 +37,7 @@ interface Props {
 }
 
 export default function Conversation({ nano, chat, services, scroller, onReply }: Props) {
-    const { cards, queued, error } = chat;
+    const { cards, queued, error, note } = chat;
     const reach = useReach(chat, currentEntries(chat, useDraft(nano.id)));
     const [folds] = useFolding();
     const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
@@ -141,6 +141,12 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
                     <p role="alert" className="flex gap-2 text-body-sm text-destructive">
                         <CircleAlertIcon aria-hidden="true" className="mt-px size-4 shrink-0" />
                         {error}
+                    </p>
+                )}
+                {note && (
+                    <p role="status" className="flex gap-2 text-body-sm text-muted-foreground">
+                        <CircleAlertIcon aria-hidden="true" className="mt-px size-4 shrink-0" />
+                        {note}
                     </p>
                 )}
             </Timeline>

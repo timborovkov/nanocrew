@@ -29,6 +29,8 @@ pub struct Chat {
     starting_computer: bool,
     /// Why the latest run failed, until the next one starts.
     error: Option<String>,
+    /// What there is to know about it if it didn't.
+    note: Option<String>,
 }
 
 /// The calls of one step that wait for one answer.
@@ -132,6 +134,15 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
 
         (writer.person_id != viewer.id()).then(|| writer.name.clone())
     };
+    let (error, note) = match latest.filter(|_| !working) {
+        // It can be about their rules...
+        Some(run) if run.status == RunStatus::Completed => (None, run.error.filter(|_| run.user_id == viewer.id())),
+        Some(run) => {
+            let other = other(run.id);
+            (why_it_failed(run, other), None)
+        }
+        None => (None, None),
+    };
 
     Ok(Chat {
         entries: transcript.entries(
@@ -158,10 +169,8 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
             })
             .collect(),
         draft: runner.draft(nano.id).seen_by(viewer),
-        error: latest.filter(|_| !working).and_then(|run| {
-            let other = other(run.id);
-            why_it_failed(run, other)
-        }),
+        error,
+        note,
     })
 }
 

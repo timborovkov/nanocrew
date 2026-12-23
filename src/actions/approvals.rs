@@ -425,7 +425,7 @@ pub enum Settled {
 
 /// Go through the calls a nano is waiting on. Blocked ones are refused, the checking model answers
 /// those it may, and the rest go to the owner.
-pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_review: bool) -> laravel::Result<Settled> {
+pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> laravel::Result<Settled> {
     let mut transcript = Transcript::load(nano).await?;
 
     if transcript.repair_call_ids().await? {
@@ -454,9 +454,6 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown, may_revi
             // for their own request, and it's no reason to let a message count as their yes either...
             _ if !same.is_empty() => Finding::Asked(Some(ASKED_TWICE.into())),
             Verdict::Ask => Finding::Asked(None),
-            Verdict::Review if !may_review => Finding::Asked(Some(
-                "It has done a lot in one go, so have a look before it carries on.".into(),
-            )),
             Verdict::Review => {
                 let action = Action {
                     tool: &call.tool,

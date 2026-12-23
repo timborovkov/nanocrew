@@ -773,7 +773,7 @@ async fn work_that_waited_is_not_sent_what_happened_for_others(app: Application)
         assert!(sent.contains("You need milk."), "{sent}");
         assert_eq!(
             sent.matches("anns-words").count(),
-            sent.matches(r#"\">\nanns-words\n</message>"#).count(),
+            sent.matches(r#"\">\nanns-words\n\n[Sent "#).count(),
             "{sent}"
         );
 

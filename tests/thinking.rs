@@ -8,6 +8,7 @@ use std::time::Duration;
 use app::actions::nanos::open_conversation;
 use app::actions::skills::{self, Contents};
 use app::actions::{chats, memories, nano_choices, runs};
+use app::ai::MAX_STEPS;
 use app::models::{ApprovalMode, ModelConnection, Nano, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -585,6 +586,83 @@ async fn two_people_take_turns_with_one_nano(app: Application) -> laravel::Resul
     // Each turn keeps its own thinking and none from before, whoever that was for...
     assert_all_went_well(&nano).await?;
     assert_eq!(seen.thinking(), [vec![], vec![0], vec![], vec![2], vec![], vec![4]]);
+
+    Ok(())
+}
+
+/// The last turn is asked with a line and a note that aren't kept.
+#[laravel::test]
+async fn it_goes_on_after_the_limit(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (_, nano) = nano(true).await?;
+    remembers(&nano, "Likes oats").await?;
+    let mut answers = vec![vec![Think, Command("ls")]; MAX_STEPS - 1];
+    answers.push(vec![Think, Say("Half of it is done.")]);
+    answers.push(vec![Think, Command("pwd")]);
+    let (_http, seen) = claude(answers);
+
+    say(&nano, "Sort my files").await?;
+    say(&nano, "go on").await?;
+
+    assert_all_went_well(&nano).await?;
+    let thinking = seen.thinking();
+    assert_eq!(thinking.len(), MAX_STEPS + 2);
+    // All of it is there until the end, and the next run starts without...
+    assert_eq!(thinking[MAX_STEPS - 1], (0..MAX_STEPS - 1).collect::<Vec<_>>());
+    assert_eq!(thinking[MAX_STEPS..], [vec![], vec![MAX_STEPS]]);
+    assert!(
+        !seen.requests()[MAX_STEPS]
+            .to_string()
+            .contains("This is an automatic note")
+    );
+    // Anthropic takes four marks at most...
+    let requests = seen.requests();
+    let marks = requests
+        .iter()
+        .map(|request| request.to_string().matches("\"cache_control\"").count());
+    assert!(marks.max().is_some_and(|most| most <= 4));
+
+    Ok(())
+}
+
+/// What an earlier answer said, as it was sent.
+fn sent_as(request: &Value, text: &str) -> Vec<Value> {
+    let messages = request["messages"].as_array().expect("messages");
+    let message = messages
+        .iter()
+        .find(|message| message["role"] == "assistant" && message["content"].to_string().contains(text));
+
+    blocks(&message.expect("the answer")["content"])
+}
+
+#[laravel::test]
+async fn answers_are_marked_with_and_without_their_thinking(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let (_, nano) = nano(true).await?;
+    let (_http, seen) = claude(vec![
+        vec![Think, Say("Hello.")],
+        vec![Think, Say("Let me look."), Command("ls")],
+    ]);
+
+    say(&nano, "Hi").await?;
+    send(&nano, "Look around").await?;
+    reach(&nano, 5).await?;
+    // This joins, so the answer before it gets a mark while its thinking is still good...
+    send(&nano, "And say hi").await?;
+    sandbox.finish_command();
+    settle(&nano).await?;
+
+    assert_all_went_well(&nano).await?;
+    assert_eq!(seen.thinking(), [vec![], vec![], vec![1]]);
+    let requests = seen.requests();
+    let mark = json!({ "type": "ephemeral" });
+    let hello = json!({ "type": "text", "text": "Hello.", "cache_control": mark });
+    assert_eq!(sent_as(&requests[1], "Hello."), std::slice::from_ref(&hello));
+    assert_eq!(sent_as(&requests[2], "Hello."), [hello]);
+    let looked = sent_as(&requests[2], "Let me look.");
+    let types: Vec<_> = looked.iter().map(|block| block["type"].as_str()).collect();
+    assert_eq!(types, [Some("thinking"), Some("text"), Some("tool_use")]);
+    assert_eq!(looked[1]["cache_control"], mark);
 
     Ok(())
 }

@@ -5,6 +5,7 @@ use laravel::ai::{Agent, InsufficientCredits, Overloaded, PendingPrompt, Provide
 use laravel::config::ai::{Ai, ProviderConfig};
 use laravel::http::client::{self, ConnectionError};
 
+use super::caching::Caching;
 use crate::actions::usage::Meter;
 use crate::actions::{chatgpt, nano_choices};
 use crate::config::services::Registration;
@@ -123,6 +124,11 @@ impl ChosenModel {
             connection: self.connected.as_ref().map(|to| (to.id, to.access.provider)),
         };
         let prompt = prompt.middleware(meter.middleware());
+        // A check is one request that nothing follows, so there's nothing to gain...
+        let prompt = match purpose {
+            Purpose::Work => self.caching().ask(prompt),
+            Purpose::Check => prompt,
+        };
 
         match &self.connected {
             Some(Connected {
@@ -132,6 +138,21 @@ impl ChosenModel {
                 model,
             }) => prompt.provider(access.target(name.clone(), *id)).model(model.as_str()),
             None => prompt,
+        }
+    }
+
+    /// How to have its provider keep the start of a conversation.
+    pub fn caching(&self) -> Caching {
+        match &self.connected {
+            Some(to) => match to.access.provider {
+                Provider::Anthropic => Caching::Marked,
+                Provider::OpenRouter if to.model.starts_with("anthropic/") => Caching::MarkedAtTheEnd(to.name.clone()),
+                _ => Caching::Automatic,
+            },
+            None => match server_provider(&laravel::config().section::<Ai>().default) {
+                Some(Provider::Anthropic) => Caching::Marked,
+                _ => Caching::Automatic,
+            },
         }
     }
 
@@ -333,10 +354,11 @@ impl RunFailure {
         )
     }
 
-    pub fn kept_going() -> Self {
+    pub fn out_of_time() -> Self {
         Self::new(
-            "It kept trying things that are blocked, so it was stopped. Check your rules in Settings, under Approvals.",
-            "too many blocked calls in one run",
+            "It ran out of time for what it can do in one go, and didn’t say what is done and what isn’t. Write “go on” \
+             to let it carry on.",
+            "the run took too long",
         )
     }
 

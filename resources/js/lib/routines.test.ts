@@ -17,6 +17,7 @@ const run = (status: RoutineRun['status']): RoutineRun => ({
     status,
     result: '',
     expired: false,
+    reached_limit: false,
     started_at: '2027-01-08T08:00:00Z',
     webhook: false,
 });

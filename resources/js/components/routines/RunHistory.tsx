@@ -45,7 +45,8 @@ interface RunProps {
 }
 
 function Run({ run, owner, timezone }: RunProps) {
-    const { started_at: start, status, webhook, expired, result } = run;
+    const { started_at: start, status, webhook, expired, reached_limit: atLimit, result } = run;
+    const state = atLimit && status === 'completed' ? 'Reached its limit' : RUN_STATES[status];
 
     return (
         <li className="space-y-0.5 py-2">
@@ -57,7 +58,7 @@ function Run({ run, owner, timezone }: RunProps) {
                         status === 'failed' && 'text-destructive',
                     )}
                 >
-                    {webhook ? `Webhook · ${RUN_STATES[status]}` : RUN_STATES[status]}
+                    {webhook ? `Webhook · ${state}` : state}
                 </span>
             </div>
             {expired && (
