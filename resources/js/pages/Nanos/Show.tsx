@@ -8,6 +8,8 @@ import type { Chat as ChatData, Nano, Service } from '@/lib/types';
 import { useWatching } from '@/lib/watching';
 import { PANELS } from '@/panels';
 
+const focusOn = (panel: HTMLElement | null) => panel?.focus();
+
 export default function Show({
     nano,
     chat,
@@ -34,8 +36,12 @@ export default function Show({
             />
             {panel && (
                 <aside
+                    // Another panel is a new one, so that gets the focus too...
+                    key={panel.id}
+                    ref={focusOn}
+                    tabIndex={-1}
                     aria-label={panel.label}
-                    className="fixed inset-0 z-20 flex flex-col bg-background lg:static lg:w-96 lg:shrink-0 lg:border-l"
+                    className="fixed inset-0 z-20 flex flex-col bg-background outline-none lg:static lg:w-96 lg:shrink-0 lg:border-l"
                 >
                     <header className="flex h-14 shrink-0 items-center border-b px-4">
                         <h2 className="flex-1 text-body-lg font-medium">{panel.label}</h2>

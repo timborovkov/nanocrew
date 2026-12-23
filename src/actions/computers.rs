@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use laravel::db;
 use laravel::model::create;
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 use tokio::time::{Instant, timeout_at};
 
@@ -16,12 +16,16 @@ const KEPT_SCREENSHOTS: u64 = 50;
 
 /// How long the panel waits for a container.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// How long the panel says that the browser lost its sign-ins.
+const MOVED_FOR_DAYS: i64 = 30;
 
 /// What the Computer panel shows.
 #[derive(Serialize)]
 pub struct Computer {
     state: State,
     browser: Browser,
+    /// Whether the browser lost its sign-ins, because it moved to where commands can't get to it.
+    browser_moved: bool,
     screenshot: Option<Latest>,
     /// The open folder, as the page asked for it.
     folder: String,
@@ -85,6 +89,7 @@ pub async fn load(nano: &Nano, sandbox: &Sandbox, folder: String, file: Option<S
     let mut computer = Computer {
         state,
         browser,
+        browser_moved: false,
         screenshot,
         folder,
         files: None,
@@ -106,7 +111,13 @@ pub async fn load(nano: &Nano, sandbox: &Sandbox, folder: String, file: Option<S
             None => Ok(None),
         }
     };
-    let (listed, read) = tokio::join!(listing, reading);
+    let moving = timeout_at(deadline, sandbox.browser_moved_at(&nano.sandbox));
+    let (listed, read, moved) = tokio::join!(listing, reading, moving);
+
+    // It isn't worth an error if that can't be told...
+    let moved_at = moved.ok().and_then(Result::ok).flatten();
+    let since = Timestamp::from(laravel::now() - MOVED_FOR_DAYS.days());
+    computer.browser_moved = moved_at.is_some_and(|at| at > since);
 
     if listed.is_err() || read.is_err() {
         computer.error = Some("The computer isn't answering. Try stopping it.".to_owned());

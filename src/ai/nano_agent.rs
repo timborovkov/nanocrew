@@ -156,7 +156,9 @@ impl NanoAgent {
 
 /// Run a shell command on your computer: a private Linux container whose files persist in
 /// /workspace. Returns the exit code with stdout and stderr combined. A null exit code means the
-/// command was stopped for running too long or printing too much.
+/// command was stopped for running too long or printing too much. Never use your
+/// web browser from here: it has tools of its own. A script that needs a browser has to start another one,
+/// which isn't signed in to anything.
 #[ai::tool(sequential)]
 async fn run_command(
     agent: &NanoAgent,

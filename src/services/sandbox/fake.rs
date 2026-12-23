@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use laravel::time::Timestamp;
 use tokio::sync::{Notify, mpsc};
 
 use super::docker::{Exit, Process, did_not_start, unavailable};
@@ -27,6 +28,8 @@ pub struct Fake {
     uninstalled: AtomicBool,
     lost: AtomicBool,
     refuses_removals: AtomicBool,
+    exposed: AtomicBool,
+    browser_moved_at: Mutex<Option<Timestamp>>,
     page: Mutex<Option<Page>>,
     /// What was sent to its screen, if it has one.
     typed: Arc<Mutex<Option<Vec<u8>>>>,
@@ -144,6 +147,22 @@ impl Fake {
         lock(&self.files).clear();
 
         Ok(())
+    }
+
+    pub fn expose_browser(&self) {
+        self.exposed.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_exposed(&self) -> bool {
+        self.exposed.load(Ordering::Relaxed)
+    }
+
+    pub fn move_browser(&self, at: Timestamp) {
+        *lock(&self.browser_moved_at) = Some(at);
+    }
+
+    pub fn browser_moved_at(&self) -> Option<Timestamp> {
+        *lock(&self.browser_moved_at)
     }
 
     pub fn commands(&self) -> Vec<String> {

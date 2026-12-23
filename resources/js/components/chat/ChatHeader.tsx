@@ -1,13 +1,12 @@
 import { ArchiveIcon, CircleAlertIcon, EllipsisIcon } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
+import PanelButtons from '@/components/chat/PanelButtons';
 import Glyph from '@/components/Glyph';
 import PageHeader from '@/components/PageHeader';
-import { Button } from '@/components/ui/button';
 import { wantsTakeover } from '@/lib/screen';
 import type { Chat, Nano } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import { PANELS } from '@/panels';
 
 type Status = 'Archived' | 'Needs you' | 'Needs your OK' | 'Working' | 'Ready';
 
@@ -36,7 +35,7 @@ export default function ChatHeader({ nano, chat, openPanel, onOpenPanel }: Props
                 <Glyph seed={glyph} color={color} className="size-6" busy={chat.working} />
                 <h1 className="truncate text-body font-medium">{name}</h1>
                 {role && (
-                    <p className="hidden min-w-0 truncate text-body-sm text-muted-foreground md:block">
+                    <p className="hidden min-w-0 shrink-9999 truncate text-body-sm text-muted-foreground @xl/header:block">
                         {role}
                     </p>
                 )}
@@ -53,25 +52,7 @@ export default function ChatHeader({ nano, chat, openPanel, onOpenPanel }: Props
                     <span className="@max-3xs:sr-only">{status}</span>
                 </p>
             </div>
-            <div className="-mr-2 flex shrink-0 gap-1">
-                {PANELS.map(({ id, label, icon: Icon }) => {
-                    const isOpen = id === openPanel;
-
-                    return (
-                        <Button
-                            key={id}
-                            variant="ghost"
-                            size="icon"
-                            aria-label={label}
-                            aria-pressed={isOpen}
-                            className="text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
-                            onClick={() => onOpenPanel(isOpen ? null : id)}
-                        >
-                            <Icon />
-                        </Button>
-                    );
-                })}
-            </div>
+            <PanelButtons openPanel={openPanel} onOpenPanel={onOpenPanel} />
         </PageHeader>
     );
 }

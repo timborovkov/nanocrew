@@ -7,6 +7,7 @@ import {
     lookAt,
     skillNote,
     slashQuery,
+    stillClosedAt,
     telegramNote,
     sourceLink,
     whoHas,
@@ -22,6 +23,15 @@ test('a slash at the start looks for a skill until the name ends', () => {
     for (const text of ['', '/report ', '/report for May', 'look in /tmp', ' /report']) {
         expect(slashQuery(text)).toBeUndefined();
     }
+});
+
+test('a closed list opens again once something else was typed', () => {
+    const closedAfter = (...typed: string[]) =>
+        typed.reduce<string | undefined>(stillClosedAt, '/re');
+
+    expect(closedAfter('/re', '/re')).toBe('/re');
+    expect(closedAfter('/rep', '/re')).toBeUndefined();
+    expect(closedAfter('', '/re')).toBeUndefined();
 });
 
 test('names that start with what was typed go first', () => {

@@ -218,6 +218,11 @@ impl Failure {
         }
     }
 
+    /// Whether the server got as far as looking at the sign-in.
+    pub fn says_about_sign_in(&self) -> bool {
+        matches!(self, Self::NeedsSignIn | Self::NeedsMore(_))
+    }
+
     /// Say what went wrong, to the owner or to the nano. `name` is what the owner calls the server.
     pub fn explain(&self, name: &str) -> String {
         match self {

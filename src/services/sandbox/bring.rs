@@ -328,11 +328,16 @@ mod tests {
     const FOLDER: &str = "files-from-railway";
 
     fn docker() -> Docker {
+        docker_with("debian:trixie-slim")
+    }
+
+    fn docker_with(image: &str) -> Docker {
         let config = SandboxConfig {
-            image: "debian:trixie-slim".to_owned(),
+            image: image.to_owned(),
             network: "none".to_owned(),
             memory: "128m".to_owned(),
             cpus: "1".to_owned(),
+            processes: 256,
             command_timeout: 20,
         };
 
@@ -410,6 +415,34 @@ mod tests {
         assert!(!was_started, "reading files doesn't need the old computer to run");
         assert_eq!(after, before);
         assert!(after.output.ends_with("ran\nthree\n"), "{}", after.output);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Docker"]
+    async fn files_belong_to_whoever_commands_run_as() -> laravel::Result<()> {
+        let (before, apart) = (docker(), docker_with("nanocrew-computer"));
+        let names = [(); 3].map(|()| format!("nanocrew-test-{}", laravel::str::uuid7()));
+        let [root, nano, last] = &names;
+        start(&before, root).await?;
+        before
+            .execute(root, "mkdir -m 700 a; echo one > a/b; mkdir -m 555 closed")
+            .await?;
+        start(&apart, nano).await?;
+        start(&before, last).await?;
+
+        let there = bring((&before, root), (&apart, nano), FOLDER, MAX_BYTES).await;
+        let look = "stat -c %U a a/b closed; echo two >> a/b && chmod u+w closed && cat a/b; id -un";
+        let as_nano = apart.execute(nano, look).await?;
+        let back = bring((&apart, nano), (&before, last), FOLDER, MAX_BYTES).await;
+        let as_root = before.execute(last, look).await?;
+        remove(&before, &names).await?;
+
+        assert_eq!(there?, (Brought::Files, None));
+        assert_eq!(as_nano.output, "nano\nnano\nnano\none\ntwo\nnano\n");
+        assert_eq!(back?, (Brought::Files, None));
+        assert_eq!(as_root.output, "root\nroot\nroot\none\ntwo\ntwo\nroot\n");
 
         Ok(())
     }
