@@ -784,7 +784,7 @@ fn gemini_answers(steps: &[Value]) -> client::FakeResponse {
 #[laravel::test]
 async fn what_gemini_said_and_thought_is_sent_back_once(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
-    let (user, mut nano) = nano().await?;
+    let (user, nano) = nano().await?;
     let connection = ModelConnection::factory()
         .for_(ModelConnection::user, &user)
         .state(|connection, _| connection.provider(Provider::Gemini))

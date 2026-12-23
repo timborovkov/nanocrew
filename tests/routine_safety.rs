@@ -1462,7 +1462,7 @@ async fn a_routine_never_stands_in_the_way_of_the_same_request(app: Application)
 
 #[laravel::test]
 async fn what_routines_did_meanwhile_stays_short_for_a_run_that_waited(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, true).await?;
+    let (user, nano) = nano(&app, true).await?;
     app.swap(Sandbox::fake());
     let routine = plan(&app, &user, &nano, "Busy", json!({ "kind": "manual" })).await?;
     let ask = |command: &str| Reply::call("run_command", json!({ "command": command }));
@@ -1479,7 +1479,7 @@ async fn what_routines_did_meanwhile_stays_short_for_a_run_that_waited(app: Appl
     run_now(&routine, &nano).await?;
     drop(fake);
 
-    let (_http, requests) = provider(&user, &mut nano).await?;
+    let (_http, requests) = provider(&user, &nano).await?;
     app.post(format!("/nanos/{}/approvals", nano.id))
         .acting_as(&user)
         .json(json!({
@@ -1501,7 +1501,7 @@ async fn what_routines_did_meanwhile_stays_short_for_a_run_that_waited(app: Appl
 
 #[laravel::test]
 async fn a_run_that_waited_long_is_not_sent_everything_since(app: Application) -> laravel::Result<()> {
-    let (user, mut nano) = nano(&app, false).await?;
+    let (user, nano) = nano(&app, false).await?;
     app.swap(Sandbox::fake());
     let routine = plan(&app, &user, &nano, "Files", json!({ "kind": "manual" })).await?;
     let fake = NanoAgent::fake()
@@ -1531,7 +1531,7 @@ async fn a_run_that_waited_long_is_not_sent_everything_since(app: Application) -
             .await?;
     }
 
-    let (_http, requests) = provider(&user, &mut nano).await?;
+    let (_http, requests) = provider(&user, &nano).await?;
     app.post(format!("/nanos/{}/approvals", nano.id))
         .acting_as(&user)
         .json(json!({
