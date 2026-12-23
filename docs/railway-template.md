@@ -53,7 +53,7 @@ Keep the service at one replica. The token can change everything in its environm
 
 ## Common Use Cases
 
-- Hand off work with files, such as spreadsheets, charts and PDFs
+- Hand off work with files, such as spreadsheets, slides, charts and PDFs
 - Write and run small scripts
 - Keep a teammate for each job, which remembers what you told it
 
@@ -68,5 +68,5 @@ Keep the service at one replica. The token can change everything in its environm
 
 ### Why Deploy Nanocrew on Railway?
 
-Railway runs the app, its storage and every nano's computer in one project. Nanos' sandboxes are kept off the project's private network, and have no internet access unless you turn it on.
+Railway runs the app, its storage and every nano's computer in one project. Nanos' sandboxes are kept off the project's private network, and have no internet access unless you turn it on. Set `SANDBOX_NETWORK=bridge` and `SANDBOX_MEMORY=1g` to let them use their web browser.
 ```
