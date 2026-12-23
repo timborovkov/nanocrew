@@ -880,28 +880,39 @@ async fn a_yes_only_presses_a_button_on_the_page_it_was_for(app: Application) ->
     let runs = || elsewhere("run_command", json!({ "command": "agent-browser open example.com" }));
     let lists = || elsewhere("list_files", json!({}));
 
-    // What's open once the owner answers, what the nano did meanwhile if anything, and whether it's done...
-    for (now, meanwhile, done) in [
-        (page("/cart", cart), None, true),
-        (page("/cart", cart), Some(vec![]), true),
-        (page("/cart", cart), Some(opens()), true),
+    // What's open once the owner answers, what the nano did meanwhile if anything, and whether it's done,
+    // also with an older image...
+    for (now, meanwhile, done, done_on_older) in [
+        (page("/cart", cart), None, true, true),
+        (page("/cart", cart), Some(vec![]), true, true),
+        (page("/cart", cart), Some(opens()), true, true),
         // A page changes by itself all the time, and that's fine if nobody else used the browser...
-        (counted.clone(), None, true),
-        (counted.clone(), Some(vec![]), true),
-        (counted.clone(), Some(lists()), true),
-        (counted.clone(), Some(opens()), false),
-        (counted, Some(runs()), false),
+        (counted.clone(), None, true, true),
+        (counted.clone(), Some(vec![]), true, true),
+        (counted.clone(), Some(lists()), true, true),
+        (counted.clone(), Some(opens()), false, false),
+        // A command only gets to the browser with an older image...
+        (counted, Some(runs()), true, false),
         // What the click would send is what they said yes to, and so is what it's on.
-        (page("/cart", &filled), None, false),
-        (page("/cart", &filled), Some(vec![]), false),
-        (page("/cart", &renamed), None, false),
-        (page("/cart", &reopened), None, false),
-        (page("/other", "- link \"Home\" [ref=e9]"), None, false),
+        (page("/cart", &filled), None, false, false),
+        (page("/cart", &filled), Some(vec![]), false, false),
+        (page("/cart", &renamed), None, false, false),
+        (page("/cart", &reopened), None, false, false),
+        (page("/other", "- link \"Home\" [ref=e9]"), None, false, false),
     ] {
         let case = format!("{now:?} {}", meanwhile.as_ref().map_or(0, |calls| calls.len() + 1));
 
-        for tool in ["click", "type_text"] {
+        for (tool, done, older) in [
+            ("click", done, false),
+            ("type_text", done, false),
+            ("click", done_on_older, true),
+        ] {
+            let case = format!("{case}, older: {older}");
             let sandbox = app.swap(Sandbox::fake_with_browser());
+            if older {
+                sandbox.expose_browser();
+            }
+
             let (user, nano) = nano().await?;
             let mut call_with = json!({ "site": "https://example.com", "target": "e1", "label": "Buy" });
 

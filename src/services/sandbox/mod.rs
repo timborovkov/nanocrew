@@ -1,7 +1,8 @@
 //! Each nano's computer: a Docker container it runs commands in, keeps files in and browses with.
 //!
-//! The nano controls everything inside its container, even the programs our own scripts use there.
-//! So whatever comes out is untrusted, always limited in size, and never decides anything out here.
+//! The nano controls its files and what it runs, and with an image that doesn't keep its browser apart,
+//! even the programs our own scripts use there. So whatever comes out is untrusted, always limited in
+//! size, and never decides anything out here.
 
 mod browser;
 mod docker;
@@ -24,6 +25,7 @@ use laravel::container::singleton;
 use laravel::http::client::Client;
 use laravel::model::create;
 use laravel::prelude::Inject;
+use laravel::time::Timestamp;
 use serde::Serialize;
 use tokio::sync::{OwnedMutexGuard, watch};
 use tokio::time::timeout;
@@ -200,6 +202,7 @@ impl Sandbox {
             network: "none".to_owned(),
             memory: String::new(),
             cpus: String::new(),
+            processes: 256,
             command_timeout: 60,
         };
 
@@ -546,6 +549,16 @@ impl Sandbox {
     /// Change what the fake browser has open.
     pub fn show_page(&self, page: Page) {
         self.with_fake(|fake| fake.show_page(page));
+    }
+
+    /// Make a fake computer one with an older image, whose commands can get to its browser.
+    pub fn expose_browser(&self) {
+        self.with_fake(Fake::expose_browser);
+    }
+
+    /// Make it look like a fake computer moved to an image that keeps its browser apart.
+    pub fn move_browser(&self, at: Timestamp) {
+        self.with_fake(|fake| fake.move_browser(at));
     }
 
     /// Give the fake a screen, which `typed` belongs to.

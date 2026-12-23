@@ -1,4 +1,4 @@
-use app::http::handlers::screens::{attend, limited};
+use app::http::handlers::screens::{Purpose, attend, limited};
 use app::models::{Nano, Place, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -59,6 +59,13 @@ async fn another_site_cannot_open_a_screen_for_its_owner(app: Application) -> la
     Ok(())
 }
 
+fn purpose(control: bool) -> Purpose {
+    Purpose {
+        control,
+        exposed: false,
+    }
+}
+
 /// Our end of a real WebSocket, and the other one.
 async fn connection(control: bool) -> (WebSocket, TcpStream) {
     let (opened, socket) = tokio::sync::mpsc::channel(1);
@@ -116,7 +123,7 @@ async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Applicat
 
         // The fake has no screen, so that's as far as it gets...
         assert!(
-            attend(&mut socket, &user, &nano, &runner, &sandbox, control)
+            attend(&mut socket, &user, &nano, &runner, &sandbox, &purpose(control))
                 .await
                 .is_err()
         );
@@ -179,7 +186,8 @@ async fn a_watcher_who_sends_a_lot_at_once_is_cut_off(app: Application) -> larav
     // Each part of it is harmless...
     page.write_all(&framed(BINARY, START)).await?;
     page.write_all(&framed(BINARY, &ASK.repeat(2_048))).await?;
-    let attended = attend(&mut socket, &user, &nano, &runner, &sandbox, false);
+    let watching = purpose(false);
+    let attended = attend(&mut socket, &user, &nano, &runner, &sandbox, &watching);
     let ended = tokio::time::timeout(std::time::Duration::from_secs(5), attended).await;
 
     assert!(ended.expect("it ends").is_ok());
@@ -207,7 +215,7 @@ async fn only_someone_in_control_can_type(app: Application) -> laravel::Result<(
             page.write_all(&framed(BINARY, message)).await?;
         }
         page.write_all(&framed(CLOSE, &[])).await?;
-        attend(&mut socket, &user, &nano, &runner, &sandbox, control).await?;
+        attend(&mut socket, &user, &nano, &runner, &sandbox, &purpose(control)).await?;
 
         assert_eq!(typed(&sandbox, expected.len()).await, expected);
     }
@@ -230,7 +238,8 @@ async fn a_watcher_never_keeps_a_computer_awake_that_the_nano_left(app: Applicat
         sandbox.choose(Place::Railway);
     };
 
-    let attended = attend(&mut socket, &user, &nano, &runner, &sandbox, false);
+    let watching = purpose(false);
+    let attended = attend(&mut socket, &user, &nano, &runner, &sandbox, &watching);
     let ended = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         tokio::join!(attended, moving).0
     })
@@ -239,7 +248,7 @@ async fn a_watcher_never_keeps_a_computer_awake_that_the_nano_left(app: Applicat
     assert!(ended.expect("it ends").is_ok());
     // In the new place it's asleep, and watching doesn't wake it...
     assert!(
-        attend(&mut socket, &user, &nano, &runner, &sandbox, false)
+        attend(&mut socket, &user, &nano, &runner, &sandbox, &purpose(false))
             .await
             .is_err()
     );

@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::fs::{self, File, TryLockError};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -12,23 +12,58 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 const RETRY: Duration = Duration::from_millis(200);
 
+/// A locked file or folder, until this is dropped.
+///
+/// Closing the file isn't enough. A program that starts in that moment has a copy of it until it's
+/// running, and the lock would last as long as that copy.
+#[derive(Debug)]
+pub struct Held(File);
+
+impl Held {
+    /// Wait for it.
+    pub fn lock(file: File) -> io::Result<Self> {
+        file.lock()?;
+
+        Ok(Self(file))
+    }
+
+    /// Give the file back if someone else has it.
+    fn try_lock(file: File) -> Result<Self, (File, TryLockError)> {
+        match file.try_lock() {
+            Ok(()) => Ok(Self(file)),
+            Err(error) => Err((file, error)),
+        }
+    }
+
+    /// Nothing if someone else has it, or nobody can tell.
+    pub fn at_once(file: File) -> Option<Self> {
+        Self::try_lock(file).ok()
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// Shows that a server uses a database. A second one would restart the runs the first is still on.
 ///
 /// The system holds the lock, not the file. It lets go when the process ends, however that happens.
 #[derive(Debug)]
-pub struct ServerLock(#[expect(dead_code, reason = "dropping it lets go of the lock")] File);
+pub struct ServerLock(#[expect(dead_code, reason = "dropping it lets go of the lock")] Held);
 
 /// What's in the file while a backup is being restored. `docker/start.sh` looks for it too.
 const RESTORING: &str = "restoring";
 
 /// Keeps servers off a database while a backup takes its place.
 #[derive(Debug)]
-pub struct RestoreLock(File);
+pub struct RestoreLock(Held);
 
 impl Drop for RestoreLock {
     fn drop(&mut self) {
         // Left behind, it says nothing once nobody holds the lock...
-        let _ = self.0.set_len(0);
+        let _ = self.0.0.set_len(0);
     }
 }
 
@@ -75,26 +110,26 @@ pub async fn hold() -> laravel::Result<Option<ServerLock>> {
 /// Keep every server off a database, or fail at once if there's one on it.
 pub fn hold_for_restore(database: &Path) -> laravel::Result<RestoreLock> {
     let path = beside(database);
-    let mut file = open(&path)?;
 
-    match file.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) if is_restoring(&path) => {
+    let mut held = match Held::try_lock(open(&path)?) {
+        Ok(held) => held,
+        Err((_, TryLockError::WouldBlock)) if is_restoring(&path) => {
             return Err(laravel::Error::msg("Another backup is being restored here already."));
         }
-        Err(TryLockError::WouldBlock) => {
+        Err((_, TryLockError::WouldBlock)) => {
             return Err(laravel::Error::msg(
                 "Nanocrew is still running. Stop it first, so nothing changes while the backup is restored.",
             ));
         }
-        Err(TryLockError::Error(error)) => return Err(unusable(&path, &error)),
-    }
+        Err((_, TryLockError::Error(error))) => return Err(unusable(&path, &error)),
+    };
 
-    file.set_len(0)
-        .and_then(|()| file.write_all(RESTORING.as_bytes()))
+    held.0
+        .set_len(0)
+        .and_then(|()| held.0.write_all(RESTORING.as_bytes()))
         .map_err(|error| unusable(&path, &error))?;
 
-    Ok(RestoreLock(file))
+    Ok(RestoreLock(held))
 }
 
 fn is_restoring(path: &Path) -> bool {
@@ -118,25 +153,25 @@ fn beside(database: &Path) -> PathBuf {
 }
 
 async fn wait_for(path: &Path, patience: Duration) -> laravel::Result<ServerLock> {
-    let file = open(path)?;
+    let mut file = open(path)?;
     let give_up = Instant::now() + patience;
     let mut said = false;
 
     loop {
-        match file.try_lock() {
-            Ok(()) => {
+        file = match Held::try_lock(file) {
+            Ok(held) => {
                 // A restore that was killed may have left its word...
-                file.set_len(0).map_err(|error| unusable(path, &error))?;
-                return Ok(ServerLock(file));
+                held.0.set_len(0).map_err(|error| unusable(path, &error))?;
+                return Ok(ServerLock(held));
             }
-            Err(TryLockError::WouldBlock) if is_restoring(path) => {
+            Err((_, TryLockError::WouldBlock)) if is_restoring(path) => {
                 return Err(laravel::Error::msg(
                     "A backup is being restored into this database. Start Nanocrew again once that's done.",
                 ));
             }
-            Err(TryLockError::WouldBlock) => {}
-            Err(TryLockError::Error(error)) => return Err(unusable(path, &error)),
-        }
+            Err((file, TryLockError::WouldBlock)) => file,
+            Err((_, TryLockError::Error(error))) => return Err(unusable(path, &error)),
+        };
 
         if Instant::now() >= give_up {
             return Err(laravel::Error::msg(format!(
@@ -161,6 +196,29 @@ fn unusable(path: &Path, error: &std::io::Error) -> laravel::Error {
          one server uses the database. It has to be able to create the file and write to it.",
         path.display()
     ))
+}
+
+/// Do something while other threads keep starting programs.
+#[cfg(test)]
+pub fn while_programs_start<T>(work: impl FnOnce() -> T) -> T {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let done = AtomicBool::new(false);
+
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    let _ = std::process::Command::new("true").status();
+                }
+            });
+        }
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+        done.store(true, Ordering::Relaxed);
+
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
 }
 
 #[cfg(test)]
@@ -232,5 +290,18 @@ mod tests {
 
         assert!(said.contains(&path.display().to_string()), "{said}");
         assert!(said.contains("only one server"), "{said}");
+    }
+
+    #[test]
+    fn a_database_is_free_as_soon_as_a_restore_is_done() {
+        let database = std::env::temp_dir().join(format!("nanocrew-freed-{}", std::process::id()));
+
+        while_programs_start(|| {
+            for _ in 0..3_000 {
+                drop(hold_for_restore(&database).expect("a free database"));
+            }
+        });
+
+        fs::remove_file(beside(&database)).expect("the lock file");
     }
 }

@@ -372,6 +372,7 @@ async fn a_restart_keeps_the_choice_and_an_unreadable_key_says_so(_app: Applicat
         network: "none".to_owned(),
         memory: "128m".to_owned(),
         cpus: "1".to_owned(),
+        processes: 256,
         command_timeout: 5,
     };
     let sandbox = Sandbox::docker(config.clone());

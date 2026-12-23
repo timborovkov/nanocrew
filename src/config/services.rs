@@ -29,6 +29,10 @@ pub struct SandboxConfig {
     #[env("SANDBOX_CPUS", default = "1")]
     pub cpus: String,
 
+    /// How many processes and threads a computer may have at once. One browser takes about 150.
+    #[env("SANDBOX_PROCESSES", default = 256)]
+    pub processes: u32,
+
     /// How many seconds one command may run.
     #[env("SANDBOX_COMMAND_TIMEOUT", default = 60)]
     pub command_timeout: u64,

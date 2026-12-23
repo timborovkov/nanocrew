@@ -108,9 +108,13 @@ SANDBOX_NETWORK=bridge
 SANDBOX_MEMORY=1g
 ```
 
-While the browser is open, you can watch it live in a nano's Computer panel. Take control to use it yourself, and hand it back when you're done. The nano waits meanwhile. It can also ask you to step in, for example to sign in or to solve a CAPTCHA. Your part isn't seen by its model, but what's on the page afterwards is.
+While the browser is open, you can watch it live in a nano's Computer panel. Take control to use it yourself, and hand it back when you're done. The nano waits meanwhile. It can also ask you to step in, for example to sign in or to solve a CAPTCHA. Its model doesn't see your part, but it does see what's on the page afterwards.
 
 The browser stays signed in, also after the computer slept or stopped. Resetting the computer signs it out everywhere.
+
+Commands can't get to this browser. A script that needs one, with Playwright or `agent-browser` for example, has to start its own, which isn't signed in to anything. This needs an image of `nanocrew-computer` from this version or later. With an older one, programs on the computer can see and use the browser, also while you type, and Nanocrew tells you so before you take control. For two browsers to run at once, set `SANDBOX_PROCESSES=512`.
+
+After you move to such an image, commands no longer run as root, `pip` and `npm` install into the nano's own home folder, and every nano's browser is signed out once. Rebuild the image to move, or on Railway [name the newer one](#run-it-on-railway). Going back to an older version of Nanocrew with the new image leaves nanos unable to change their files, so go back to the older image too, before that.
 
 This gives every command a nano runs internet access too, not only the browser. `nanocrew-computer` replaces the old `nanocrew-browser` image, which is no longer updated.
 
@@ -167,8 +171,9 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking. On Never ask, what it saves to memory, and the routines and skills it writes, aren't checked either, so a page could plant something there for later chats and, through shared memory and skills, for your other nanos. Such memories are marked on the Memory page, such routines in their panel, and such skills in Settings, until you keep, edit or delete them.
 - On Auto a model decides, and it can be wrong. It asks you when it isn't sure, fails or takes too long.
 - Blocking a site covers the sites under it too. The nano's browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page, and can sign it out of some sites. A command can still reach it when the container has internet access.
-- A nano can use every site its browser is signed in to, and so can the commands it runs. On Never ask, nothing asks you first. Sign in only where you'd let it work, with an account made for it if you can.
-- Never sign in to Nanocrew itself in a nano's browser, because the nano could act as you. Nanocrew refuses that browser, but a command that a nano runs can interfere with its own browser, so that isn't a guarantee. Whatever you type there, a nano may be able to read.
+- A nano can use every site its browser is signed in to, with its browser tools. On Never ask, nothing asks you first. Its commands can't, because they run as another user, unless [the image is an older one](#give-nanos-a-browser). Sign in only where you'd let it work, with an account made for it if you can.
+- Never sign in to Nanocrew itself in a nano's browser, because the nano could act as you. Nanocrew refuses that browser, but with [an older image](#give-nanos-a-browser) a command can interfere with it, so there that isn't a guarantee. Whatever you type on a page, its nano may be able to read.
+- Sites can see that a nano's browser is one, and some may turn it away.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
 - A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.
 - Connected services can read what a nano sends them, and what they send back is written by others. It's marked as untrusted, like web pages. A tool that's new or that changed asks you again, whatever you allowed before. What tools say about themselves is written by others too, so read it on the connection's page. Until you've looked at a tool as it is now, a nano that has it also asks before it saves to memory or writes a routine or skill on Ask, and the checking model looks at it on Auto.
