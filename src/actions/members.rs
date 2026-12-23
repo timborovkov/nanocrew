@@ -202,11 +202,11 @@ pub async fn delete_space(space: &Space, by: impl Into<Person>) -> laravel::Resu
             leave_nobody_homeless(*member).await?;
         }
 
-        Ok(Some((nanos, aftermath, members)))
+        Ok(Some((aftermath, members)))
     })
     .await?;
 
-    let Some((nanos, aftermath, members)) = ended else {
+    let Some((aftermath, members)) = ended else {
         return Ok(false);
     };
 
@@ -216,7 +216,8 @@ pub async fn delete_space(space: &Space, by: impl Into<Person>) -> laravel::Resu
         feed.moved(member);
     }
 
-    settle(space.id, &nanos, aftermath).await?;
+    aftermath.interrupt().await?;
+    feed.space_changed(space.id);
 
     // Its own task, because removing computers can be slow. The tick finishes it after a crash...
     task::background(async {

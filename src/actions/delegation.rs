@@ -52,6 +52,13 @@ impl Aftermath {
         Ok(())
     }
 
+    /// Only end what's running, for nanos that are about to go. One that wakes up would hold that up.
+    pub async fn interrupt(mut self) -> laravel::Result<()> {
+        self.wake.clear();
+
+        self.carry_out().await
+    }
+
     pub fn add(&mut self, other: Self) {
         self.wake.extend(other.wake);
         self.interrupt.extend(other.interrupt);
