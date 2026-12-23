@@ -519,24 +519,30 @@ async fn a_damaged_database_can_be_replaced() -> laravel::Result<()> {
         .assert_successful();
     let backup = install.only_backup().to_string_lossy().into_owned();
     let database = install.at("app/database.sqlite");
-    for damage in ["garbage", "cut", "a bad page"] {
+    let damages = ["garbage", "cut", "a bad page", "a bad page nothing reads here"];
+    for (count, damage) in damages.into_iter().enumerate() {
         install
             .app
             .scope(async || db::query!("PRAGMA wal_checkpoint(TRUNCATE)").statement().await)
             .await?;
-        let page = db::query!(
-            install.database().await?,
-            "SELECT rootpage FROM sqlite_master WHERE name = 'nanos'"
-        )
-        .scalar::<i64>()
-        .await?
-        .expect("a table");
+        let page = async |name: &str| {
+            let page = db::query!(
+                install.database().await?,
+                "SELECT rootpage FROM sqlite_master WHERE name = {name}"
+            )
+            .scalar::<i64>()
+            .await?;
+
+            laravel::Result::<i64>::Ok(page.expect("a table"))
+        };
+        let (read, unread) = (page("nanos").await?, page("usage_records").await?);
         let whole = fs::read(&database)?;
 
         match damage {
             "garbage" => fs::write(&database, [7; 9000])?,
             "cut" => fs::write(&database, &whole[..whole.len() / 2])?,
-            _ => ruin(&database, page)?,
+            "a bad page" => ruin(&database, read)?,
+            _ => ruin(&database, unread)?,
         }
         let broken = fs::read(&database)?;
         // A volume that a killed restore made. It could be in use, and the database can't say...
@@ -549,6 +555,7 @@ async fn a_damaged_database_can_be_replaced() -> laravel::Result<()> {
         assert!(!worked && said.contains("add --replace"), "{damage}: {said}");
         assert_eq!(fs::read(&database)?, broken, "{damage}");
 
+        // Whenever that is, also twice in the same second...
         let (worked, said) = docker.restore(&install, &["--replace", &backup]);
         assert!(worked, "{damage}: {said}");
         assert!(said.contains("can't tell which computers"), "{damage}: {said}");
@@ -556,16 +563,106 @@ async fn a_damaged_database_can_be_replaced() -> laravel::Result<()> {
         assert_eq!(install.emails().await?, ["owner@example.com"], "{damage}");
         assert!(is_tidy(&install), "{damage}");
 
-        let aside: Vec<_> = fs::read_dir(install.at("app"))?
-            .map(|file| file.expect("a file").path())
-            .filter(|path| path.to_string_lossy().contains(".damaged-") && !path.to_string_lossy().ends_with("-wal"))
+        let aside: Vec<_> = named(&install, "database.sqlite.damaged-")
+            .into_iter()
+            .filter(|path| !path.to_string_lossy().ends_with("-wal"))
             .collect();
-        assert_eq!(aside.len(), 1, "{damage}: {aside:?}");
-        assert_eq!(fs::read(&aside[0])?, broken, "{damage}");
-        fs::remove_file(&aside[0])?;
-        let _ = fs::remove_file(format!("{}-wal", aside[0].display()));
+        assert_eq!(aside.len(), count + 1, "{damage}: {aside:?}");
+        assert!(
+            aside.iter().any(|path| fs::read(path).is_ok_and(|kept| kept == broken)),
+            "{damage}"
+        );
         install.restart();
     }
+
+    Ok(())
+}
+
+/// Files beside the database whose names start like this.
+fn named(install: &Install, start: &str) -> Vec<PathBuf> {
+    fs::read_dir(install.at("app"))
+        .expect("the folder")
+        .map(|file| file.expect("a file"))
+        .filter(|file| file.file_name().to_string_lossy().starts_with(start))
+        .map(|file| file.path())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_damaged_database_is_only_looked_at_and_keeps_its_key() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    fill(&old).await?;
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let backup = old.only_backup().to_string_lossy().into_owned();
+    old.app
+        .scope(async || {
+            db::query!("PRAGMA wal_checkpoint(TRUNCATE)").statement().await?;
+            user("later@example.com").await
+        })
+        .await?;
+
+    // Nothing else has this one open, so SQLite could tidy up its log...
+    let install = Install::new().await?;
+    let database = install.at("app/database.sqlite");
+    let log = install.at("app/database.sqlite-wal");
+    let key = fs::read(install.at("app/app.key"))?;
+    fs::write(&database, [7; 9000])?;
+    fs::copy(old.at("app/database.sqlite-wal"), &log)?;
+    let changes = fs::read(&log)?;
+    assert!(!changes.is_empty());
+    let docker = FakeDocker::new(&install, "")?;
+
+    let (worked, said) = docker.restore(&install, &[&backup]);
+    assert!(!worked && said.contains("Nothing was changed"), "{said}");
+    assert!(fs::read(&database)? == [7; 9000] && fs::read(&log)? == changes);
+
+    let (worked, said) = docker.restore(&install, &["--replace", &backup]);
+    assert!(worked, "{said}");
+    assert_eq!(install.emails().await?, ["owner@example.com"]);
+    let aside = named(&install, "database.sqlite.damaged-");
+    assert!(
+        aside
+            .iter()
+            .any(|path| fs::read(path).is_ok_and(|kept| kept == changes)),
+        "{aside:?}"
+    );
+
+    let old_keys = named(&install, "app.key.old-");
+    assert_eq!(old_keys.len(), 1);
+    assert_eq!(fs::read(&old_keys[0])?, key);
+    assert!(
+        said.contains(&*old_keys[0].file_name().expect("a name").to_string_lossy()),
+        "{said}"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restore_killed_while_it_cleans_up_leaves_the_key_alone() -> laravel::Result<()> {
+    let install = Install::new().await?;
+    let nano = fill(&install).await?;
+    let backup = pack(&install, &changed(&install, "SELECT 1").await?, &[&nano.sandbox])?;
+    let key = fs::read(install.at("app/app.key"))?;
+    let ready = install.at("app/.restoring");
+
+    // One that was killed right before it switched. The list is only there to stop at the cleanup...
+    fs::create_dir(&ready)?;
+    fs::write(ready.join("app.key"), "another")?;
+    fs::write(ready.join("database.sqlite"), "another")?;
+    fs::write(ready.join("volumes"), format!("nanocrew-{}", laravel::str::uuid7()))?;
+
+    let killer = FakeDocker::new(&install, r#"case "$*" in *rm*) kill -9 $PPID;; esac"#)?;
+    let (worked, _) = killer.restore(&install, &["--replace", &backup]);
+    assert!(!worked);
+    // A key alone in there would replace this install's...
+    assert!(!ready.exists());
+
+    let docker = FakeDocker::new(&install, "")?;
+    let (worked, said) = docker.restore(&install, &["--replace", &backup]);
+    assert!(worked, "{said}");
+    assert_eq!(fs::read(install.at("app/app.key"))?, key);
+    assert!(is_tidy(&install));
 
     Ok(())
 }

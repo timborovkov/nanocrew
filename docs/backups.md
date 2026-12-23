@@ -90,7 +90,7 @@ A backup from an older version works too. Its database is updated when Nanocrew 
 
 It doesn't restore over data. `--replace` deletes what's there, so make a backup of that first, and stop the server. Nanos you created after the backup are gone then, but their computers aren't. The command lists those, so you can delete them yourself.
 
-This also works when the database is damaged. The damaged one is kept beside the new one, as `database.sqlite.damaged-…`. Nanocrew can't tell then which computers its nanos had, so it leaves them all alone and says how to find them.
+This also works when the database is damaged. The damaged one is kept beside the new one, as `database.sqlite.damaged-…`, and so is its key. Nanocrew can't tell then which computers its nanos had, so it leaves them all alone and says how to find them.
 
 ### The new machine takes over
 
@@ -105,6 +105,8 @@ A Telegram bot should also only be used by one, or each misses some of your mess
 You have either everything from before or everything from the backup, never a mix. Nanocrew doesn't start while a restore runs. After one that was killed, it starts with whichever is in place.
 
 Restore again if it didn't get that far. What was left behind is in `storage/app`: a folder called `.unfinished-…` or `.restoring`, which can hold a copy of your data. There can also be volumes for the nanos it was unpacking. The next restore removes all of it, and Nanocrew already deletes the copy in `.unfinished-…` when it starts. Don't delete the folders yourself: they say which volumes to remove, and `.restoring` can hold the key.
+
+A restore never deletes a key. If the backup brings another one, yours is kept as `app.key.old-…` in `storage/app`. Without it, nothing that was encrypted before can be read, so keep it as long as you have older backups or a damaged database from then.
 
 If `restore` says the key isn't in place, saved keys can't be read yet. Start Nanocrew's image again, which tries once more, or move the file as it says.
 
