@@ -6,6 +6,7 @@ pub mod feed;
 pub mod github;
 pub mod hidden;
 pub mod mcp;
+pub mod own_sites;
 pub mod prices;
 pub mod providers;
 pub mod push;
