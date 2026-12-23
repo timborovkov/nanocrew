@@ -29,6 +29,9 @@ pub struct User {
     /// Without either there's none, and the owner is asked.
     pub approval_connection_id: Option<u64>,
     pub approval_model_name: Option<String>,
+    /// Whether notifications leave out who it's about and what it says. Anyone can read a locked screen.
+    #[default]
+    pub private_notifications: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
