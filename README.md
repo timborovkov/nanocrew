@@ -59,13 +59,13 @@ OpenRouter tells Nanocrew what's left on a key. The other providers don't tell a
 
 ### Give nanos more tools
 
-The standard image is plain Debian, and a nano without internet access can't install anything. Build the one that comes with Python, Node.js, Git, and libraries for spreadsheets, charts, Word files and PDFs:
+The standard image is plain Debian, and a nano without internet access can't install anything. Build the one that comes with a web browser, Python, Node.js, Git, and libraries for Excel, Word, PowerPoint and PDF files, and charts:
 
 ```sh
 docker build --tag nanocrew-computer docker/computer
 ```
 
-Then set `SANDBOX_IMAGE=nanocrew-computer` in `.env` and restart. It has no browser.
+Then set `SANDBOX_IMAGE=nanocrew-computer` in `.env` and restart. Rebuild it now and then with `--pull --no-cache` added, to get security updates. Nanos move to the new image the next time they use their computer.
 
 ### Behind a reverse proxy
 
@@ -77,21 +77,15 @@ Only one server can use a database at a time. A new one waits up to 30 seconds f
 
 ### Give nanos a browser
 
-The standard image has no browser, and no network to browse. Build the one that does:
+The standard image has no browser, and no network to browse. Build `nanocrew-computer` as above, which has one. Then set these in `.env` and restart.
 
 ```sh
-docker build --tag nanocrew-browser docker/browser
-```
-
-Then set these in `.env` and restart.
-
-```sh
-SANDBOX_IMAGE=nanocrew-browser
+SANDBOX_IMAGE=nanocrew-computer
 SANDBOX_NETWORK=bridge
 SANDBOX_MEMORY=1g
 ```
 
-Rebuild it now and then with `--pull --no-cache` added, to get security updates for the browser. Nanos move to the new image the next time they use their computer.
+This gives every command a nano runs internet access too, not only the browser. `nanocrew-computer` replaces the old `nanocrew-browser` image, which is no longer updated.
 
 A computer is replaced when its image or settings change, and once after upgrading to this version. Files in `/workspace` are kept, but anything a nano installed elsewhere is lost.
 
@@ -105,7 +99,7 @@ Settings, under Computers, says where every nano on the install has its computer
 
 After a switch, nanos start with empty computers, and the old ones are stopped but kept, so you can switch back. "Bring files over" copies each workspace to the new computer, up to 5 GB each. What was installed outside `/workspace` stays behind. Remove the old computers on the same page when you don't need them. A provider may charge for them until then.
 
-Another engine works if it comes with a `docker` command, like Podman with its `podman-docker` package.
+Another engine works if it comes with a `docker` command, like Podman with its `podman-docker` package. That was tried with Podman 4.9 as root, but not with rootless Podman.
 
 ### Run it on Railway
 
@@ -118,8 +112,11 @@ Another engine works if it comes with a `docker` command, like Podman with its `
 ```sh
 APP_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
 TRUSTED_PROXIES=*
-# Optional, for nanos with more tools.
+# Optional, for nanos with more tools and a browser.
 SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
+# Optional, to give nanos internet access, which the browser needs.
+SANDBOX_NETWORK=bridge
+SANDBOX_MEMORY=1g
 ```
 
 Add `SIGN_UP_CODE` too, with something long and random that only you know.
@@ -129,7 +126,7 @@ Add `SIGN_UP_CODE` too, with something long and random that only you know.
 
 Keep it at one replica, and don't turn on app sleeping: nanos work in the background.
 
-A nano's files only exist in its sandbox. Deleting the sandbox in Railway deletes them. Programs a nano left running stop when its sandbox sleeps. Nanos can't have a browser on Railway yet.
+A nano's files only exist in its sandbox. Deleting the sandbox in Railway deletes them. Programs a nano left running stop when its sandbox sleeps.
 
 A nano keeps the version of `SANDBOX_IMAGE` its sandbox first downloaded. For a newer one, name it by its digest, like `ghcr.io/timborovkov/nanocrew-computer@sha256:…`. Every nano moves to it the next time its computer turns on, and files in `/workspace` are kept. Resetting a computer also gets a newer image, but deletes its files.
 

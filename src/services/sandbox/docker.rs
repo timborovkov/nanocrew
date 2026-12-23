@@ -2,8 +2,10 @@ use std::io::Cursor;
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::time::{Instant, timeout_at};
@@ -29,6 +31,8 @@ const EXPORT_LIMIT: Duration = Duration::from_hours(1);
 pub struct Docker {
     pub config: SandboxConfig,
     host: Host,
+    /// Whether the image turned out to have no browser, the last time a computer started.
+    lacks_browser: AtomicBool,
 }
 
 /// Where the containers are.
@@ -59,7 +63,11 @@ pub struct Exit {
 
 impl Docker {
     pub fn new(config: SandboxConfig, host: Host) -> Self {
-        Self { config, host }
+        Self {
+            config,
+            host,
+            lacks_browser: AtomicBool::new(false),
+        }
     }
 
     /// Whether the place answers, without starting anything.
@@ -162,9 +170,10 @@ impl Docker {
 
     /// The ID of the image itself, because a rebuilt one keeps its name. Downloads it if it isn't here.
     async fn image_id(&self, name: &str, image: &str) -> laravel::Result<String> {
-        let inspect = ["image", "inspect", "--format", "{{.Id}}", image];
+        let format = "{{.Id}} {{json .Config}}";
+        let inspect = ["image", "inspect", "--format", format, image];
 
-        let id = if let Ok(id) = self.docker(name, &inspect).await {
+        let found = if let Ok(id) = self.docker(name, &inspect).await {
             id
         } else {
             self.docker(name, &["pull", "--quiet", image])
@@ -173,7 +182,13 @@ impl Docker {
             self.docker(name, &inspect).await?
         };
 
-        Ok(id.trim().to_owned())
+        let (id, config) = found.trim().split_once(' ').unwrap_or((found.trim(), ""));
+        // An image without labels leaves them out, and asking for one by name would then fail...
+        let config: Value = serde_json::from_str(config).unwrap_or_default();
+        let has_browser = config["Labels"]["nanocrew.browser"] == "1";
+        self.lacks_browser.store(!has_browser, Ordering::Relaxed);
+
+        Ok(id.to_owned())
     }
 
     /// End everything that's running in the container.
@@ -237,7 +252,7 @@ impl Docker {
     }
 
     /// Whether the image has a web browser. On Railway each nano's machine has its own images, so
-    /// there's no one to ask.
+    /// there's no one to ask until a computer has started. Until then it counts as having one.
     pub async fn has_browser(&self) -> bool {
         let format = r#"{{index .Config.Labels "nanocrew.browser"}}"#;
 
@@ -245,7 +260,7 @@ impl Docker {
             Host::Local => local(&["image", "inspect", "--format", format, &self.config.image])
                 .await
                 .is_ok_and(|label| label.trim() == "1"),
-            Host::Railway(_) => false,
+            Host::Railway(_) => !self.lacks_browser.load(Ordering::Relaxed),
         }
     }
 
@@ -313,9 +328,10 @@ impl Docker {
             return error;
         }
 
-        let command = match image.strip_prefix("nanocrew-") {
-            Some(ours @ ("browser" | "computer")) => format!("docker build --tag {image} docker/{ours}"),
-            _ => format!("docker pull {image}"),
+        let command = if image == "nanocrew-computer" {
+            format!("docker build --tag {image} docker/computer")
+        } else {
+            format!("docker pull {image}")
         };
 
         tracing::warn!(%error, image, "couldn't download the image");
@@ -533,7 +549,10 @@ mod tests {
     #[test]
     fn a_missing_image_comes_with_the_command_that_gets_it() {
         for (image, command) in [
-            ("nanocrew-browser", "docker build --tag nanocrew-browser docker/browser"),
+            (
+                "nanocrew-computer",
+                "docker build --tag nanocrew-computer docker/computer",
+            ),
             ("debian:trixie-slim", "docker pull debian:trixie-slim"),
         ] {
             let config = SandboxConfig {
