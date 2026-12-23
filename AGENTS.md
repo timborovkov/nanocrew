@@ -10,7 +10,7 @@ Self-hosted AI teammates, called nanos. Each nano has a job, a memory, a convers
 4. The framework stores each finished step. `actions::transcripts` turns those rows into what the page shows. Until a step is stored, it's a `Draft`.
 5. `services::feed` tells the owner's open pages that something changed, and they read their props again. Only drafts carry data.
 
-The `runs` table is the source of truth. After a crash or restart, the `recover-runs` tick queues whatever was cut off. The runner and feed live in memory, so only one server process can use a database. `services::server_lock` makes sure of that when `serve` starts.
+The `runs` table is the source of truth. After a crash or restart, the `recover-runs` tick queues whatever was cut off. The runner and feed live in memory, so only one server process can use a database. `services::server_lock` makes sure of that when `serve` starts, and keeps it out while `restore` runs.
 
 ## Rules to keep
 
@@ -41,6 +41,9 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - Showing a nano a page or a title that's marked `outside` brings in outside content, so its tool calls `Gate::saw_outside`.
 - A picture on a page always goes through `pictures::redraw`.
 - What counts as a hidden character is written down twice, in `services/hidden.rs` and `resources/js/lib/reveal.ts`. Change both, and add the case to `tests/fixtures/hidden-characters.json`.
+- Only `serve` and `restore` hold the server lock. `migrate` and `backup` work beside a running server, so they never take it. A server that starts during a restore fails at once, before it migrates.
+- A killed restore leaves the old data or the new, never a mix. Everything is staged first, in volumes with new names, and moving the database into place is the one step that switches over. `docker/start.sh` finishes moving the key, and the next restore clears the leftovers. A starting server only deletes the copies in `.unfinished-…`, never a list of volumes or `.restoring`. A `.restoring` that has a key but no database means the backup is in place and its key isn't, so nothing deletes it. Only moving the database may leave it like that: the folder comes and goes with both in one rename. A computer that's replaced is only deleted once the switch has happened, and never when another database in that folder names it or can't be read. A key that gets replaced is kept beside the new one. Nothing opens the live database for writing before it's known to be whole.
+- A backup has the database, uploads, the key and the nanos' workspaces. If you save anything anywhere else, add it to `actions::backups` and to the layout `services::archive` allows. An archive is a stranger's file until it's checked.
 - Everything from Telegram goes through `actions::telegram::inbox`. The transaction that acts on an update also marks it as handled, and `telegram::accounts` alone decides who a sender is. Files are fetched in a tick of their own, so `is_urgent` updates, a stop or an answer to a card, never wait for one. Messages leave through `telegram::replies`, which queues them, never straight through `Api`. Only a whole message counts as one of Telegram's commands. Any other `/name` is a message, so it picks a skill as in the app. An address of Telegram's API holds the bot's token, so it's never logged.
 - A forwarded message is a stranger's words: its run is `outside` and `forwarded`, so ask `Run::is_owners_words`, not only for the trigger. It never picks a skill. A file someone sends without forwarding it counts as their own, as in the app.
 - A Telegram card shows all of a call, with hidden characters spelled out, or it has no buttons. Pressing one goes through `runs::record_answer`, like an answer in the app.
@@ -97,6 +100,7 @@ A file that still starts with this line stays under Apache 2.0, and keeps the li
 - `src/events/` & `src/listeners/` — Application events and listeners.
 - `database/migrations/` — Database migrations.
 - `resources/js/pages/` — Inertia React page components.
+- `docs/` — Guides for people who run Nanocrew.
 - `tests/` — Feature and direct component tests (`#[laravel::test]`).
 
 ## Commands

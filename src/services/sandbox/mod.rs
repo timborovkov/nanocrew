@@ -10,6 +10,7 @@ mod files;
 mod railway;
 mod screen;
 mod starting;
+mod workspaces;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -24,6 +25,7 @@ pub use browser::{Act, Browser, Page, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
 pub use screen::{Screen, ScreenInput};
 pub use starting::Stage;
+pub use workspaces::Workspaces;
 
 use crate::config::services::{RailwayConfig, SandboxConfig};
 use docker::{Docker, Host};
