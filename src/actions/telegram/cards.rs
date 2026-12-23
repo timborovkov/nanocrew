@@ -114,11 +114,19 @@ fn describe(nano: &Nano, asked: &[Question]) -> Rich {
     for question in asked {
         text.push("\n\n");
         text.push(&name(question));
+        text.push(&who_else(question));
 
         if let Some(entry) = &question.entry {
             let place = if entry.shared { "Shared memory" } else { "Its memory" };
             text.push(&format!("\n{place} says now:\n"));
             text.push_block(&reveal(&entry.text));
+        }
+
+        if let Some(skill) = &question.skill {
+            let now = json!({ "description": skill.description, "steps": skill.steps });
+            text.push("\nThe skill says now:\n");
+            text.push_block(&readable(&now));
+            text.push("\nIt would change to:");
         }
 
         let inputs = readable(&question.arguments);
@@ -165,9 +173,26 @@ pub fn name(question: &Question) -> String {
         "create_routine" => "Set up a routine",
         "change_routine" => "Change a routine",
         "delete_routine" => "Delete a routine",
+        "use_skill" => "Load a skill",
+        "save_skill" if question.arguments["shared"] == true => "Save a skill for all your nanos",
+        "save_skill" => "Save a skill for itself",
+        "change_skill" => "Change a skill",
         other => return format!("Use {}", reveal(other)),
     }
     .to_owned()
+}
+
+/// Who else gets a change to a skill, as `whoElse` in `resources/js/lib/skills.ts` says it.
+fn who_else(question: &Question) -> String {
+    match &question.skill {
+        Some(skill) if skill.shared => " for all your nanos".to_owned(),
+        Some(skill) if !skill.also.is_empty() => {
+            let others: Vec<_> = skill.also.iter().map(|name| reveal(name)).collect();
+
+            format!(", also used by {}", others.join(", "))
+        }
+        _ => String::new(),
+    }
 }
 
 /// Every input as `name: value`, as `readable` in `resources/js/lib/tools.ts` writes them.

@@ -1301,6 +1301,9 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "change_routine" => json!({ "id": 1, "current_name": "Tea", "active": false }),
             "delete_routine" => json!({ "id": 1, "name": "Tea" }),
             "list_routines" => json!({}),
+            "use_skill" => json!({ "name": "report" }),
+            "save_skill" => json!({ "name": "report", "description": "For reports.", "steps": "Go." }),
+            "change_skill" => json!({ "name": "report", "steps": "Go." }),
             other => panic!("say what to call {other} with, so it's checked here too"),
         };
         let sandbox = app.swap(Sandbox::fake_that_never_finishes());
