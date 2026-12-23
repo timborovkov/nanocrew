@@ -5,6 +5,7 @@ import type { Chat, Draft, Entry, ToolUse } from '@/lib/types';
 
 const tool = (id: string, output: string | null = null): ToolUse => ({
     key: id,
+    run_id: 1,
     id,
     tool: 'run_command',
     arguments: { command: 'ls' },
@@ -15,15 +16,15 @@ const tool = (id: string, output: string | null = null): ToolUse => ({
 
 const draft = (version: number, text = '', tools: ToolUse[] = []): Draft => ({
     version,
+    run_id: 1,
     text,
     tools,
 });
 
 const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
     entries,
-    approvals: [],
-    approval_offer: null,
-    approvals_in: null,
+    runs: {},
+    cards: [],
     queued: [],
     draft: saved,
     working: true,
@@ -38,6 +39,7 @@ const said = (text: string): Entry => ({
     text,
     trigger: 'message',
     files: [],
+    reply_to: null,
 });
 
 describe('currentEntries', () => {
@@ -91,6 +93,22 @@ describe('currentEntries', () => {
                 draft(2, '', [other]),
             ),
         ).toHaveLength(2);
+    });
+
+    test('never takes a call of another run for its own', () => {
+        const waiting = { kind: 'used', ...tool('call_0'), run_id: 7 } as const;
+        const entries = currentEntries(chat([waiting]), draft(2, '', [tool('call_0', 'new')]));
+
+        expect(entries).toMatchObject([
+            { run_id: 7, output: null },
+            { run_id: 1, output: { value: 'new' } },
+        ]);
+
+        const older = { ...waiting, run_id: null };
+
+        expect(currentEntries(chat([older]), draft(2, '', [tool('call_0', 'new')]))).toHaveLength(
+            1,
+        );
     });
 
     test('never replaces a saved result', () => {
