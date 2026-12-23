@@ -16,24 +16,22 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { alsoHeld, offered, question, reasons } from '@/lib/approvals';
+import { cardId } from '@/lib/jump';
 import { isTakeover } from '@/lib/screen';
 import { serviceCall, toolNames } from '@/lib/tools';
-import type { Nano, Offer, Question, Service } from '@/lib/types';
+import type { Card, Nano, Question, Service } from '@/lib/types';
 import { useAnswer } from '@/lib/use-answer';
 
 interface Props {
     nano: Nano;
-    /** The message the calls are in, because a provider can use their IDs again later. */
-    messageId: number | null;
-    asked: Question[];
+    card: Card;
     /** How many other calls in the same step wait for the answer. */
     held: number;
-    /** What would cover all of them from now on, if there's one such thing. */
-    offer: Offer | null;
     services: Service[];
 }
 
-export default function ApprovalCard({ nano, messageId, asked, held, offer, services }: Props) {
+export default function ApprovalCard({ nano, card, held, services }: Props) {
+    const { message_id: messageId, questions: asked, offer } = card;
     const uses = usesIn(asked, services);
     const lost = usesIn(
         asked.filter(({ outdated }) => outdated),
@@ -45,6 +43,7 @@ export default function ApprovalCard({ nano, messageId, asked, held, offer, serv
 
     return (
         <ChatCard
+            id={cardId(messageId)}
             label="Needs your OK"
             title={question(asked, services)}
             actions={

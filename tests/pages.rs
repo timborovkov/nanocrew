@@ -1139,7 +1139,7 @@ async fn a_picture_only_comes_from_where_the_nano_may_go(app: Application) -> la
     runs::enqueue(&careful, Trigger::Message, "Go").await?;
     settle(&careful).await?;
     let chat = serde_json::to_value(chats::load(&careful).await?)?;
-    assert_eq!(chat["approvals"][0]["tool"], "save_picture");
+    assert_eq!(chat["cards"][0]["questions"][0]["tool"], "save_picture");
 
     Ok(())
 }

@@ -17,6 +17,7 @@ import type { Entry, ToolUse } from '@/lib/types';
 
 const use = (tool: string, input: Record<string, unknown>, value?: unknown): ToolUse => ({
     key: 'a',
+    run_id: 1,
     id: 'a',
     tool,
     arguments: input,
@@ -306,6 +307,7 @@ describe('signInsNeeded', () => {
         text: 'Hi',
         trigger: 'message',
         files: [],
+        reply_to: null,
         at: '2026-01-01T00:00:00Z',
     });
     const called = (tool: string, failed: boolean): Entry => ({
@@ -353,6 +355,7 @@ test('whyNotRun knows a block or a stop while the step ran, and leaves real fail
         'not run',
     );
     expect(whyNotRun(failed('You may not use this tool any more.'))).toBe('not run');
+    expect(whyNotRun(failed('Your owner was asked to use your browser, so…'))).toBe('not run');
     expect(whyNotRun(failed("That isn't a text file."))).toBeUndefined();
 });
 

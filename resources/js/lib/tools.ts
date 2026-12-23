@@ -359,6 +359,7 @@ const HELD_BACK = [
     'Your owner wants to be asked ',
     'You may not use this tool any more.',
     'This tool works differently now,',
+    'Your owner was asked to use your browser,',
 ];
 
 /** Whether a call was cut off. Goes by what the server fills in for one without a result. */

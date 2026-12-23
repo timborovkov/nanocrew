@@ -107,7 +107,9 @@ impl Places {
     pub fn fake(new: impl Fn() -> Fake) -> Self {
         Self {
             chosen: Place::Local,
-            ways: Place::ALL.map(|place| (place, Ok(Arc::new(Mode::Fake(new()))))).into(),
+            ways: Place::ALL
+                .map(|place| (place, Ok(Arc::new(Mode::Fake(Box::new(new()))))))
+                .into(),
         }
     }
 
