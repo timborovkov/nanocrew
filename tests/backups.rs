@@ -755,7 +755,9 @@ async fn a_backup_needs_room() -> laravel::Result<()> {
         .command("backup --without-workspaces")
         .await
         .assert_failed()
-        .assert_error_output_contains("There isn't enough room");
+        .assert_error_output_contains("There isn't enough room")
+        // All of it, so it stopped before it wrote anything...
+        .assert_error_output_contains("It needs at least 87961");
     assert_eq!(fs::read_dir(install.at("backups"))?.count(), 0);
 
     Ok(())
