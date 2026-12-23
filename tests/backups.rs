@@ -494,6 +494,7 @@ async fn computers_nanos_keep_stay_written_down() -> laravel::Result<()> {
     install
         .write_down(&[(&nano.sandbox, "local"), (&trial, "local")])
         .await?;
+    install.change("UPDATE computers SET created_at = 'long ago'").await?;
     install
         .app
         .command("backup --without-workspaces")
@@ -514,6 +515,11 @@ async fn computers_nanos_keep_stay_written_down() -> laravel::Result<()> {
         .assert_error_output_contains(&trial);
     let kept = at(&[(&nano.sandbox, "local"), (&nano.sandbox, "railway"), (&gone, "railway")]);
     assert_eq!(install.computers().await?, kept);
+    let known = db::query!(
+        install.database().await?,
+        "SELECT COUNT(*) FROM computers WHERE created_at = 'long ago'"
+    );
+    assert_eq!(known.scalar::<i64>().await?, Some(1));
 
     // Another account's key couldn't reach them...
     let mut install = install;

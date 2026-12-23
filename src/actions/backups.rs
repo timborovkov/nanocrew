@@ -997,12 +997,21 @@ async fn adjust(
 
     if has_table(database, "computers").await? {
         let now = laravel::now();
-        database.query("DELETE FROM computers").delete().await?;
 
+        for (sandbox, place) in computers_in(database).await?.difference(computers) {
+            db::query!(
+                database,
+                "DELETE FROM computers WHERE sandbox = {sandbox} AND place = {place}"
+            )
+            .delete()
+            .await?;
+        }
+
+        // The rows that stay know more than these...
         for (sandbox, place) in computers {
             db::query!(
                 database,
-                "INSERT INTO computers (sandbox, place, created_at, updated_at) VALUES ({sandbox}, {place}, {now}, {now})"
+                "INSERT OR IGNORE INTO computers (sandbox, place, created_at, updated_at) VALUES ({sandbox}, {place}, {now}, {now})"
             )
             .statement()
             .await?;
@@ -1099,10 +1108,7 @@ impl Contents {
         }
         if has("computers") {
             contents.knows_places = true;
-
-            for row in database.query("SELECT sandbox, place FROM computers").select().await? {
-                contents.computers.insert((row.try_get(0)?, row.try_get(1)?));
-            }
+            contents.computers = computers_in(database).await?;
         } else {
             let mut made: Vec<String> = contents.nanos.keys().cloned().collect();
 
@@ -1251,6 +1257,12 @@ async fn has_table(database: &Connection, table: &str) -> laravel::Result<bool> 
     let tables = names(database, "SELECT name FROM sqlite_master WHERE type = 'table'").await?;
 
     Ok(tables.iter().any(|name| name == table))
+}
+
+async fn computers_in(database: &Connection) -> laravel::Result<BTreeSet<(String, String)>> {
+    let rows = database.query("SELECT sandbox, place FROM computers").select().await?;
+
+    rows.iter().map(|row| Ok((row.try_get(0)?, row.try_get(1)?))).collect()
 }
 
 /// The first column of every row.
