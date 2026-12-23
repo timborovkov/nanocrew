@@ -36,6 +36,12 @@ pub struct Api {
 }
 
 #[derive(Debug, Deserialize)]
+struct Calls {
+    #[serde(default)]
+    url: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct Me {
     pub id: i64,
     pub username: Option<String>,
@@ -126,6 +132,13 @@ impl Api {
         )
         .await
         .map(|_| ())
+    }
+
+    /// The address that Telegram calls, or an empty one if it waits to be asked.
+    pub async fn called_address(&self) -> Result<String, Refusal> {
+        self.call::<Calls>("getWebhookInfo", &json!({}))
+            .await
+            .map(|calls| calls.url)
     }
 
     /// Have Telegram keep what's new until it's asked.

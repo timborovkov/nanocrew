@@ -34,12 +34,27 @@ pub async fn is_current(bot: &TelegramBot) -> laravel::Result<bool> {
     }))
 }
 
-/// Telegram may still call an address from before, and then this server can't ask. Returns whether
-/// it's worth asking again.
+/// Where Telegram would call this server.
+fn address() -> String {
+    format!("{}/api{WEBHOOK_ROUTE}", laravel::config().app.url.trim_end_matches('/'))
+}
+
+/// Telegram may still call an address of this server from before, and then it can't ask. Another
+/// server's address stays, because that one would go quiet without a word. Returns whether it's
+/// worth asking again.
 pub async fn end_old_calls(bot: &TelegramBot, api: &Api) -> laravel::Result<bool> {
     let _arranging = ARRANGING.lock().await;
 
-    Ok(is_current(bot).await? && api.stop_calling().await.is_ok())
+    if !is_current(bot).await? {
+        return Ok(false);
+    }
+
+    let Ok(called) = api.called_address().await else {
+        return Ok(false);
+    };
+    let is_ours = called == address() || bot.webhook_address.as_ref() == Some(&called);
+
+    Ok(is_ours && api.stop_calling().await.is_ok())
 }
 
 /// Telegram's side of the bot, unless its token can't be read any more. That happens after `APP_KEY`
@@ -98,6 +113,16 @@ pub async fn save(token: Option<&str>, by_webhook: bool) -> laravel::Result<Resu
     let encrypted_token = encrypt_string(&token)?;
     let encrypted_secret = secret.as_deref().map(encrypt_string).transpose()?;
 
+    let address = address();
+    let webhook_address = if by_webhook {
+        Some(address.clone())
+    } else {
+        current
+            .as_ref()
+            .filter(|_| !is_new)
+            .and_then(|bot| bot.webhook_address.clone())
+    };
+
     // Save it first, because Telegram may call as soon as it knows the secret...
     db::transaction(async |_tx| {
         if is_new {
@@ -111,6 +136,7 @@ pub async fn save(token: Option<&str>, by_webhook: bool) -> laravel::Result<Resu
                     username: username,
                     encrypted_token: encrypted_token,
                     encrypted_secret: encrypted_secret,
+                    webhook_address: webhook_address,
                     problem: None::<String>,
                     send_after: None::<Timestamp>,
                     ask_after: None::<Timestamp>,
@@ -123,6 +149,7 @@ pub async fn save(token: Option<&str>, by_webhook: bool) -> laravel::Result<Resu
                     username: username,
                     encrypted_token: encrypted_token,
                     encrypted_secret: encrypted_secret,
+                    webhook_address: webhook_address,
                 })
                 .await?;
 
@@ -132,7 +159,6 @@ pub async fn save(token: Option<&str>, by_webhook: bool) -> laravel::Result<Resu
     })
     .await?;
 
-    let address = format!("{}/api{WEBHOOK_ROUTE}", laravel::config().app.url.trim_end_matches('/'));
     let arranged = match &secret {
         Some(secret) => api.call_back(&address, secret).await,
         None => api.stop_calling().await,

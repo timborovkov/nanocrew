@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::telegram::{accounts, inbox};
+use app::actions::telegram::{accounts, bots, inbox};
 use app::actions::{chats, routine_runs, routines, runs};
 use app::ai::NanoAgent;
 use app::models::{Nano, Run, RunStatus, TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User};
@@ -67,6 +67,7 @@ impl Telegram {
                 let result = match method.as_str() {
                     "getMe" => json!({ "id": 123_456, "username": "crew_bot" }),
                     "getUpdates" => json!([]),
+                    "getWebhookInfo" => json!({ "url": "" }),
                     "getFile" => json!({ "file_path": "documents/file_1.bin" }),
                     "sendMessage" => json!({ "message_id": 900 + calls.len() }),
                     _ => json!(true),
@@ -680,13 +681,122 @@ async fn a_slow_file_holds_up_no_stop_and_no_answer(app: Application) -> laravel
     settle(&nano).await?;
     send_all(&app).await?;
     let last = telegram.last_text();
-    assert_eq!(last, "Ada stopped. It didn’t get what you sent just before that.");
+    assert_eq!(last, "Ada stopped. What you sent just before that wasn’t passed on.");
 
     take_in(&app).await?;
     let runs = runs_of(&nano).await?;
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].status, RunStatus::Stopped);
     assert!(telegram.calls("getFile").is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stop_ends_what_runs(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let _model = NanoAgent::fake().script([command("ls")]).prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+    deliver(&app, &telegram.text(ADA, "Look around")).await;
+    take_in(&app).await?;
+
+    while chat(&nano).await?["entries"][1].is_null() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    hear(&app, &nano, telegram.text(ADA, "/stop")).await?;
+
+    assert_eq!(telegram.last_text(), "Ada stopped.");
+    assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Stopped);
+    assert!(sandbox.was_interrupted());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stop_after_a_waiting_switch_is_for_both(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _model = NanoAgent::fake().prevent_stray_prompts();
+    let (user, nano) = install(true).await?;
+    let bo = add_nano(&user, "Bo", true).await?;
+    link(&nano, ADA).await?;
+
+    let file = json!({ "caption": "For Ada", "document": { "file_id": "f" } });
+    deliver(&app, &telegram.message(ADA, file)).await;
+    deliver(&app, &telegram.text(ADA, "/switch Bo")).await;
+    deliver(&app, &telegram.text(ADA, "For Bo")).await;
+    deliver(&app, &telegram.text(ADA, "/stop")).await;
+    take_in(&app).await?;
+    send_all(&app).await?;
+
+    assert_eq!(
+        telegram.texts(),
+        [
+            "Ada isn’t doing anything right now. What you sent just before that wasn’t passed on.",
+            "Bo answers you from now on.",
+            "Bo isn’t doing anything right now.",
+        ]
+    );
+    assert!(runs_of(&nano).await?.is_empty());
+    assert!(runs_of(&bo).await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stop_says_that_a_routine_still_waits(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _model = NanoAgent::fake().script([command("ls")]).prevent_stray_prompts();
+    let (user, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+    app.post(format!("/nanos/{}/routines", nano.id))
+        .acting_as(&user)
+        .json(json!({ "name": "News", "instruction": "Look around.", "when": { "kind": "manual" } }))
+        .await
+        .assert_redirect();
+    routine_runs::start(&routines::of(nano.id).await?.pop().expect("a routine")).await?;
+    settle(&nano).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "/stop")).await?;
+    let nothing = "Ada isn’t doing anything right now. A routine still waits for your answer.";
+    assert_eq!(telegram.last_text(), nothing);
+    assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Waiting);
+
+    // A message that waits behind it does stop...
+    hear(&app, &nano, telegram.text(ADA, "And then?")).await?;
+    hear(&app, &nano, telegram.text(ADA, "/stop")).await?;
+    assert_eq!(
+        telegram.last_text(),
+        "Ada stopped. A routine still waits for your answer."
+    );
+    let runs = runs_of(&nano).await?;
+    assert_eq!(
+        [runs[0].status, runs[1].status],
+        [RunStatus::Waiting, RunStatus::Stopped]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_long_queue_holds_up_nobody_else(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _model = NanoAgent::fake().reply("Hi.").prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+    let bot = TelegramBot::query().first_or_fail().await?;
+
+    // Files are for the other tick, so all of this waits...
+    let mut queue = vec![telegram.message(STRANGER, json!({ "document": { "file_id": "f" } }))];
+    queue.extend((0..150).map(|_| telegram.text(STRANGER, "More")));
+    queue.push(telegram.text(ADA, "Hello"));
+    assert!(inbox::receive(&bot, &queue).await?);
+
+    app.tick("handle-telegram").await?;
+    settle(&nano).await?;
+    assert_eq!(runs_of(&nano).await?.len(), 1);
 
     Ok(())
 }
@@ -762,21 +872,41 @@ async fn calls_left_from_before_are_ended(app: Application) -> laravel::Result<(
     let _ = install(true).await?;
     let mut bot = TelegramBot::query().first_or_fail().await?;
     update!(bot {
-        encrypted_secret: None::<String>
+        encrypted_secret: None::<String>,
+        webhook_address: Some("https://before.test/api/telegram".to_owned()),
     })
     .await?;
+    let called = |address: &str| {
+        let result = json!({ "url": address });
+        telegram.answer("getWebhookInfo", 200, json!({ "ok": true, "result": result }));
+    };
     let taken = json!({ "ok": false, "description": "Conflict" });
 
     telegram.answer("getUpdates", 409, taken.clone());
+    called("https://before.test/api/telegram");
     app.tick("ask-telegram").await?;
     assert_eq!(telegram.calls("deleteWebhook").len(), 1);
     assert_eq!(telegram.calls("getUpdates").len(), 2);
     assert_eq!(TelegramBot::query().first_or_fail().await?.problem, None);
 
-    // If that doesn't help, something else really uses it...
-    telegram.answer("getUpdates", 409, taken.clone());
+    // So does the address it has now, but not for a bot that was replaced meanwhile...
+    let ours = format!("{}/api/telegram", laravel::config().app.url.trim_end_matches('/'));
+    let api = bots::api(&bot).await?.expect("a readable token");
+    called(&ours);
+    assert!(bots::end_old_calls(&bot, &api).await?);
+    let mut old = TelegramBot::query().first_or_fail().await?;
+    old.encrypted_token = encrypt_string(TOKEN)?;
+    called(&ours);
+    assert!(!bots::end_old_calls(&old, &api).await?);
+    assert_eq!(telegram.calls("deleteWebhook").len(), 2);
+    assert_eq!(telegram.calls("getWebhookInfo").len(), 2);
+    telegram.answers.lock().expect("lock").clear();
+
+    // Another server keeps its calls, and the owner hears about it...
     telegram.answer("getUpdates", 409, taken);
+    called("https://elsewhere.test/api/telegram");
     app.tick("ask-telegram").await?;
+    assert_eq!(telegram.calls("deleteWebhook").len(), 2);
     let problem = TelegramBot::query().first_or_fail().await?.problem;
     assert!(problem.expect("a problem").contains("Something else uses this bot"));
 

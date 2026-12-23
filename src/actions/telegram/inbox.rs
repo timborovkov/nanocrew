@@ -32,8 +32,9 @@ const ALBUM: usize = 10;
 /// How often to try an update. The pauses in between double, so this is about a minute.
 const MAX_ATTEMPTS: u32 = 6;
 
-/// How many updates one round handles.
+/// How many people one round gets to, and how many rounds there are before the next tick.
 const BATCH: u64 = 100;
+const MAX_ROUNDS: usize = 100;
 
 const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
 
@@ -187,68 +188,88 @@ async fn work(with_files: bool) -> laravel::Result<()> {
     let Some(api) = bots::api(&bot).await? else {
         return Ok(());
     };
-    let rows: Vec<Row> = db::query!(
-        "SELECT id, sender_id, album, payload, attempts, urgent, received_at, not_before FROM telegram_updates
-        WHERE id IN (SELECT id FROM telegram_updates WHERE NOT handled AND NOT urgent
-            ORDER BY received_at, id LIMIT {BATCH})
-        OR id IN (SELECT id FROM telegram_updates WHERE NOT handled AND urgent
-            ORDER BY received_at, id LIMIT {BATCH})
-        ORDER BY received_at, id"
-    )
-    .select_as()
-    .await?;
     // People with something that has to be done before anything later of theirs...
     let mut held = HashSet::new();
-    let mut done = HashSet::new();
     let now = laravel::now().timestamp();
+    let is_early = |row: &Row| row.not_before.is_some_and(|after| after > now);
 
-    for row in &rows {
-        let is_early = row.not_before.is_some_and(|after| after > now);
-
-        if row.urgent {
-            if !with_files && !is_early {
+    // One thing from each person at a time, so nobody waits for all that someone else sent...
+    for _ in 0..MAX_ROUNDS {
+        if !with_files {
+            for row in urgent().await?.iter().filter(|row| !is_early(row)) {
                 attempt(&api, &[row]).await?;
             }
-
-            continue;
         }
 
-        if held.contains(&row.sender_id) || done.contains(&row.id) {
-            continue;
+        let next = next_of_each(&held).await?;
+
+        if next.is_empty() {
+            break;
         }
 
-        if is_early {
-            held.insert(row.sender_id);
-            continue;
-        }
+        for row in next {
+            let sender_id = row.sender_id;
 
-        let together: Vec<&Row> = match &row.album {
-            Some(_) => rows
-                .iter()
-                .filter(|other| !other.urgent && other.sender_id == row.sender_id && other.album == row.album)
-                .take(ALBUM)
-                .collect(),
-            None => vec![row],
-        };
-        let newest = together.iter().map(|part| part.received_at).max();
-        let may_grow = row.album.is_some()
-            && together.len() < ALBUM
-            && newest.is_some_and(|at| now.duration_since(at) < ALBUM_GAP);
+            if is_early(&row) {
+                held.insert(sender_id);
+                continue;
+            }
 
-        // The other tick does those, and what comes after them waits...
-        if may_grow || brings_files(&together) != with_files {
-            held.insert(row.sender_id);
-            continue;
-        }
+            let together = match &row.album {
+                Some(album) => parts_of(album, sender_id).await?,
+                None => vec![row],
+            };
+            let together: Vec<_> = together.iter().collect();
+            let newest = together.iter().map(|part| part.received_at).max();
+            let may_grow = together.iter().any(|part| part.album.is_some())
+                && together.len() < ALBUM
+                && newest.is_some_and(|at| now.duration_since(at) < ALBUM_GAP);
 
-        done.extend(together.iter().map(|part| part.id));
-
-        if !attempt(&api, &together).await? {
-            held.insert(row.sender_id);
+            // The other tick does those, and what comes after them waits...
+            if may_grow || brings_files(&together) != with_files || !attempt(&api, &together).await? {
+                held.insert(sender_id);
+            }
         }
     }
 
     Ok(())
+}
+
+async fn urgent() -> laravel::Result<Vec<Row>> {
+    db::query!(
+        "SELECT id, sender_id, album, payload, attempts, urgent, received_at, not_before FROM telegram_updates
+        WHERE NOT handled AND urgent ORDER BY received_at, id LIMIT {BATCH}"
+    )
+    .select_as()
+    .await
+}
+
+/// The oldest update of each person that isn't urgent, except of those who have to wait.
+async fn next_of_each(held: &HashSet<i64>) -> laravel::Result<Vec<Row>> {
+    let held = serde_json::to_string(held)?;
+
+    db::query!(
+        "SELECT id, sender_id, album, payload, attempts, urgent, received_at, not_before FROM telegram_updates AS mine
+        WHERE NOT handled AND NOT urgent AND sender_id NOT IN (SELECT value FROM json_each({held}))
+        AND NOT EXISTS (
+            SELECT 1 FROM telegram_updates AS earlier
+            WHERE earlier.sender_id = mine.sender_id AND NOT earlier.handled AND NOT earlier.urgent
+            AND (earlier.received_at, earlier.id) < (mine.received_at, mine.id)
+        )
+        ORDER BY received_at, id LIMIT {BATCH}"
+    )
+    .select_as()
+    .await
+}
+
+async fn parts_of(album: &str, sender_id: i64) -> laravel::Result<Vec<Row>> {
+    db::query!(
+        "SELECT id, sender_id, album, payload, attempts, urgent, received_at, not_before FROM telegram_updates
+        WHERE NOT handled AND NOT urgent AND sender_id = {sender_id} AND album = {album}
+        ORDER BY received_at, id LIMIT {ALBUM}"
+    )
+    .select_as()
+    .await
 }
 
 /// Returns whether it worked. If not, it's tried again later.
@@ -467,25 +488,45 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
     };
 
     let stopped = db::transaction(async |_tx| {
-        if !mark(rows).await? {
+        let earlier = before(rows).await?;
+        // After a switch that's still waiting, it's also for the nano that answers from then on...
+        let counts = if rows.iter().any(|row| row.urgent) && earlier.iter().any(switches) {
+            take_turns(rows).await?
+        } else {
+            mark(rows).await?
+        };
+
+        if !counts {
             return Ok(None);
         }
 
-        let is_busy = !runs::unfinished(vec![nano.id]).await?.is_empty();
+        let open = runs::unfinished(vec![nano.id]).await?;
+        let is_stopped = open.iter().any(|run| match run.status {
+            RunStatus::Waiting => run.trigger != Trigger::Routine,
+            RunStatus::Queued => run.trigger == Trigger::Message,
+            _ => true,
+        });
+        let routine_waits = open
+            .iter()
+            .any(|run| run.status == RunStatus::Waiting && run.trigger == Trigger::Routine);
         runs::drop_question(&nano).await?;
         let is_running = runs::record_stop(&nano).await?;
-        let was_early = drop_earlier(rows).await?;
 
-        let answer = if was_early {
-            format!(
-                "{} stopped. It didn’t get what you sent just before that.",
-                reveal(&nano.name)
-            )
-        } else if is_busy {
-            format!("{} stopped.", reveal(&nano.name))
+        let name = reveal(&nano.name);
+        let mut answer = if is_stopped {
+            format!("{name} stopped.")
         } else {
-            format!("{} isn’t doing anything right now.", reveal(&nano.name))
+            format!("{name} isn’t doing anything right now.")
         };
+
+        if drop_messages(&earlier).await? {
+            answer.push_str(" What you sent just before that wasn’t passed on.");
+        }
+
+        if routine_waits {
+            answer.push_str(" A routine still waits for your answer.");
+        }
+
         replies::tell(account.telegram_id, &answer).await?;
 
         Ok(Some(is_running))
@@ -500,21 +541,27 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Forget messages from before a stop that are still on their way to the nano, or it would start on
-/// them afterwards. Returns whether there were any.
-async fn drop_earlier(stop: &[&Row]) -> laravel::Result<bool> {
+/// What someone sent before a stop that isn't handled yet, such as a message with a large file.
+async fn before(stop: &[&Row]) -> laravel::Result<Vec<Row>> {
     let Some(stop) = stop.first() else {
-        return Ok(false);
+        return Ok(Vec::new());
     };
     let (sender_id, received_at, id) = (stop.sender_id, stop.received_at, stop.id);
-    let waiting: Vec<Row> = db::query!(
+
+    db::query!(
         "SELECT id, sender_id, album, payload, attempts, urgent, received_at, not_before FROM telegram_updates
         WHERE NOT handled AND NOT urgent AND sender_id = {sender_id}
-        AND (received_at, id) < ({received_at}, {id})"
+        AND (received_at, id) < ({received_at}, {id})
+        ORDER BY received_at, id"
     )
     .select_as()
-    .await?;
-    let messages: Vec<_> = waiting
+    .await
+}
+
+/// Forget the messages among these, or a nano would start on them after the stop. Returns whether
+/// there were any.
+async fn drop_messages(rows: &[Row]) -> laravel::Result<bool> {
+    let messages: Vec<_> = rows
         .iter()
         .filter(|row| {
             row.message()
@@ -523,6 +570,36 @@ async fn drop_earlier(stop: &[&Row]) -> laravel::Result<bool> {
         .collect();
 
     Ok(!messages.is_empty() && mark(&messages).await?)
+}
+
+/// Whether someone else answers once this is handled.
+fn switches(row: &Row) -> bool {
+    let Some(update) = row.update() else {
+        return false;
+    };
+
+    if let Some(press) = update.callback_query {
+        return press.data.is_some_and(|data| data.starts_with("n:"));
+    }
+
+    update.message.is_some_and(|message| {
+        let words = message.words();
+
+        matches!(order(std::slice::from_ref(&message), &words), Some(Command::Switch(name)) if !name.is_empty())
+    })
+}
+
+/// Have a stop wait its turn from now on. Returns false if it did already.
+async fn take_turns(rows: &[&Row]) -> laravel::Result<bool> {
+    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let changed = db::table(UPDATES)
+        .filter(db::col("id").is_in(ids))
+        .filter(db::col("handled").eq(false))
+        .filter(db::col("urgent").eq(true))
+        .update(values! { urgent: false })
+        .await?;
+
+    Ok(changed > 0)
 }
 
 async fn ask_who(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {

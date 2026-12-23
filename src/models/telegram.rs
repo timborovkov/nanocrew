@@ -20,6 +20,9 @@ pub struct TelegramBot {
     /// Telegram for news instead.
     #[serde(skip)]
     pub encrypted_secret: Option<String>,
+    /// The last address of this server that Telegram was told to call. It may still try.
+    #[serde(skip)]
+    pub webhook_address: Option<String>,
     /// Why it doesn't work right now, for the person who set it up.
     pub problem: Option<String>,
     /// When to send again, after Telegram said to slow down.
