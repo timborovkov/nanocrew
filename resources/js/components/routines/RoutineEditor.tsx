@@ -12,6 +12,7 @@ import RunHistory from '@/components/routines/RunHistory';
 import UncheckedRoutine from '@/components/routines/UncheckedRoutine';
 import WebhookCard from '@/components/routines/WebhookCard';
 import WhenFields from '@/components/routines/WhenFields';
+import SwitchField from '@/components/SwitchField';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -133,6 +134,12 @@ export default function RoutineEditor({ nano, routine, onClose }: Props) {
                     when={form.when}
                     errors={errors}
                     onChange={(when) => update({ when })}
+                />
+                <SwitchField
+                    label="Send what it says to Telegram"
+                    hint="All of it, to the account you linked in Settings, under Messaging."
+                    checked={form.to_telegram}
+                    onChange={(to_telegram) => update({ to_telegram })}
                 />
                 {errors.form && (
                     <p role="alert" className="text-body-sm text-destructive">
