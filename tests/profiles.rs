@@ -2,6 +2,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::runs;
 use app::models::{Color, Nano, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
+use app::testing::owner;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -102,6 +103,7 @@ async fn an_archived_nano_takes_no_work(app: Application) -> laravel::Result<()>
 
     create!(Run {
         nano: &nano,
+        user_id: nano.user_id,
         trigger: Trigger::Message,
         status: RunStatus::Waiting,
         prompt: "Hi",
@@ -121,7 +123,11 @@ async fn an_archived_nano_takes_no_work(app: Application) -> laravel::Result<()>
         .assert_status(409);
 
     // The nano was loaded before it was archived, like in a request that raced with it...
-    assert!(runs::enqueue(&nano, Trigger::Message, "Hi").await.is_err());
+    assert!(
+        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Hi")
+            .await
+            .is_err()
+    );
 
     let runs = Run::query().get().await?;
 

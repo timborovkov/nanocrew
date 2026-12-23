@@ -1,0 +1,57 @@
+use super::{ApprovalRule, McpServer, Nano, Routine, Run, TelegramAccount, User};
+
+/// Whose models, keys, connections, rules and timezone count, and whose yes.
+///
+/// It only comes from someone who is signed in, or from something that is theirs, such as a run. A nano
+/// doesn't have one, because more than one person may ask it for something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Person(u64);
+
+impl Person {
+    pub fn id(self) -> u64 {
+        self.0
+    }
+
+    /// Whether what the nano itself is set to, such as its model, is this person's choice.
+    pub fn set_up(self, nano: &Nano) -> bool {
+        self.0 == nano.user_id
+    }
+}
+
+impl From<&User> for Person {
+    fn from(user: &User) -> Self {
+        Self(user.id)
+    }
+}
+
+/// Who the nano works for in this run.
+impl From<&Run> for Person {
+    fn from(run: &Run) -> Self {
+        Self(run.user_id)
+    }
+}
+
+impl From<&Routine> for Person {
+    fn from(routine: &Routine) -> Self {
+        Self(routine.user_id)
+    }
+}
+
+impl From<&McpServer> for Person {
+    fn from(server: &McpServer) -> Self {
+        Self(server.user_id)
+    }
+}
+
+impl From<&ApprovalRule> for Person {
+    fn from(rule: &ApprovalRule) -> Self {
+        Self(rule.user_id)
+    }
+}
+
+/// Whoever linked it. What they send from Telegram counts as theirs.
+impl From<&TelegramAccount> for Person {
+    fn from(account: &TelegramAccount) -> Self {
+        Self(account.user_id)
+    }
+}

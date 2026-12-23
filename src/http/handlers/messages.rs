@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use crate::actions::{replies, runs, uploads};
-use crate::models::{Nano, NanoPolicy, Trigger};
+use crate::models::{Nano, NanoPolicy, Trigger, User};
 
 /// Room for four files of the largest size, and the message.
 pub const MAX_REQUEST_MEGABYTES: usize = 42;
@@ -24,7 +24,11 @@ pub struct NewMessage {
     pub reply_to: Option<String>,
 }
 
-pub async fn store(nano: Nano, Valid(input): Valid<NewMessage>) -> laravel::Result<Redirect> {
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    nano: Nano,
+    Valid(input): Valid<NewMessage>,
+) -> laravel::Result<Redirect> {
     if !uploads::fit(&nano, &input.files).await? {
         invalid!("files" => "This chat has no room for more files. All the files in it can be up to 1 GB together.");
     }
@@ -36,9 +40,9 @@ pub async fn store(nano: Nano, Valid(input): Valid<NewMessage>) -> laravel::Resu
             invalid!("reply_to" => "The message you answered isn’t in this chat any more.");
         };
 
-        runs::enqueue_reply(&nano, &message, &input.files, &original).await?;
+        runs::enqueue_reply(&nano, &user, &message, &input.files, &original).await?;
     } else {
-        runs::enqueue_with_files(&nano, Trigger::Message, &message, &input.files).await?;
+        runs::enqueue_with_files(&nano, &user, Trigger::Message, &message, &input.files).await?;
     }
 
     Ok(Redirect::back())

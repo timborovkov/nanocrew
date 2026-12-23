@@ -113,7 +113,7 @@ async fn a_nano_is_told_not_to_open_nanocrew_where_its_owner_does(app: Applicati
             Reply::text("I can't."),
         ])
         .prevent_stray_prompts();
-    runs::enqueue(&nano, Trigger::Message, "Hi").await?;
+    runs::enqueue(&nano, &user, Trigger::Message, "Hi").await?;
     let runner = laravel::resolve::<Runner>().await?;
     for _ in 0..1500 {
         if !runner.is_active(nano.id) {

@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::actions::{connection_names, sign_ins, tool_places, unread_tools};
 use crate::config::services::Connections as Settings;
-use crate::models::{McpServer, McpTool, Nano, Review, SignIn, ToolRule, User};
+use crate::models::{McpServer, McpTool, Nano, Person, Review, SignIn, ToolRule, User};
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
 use crate::services::approvals::Connected;
 use crate::services::feed::Feed;
@@ -98,10 +98,10 @@ pub struct NewServer {
     pub nano_ids: Option<Vec<u64>>,
 }
 
-pub async fn cards(user_id: u64) -> laravel::Result<Vec<ServerCard>> {
+pub async fn cards(person: impl Into<Person>) -> laravel::Result<Vec<ServerCard>> {
     let mut cards = Vec::new();
 
-    for server in servers(user_id).await? {
+    for server in servers(person).await? {
         cards.push(card(server).await?);
     }
 
@@ -181,7 +181,7 @@ async fn left_out(server: &McpServer) -> laravel::Result<HashSet<u64>> {
     let nanos = Nano::query().filter(Nano::user_id.eq(server.user_id)).get().await?;
     let mut offers = Vec::new();
 
-    for other in servers(server.user_id).await? {
+    for other in servers(server).await? {
         let chosen: Vec<u64> = other.nanos().get().await?.into_iter().map(|nano| nano.id).collect();
         let tools: Vec<McpTool> = usable_tools(&other).await?;
 
@@ -237,10 +237,10 @@ fn inputs(schema: &Value) -> Vec<InputCard> {
         .collect()
 }
 
-pub async fn labels(user_id: u64) -> laravel::Result<Vec<Label>> {
+pub async fn labels(person: impl Into<Person>) -> laravel::Result<Vec<Label>> {
     let mut labels = Vec::new();
 
-    for server in servers(user_id).await? {
+    for server in servers(person).await? {
         let tools = tools_of(&server).await?;
 
         labels.push(Label {
@@ -259,9 +259,9 @@ pub async fn labels(user_id: u64) -> laravel::Result<Vec<Label>> {
     Ok(labels)
 }
 
-pub async fn servers(user_id: u64) -> laravel::Result<Vec<McpServer>> {
+pub async fn servers(person: impl Into<Person>) -> laravel::Result<Vec<McpServer>> {
     McpServer::query()
-        .filter(McpServer::user_id.eq(user_id))
+        .filter(McpServer::user_id.eq(person.into().id()))
         .order_by(McpServer::id.asc())
         .get()
         .await
@@ -280,13 +280,14 @@ pub async fn usable_tools(server: &McpServer) -> laravel::Result<Vec<McpTool>> {
     Ok(tools_of(server).await?.into_iter().filter(McpTool::is_usable).collect())
 }
 
-/// What a nano's connections have for it now, by the name models use, blocked tools included.
+/// What this person's connections have for a nano now, by the name models use, blocked tools included.
 /// `Standing::decide` says which of them it may use.
-pub async fn connected_tools(nano: &Nano) -> laravel::Result<HashMap<String, Connected>> {
+pub async fn connected_tools(nano: &Nano, person: impl Into<Person>) -> laravel::Result<HashMap<String, Connected>> {
+    let person = person.into();
     let mut connected = HashMap::new();
 
-    for server in servers(nano.user_id).await? {
-        if !may_use(nano, &server).await? {
+    for server in servers(person).await? {
+        if !may_use(nano, person, &server).await? {
             continue;
         }
 
@@ -360,8 +361,8 @@ pub async fn add(user: &User, new: NewServer, opened: Result<&Session, Failure>)
     let server = db::transaction(async |_tx| {
         let server = create!(McpServer {
             user: user,
-            slug: connection_names::free_slug(user.id, &new.name).await?,
-            name: connection_names::free_name(user.id, new.name).await?,
+            slug: connection_names::free_slug(user.into(), &new.name).await?,
+            name: connection_names::free_name(user.into(), new.name).await?,
             address: new.address.url,
             sign_in: new.sign_in,
             header_name: new.header_name,
@@ -404,7 +405,7 @@ pub async fn replace_secret(server: &McpServer, secret: &str) -> laravel::Result
     .await?;
 
     // An open chat may be asking for it...
-    tell(server.user_id).await?;
+    tell(server).await?;
 
     Ok(before)
 }
@@ -471,7 +472,7 @@ pub async fn record(server: &McpServer, opened: Result<&Session, Failure>) -> la
         .await?;
 
     if before.is_some_and(|before| (before.needs_sign_in, before.problem) != (needs_sign_in, problem)) {
-        tell(server.user_id).await?;
+        tell(server).await?;
     }
 
     if let Some(Failure::NeedsMore(Some(scope))) = failure {
@@ -570,19 +571,19 @@ pub async fn keep_tools(server_id: u64, offered: &[Offered]) -> laravel::Result<
             }
         }
 
-        Ok(changed.then_some(server.user_id))
+        Ok(changed.then(|| Person::from(&server)))
     })
     .await?;
 
     match changed_for {
-        Some(user_id) => tell(user_id).await,
+        Some(person) => tell(person).await,
         None => Ok(()),
     }
 }
 
 /// Have a person's open pages read their connections again. A chat may be asking about one.
-pub async fn tell(user_id: u64) -> laravel::Result<()> {
-    laravel::resolve::<Feed>().await?.shared_changed(user_id);
+pub async fn tell(person: impl Into<Person>) -> laravel::Result<()> {
+    laravel::resolve::<Feed>().await?.shared_changed(person.into().id());
 
     Ok(())
 }
@@ -590,7 +591,7 @@ pub async fn tell(user_id: u64) -> laravel::Result<()> {
 /// Returns false, and changes nothing, if another one of theirs has the name.
 pub async fn rename(server: &McpServer, name: &str) -> laravel::Result<bool> {
     let renamed = db::transaction(async |_tx| {
-        if connection_names::is_taken(server.user_id, name, Some(server.id)).await? {
+        if connection_names::is_taken(server.into(), name, Some(server.id)).await? {
             return Ok(false);
         }
 
@@ -605,7 +606,7 @@ pub async fn rename(server: &McpServer, name: &str) -> laravel::Result<bool> {
     .await?;
 
     if renamed {
-        tell(server.user_id).await?;
+        tell(server).await?;
     }
 
     Ok(renamed)
@@ -625,7 +626,7 @@ pub async fn share(server: &McpServer, all_nanos: bool, nano_ids: &[u64]) -> lar
     })
     .await?;
 
-    tell(server.user_id).await
+    tell(server).await
 }
 
 /// Leave out the nanos that aren't theirs, or are gone.
@@ -639,8 +640,10 @@ async fn own_nanos(user_id: u64, nano_ids: &[u64]) -> laravel::Result<Vec<u64>> 
     Ok(nanos.into_iter().map(|nano| nano.id).collect())
 }
 
-pub async fn may_use(nano: &Nano, server: &McpServer) -> laravel::Result<bool> {
-    if server.user_id != nano.user_id {
+/// Whether a nano may use a server while it works for this person. Nobody's run ever gets to use
+/// someone else's.
+pub async fn may_use(nano: &Nano, person: impl Into<Person>, server: &McpServer) -> laravel::Result<bool> {
+    if Person::from(server) != person.into() {
         return Ok(false);
     }
 
@@ -703,7 +706,7 @@ pub async fn review(server: &McpServer, seen: &[(u64, String)], rule: Option<Too
     .await?;
 
     if saved {
-        tell(server.user_id).await?;
+        tell(server).await?;
     }
 
     Ok(saved)

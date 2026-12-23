@@ -24,7 +24,7 @@ pub async fn store(
         return Err(laravel::abort_with(409, "Telegram isn’t set up yet."));
     };
 
-    let offered = accounts::offer(&nano).await?;
+    let offered = accounts::offer(&user, &nano).await?;
 
     Ok(Json(json!({
         "code": offered.code,
