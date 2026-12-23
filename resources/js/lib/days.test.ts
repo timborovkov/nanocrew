@@ -3,6 +3,8 @@ import { expect, test } from 'bun:test';
 import { dayHeadings } from '@/lib/days';
 import type { Entry } from '@/lib/types';
 
+const clock = (date: Date) => date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
 const said = (key: string, at?: Date): Entry => ({
     kind: 'said',
     key,
@@ -13,7 +15,7 @@ const said = (key: string, at?: Date): Entry => ({
     ...(at && { at: at.toISOString() }),
 });
 
-test('names each day once, above its first message', () => {
+test('names each day and its time once, above its first message', () => {
     const now = new Date(2026, 11, 23, 0, 30);
     const headings = dayHeadings(
         [
@@ -30,8 +32,8 @@ test('names each day once, above its first message', () => {
     expect([...headings.keys()]).toEqual(['old', 'week', 'late', 'early']);
     expect(headings.get('old')).toContain('2025');
     expect(headings.get('week')).toBe(
-        new Date(2026, 11, 20).toLocaleDateString([], { weekday: 'long' }),
+        `${new Date(2026, 11, 20).toLocaleDateString([], { weekday: 'long' })} ${clock(new Date(2026, 11, 20, 12))}`,
     );
-    expect(headings.get('late')).toBe('Yesterday');
-    expect(headings.get('early')).toBe('Today');
+    expect(headings.get('late')).toBe(`Yesterday ${clock(new Date(2026, 11, 22, 23, 59))}`);
+    expect(headings.get('early')).toBe(`Today ${clock(new Date(2026, 11, 23, 0, 1))}`);
 });

@@ -190,6 +190,7 @@ impl Fake {
             title: "Example".to_owned(),
             controls: "- link \"More\" [ref=e1]".to_owned(),
             text: "An example page.".to_owned(),
+            note: None,
             dismissed: None,
         }
     }

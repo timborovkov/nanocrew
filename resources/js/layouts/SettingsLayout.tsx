@@ -1,4 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
+import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 
 import PageHeader from '@/components/PageHeader';
@@ -20,6 +21,14 @@ const PAGES: { href: string; label: string; forOwner?: boolean }[] = [
 export default function SettingsLayout({ children }: { children: ReactNode }) {
     const { url, props } = usePage<SharedProps>();
     const pages = PAGES.filter(({ forOwner }) => !forOwner || props.runsInstall);
+    const tabs = useRef<HTMLElement>(null);
+
+    useEffect(() => {
+        // On a phone the tabs don't all fit, and the one they're on may be past the edge...
+        tabs.current
+            ?.querySelector('[aria-current=page]')
+            ?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }, [url]);
 
     return (
         <div className="flex h-full flex-col">
@@ -28,6 +37,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
             </PageHeader>
             <div className="flex min-h-0 flex-1 flex-col md:flex-row">
                 <nav
+                    ref={tabs}
                     aria-label="Settings"
                     className="flex gap-1 overflow-x-auto p-3 md:w-52 md:flex-col"
                 >
@@ -36,7 +46,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
                             key={href}
                             href={href}
                             aria-current={url.startsWith(href) ? 'page' : undefined}
-                            className="rounded-lg px-3 py-1.5 text-body text-muted-foreground hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-foreground"
+                            className="rounded-lg px-3 py-1.5 text-body text-muted-foreground hover:text-foreground pointer-coarse:py-2.5 aria-[current=page]:bg-accent aria-[current=page]:text-foreground"
                         >
                             {label}
                         </Link>
