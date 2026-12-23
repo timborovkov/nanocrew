@@ -6,6 +6,7 @@ pub(crate) mod memory;
 pub mod nano_agent;
 pub mod reviewer;
 pub(crate) mod skills;
+pub(crate) mod thinking;
 pub mod tools;
 
 pub use chosen_model::{ChosenModel, RunFailure};

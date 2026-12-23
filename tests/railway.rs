@@ -231,7 +231,9 @@ async fn waking_a_machine_and_downloading_its_image_show(_app: Application) {
 
         // Docker is ready, the image isn't there, it's downloaded, and then nothing else works...
         let code = i32::from(!matches!(seen.len(), 1 | 3));
-        client::response().body(format!("{{\"type\":\"exit\",\"exitCode\":{code}}}\n"))
+        client::response().body(format!(
+            "{{\"type\":\"stderr\",\"seq\":1,\"data\":\"No such image\"}}\n{{\"type\":\"exit\",\"exitCode\":{code}}}\n"
+        ))
     });
 
     assert!(sandbox.start("nano-1").await.is_err());

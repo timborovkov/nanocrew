@@ -12,6 +12,7 @@ use super::caching::Caching;
 use super::connections::Connections;
 use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, remember};
 use super::skills as skill_list;
+use super::thinking::Thinking;
 use super::tools::{browser, files, pages, routines, skills};
 use crate::actions::approvals::Gate;
 use crate::actions::history::{Slot, complete};
@@ -44,6 +45,7 @@ pub struct NanoAgent {
     caching: Caching,
     /// The conversation so far, when the framework can't tell which part to load.
     earlier: Slot,
+    thinking: Thinking,
     /// Whether this is a run of a routine, so nobody asked for it just now.
     pub(super) in_routine: bool,
     /// Whether it may only answer now.
@@ -62,6 +64,7 @@ impl NanoAgent {
             connections: Connections::default(),
             caching: Caching::default(),
             earlier: Slot::default(),
+            thinking: Thinking::default(),
             in_routine: false,
             on_last_turn: AtomicBool::new(false),
         }
@@ -79,9 +82,13 @@ impl NanoAgent {
         Self { caching, ..self }
     }
 
-    /// Carry on with what an earlier part of the same run was shown.
-    pub fn continuing(self, shown: Shown) -> Self {
-        Self { shown, ..self }
+    /// Carry on with what an earlier part of the same run was shown and thought.
+    pub fn continuing(self, shown: Shown, thinking: Thinking) -> Self {
+        Self {
+            shown,
+            thinking,
+            ..self
+        }
     }
 
     /// What the run is, and the slot its conversation will be in.
@@ -238,15 +245,18 @@ impl Agent for NanoAgent {
         let step = memory::include(self, without_empty_replies(step)).await?;
 
         let step = skill_list::include(self, step).await?;
-        let step = self.caching.mark_answers(step);
-        let step = if is_later {
-            self.caching.mark_later_step(step)
+        let step = if is_last {
+            only_answer(step, &self.caching)
         } else {
             step
         };
 
-        Ok(if is_last {
-            only_answer(step, &self.caching)
+        // This goes by all that's sent, so only marks may come after it...
+        let step = self.thinking.keep_valid(step).await;
+        let step = self.caching.mark_answers(step);
+
+        Ok(if is_later {
+            self.caching.mark_later_step(step)
         } else {
             step
         })
