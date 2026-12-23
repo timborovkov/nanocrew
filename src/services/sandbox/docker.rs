@@ -469,7 +469,10 @@ pub(super) fn browser_volume(name: &str) -> String {
 
 /// Whether Docker said that an image isn't here, rather than that something else went wrong.
 fn is_missing_image(error: &laravel::Error) -> bool {
-    error.to_string().to_lowercase().contains("no such image")
+    let reason = error.to_string().to_lowercase();
+
+    // Podman's own words come second...
+    reason.contains("no such image") || reason.contains("image not known")
 }
 
 fn start_here(program: &Path, arguments: &[&str], input: Input) -> laravel::Result<Process> {
@@ -681,6 +684,17 @@ mod tests {
             started.expect("it never waits for good"),
             has_browser,
         )
+    }
+
+    #[test]
+    fn a_missing_image_is_told_from_other_problems() {
+        for (said, is_missing) in [
+            ("Error response from daemon: No such image: computer:latest", true),
+            ("Error: computer: image not known", true),
+            ("Cannot connect to the Docker daemon", false),
+        ] {
+            assert_eq!(is_missing_image(&unavailable(format!("{REFUSED}: {said}"))), is_missing);
+        }
     }
 
     #[tokio::test]
