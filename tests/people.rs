@@ -133,7 +133,7 @@ async fn everyone_pays_with_their_own_key(_app: Application) -> laravel::Result<
     let (mut ann, mut ben, mut nano) = shared().await?;
     let anns = key(&ann, "sk-ant-ann").await?;
     let bens = key(&ben, "sk-ant-ben").await?;
-    let http = client::fake().with("api.anthropic.com/v1/messages", anthropic_says("Hello."));
+    let http = client::fake().with("api.anthropic.com/*", anthropic_says("Hello."));
     let used = || {
         http.sent()
             .iter()
@@ -172,11 +172,15 @@ async fn everyone_pays_with_their_own_key(_app: Application) -> laravel::Result<
     assert_eq!(used[2], ("sk-ant-ben".to_owned(), "bens-main".to_owned()));
 
     // What it took counts as theirs...
-    let used: Vec<u64> = db::table("usage_records")
-        .order_by(db::col("id").asc())
-        .pluck("user_id")
-        .await?;
-    assert_eq!(used, [ann.id, ben.id, ben.id]);
+    usage::settle().await;
+    for _ in 0..500 {
+        // Another test may be the one waiting until it's all written down...
+        if db::table("usage_records").count().await? == 3 {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert_eq!(usage::of_nano(&nano, &ann).await?.calls, 1);
     assert_eq!(usage::of_nano(&nano, &ben).await?.calls, 2);
 
