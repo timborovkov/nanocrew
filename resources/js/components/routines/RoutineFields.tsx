@@ -51,7 +51,7 @@ export default function RoutineFields({ nano, routine, draft, canSave, onSaved }
     }
 
     return (
-        <form onSubmit={save} className="space-y-4">
+        <form autoComplete="off" onSubmit={save} className="space-y-4">
             <Field label="Name" error={errors.name}>
                 {(control) => (
                     <Input

@@ -69,7 +69,7 @@ function Details({ group, members }: { group: Group; members: GroupChat['members
     }
 
     return (
-        <form onSubmit={submit} className="space-y-4 p-4">
+        <form autoComplete="off" onSubmit={submit} className="space-y-4 p-4">
             <Field label="Name" error={form.errors.name}>
                 {(control) => (
                     <Input
