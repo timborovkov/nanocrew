@@ -31,7 +31,7 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - `Standing::decide` in `services/approvals.rs` is the one place that says whether a call runs, waits or is refused. Declare every new tool in `Declared::of`, and add it to `TOOLS` there. An undeclared one asks in every mode. A tool starts with `agent.check`, because the rules may have changed since its step began. Whatever fails or isn't clear goes to the owner.
 - One yes to a page covers its whole site, not only that address, until the next card or the end of the run.
 - On Auto, a routine's own instruction tells the checking model what its run is for. The owner's text counts as their words. A nano's counts for less, and only while it's unmarked: written before anything from outside was in sight, or with the owner's yes to exactly that text. The checking model's own yes doesn't clear the mark (`Author`). The owner clears it by rewriting the marked text, or with "Looks right" (`routines::vouch`), which only counts for the text they saw. Whatever a marked one asks for goes to the owner.
-- A tool whose results may hold a stranger's words sets `brings_outside`, and a trigger whose message may has it in `Trigger::brings_outside`. After that, anything lasting (`Reach::Lasts`) needs a check, and no rule skips it. A nano's instructions always go to the owner on Ask and Auto. On Never ask, saves run unchecked, as in Rakazo, but the memory is marked `unchecked` until the owner keeps or edits it. Showing a marked one to a nano brings in outside content too (`Gate::saw_outside`).
+- A tool whose results may hold a stranger's words sets `brings_outside`, and a trigger whose message may has it in `Trigger::brings_outside`. After that, anything lasting (`Reach::Lasts`) needs a check, and no rule skips it. A nano's instructions always go to the owner on Ask and Auto. On Never ask, saves run unchecked, but the memory is marked `unchecked` until the owner keeps or edits it. Showing a marked one to a nano brings in outside content too (`Gate::saw_outside`).
 - A yes to a click or to typing only counts on the page the nano was on when it asked (`PageMark`, for the tools in `Declared::uses_page`): the same address, and once the nano did something else meanwhile, also the same title, controls and fields. If that can't be told, it's refused and the nano looks again.
 - A reply goes through `actions::replies`: `find` checks that the message is in that chat, `framed` gives it to the model as data, and `runs::enqueue_reply` carries its outside mark, also when the original is long out of sight.
 - When one nano's words or a helper's answer start a run, use `runs::enqueue_carrying`. Pass `gate.has_outside()` from a tool and `approvals::has_outside_content` elsewhere, so the mark follows the words. A routine's run gets the same mark, `outside`, in `routine_runs::queue`: always for a webhook, and otherwise when the routine's name or instruction is marked (`Routine::is_marked`).
@@ -51,16 +51,6 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - `Host` in `services::sandbox::docker` decides where a nano's container is: on this machine, or in a Railway Sandbox of its own. Everything else about a computer is the same for both, so keep it that way. Looking at a computer must never wake its machine.
 - Known limit: a chat reply from a connected server has no size limit, only the run's 15 minutes.
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
-
-## Building from Rakazo
-
-Features follow [Rakazo](https://github.com/elie222/rakazo). Read its docs and code for the slice first, then match its behaviour and layout in the simplest way that fits this stack. Don't port its infrastructure, names or mascots.
-
-A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
-
-```
-// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
-```
 
 ## Frontend
 
