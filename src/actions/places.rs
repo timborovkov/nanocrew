@@ -11,7 +11,6 @@ use futures_util::{StreamExt, stream};
 use laravel::http::client::Client;
 use laravel::model::{create, update};
 use laravel::prelude::Inject;
-use laravel::time::Timestamp;
 use laravel::{crypt, db};
 use serde::Serialize;
 use tokio::time::timeout;
@@ -411,7 +410,7 @@ pub async fn follow_setups(
             continue;
         };
         let label = place.place.label();
-        let is_late = place.updated_at < Timestamp::now() - SETUP_LIMIT;
+        let is_late = place.updated_at < laravel::now().timestamp() - SETUP_LIMIT;
 
         let done = match key {
             Err(problem) => Err(problem.to_owned()),

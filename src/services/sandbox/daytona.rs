@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use base64::Engine;
@@ -16,6 +16,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use laravel::http::client::reqwest::Url;
 use laravel::http::client::{Client, Error, PendingRequest, Response};
 use laravel::task;
+use laravel::time::Timestamp;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -85,6 +86,8 @@ pub struct Daytona {
     key: String,
     client: Client,
     machines: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Machine>>>>,
+    /// When each machine was last used, or first looked at.
+    used_at: Mutex<HashMap<String, Timestamp>>,
 }
 
 /// What's known about a nano's machine.
@@ -147,6 +150,7 @@ impl Daytona {
             key,
             client,
             machines: Mutex::default(),
+            used_at: Mutex::default(),
         }
     }
 
@@ -155,7 +159,7 @@ impl Daytona {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Current {
-            organization_id: String,
+            organization_id: Option<String>,
             #[serde(default)]
             permissions: Vec<String>,
         }
@@ -173,7 +177,10 @@ impl Daytona {
             .collect();
 
         if missing.is_empty() {
-            Ok(current.organization_id)
+            // Without one it's like no other, so its computers are looked for before anything is lost...
+            Ok(current
+                .organization_id
+                .unwrap_or_else(|| laravel::str::uuid7().to_string()))
         } else {
             Err(format!(
                 "This key may not do enough. Make one that also has {}.",
@@ -238,6 +245,7 @@ impl Daytona {
                 let reason = snapshot.error_reason.as_deref().unwrap_or("It didn't say why.");
                 Build::Failed(format!("It said: {}", quoted(reason, &self.key)))
             }
+            Some(snapshot) if snapshot.state == "removing" => Build::Failed("The snapshot was removed.".to_owned()),
             Some(_) => Build::Going,
             None => Build::Failed("The snapshot is gone.".to_owned()),
         })
@@ -252,8 +260,13 @@ impl Daytona {
         }
     }
 
-    /// Whether the machine is on. Asking never wakes it.
-    pub async fn is_awake(&self, name: &str) -> laravel::Result<bool> {
+    /// Whether the machine is on. Asking never wakes it. Daytona takes every command for use, also one that
+    /// only looks. So for that, a machine nobody used for a while is off, or looking would keep it on.
+    pub async fn is_awake(&self, name: &str, is_used: bool) -> laravel::Result<bool> {
+        if !is_used && self.is_idle(name) {
+            return Ok(false);
+        }
+
         let mut machine = self.machine(name).await;
 
         if machine.is_awake() {
@@ -304,7 +317,7 @@ impl Daytona {
             ready.push_str("; running=$(docker ps --quiet) || exit 1; [ -z \"$running\" ] || docker kill $running");
         }
 
-        let exit = self.execute(name, ready, None).await?.end.await?;
+        let exit = self.execute(name, ready, None, true).await?.end.await?;
 
         if exit.code == Some(0) {
             Ok(true)
@@ -323,7 +336,9 @@ impl Daytona {
         let mut last_words = None;
 
         loop {
-            let asked = match self.find(name, machine).await? {
+            let found = self.find(name, machine).await?;
+            let asked_for = found.as_ref().map_or_else(|| name.to_owned(), |found| found.id.clone());
+            let asked = match found {
                 Some(found) if found.is_running() => return Ok(Some(was_paused)),
                 Some(found) => match found.state.as_str() {
                     "stopped" | "paused" | "archived" => {
@@ -339,7 +354,10 @@ impl Daytona {
                     "error" | "build_failed" => {
                         let reason = found.error_reason.as_deref().unwrap_or("it didn't say why");
                         let reason = quoted(reason, &self.key);
-                        return Err(unavailable(format!("it broke at Daytona, which said: {reason}")));
+                        return Err(unavailable(format!(
+                            "it broke at Daytona, which said: {reason}. If that doesn't pass, reset the computer, which deletes \
+                             its files"
+                        )));
                     }
                     // It's on its way somewhere...
                     _ => Err(Refused::silent()),
@@ -359,7 +377,9 @@ impl Daytona {
             match asked {
                 Ok(_) => {}
                 // It moved on since it was looked at...
-                Err(refused) if refused.may_pass() => last_words = Some(refused).filter(|refused| refused.status > 0),
+                Err(refused) if refused.may_pass(&asked_for) => {
+                    last_words = Some(refused).filter(|refused| refused.status > 0)
+                }
                 Err(refused) => return Err(self.unavailable(&refused)),
             }
 
@@ -386,14 +406,15 @@ impl Daytona {
 
             match self.request(|api| api.delete(format!("sandbox/{}", found.id))).await {
                 Ok(_) => break,
-                Err(refused) if refused.is_gone() => break,
+                Err(refused) if refused.is_gone(&found.id) => break,
                 // It's just starting or stopping...
-                Err(refused) if refused.may_pass() && Instant::now() < deadline => sleep(POLL_EVERY).await,
+                Err(refused) if refused.may_pass(&found.id) && Instant::now() < deadline => sleep(POLL_EVERY).await,
                 Err(refused) => return Err(self.unavailable(&refused)),
             }
         }
 
         *machine = Machine::default();
+        self.lock_uses().remove(name);
 
         Ok(())
     }
@@ -406,20 +427,30 @@ impl Daytona {
         input: Option<Input>,
         limit: Option<Duration>,
         max_output: Option<usize>,
+        is_used: bool,
     ) -> laravel::Result<Process> {
-        if !self.is_awake(name).await? {
+        if !self.is_awake(name, is_used).await? {
             return Err(unavailable("the computer is asleep"));
         }
 
         let script = docker_line(arguments, input.is_some(), limit, max_output);
 
-        self.execute(name, format!("set -o pipefail; {script}"), input).await
+        self.execute(name, format!("set -o pipefail; {script}"), input, is_used)
+            .await
     }
 
-    async fn execute(self: &Arc<Self>, name: &str, script: String, input: Option<Input>) -> laravel::Result<Process> {
+    async fn execute(
+        self: &Arc<Self>,
+        name: &str,
+        script: String,
+        input: Option<Input>,
+        is_used: bool,
+    ) -> laravel::Result<Process> {
         let script = fits(script)?;
 
-        self.extend(name).await;
+        if is_used {
+            self.extend(name).await;
+        }
 
         let call = Call {
             daytona: Arc::clone(self),
@@ -427,6 +458,7 @@ impl Daytona {
             door: self.door(name).await?,
             folder: format!("{FOLDER}/{}", laravel::str::uuid7()),
             is_live: matches!(input, Some(Input::Live(_))),
+            is_used,
         };
         let (mut writer, output) = tokio::io::duplex(64 * 1024);
         let (mut ended, end) = oneshot::channel();
@@ -459,6 +491,8 @@ impl Daytona {
     /// Keep a machine from being stopped, unless that was just done. If it can't be, the command that
     /// needs it finds out.
     async fn extend(&self, name: &str) {
+        self.lock_uses().insert(name.to_owned(), laravel::now().timestamp());
+
         let mut machine = self.machine(name).await;
         let is_recent = machine.extended_at.is_some_and(|at| at.elapsed() < EXTEND_EVERY);
         let Some(door) = machine.door.clone().filter(|_| !is_recent) else {
@@ -475,6 +509,17 @@ impl Daytona {
         if let Err(refused) = extended {
             tracing::warn!(name, status = refused.status, "couldn't keep a Daytona sandbox awake");
         }
+    }
+
+    fn is_idle(&self, name: &str) -> bool {
+        let now = laravel::now().timestamp();
+        let used_at = *self.lock_uses().entry(name.to_owned()).or_insert(now);
+
+        used_at < now - Duration::from_mins(IDLE_MINUTES.into())
+    }
+
+    fn lock_uses(&self) -> MutexGuard<'_, HashMap<String, Timestamp>> {
+        self.used_at.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn machine(&self, name: &str) -> OwnedMutexGuard<Machine> {
@@ -514,7 +559,7 @@ impl Daytona {
                 machine.door = found.door();
                 Ok(Some(found))
             }
-            Err(refused) if refused.is_gone() => Ok(None),
+            Err(refused) if refused.is_gone(name) => Ok(None),
             Err(refused) => Err(self.unavailable(&refused)),
         }
     }
@@ -678,15 +723,15 @@ impl Refused {
         said.contains("limit exceeded") || said.contains("quota exceeded")
     }
 
-    /// Whether that's because there's no such machine.
-    fn is_gone(&self) -> bool {
-        // A region or a runner can be missing as well...
-        self.status == 410 || (self.status == 404 && self.said.to_lowercase().contains("sandbox"))
+    /// Whether that's because there's no such machine, by the name or ID it was asked for with.
+    fn is_gone(&self, name: &str) -> bool {
+        // A region, a runner or the address itself can be missing as well...
+        self.status == 410 || (self.status == 404 && self.said.contains(name) && self.said.ends_with("not found"))
     }
 
     /// Whether a machine was just doing something else, so looking at it again tells more.
-    fn may_pass(&self) -> bool {
-        (matches!(self.status, 0 | 400 | 409) || self.is_gone()) && !self.is_over_limit()
+    fn may_pass(&self, name: &str) -> bool {
+        (matches!(self.status, 0 | 400 | 409) || self.is_gone(name)) && !self.is_over_limit()
     }
 
     /// Say what's wrong, and what to do about it.
@@ -728,6 +773,7 @@ struct Call {
     door: Door,
     folder: String,
     is_live: bool,
+    is_used: bool,
 }
 
 /// How far a command is.
@@ -762,7 +808,9 @@ impl Call {
         let keep_awake = async {
             loop {
                 sleep(EXTEND_EVERY).await;
-                self.daytona.extend(&self.name).await;
+                if self.is_used {
+                    self.daytona.extend(&self.name).await;
+                }
             }
         };
 

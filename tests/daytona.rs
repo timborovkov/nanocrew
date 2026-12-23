@@ -110,7 +110,7 @@ impl Daytona {
         let folder = self.account().folder.clone();
         let docker = format!(
             "#!/bin/sh\necho \"$*\" >> {}/asked\ncase $1 in\n  image) echo 'sha256:abc {{\"Labels\":{{\"nanocrew.browser\":\"1\"}}}}' ;;\n  container) echo 'true \
-             sha256:abc none 512m 1 profile' ;;\n  exec) {exec} ;;\nesac\n",
+             sha256:abc none 512m 1 profile' ;;\n  ps) echo abc ;;\n  exec) {exec} ;;\nesac\n",
             folder.display()
         );
         let path = folder.join("docker");
@@ -210,7 +210,7 @@ impl Daytona {
                 match (method, action) {
                     ("GET", []) if machine.state == "destroyed" => {
                         account.machines.remove(index);
-                        refusal(404, "Sandbox not found")
+                        refusal(404, &format!("Sandbox with ID or name {name} not found"))
                     }
                     ("GET", []) => {
                         let answer = client::response().json(shown(machine, proxy));
@@ -500,6 +500,28 @@ async fn a_screen_is_passed_on_as_it_changes(_app: Application) -> laravel::Resu
 }
 
 #[laravel::test]
+async fn looking_does_not_keep_a_machine_on(app: Application) -> laravel::Result<()> {
+    let daytona = Daytona::with_machine("nano-1", "started");
+    let http = daytona.fake();
+    let sandbox = sandbox();
+
+    sandbox.run("nano-1", "true").await?;
+    assert!(sandbox.is_running("nano-1").await?);
+
+    // Every command counts as use there, so after a while nobody asks any more...
+    app.travel(11.minutes());
+    let before = http.sent().len();
+    assert!(!sandbox.is_running("nano-1").await?);
+    assert!(sandbox.view_folder("nano-1", "").await.is_err());
+    assert_eq!(http.sent().len(), before);
+
+    sandbox.run("nano-1", "true").await?;
+    assert!(sandbox.is_running("nano-1").await?);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn looking_at_a_sleeping_computer_does_not_wake_it(_app: Application) -> laravel::Result<()> {
     for state in ["stopped", "archived", "paused", "stopping", "about to stop"] {
         let daytona = Daytona::with_machine("nano-1", state);
@@ -564,6 +586,7 @@ async fn only_a_machine_that_is_gone_is_made_again(_app: Application) -> laravel
         ("GET /nano-1", 410, "It's gone", true),
         ("POST /start", 410, "It's gone", true),
         ("GET /nano-1", 404, "Region not found", false),
+        ("GET /nano-1", 404, "Cannot GET /api/sandbox/nano-1", false),
         ("GET /nano-1", 500, "An unexpected error occurred.", false),
         ("GET /nano-1", 401, "Invalid credentials", false),
         ("POST /start", 404, "Region not found", false),
@@ -824,6 +847,12 @@ async fn connecting_makes_a_snapshot_and_shows_how_far_it_is(app: Application) -
     save_key(&app, &user, KEY).await.assert_redirect();
     assert_eq!(count(&http, "POST", "/snapshots"), 1);
 
+    daytona.account().snapshot = Some("removing");
+    follow().await?;
+    assert_eq!(card(&app, &user).await["setting_up"], false);
+    save_key(&app, &user, KEY).await.assert_redirect();
+    assert_eq!(count(&http, "POST", "/snapshots"), 2);
+
     daytona.account().snapshot = Some("error");
     follow().await?;
     let shown = card(&app, &user).await;
@@ -833,7 +862,7 @@ async fn connecting_makes_a_snapshot_and_shows_how_far_it_is(app: Application) -
     // The one that failed makes room for another...
     save_key(&app, &user, KEY).await.assert_redirect();
     assert_eq!(count(&http, "DELETE", "/snapshots/snapshot-1"), 1);
-    assert_eq!(count(&http, "POST", "/snapshots"), 2);
+    assert_eq!(count(&http, "POST", "/snapshots"), 3);
     daytona.account().snapshot = Some("active");
     follow().await?;
     assert_eq!(card(&app, &user).await["setting_up"], false);

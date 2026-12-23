@@ -40,12 +40,12 @@ impl Remote {
         }
     }
 
-    /// Whether a nano's machine is on. Asking never wakes it.
-    pub async fn is_awake(&self, name: &str) -> laravel::Result<bool> {
+    /// Whether a nano's machine is on, for something that uses it or only looks. Asking never wakes it.
+    pub async fn is_awake(&self, name: &str, is_used: bool) -> laravel::Result<bool> {
         match self {
             Self::Railway(railway) => railway.is_awake(name).boxed().await,
             Self::E2b(e2b) => e2b.is_awake(name).boxed().await,
-            Self::Daytona(daytona) => daytona.is_awake(name).boxed().await,
+            Self::Daytona(daytona) => daytona.is_awake(name, is_used).boxed().await,
         }
     }
 
@@ -77,7 +77,7 @@ impl Remote {
     }
 
     /// Run `docker` on a machine that's awake. Unless it `is_used`, that doesn't keep the machine on for
-    /// longer. Railway and Daytona count every command as use, so there it does. With `input`, `max_output` has to be modest.
+    /// longer. Railway counts every command as use, so there it does. With `input`, `max_output` has to be modest.
     pub async fn docker(
         &self,
         name: &str,
@@ -94,7 +94,12 @@ impl Remote {
                     .boxed()
                     .await
             }
-            Self::Daytona(daytona) => daytona.docker(name, arguments, input, limit, max_output).boxed().await,
+            Self::Daytona(daytona) => {
+                daytona
+                    .docker(name, arguments, input, limit, max_output, is_used)
+                    .boxed()
+                    .await
+            }
         }
     }
 }
