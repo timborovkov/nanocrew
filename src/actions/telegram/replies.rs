@@ -1,9 +1,13 @@
+use laravel::ai::{ContentPart, Message};
 use laravel::db;
 use laravel::model::{create, update};
 use serde_json::{Value, json};
 
-use super::chat_address;
-use crate::models::{Nano, Run, RunStatus, TelegramAccount, TelegramCard, TelegramOutgoing, TelegramRequest};
+use super::{chat_address, page_address};
+use crate::actions::pages::in_one_line;
+use crate::actions::transcripts::page_in;
+use crate::models::{Nano, Page, Run, RunStatus, TelegramAccount, TelegramCard, TelegramOutgoing, TelegramRequest};
+use crate::services::hidden::reveal;
 use crate::services::telegram::format::Rich;
 
 /// How many messages one reply can become. The rest is in the app.
@@ -14,6 +18,12 @@ const MAX_PARTS: usize = 10;
 pub struct Said {
     pub id: u64,
     pub content: String,
+}
+
+/// What the tools in one step answered.
+#[derive(db::FromRow)]
+struct Step {
+    payload: String,
 }
 
 /// What a nano said during a run, after a message, oldest first.
@@ -27,6 +37,55 @@ pub async fn said(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Vec<S
     )
     .select_as()
     .await
+}
+
+/// Say where to read the pages a run made or changed after a message, because they can't be shown in
+/// Telegram.
+pub async fn send_pages(account: &TelegramAccount, nano: &Nano, run_id: u64, after: u64) -> laravel::Result<()> {
+    let conversation_id = nano.conversation_id.as_str();
+    let steps: Vec<Step> = db::query!(
+        "SELECT payload FROM agent_conversation_messages
+        WHERE conversation_id = {conversation_id} AND id > {after} AND role = 'tool'
+        AND json_extract(meta, '$.run_id') = {run_id} ORDER BY id"
+    )
+    .select_as()
+    .await?;
+    let mut ids = Vec::new();
+
+    for step in steps {
+        let step: Message = serde_json::from_str(&step.payload)?;
+
+        ids.extend(step.content.iter().filter_map(|part| match part {
+            ContentPart::ToolResult(result) if matches!(result.name.as_str(), "make_page" | "change_page") => {
+                page_in(&result.output)
+            }
+            _ => None,
+        }));
+    }
+
+    let pages = Page::query()
+        .filter(Page::nano_id.eq(nano.id))
+        .filter(Page::id.is_in(ids))
+        .order_by(Page::id.asc())
+        .get()
+        .await?;
+
+    if pages.is_empty() {
+        return Ok(());
+    }
+
+    let mut text = Rich::default();
+
+    for (index, page) in pages.iter().enumerate() {
+        // The address comes first and the title is no link, so a title can't pass for the address...
+        text.push(if index == 0 { "" } else { "\n\n" });
+        text.push(&page_address(page));
+        text.push("\n“");
+        text.push_code(&reveal(&in_one_line(&page.title)));
+        text.push("”");
+    }
+
+    send(account, nano, &headed(account, nano, text)).await
 }
 
 /// A message from Telegram that has no answer yet, and its run as it is now.
@@ -61,15 +120,18 @@ impl Open {
         self.run.id == run.id || self.run.status == RunStatus::Steered
     }
 
-    /// The last message that its owner has seen in Telegram, or that came before theirs.
-    fn seen(&self, run: &Run) -> u64 {
-        let asked = if self.run.id == run.id {
+    /// The message in the chat that this joined a run with, or zero if it started the run.
+    fn asked(&self, run: &Run) -> u64 {
+        if self.run.id == run.id {
             0
         } else {
             self.run.message_id.unwrap_or_default()
-        };
+        }
+    }
 
-        asked.max(self.request.sent_up_to)
+    /// The last message that its owner has seen in Telegram, or that came before theirs.
+    fn seen(&self, run: &Run) -> u64 {
+        self.asked(run).max(self.request.sent_up_to)
     }
 }
 
@@ -100,9 +162,14 @@ pub async fn answer(
     let ids: Vec<_> = over.iter().map(|open| open.request.id).collect();
     let answered: Vec<_> = over.into_iter().filter(|open| open.is_answered_by(run)).collect();
     let mut any = !answered.is_empty();
+    let asked = answered.iter().map(|open| open.asked(run)).min();
 
     if status != RunStatus::Stopped {
         any = pass_on(run, nano, account, answered).await?;
+
+        if let Some(asked) = asked {
+            send_pages(account, nano, run.id, asked).await?;
+        }
 
         if let Some(error) = error.filter(|_| any) {
             send(account, nano, &headed(account, nano, Rich::plain(error))).await?;
