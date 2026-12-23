@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
+import type { MouseEvent } from 'react';
 
 import {
     AlertDialog,
@@ -14,6 +15,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { alsoHeld, question, reasons, ruleName, ruleScope } from '@/lib/approvals';
+import { MESSAGE_BOX } from '@/lib/message';
 import type { Question, RuleTarget } from '@/lib/types';
 
 interface Props {
@@ -30,7 +32,9 @@ interface Props {
 export default function ApprovalCard({ nanoId, messageId, asked, held, offer }: Props) {
     const [sending, setSending] = useState(false);
 
-    function answer(approve: boolean, always = false) {
+    function answer(event: MouseEvent, approve: boolean, always = false) {
+        const byKeyboard = event.detail === 0;
+
         router.post(
             `/nanos/${nanoId}/approvals`,
             { message_id: messageId, calls: asked.map(({ id }) => id), approve, always },
@@ -38,6 +42,12 @@ export default function ApprovalCard({ nanoId, messageId, asked, held, offer }: 
                 preserveScroll: true,
                 preserveState: true,
                 onStart: () => setSending(true),
+                onSuccess: () => {
+                    // The card takes the focus with it. By touch, this would open the keyboard...
+                    if (byKeyboard) {
+                        document.getElementById(MESSAGE_BOX)?.focus();
+                    }
+                },
                 onFinish: () => setSending(false),
             },
         );
@@ -58,17 +68,21 @@ export default function ApprovalCard({ nanoId, messageId, asked, held, offer }: 
                 {held > 0 && <p className="text-body-sm text-muted-foreground">{alsoHeld(held)}</p>}
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
-                <Button disabled={sending} onClick={() => answer(true)}>
+                <Button disabled={sending} onClick={(event) => answer(event, true)}>
                     Allow once
                 </Button>
                 {offer && (
                     <AlwaysAllow
                         offer={offer}
                         disabled={sending}
-                        onConfirm={() => answer(true, true)}
+                        onConfirm={(event) => answer(event, true, true)}
                     />
                 )}
-                <Button variant="secondary" disabled={sending} onClick={() => answer(false)}>
+                <Button
+                    variant="secondary"
+                    disabled={sending}
+                    onClick={(event) => answer(event, false)}
+                >
                     Deny
                 </Button>
             </div>
@@ -79,7 +93,7 @@ export default function ApprovalCard({ nanoId, messageId, asked, held, offer }: 
 interface AlwaysAllowProps {
     offer: RuleTarget;
     disabled: boolean;
-    onConfirm: () => void;
+    onConfirm: (event: MouseEvent) => void;
 }
 
 /** Asks again, because this covers far more than what's on the card. */
