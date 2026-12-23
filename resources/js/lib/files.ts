@@ -1,11 +1,10 @@
-// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
 /** The server has the same limits, in `messages.rs`. */
 export const MAX_FILES = 4;
 const MAX_BYTES = 10 * 1024 * 1024;
 
-const MAX_EDGE = 1600;
-const HEAVY_BYTES = 3 * 1024 * 1024;
-const QUALITY = 0.8;
+/** What a photo may measure along its longest side, and weigh, before it's made smaller. */
+const LONGEST_SIDE = 1600;
+const HEAVY = 3 * 1024 * 1024;
 
 /** Types every browser can show, and the only ones the server sends back as images. */
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
@@ -62,40 +61,52 @@ export function fileSize(bytes: number): string {
 
 /** Make a large photo small enough for a model to look at. Anything it can't read stays as it is. */
 export async function shrink(file: File): Promise<File> {
-    // A canvas keeps only one frame, so formats that may move are left alone...
-    if (file.type !== 'image/jpeg' && (file.type !== 'image/png' || (await isAnimatedPng(file)))) {
+    const isStill =
+        file.type === 'image/jpeg' ||
+        // Drawing it again would keep only the first frame...
+        (file.type === 'image/png' && !(await isAnimatedPng(file)));
+
+    return isStill ? redraw(file).catch(() => file) : file;
+}
+
+async function redraw(file: File): Promise<File> {
+    const photo = await createImageBitmap(file);
+    const size = fit(photo);
+
+    if (size.width === photo.width && size.height === photo.height && file.size < HEAVY) {
+        photo.close();
+
         return file;
     }
 
-    let image: ImageBitmap | undefined;
+    const canvas = new OffscreenCanvas(size.width, size.height);
+    canvas.getContext('2d')?.drawImage(photo, 0, 0, size.width, size.height);
+    photo.close();
 
-    try {
-        image = await createImageBitmap(file);
+    const { name, type, lastModified } = file;
+    const smaller = await canvas.convertToBlob({ type, quality: 0.8 });
 
-        const scale = Math.min(1, MAX_EDGE / Math.max(image.width, image.height));
+    // A browser that can't write this type writes a PNG instead...
+    return smaller.type === type && smaller.size < file.size
+        ? new File([smaller], name, { type, lastModified })
+        : file;
+}
 
-        if (scale === 1 && file.size < HEAVY_BYTES) {
-            return file;
-        }
+interface Size {
+    width: number;
+    height: number;
+}
 
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(image.width * scale));
-        canvas.height = Math.max(1, Math.round(image.height * scale));
-        canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
+/** The same shape, with its longest side within the limit. */
+export function fit({ width, height }: Size): Size {
+    const times = Math.max(width, height) / LONGEST_SIDE;
 
-        const blob = await new Promise<Blob | null>((resolve) => {
-            canvas.toBlob(resolve, file.type, QUALITY);
-        });
-
-        // A browser that can't write this type writes a PNG instead...
-        return blob && blob.type === file.type && blob.size < file.size
-            ? new File([blob], file.name, { type: file.type, lastModified: file.lastModified })
-            : file;
-    } catch {
-        return file;
-    } finally {
-        image?.close();
-    }
+    return times <= 1
+        ? { width, height }
+        : {
+              width: Math.ceil(width / times),
+              height: Math.ceil(height / times),
+          };
 }
 
 /** An animated PNG says so in a chunk that comes before the picture. */

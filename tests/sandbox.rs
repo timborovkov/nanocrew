@@ -1086,17 +1086,18 @@ async fn an_owner_who_comes_late_gets_the_page_back() -> laravel::Result<()> {
     sandbox.run(&name, LOGIN).await?;
     let _screen = sandbox.screen(&name, true).await?;
 
-    let mut address = String::new();
-    for _ in 0..20 {
-        address = sandbox.read_page(&name).await?.address;
-        if address != "about:blank" {
+    // It opens while the screen is already there, and until then no page is open...
+    let mut address = None;
+    for _ in 0..40 {
+        if let Ok(page) = sandbox.read_page(&name).await {
+            address = Some(page.address);
             break;
         }
-        laravel::task::sleep(Duration::from_millis(500)).await;
+        laravel::task::sleep(Duration::from_millis(250)).await;
     }
     sandbox.destroy(&name).await?;
 
-    assert_eq!(address, "http://127.0.0.1:8000/later");
+    assert_eq!(address.as_deref(), Some("http://127.0.0.1:8000/later"));
 
     Ok(())
 }

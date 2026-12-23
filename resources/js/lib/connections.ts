@@ -27,12 +27,17 @@ export const PRESETS: Preset[] = [
     CUSTOM,
 ];
 
-export const SIGN_INS: Record<ServerSignIn, string> = {
+const SIGN_INS: Record<ServerSignIn, string> = {
     none: 'No sign-in',
     token: 'Token',
     header: 'Header',
     oauth: 'Sign in with your account',
 };
+
+export const SIGN_IN_OPTIONS = (Object.keys(SIGN_INS) as ServerSignIn[]).map((value) => ({
+    value,
+    label: SIGN_INS[value],
+}));
 
 /** Who may use a server. */
 export type Access = Pick<Server, 'all_nanos' | 'nano_ids'>;
