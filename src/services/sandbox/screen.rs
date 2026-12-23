@@ -9,7 +9,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use super::browser::{AS_BROWSER, using_browser};
 use super::docker::{Process, unavailable};
@@ -18,7 +18,8 @@ use super::{Mode, Sandbox};
 /// Start the screen if it isn't on yet. An image without one leaves the browser to find its own.
 ///
 /// It only listens on a socket in the browser's own folder, and takes only programs that know its
-/// secret. So a nano's commands can't use the browser that way, around its owner's rules.
+/// secret. So a nano's commands can't use the browser that way, around its owner's rules. What's selected
+/// or copied stays there, or everyone who watches would get it too.
 pub(super) const SCREEN: &str = "\
     if command -v Xtigervnc >/dev/null; then
         export DISPLAY=:1 XAUTHORITY=/home/browser/.screen/secret
@@ -31,7 +32,7 @@ pub(super) const SCREEN: &str = "\
             xauth -q add :1 . \"$(od -An -N16 -tx1 /dev/urandom | tr -d ' \\n')\"
             setsid Xtigervnc :1 -geometry 1280x800 -depth 24 -auth \"$XAUTHORITY\" -nolisten tcp \
                 -rfbport -1 -rfbunixpath /home/browser/.screen/socket -rfbunixmode 0600 \
-                -SecurityTypes None -AlwaysShared >/dev/null 2>&1 </dev/null 9>&- &
+                -SecurityTypes None -AlwaysShared -SendCutText=0 >/dev/null 2>&1 </dev/null 9>&- &
             for _ in $(seq 100); do [ -S .screen/socket ] && break; sleep 0.1; done
         fi
         pgrep -x -u browser matchbox-window >/dev/null \
@@ -112,6 +113,8 @@ const PART_BYTES: usize = 512 * 1024;
 /// More than the longest line the script writes.
 const MAX_LINE_BYTES: usize = 128 * 1024;
 const STILL_HERE_EVERY: Duration = Duration::from_secs(30);
+/// How long a computer may take to answer, or to take in what someone types.
+const ANSWERS_WITHIN: Duration = Duration::from_mins(1);
 
 /// An open connection to a nano's screen. It speaks RFB, the protocol of VNC.
 pub struct Screen {
@@ -131,23 +134,14 @@ impl Sandbox {
     /// Connect to the screen of a computer that's on. To use it is to use the browser, so that one
     /// starts if it isn't open.
     pub async fn screen(&self, name: &str, use_it: bool) -> laravel::Result<Screen> {
-        if let Mode::Fake(_) = &*self.here()? {
-            return Err(unavailable("a fake has no screen"));
-        }
+        self.screen_within(name, use_it, ANSWERS_WITHIN).await
+    }
 
-        let docker = self.with_browser().await?;
-        let rules = self.browser_rules(name);
-        let settings = [AS_BROWSER.as_slice(), &["--env", &rules]].concat();
-        // Someone who only watches mustn't touch the browser, because the nano may be starting it...
-        let (purpose, script) = if use_it {
-            ("use", using_browser(&format!("{OPEN}\n{SHOW}")))
-        } else {
-            ("watch", format!("{SCREEN}\n{SHOW}"))
-        };
+    async fn screen_within(&self, name: &str, use_it: bool, limit: Duration) -> laravel::Result<Screen> {
         let (input, typed) = mpsc::channel(64);
-        let process = docker
-            .converse(name, &settings, (&script, &[purpose, BRIDGE]), typed)
-            .await?;
+        let process = timeout(limit, self.open_screen(name, use_it, typed))
+            .await
+            .map_err(|_| unavailable("its screen took too long to start"))??;
 
         let still_here = input.downgrade();
         tokio::spawn(async move {
@@ -168,6 +162,26 @@ impl Sandbox {
             read: 0,
             owed: 0,
         })
+    }
+
+    async fn open_screen(&self, name: &str, use_it: bool, typed: mpsc::Receiver<Vec<u8>>) -> laravel::Result<Process> {
+        if let Mode::Fake(fake) = &*self.here()? {
+            return fake.screen(typed).await;
+        }
+
+        let docker = self.with_browser().await?;
+        let rules = self.browser_rules(name);
+        let settings = [AS_BROWSER.as_slice(), &["--env", &rules]].concat();
+        // Someone who only watches mustn't touch the browser, because the nano may be starting it...
+        let (purpose, script) = if use_it {
+            ("use", using_browser(&format!("{OPEN}\n{SHOW}")))
+        } else {
+            ("watch", format!("{SCREEN}\n{SHOW}"))
+        };
+
+        docker
+            .converse(name, &settings, (&script, &[purpose, BRIDGE]), typed)
+            .await
     }
 }
 
@@ -222,10 +236,17 @@ impl Screen {
 
 impl ScreenInput {
     pub async fn send(&self, bytes: &[u8]) -> laravel::Result<()> {
+        self.send_within(bytes, ANSWERS_WITHIN).await
+    }
+
+    async fn send_within(&self, bytes: &[u8], limit: Duration) -> laravel::Result<()> {
         let mut line = BASE64.encode(bytes).into_bytes();
         line.push(b'\n');
 
-        self.0.send(line).await.map_err(unavailable)
+        timeout(limit, self.0.send(line))
+            .await
+            .map_err(|_| unavailable("its screen takes nothing in"))?
+            .map_err(unavailable)
     }
 }
 
@@ -235,6 +256,27 @@ mod tests {
 
     use super::*;
     use crate::services::sandbox::docker::Exit;
+
+    #[tokio::test]
+    async fn a_screen_that_does_not_start_is_given_up_on() {
+        let sandbox = Sandbox::fake_with_browser();
+        let _held = sandbox.hold_starts().await;
+        let opening = sandbox.screen_within("nano-1", true, Duration::from_millis(20));
+        let opened = timeout(Duration::from_secs(5), opening).await.expect("it gives up");
+
+        assert!(opened.err().is_some_and(|error| error.to_string().contains("too long")));
+    }
+
+    #[tokio::test]
+    async fn a_screen_that_takes_nothing_in_is_given_up_on() {
+        let (input, _typed) = mpsc::channel(1);
+        let input = ScreenInput(input);
+        let limit = Duration::from_millis(20);
+
+        assert!(input.send_within(b"a", limit).await.is_ok());
+        let stuck = timeout(Duration::from_secs(5), input.send_within(b"b", limit)).await;
+        assert!(stuck.expect("it gives up").is_err());
+    }
 
     #[tokio::test]
     async fn a_queue_full_of_input_does_not_end_the_connection() -> laravel::Result<()> {
