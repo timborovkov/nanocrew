@@ -122,26 +122,14 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
             {typing && screen && <TextForm onSend={screen.paste} />}
             <div className="relative flex min-h-0 flex-1 items-center justify-center bg-muted">
                 {ending ? (
-                    <div className="max-w-sm space-y-3 p-4 text-center">
-                        <div role="alert" className="space-y-3">
-                            <p>{ending.reason}</p>
-                            {ending.exposed && isShared && (
-                                <p>
-                                    It runs commands for others in this space too, so they may get
-                                    to see what you type.
-                                </p>
-                            )}
-                        </div>
-                        <Button
-                            variant="secondary"
-                            onClick={() => {
-                                setExposed(exposed || ending.exposed === true);
-                                setEnding(null);
-                            }}
-                        >
-                            {ending.exposed ? 'Take control anyway' : 'Try again'}
-                        </Button>
-                    </div>
+                    <Ended
+                        ending={ending}
+                        isShared={isShared}
+                        onRetry={() => {
+                            setExposed(exposed || ending.exposed === true);
+                            setEnding(null);
+                        }}
+                    />
                 ) : (
                     <Screen
                         label={`${nano.name}’s browser`}
@@ -162,6 +150,32 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
                 {!screen && !ending && <Spinner aria-label="Connecting" />}
             </div>
         </>
+    );
+}
+
+interface EndedProps {
+    ending: Ending;
+    isShared: boolean;
+    onRetry: () => void;
+}
+
+/** Why someone doesn’t have control, and the way to it. */
+function Ended({ ending, isShared, onRetry }: EndedProps) {
+    return (
+        <div className="max-w-sm space-y-3 p-4 text-center">
+            <div role="alert" className="space-y-3">
+                <p>{ending.reason}</p>
+                {ending.exposed && isShared && (
+                    <p>
+                        It runs commands for others in this space too, so they may get to see what
+                        you type.
+                    </p>
+                )}
+            </div>
+            <Button variant="secondary" onClick={onRetry}>
+                {ending.exposed ? 'Take control anyway' : 'Try again'}
+            </Button>
+        </div>
     );
 }
 
