@@ -1,0 +1,217 @@
+use laravel::db;
+use laravel::model::{create, update};
+use serde_json::{Value, json};
+
+use super::chat_address;
+use crate::models::{Nano, Run, RunStatus, TelegramAccount, TelegramCard, TelegramOutgoing, TelegramRequest};
+use crate::services::telegram::format::Rich;
+
+/// How many messages one reply can become. The rest is in the app.
+const MAX_PARTS: usize = 10;
+
+/// Something the nano said.
+#[derive(db::FromRow)]
+pub struct Said {
+    pub id: u64,
+    pub content: String,
+}
+
+/// What a nano said during a run, after a message, oldest first.
+pub async fn said(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Vec<Said>> {
+    let conversation_id = nano.conversation_id.as_str();
+
+    db::query!(
+        "SELECT id, content FROM agent_conversation_messages
+        WHERE conversation_id = {conversation_id} AND id > {after} AND role = 'assistant' AND content != ''
+        AND json_extract(meta, '$.run_id') = {run_id} ORDER BY id"
+    )
+    .select_as()
+    .await
+}
+
+/// A message from Telegram that has no answer yet, and its run as it is now.
+struct Open {
+    request: TelegramRequest,
+    run: Run,
+}
+
+async fn open(account: &TelegramAccount, nano: &Nano) -> laravel::Result<Vec<Open>> {
+    let mut open = Vec::new();
+    let requests = TelegramRequest::query()
+        .filter(TelegramRequest::telegram_account_id.eq(account.id))
+        .filter(TelegramRequest::answered.eq(false))
+        .order_by(TelegramRequest::id.asc())
+        .get()
+        .await?;
+
+    for request in requests {
+        let run = Run::find_or_fail(request.run_id).await?;
+
+        if run.nano_id == nano.id {
+            open.push(Open { request, run });
+        }
+    }
+
+    Ok(open)
+}
+
+impl Open {
+    /// Whether this run is what answers it, by itself or because the message joined it.
+    fn is_answered_by(&self, run: &Run) -> bool {
+        self.run.id == run.id || self.run.status == RunStatus::Steered
+    }
+
+    /// The last message that its owner has seen in Telegram, or that came before theirs.
+    fn seen(&self, run: &Run) -> u64 {
+        let asked = if self.run.id == run.id {
+            0
+        } else {
+            self.run.message_id.unwrap_or_default()
+        };
+
+        asked.max(self.request.sent_up_to)
+    }
+}
+
+/// Send on what a run said until now, if Telegram waits for it. Returns whether it does.
+pub async fn said_so_far(run: &Run, nano: &Nano, account: &TelegramAccount) -> laravel::Result<bool> {
+    let mut open = open(account, nano).await?;
+    open.retain(|open| open.is_answered_by(run));
+
+    pass_on(run, nano, account, open).await
+}
+
+/// Answer the messages from Telegram that a run took care of. Returns whether there were any.
+pub async fn answer(
+    run: &Run,
+    nano: &Nano,
+    account: &TelegramAccount,
+    status: RunStatus,
+    error: Option<&str>,
+) -> laravel::Result<bool> {
+    let (going, over): (Vec<_>, Vec<_>) = open(account, nano).await?.into_iter().partition(|open| {
+        matches!(
+            open.run.status,
+            RunStatus::Queued | RunStatus::Running | RunStatus::Waiting
+        )
+    });
+    drop(going);
+
+    let ids: Vec<_> = over.iter().map(|open| open.request.id).collect();
+    let answered: Vec<_> = over.into_iter().filter(|open| open.is_answered_by(run)).collect();
+    let mut any = !answered.is_empty();
+
+    if status != RunStatus::Stopped {
+        any = pass_on(run, nano, account, answered).await?;
+
+        if let Some(error) = error.filter(|_| any) {
+            send(account, nano, &headed(account, nano, Rich::plain(error))).await?;
+        }
+    }
+
+    TelegramRequest::query()
+        .filter(TelegramRequest::id.is_in(ids))
+        .update()
+        .answered(true)
+        .await?;
+
+    Ok(any)
+}
+
+async fn pass_on(run: &Run, nano: &Nano, account: &TelegramAccount, open: Vec<Open>) -> laravel::Result<bool> {
+    let Some(seen) = open.iter().map(|open| open.seen(run)).min() else {
+        return Ok(false);
+    };
+    let said = said(nano, run.id, seen).await?;
+
+    for part in &said {
+        send(account, nano, &headed(account, nano, Rich::markdown(&part.content))).await?;
+    }
+
+    if let Some(last) = said.last() {
+        for Open { mut request, .. } in open {
+            update!(request { sent_up_to: last.id }).await?;
+        }
+    }
+
+    Ok(true)
+}
+
+/// Say who's talking, if that isn't who they picked.
+pub fn headed(account: &TelegramAccount, nano: &Nano, text: Rich) -> Rich {
+    if account.nano_id == Some(nano.id) {
+        return text;
+    }
+
+    let mut headed = Rich::default();
+    headed.push_bold(&nano.name);
+    headed.push("\n");
+    headed.append(text);
+
+    headed
+}
+
+/// Send something a nano has to say, in as many messages as it takes.
+pub async fn send(account: &TelegramAccount, nano: &Nano, text: &Rich) -> laravel::Result<()> {
+    let mut parts = text.split();
+
+    if parts.len() > MAX_PARTS {
+        parts.truncate(MAX_PARTS - 1);
+        parts.push(Rich::plain(&format!("The rest is in the app: {}", chat_address(nano))));
+    }
+
+    for part in parts {
+        put(
+            account.telegram_id,
+            "sendMessage",
+            &message(account.telegram_id, &part),
+            Some(nano.id),
+            None,
+        )
+        .await?;
+    }
+
+    Ok(())
+}
+
+/// Say something that isn't from a nano.
+pub async fn tell(chat_id: i64, text: &str) -> laravel::Result<()> {
+    put(
+        chat_id,
+        "sendMessage",
+        &message(chat_id, &Rich::plain(text)),
+        None,
+        None,
+    )
+    .await
+}
+
+pub fn message(chat_id: i64, text: &Rich) -> Value {
+    json!({
+        "chat_id": chat_id,
+        "text": text.text(),
+        "entities": text.entities(),
+        // Telegram would open whatever a nano links to...
+        "link_preview_options": { "is_disabled": true },
+    })
+}
+
+/// Queue something for Telegram. It goes out once the transaction it's in is done.
+pub async fn put(
+    chat_id: i64,
+    method: &str,
+    body: &Value,
+    nano_id: Option<u64>,
+    card: Option<&TelegramCard>,
+) -> laravel::Result<()> {
+    create!(TelegramOutgoing {
+        chat_id: chat_id,
+        method: method,
+        body: body.to_string(),
+        nano_id: nano_id,
+        telegram_card_id: card.map(|card| card.id),
+    })
+    .await?;
+
+    Ok(())
+}
