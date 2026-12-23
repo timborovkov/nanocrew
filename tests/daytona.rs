@@ -523,6 +523,45 @@ async fn looking_does_not_keep_a_machine_on(app: Application) -> laravel::Result
 }
 
 #[laravel::test]
+async fn a_machine_whose_screen_is_watched_is_on(app: Application) -> laravel::Result<()> {
+    let daytona = Daytona::with_machine("nano-1", "started");
+    let _http = daytona.fake();
+    let sandbox = sandbox();
+    daytona.docker_does("while read -r line; do echo $line; done");
+    assert!(sandbox.is_running("nano-1").await?);
+
+    let screen = sandbox.screen("nano-1", false).await?;
+    app.travel(11.minutes());
+    assert!(sandbox.is_running("nano-1").await?);
+
+    // Looks go on for a while after it, and then they end...
+    drop(screen);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(sandbox.is_running("nano-1").await?);
+    app.travel(11.minutes());
+    assert!(!sandbox.is_running("nano-1").await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_page_is_checked_however_long_someone_looked(app: Application) -> laravel::Result<()> {
+    let daytona = Daytona::with_machine("nano-1", "started");
+    let http = daytona.fake();
+    let sandbox = sandbox();
+    assert!(sandbox.is_running("nano-1").await?);
+    app.travel(11.minutes());
+    assert!(!sandbox.is_running("nano-1").await?);
+
+    // A yes to a click depends on the page, so this one has to ask...
+    let before = http.sent().len();
+    let _ = sandbox.page_now("nano-1").await;
+    assert!(http.sent().len() > before);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn looking_at_a_sleeping_computer_does_not_wake_it(_app: Application) -> laravel::Result<()> {
     for state in ["stopped", "archived", "paused", "stopping", "about to stop"] {
         let daytona = Daytona::with_machine("nano-1", state);

@@ -1,6 +1,7 @@
 //! How nanos' computers behave as Railway Sandboxes, with Railway faked.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use app::config::services::SandboxConfig;
 use app::models::Place;
@@ -148,6 +149,81 @@ async fn looking_does_not_keep_a_machine_on(app: Application) -> laravel::Result
 
     sandbox.interrupt("nano-1").await?;
     assert!(sandbox.is_running("nano-1").await?);
+
+    Ok(())
+}
+
+/// A machine whose screen stays open, while every other command ends right away.
+fn fake_with_a_screen() -> client::HttpFake {
+    let screens = Arc::new(Mutex::new(Vec::new()));
+    let started = Arc::clone(&screens);
+
+    fake_with("RUNNING", move |request: &Request| {
+        let is_screen = screens
+            .lock()
+            .expect("the screens")
+            .iter()
+            .any(|session: &String| request.url().contains(session));
+
+        // Nobody reads it, so it waits as soon as there's enough...
+        client::response().body(if is_screen {
+            format!(
+                "{{\"type\":\"stdout\",\"seq\":1,\"data\":\"{}\"}}\n",
+                "a".repeat(16_000)
+            )
+        } else {
+            "{\"type\":\"stdout\",\"seq\":1,\"data\":\"YWJj\"}\n{\"type\":\"exit\",\"exitCode\":0}\n".to_owned()
+        })
+    })
+    .with("gateway.test/http/exec", move |request: &Request| {
+        let data = request.data();
+
+        if data["command"]
+            .as_str()
+            .is_some_and(|command| command.contains(" watch "))
+        {
+            let session = data["sessionName"].as_str().unwrap_or_default().to_owned();
+            started.lock().expect("the screens").push(session);
+        }
+
+        client::response().json(json!({}))
+    })
+}
+
+#[laravel::test]
+async fn a_machine_whose_screen_is_watched_is_on(app: Application) -> laravel::Result<()> {
+    let _http = fake_with_a_screen();
+    let sandbox = railway_on("bridge");
+    sandbox.interrupt("nano-1").await?;
+    assert!(sandbox.is_running("nano-1").await?);
+
+    let screen = sandbox.screen("nano-1", false).await?;
+    app.travel(6.minutes());
+    assert!(sandbox.is_running("nano-1").await?);
+
+    // Looks go on for a while after it, and then they end...
+    drop(screen);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(sandbox.is_running("nano-1").await?);
+    app.travel(6.minutes());
+    assert!(!sandbox.is_running("nano-1").await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_page_is_checked_however_long_someone_looked(app: Application) -> laravel::Result<()> {
+    let http = fake_with_a_screen();
+    let sandbox = railway_on("bridge");
+    sandbox.interrupt("nano-1").await?;
+    assert!(sandbox.is_running("nano-1").await?);
+    app.travel(6.minutes());
+    assert!(!sandbox.is_running("nano-1").await?);
+
+    // A yes to a click depends on the page, so this one has to ask...
+    let before = http.sent().len();
+    let _ = sandbox.page_now("nano-1").await;
+    assert!(http.sent().len() > before);
 
     Ok(())
 }

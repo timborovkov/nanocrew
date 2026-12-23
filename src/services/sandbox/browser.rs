@@ -368,18 +368,22 @@ impl Sandbox {
     /// What's open now. Nothing if there's no page, or it can't be told. It never starts a
     /// computer that's off, because then no page is open.
     pub async fn page_now(&self, name: &str) -> laravel::Result<Option<OpenPage>> {
-        if let Mode::Fake(fake) = &*self.here()? {
-            let page = fake.page();
+        match &*self.here()? {
+            Mode::Docker(docker) => {
+                // Not `Sandbox::is_running`, which says no once someone looked for long enough...
+                if !docker.is_running(name).await? {
+                    return Ok(None);
+                }
+            }
+            Mode::Fake(fake) => {
+                let page = fake.page();
 
-            return Ok(Some(OpenPage {
-                address: page.address,
-                title: page.title,
-                controls: page.controls,
-            }));
-        }
-
-        if !self.is_running(name).await? {
-            return Ok(None);
+                return Ok(Some(OpenPage {
+                    address: page.address,
+                    title: page.title,
+                    controls: page.controls,
+                }));
+            }
         }
 
         let look = [

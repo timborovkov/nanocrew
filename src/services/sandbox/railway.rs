@@ -295,7 +295,7 @@ impl Railway {
         input: Option<Input>,
         is_used: bool,
     ) -> laravel::Result<Process> {
-        let in_use = is_used.then(|| self.looks.use_it(name));
+        let in_use = self.looks.use_for(name, is_used, input.as_ref());
         // The same name again gives the same command, so this can be sent twice...
         let session = format!("n-{}", laravel::str::uuid7());
         let command = json!({

@@ -54,13 +54,19 @@ impl Looks {
         })
     }
 
-    pub fn use_it(self: &Arc<Self>, name: &str) -> InUse {
+    fn use_it(self: &Arc<Self>, name: &str) -> InUse {
         self.lock().entry(name.to_owned()).or_default().in_use += 1;
 
         InUse {
             looks: Arc::clone(self),
             name: name.to_owned(),
         }
+    }
+
+    /// Hold a machine for a command, if it counts as use. A screen does, also for someone who only watches,
+    /// because it ends by itself.
+    pub fn use_for(self: &Arc<Self>, name: &str, is_used: bool, input: Option<&Input>) -> Option<InUse> {
+        (is_used || matches!(input, Some(Input::Live(_)))).then(|| self.use_it(name))
     }
 
     /// Whether nobody used a machine for so long that looking at it is all that keeps it on.
