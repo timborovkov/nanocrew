@@ -61,6 +61,8 @@ pub struct Work {
     status: RunStatus,
     /// How long the nano worked, without the time it waited for an answer.
     worked_ms: u64,
+    /// Whether the nano may leave a group's message to the others.
+    may_pass: bool,
 }
 
 impl From<Run> for Work {
@@ -68,6 +70,7 @@ impl From<Run> for Work {
         Self {
             status: run.status,
             worked_ms: run.worked_ms,
+            may_pass: run.may_pass,
         }
     }
 }

@@ -12,6 +12,7 @@ const exchange: Exchange = {
     status: 'open',
     request: 'Where is it?',
     answer: null,
+    problem: null,
 };
 
 const use = (tool: string, value?: unknown): ToolUse => ({
@@ -71,6 +72,11 @@ test('each side of an exchange names the other nano', () => {
         text: 'Here.',
     });
     expect(part(said('answer', 'user'), { status: 'failed' })?.text).toContain('couldn’t answer');
+
+    const failed = { status: 'failed', answer: 'Scout couldn’t finish.', problem: 'No credits.' };
+    expect(part(said('answer', 'user'), failed)?.problem).toBe('No credits.');
+    expect(part(said('request', 'user'), failed)?.problem).toBeNull();
+
     expect(part(said('request', 'assistant'))).toBeUndefined();
     expect(part(said('message', 'user'))).toBeUndefined();
     expect(part({ kind: 'used', ...use('ask_nano', 'None of them has that id.') })).toBeUndefined();

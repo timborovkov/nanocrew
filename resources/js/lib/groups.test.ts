@@ -103,20 +103,37 @@ test('everyone who is writing gets a line of their own', () => {
 });
 
 test('a nano that stays out of it never shows', () => {
-    expect(
-        ['N', 'NO_RESP', '`NO_RESPONSE`', ' '].map((text) => isPassing(text, 'NO_RESPONSE')),
-    ).toEqual([true, true, true, true]);
-    expect(['No', 'NOW', 'Nope, NO'].map((text) => isPassing(text, 'NO_RESPONSE'))).toEqual([
-        false,
-        false,
-        false,
-    ]);
+    const passes = [
+        'N',
+        'NO',
+        'NO_RESP',
+        '**NO_',
+        '`NO_RESPONSE`',
+        '_NO_RESPONSE_',
+        'NO_RESPONSE_',
+    ];
+    const answers = ['42', '1,250.75', '3. ', '👍', '**', '', 'No', 'NOW', 'NO way', 'Nope, NO'];
+
+    expect(passes.filter((text) => !isPassing(text, 'NO_RESPONSE'))).toEqual([]);
+    expect(answers.filter((text) => isPassing(text, 'NO_RESPONSE'))).toEqual([]);
 
     const members = [member(1, 'Pip', { working: true, draft: draft('NO_RES') })];
     const lines = currentLines(chat(members), () => undefined);
 
     expect(lines).toEqual([]);
     expect(thinking(members, lines)).toEqual(members);
+});
+
+test('a nano that has to answer shows whatever it writes', () => {
+    const linesIn = (may_pass: boolean) => {
+        const members = [member(1, 'Pip', { working: true, draft: { ...draft('NO'), run_id: 7 } })];
+        const runs = { 7: { status: 'running' as const, worked_ms: 0, may_pass } };
+
+        return currentLines({ ...chat(members), runs }, () => undefined);
+    };
+
+    expect(linesIn(false)).toMatchObject([{ text: 'NO' }]);
+    expect(linesIn(true)).toEqual([]);
 });
 
 test('a message to some says who, and one to everyone does not', () => {
@@ -208,8 +225,8 @@ test('each line has the nano it came from', () => {
     const shown = linesOf(lines, {
         cards: cardsOf(members.toReversed()),
         runs: {
-            11: { status: 'completed', worked_ms: 1000 },
-            12: { status: 'completed', worked_ms: 1000 },
+            11: { status: 'completed', worked_ms: 1000, may_pass: false },
+            12: { status: 'completed', worked_ms: 1000, may_pass: false },
         },
         folds: true,
         opened: new Set([12]),
