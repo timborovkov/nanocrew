@@ -4,6 +4,7 @@ use futures_util::StreamExt;
 use laravel::ai::ProviderTarget;
 use laravel::config::ai::{Anthropic, Gemini, OpenAi, OpenAiCompatible, Xai};
 use laravel::http::client::{self, ConnectionError, PendingRequest};
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::ai::chatgpt::ChatGpt;
@@ -47,6 +48,24 @@ pub struct Access {
     pub key: Option<String>,
     /// Whose plan it is. Only for a [`Provider::ChatGpt`] sign-in that isn't saved yet.
     pub account: Option<Account>,
+}
+
+/// What a provider says is left on a key, in dollars.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Allowance {
+    /// Empty when nothing limits the key.
+    pub limit: Option<Limit>,
+    pub spent_today: f64,
+    pub spent_this_week: f64,
+    pub spent_this_month: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Limit {
+    pub total: f64,
+    pub left: f64,
+    /// `daily`, `weekly` or `monthly`, or nothing if it never starts over.
+    pub resets: Option<String>,
 }
 
 /// Why a provider couldn't be connected, and the form field to say it next to.
@@ -171,6 +190,35 @@ impl Access {
             }),
             None => Err(Refusal::address("Nothing at that address answers like a model server.")),
         }
+    }
+
+    /// Ask what's left on the key. Only OpenRouter tells a normal key.
+    pub async fn allowance(&self) -> Option<Allowance> {
+        let answer = self.fetch(&format!("{OPENROUTER}/key")).await.ok()?.check(self).ok()?;
+        let body: Value = serde_json::from_slice(&answer.body).ok()?;
+        let key = &body["data"];
+        // The one that runs out first, which can also be set for a whole workspace...
+        let budget = &key["effective_budget"];
+        let (total, left, resets) = if budget.is_object() {
+            (
+                &budget["limit_usd"],
+                &budget["remaining_usd"],
+                &budget["reset_interval"],
+            )
+        } else {
+            (&key["limit"], &key["limit_remaining"], &key["limit_reset"])
+        };
+
+        Some(Allowance {
+            limit: total.as_f64().zip(left.as_f64()).map(|(total, left)| Limit {
+                total,
+                left: left.max(0.0),
+                resets: resets.as_str().map(str::to_owned),
+            }),
+            spent_today: key["usage_daily"].as_f64()?,
+            spent_this_week: key["usage_weekly"].as_f64()?,
+            spent_this_month: key["usage_monthly"].as_f64()?,
+        })
     }
 
     fn server(&self) -> &str {

@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 
 use crate::actions::transcripts::Transcript;
 use crate::actions::{routine_runs, routines, runs, steering, uploads};
-use crate::models::{ApprovalMode, Color, LeftoverComputer, Memory, Nano, Run, RunStatus, User};
+use crate::models::{ApprovalMode, Color, LeftoverComputer, Memory, Nano, Run, RunStatus, UsageRecord, User};
 use crate::services::sandbox::Sandbox;
 
 /// The participant type stored conversations are filed under.
@@ -189,6 +189,12 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
             })
             .await?;
         }
+
+        // What it used stays, under the name it had last...
+        update!(UsageRecord::query().filter(UsageRecord::nano_id.eq(nano.id)) {
+            nano_name: nano.name.clone(),
+        })
+        .await?;
 
         db::table("agent_conversation_messages")
             .filter(db::col("conversation_id").eq(nano.conversation_id.as_str()))

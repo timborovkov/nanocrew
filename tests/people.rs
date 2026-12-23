@@ -6,7 +6,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::routine_runs::{self, Cause};
 use app::actions::routines::{self, Author, Saved};
 use app::actions::transcripts::Transcript;
-use app::actions::{chats, runs};
+use app::actions::{chats, runs, usage};
 use app::ai::{ChosenModel, NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, Effect, ModelConnection, Nano, Person, Provider, RuleKind, Run, RunStatus, Trigger,
@@ -170,6 +170,15 @@ async fn everyone_pays_with_their_own_key(_app: Application) -> laravel::Result<
     assert_eq!(used[0], ("sk-ant-ann".to_owned(), "anns-choice".to_owned()));
     assert_eq!(used[1].0, "sk-ant-from-the-server-5555");
     assert_eq!(used[2], ("sk-ant-ben".to_owned(), "bens-main".to_owned()));
+
+    // What it took counts as theirs...
+    let used: Vec<u64> = db::table("usage_records")
+        .order_by(db::col("id").asc())
+        .pluck("user_id")
+        .await?;
+    assert_eq!(used, [ann.id, ben.id, ben.id]);
+    assert_eq!(usage::of_nano(&nano, &ann).await?.calls, 1);
+    assert_eq!(usage::of_nano(&nano, &ben).await?.calls, 2);
 
     // The one who checks what the nano does is each person's own choice too...
     update!(ann {

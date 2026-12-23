@@ -6,7 +6,8 @@ use laravel::config::ai::{Ai, ProviderConfig};
 use laravel::http::client::{self, ConnectionError};
 
 use crate::actions::chatgpt;
-use crate::models::{ModelConnection, Nano, Person, Provider, User};
+use crate::actions::usage::Meter;
+use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, User};
 use crate::services::addresses::Address;
 use crate::services::providers::{self, Access, Refusal};
 
@@ -17,6 +18,8 @@ const UNKNOWN: &str = "Something went wrong. Check your AI provider settings and
 /// The model and key one run uses: what its person picked for the nano, or their main one, or the
 /// server's.
 pub struct ChosenModel {
+    /// Who it answers for, and so whose use it is.
+    person: Person,
     connected: Option<Connected>,
 }
 
@@ -45,12 +48,16 @@ impl ChosenModel {
         };
 
         let Some((connection_id, model)) = choice else {
-            return Ok(Self { connected: None });
+            return Ok(Self {
+                person,
+                connected: None,
+            });
         };
 
-        Ok(Self::connected(person, connection_id, model)
-            .await?
-            .unwrap_or(Self { connected: None }))
+        Ok(Self::connected(person, connection_id, model).await?.unwrap_or(Self {
+            person,
+            connected: None,
+        }))
     }
 
     /// The model someone picked to check actions, or nothing if they haven't or it's gone. It's never
@@ -61,7 +68,10 @@ impl ChosenModel {
 
         match (user.approval_connection_id, user.approval_model_name) {
             (Some(connection_id), Some(model)) => Self::connected(person, connection_id, model).await,
-            (None, Some(model)) if server_model().as_ref() == Some(&model) => Ok(Some(Self { connected: None })),
+            (None, Some(model)) if server_model().as_ref() == Some(&model) => Ok(Some(Self {
+                person,
+                connected: None,
+            })),
             _ => Ok(None),
         }
     }
@@ -83,6 +93,7 @@ impl ChosenModel {
             .map_err(|refusal| RunFailure::new(refusal.message, "the saved connection can't be used"))?;
 
         Ok(Some(Self {
+            person,
             connected: Some(Connected {
                 id: connection.id,
                 name: format!("connection-{}", connection.version),
@@ -92,7 +103,17 @@ impl ChosenModel {
         }))
     }
 
-    pub fn apply<A: Agent>(&self, prompt: PendingPrompt<A>) -> PendingPrompt<A> {
+    /// Use this model for a prompt, and write down what it takes.
+    pub fn apply<A: Agent>(&self, prompt: PendingPrompt<A>, nano: &Nano, purpose: Purpose) -> PendingPrompt<A> {
+        let meter = Meter {
+            person: self.person,
+            nano_id: nano.id,
+            nano_name: nano.name.clone(),
+            purpose,
+            connection: self.connected.as_ref().map(|to| (to.id, to.access.provider)),
+        };
+        let prompt = prompt.middleware(meter.middleware());
+
         match &self.connected {
             Some(Connected {
                 id,
@@ -199,6 +220,18 @@ pub fn server_model() -> Option<String> {
     usable(ai, &ai.default)
         .and_then(ProviderConfig::default_model)
         .map(str::to_owned)
+}
+
+/// Which provider one of the server's own is, by its name in the config.
+pub fn server_provider(name: &str) -> Option<Provider> {
+    match laravel::config().section::<Ai>().provider(name)? {
+        ProviderConfig::Anthropic(_) => Some(Provider::Anthropic),
+        ProviderConfig::OpenAi(_) => Some(Provider::OpenAi),
+        ProviderConfig::Gemini(_) => Some(Provider::Gemini),
+        ProviderConfig::Xai(_) => Some(Provider::Xai),
+        ProviderConfig::OpenAiCompatible(_) => Some(Provider::Compatible),
+        _ => None,
+    }
 }
 
 fn server_has_model() -> bool {

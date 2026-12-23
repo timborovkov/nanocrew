@@ -11,6 +11,7 @@ pub mod run;
 pub mod schedule;
 pub mod screenshot;
 pub mod upload;
+pub mod usage_record;
 pub mod user;
 
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
@@ -26,4 +27,5 @@ pub use run::{Entry, Finding, Reviewed, Run, RunStatus, Trigger};
 pub use schedule::{BadSchedule, Kind, MIN_MINUTES, Schedule, When};
 pub use screenshot::Screenshot;
 pub use upload::Upload;
+pub use usage_record::{Purpose, UsageRecord};
 pub use user::User;
