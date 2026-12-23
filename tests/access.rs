@@ -132,6 +132,12 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/computers/{place}/test", Installer),
     ("DELETE /settings/computers/{place}", Installer),
     ("POST /settings/computers/{place}/files", Installer),
+    ("GET /settings/backups", Installer),
+    ("PUT /settings/backups", Installer),
+    ("POST /settings/backups", Installer),
+    ("DELETE /settings/backups/{backup}", Installer),
+    ("POST /settings/backups/{backup}/download", Installer),
+    ("GET /settings/backups/{backup}/download", Installer),
     ("GET /settings/usage", SignedIn),
     ("GET /settings/models", SignedIn),
     ("POST /settings/models", SignedIn),
@@ -428,6 +434,7 @@ impl World {
             .fold(path.to_owned(), |path, (name, id)| path.replace(name, &id.to_string()))
             .replace("{picture}", &self.picture)
             .replace("{place}", "railway")
+            .replace("{backup}", "nanocrew-0.1.0-20261230-030000.tar")
             .replace("starters/{name}", "starters/weekly-report");
         let path = if path.contains("/files") {
             path + "?path=a.txt"

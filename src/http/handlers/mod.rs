@@ -2,6 +2,8 @@ pub mod approval_rules;
 pub mod approval_settings;
 pub mod approvals;
 pub mod archives;
+pub mod backup_downloads;
+pub mod backups;
 pub mod chatgpt_sign_ins;
 pub mod computer_places;
 pub mod computers;

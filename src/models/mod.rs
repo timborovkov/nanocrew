@@ -1,4 +1,5 @@
 pub mod approval_rule;
+pub mod backup;
 pub mod block;
 pub mod computer;
 pub mod exchange;
@@ -28,6 +29,7 @@ pub mod user;
 pub mod words;
 
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
+pub use backup::{BackupRun, BackupSchedule, BackupStatus};
 pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSource, Series, Tone};
 pub use computer::{Brought, Computer, ComputerPlace, Place};
 pub use exchange::{Exchange, ExchangeStatus};

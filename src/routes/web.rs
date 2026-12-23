@@ -5,14 +5,15 @@ use laravel::session::StartSession;
 
 use crate::actions::sign_ins;
 use crate::http::handlers::{
-    approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computer_places, computers,
-    connection_checks, connection_sign_ins, connection_tests, connection_tools, connections, feed, files,
-    group_messages, group_stops, groups, images, invited_accounts, invites, joins, memories, messages, model_choices,
-    model_connections, nanos, notifications, old_files, open_spaces, page_links, page_versions, pages, place_computers,
-    place_files, place_keys, place_tests, push_subscriptions, registrations, routine_github, routine_owners,
-    routine_runs, routine_webhooks, routines, screens, screenshots, sessions, settings, shared_memories, skill_imports,
-    skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces, starter_skills, stops,
-    telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, vouches, watches,
+    approval_rules, approval_settings, approvals, archives, backup_downloads, backups, chatgpt_sign_ins,
+    computer_places, computers, connection_checks, connection_sign_ins, connection_tests, connection_tools,
+    connections, feed, files, group_messages, group_stops, groups, images, invited_accounts, invites, joins, memories,
+    messages, model_choices, model_connections, nanos, notifications, old_files, open_spaces, page_links,
+    page_versions, pages, place_computers, place_files, place_keys, place_tests, push_subscriptions, registrations,
+    routine_github, routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, sessions, settings,
+    shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members,
+    spaces, starter_skills, stops, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage,
+    vouches, watches,
 };
 use crate::http::middleware::{limit_pictures, limit_visits, refuse_nanos_browser};
 use crate::services::chatgpt::CALLBACK_PATH;
@@ -164,6 +165,14 @@ pub fn routes(route: &mut Router) {
             .delete("/settings/computers/{place}", place_computers::destroy)
             .middleware(Timeout::after(5.minutes()));
         route.post("/settings/computers/{place}/files", place_files::store);
+        route.get("/settings/backups", backups::index);
+        route.put("/settings/backups", backups::update);
+        route.post("/settings/backups", backups::store);
+        route.delete("/settings/backups/{backup}", backups::destroy);
+        route
+            .post("/settings/backups/{backup}/download", backup_downloads::store)
+            .middleware(Throttle::per_minute(5).bucket("backup-downloads"));
+        route.get("/settings/backups/{backup}/download", backup_downloads::show);
         route.get("/settings/timezone", timezones::show);
         route.put("/settings/timezone", timezones::update);
         route.get("/settings/approvals", approval_settings::index);

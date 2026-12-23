@@ -6,7 +6,9 @@ use laravel::{Application, inertia, model};
 use serde_json::json;
 
 use crate::actions::telegram::{inbox, outbox};
-use crate::actions::{bringing, github_deliveries, members, nanos, places, push, routine_runs, uploads, usage};
+use crate::actions::{
+    backup_schedules, bringing, github_deliveries, members, nanos, places, push, routine_runs, uploads, usage,
+};
 use crate::config::services::{Proxies, TrustedProxies};
 use crate::http::middleware::{HandleInertiaRequests, encrypt_history, guard_shared_pages, refuse_nanos_browser};
 use crate::models::User;
@@ -109,6 +111,11 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(10.minutes(), bringing::clear_cut_off)
                 .name("clear-files-cut-off")
+                .when(|host| host.is_server());
+            ticks
+                .every(30.seconds(), backup_schedules::start_due)
+                .name("start-due-backups")
+                .immediately()
                 .when(|host| host.is_server());
         })
         .with_routing(|routing, _| {

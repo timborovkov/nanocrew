@@ -154,6 +154,16 @@ fn read_key(saved: &ComputerPlace) -> Option<Result<Key, &'static str>> {
     })
 }
 
+/// Where nanos have their computers now.
+pub async fn current() -> laravel::Result<Place> {
+    let chosen = ComputerPlace::query()
+        .filter(ComputerPlace::chosen.eq(true))
+        .first()
+        .await?;
+
+    Ok(chosen.map_or_else(server_choice, |place| place.place))
+}
+
 /// Whether the owner has chosen a place, rather than the server's configuration.
 pub async fn is_chosen() -> laravel::Result<bool> {
     ComputerPlace::query()

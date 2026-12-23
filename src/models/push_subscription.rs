@@ -51,8 +51,8 @@ pub struct PushKey {
 pub struct PushMessage {
     pub id: u64,
     pub push_subscription_id: u64,
-    /// Who it's about. Without that nano there's nothing left to tell.
-    pub nano_id: u64,
+    /// Who it's about, unless that's the whole install. Without that nano there's nothing left to tell.
+    pub nano_id: Option<u64>,
     #[serde(skip)]
     pub payload: String,
     #[default]

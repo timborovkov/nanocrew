@@ -48,6 +48,11 @@ impl User {
             .unwrap_or(TimeZone::UTC)
     }
 
+    /// Whoever runs this install, once someone has signed up.
+    pub async fn installer() -> laravel::Result<Option<Self>> {
+        Self::query().order_by(Self::id.asc()).first().await
+    }
+
     /// Whether they run this install, which the first person to sign up does.
     pub async fn runs_install(user_id: u64) -> laravel::Result<bool> {
         let earlier = Self::query().filter(Self::id.lt(user_id)).exists().await?;

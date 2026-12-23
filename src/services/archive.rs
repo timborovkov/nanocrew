@@ -36,6 +36,9 @@ pub struct About {
     pub version: String,
     /// Whether the nanos' own files are in it.
     pub workspaces: bool,
+    /// Whether a schedule made it, rather than a person.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic: bool,
 }
 
 impl About {
@@ -44,7 +47,21 @@ impl About {
             format: FORMAT,
             version: env!("CARGO_PKG_VERSION").to_owned(),
             workspaces,
+            automatic: false,
         }
+    }
+
+    /// Read only what a backup says about itself, which says nothing about whether the rest is whole.
+    pub fn of(backup: impl Read) -> laravel::Result<Self> {
+        let mut tar = Archive::new(backup);
+        let entry = tar.entries().map_err(unreadable)?.raw(true).next();
+        let entry = entry.ok_or_else(|| damaged("it's empty"))?.map_err(unreadable)?;
+
+        if *entry.path_bytes() != *ABOUT.as_bytes() || entry.size() > MAX_ABOUT_BYTES {
+            return Err(refused("it doesn't start the way one does"));
+        }
+
+        serde_json::from_reader(entry).map_err(damaged)
     }
 }
 
@@ -94,6 +111,28 @@ impl<W: Write + Seek> Writer<W> {
 
 /// Unpack a whole backup into an empty folder, or fail. `max_bytes` is for all its files together.
 pub fn unpack(source: impl Read, folder: &Path, max_bytes: u64) -> laravel::Result<About> {
+    read(source, Some(folder), max_bytes)
+}
+
+/// Read all of a backup and compare it with its checksums, without unpacking it. Also returns the one of the
+/// whole file.
+pub fn check(source: impl Read) -> laravel::Result<(About, String)> {
+    let mut source = Hashed::new(source);
+    let about = read(&mut source, None, u64::MAX)?;
+    io::copy(&mut source, &mut io::sink())?;
+
+    Ok((about, source.checksum()))
+}
+
+/// The checksum of a whole file.
+pub fn checksum(mut file: impl Read) -> io::Result<String> {
+    let mut nowhere = Hashed::new(io::sink());
+    io::copy(&mut file, &mut nowhere)?;
+
+    Ok(nowhere.checksum())
+}
+
+fn read(source: impl Read, folder: Option<&Path>, max_bytes: u64) -> laravel::Result<About> {
     let mut tar = Archive::new(source);
     let mut about: Option<About> = None;
     let mut found: BTreeMap<String, String> = BTreeMap::new();
@@ -162,6 +201,16 @@ pub fn unpack(source: impl Read, folder: &Path, max_bytes: u64) -> laravel::Resu
             return about.ok_or_else(|| damaged("it's empty"));
         }
 
+        let Some(folder) = folder else {
+            let mut nowhere = Hashed::new(io::sink());
+
+            if io::copy(&mut entry, &mut nowhere).map_err(unreadable)? != size {
+                return Err(damaged("it was cut off"));
+            }
+
+            found.insert(name, nowhere.checksum());
+            continue;
+        };
         let path = folder.join(&name);
 
         if let Some(parent) = path.parent() {
@@ -278,6 +327,15 @@ impl<W> Hashed<W> {
 
     fn checksum(&self) -> String {
         hex(&self.hash.clone().finalize())
+    }
+}
+
+impl<R: Read> Read for Hashed<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(bytes)?;
+        self.hash.update(&bytes[..read]);
+
+        Ok(read)
     }
 }
 

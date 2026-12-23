@@ -1,4 +1,5 @@
 pub mod approvals;
+pub mod backup_schedules;
 pub mod backups;
 pub mod bringing;
 pub mod chatgpt;

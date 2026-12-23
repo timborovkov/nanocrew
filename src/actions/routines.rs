@@ -3,7 +3,7 @@ use laravel::model::{create, update};
 use laravel::time::tz::TimeZone;
 use laravel::time::{SignedDuration, Timestamp};
 
-use crate::actions::{github_deliveries, routine_runs, skipped_events, webhooks};
+use crate::actions::{backup_schedules, github_deliveries, routine_runs, skipped_events, webhooks};
 use crate::models::{
     BadSchedule, GithubEvent, GithubEvents, MAX_TIMERS, MIN_MINUTES, Nano, OnBehalf, Person, Routine, Schedule, Timer,
     Timers, User, Whens, Words,
@@ -762,6 +762,8 @@ pub async fn move_to(user: &User, timezone: &str, detected: bool) -> laravel::Re
             return Ok(());
         }
 
+        let before = user.zone();
+
         update!(user {
             timezone: Some(timezone.to_owned())
         })
@@ -787,7 +789,7 @@ pub async fn move_to(user: &User, timezone: &str, detected: bool) -> laravel::Re
             }
         }
 
-        Ok(())
+        backup_schedules::follow(&user, &before).await
     })
     .await?;
 

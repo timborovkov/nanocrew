@@ -119,13 +119,22 @@ pub async fn unsubscribe(subscription: PushSubscription) -> laravel::Result<()> 
 /// Tell whoever a run is for something about one of a nano's chats, in every browser that asked for
 /// it. It can go in a transaction, because a tick does the sending.
 pub async fn queue(person: impl Into<Person>, nano: &Nano, chat: ChatId, notice: &Notice) -> laravel::Result<()> {
+    put(person, Some(nano.id), &chat.path(), notice).await
+}
+
+/// The same for something about the whole install, which `path` shows.
+pub async fn queue_for_install(person: impl Into<Person>, path: &str, notice: &Notice) -> laravel::Result<()> {
+    put(person, None, path, notice).await
+}
+
+async fn put(person: impl Into<Person>, nano_id: Option<u64>, path: &str, notice: &Notice) -> laravel::Result<()> {
     let mut body = notice.body.clone();
     let payload = loop {
         let payload = json!({
             "title": notice.title,
             "body": body,
-            "tag": format!("{}{}", notice.tag, chat.path()),
-            "url": chat.path(),
+            "tag": format!("{}{path}", notice.tag),
+            "url": path,
         })
         .to_string();
 
@@ -139,7 +148,7 @@ pub async fn queue(person: impl Into<Person>, nano: &Nano, chat: ChatId, notice:
     for device in devices(person.into().id()).await? {
         create!(PushMessage {
             push_subscription_id: device.id,
-            nano_id: nano.id,
+            nano_id: nano_id,
             payload: payload.clone(),
         })
         .await?;
