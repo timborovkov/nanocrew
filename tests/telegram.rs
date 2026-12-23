@@ -9,6 +9,7 @@ use app::ai::NanoAgent;
 use app::models::{Nano, Page, Run, RunStatus, Skill, TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::owner;
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
 use laravel::db;
@@ -333,8 +334,8 @@ async fn an_old_or_replaced_code_does_not_link(app: Application) -> laravel::Res
     let telegram = Telegram::start();
     let (user, nano) = install(true).await?;
 
-    let replaced = accounts::offer(&nano).await?.code;
-    let expired = accounts::offer(&nano).await?.code;
+    let replaced = accounts::offer(&user, &nano).await?.code;
+    let expired = accounts::offer(&user, &nano).await?.code;
 
     hear(&app, &nano, telegram.text(ADA, &format!("/start {replaced}"))).await?;
     app.travel(11.minutes());
@@ -350,7 +351,7 @@ async fn an_old_or_replaced_code_does_not_link(app: Application) -> laravel::Res
 async fn guessing_codes_stops_working(app: Application) -> laravel::Result<()> {
     let telegram = Telegram::start();
     let (user, nano) = install(true).await?;
-    let code = accounts::offer(&nano).await?.code;
+    let code = accounts::offer(&user, &nano).await?.code;
 
     for _ in 0..10 {
         hear(&app, &nano, telegram.text(STRANGER, "/start WRONG")).await?;
@@ -372,7 +373,7 @@ async fn a_linked_account_cannot_be_taken_over(app: Application) -> laravel::Res
 
     let other = User::factory().create().await?;
     let theirs = add_nano(&other, "Bo", true).await?;
-    let code = accounts::offer(&theirs).await?.code;
+    let code = accounts::offer(&other, &theirs).await?.code;
 
     hear(&app, &nano, telegram.text(ADA, &format!("/start {code}"))).await?;
 
@@ -966,7 +967,7 @@ async fn a_forwarded_message_is_a_strangers(app: Application) -> laravel::Result
 
     // Even a rule that allows it doesn't let anything lasting through after that...
     app::actions::approvals::set_rule(
-        user.id,
+        &user,
         app::models::RuleKind::Tool,
         "remember",
         app::models::Effect::Allow,
@@ -1079,7 +1080,7 @@ async fn a_card_shows_all_of_a_new_skill(app: Application) -> laravel::Result<()
     }
 
     hear(&app, &nano, telegram.press(ADA, &telegram.button("Allow once"))).await?;
-    assert_eq!(skills::of(user.id).await?.len(), 1);
+    assert_eq!(skills::of(&user).await?.len(), 1);
 
     Ok(())
 }
@@ -1405,7 +1406,7 @@ async fn someone_who_blocked_the_bot_is_left_alone_until_they_write(app: Applica
     hear(&app, &nano, telegram.text(ADA, "Hi")).await?;
     assert!(accounts::of(user.id).await?.expect("one").blocked);
 
-    runs::enqueue(&nano, Trigger::Recovery, "Go on").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Recovery, "Go on").await?;
     settle(&nano).await?;
     send_all(&app).await?;
     assert_eq!(telegram.texts().len(), 1);
@@ -1427,7 +1428,7 @@ async fn a_message_that_joins_the_work_gets_the_answer(app: Application) -> lara
     let (_, nano) = install(true).await?;
     link(&nano, ADA).await?;
 
-    runs::enqueue(&nano, Trigger::Message, "Look around").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Look around").await?;
     for _ in 0..500 {
         if chat(&nano).await?["entries"].as_array().map_or(0, Vec::len) >= 2 {
             break;
@@ -1482,6 +1483,111 @@ async fn a_card_shows_everything_and_counts_once(app: Application) -> laravel::R
         telegram.calls("answerCallbackQuery").pop().expect("an answer")["text"],
         json!("This isn’t waiting any more.")
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_card_goes_to_whoever_the_work_is_for(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([command("cat diary.txt")])
+        .reply("Done.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+    let mut bo = User::factory().create().await?;
+    update!(bo {
+        private_notifications: false
+    })
+    .await?;
+    link(&add_nano(&bo, "Bo", false).await?, STRANGER).await?;
+
+    runs::enqueue(&nano, &bo, Trigger::Message, "Read it").await?;
+    settle(&nano).await?;
+    send_all(&app).await?;
+    let sent = telegram.calls("sendMessage");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["chat_id"], json!(STRANGER));
+
+    // A stop or a press from who hired the nano is no answer for Bo...
+    let allow = telegram.button("Allow once");
+    hear(&app, &nano, telegram.press(ADA, &allow)).await?;
+    hear(&app, &nano, telegram.text(ADA, "/stop")).await?;
+    assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Waiting);
+    assert_eq!(telegram.last_text(), "Ada isn’t doing anything right now.");
+
+    hear(&app, &nano, telegram.press(STRANGER, &allow)).await?;
+    assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Completed);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn two_people_ask_the_same_nano_without_mixing(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .script([command("cat annas.txt")])
+        .script([command("cat bos.txt")])
+        .reply("Bo asked twice.")
+        .reply("That was for Bo.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(false).await?;
+    link(&nano, ADA).await?;
+    let mut bo = User::factory().create().await?;
+    update!(bo {
+        private_notifications: false
+    })
+    .await?;
+    link(&add_nano(&bo, "Bo", false).await?, STRANGER).await?;
+    let to = |id: i64| {
+        let sent = telegram.calls("sendMessage").into_iter();
+        let theirs = sent.filter(move |call| call["chat_id"] == json!(id));
+
+        theirs.map(|call| call.to_string()).collect::<Vec<_>>().join("\n")
+    };
+
+    hear(&app, &nano, telegram.text(ADA, "Mine")).await?;
+    let anns = telegram.button("Allow once");
+    runs::enqueue(&nano, &bo, Trigger::Message, "And mine").await?;
+    settle(&nano).await?;
+    send_all(&app).await?;
+    let bos = telegram.button("Allow once");
+    assert!(to(ADA).contains("annas.txt") && !to(ADA).contains("bos.txt"));
+    assert!(to(STRANGER).contains("bos.txt") && !to(STRANGER).contains("annas.txt"));
+
+    // Bo has more in the queue. A stop from the other one ends neither that nor the card...
+    let busy = laravel::resolve::<Runner>()
+        .await?
+        .reserve(nano.id)
+        .expect("a free nano");
+    runs::enqueue(&nano, &bo, Trigger::Message, "And this").await?;
+    deliver(&app, &telegram.text(ADA, "/stop")).await;
+    take_in(&app).await?;
+    let statuses =
+        async || -> laravel::Result<Vec<_>> { Ok(runs_of(&nano).await?.into_iter().map(|run| run.status).collect()) };
+    assert_eq!(
+        statuses().await?,
+        [RunStatus::Stopped, RunStatus::Waiting, RunStatus::Queued]
+    );
+    drop(busy);
+    runs::start(&nano).await?;
+    settle(&nano).await?;
+
+    // Neither the old card nor someone else's does anything...
+    for card in [&anns, &bos] {
+        hear(&app, &nano, telegram.press(ADA, card)).await?;
+    }
+    assert_eq!(statuses().await?[1], RunStatus::Waiting);
+    assert!(sandbox.commands().is_empty());
+
+    hear(&app, &nano, telegram.press(STRANGER, &bos)).await?;
+    settle(&nano).await?;
+    assert_eq!(sandbox.commands(), ["cat bos.txt"]);
+    assert_eq!(statuses().await?[1], RunStatus::Completed);
+    assert!(!to(ADA).contains("for Bo") && !to(ADA).contains("Bo asked"));
 
     Ok(())
 }
@@ -1576,14 +1682,14 @@ async fn a_message_that_joined_waiting_work_gets_that_works_answer(app: Applicat
     let (user, nano) = install(false).await?;
     link(&nano, ADA).await?;
     app::actions::approvals::set_rule(
-        user.id,
+        &user,
         app::models::RuleKind::Tool,
         "run_command",
         app::models::Effect::Allow,
     )
     .await?;
 
-    runs::enqueue(&nano, Trigger::Message, "Look around").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Look around").await?;
     for _ in 0..500 {
         if chat(&nano).await?["entries"].as_array().map_or(0, Vec::len) >= 2 {
             break;
@@ -1603,13 +1709,13 @@ async fn a_message_that_joined_waiting_work_gets_that_works_answer(app: Applicat
     let allow = telegram.button("Allow once");
 
     // Other work that ends first has nothing to do with it...
-    runs::enqueue(&nano, Trigger::Message, "And something else").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "And something else").await?;
     settle(&nano).await?;
     send_all(&app).await?;
     assert!(!telegram.texts().contains(&"Something else.".to_owned()));
 
     // ...and neither does what other work asks, so that card comes covered.
-    runs::enqueue(&nano, Trigger::Message, "And Bo").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "And Bo").await?;
     settle(&nano).await?;
     send_all(&app).await?;
     assert_eq!(telegram.last_text(), "A nano needs your answer.");
@@ -1707,7 +1813,7 @@ async fn a_question_from_the_app_arrives_covered(app: Application) -> laravel::R
     let (_, nano) = install(false).await?;
     link(&nano, ADA).await?;
 
-    runs::enqueue(&nano, Trigger::Message, "Read it").await?;
+    runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Read it").await?;
     settle(&nano).await?;
     send_all(&app).await?;
     assert_eq!(telegram.texts(), ["A nano needs your answer."]);

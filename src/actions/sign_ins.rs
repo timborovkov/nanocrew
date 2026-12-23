@@ -7,7 +7,7 @@ use laravel::task;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{connection_names, connections};
-use crate::models::{McpServer, SignIn};
+use crate::models::{McpServer, Person, SignIn};
 use crate::services::addresses::Address;
 use crate::services::mcp::oauth::{self, Callback, Client, Found, Grant, NotRenewed, Problem};
 use crate::services::mcp::{Credential, Failure};
@@ -376,7 +376,7 @@ fn read_grant(server: &McpServer) -> Option<Grant> {
 /// Remove a server, and end its sign-in where the server can do that.
 pub async fn remove(server: McpServer) -> laravel::Result<()> {
     let address = connections::read_address(server.user_id, &server.address).await?;
-    let user_id = server.user_id;
+    let person = Person::from(&server);
 
     // Read again, because its sign-in may have been renewed a moment ago...
     let grant = db::transaction(async |_tx| {
@@ -395,5 +395,5 @@ pub async fn remove(server: McpServer) -> laravel::Result<()> {
         end(grant, address);
     }
 
-    connections::tell(user_id).await
+    connections::tell(person).await
 }
