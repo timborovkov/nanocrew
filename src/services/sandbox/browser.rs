@@ -116,6 +116,10 @@ const READS: usize = 3;
 /// When the open page's document began. A page can lead to another one and back while it's looked at, so
 /// the same address before and after isn't enough to tell that it stayed.
 const BEGAN: &str = "performance.timeOrigin";
+/// The open page's address and when it began. Asked for one by one, they can be of two pages, and a page
+/// that comes and goes in between would get the address of the ones around it. It's text, because for a
+/// list or an object the browser would first ask the page's own `then` what it stands for.
+const OPEN_NOW: &str = "`${location.href}\\n${performance.timeOrigin}`";
 /// Read in one go, so all of it is from the same page, even if that page is about to move on.
 const WORDS: &str = "({
     began: performance.timeOrigin,
@@ -536,21 +540,20 @@ impl Sandbox {
     /// Leave a picture of the page in the browser's folder, and say which address it's of.
     async fn take_screenshot(&self, name: &str) -> laravel::Result<String> {
         let look = [
-            json!(["get", "url"]),
-            json!(["eval", BEGAN]),
+            json!(["eval", OPEN_NOW]),
             json!(["screenshot", "/home/browser/page.jpg"]),
-            json!(["eval", BEGAN]),
-            json!(["get", "url"]),
+            json!(["eval", OPEN_NOW]),
         ];
 
         for _ in 0..READS {
             let answers = self.act(name, &look).await?;
-            let address = answers[0].text("url");
+            let (before, after) = (answers[0].value(), answers[2].value());
 
-            let stayed = answers[1].value().is_some() && answers[1].value() == answers[3].value();
-
-            if stayed && !address.is_empty() && answers[4].text("url") == address {
-                return Ok(address);
+            if let Some((address, _)) = before
+                .filter(|_| before == after)
+                .and_then(|page| page.as_str()?.split_once('\n'))
+            {
+                return Ok(address.to_owned());
             }
         }
 
