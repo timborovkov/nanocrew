@@ -208,6 +208,10 @@ impl Daytona {
                 let machine = &mut account.machines[index];
 
                 match (method, action) {
+                    ("GET", []) if machine.state == "destroyed" => {
+                        account.machines.remove(index);
+                        refusal(404, "Sandbox not found")
+                    }
                     ("GET", []) => {
                         let answer = client::response().json(shown(machine, proxy));
                         machine.state = machine.next.pop_front().unwrap_or(machine.state);
@@ -546,6 +550,57 @@ async fn a_start_that_came_at_a_bad_moment_is_tried_again(_app: Application) -> 
 }
 
 #[laravel::test]
+async fn only_a_machine_that_is_gone_is_made_again(_app: Application) -> laravel::Result<()> {
+    for (address, status, said, is_gone) in [
+        ("GET /nano-1", 404, "Sandbox with ID or name nano-1 not found", true),
+        ("GET /nano-1", 410, "It's gone", true),
+        ("POST /start", 410, "It's gone", true),
+        ("GET /nano-1", 404, "Region not found", false),
+        ("GET /nano-1", 500, "An unexpected error occurred.", false),
+        ("GET /nano-1", 401, "Invalid credentials", false),
+        ("POST /start", 404, "Region not found", false),
+    ] {
+        let daytona = Daytona::with_machine("nano-1", "stopped");
+        daytona.refuse(address, refusal(status, said));
+        let http = daytona.fake();
+
+        if is_gone {
+            if address.starts_with("GET") {
+                daytona.account().machines.clear();
+            } else {
+                daytona.account().machines[0].next = ["destroyed"].into();
+            }
+        }
+
+        let started = sandbox().start("nano-1").await;
+
+        assert_eq!(started.is_ok(), is_gone, "{address} {status} {said}");
+        assert_eq!(
+            count(&http, "POST", "/api/sandbox"),
+            usize::from(is_gone),
+            "{address} {said}"
+        );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn starting_twice_at_once_makes_one_machine(_app: Application) -> laravel::Result<()> {
+    let daytona = Daytona::ready();
+    let http = daytona.fake();
+    let sandbox = sandbox();
+
+    let (one, two) = tokio::join!(sandbox.start("nano-1"), sandbox.start("nano-1"));
+    one?;
+    two?;
+
+    assert_eq!(count(&http, "POST", "/api/sandbox"), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_broken_machine_is_recovered_once_and_never_replaced(_app: Application) -> laravel::Result<()> {
     let daytona = Daytona::with_machine("nano-1", "error");
     let http = daytona.fake();
@@ -662,6 +717,8 @@ async fn refusals_say_what_to_do(_app: Application) {
             "Total memory limit exceeded. Maximum allowed: 10GiB.",
             "as its tier at Daytona allows",
         ),
+        (400, "The snapshot is not available", "Daytona said: The snapshot"),
+        (404, "Region not found", "Daytona said: Region not found"),
         (500, "An unexpected error occurred.", "has trouble right now"),
         (422, key_said_back.as_str(), "Daytona said: no [key] here"),
     ] {

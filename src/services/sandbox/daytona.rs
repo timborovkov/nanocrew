@@ -339,7 +339,12 @@ impl Daytona {
                 },
                 None if may_create => {
                     self.turn_on_snapshot(deadline).await?;
-                    self.create(name).await
+
+                    match self.create(name).await {
+                        // It may have made one, or an earlier request did...
+                        Err(refused) if !matches!(refused.status, 0 | 409) => return Err(self.unavailable(&refused)),
+                        asked => asked,
+                    }
                 }
                 None => return Ok(None),
             };
@@ -374,7 +379,7 @@ impl Daytona {
 
             match self.request(|api| api.delete(format!("sandbox/{}", found.id))).await {
                 Ok(_) => break,
-                Err(refused) if refused.status == 404 => break,
+                Err(refused) if refused.is_gone() => break,
                 // It's just starting or stopping...
                 Err(refused) if refused.may_pass() && Instant::now() < deadline => sleep(POLL_EVERY).await,
                 Err(refused) => return Err(self.unavailable(&refused)),
@@ -501,7 +506,7 @@ impl Daytona {
                 machine.door = found.door();
                 Ok(Some(found))
             }
-            Err(refused) if refused.status == 404 => Ok(None),
+            Err(refused) if refused.is_gone() => Ok(None),
             Err(refused) => Err(self.unavailable(&refused)),
         }
     }
@@ -665,9 +670,15 @@ impl Refused {
         said.contains("limit exceeded") || said.contains("quota exceeded")
     }
 
-    /// Whether it may be fine a moment later, because the machine was just doing something else.
+    /// Whether that's because there's no such machine.
+    fn is_gone(&self) -> bool {
+        // A region or a runner can be missing as well...
+        self.status == 410 || (self.status == 404 && self.said.to_lowercase().contains("sandbox"))
+    }
+
+    /// Whether a machine was just doing something else, so looking at it again tells more.
     fn may_pass(&self) -> bool {
-        matches!(self.status, 0 | 400 | 404 | 409) && !self.is_over_limit()
+        (matches!(self.status, 0 | 400 | 409) || self.is_gone()) && !self.is_over_limit()
     }
 
     /// Say what's wrong, and what to do about it.
