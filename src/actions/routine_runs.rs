@@ -5,7 +5,7 @@ use laravel::time::{SignedDuration, Timestamp};
 
 use crate::actions::routines::{self, GAP, zone};
 use crate::actions::runs;
-use crate::actions::transcripts::Transcript;
+use crate::actions::waiting;
 use crate::actions::webhooks::{MAX_TEXT_BYTES, Sent};
 use crate::models::{Nano, Routine, Run, RunStatus, Trigger};
 use crate::services::runner::Runner;
@@ -254,10 +254,8 @@ pub async fn stop(routine: &Routine) -> laravel::Result<()> {
                 continue;
             }
 
-            if run.status == RunStatus::Waiting {
-                Transcript::load(&nano).await?.decline_pending_calls(&nano).await?;
-            }
-
+            // Also one that was answered a moment ago, but hasn't gone on yet...
+            waiting::close(&nano, &run).await?;
             drop_from_queue(run).await?;
         }
 
@@ -281,7 +279,7 @@ pub async fn expire_approvals() -> laravel::Result<()> {
 
     for run in late {
         // They may be doing what it asked for right now, in its browser...
-        if runner.is_active(run.nano_id) {
+        if runner.is_held(run.nano_id) {
             continue;
         }
 

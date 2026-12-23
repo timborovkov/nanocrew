@@ -6,6 +6,7 @@ import Conversation from '@/components/chat/Conversation';
 import DropZone from '@/components/chat/DropZone';
 import ModelHint from '@/components/models/ModelHint';
 import { useMessage } from '@/lib/message';
+import type { Answered } from '@/lib/replies';
 import type { Chat, Nano, Service } from '@/lib/types';
 
 interface Props {
@@ -17,9 +18,15 @@ interface Props {
 /** The nano's chat beside a page, without the bar that a chat of its own has. */
 export default function PageChat({ nano, chat, services }: Props) {
     const scroller = useRef<HTMLDivElement>(null);
+    const box = useRef<HTMLTextAreaElement>(null);
     const message = useMessage(nano.id, () =>
         scroller.current?.scrollTo({ top: scroller.current.scrollHeight }),
     );
+
+    function reply(answer: Answered) {
+        message.reply(answer);
+        box.current?.focus();
+    }
 
     return (
         <div className="min-h-0 flex-1">
@@ -29,13 +36,19 @@ export default function PageChat({ nano, chat, services }: Props) {
                 closed={nano.archived_at !== null}
                 onFiles={message.add}
             >
-                <Conversation nano={nano} chat={chat} services={services} scroller={scroller} />
+                <Conversation
+                    nano={nano}
+                    chat={chat}
+                    services={services}
+                    scroller={scroller}
+                    onReply={nano.archived_at ? undefined : reply}
+                />
                 {nano.archived_at ? (
                     <ArchivedNotice nano={nano} />
                 ) : (
                     <>
                         <ModelHint nano={nano} />
-                        <Composer nano={nano} working={chat.working} message={message} />
+                        <Composer nano={nano} working={chat.working} message={message} box={box} />
                     </>
                 )}
             </DropZone>

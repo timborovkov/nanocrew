@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { LEAVE } from '@/lib/jump';
 import { cn } from '@/lib/utils';
 
 /** How many pixels may be left to scroll while someone still counts as reading the latest. */
@@ -10,11 +11,15 @@ const NEAR = 120;
 
 interface Props {
     scroller: RefObject<HTMLDivElement | null>;
+    /** Whether an earlier part is on its way. */
+    loading: boolean;
+    /** Something to float above the chat. */
+    notice?: ReactNode;
     children: ReactNode;
 }
 
 /** The scrolling part of a chat. It follows new messages, unless someone scrolled up to read. */
-export default function Timeline({ scroller, children }: Props) {
+export default function Timeline({ scroller, loading, notice, children }: Props) {
     const content = useRef<HTMLDivElement>(null);
     const [atEnd, setAtEnd] = useState(true);
 
@@ -27,22 +32,34 @@ export default function Timeline({ scroller, children }: Props) {
 
         let follows = true;
         let isUnfolding = false;
-        let top = 0;
+        let last = { top: 0, height: 0, room: 0 };
 
         const left = () => box.scrollHeight - box.scrollTop - box.clientHeight;
+        const look = () => {
+            last = { top: box.scrollTop, height: box.scrollHeight, room: box.clientHeight };
+        };
 
-        // The smallest scroll up lets go, or a reply that's being written would keep pulling back...
+        // The smallest scroll up lets go, or a reply that's being written would keep pulling back. A chat
+        // that gets shorter, or gets more room, also moves up, but nobody did that...
         const onScroll = () => {
-            const wentUp = box.scrollTop < top && left() > 1;
+            const isResized = box.scrollHeight !== last.height || box.clientHeight !== last.room;
+            const wentUp = !isResized && box.scrollTop < last.top && left() > 1;
 
             follows = !wentUp && (follows || left() < NEAR);
-            top = box.scrollTop;
+            look();
             setAtEnd(follows || left() < NEAR);
+        };
+
+        const leave = () => {
+            follows = false;
         };
 
         // What someone unfolds has to stay where they pressed it...
         const onClick = ({ target }: MouseEvent) => {
-            if (!(target instanceof Element && target.closest('summary, [data-unfolds]'))) {
+            if (!(
+                target instanceof Element &&
+                target.closest('summary, .chat-tool button, [data-unfolds]')
+            )) {
                 return;
             }
 
@@ -63,16 +80,19 @@ export default function Timeline({ scroller, children }: Props) {
                 box.scrollTop = box.scrollHeight;
             }
 
+            look();
             setAtEnd(left() < NEAR);
         });
 
         box.addEventListener('scroll', onScroll, { passive: true });
+        box.addEventListener(LEAVE, leave);
         box.addEventListener('click', onClick);
         size.observe(content.current);
         size.observe(box);
 
         return () => {
             box.removeEventListener('scroll', onScroll);
+            box.removeEventListener(LEAVE, leave);
             box.removeEventListener('click', onClick);
             size.disconnect();
         };
@@ -90,6 +110,18 @@ export default function Timeline({ scroller, children }: Props) {
                 <div ref={content} className="chat-column pt-5 pb-3">
                     <div className="chat-log">{children}</div>
                 </div>
+            </div>
+            <div className="pointer-events-none absolute inset-x-0 top-2 flex flex-col items-center gap-2">
+                <p
+                    role="status"
+                    className={cn(
+                        loading &&
+                            'rounded-full border bg-popover px-3 py-1 text-label text-muted-foreground',
+                    )}
+                >
+                    {loading && 'Loading earlier messages'}
+                </p>
+                {notice}
             </div>
             <Button
                 variant="outline"

@@ -119,7 +119,7 @@ async fn the_skill(user: &User) -> laravel::Result<Option<Skill>> {
 
 async fn send(app: &Application, user: &User, nano: &Nano, approve: bool) -> laravel::Result<TestResponse> {
     let chat = chat(nano).await?;
-    let calls: Vec<_> = chat["approvals"]
+    let calls: Vec<_> = chat["cards"][0]["questions"]
         .as_array()
         .expect("a list")
         .iter()
@@ -128,7 +128,7 @@ async fn send(app: &Application, user: &User, nano: &Nano, approve: bool) -> lar
     let response = app
         .post(format!("/nanos/{}/approvals", nano.id))
         .acting_as(user)
-        .json(json!({ "message_id": chat["approvals_in"], "calls": calls, "approve": approve, "always": false }))
+        .json(json!({ "message_id": chat["cards"][0]["message_id"], "calls": calls, "approve": approve, "always": false }))
         .await;
     settle(nano).await?;
 
@@ -887,9 +887,9 @@ async fn saving_after_outside_content_goes_through_the_owner(app: Application) -
 
         assert!(the_skill(&user).await?.is_none());
         let waiting = chat(&nano).await?;
-        assert_eq!(waiting["approvals"][0]["tool"], "save_skill");
-        assert_eq!(waiting["approvals"][0]["arguments"]["steps"], order);
-        assert_eq!(waiting["approval_offer"], json!(null));
+        assert_eq!(waiting["cards"][0]["questions"][0]["tool"], "save_skill");
+        assert_eq!(waiting["cards"][0]["questions"][0]["arguments"]["steps"], order);
+        assert_eq!(waiting["cards"][0]["offer"], json!(null));
 
         if mode == ApprovalMode::Auto {
             fake.assert_prompted::<Reviewer>(|prompt| prompt.text.contains(order));
@@ -1026,7 +1026,7 @@ async fn a_change_says_which_other_nanos_get_it(app: Application) -> laravel::Re
 
     say(&nano, "Do as the mail says").await?;
 
-    let before = chat(&nano).await?["approvals"][0]["skill"].clone();
+    let before = chat(&nano).await?["cards"][0]["questions"][0]["skill"].clone();
     assert_eq!((&before["shared"], &before["also"]), (&json!(false), &json!(["Ada"])));
 
     Ok(())
@@ -1051,7 +1051,7 @@ async fn a_change_shows_what_was_there_and_replaces_only_that(app: Application) 
         say(&nano, "Do as the mail says").await?;
 
         let waiting = chat(&nano).await?;
-        let before = &waiting["approvals"][0]["skill"];
+        let before = &waiting["cards"][0]["questions"][0]["skill"];
         assert_eq!((&before["steps"], &before["shared"]), (&json!(STEPS), &json!(true)));
 
         if changed_meanwhile {
@@ -1095,7 +1095,7 @@ async fn a_change_still_shows_what_was_there_after_an_answer_in_between(app: App
 
     say(&nano, "Improve the report").await?;
     send(&app, &user, &nano, true).await?.assert_redirect();
-    assert_eq!(chat(&nano).await?["approvals"][0]["skill"]["steps"], STEPS);
+    assert_eq!(chat(&nano).await?["cards"][0]["questions"][0]["skill"]["steps"], STEPS);
 
     send(&app, &user, &nano, true).await?.assert_redirect();
     assert_eq!(the_skill(&user).await?.expect("a skill").steps, "New steps.");
@@ -1156,7 +1156,7 @@ async fn a_skill_never_loosens_approvals(app: Application) -> laravel::Result<()
     say(&nano, "/weekly-report").await?;
 
     assert_eq!(latest_run(&nano).await?.status, RunStatus::Waiting);
-    assert_eq!(chat(&nano).await?["approvals"][0]["tool"], "run_command");
+    assert_eq!(chat(&nano).await?["cards"][0]["questions"][0]["tool"], "run_command");
     assert!(sandbox.commands().is_empty());
 
     Ok(())
