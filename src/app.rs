@@ -8,7 +8,7 @@ use serde_json::json;
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{nanos, places, push, routine_runs, uploads, usage};
 use crate::config::services::{Proxies, TrustedProxies};
-use crate::http::middleware::HandleInertiaRequests;
+use crate::http::middleware::{HandleInertiaRequests, guard_shared_pages};
 use crate::models::User;
 use crate::routes;
 use crate::services::addresses;
@@ -120,6 +120,7 @@ pub fn configure() -> ApplicationBuilder {
             }
 
             middleware.web(|web| {
+                web.append(guard_shared_pages);
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
         })

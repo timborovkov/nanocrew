@@ -98,13 +98,30 @@ fn shown(account: &TelegramAccount, nano: &Nano, card: &TelegramCard, run: &Run,
         return replies::message(account.telegram_id, &short);
     }
 
+    let takeover = wants_takeover(asked);
+    let done = if takeover { "I’m done" } else { "Allow once" };
+
+    if asked.iter().any(is_takeover) {
+        text.push(&format!(
+            "\n\nTake control in the app and do your part before you press “{done}”: {}",
+            chat_address(nano)
+        ));
+    }
+
+    let (yes, no) = if takeover { (done, "Skip") } else { (done, "Deny") };
     let mut body = replies::message(account.telegram_id, &text);
-    body["reply_markup"] = buttons(&[
-        ("Allow once", format!("a:{}", card.token)),
-        ("Deny", format!("d:{}", card.token)),
-    ]);
+    body["reply_markup"] = buttons(&[(yes, format!("a:{}", card.token)), (no, format!("d:{}", card.token))]);
 
     body
+}
+
+/// Whether all it waits for is that its owner uses its browser, as in `resources/js/lib/screen.ts`.
+fn wants_takeover(asked: &[Question]) -> bool {
+    !asked.is_empty() && asked.iter().all(is_takeover)
+}
+
+fn is_takeover(question: &Question) -> bool {
+    question.tool == "request_takeover"
 }
 
 fn describe(nano: &Nano, asked: &[Question]) -> Rich {
@@ -114,11 +131,19 @@ fn describe(nano: &Nano, asked: &[Question]) -> Rich {
     for question in asked {
         text.push("\n\n");
         text.push(&name(question));
+        text.push(&who_else(question));
 
         if let Some(entry) = &question.entry {
             let place = if entry.shared { "Shared memory" } else { "Its memory" };
             text.push(&format!("\n{place} says now:\n"));
             text.push_block(&reveal(&entry.text));
+        }
+
+        if let Some(skill) = &question.skill {
+            let now = json!({ "description": skill.description, "steps": skill.steps });
+            text.push("\nThe skill says now:\n");
+            text.push_block(&readable(&now));
+            text.push("\nIt would change to:");
         }
 
         let inputs = readable(&question.arguments);
@@ -159,15 +184,33 @@ pub fn name(question: &Question) -> String {
         "open_page" => "Open a web page",
         "click" => "Click on a web page",
         "type_text" => "Type on a web page",
+        "request_takeover" => "Needs you in its browser",
         "remember" => "Save to memory",
         "correct_memory" => "Correct memory",
         "forget_memory" => "Delete from memory",
         "create_routine" => "Set up a routine",
         "change_routine" => "Change a routine",
         "delete_routine" => "Delete a routine",
+        "use_skill" => "Load a skill",
+        "save_skill" if question.arguments["shared"] == true => "Save a skill for all your nanos",
+        "save_skill" => "Save a skill for itself",
+        "change_skill" => "Change a skill",
         other => return format!("Use {}", reveal(other)),
     }
     .to_owned()
+}
+
+/// Who else gets a change to a skill, as `whoElse` in `resources/js/lib/skills.ts` says it.
+fn who_else(question: &Question) -> String {
+    match &question.skill {
+        Some(skill) if skill.shared => " for all your nanos".to_owned(),
+        Some(skill) if !skill.also.is_empty() => {
+            let others: Vec<_> = skill.also.iter().map(|name| reveal(name)).collect();
+
+            format!(", also used by {}", others.join(", "))
+        }
+        _ => String::new(),
+    }
 }
 
 /// Every input as `name: value`, as `readable` in `resources/js/lib/tools.ts` writes them.
@@ -239,10 +282,12 @@ pub async fn press(account: &TelegramAccount, action: &str, token: &str) -> lara
         return Ok(Pressed::Shown);
     }
 
-    let (answer, label) = if action == "a" {
-        (Answer::Once, "Allowed once")
-    } else {
-        (Answer::No, "Denied")
+    let takeover = wants_takeover(&questions(&run, &nano).await?);
+    let (answer, label) = match (action, takeover) {
+        ("a", true) => (Answer::Once, "Done"),
+        ("a", false) => (Answer::Once, "Allowed once"),
+        (_, true) => (Answer::No, "Skipped"),
+        (_, false) => (Answer::No, "Denied"),
     };
 
     if !runs::record_answer(&nano, card.message_id, &card.calls, answer).await? {

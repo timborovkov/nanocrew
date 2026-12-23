@@ -48,7 +48,11 @@ export default function Message({ from, text, heading, note, children }: Props) 
                     />
                 )}
             </div>
-            {note && <p className="mt-1 text-right text-label text-muted-foreground">{note}</p>}
+            {note && (
+                <p className="mt-1 text-right text-label wrap-anywhere text-muted-foreground">
+                    {note}
+                </p>
+            )}
         </article>
     );
 }

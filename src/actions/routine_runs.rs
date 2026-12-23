@@ -271,6 +271,7 @@ pub async fn stop(routine: &Routine) -> laravel::Result<()> {
 
 /// Answer for the owner when a routine has waited too long. What it asked for isn't done.
 pub async fn expire_approvals() -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
     let late = Run::query()
         .filter(Run::status.eq(RunStatus::Waiting))
         .filter(Run::trigger.eq(Trigger::Routine))
@@ -279,6 +280,11 @@ pub async fn expire_approvals() -> laravel::Result<()> {
         .await?;
 
     for run in late {
+        // They may be doing what it asked for right now, in its browser...
+        if runner.is_active(run.nano_id) {
+            continue;
+        }
+
         // The owner may have answered a moment ago...
         let expired = Run::query()
             .filter(Run::id.eq(run.id))

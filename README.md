@@ -11,12 +11,14 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - See what's on a nano's computer: browse, preview, upload, download and delete its files, or stop and reset it
 - Nanos can browse the web in their own container, once you [turn that on](#give-nanos-a-browser)
 - Nanos ask before they run a command, change a file or use the web. You can let a model check instead, turn asking off, and always allow, always ask about or block a tool or a site
-- Once a nano has read something from outside, such as a web page or a file, what it saves to memory and the routines it sets up are checked first
+- Once a nano has read something from outside, such as a web page or a file, what it saves to memory, and the routines and skills it writes, are checked first
 - Nanos remember facts between chats, on their own or shared by the whole crew, and you can edit what they remember
 - Archive a nano you don't need now, and restore it later with everything it had
 - A nano keeps working if you close the tab, and picks up again if the server restarts
 - Send more messages while it works and it reads them at its next step, or stop it
 - Give a nano routines: work it does on a schedule, or when another app calls a webhook. Set them up yourself or ask in the chat
+- Nanos make pages: reports, dashboards and status boards that they keep up to date, also from a routine. Go back to an older version, print one, or share it with a link that you can turn off
+- Write skills: steps for a kind of task, with files if you like. Nanos load one when it fits, or you pick one with `/`. Ask a nano to save what it just did as a skill, or add one from a public GitHub repository after reading all of it
 - Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
 - Connect other services through MCP servers, such as GitHub, Linear and Notion. Choose which nanos may use them, and when they ask you first
@@ -71,7 +73,7 @@ Then set `SANDBOX_IMAGE=nanocrew-computer` in `.env` and restart. Rebuild it now
 
 ### Behind a reverse proxy
 
-If nginx, Caddy or a load balancer sits in front, set `TRUSTED_PROXIES` in `.env` to its address or network, like `127.0.0.1` or `10.0.0.0/8`, with commas between several. Without it, everyone seems to come from the same address, so one person guessing webhook keys counts for all who guess. List only your own proxies, because Nanocrew believes what they say about where a request comes from. `*` trusts whatever connects, so use it only if nothing else can reach the port.
+If nginx, Caddy or a load balancer sits in front, set `TRUSTED_PROXIES` in `.env` to its address or network, like `127.0.0.1` or `10.0.0.0/8`, with commas between several. Without it, everyone seems to come from the same address, so one person guessing webhook keys counts for all who guess, and visits to shared pages have no limit. List only your own proxies, because Nanocrew believes what they say about where a request comes from. `*` trusts whatever connects, so use it only if nothing else can reach the port.
 
 ### Update it
 
@@ -79,7 +81,7 @@ Only one server can use a database at a time. A new one waits up to 30 seconds f
 
 ### Telegram
 
-Whoever has the first account sets it up in Settings, under Messaging, with a token from Telegram's @BotFather. Everyone on the install then links their own Telegram account there with a code.
+Whoever has the first account sets it up in Settings, under Messaging, with a token from Telegram's @BotFather. Everyone on the install then links their own Telegram account there with a code. Start a message there with `/` and a skill's name to use that skill, as in the app.
 
 The server asks Telegram for messages, so it needs no public address. If it has one, and `APP_URL` starts with `https://`, Telegram can call it instead. Use a bot for one install only.
 
@@ -97,6 +99,10 @@ SANDBOX_NETWORK=bridge
 SANDBOX_MEMORY=1g
 ```
 
+While the browser is open, you can watch it live in a nano's Computer panel. Take control to use it yourself, and hand it back when you're done. The nano waits meanwhile. It can also ask you to step in, for example to sign in or to solve a CAPTCHA. Your part isn't seen by its model, but what's on the page afterwards is.
+
+The browser stays signed in, also after the computer slept or stopped. Resetting the computer signs it out everywhere.
+
 This gives every command a nano runs internet access too, not only the browser. `nanocrew-computer` replaces the old `nanocrew-browser` image, which is no longer updated.
 
 A computer is replaced when its image or settings change, and once after upgrading to this version. Files in `/workspace` are kept, but anything a nano installed elsewhere is lost.
@@ -109,7 +115,7 @@ Known limit: a page can lay an invisible frame from another site over its own bu
 
 Settings, under Computers, says where every nano on the install has its computer: in Docker on this machine, which is the default and costs nothing extra, or at a provider. Only the first account sees that page. Until something is chosen there, the server's configuration decides.
 
-After a switch, nanos start with empty computers, and the old ones are stopped but kept, so you can switch back. "Bring files over" copies each workspace to the new computer, up to 5 GB each. What was installed outside `/workspace` stays behind. Remove the old computers on the same page when you don't need them. A provider may charge for them until then.
+After a switch, nanos start with empty computers, and the old ones are stopped but kept, so you can switch back. "Bring files over" copies each workspace to the new computer, up to 5 GB each. What was installed outside `/workspace` stays behind, and so does what the browser is signed in to. Remove the old computers on the same page when you don't need them. A provider may charge for them until then.
 
 Another engine works if it comes with a `docker` command, like Podman with its `podman-docker` package. That was tried with Podman 4.9 as root, but not with rootless Podman.
 
@@ -159,11 +165,14 @@ A nano keeps the version of `SANDBOX_IMAGE` its sandbox first downloaded. For a 
 Nanos run commands a model wrote, so treat this as software for you and people you trust.
 
 - Containers start with no network, no Linux capabilities, and memory, CPU and process limits. `SANDBOX_NETWORK=bridge` gives them internet access. A nano can then also reach the machine it runs on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. Block those with firewall rules on the host, in Docker's `DOCKER-USER` chain and in `INPUT`, before you turn this on somewhere that matters.
-- Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking. On Never ask, what it saves to memory and the routines it sets up aren't checked either, so a page could plant something there for later chats and, through shared memory, for your other nanos. Such memories are marked on the Memory page, and such routines in their panel, until you keep, edit or delete them.
+- Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee, so think twice before letting a nano with internet access work without asking. On Never ask, what it saves to memory, and the routines and skills it writes, aren't checked either, so a page could plant something there for later chats and, through shared memory and skills, for your other nanos. Such memories are marked on the Memory page, such routines in their panel, and such skills in Settings, until you keep, edit or delete them.
 - On Auto a model decides, and it can be wrong. It asks you when it isn't sure, fails or takes too long.
-- Blocking a site covers the sites under it too. The nano's browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page and signs it out of the sites it was signed in to. A command can still reach it when the container has internet access.
+- Blocking a site covers the sites under it too. The nano's browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page, and can sign it out of some sites. A command can still reach it when the container has internet access.
+- A nano can use every site its browser is signed in to, and so can the commands it runs. On Never ask, nothing asks you first. Sign in only where you'd let it work, with an account made for it if you can.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
-- Connected services can read what a nano sends them, and what they send back is written by others. It's marked as untrusted, like web pages. A tool that's new or that changed asks you again, whatever you allowed before. What tools say about themselves is written by others too, so read it on the connection's page. Until you've looked at a tool as it is now, a nano that has it also asks before it saves to memory or sets up a routine on Ask, and the checking model looks at it on Auto.
+- A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.
+- Connected services can read what a nano sends them, and what they send back is written by others. It's marked as untrusted, like web pages. A tool that's new or that changed asks you again, whatever you allowed before. What tools say about themselves is written by others too, so read it on the connection's page. Until you've looked at a tool as it is now, a nano that has it also asks before it saves to memory or writes a routine or skill on Ask, and the checking model looks at it on Auto.
+- Only you can share a page. Its link shows the version you shared, until you share another one or choose to keep it up to date. Then whatever the nano saves is public at once, before you see it. Anyone who gets the link can read the page, so turn it off when you’re done.
 - Connections only go to addresses on the internet. To let the first account use a server on your own network, set `CONNECTIONS_ON_OWN_NETWORK=true` in `.env`.
 - Signing in to a service sends you back to `APP_URL`, so set that to the address you open Nanocrew at.
 - What you and your nanos write in Telegram goes through Telegram's servers, where it isn't end-to-end encrypted. Whoever can open your Telegram can write to your nanos and answer their questions, so lock it and unlink it if you lose a device. What you forward there counts as a stranger's words. Files you send yourself count as yours, so say so or forward them if they aren't.

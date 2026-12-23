@@ -19,7 +19,7 @@ use laravel::task;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::{OwnedMutexGuard, oneshot, watch};
 use tokio::time::{Instant, sleep};
 
@@ -54,7 +54,7 @@ const AWAKE_FOR: Duration = Duration::from_mins(1);
 /// E2B says something at least this often while a command is quiet.
 const PING_SECONDS: u64 = 50;
 const QUIET_FOR: Duration = Duration::from_secs(PING_SECONDS * 2);
-const INPUT_PART_BYTES: u64 = 1024 * 1024;
+const INPUT_PART_BYTES: usize = 1024 * 1024;
 /// How long a command that stopped taking its input has to say why.
 const LAST_WORDS: Duration = Duration::from_secs(5);
 
@@ -776,12 +776,7 @@ impl Call {
         started.wait_for(|started| *started).await.map_err(unavailable)?;
 
         loop {
-            let mut part = Vec::new();
-            (&mut input)
-                .take(INPUT_PART_BYTES)
-                .read_to_end(&mut part)
-                .await
-                .map_err(unavailable)?;
+            let part = input.next(INPUT_PART_BYTES).await?;
 
             if part.is_empty() {
                 return self.send("CloseStdin", json!({})).await;
@@ -865,7 +860,7 @@ mod tests {
         };
         let (_starting, started) = watch::channel(true);
 
-        call.feed(Box::pin(Cursor::new(bytes.clone())), started)
+        call.feed(Input::Whole(Box::pin(Cursor::new(bytes.clone()))), started)
             .await
             .expect("it's taken");
 

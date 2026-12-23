@@ -561,7 +561,7 @@ async fn a_command_says_both_what_it_prints_and_how_it_ended(_app: Application) 
 
     // What `run` asks before the command itself: the image, and the container...
     e2b.say(&[started(), output("sha256:abc {}\n"), end(0)]);
-    e2b.say(&[started(), output("true sha256:abc none 512m 1\n"), end(0)]);
+    e2b.say(&[started(), output("true sha256:abc none 512m 1 profile\n"), end(0)]);
     e2b.say(&[
         started(),
         output("one "),
@@ -600,7 +600,7 @@ async fn a_command_is_never_run_again_after_a_lost_connection(_app: Application)
         sandbox.start("nano-1").await?;
         let before = e2b.account().scripts.len();
         e2b.say(&[started(), output("sha256:abc {}\n"), end(0)]);
-        e2b.say(&[started(), output("true sha256:abc none 512m 1\n"), end(0)]);
+        e2b.say(&[started(), output("true sha256:abc none 512m 1 profile\n"), end(0)]);
         e2b.say(&[said]);
 
         let error = sandbox
