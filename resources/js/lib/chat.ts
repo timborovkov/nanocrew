@@ -6,7 +6,7 @@ export function currentEntries(
     chat: Pick<Chat, 'entries' | 'draft'>,
     streamed: Draft | undefined,
 ): Entry[] {
-    const draft = streamed && streamed.version > chat.draft.version ? streamed : chat.draft;
+    const draft = newestDraft(chat.draft, streamed);
     const drafted = matchDrafted(chat.entries, draft.tools);
     const saved = new Set([...drafted.values()].map(({ id }) => id));
 
@@ -42,6 +42,10 @@ export function currentEntries(
     }
 
     return entries;
+}
+
+export function newestDraft(loaded: Draft, streamed: Draft | undefined): Draft {
+    return streamed && streamed.version > loaded.version ? streamed : loaded;
 }
 
 /**

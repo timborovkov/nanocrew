@@ -43,7 +43,11 @@ const card = (messageId: number, ...ids: string[]): Card => ({
     errand: null,
 });
 
-const work = (status: Work['status'], worked = 12_000): Work => ({ status, worked_ms: worked });
+const work = (status: Work['status'], worked = 12_000): Work => ({
+    status,
+    worked_ms: worked,
+    may_pass: false,
+});
 
 const lines = (entries: Entry[], options: Partial<Parameters<typeof linesOf>[1]> = {}): Line[] =>
     linesOf(entries, {

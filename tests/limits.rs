@@ -979,6 +979,102 @@ async fn words_that_broke_off_at_the_limit_show_in_a_group(app: Application) -> 
     Ok(())
 }
 
+/// What a group shows of Ada after an answer that broke off, to a message for her or for everyone.
+async fn group_after(app: &Application, message: &str, text: &str) -> laravel::Result<Value> {
+    let (user, ada) = nano(true).await?;
+    let scout = scout(&user).await?;
+    connect(&user, &ada).await?;
+    app.swap(Sandbox::fake());
+    let group = groups::start(ada.space_id, &user, "Launch", &[ada.id, scout.id])
+        .await?
+        .expect("a group");
+    let mut answer = says(text);
+    answer.truncate(4);
+    let (_provider, _) = provider(vec![answer]);
+    // Only Ada gets to it...
+    let _held = laravel::resolve::<Runner>().await?.reserve(scout.id);
+
+    groups::post(&group, &user, message, &[]).await?.expect("sent");
+    settle(&ada).await?;
+
+    Ok(serde_json::to_value(group_chats::load(&group, &user).await?)?)
+}
+
+#[laravel::test]
+async fn a_pass_that_broke_off_is_nothing_a_nano_said(app: Application) -> laravel::Result<()> {
+    let said = |shown: &Value, text: &str| {
+        let lines = shown["lines"].as_array().expect("lines").clone();
+
+        lines
+            .iter()
+            .any(|line| line["by"] == "assistant" && line["text"] == text)
+    };
+
+    for text in ["NO_RESPONSE", "NO_RESP", "NO", "**NO_", "_NO_RESPONSE_", "NO_RESPONSE_"] {
+        let shown = group_after(&app, "Anything to add?", text).await?;
+
+        assert!(!said(&shown, text), "{text}: {}", shown["lines"]);
+        assert!(shown["members"][0]["error"].is_string(), "{text}");
+    }
+
+    for text in ["42", "1,250.75", "3. ", "👍", "NO way", "NO_RESPONSE is all I got"] {
+        let shown = group_after(&app, "Anything to add?", text).await?;
+
+        assert!(said(&shown, text), "{text}: {}", shown["lines"]);
+    }
+
+    // Asked by name, it has to answer...
+    for text in ["42", "NO", "👍"] {
+        let shown = group_after(&app, "@Ada is it done?", text).await?;
+
+        assert!(said(&shown, text), "{text}: {}", shown["lines"]);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn why_a_nano_failed_is_not_for_the_one_that_asked(app: Application) -> laravel::Result<()> {
+    let (user, ada) = nano(true).await?;
+    let scout = scout(&user).await?;
+    connect(&user, &ada).await?;
+    connect(&user, &scout).await?;
+    app.swap(Sandbox::fake());
+    let mut broken = says("");
+    broken.truncate(1);
+    let (_provider, requests) = provider(vec![
+        calls(0, "ask_nano", &json!({ "id": scout.id, "request": "Sort the files" })),
+        says("I asked Scout."),
+        broken,
+        says("Scout couldn't do it."),
+        says("I don't know why."),
+    ]);
+
+    ask(&ada, &scout).await?;
+    runs::enqueue(&ada, owner(&ada).await?, Trigger::Message, "Why not?").await?;
+    settle(&ada).await?;
+
+    let shown = serde_json::to_value(chats::load(&ada, &user).await?)?;
+    let exchange = &shown["teamwork"]["exchanges"][0];
+    let why = exchange["problem"].as_str().expect("a reason");
+    let requests = requests.lock().expect("lock").clone();
+    assert_eq!(requests.len(), 5);
+
+    // Someone else in the space isn't told either...
+    let ben = User::factory().create().await?;
+    join(&ben, ada.space_id).await?;
+    let others = serde_json::to_value(chats::load(&ada, &ben).await?)?;
+    assert_eq!(others["teamwork"]["exchanges"][0]["problem"], Value::Null);
+    assert!(!others.to_string().contains(why), "{others}");
+
+    for request in &requests[3..] {
+        assert!(request.to_string().contains("Scout couldn't finish."));
+        assert!(!request.to_string().contains(why), "{why}");
+    }
+
+    Ok(())
+}
+
 /// Have Ada ask Scout for something, and wait until Ada has read what came back.
 async fn ask(ada: &Nano, scout: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;

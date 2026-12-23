@@ -283,6 +283,8 @@ export interface Exchange {
     status: 'open' | 'answered' | 'failed' | 'stopped';
     request: string;
     answer: string | null;
+    /** Why it failed, which the nano that asked isn't told. */
+    problem: string | null;
 }
 
 /** A short-lived copy of a nano that does one part of a job. */
@@ -333,6 +335,8 @@ export interface Work {
     status: 'queued' | 'running' | 'waiting' | 'steered' | 'completed' | 'failed' | 'stopped';
     /** Without the time it waited for an answer. */
     worked_ms: number;
+    /** Whether the nano may leave a group's message to the others. */
+    may_pass: boolean;
 }
 
 /** Part of a chat that `Chat` leaves out, around one message. */

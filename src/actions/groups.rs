@@ -534,6 +534,14 @@ fn is_pass(text: &str) -> bool {
     text.trim_matches(|character: char| !character.is_alphanumeric()) == PASS
 }
 
+/// Whether words that broke off are a pass, or were on their way to one. Only ask it about a run that
+/// may pass. `isPassing` on the page has the same rule, for what's still being written.
+pub fn may_be_a_pass(text: &str) -> bool {
+    let started = text.trim_start_matches(|character: char| character.is_whitespace() || "*_`~#>".contains(character));
+
+    is_pass(text) || (!started.is_empty() && PASS.starts_with(started))
+}
+
 /// Mark a run by what it's about to read from the others in its group. Call it before `told`.
 pub async fn hear(run: &mut Run, nano: &Nano) -> laravel::Result<()> {
     for message in missed(run, nano).await? {

@@ -9,6 +9,8 @@ export interface ExchangePart {
     text: string;
     /** What became of it, in a word. */
     status: string;
+    /** Why there's no answer, if something went wrong. */
+    problem?: string | null;
 }
 
 const BECAME = { open: 'waiting', answered: 'done', stopped: 'stopped', failed: 'failed' };
@@ -38,7 +40,8 @@ export function exchangeIn(entry: Entry, exchanges: Exchange[]): ExchangePart | 
         return undefined;
     }
 
-    const { asker_name, asker_id, asked_name, asked_id, request, answer, status } = received;
+    const { asker_name, asker_id, asked_name, asked_id, request, answer, status, problem } =
+        received;
     const isAnswer = entry.trigger === 'answer';
 
     return {
@@ -47,6 +50,7 @@ export function exchangeIn(entry: Entry, exchanges: Exchange[]): ExchangePart | 
         nanoId: isAnswer ? asked_id : asker_id,
         text: isAnswer ? (answer ?? `${asked_name} couldn’t answer.`) : request,
         status: BECAME[status],
+        problem: isAnswer ? problem : null,
     };
 }
 

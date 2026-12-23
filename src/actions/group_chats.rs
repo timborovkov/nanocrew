@@ -92,7 +92,7 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
     let mut skills = Vec::new();
     let mut seated = Vec::new();
     let mut nanos = Vec::new();
-    let (mut exchange_ids, mut calls, mut run_ids) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut exchange_ids, mut calls, mut runs) = (Vec::new(), Vec::new(), HashMap::new());
 
     for (seat, nano) in groups::members(group).await? {
         let here = Nano {
@@ -117,13 +117,20 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
             .map(|writer| writer.name.clone());
         let (error, note) = chats::how_it_went(latest, other);
 
-        run_ids.extend(here_ids);
+        let shown = Run::query()
+            .filter(Run::group_id.eq(group.id))
+            .filter(Run::id.is_in(here_ids))
+            .get()
+            .await?;
+        let may_pass = shown.iter().filter(|run| run.may_pass).map(|run| run.id).collect();
+
+        runs.extend(shown.into_iter().map(|run| (run.id, Work::from(run))));
         exchange_ids.extend(transcript.exchange_ids());
         calls.extend(transcript.helper_calls());
         skills.extend(transcript.picked_skills());
         timeline.extend(
             transcript
-                .steps(viewer, &writers)
+                .steps(viewer, &writers, &may_pass)
                 .into_iter()
                 .filter(|(at, _)| start.is_some_and(|start| *at >= start))
                 .map(|(at, entry)| {
@@ -164,14 +171,8 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
 
     let nano_ids = nanos.iter().map(|nano| nano.id).collect();
 
-    let runs = Run::query()
-        .filter(Run::group_id.eq(group.id))
-        .filter(Run::id.is_in(run_ids))
-        .get()
-        .await?;
-
     Ok(GroupChat {
-        runs: runs.into_iter().map(|run| (run.id, Work::from(run))).collect(),
+        runs,
         lines: timeline.into_iter().map(|(_, _, line)| line).collect(),
         members: seated,
         teamwork: Teamwork::load(&nanos.iter().collect::<Vec<_>>(), Some(group.id), exchange_ids, viewer).await?,
