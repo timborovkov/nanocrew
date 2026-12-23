@@ -535,8 +535,8 @@ async fn a_page_that_moves_on_never_gets_another_ones_address() -> laravel::Resu
 
     let never_still = sandbox.open_page(&name, "http://one.localhost:8000/0").await;
     let (mut pages, mut images) = (Vec::new(), Vec::new());
-    pages.extend(sandbox.open_page(&name, "http://one.localhost:8000/90").await.ok());
-    for _ in 0..6 {
+    pages.extend(sandbox.open_page(&name, "http://one.localhost:8000/300").await.ok());
+    for _ in 0..12 {
         pages.extend(sandbox.read_page(&name).await.ok());
         images.extend(sandbox.screenshot(&name).await.ok());
     }

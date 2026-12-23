@@ -55,8 +55,16 @@ const PATIENCE: Duration = Duration::from_secs(4);
 const SETTLED_PATIENCE: Duration = Duration::from_secs(1);
 /// How often a page that moves on while it's read gets another chance.
 const READS: usize = 3;
+/// When the open page's document began. A page can lead to another one and back while it's looked at, so
+/// the same address before and after isn't enough to tell that it stayed.
+const BEGAN: &str = "performance.timeOrigin";
 /// Read in one go, so all of it is from the same page, even if that page is about to move on.
-const WORDS: &str = "({ url: location.href, title: document.title, text: document.body?.innerText ?? '' })";
+const WORDS: &str = "({
+    began: performance.timeOrigin,
+    url: location.href,
+    title: document.title,
+    text: document.body?.innerText ?? '',
+})";
 const EMPTY: &str = "This page is empty. The site may need a login, block automated browsers, or be slow. \
                      Try another source, or read it again.";
 const MOVED: &str = "nanocrew: moved";
@@ -119,6 +127,11 @@ impl Answer {
             .unwrap_or_default()
             .to_owned()
     }
+
+    /// What a script on the page came to.
+    fn value(&self) -> Option<&Value> {
+        self.result.as_ref().map(|result| &result["result"])
+    }
 }
 
 impl Sandbox {
@@ -171,6 +184,7 @@ impl Sandbox {
                 json!(["dialog", "dismiss"]),
                 json!(["eval", settle]),
                 json!(["get", "url"]),
+                json!(["eval", BEGAN]),
                 json!(["snapshot", "-i"]),
                 json!(["eval", WORDS]),
                 json!(["get", "url"]),
@@ -184,12 +198,12 @@ impl Sandbox {
             // It had its time to load, so from now on it only has to hold still...
             patience = SETTLED_PATIENCE;
 
-            let [dialog, _, settled, before, controls, words, after] = answers.as_slice() else {
+            let [dialog, _, settled, before, began, controls, words, after] = answers.as_slice() else {
                 return Err(unavailable("the browser gave half an answer"));
             };
 
             let address = before.text("url");
-            let words = words.result.as_ref().map(|result| &result["result"]);
+            let words = words.value();
             let word = |field: &str| words.and_then(|words| words[field].as_str()).unwrap_or_default();
             let message = shorten(&dialog.text("message"), MAX_LINE_CHARS);
             dismissed = dismissed.or(Some(message).filter(|message| !message.is_empty()));
@@ -204,7 +218,8 @@ impl Sandbox {
             }
 
             // Otherwise what was read may belong to another site than the address...
-            if word("url") == address && after.text("url") == address {
+            let stayed = began.value().is_some() && began.value() == words.map(|words| &words["began"]);
+            if stayed && word("url") == address && after.text("url") == address {
                 let controls = controls.text("snapshot");
                 let text = word("text");
                 let is_empty = text.trim().is_empty() && !controls.contains("ref=");
@@ -342,7 +357,9 @@ impl Sandbox {
     async fn take_screenshot(&self, name: &str) -> laravel::Result<String> {
         let look = [
             json!(["get", "url"]),
+            json!(["eval", BEGAN]),
             json!(["screenshot", "/home/browser/page.jpg"]),
+            json!(["eval", BEGAN]),
             json!(["get", "url"]),
         ];
 
@@ -350,7 +367,9 @@ impl Sandbox {
             let answers = self.act(name, &look).await?;
             let address = answers[0].text("url");
 
-            if !address.is_empty() && answers[2].text("url") == address {
+            let stayed = answers[1].value().is_some() && answers[1].value() == answers[3].value();
+
+            if stayed && !address.is_empty() && answers[4].text("url") == address {
                 return Ok(address);
             }
         }
