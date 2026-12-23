@@ -173,6 +173,7 @@ async fn each_step_finds_everything_before_it_in_the_cache(app: Application) -> 
 
     for step in 1..4 {
         let before = marked(&requests[step - 1]).pop().expect("a mark");
+        assert!(requests[step - 1]["cache_control"].is_object(), "the end isn't marked");
         assert_eq!(kept(&requests[..step], &requests[step]), before.len(), "step {step}");
     }
 
@@ -279,6 +280,7 @@ async fn a_check_on_the_way_changes_nothing_before_it(app: Application) -> larav
     assert_eq!(requests.len(), 26);
     for step in 1..requests.len() {
         let before = marked(&requests[step - 1]).pop().expect("a mark");
+        assert!(requests[step - 1]["cache_control"].is_object(), "the end isn't marked");
         assert_eq!(kept(&requests[..step], &requests[step]), before.len(), "step {step}");
     }
 
