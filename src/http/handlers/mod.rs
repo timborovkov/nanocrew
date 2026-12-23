@@ -34,6 +34,7 @@ pub mod telegram_bots;
 pub mod telegram_codes;
 pub mod timezones;
 pub mod uploads;
+pub mod usage;
 pub mod vouches;
 pub mod watches;
 pub mod webhooks;

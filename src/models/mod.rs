@@ -12,6 +12,7 @@ pub mod schedule;
 pub mod screenshot;
 pub mod telegram;
 pub mod upload;
+pub mod usage_record;
 pub mod user;
 
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
@@ -30,4 +31,5 @@ pub use telegram::{
     TelegramAccount, TelegramBot, TelegramBotPolicy, TelegramCard, TelegramCode, TelegramOutgoing, TelegramRequest,
 };
 pub use upload::Upload;
+pub use usage_record::{Purpose, UsageRecord};
 pub use user::User;

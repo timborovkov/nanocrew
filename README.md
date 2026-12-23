@@ -23,6 +23,7 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Connect other services through MCP servers, such as GitHub, Linear and Notion. Choose which nanos may use them, and when they ask you first
 - Write to your nanos from [Telegram](#telegram), with files, and answer what they ask there
 - Get notified in your browser or in Telegram when a nano needs you, finishes something long, or a routine reports. Each nano has its own setting
+- See which models your nanos used, how many tokens, and about what it cost, and what's left on an OpenRouter key
 
 Not built yet: chats with several nanos.
 
@@ -49,6 +50,14 @@ Open <http://localhost:8000> and sign up. The first account owns the install, an
 Connect a model in Settings, under Models. For a default that everyone on the install can use, put a key in `.env` as `ANTHROPIC_API_KEY`, or change `AI_PROVIDER`. The [AI docs](https://laravel.com/rust/docs/ai) list the options.
 
 To use a ChatGPT plan, choose ChatGPT plan under Add provider and sign in. This uses OpenAI's [sign-in for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source), which is a preview. OpenAI only sends you back to `127.0.0.1`, so if Nanocrew runs on another machine, your browser ends up at a page that can't load. Copy that page's address into Nanocrew to finish. A paid or hosted service built on Nanocrew needs OpenAI's approval first.
+
+### What it costs
+
+Settings, under Usage, counts every answer from a model. It starts with this version, so earlier work isn't there. An answer that was stopped or failed halfway may be missing or only partly counted, because the provider often doesn't say what it took.
+
+Costs are estimates. Nanocrew gets the public price list from [models.dev](https://models.dev) at most once a day and keeps the price an answer got. A model that isn't on the list yet is tried again for two weeks. Your provider's bill is what counts. What a ChatGPT plan covers is shown apart from what you spend.
+
+OpenRouter tells Nanocrew what's left on a key. The other providers don't tell a normal API key, and OpenAI doesn't let other apps see what's left of a ChatGPT plan, so for those you see what your nanos used.
 
 ### Give nanos more tools
 
