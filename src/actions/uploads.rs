@@ -201,7 +201,7 @@ fn folder(nano_id: u64) -> String {
 }
 
 /// A file name that means the same thing everywhere it's shown, and can't leave its folder.
-fn safe_name(name: &str) -> String {
+pub fn safe_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let clean: String = base
         .chars()

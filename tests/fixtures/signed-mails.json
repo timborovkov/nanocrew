@@ -1,0 +1,100 @@
+[
+    {
+        "name": "rsa relaxed/relaxed",
+        "selector": "big",
+        "key": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
+        "expect": "verified",
+        "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.com;\r\n i=@example.com; q=dns/txt; s=big; t=1798055203; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=M1LGzcLfrCKoMtM/Ps8t5QcWTnHyLOGng+DmE0StDT4=;\r\n b=Up4l6ZRs9k0EomD/i5k27I+hSRgTs+INlS2it+rxLuQYn8rHxu/czdHLh2xnCIcRnU5t7\r\n OKKOucar7Y8ObZIi9qs+CyaLCd9pWbeC2BtGWHKTyvLLdS2UTXI1MqkPzSag0hYfU1rS/pf\r\n R770wk3/trbs0hqwYm/JrkRN8F5fQewv5/oTetchh/VFJqvZfe4AT5A1nkdyN43S72+W0rR\r\n WKMraTrZjnjnTB985rIp27hpL7Rpu5ZJWc1FdPn/rCPLFNrIjYc9oDk8sukPVXvB+3nxpVW\r\n sbIt/XgXaNzemYUhSPmCn5RVMQoLW3WKTEL3BEO/aCzbJbjg4A7whqW17KtA==\r\nFrom: Ada Example <ada@example.com>\r\nTo: Nano <box+ada@example.net>\r\nCc: grace@example.org\r\nSubject: A  long subject that is\r\n folded over\ttwo lines\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\nMessage-ID: <one@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello  there, \t\r\nthis line ends with spaces.   \r\n\r\n.a dot\r\n\r\n  \r\n"
+    },
+    {
+        "name": "no text relaxed/relaxed",
+        "selector": "big",
+        "key": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
+        "expect": "verified",
+        "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.com;\r\n i=@example.com; q=dns/txt; s=big; t=1798055203; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=;\r\n b=UndqOHXjP51lQQ1toglv2zBt4DvrmxenpT1qRxtBVPRbsZXhrr7eJ46YRzufi+Qta4569\r\n v0WMX+4d9rhPJb+GiIjZtIo1M4O1bMy7b7rMhCL9zkRrCayayM8cev/inAB0XexvH/tLuo/\r\n j01VajeBi1pQQcqHjbcvYn4a7TzeDO9rGnLwe7LNIdIVKJt9cz/zXBngFCmBrM+Y292z83p\r\n 8YHOMkUTPt/Yc2m8Ift1eY64PffrhZ2/ugmu9naXrA0BSgaMlCz7Hzv4aeDjgUfO2uYRtog\r\n hCOjed0qXwCkQBQ8lYdRlJlpVsKkDFsfaSRzWSJDNuf8QvF8cAiMCxXk9zrQ==\r\nFrom: ada@example.com\r\nTo: box@example.net\r\nSubject: Nothing\r\n\r\n"
+    },
+    {
+        "name": "rsa relaxed/simple",
+        "selector": "big",
+        "key": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
+        "expect": "verified",
+        "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/simple; d=example.com;\r\n i=@example.com; q=dns/txt; s=big; t=1798055203; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=D3T4P4jORbZcg2xMAhW5ezmGNPuWdDfLVQhZOigdsnM=;\r\n b=Taz/mgrHUAi5322Q1wXr+0S9TLf6iGBP483YFQBxTq/9IDp/Ee8Sd5D9JOPQHqG4QW44t\r\n ucIQAWK/XH8gb6X2bwZj2wff4f8SAS5u161dtsZp93p8NYkzCrfdKxU2Su40OSDOSt9QV5A\r\n Q77o7aa6Mx1nL6gPwm+2SB86dYoa+kBcCy0nHaCUyFGdjxrdbrxWnY/Vb6+6NrEJMU94Idt\r\n /vmRTkOjrdsM3K8rEQD9Bg7bZaRNLbdkRcB6r7x2EUgPDTaSoUtLP2mFAXeNcHpiUhxh8qN\r\n ls6gMdr/jbrTbMq7cy5j4bodGhDRK463grp5/T5Mt1sD/AHW9v0ivfkW5LXw==\r\nFrom: Ada Example <ada@example.com>\r\nTo: Nano <box+ada@example.net>\r\nCc: grace@example.org\r\nSubject: A  long subject that is\r\n folded over\ttwo lines\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\nMessage-ID: <one@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello  there, \t\r\nthis line ends with spaces.   \r\n\r\n.a dot\r\n\r\n  \r\n"
+    },
+    {
+        "name": "no text relaxed/simple",
+        "selector": "big",
+        "key": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
+        "expect": "verified",
+        "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/simple; d=example.com;\r\n i=@example.com; q=dns/txt; s=big; t=1798055203; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY=;\r\n b=frxNCaytXq6vfwv0O8lwwZAA0d+U/jNoBbq1Hyr6A62+NiG7PYydzRY5YtpR8xWGTfe/t\r\n 1g23SnnzEYutNgqxK4ZN8lZ3/YrFe24k+K+6PY0AEt8IboI1vbFx62hQXe26RBTzu3a4eOU\r\n Qyg3Y3FevwqWD7ew+6yT+oiA4/NR2Qe8NOrMaqPFJqauivH+Nga2HvzzMm+qGxan1W1t8/i\r\n 04rFIVo2omsRL6GLNeM23AQcBu/i82erT/FFzAiWRNwRA7Hr0OxZhEZ0SYEvFp4VJH4OqZd\r\n t97trlsOdzp/ithYfS+otOk4Md86LOtkR0DBfKBCPIxBWszFWR/R/5BOStPw==\r\nFrom: ada@example.com\r\nTo: box@example.net\r\nSubject: Nothing\r\n\r\n"
+    },
+    {
+        "name": "rsa simple/relaxed",
+        "selector": "big",
+        "key": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
+        "expect": "verified",
+        "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=simple/relaxed; d=example.com;\r\n i=@example.com; q=dns/txt; s=big; t=1798055203; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=M1LGzcLfrCKoMtM/Ps8t5QcWTnHyLOGng+DmE0StDT4=;\r\n b=gOHjRao0lNZeDfoZ356gHOebm3IKIhitgS608LB+zn8c7AmQ2tTXyJR7ELybw766T+FZP\r\n sd1Z5IsCl/qAQz98WTYqxS1ziTZVZ4+zF6KQLyDXEM5C2EPTWDHvuPWX7S6TLYhvQktRqmd\r\n xcgd/zELnqePPJr91ZcfoleZMTqK1UGJWfOtY3Afyt1xD9cgNbERQBkTv5p/43t42MDbL/X\r\n yE416IS8m07wTfDEHja7o/prfEaSxAT18OVGSosTEC3VoBd2yEdbZ19Un0fd+AvtvKQEWtl\r\n R28qG8Le27K8VWg/hf+F8UEzZMvmKGE5xQ9WBgiMyq6LoO5WybTzKcpou3Xg==\r\nFrom: Ada Example <ada@example.com>\r\nTo: Nano <box+ada@example.net>\r\nCc: grace@example.org\r\nSubject: A  long subject that is\r\n folded over\ttwo lines\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\nMessage-ID: <one@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello  there, \t\r\nthis line ends with spaces.   \r\n\r\n.a dot\r\n\r\n  \r\n"
+    },
+    {
+        "name": "no text simple/relaxed",
+        "selector": "big",
+        "key": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
+        "expect": "verified",
+        "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=simple/relaxed; d=example.com;\r\n i=@example.com; q=dns/txt; s=big; t=1798055203; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=;\r\n b=V2kkJMwD3laywgNUeqbXeQsWseVLl1kDNYs86oih4+4NmalZrQ8QtNlIZJRDNEIMCgK6w\r\n vGxY75hZZoCZYN+s7wCkYY9qBfbU0LCgEul4JZy6WtXShgV/GMhLCuwBEqhwlSLc/Sz+tYR\r\n GDlHDQ+nehMyh8FPsZ4ILBUSITTYqoZO6Z5Wb0NKhIQmXCvLhqwfHSk5TKy4W39DZeYrhXl\r\n 5treoHovImTgqjj+w6LQLt34Jvcxm3rwE2uLhZlXzRjm8vWT5HaR80nWRaVwVIeODZ9d0O6\r\n W3W9nCc+2NNHkF+o9+WhuwIi2as+7MeSM3/OTQvJB31BFxo2O2L26LDdjb7A==\r\nFrom: ada@example.com\r\nTo: box@example.net\r\nSubject: Nothing\r\n\r\n"
+    },
+    {
+        "name": "rsa simple/simple",
+        "selector": "big",
+        "key": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
+        "expect": "verified",
+        "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=simple/simple; d=example.com;\r\n i=@example.com; q=dns/txt; s=big; t=1798055203; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=D3T4P4jORbZcg2xMAhW5ezmGNPuWdDfLVQhZOigdsnM=;\r\n b=vvpAazyK4041Hmrmi1rqHO83+kpkmGkAAszSklFb3XHRQA0eBA2TciWQuBjJymcOHBqzH\r\n pyJgLlvLSISNgrb/IkuL2UYAxSpxZnn46Fc9RlpBLJaJ5PfvBbgN1bMFw2f9ecTZd1+31+3\r\n XMJGfv6bH5kELD4uWc/n9uNL6tc2nTAofg1TSOH48sxlCoxHWiOWTKI/AxVK15WfPn2Yd9t\r\n 5myin2qmmbqjOA2L/Wkj09sy4Myhyq43x0pKGsVRVwVVdAfZCXQVa9oyG91uwqh4yJztuXg\r\n eNtGTmLF+NwF+Ti49dtzn9vVlTMDCDTYb2yTSNn4pARh/YJuS/9zJZPmdu3w==\r\nFrom: Ada Example <ada@example.com>\r\nTo: Nano <box+ada@example.net>\r\nCc: grace@example.org\r\nSubject: A  long subject that is\r\n folded over\ttwo lines\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\nMessage-ID: <one@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello  there, \t\r\nthis line ends with spaces.   \r\n\r\n.a dot\r\n\r\n  \r\n"
+    },
+    {
+        "name": "no text simple/simple",
+        "selector": "big",
+        "key": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
+        "expect": "verified",
+        "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=simple/simple; d=example.com;\r\n i=@example.com; q=dns/txt; s=big; t=1798055203; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY=;\r\n b=sqdKIVXZwdhL4CnO23swx7R1FRCa07NPcIuuh3sdESoTtofjRE90MigpKEG29F04G2T9v\r\n J5G5UggV1EEws5zskav4+UCxycsY97Hg+PQxcy4jmi3B7BebeaMD24VcCoySQ47gyO4W0rQ\r\n If+6/2lb7DlTYbRyFP3WWmL2f06WmX3S1CYbB+PItL12Vc8Vm4kpSs9CeCk6OaWxb+VPEM1\r\n aEgKylfdCWBRW3R4HEaiR3pZGClBdYSu0/oYVMpMnaELgl/QH86sNYfxEjy+LRNBS+vrOwQ\r\n YhEhlQPCHGcHj4hKJzuPt0BIaF3lnpek9bTSiw49Ptzqrb/c1k1NKGUYSC3g==\r\nFrom: ada@example.com\r\nTo: box@example.net\r\nSubject: Nothing\r\n\r\n"
+    },
+    {
+        "name": "a key without its usual wrapping",
+        "selector": "raw",
+        "key": "p=MIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
+        "expect": "verified",
+        "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.com;\r\n i=@example.com; q=dns/txt; s=raw; t=1798055203; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=M1LGzcLfrCKoMtM/Ps8t5QcWTnHyLOGng+DmE0StDT4=;\r\n b=i3zQ4LpSphZm/qwyZkAb2b856yz3jerjinwxj/RM3ogGAQWvaN3/OuTMh8Dv1x16UYrnw\r\n Ys7uuoIifqBssaWOaBWNsUK4xHfrP2xYJaM9T/8qz53mlxQofFy8f0Vz33gPRXVW2Jj69/R\r\n pNeAA7y1C4V5qDtHsrdHkRqDGhyCheOlBBKRMeZFcAQgDzhhD3/M/8gZZrHY0HCTVfL0FcM\r\n kY94vtYGn+I5yxa/B2HeDDvZPMFpn4UPeU6c3LbB+vGx3PUH9IKFlaZhO2ziO0HeT3z8mFf\r\n zuA0yP107wCI8/vJbwG2sVhGigWa9/uxBQkn0BY2ZJ8KSjgeGWqgf109NNRA==\r\nFrom: Ada Example <ada@example.com>\r\nTo: Nano <box+ada@example.net>\r\nCc: grace@example.org\r\nSubject: A  long subject that is\r\n folded over\ttwo lines\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\nMessage-ID: <one@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello  there, \t\r\nthis line ends with spaces.   \r\n\r\n.a dot\r\n\r\n  \r\n"
+    },
+    {
+        "name": "ed25519",
+        "selector": "small",
+        "key": "v=DKIM1; k=ed25519; p=A9xQWUF3bdAyBX5gdEJzbW/NZjAC/ROAeb2YpY6QWBE=",
+        "expect": "verified",
+        "mail": "DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed; d=example.com;\r\n i=@example.com; q=dns/txt; s=small; t=1798055203; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=M1LGzcLfrCKoMtM/Ps8t5QcWTnHyLOGng+DmE0StDT4=;\r\n b=nmnNMPBlUKh5gyTUQWoGQ7TGkL81U9rgJauQoJyCxqEHDuVuRcXJu6qLNDCZy6JUegTYI\r\n 9RbS5uKdw1wxClmAQ==\r\nFrom: Ada Example <ada@example.com>\r\nTo: Nano <box+ada@example.net>\r\nCc: grace@example.org\r\nSubject: A  long subject that is\r\n folded over\ttwo lines\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\nMessage-ID: <one@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello  there, \t\r\nthis line ends with spaces.   \r\n\r\n.a dot\r\n\r\n  \r\n"
+    },
+    {
+        "name": "rsa 1024",
+        "selector": "old",
+        "key": "v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC2WepsWzz/vr3mJcQWaVPy+Obm5SocGtpmXjpgvFk1iaRzioIrkaaWVjBypHFnjPZrFBh5V1glra0Gl1EgsvNOnIVRt1jSVka+FpVbNQa4o8Os639e5uf71qqpsnJFPu0MokjV/qC5lhmJcw877n+j7fGht++2tf1y/aVFS/xxrQIDAQAB",
+        "expect": "verified",
+        "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.com;\r\n i=@example.com; q=dns/txt; s=old; t=1798055204; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=M1LGzcLfrCKoMtM/Ps8t5QcWTnHyLOGng+DmE0StDT4=;\r\n b=tbr/QQKF0t7zDTysuhoZ9mrjs00Tk0DE0HtQA5wKn7RKJcKrWnnvIuuUM/IHFFvjc+jAL\r\n 9VOPbFQYiZIltPswyXVIcOaCvE/VrVuhf3IrUW+Nbdr9QxSkYfsKrvnrsESoGY2NP8b3uDd\r\n GggzO9qO8gLMuOnCU7LIq5VrB96QXw0=\r\nFrom: Ada Example <ada@example.com>\r\nTo: Nano <box+ada@example.net>\r\nCc: grace@example.org\r\nSubject: A  long subject that is\r\n folded over\ttwo lines\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\nMessage-ID: <one@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello  there, \t\r\nthis line ends with spaces.   \r\n\r\n.a dot\r\n\r\n  \r\n"
+    },
+    {
+        "name": "rsa 512",
+        "selector": "tiny",
+        "key": "v=DKIM1; k=rsa; p=MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAKUYNCfMfdIpdeMUu3noz76han5xAyrqItQY1KMAQCpgr0v39EAtK5RzOuHyqMLbJdrN494Xy5z0o1K/LKrQrr8CAwEAAQ==",
+        "expect": "too short",
+        "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.com;\r\n i=@example.com; q=dns/txt; s=tiny; t=1798055204; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=M1LGzcLfrCKoMtM/Ps8t5QcWTnHyLOGng+DmE0StDT4=;\r\n b=dEFscYsVuC3MLCAGH5L+8ZME5p7QYvuHxTzrMtM/Ougddm884dZkMEdSCsY2I1nQX0r1q\r\n KseVwSbXTrp0Ny+Tw==\r\nFrom: Ada Example <ada@example.com>\r\nTo: Nano <box+ada@example.net>\r\nCc: grace@example.org\r\nSubject: A  long subject that is\r\n folded over\ttwo lines\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\nMessage-ID: <one@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello  there, \t\r\nthis line ends with spaces.   \r\n\r\n.a dot\r\n\r\n  \r\n"
+    },
+    {
+        "name": "rsa-sha1",
+        "selector": "big",
+        "key": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
+        "expect": "outdated",
+        "mail": "DKIM-Signature: v=1; a=rsa-sha1; c=relaxed/relaxed; d=example.com;\r\n i=@example.com; q=dns/txt; s=big; t=1798055204; h=from : to : cc :\r\n subject : date : message-id; bh=UaFqwPVg+0IViyHpj21evNh/41g=;\r\n b=WHJQJE3vNBtvLCJCJ8ewb66PjYtLNV+O5j1AQkJ/18DmumWMVSiZZ/nUE469pqJKUsPPy\r\n q1Fn1P+L7El+jKk8dEY/dIlo6mhk/OzstZ666iZRbQMA65+kECt48GuN3Mh67kwyucyIFRq\r\n G3w4+PP26vyPXlfDgidblky3jgT90wKHGfZ+1NnzZzHw+17hAbHrXrzff1k5c/c9j4Tgd9/\r\n uXswHYWJrsBDN81KngHAe7Luzxs4vGNBw/mzyuCTvBSRvCBIBUdantuGEcXIDQHWiUO1S0a\r\n E70xXdgRUiDEBQCz9u8eG2OsG0FByMEgqWEVbY8F6QiH62Z9mchuAxKWnq7A==\r\nFrom: Ada Example <ada@example.com>\r\nTo: Nano <box+ada@example.net>\r\nCc: grace@example.org\r\nSubject: A  long subject that is\r\n folded over\ttwo lines\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\nMessage-ID: <one@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello  there, \t\r\nthis line ends with spaces.   \r\n\r\n.a dot\r\n\r\n  \r\n"
+    },
+    {
+        "name": "part of the text",
+        "selector": "big",
+        "key": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
+        "expect": "partly",
+        "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.com;\r\n i=@example.com; l=53; q=dns/txt; s=big; t=1798055204; h=from : to : cc\r\n : subject : date : message-id;\r\n bh=M1LGzcLfrCKoMtM/Ps8t5QcWTnHyLOGng+DmE0StDT4=;\r\n b=wnzv3E5DH7Noq5smPTr/IjT5daOE6/73mlH1fh79UhUhY7RAPCcDA21r3OKJGrehbLfwG\r\n SMh5etX6qBAhw1T73DHoMtqDkj+/381dG/v1IsCWJGwzP7CqwbzVw2uWgJnyO95MKNIJCiU\r\n bGxokFyvbdN28vnuccOweCQWl66SHIo4802vuxm/BnxQFwjKGGN/r7pRRCXM7sa0SKhCIrv\r\n dimzenUmVCRs7k/geA0i73+R2xNMxb+WMnTPJrovYqrvyRx1sWCFjRG11wuqSVTwxYhkUc0\r\n k5+b9h/B/YrqBEPDfR8oXkUYVBChUEhlGmkd3LNNeQ0fCudNNrrhsI0w+mJg==\r\nFrom: Ada Example <ada@example.com>\r\nTo: Nano <box+ada@example.net>\r\nCc: grace@example.org\r\nSubject: A  long subject that is\r\n folded over\ttwo lines\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\nMessage-ID: <one@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello  there, \t\r\nthis line ends with spaces.   \r\n\r\n.a dot\r\n\r\n  \r\n"
+    }
+]

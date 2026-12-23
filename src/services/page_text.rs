@@ -29,6 +29,33 @@ pub struct PageText {
 /// Read a page's HTML. It goes through the page once and never builds a tree of it, so a hostile page
 /// can't make this slow or run out of stack. None if it isn't done by then.
 pub fn read(html: &str, address: &Url, until: Instant) -> Option<PageText> {
+    let Reader {
+        title, main, body, all, ..
+    } = go_through(html, address, until)?;
+    let enough = |text: &Text| text.out.len() >= MIN_CHARS;
+    let text = if enough(&main) && main.out.len() >= body.out.len() / 4 {
+        main
+    } else if enough(&body) {
+        body
+    } else {
+        all
+    };
+
+    Some(PageText {
+        title: title.out,
+        text: text.out,
+    })
+}
+
+/// Read HTML that isn't a page, such as a mail's, where every part someone would see counts. It has
+/// no address of its own, so only links with a whole one say where they lead.
+pub fn read_all(html: &str, until: Instant) -> Option<String> {
+    let nowhere = Url::parse("about:blank").ok()?;
+
+    go_through(html, &nowhere, until).map(|reader| reader.all.out)
+}
+
+fn go_through(html: &str, address: &Url, until: Instant) -> Option<Reader> {
     let mut reader = Reader {
         base: address.clone(),
         open: Vec::new(),
@@ -53,22 +80,7 @@ pub fn read(html: &str, address: &Url, until: Instant) -> Option<PageText> {
         }
     }
 
-    let Reader {
-        title, main, body, all, ..
-    } = reader;
-    let enough = |text: &Text| text.out.len() >= MIN_CHARS;
-    let text = if enough(&main) && main.out.len() >= body.out.len() / 4 {
-        main
-    } else if enough(&body) {
-        body
-    } else {
-        all
-    };
-
-    Some(PageText {
-        title: title.out,
-        text: text.out,
-    })
+    Some(reader)
 }
 
 fn tokens(html: &str) -> impl Iterator<Item = Token> {
@@ -546,6 +558,21 @@ mod tests {
         ] {
             assert_eq!(text(&format!("{hidden}<p>Seen</p>")).text, "Seen", "{hidden}");
         }
+    }
+
+    #[test]
+    fn a_mail_keeps_all_that_can_be_seen() {
+        let long = "Words and more words. ".repeat(20);
+        let html = format!(
+            "<header>Hi</header><main>{long}</main><p hidden>secret</p><footer>Bye <a href=/x>here</a> \
+             <a href=https://example.com/y>there</a></footer>"
+        );
+        let text = read_all(&html, Instant::now() + Duration::from_secs(3600)).expect("in time");
+
+        assert_eq!(
+            text,
+            format!("Hi\n{}\nBye here [there](https://example.com/y)", long.trim())
+        );
     }
 
     #[test]

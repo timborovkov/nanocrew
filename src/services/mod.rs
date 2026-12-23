@@ -11,6 +11,7 @@ pub mod feed;
 pub mod github;
 pub mod github_payload;
 pub mod hidden;
+pub mod mail;
 pub mod mcp;
 pub mod own_sites;
 pub mod page_text;
