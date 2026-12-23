@@ -23,6 +23,7 @@ import { answered } from '@/lib/replies';
 import type { Answered } from '@/lib/replies';
 import { signInsNeeded } from '@/lib/tools';
 import type { Chat, Nano, Service } from '@/lib/types';
+import { firstOfWriter } from '@/lib/writers';
 
 interface Props {
     nano: Nano;
@@ -43,6 +44,7 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
     const { entries, runs, gapsBefore, jump } = reach;
     const lines = linesOf(entries, { cards, runs, folds, opened, kept, gapsBefore });
     const headings = dayHeadings(entries);
+    const first = firstOfWriter(lines, queued, headings);
     const own = cards.filter(({ person }) => person === null);
     const passed = queued.length > 0 ? own[0] : passedCard(lines);
     const actions = {
@@ -73,7 +75,7 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
                 return (
                     <>
                         <DayHeading text={headings.get(line.key)} />
-                        <Bubble {...actions} entry={line.entry} />
+                        <Bubble {...actions} entry={line.entry} first={first.has(line.key)} />
                     </>
                 );
             case 'hidden':
@@ -135,6 +137,7 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
                         key={key}
                         name={key}
                         writer={writer}
+                        first={first.has(key)}
                         text={text}
                         files={files}
                         quote={quote}

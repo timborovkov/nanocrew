@@ -12,6 +12,8 @@ interface Props {
     text: string;
     /** Who wrote it, if that's someone else who uses the nano. */
     writer?: string | null;
+    /** Whether it starts a row of messages, apart from what's above it. */
+    first?: boolean;
     /** Above the message, such as what it belongs to. */
     heading?: ReactNode;
     /** Above the message: what it answers. */
@@ -32,6 +34,7 @@ export default function Message({
     name,
     from,
     writer,
+    first = false,
     text,
     heading,
     quote,
@@ -49,6 +52,7 @@ export default function Message({
                 writer ? `Message from ${writer}` : isOwn ? 'Your message' : 'Nano’s message'
             }
             data-from={from}
+            data-first={first || undefined}
             className={cn('chat-message group/message', isOwn && 'self-end')}
         >
             {heading && (

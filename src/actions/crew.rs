@@ -47,11 +47,16 @@ enum Status {
 
 impl Status {
     fn of(nano_id: u64, unfinished: &[Run], viewer: Person) -> Self {
-        let mut runs = unfinished.iter().filter(|run| run.nano_id == nano_id).peekable();
+        // Someone else's card doesn't keep it from working...
+        let is_own = |run: &Run| Person::from(run) == viewer;
+        let mut runs = unfinished
+            .iter()
+            .filter(|run| run.nano_id == nano_id && (run.status != RunStatus::Waiting || is_own(run)))
+            .peekable();
 
         if runs.peek().is_none() {
             Self::Ready
-        } else if runs.any(|run| run.status == RunStatus::Waiting && Person::from(run) == viewer) {
+        } else if runs.any(|run| run.status == RunStatus::Waiting) {
             Self::Waiting
         } else {
             Self::Working

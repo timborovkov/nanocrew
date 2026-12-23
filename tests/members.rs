@@ -436,7 +436,7 @@ async fn the_sidebar_only_asks_the_one_who_can_answer(app: Application) -> larav
     runs::enqueue(&nano, &ben, Trigger::Message, "Look around").await?;
     settle(&nano).await?;
 
-    for (person, status) in [(&ann, "working"), (&ben, "waiting")] {
+    for (person, status) in [(&ann, "ready"), (&ben, "waiting")] {
         app.get(format!("/nanos/{}", nano.id))
             .acting_as(person)
             .await

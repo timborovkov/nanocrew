@@ -15,6 +15,8 @@ interface Actions {
     ) => void;
     /** Go to the message with this key. */
     onJump: (key: string) => void;
+    /** Whether someone else, or something, comes right before it. */
+    first: boolean;
 }
 
 /** Something that was said, by the owner or the nano. */
@@ -120,6 +122,7 @@ interface UserBubbleProps extends Actions {
 
 export function UserBubble({
     nano,
+    first,
     name,
     writer,
     text,
@@ -136,7 +139,8 @@ export function UserBubble({
             from="owner"
             text={text}
             writer={writer}
-            heading={[writer, forwarded && 'Forwarded'].filter(Boolean).join(' · ')}
+            first={first}
+            heading={[first && writer, forwarded && 'Forwarded'].filter(Boolean).join(' · ')}
             quote={quote && <QuoteLine quote={quote} nano={nano.name} onJump={onJump} />}
             note={queued ? 'Not read yet' : undefined}
             onReply={

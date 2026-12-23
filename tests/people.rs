@@ -6,7 +6,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::routine_runs::{self, Cause};
 use app::actions::routines::{self, Author, Change, Saved};
 use app::actions::transcripts::Transcript;
-use app::actions::{approvals, chats, memories, nano_choices, nanos, routine_cards, runs, usage};
+use app::actions::{approvals, chats, crew, memories, nano_choices, nanos, routine_cards, runs, usage};
 use app::ai::{ChosenModel, NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, Effect, ModelConnection, Nano, Person, Provider, Routine, RuleKind, Run, RunStatus,
@@ -604,6 +604,10 @@ async fn only_the_one_it_works_for_sees_what_a_nano_asks(app: Application) -> la
 
     // It didn't hold up Ann. She can't answer it, and her stop leaves it alone...
     settle(&nano).await?;
+    for (person, status) in [(&ann, "ready"), (&ben, "waiting")] {
+        let crew = serde_json::to_value(crew::load(nano.space_id, person).await?)?;
+        assert_eq!(crew[0]["status"], status);
+    }
     assert_eq!(said(&nano).await?, ["Look", "Me next", "For Ann."]);
     let answer = async |person: &User| {
         app.post(format!("/nanos/{}/approvals", nano.id))
