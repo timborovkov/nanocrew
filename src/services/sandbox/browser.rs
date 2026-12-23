@@ -117,8 +117,9 @@ const READS: usize = 3;
 /// the same address before and after isn't enough to tell that it stayed.
 const BEGAN: &str = "performance.timeOrigin";
 /// The open page's address and when it began. Asked for one by one, they can be of two pages, and a page
-/// that comes and goes in between would get the address of the ones around it.
-const OPEN_NOW: &str = "[location.href, performance.timeOrigin]";
+/// that comes and goes in between would get the address of the ones around it. It's text, because for a
+/// list or an object the browser would first ask the page's own `then` what it stands for.
+const OPEN_NOW: &str = "`${location.href}\\n${performance.timeOrigin}`";
 /// Read in one go, so all of it is from the same page, even if that page is about to move on.
 const WORDS: &str = "({
     began: performance.timeOrigin,
@@ -548,7 +549,10 @@ impl Sandbox {
             let answers = self.act(name, &look).await?;
             let (before, after) = (answers[0].value(), answers[2].value());
 
-            if let Some(address) = before.filter(|_| before == after).and_then(|page| page[0].as_str()) {
+            if let Some((address, _)) = before
+                .filter(|_| before == after)
+                .and_then(|page| page.as_str()?.split_once('\n'))
+            {
                 return Ok(address.to_owned());
             }
         }
