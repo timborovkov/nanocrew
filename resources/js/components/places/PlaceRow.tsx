@@ -56,6 +56,11 @@ export default function PlaceRow({ card, current }: Props) {
         }
     }
 
+    function closeForm() {
+        setEditing(false);
+        heading.current?.focus();
+    }
+
     return (
         <li className="flex flex-col gap-3 rounded-xl border p-4">
             <div>
@@ -79,7 +84,7 @@ export default function PlaceRow({ card, current }: Props) {
                 )}
             </div>
             {editing ? (
-                <KeyForm card={card} onClose={() => setEditing(false)} />
+                <KeyForm card={card} onClose={closeForm} />
             ) : (
                 <PlaceActions
                     card={card}

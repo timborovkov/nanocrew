@@ -22,7 +22,7 @@ export default function PlaceActions({ card, current, busy, onStart, onEdit }: P
 
     return (
         <div className="flex flex-wrap gap-2">
-            {!card.chosen && usable && (
+            {!card.chosen && usable && !card.problem && (
                 <ConfirmButton
                     label="Use this"
                     title={`Use ${card.name} for every nano?`}
