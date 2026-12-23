@@ -4,27 +4,30 @@ import { createInertiaApp, router } from '@inertiajs/react';
 import AppLayout from '@/layouts/AppLayout';
 import PageLayout from '@/layouts/PageLayout';
 import SettingsLayout from '@/layouts/SettingsLayout';
+import { guardGoingBack } from '@/lib/goingBack';
 import { readRefusals } from '@/lib/refusals';
 
 readRefusals();
 
-void createInertiaApp({
-    serverHead: true,
-    progress: { color: 'var(--primary)' },
-    layout: (name) => {
-        const alone = ['Error', 'Invite', 'Pages/Shared'];
+if (guardGoingBack()) {
+    void createInertiaApp({
+        serverHead: true,
+        progress: { color: 'var(--primary)' },
+        layout: (name) => {
+            const alone = ['Error', 'Invite', 'Pages/Shared'];
 
-        if (alone.includes(name) || name.startsWith('Auth/')) {
-            return undefined;
-        }
+            if (alone.includes(name) || name.startsWith('Auth/')) {
+                return undefined;
+            }
 
-        if (name === 'Pages/Show') {
-            return PageLayout;
-        }
+            if (name === 'Pages/Show') {
+                return PageLayout;
+            }
 
-        return name.startsWith('Settings/') ? [AppLayout, SettingsLayout] : AppLayout;
-    },
-});
+            return name.startsWith('Settings/') ? [AppLayout, SettingsLayout] : AppLayout;
+        },
+    });
+}
 
 if (import.meta.env.DEV && typeof document !== 'undefined') {
     document.addEventListener('laravel:restarted', (event) => {

@@ -92,7 +92,12 @@ pub async fn receive(github_id: &str, delivery: Delivery<'_>) -> laravel::Result
         return Ok(Answer::Pong);
     }
 
-    if !routine.active || Nano::find_or_fail(routine.nano_id).await?.archived_at.is_some() {
+    // It may have just been deleted...
+    let Some(nano) = Nano::find(routine.nano_id).await? else {
+        return Ok(Answer::Refused);
+    };
+
+    if !routine.active || nano.archived_at.is_some() {
         return Ok(Answer::Paused);
     }
 
@@ -254,7 +259,7 @@ enum Kept {
     /// The same, but it only wants other events now.
     Unfit,
     Full,
-    /// Its secret has changed since it was checked.
+    /// It's gone, or its secret has changed since that was checked.
     Closed,
 }
 
@@ -279,12 +284,12 @@ async fn keep(
         .delete()
         .await?;
 
-        let latest = Routine::find_or_fail(routine_id).await?;
-
-        // It may work for someone else since a moment ago, who never gave out this secret...
-        if latest.encrypted_github_secret != routine.encrypted_github_secret {
+        // It may be gone or work for someone else since a moment ago, who never gave out this secret...
+        let latest = Routine::find(routine_id).await?;
+        let Some(latest) = latest.filter(|latest| latest.encrypted_github_secret == routine.encrypted_github_secret)
+        else {
             return Ok(Kept::Closed);
-        }
+        };
 
         // Again, because another copy may have come in at the same moment...
         if is_known(routine_id, delivery_id, signature).await? {

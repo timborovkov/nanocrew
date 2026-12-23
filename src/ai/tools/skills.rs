@@ -27,7 +27,7 @@ pub async fn use_skill(
         agent.gate.saw_outside().await?;
     }
 
-    let ready = agent.used(skills::unpack(&agent.nano, &skill).await).await?;
+    let ready = agent.used(skills::unpack(&agent.nano, &skill).await)?;
     agent.shown.add_skill(before(&skill, &ready.contents));
 
     Ok(json!({

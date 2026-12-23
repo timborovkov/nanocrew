@@ -143,11 +143,8 @@ impl NanoAgent {
     }
 
     /// What came of using its computer, without what only whoever runs the install may read.
-    pub(super) async fn used<T>(&self, result: laravel::Result<T>) -> laravel::Result<T> {
-        match result {
-            Ok(value) => Ok(value),
-            Err(error) => Err(places::told_in_chat(error, &self.nano).await),
-        }
+    pub(super) fn used<T>(&self, result: laravel::Result<T>) -> laravel::Result<T> {
+        result.map_err(places::told_in_chat)
     }
 
     /// Every tool calls this before it does anything, with whatever `Declared::of` goes by. The
@@ -228,7 +225,7 @@ async fn run_command(
 ) -> laravel::Result<Value> {
     agent.check(&call, "run_command", json!({})).await?;
 
-    let result = agent.used(sandbox.run(&agent.nano.sandbox, &command).await).await?;
+    let result = agent.used(sandbox.run(&agent.nano.sandbox, &command).await)?;
 
     Ok(json!(result))
 }

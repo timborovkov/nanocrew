@@ -54,6 +54,7 @@ impl inertia::Middleware for HandleInertiaRequests {
 
         Ok(props! {
             appName => laravel::config().app.name.clone(),
+            userId => inertia::always(user.as_ref().map(|user| user.id)),
             userName => user.map(|user| user.name),
             space => space,
             spaces => spaces,
@@ -65,11 +66,6 @@ impl inertia::Middleware for HandleInertiaRequests {
             runsInstall => runs_install,
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
         })
-    }
-
-    /// Going back must not show a space to whoever comes after someone who logged out.
-    fn configure(&self, config: inertia::Config) -> inertia::Config {
-        config.encrypt_history(true)
     }
 
     fn error_page(&self) -> Option<&str> {

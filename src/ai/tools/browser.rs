@@ -20,7 +20,7 @@ pub async fn open_page(
 
     let page = browser(agent, &sandbox).open_page(&agent.nano.sandbox, &address).await;
 
-    untrusted(agent, agent.used(page).await?)
+    untrusted(agent, agent.used(page)?)
 }
 
 /// Read the page that's open in your browser again. Lists what you can click or type in, each with
@@ -31,7 +31,7 @@ pub async fn read_page(agent: &NanoAgent, call: ToolContext, sandbox: Inject<San
 
     let page = browser(agent, &sandbox).read_page(&agent.nano.sandbox).await;
 
-    untrusted(agent, agent.used(page).await?)
+    untrusted(agent, agent.used(page)?)
 }
 
 /// Click something on the open page, then read the page again.
@@ -62,7 +62,7 @@ pub async fn click(
         .use_control(&agent.nano.sandbox, &target, Act::Click)
         .await;
 
-    untrusted(agent, agent.used(page).await?)
+    untrusted(agent, agent.used(page)?)
 }
 
 /// Type in a field on the open page, replacing what's there, then read the page again.
@@ -103,7 +103,7 @@ pub async fn type_text(
         .use_control(&agent.nano.sandbox, &target, act)
         .await;
 
-    untrusted(agent, agent.used(page).await?)
+    untrusted(agent, agent.used(page)?)
 }
 
 /// Take a screenshot of the open page for your owner. They see it in the chat. You don't, so use
@@ -116,7 +116,7 @@ pub async fn take_screenshot(agent: &NanoAgent, call: ToolContext, sandbox: Inje
         agent.gate.refuses_page(address)
     })
     .await;
-    let screenshot = agent.used(screenshot).await?;
+    let screenshot = agent.used(screenshot)?;
 
     Ok(json!({
         "screenshot": screenshot.id,

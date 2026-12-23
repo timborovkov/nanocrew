@@ -724,30 +724,28 @@ pub async fn told(error: laravel::Error, person: impl Into<Person>) -> laravel::
         return error;
     }
 
-    without_reason(error, User::runs_install(person.into().id()).await)
-}
-
-/// The same for what a nano hears and may repeat in its chat, which everyone in its space reads.
-pub async fn told_in_chat(error: laravel::Error, nano: &Nano) -> laravel::Error {
-    if error.status() != UNAVAILABLE {
-        return error;
-    }
-
-    without_reason(
-        error,
-        spaces::has_been_shared(nano.space_id).await.map(|is_shared| !is_shared),
-    )
-}
-
-fn without_reason(error: laravel::Error, may_know: laravel::Result<bool>) -> laravel::Error {
-    match may_know {
+    match User::runs_install(person.into().id()).await {
         Ok(true) => error,
-        Ok(false) => laravel::abort_with(
-            UNAVAILABLE,
-            "The computer isn't available. Whoever set up Nanocrew can see why, in the nano's Computer panel.",
-        ),
+        Ok(false) => without_reason(),
         Err(failed) => failed,
     }
+}
+
+/// The same for what a nano hears. It may repeat that to anyone who's ever in its space, so it only learns
+/// where the reason is.
+pub fn told_in_chat(error: laravel::Error) -> laravel::Error {
+    if error.status() == UNAVAILABLE {
+        without_reason()
+    } else {
+        error
+    }
+}
+
+fn without_reason() -> laravel::Error {
+    laravel::abort_with(
+        UNAVAILABLE,
+        "The computer isn't available. Whoever set up Nanocrew can see why, in the nano's Computer panel.",
+    )
 }
 
 /// What went wrong, for the owner. Our own faults are only logged.

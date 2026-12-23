@@ -127,7 +127,10 @@ pub async fn receive(webhook_id: &str, proof: Option<Proof<'_>>, body: &[u8]) ->
         return Ok(Answer::Refused);
     }
 
-    let nano = Nano::find_or_fail(routine.nano_id).await?;
+    // Its nano may have just been deleted...
+    let Some(nano) = Nano::find(routine.nano_id).await? else {
+        return Ok(Answer::Refused);
+    };
     let is_on = routine.active && nano.archived_at.is_none();
 
     // Before the limit, so events that don't matter can't hold up one that does...
@@ -144,12 +147,11 @@ pub async fn receive(webhook_id: &str, proof: Option<Proof<'_>>, body: &[u8]) ->
 
     let answer = db::transaction(async |_tx| {
         let checked = &routine.encrypted_webhook_key;
-        let routine = Routine::find_or_fail(routine.id).await?;
-
-        // It may work for someone else since a moment ago, who never gave out this key...
-        if routine.encrypted_webhook_key != *checked {
+        // It may be gone or work for someone else since a moment ago, who never gave out this key...
+        let latest = Routine::find(routine.id).await?;
+        let Some(routine) = latest.filter(|latest| latest.encrypted_webhook_key == *checked) else {
             return Ok(Answer::Refused);
-        }
+        };
 
         if let Proof::Signed { id, .. } = proof
             && is_known(&routine, id).await?

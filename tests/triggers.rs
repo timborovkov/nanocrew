@@ -1172,3 +1172,71 @@ async fn letting_more_in_after_reading_outside_is_marked(app: Application) -> la
 
     Ok(())
 }
+
+#[laravel::test]
+async fn an_event_for_a_routine_that_is_just_being_deleted_is_refused(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake().script(vec![Reply::text("Done."); 60]);
+    let (user, nano) = nano(&app).await?;
+    let mut refused = [0, 0];
+
+    // Whatever the delivery is at when the routine goes...
+    for steps in 0..60 {
+        let routine = plan(&app, &user, &nano, json!({ "kind": "daily", "time": "08:00" })).await?;
+        let webhook = open_webhook(&app, &user, &routine).await?;
+        let github = Github::open(&app, &user, &routine).await?;
+        let id = routine.id;
+        let is_github = steps % 2 == 1;
+
+        let delivery = async {
+            if is_github {
+                github.send(&app, "issues", "1", &issue(1, "Broken")).await
+            } else {
+                call(&app, &webhook, "It broke.").await
+            }
+        };
+        let deleting = async {
+            for _ in 0..steps {
+                tokio::task::yield_now().await;
+            }
+
+            db::query!("DELETE FROM routines WHERE id = {id}").delete().await
+        };
+        let (answer, deleted) = tokio::join!(delivery, deleting);
+        deleted?;
+        settle(&nano).await?;
+
+        let status = answer.status().as_u16();
+        assert!(
+            [200, 202, 401].contains(&status),
+            "{status} after {steps} steps: {}",
+            answer.text()
+        );
+        refused[usize::from(is_github)] += u32::from(status == 401);
+        app.travel(Duration::from_secs(61));
+    }
+
+    assert!(refused.iter().all(|count| *count > 0), "{refused:?}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_event_for_a_nano_that_is_gone_is_refused(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app).await?;
+    let routine = plan(&app, &user, &nano, json!({ "kind": "daily", "time": "08:00" })).await?;
+    let webhook = open_webhook(&app, &user, &routine).await?;
+    let github = Github::open(&app, &user, &routine).await?;
+
+    // As it looks to a delivery that read the routine just before both went...
+    db::query!("PRAGMA foreign_keys = OFF").statement().await?;
+    db::query!("DELETE FROM nanos WHERE id = {nano.id}").delete().await?;
+
+    call(&app, &webhook, "It broke.").await.assert_unauthorized();
+    github
+        .send(&app, "issues", "1", &issue(1, "Broken"))
+        .await
+        .assert_unauthorized();
+
+    Ok(())
+}

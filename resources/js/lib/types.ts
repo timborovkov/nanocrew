@@ -2,6 +2,8 @@
 export interface SharedProps {
     [key: string]: unknown;
     appName: string;
+    /** Missing on a page that's the same for everyone. */
+    userId?: number | null;
     userName: string | null;
     /** The one on screen. */
     space: Space;

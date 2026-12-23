@@ -21,9 +21,7 @@ pub async fn list_files(
 ) -> laravel::Result<Value> {
     agent.check(&call, "list_files", json!({})).await?;
 
-    let files = agent
-        .used(sandbox.list_files(&agent.nano.sandbox, &folder).await)
-        .await?;
+    let files = agent.used(sandbox.list_files(&agent.nano.sandbox, &folder).await)?;
 
     Ok(json!(files))
 }
@@ -64,7 +62,7 @@ pub async fn write_file(
     agent.check(&call, "write_file", json!({})).await?;
 
     let saved = sandbox.write_file(&agent.nano.sandbox, &path, content.as_bytes()).await;
-    agent.used(saved).await?;
+    agent.used(saved)?;
 
     Ok("Saved.".to_owned())
 }
@@ -103,15 +101,13 @@ pub async fn edit_file(
     let saved = sandbox
         .write_file(&agent.nano.sandbox, &path, text.replacen(&old, &new, 1).as_bytes())
         .await;
-    agent.used(saved).await?;
+    agent.used(saved)?;
 
     Ok("Saved.".to_owned())
 }
 
 async fn read_text(sandbox: &Sandbox, agent: &NanoAgent, path: &str) -> laravel::Result<String> {
-    let bytes = agent
-        .used(sandbox.read_file(&agent.nano.sandbox, path, MAX_FILE_BYTES).await)
-        .await?;
+    let bytes = agent.used(sandbox.read_file(&agent.nano.sandbox, path, MAX_FILE_BYTES).await)?;
 
     String::from_utf8(bytes).map_err(|_| laravel::abort_with(422, "That isn't a text file."))
 }

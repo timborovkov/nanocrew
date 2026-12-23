@@ -8,7 +8,7 @@ use serde_json::json;
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{bringing, github_deliveries, members, nanos, places, push, routine_runs, uploads, usage};
 use crate::config::services::{Proxies, TrustedProxies};
-use crate::http::middleware::{HandleInertiaRequests, guard_shared_pages, refuse_nanos_browser};
+use crate::http::middleware::{HandleInertiaRequests, encrypt_history, guard_shared_pages, refuse_nanos_browser};
 use crate::models::User;
 use crate::routes;
 use crate::services::addresses;
@@ -137,6 +137,7 @@ pub fn configure() -> ApplicationBuilder {
                 web.prepend(refuse_nanos_browser);
                 web.append(guard_shared_pages);
                 web.append(inertia::middleware(HandleInertiaRequests));
+                web.append(encrypt_history);
             });
         })
 }

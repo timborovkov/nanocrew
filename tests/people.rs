@@ -1690,3 +1690,37 @@ async fn helpers_use_the_key_of_whoever_asked(_app: Application) -> laravel::Res
 
     Ok(())
 }
+
+#[laravel::test]
+async fn what_was_skipped_before_a_routine_changed_hands_is_not_kept(app: Application) -> laravel::Result<()> {
+    let ann = User::factory().create().await?;
+    let ben = User::factory().create().await?;
+    let nano = Nano::factory().of(&ann).create().await?;
+    join(&ben, nano.space_id).await?;
+    let when: When = serde_json::from_value(json!({ "kind": "daily", "time": "08:00" }))?;
+    let Saved::Done(routine) = routines::add(&nano, &ann, "News", "Read the news.", &when, Author::Owner).await? else {
+        panic!("it wasn't saved");
+    };
+    routines::make_key(&routine, &ann, Door::Github).await?;
+    let before = Routine::find_or_fail(routine.id).await?;
+
+    skipped_events::record(&before, Reason::Words, Some("issues")).await?;
+    assert_eq!(skipped_events::of(&before).await?.len(), 1);
+
+    // One that was being read while Ben took it over...
+    app.post(format!("/routines/{}/owner", routine.id))
+        .acting_as(&ben)
+        .await
+        .assert_redirect();
+    let after = Routine::find_or_fail(routine.id).await?;
+    assert_eq!(after.user_id, ben.id);
+    skipped_events::record(&before, Reason::Words, Some("issues")).await?;
+    assert!(skipped_events::of(&after).await?.is_empty());
+
+    // The same for a new key of the same person...
+    routines::make_key(&after, &ben, Door::Github).await?;
+    skipped_events::record(&after, Reason::Words, Some("issues")).await?;
+    assert!(skipped_events::of(&after).await?.is_empty());
+
+    Ok(())
+}

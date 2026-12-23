@@ -224,6 +224,35 @@ async fn what_a_provider_says_is_only_for_whoever_runs_the_install(app: Applicat
 }
 
 #[laravel::test]
+async fn someone_alone_in_their_space_does_not_hear_what_a_provider_says(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let owner = User::factory().create().await?;
+    let cat = User::factory().create().await?;
+    moved(&app, &sandbox, &owner).await?;
+    let nano = Nano::factory().of(&cat).create().await?;
+    nano_choices::set_mode(&nano, &cat, Some(ApprovalMode::Never)).await?;
+    open_conversation(&nano).await?;
+    sandbox.break_down(Place::Railway, true);
+
+    let _fake = NanoAgent::fake()
+        .script([
+            Reply::call("run_command", json!({ "command": "ls" })),
+            Reply::text("It's off."),
+        ])
+        .prevent_stray_prompts();
+    let run = runs::enqueue(&nano, &cat, Trigger::Message, "List them").await?;
+    rest().await;
+
+    let run = Run::find_or_fail(run.id).await?;
+    assert_eq!(run.status, RunStatus::Completed, "{:?}", run.error);
+    let chat = serde_json::to_string(&chats::load(&nano, &cat).await?)?;
+    assert!(chat.contains("in the nano's Computer panel."), "{chat}");
+    assert!(!chat.contains("nobody answers"), "{chat}");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_copy_that_fails_says_why_and_can_be_tried_again(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let runner = laravel::resolve::<Runner>().await?;

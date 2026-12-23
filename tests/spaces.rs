@@ -79,6 +79,10 @@ async fn members_share_a_nano_and_nobody_else_sees_it(app: Application) -> larav
     // What the browser keeps for going back is unreadable once they log out...
     let page = app.get(&url).acting_as(&ann).await;
     assert!(page.text().contains(r#""encryptHistory":true"#));
+    // ...but not on a plain http address, where browsers can't do it and would show nothing at all.
+    let page = app.get(&url).header("Sec-Fetch-Site", "").acting_as(&ann).await;
+    assert!(!page.text().contains(r#""encryptHistory":true"#));
+    page.assert_inertia().equals("userId", ann.id);
 
     // Nor once the space is on its way out...
     update!(Space::query().filter(Space::id.eq(nano.space_id)) { deleted_at: Some(laravel::now().timestamp()) })
