@@ -16,7 +16,7 @@ const COLORS: Color[] = ['orange', 'teal', 'blue', 'amber', 'pink', 'green'];
 const GLYPHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
 const option =
-    'relative flex cursor-pointer items-center justify-center rounded-lg border border-transparent p-1.5 hover:bg-accent has-checked:border-ring has-checked:bg-accent has-focus-visible:ring-3 has-focus-visible:ring-ring/50';
+    'relative flex cursor-pointer items-center justify-center rounded-lg border border-transparent p-1.5 hover:bg-accent pointer-coarse:py-2 has-checked:border-ring has-checked:bg-accent has-focus-visible:ring-3 has-focus-visible:ring-ring/50';
 
 /** A colour and a face for a nano. */
 export default function LookPicker({ color, glyph, onPick }: Props) {

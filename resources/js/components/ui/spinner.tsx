@@ -1,13 +1,15 @@
-// Adapted from Rakazo (https://github.com/elie222/rakazo), Apache-2.0. Changed for Nanocrew.
-import { cn } from '@/lib/utils';
+// From shadcn/ui (https://github.com/shadcn-ui/ui), MIT. Changed for Nanocrew.
 import { Loader2Icon } from 'lucide-react';
+import type { ComponentProps } from 'react';
 
-function Spinner({ className, ...props }: React.ComponentProps<'svg'>) {
+import { cn } from '@/lib/utils';
+
+function Spinner({ className, ...props }: ComponentProps<'svg'>) {
     return (
         <Loader2Icon
             data-slot="spinner"
             role="status"
-            aria-label={'Loading'}
+            aria-label="Loading"
             className={cn('size-4 animate-spin', className)}
             {...props}
         />

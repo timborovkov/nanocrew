@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-import { imageHost, isTooMuch, refuseHuge, safeUrl, settleStreaming } from '@/lib/markdown';
+import { codeIn, imageHost, isTooMuch, refuseHuge, safeUrl, settleStreaming } from '@/lib/markdown';
 
 describe('safeUrl', () => {
     test('keeps ordinary links', () => {
@@ -96,4 +96,37 @@ describe('text that is short to write but huge to draw', () => {
         expect(read(ordinary)).not.toThrow();
         expect(isTooMuch(ordinary)).toBe(false);
     });
+});
+
+test('codeIn reads the code and its language, and never the parts of its tags', () => {
+    const read = (markdown: string) => {
+        let found = {};
+
+        renderToStaticMarkup(
+            createElement(
+                ReactMarkdown,
+                {
+                    components: {
+                        pre: ({ node }) => {
+                            found = codeIn(node);
+
+                            return null;
+                        },
+                    },
+                },
+                markdown,
+            ),
+        );
+
+        return found;
+    };
+
+    expect(read('```tsx title\n<a b="c">\n\n```')).toEqual({
+        text: '<a b="c">\n',
+        language: 'tsx',
+    });
+    expect(read('```\nplain\n```')).toEqual({ text: 'plain', language: '' });
+    expect(read('    indented')).toEqual({ text: 'indented', language: '' });
+    expect(read('```sh\n```')).toEqual({ text: '', language: 'sh' });
+    expect(codeIn()).toEqual({ text: '', language: '' });
 });

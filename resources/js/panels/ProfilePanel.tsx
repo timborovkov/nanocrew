@@ -244,7 +244,7 @@ function InlineText({ nano, field, label, maxLength, placeholder, className }: I
                 onBlur={save}
                 onKeyDown={leaveOnEnter}
                 className={cn(
-                    'w-full rounded-lg bg-transparent px-2 py-1 text-center outline-none placeholder:text-muted-foreground hover:bg-accent focus-visible:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50',
+                    'w-full rounded-lg bg-transparent px-2 py-1 text-center outline-none placeholder:text-muted-foreground hover:bg-accent focus-visible:bg-accent pointer-coarse:min-h-10 focus-visible:ring-3 focus-visible:ring-ring/50',
                     className,
                 )}
             />

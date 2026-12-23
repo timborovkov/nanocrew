@@ -61,8 +61,10 @@ A file adapted from Rakazo starts with this line, and stays under Apache 2.0:
 ## Frontend
 
 - Pages get their data as Inertia props and change it with Inertia visits. Don't add a client-side data store or `fetch` calls.
-- Use `components/ui/` for controls and `Field` for labelled ones. Copy a missing control from Rakazo's `packages/ui-web`.
-- Use the colours and text sizes in `resources/css/`, never raw values, so both themes work.
+- Use `components/ui/` for controls and `Field` for labelled ones. Start a missing one from shadcn/ui's Base UI version (`https://ui.shadcn.com/r/styles/base-nova/<name>.json`), with the first line the others have.
+- Use the colours and text sizes from `resources/css/tokens.css`, never raw values, so both themes work. Text keeps a contrast of 4.5:1. A new text size also goes in `SIZES` in `lib/utils.ts`.
+- What a chat shows is built from a few parts in `components/chat/`: `Message` (one message, its bubbles and its copy button), `ToolLine` (one line for something done), `ChatCard` (something that waits for its owner) and `Timeline` (the scrolling part). Anything new in a chat uses them, or says in `data-from` what it is. `chat.css` sets the space and corners from that. No shadows, and no colour beyond the faces, links, the main button, a status and code.
+- Code goes through `CodeText`, which gets the highlighter and the language only when they're needed. A new language is a line in `lib/highlighter.ts`. Code that waits for its owner's OK stays plain.
 - Something that opens beside a chat is a panel: add it to `resources/js/panels/index.ts`. A settings page goes in `layouts/SettingsLayout.tsx`. `Settings/Appearance` is a small example.
 - React Doctor must report nothing. Never disable a rule, inline or in config. Fix the code.
 - Put logic in `lib/` with a `bun test` beside it.
