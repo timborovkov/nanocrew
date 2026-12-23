@@ -32,16 +32,21 @@ export default function Timeline({ scroller, loading, notice, children }: Props)
 
         let follows = true;
         let isUnfolding = false;
-        let top = 0;
+        let last = { top: 0, height: 0, room: 0 };
 
         const left = () => box.scrollHeight - box.scrollTop - box.clientHeight;
+        const look = () => {
+            last = { top: box.scrollTop, height: box.scrollHeight, room: box.clientHeight };
+        };
 
-        // The smallest scroll up lets go, or a reply that's being written would keep pulling back...
+        // The smallest scroll up lets go, or a reply that's being written would keep pulling back. A chat
+        // that gets shorter, or gets more room, also moves up, but nobody did that...
         const onScroll = () => {
-            const wentUp = box.scrollTop < top && left() > 1;
+            const isResized = box.scrollHeight !== last.height || box.clientHeight !== last.room;
+            const wentUp = !isResized && box.scrollTop < last.top && left() > 1;
 
             follows = !wentUp && (follows || left() < NEAR);
-            top = box.scrollTop;
+            look();
             setAtEnd(follows || left() < NEAR);
         };
 
@@ -72,6 +77,7 @@ export default function Timeline({ scroller, loading, notice, children }: Props)
                 box.scrollTop = box.scrollHeight;
             }
 
+            look();
             setAtEnd(left() < NEAR);
         });
 
