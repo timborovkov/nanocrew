@@ -1118,6 +1118,66 @@ async fn an_owner_can_use_the_screen_and_a_command_cannot() -> laravel::Result<(
 
 #[tokio::test]
 #[ignore = "needs Docker and the computer's image"]
+async fn what_is_selected_or_copied_stays_on_the_screen() -> laravel::Result<()> {
+    const CONTROL: [u8; 2] = [0xff, 0xe3];
+
+    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let name = new_name();
+
+    sandbox.run(&name, LOGIN).await?;
+    sandbox.open_page(&name, "http://127.0.0.1:8000/").await?;
+
+    let mut screens = Vec::new();
+    for use_it in [true, false] {
+        let mut screen = sandbox.screen(&name, use_it).await?;
+        let input = screen.input();
+        let mut waiting = Vec::new();
+
+        receive(&mut screen, &mut waiting, 12).await?;
+        input.send(b"RFB 003.008\n").await?;
+        receive(&mut screen, &mut waiting, 2).await?;
+        input.send(&[1]).await?;
+        receive(&mut screen, &mut waiting, 4).await?;
+        input.send(&[1]).await?;
+        let about = receive(&mut screen, &mut waiting, 24).await?;
+        let title = u32::from_be_bytes([about[20], about[21], about[22], about[23]]) as usize;
+        receive(&mut screen, &mut waiting, title).await?;
+        screens.push((screen, waiting));
+    }
+
+    let input = screens[0].0.input();
+    let press = async |[high, low]: [u8; 2], down: u8| input.send(&[4, down, 0, 0, 0, 0, high, low]).await;
+    for letter in *b"secret" {
+        press([0, letter], 1).await?;
+        press([0, letter], 0).await?;
+    }
+    for letter in *b"ac" {
+        press(CONTROL, 1).await?;
+        press([0, letter], 1).await?;
+        press([0, letter], 0).await?;
+        press(CONTROL, 0).await?;
+        laravel::task::sleep(Duration::from_secs(1)).await;
+    }
+    let page = sandbox.read_page(&name).await?;
+
+    // Nobody asked for a picture, so there's nothing else to hear...
+    let mut heard = Vec::new();
+    for (screen, waiting) in &mut screens {
+        while let Ok(shown) = tokio::time::timeout(Duration::from_secs(2), screen.read()).await {
+            waiting.extend(shown?.expect("the screen stays"));
+        }
+        heard.push(String::from_utf8_lossy(waiting).into_owned());
+    }
+    sandbox.destroy(&name).await?;
+
+    assert!(page.text.contains("secret"), "{}", page.text);
+    assert_eq!(heard, ["", ""]);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
 async fn a_browser_stays_signed_in_until_the_computer_is_reset() -> laravel::Result<()> {
     let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
     let name = new_name();

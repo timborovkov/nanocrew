@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use app::actions::{approvals, computers, members};
-use app::http::handlers::screens::attend;
-use app::models::{Effect, Nano, RuleKind, Screenshot, SpaceMember, User};
+use app::http::handlers::screens::{attend, limited};
+use app::models::{Effect, Nano, RuleKind, Run, RunStatus, Screenshot, SpaceMember, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::{join, space_of};
@@ -68,12 +68,12 @@ async fn another_site_cannot_open_a_screen_for_its_owner(app: Application) -> la
 }
 
 /// Our end of a real WebSocket, and the page's.
-async fn connection() -> (WebSocket, TcpStream) {
+async fn connection(control: bool) -> (WebSocket, TcpStream) {
     let (opened, mut sockets) = tokio::sync::mpsc::channel(1);
     let router = Router::new().route(
         "/",
         any(async move |upgrade: WebSocketUpgrade| {
-            upgrade.on_upgrade(async move |socket| {
+            limited(upgrade, control).on_upgrade(async move |socket| {
                 let _ = opened.send(socket).await;
             })
         }),
@@ -103,15 +103,13 @@ async fn connection() -> (WebSocket, TcpStream) {
 
 /// Wait until a page gets something new of the screen.
 async fn sees_the_screen(page: &mut TcpStream) {
-    const BINARY: u8 = 0x82;
-
     loop {
         let kind = page.read_u8().await.expect("more to come");
         let length = page.read_u8().await.expect("a length");
         let mut shown = vec![0; length.into()];
         page.read_exact(&mut shown).await.expect("the rest");
 
-        if kind == BINARY {
+        if kind == 0x80 | BINARY {
             assert_eq!(shown, b"a picture");
 
             return;
@@ -137,7 +135,7 @@ async fn show(person: &User, nano: &Nano, control: bool) -> laravel::Result<(Tcp
     let runner = laravel::resolve::<Runner>().await?;
     let sandbox = laravel::resolve::<Sandbox>().await?;
     let (person, nano) = (person.clone(), nano.clone());
-    let (mut socket, page) = connection().await;
+    let (mut socket, page) = connection(control).await;
     let shown = task::spawn(async move {
         let ended = attend(&mut socket, &person, &nano, &runner, &sandbox, control).await;
 
@@ -239,6 +237,132 @@ async fn the_browser_keeps_out_of_what_whoever_has_control_blocked(app: Applicat
     let blocked = sandbox.blocked_hosts(&nano.sandbox);
     assert!(blocked.contains(&"bens.example.com".to_owned()), "{blocked:?}");
     assert!(!blocked.contains(&"anns.example.com".to_owned()), "{blocked:?}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    let runner = laravel::resolve::<Runner>().await?;
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    let asked = (laravel::now() - 1.hours()).timestamp();
+    let run = create!(Run {
+        nano: &nano,
+        user_id: user.id,
+        trigger: Trigger::Routine,
+        status: RunStatus::Waiting,
+        prompt: "Look.",
+        prompt_saved: true,
+        attempts: 1,
+        waits_in: Some(1_u64),
+        waiting_since: Some(asked),
+    })
+    .await?;
+    let mut waited = Vec::new();
+
+    for control in [false, true] {
+        let (mut socket, _page) = connection(control).await;
+
+        // The fake has no screen, so that's as far as it gets...
+        assert!(
+            attend(&mut socket, &user, &nano, &runner, &sandbox, control)
+                .await
+                .is_err()
+        );
+        // It let go of the nano, which looks once for something to do...
+        for _ in 0..200 {
+            if !runner.is_active(nano.id) {
+                break;
+            }
+
+            task::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!runner.is_active(nano.id));
+
+        let run = Run::find_or_fail(run.id).await?;
+        assert_eq!(run.browser_taken, control);
+        waited.push(run.waiting_since > Some(asked));
+    }
+
+    assert_eq!(waited, [false, true]);
+
+    Ok(())
+}
+
+/// A message from a browser. The mask that each one needs is zeros here, which changes nothing.
+fn framed(kind: u8, bytes: &[u8]) -> Vec<u8> {
+    let [high, low] = u16::try_from(bytes.len()).expect("not too long").to_be_bytes();
+
+    [&[0x80 | kind, 0x80 | 126, high, low, 0, 0, 0, 0], bytes].concat()
+}
+
+const BINARY: u8 = 2;
+const CLOSE: u8 = 8;
+const START: &[u8] = b"RFB 003.008\n\x01\x01";
+const KEY: &[u8] = &[4, 1, 0, 0, 0, 0, 0, 97];
+const CLICK: &[u8] = &[5, 1, 0, 1, 0, 1];
+const ASK: &[u8] = &[3, 1, 0, 0, 0, 0, 5, 0, 3, 32];
+
+/// Wait until the screen heard this much, since that happens on its own time.
+async fn typed(sandbox: &Sandbox, bytes: usize) -> Vec<u8> {
+    for _ in 0..200 {
+        if sandbox.typed().len() >= bytes {
+            break;
+        }
+
+        task::sleep(Duration::from_millis(10)).await;
+    }
+
+    sandbox.typed()
+}
+
+#[laravel::test]
+async fn a_watcher_who_sends_a_lot_at_once_is_cut_off(app: Application) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    sandbox.add_screen();
+    sandbox.start(&nano.sandbox).await?;
+    let (mut socket, mut page) = connection(false).await;
+
+    // Each part of it is harmless...
+    page.write_all(&framed(BINARY, START)).await?;
+    page.write_all(&framed(BINARY, &ASK.repeat(2_048))).await?;
+    let attended = attend(&mut socket, &user, &nano, &runner, &sandbox, false);
+    let ended = timeout(SOON, attended).await;
+
+    assert!(ended.expect("it ends").is_ok());
+    assert_eq!(typed(&sandbox, START.len()).await, START);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_someone_in_control_can_type(app: Application) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+
+    for is_maker in [true, false] {
+        for (control, expected) in [
+            (false, [START, ASK, ASK].concat()),
+            (true, [START, KEY, CLICK, ASK, KEY, ASK].concat()),
+        ] {
+            let sandbox = app.swap(Sandbox::fake_with_screen());
+            let (ann, ben, nano) = shared(&sandbox).await?;
+            let person = if is_maker { ann } else { ben };
+            let (mut socket, mut page) = connection(control).await;
+
+            for message in [START, KEY, CLICK, &[ASK, KEY].concat(), ASK] {
+                page.write_all(&framed(BINARY, message)).await?;
+            }
+            page.write_all(&framed(CLOSE, &[])).await?;
+            attend(&mut socket, &person, &nano, &runner, &sandbox, control).await?;
+
+            assert_eq!(typed(&sandbox, expected.len()).await, expected);
+        }
+    }
 
     Ok(())
 }
