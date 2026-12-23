@@ -3,6 +3,7 @@ use laravel::ai::{ContentPart, PendingStep, Role};
 use super::NanoAgent;
 use crate::actions::approvals::Gate;
 use crate::actions::skills::{self, MAX_DESCRIPTION, Ready};
+use crate::actions::{groups, mentions};
 use crate::models::{Nano, Run, Skill};
 
 /// How much the list of skills takes up, about. With many, each one says less about itself.
@@ -72,7 +73,16 @@ const OPENING: &str = "\n\n<skill name=\"";
 /// The skill someone picked by starting a message with `/` and its name, in the words the model gets
 /// after the message itself. Only the owner's own words can ask for one.
 pub async fn picked(nano: &Nano, run: &Run) -> laravel::Result<Option<String>> {
-    let Some(name) = name_in(&run.prompt).filter(|_| run.is_owners_words()) else {
+    if !run.is_owners_words() {
+        return Ok(None);
+    }
+
+    // In a group they may say first who it's for...
+    let members = match run.group_id {
+        Some(id) => groups::names(id).await?,
+        None => Vec::new(),
+    };
+    let Some(name) = name_in(mentions::after(&run.prompt, &members)) else {
         return Ok(None);
     };
     let Some(skill) = skills::find(nano, run, name).await? else {
@@ -120,8 +130,10 @@ fn files(ready: &Ready) -> String {
 }
 
 /// Which skill went along with a message, from what the owner wrote and what the model got.
+///
+/// In a group, what others said comes first. That has no `<` of its own, so it can't look like a skill.
 pub fn sent_with<'a>(said: &str, told: &'a str) -> Option<&'a str> {
-    let rest = told.strip_prefix(said)?.strip_prefix(OPENING)?;
+    let (_, rest) = told.split_once(&format!("{said}{OPENING}"))?;
 
     rest.split('"').next()
 }
@@ -160,5 +172,9 @@ mod tests {
         assert_eq!(sent_with("/report May", &told), Some("report"));
         assert_eq!(sent_with("/report May", "/report May"), None);
         assert_eq!(sent_with("/other", &told), None);
+        assert_eq!(
+            sent_with("/report May", &format!("(To you.)\n\n{told}")),
+            Some("report")
+        );
     }
 }

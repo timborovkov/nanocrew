@@ -2,6 +2,7 @@ import { usePage } from '@inertiajs/react';
 import { useId, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 
+import { afterMentions } from '@/lib/mentions';
 import type { MessageForm } from '@/lib/message';
 import { findSkills, slashQuery, stillClosedAt } from '@/lib/skills';
 import type { SkillChoice } from '@/lib/types';
@@ -9,11 +10,15 @@ import { cn } from '@/lib/utils';
 
 const optionId = (list: string, name: string) => `${list}-${name}`;
 
-/** Picks a skill for a message that starts with `/`. */
-export function useSkillPicker({ text, write }: MessageForm) {
+/** Picks a skill for a message that starts with `/`, after the nanos it names. */
+export function useSkillPicker({ text, write }: MessageForm, nanos: { name: string }[] = []) {
     const { skills = [] } = usePage<{ skills?: SkillChoice[] }>().props;
     const id = useId();
-    const query = slashQuery(text);
+    const start = afterMentions(
+        text,
+        nanos.map(({ name }) => name),
+    );
+    const query = slashQuery(text.slice(start));
     const [marked, setMarked] = useState({ query, at: 0 });
     const [closedAt, setClosedAt] = useState<string>();
 
@@ -27,7 +32,8 @@ export function useSkillPicker({ text, write }: MessageForm) {
     const current = found[at];
 
     function pick({ name }: SkillChoice) {
-        write(`/${name} `);
+        const filled = `${text.slice(0, start)}/${name} `;
+        write(filled, filled.length);
     }
 
     /** Whether the key was for the list, and not for the message. */
@@ -61,6 +67,7 @@ export function useSkillPicker({ text, write }: MessageForm) {
 
     return {
         onKey,
+        isOpen: current !== undefined,
         list: { id, found, current, onPick: pick },
         /** For the box the message is written in. */
         control: {

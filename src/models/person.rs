@@ -1,4 +1,4 @@
-use super::{ApprovalRule, McpServer, Nano, Routine, Run, TelegramAccount, User};
+use super::{ApprovalRule, Exchange, McpServer, Nano, Routine, Run, TelegramAccount, User};
 
 /// Whose models, keys, connections, rules and timezone count, and whose yes.
 ///
@@ -28,6 +28,13 @@ impl From<&User> for Person {
 impl From<&Run> for Person {
     fn from(run: &Run) -> Self {
         Self(run.user_id)
+    }
+}
+
+/// Who the nano that asked works for, and so the one it asked too.
+impl From<&Exchange> for Person {
+    fn from(exchange: &Exchange) -> Self {
+        Self(exchange.user_id)
     }
 }
 

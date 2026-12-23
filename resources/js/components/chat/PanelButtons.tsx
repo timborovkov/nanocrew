@@ -1,6 +1,7 @@
 import { EllipsisIcon } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 
+import BarButton from '@/components/chat/BarButton';
 import { Button } from '@/components/ui/button';
 import {
     DropdownMenu,
@@ -15,9 +16,6 @@ import { PANELS } from '@/panels';
 const ALWAYS_SHOWN = 2;
 
 const MORE = PANELS.slice(ALWAYS_SHOWN);
-
-const BUTTON =
-    'text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground pointer-coarse:size-11';
 
 const buttonId = (panel: string) => `open-${panel}`;
 
@@ -44,20 +42,17 @@ export default function PanelButtons({ openPanel, onOpenPanel }: Props) {
     }, [openPanel]);
 
     return (
-        <div className="-mr-2 flex shrink-0 gap-1">
-            {PANELS.map(({ id, label, icon: Icon }, index) => (
-                <Button
+        <>
+            {PANELS.map(({ id, label, icon }, index) => (
+                <BarButton
                     key={id}
                     id={buttonId(id)}
-                    variant="ghost"
-                    size="icon"
-                    aria-label={label}
-                    aria-pressed={id === openPanel}
-                    className={cn(BUTTON, index >= ALWAYS_SHOWN && '@max-md/header:hidden')}
+                    icon={icon}
+                    label={label}
+                    isOpen={id === openPanel}
+                    className={index >= ALWAYS_SHOWN ? '@max-md/header:hidden' : undefined}
                     onClick={() => toggle(id)}
-                >
-                    <Icon />
-                </Button>
+                />
             ))}
             <DropdownMenu>
                 <DropdownMenuTrigger
@@ -68,8 +63,7 @@ export default function PanelButtons({ openPanel, onOpenPanel }: Props) {
                             size="icon"
                             aria-label="More"
                             className={cn(
-                                BUTTON,
-                                '@md/header:hidden',
+                                'text-muted-foreground pointer-coarse:size-11 @md/header:hidden',
                                 MORE.some(({ id }) => id === openPanel) &&
                                     'bg-accent text-foreground',
                             )}
@@ -92,6 +86,6 @@ export default function PanelButtons({ openPanel, onOpenPanel }: Props) {
                     ))}
                 </DropdownMenuContent>
             </DropdownMenu>
-        </div>
+        </>
     );
 }

@@ -131,6 +131,10 @@ export function describeTool(
                 output: plain,
                 screenshot: typeof result.screenshot === 'number' ? result.screenshot : undefined,
             };
+        case 'ask_nano':
+            return { title: 'Message another nano', input: text('request'), output: plain };
+        case 'split_off':
+            return { title: 'Split off helpers', output: plain };
         case 'request_takeover':
             return { title: 'Ask you to use its browser', input: text('reason'), output: plain };
         case 'create_routine':

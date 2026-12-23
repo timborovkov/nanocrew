@@ -23,6 +23,8 @@ pub struct Runner {
 }
 
 struct Active {
+    /// The group the current run is in, or None for the nano's own chat.
+    group_id: Option<u64>,
     stop: Arc<Notify>,
     draft: Draft,
     /// Another run was queued while the worker may have been finishing.
@@ -34,6 +36,7 @@ struct Active {
 impl Default for Active {
     fn default() -> Self {
         Self {
+            group_id: None,
             stop: Arc::default(),
             // Newer than anything the last run sent, so a page drops that...
             draft: Draft::default().advance(),
@@ -49,6 +52,7 @@ pub struct Progress {
     feed: Inject<Feed>,
     user_id: u64,
     nano_id: u64,
+    group_id: Option<u64>,
 }
 
 /// The only one allowed to act on a nano. Dropping it frees the nano, even after a panic.
@@ -105,11 +109,12 @@ impl Runner {
         self.with_active(|active| active.get(&nano_id).is_some_and(|worker| !worker.works))
     }
 
-    /// What the nano has written since the last saved step.
-    pub fn draft(&self, nano_id: u64) -> Draft {
+    /// What the nano has written in a chat since the last saved step.
+    pub fn draft(&self, nano_id: u64, group_id: Option<u64>) -> Draft {
         self.with_active(|active| {
             active
                 .get(&nano_id)
+                .filter(|worker| worker.group_id == group_id)
                 .map(|worker| worker.draft.clone())
                 .unwrap_or_else(|| Draft::default().advance())
         })
@@ -165,11 +170,18 @@ impl Worker {
                     return Ok(());
                 };
 
+                self.runner.with_active(|active| {
+                    if let Some(worker) = active.get_mut(&self.nano_id) {
+                        worker.group_id = run.group_id;
+                    }
+                });
+
                 let progress = Progress {
                     runner: self.runner.clone(),
                     feed: laravel::resolve::<Feed>().await?,
                     user_id: nano.user_id,
                     nano_id: nano.id,
+                    group_id: run.group_id,
                 };
 
                 let done = runs::execute(run, nano, &progress).await;
@@ -231,6 +243,7 @@ impl Progress {
             self.user_id,
             FeedEvent::Draft {
                 nano_id: self.nano_id,
+                group_id: self.group_id,
                 draft,
             },
         );

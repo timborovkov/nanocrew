@@ -1,15 +1,18 @@
 import { release } from '@/lib/files';
 import type { Picked } from '@/lib/files';
+import type { Mention } from '@/lib/mentions';
 import type { Answered } from '@/lib/replies';
 
 interface Written {
     text: string;
     picks: Picked[];
+    /** The nanos picked from the list of mentions. */
+    mentions: Mention[];
     /** The message it answers. */
     answers?: Answered;
 }
 
-/** The message someone is writing to one nano. */
+/** The message someone is writing in one chat. */
 export interface MessageDraft extends Written {
     /** What's on its way to the server. It comes back here if it doesn't get there. */
     sending?: Written;
@@ -18,12 +21,12 @@ export interface MessageDraft extends Written {
     problem?: string;
 }
 
-const EMPTY: MessageDraft = { text: '', picks: [], preparing: 0 };
+const EMPTY: MessageDraft = { text: '', picks: [], mentions: [], preparing: 0 };
 
 const PREFIX = 'draft-';
 
-// Kept outside the chat, so a draft survives a look at another nano...
-const drafts = new Map<number, MessageDraft>();
+// Kept outside the page, by the chat's address, so a draft survives a look at another chat...
+const drafts = new Map<string, MessageDraft>();
 const listeners = new Set<() => void>();
 
 export function subscribe(listener: () => void): () => void {
@@ -32,35 +35,36 @@ export function subscribe(listener: () => void): () => void {
     return () => listeners.delete(listener);
 }
 
-export function readDraft(nanoId: number): MessageDraft {
-    const draft = drafts.get(nanoId) ?? restored(nanoId);
+export function readDraft(chat: string): MessageDraft {
+    const draft = drafts.get(chat) ?? restored(chat);
 
-    drafts.set(nanoId, draft);
+    drafts.set(chat, draft);
 
     return draft;
 }
 
 export function changeDraft(
-    nanoId: number,
+    chat: string,
     change: (draft: MessageDraft) => Partial<MessageDraft>,
 ): void {
-    const draft = readDraft(nanoId);
+    const draft = readDraft(chat);
     const changed = { ...draft, ...change(draft) };
 
-    drafts.set(nanoId, changed);
-    remember(nanoId, changed);
+    drafts.set(chat, changed);
+    remember(chat, changed);
     listeners.forEach((listener) => listener());
 }
 
 /** Move the draft out of the way of the next one while it's being sent. */
-export function startSending(nanoId: number): Written {
-    const { text, picks, answers } = readDraft(nanoId);
-    const sending = { text, picks, answers };
+export function startSending(chat: string): Written {
+    const { text, picks, mentions, answers } = readDraft(chat);
+    const sending = { text, picks, mentions, answers };
 
-    changeDraft(nanoId, () => ({
+    changeDraft(chat, () => ({
         sending,
         text: '',
         picks: [],
+        mentions: [],
         answers: undefined,
         problem: undefined,
     }));
@@ -68,54 +72,66 @@ export function startSending(nanoId: number): Written {
     return sending;
 }
 
-export function finishSending(nanoId: number): void {
-    readDraft(nanoId).sending?.picks.forEach(release);
-    changeDraft(nanoId, () => ({ sending: undefined }));
+export function finishSending(chat: string): void {
+    readDraft(chat).sending?.picks.forEach(release);
+    changeDraft(chat, () => ({ sending: undefined }));
 }
 
 /** Put a message that didn't arrive back, before anything written since. */
-export function returnSending(nanoId: number, problem: string): void {
-    changeDraft(nanoId, ({ sending, text, picks, answers }) => ({
+export function returnSending(chat: string, problem: string): void {
+    changeDraft(chat, (draft) => ({
+        ...inOne(draft),
         sending: undefined,
-        text: joined(sending?.text, text),
-        picks: [...(sending?.picks ?? []), ...picks],
-        answers: answers ?? sending?.answers,
+        picks: [...(draft.sending?.picks ?? []), ...draft.picks],
         problem,
     }));
 }
 
-function joined(...texts: (string | undefined)[]): string {
-    return texts.filter(Boolean).join('\n');
+/** The words that are on their way, with those written since after them. */
+function inOne({ sending, text, mentions, answers }: MessageDraft): Omit<Written, 'picks'> {
+    const joined = [sending?.text, text].filter(Boolean).join('\n');
+    const moved = joined.length - text.length;
+
+    return {
+        text: joined,
+        mentions: [
+            ...(sending?.mentions ?? []),
+            ...mentions.map((mention) => ({ ...mention, at: mention.at + moved })),
+        ],
+        answers: answers ?? sending?.answers,
+    };
 }
 
-function nameOf(nanoId: number): string {
-    return `${PREFIX}${nanoId}`;
+function nameOf(chat: string): string {
+    return `${PREFIX}${chat}`;
 }
 
 /** Keep the words through a reload of the page, in this tab only. Files can't be kept that way. */
-function remember(nanoId: number, { text, answers, sending }: MessageDraft): void {
+function remember(chat: string, draft: MessageDraft): void {
     // A message on its way may not get there before the page is gone...
-    const kept = {
-        text: joined(sending?.text, text),
-        answers: answers ?? sending?.answers,
-    };
+    const kept = inOne(draft);
 
     try {
         if (kept.text || kept.answers) {
-            sessionStorage.setItem(nameOf(nanoId), JSON.stringify(kept));
+            sessionStorage.setItem(nameOf(chat), JSON.stringify(kept));
         } else {
-            sessionStorage.removeItem(nameOf(nanoId));
+            sessionStorage.removeItem(nameOf(chat));
         }
     } catch {
         // Without room or permission for it, the draft lasts as long as the page...
     }
 }
 
-function restored(nanoId: number): MessageDraft {
+function restored(chat: string): MessageDraft {
     try {
-        const kept = JSON.parse(sessionStorage.getItem(nameOf(nanoId)) ?? '{}') as Partial<Written>;
+        const kept = JSON.parse(sessionStorage.getItem(nameOf(chat)) ?? '{}') as Partial<Written>;
 
-        return { ...EMPTY, text: kept.text ?? '', answers: kept.answers };
+        return {
+            ...EMPTY,
+            text: kept.text ?? '',
+            mentions: kept.mentions ?? [],
+            answers: kept.answers,
+        };
     } catch {
         return EMPTY;
     }
@@ -140,7 +156,7 @@ export function forgetDrafts(): void {
 }
 
 /** Let go of picked files. The text stays, and so does a message that's being sent. */
-export function leaveDraft(nanoId: number): void {
-    readDraft(nanoId).picks.forEach(release);
-    changeDraft(nanoId, () => ({ picks: [], problem: undefined }));
+export function leaveDraft(chat: string): void {
+    readDraft(chat).picks.forEach(release);
+    changeDraft(chat, () => ({ picks: [], problem: undefined }));
 }

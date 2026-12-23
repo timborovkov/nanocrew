@@ -1,32 +1,52 @@
 import { router } from '@inertiajs/react';
 import { ArrowUpIcon, PlusIcon, SquareIcon } from 'lucide-react';
 import { useId, useRef } from 'react';
-import type { ClipboardEvent, KeyboardEvent, RefObject } from 'react';
+import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 
+import MentionList from '@/components/chat/MentionList';
 import Picks from '@/components/chat/Picks';
 import ReplyChip from '@/components/chat/ReplyChip';
 import SkillPicker, { useSkillPicker } from '@/components/chat/SkillPicker';
+import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
+import { useMention } from '@/lib/mention-box';
+import type { Choice } from '@/lib/mentions';
 import { MAX_TEXT, MESSAGE_BOX } from '@/lib/message';
 import type { MessageForm } from '@/lib/message';
-import type { Nano } from '@/lib/types';
 
 interface Props {
-    nano: Nano;
+    name: string;
+    /** The chat's address, such as `/nanos/1`. */
+    chat: string;
+    placeholder?: string;
     working: boolean;
+    /** The nanos that can be mentioned. A chat with one has nobody to pick. */
+    nanos?: NonNullable<Choice['nano']>[];
+    /** Shown above the box, unless there's a list there. */
+    note?: ReactNode;
     message: MessageForm;
     /** Where the text goes, for whatever else wants to put the focus there. */
     box: RefObject<HTMLTextAreaElement | null>;
 }
 
 /** Where a message is written, with its files and what's going on with the last one. */
-export default function Composer({ nano, working, message, box }: Props) {
+export default function Composer({
+    name,
+    chat,
+    placeholder,
+    working,
+    nanos,
+    note,
+    message,
+    box,
+}: Props) {
     const { text, picks, answers, sending, problem, canSend, write, add, remove, reply, send } =
         message;
-    const skills = useSkillPicker(message);
+    const label = `Message ${name}`;
+    const mention = useMention(message, nanos ?? [], box);
+    const skills = useSkillPicker(message, nanos);
     const chipId = useId();
-    const label = `Message ${nano.name}`;
 
     return (
         <form
@@ -36,11 +56,7 @@ export default function Composer({ nano, working, message, box }: Props) {
                 send();
             }}
         >
-            {problem && (
-                <p role="alert" className="mb-2 text-body-sm text-destructive">
-                    {problem}
-                </p>
-            )}
+            <Problem text={problem} className="mb-2" />
             {sending && (
                 <p
                     role="status"
@@ -49,13 +65,19 @@ export default function Composer({ nano, working, message, box }: Props) {
                     Sending {sending}
                 </p>
             )}
-            <SkillPicker {...skills.list} />
+            {mention.isOpen ? (
+                <MentionList {...mention.list} />
+            ) : skills.isOpen ? (
+                <SkillPicker {...skills.list} />
+            ) : (
+                note
+            )}
             <div className="chat-box focus-within:border-muted-foreground">
                 {answers && (
                     <ReplyChip
                         id={chipId}
                         reply={answers}
-                        nano={nano.name}
+                        nano={name}
                         onCancel={() => {
                             reply(undefined);
                             box.current?.focus();
@@ -64,21 +86,24 @@ export default function Composer({ nano, working, message, box }: Props) {
                 )}
                 {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
                 <div className="flex items-end gap-1">
-                    <FileButton onFiles={add} />
+                    {!nanos && <FileButton onFiles={add} />}
                     <textarea
                         {...skills.control}
+                        {...mention.control}
                         id={MESSAGE_BOX}
                         ref={box}
                         rows={1}
                         aria-describedby={answers && chipId}
                         aria-label={label}
-                        placeholder={label}
+                        placeholder={placeholder ?? label}
                         maxLength={MAX_TEXT}
                         value={text}
-                        onChange={({ target }) => write(target.value)}
+                        onChange={({ target }) => write(target.value, target.selectionStart)}
+                        onSelect={mention.onSelect}
+                        onBlur={mention.close}
                         onKeyDown={(event) => {
-                            // Escape closes the list of skills before it gives up the reply...
-                            if (skills.onKey(event)) {
+                            // Escape closes a list before it gives up the reply...
+                            if (mention.onKeyDown(event) || skills.onKey(event)) {
                                 return;
                             }
 
@@ -91,7 +116,7 @@ export default function Composer({ nano, working, message, box }: Props) {
                             }
                         }}
                         onPaste={(event) => {
-                            const files = filesIn(event);
+                            const files = nanos ? [] : filesIn(event);
 
                             if (files.length > 0) {
                                 event.preventDefault();
@@ -100,7 +125,7 @@ export default function Composer({ nano, working, message, box }: Props) {
                         }}
                         className="field-sizing-content max-h-52 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base/5 outline-none placeholder:text-muted-foreground md:text-body pointer-coarse:min-h-10 pointer-coarse:py-2.5"
                     />
-                    {working && <StopButton nano={nano} />}
+                    {working && <StopButton name={name} chat={chat} />}
                     <Button
                         type="submit"
                         size="icon"
@@ -146,16 +171,16 @@ function FileButton({ onFiles }: { onFiles: (files: File[]) => void }) {
     );
 }
 
-function StopButton({ nano }: { nano: Nano }) {
+function StopButton({ name, chat }: { name: string; chat: string }) {
     function stop() {
         // Async, or it would cancel a message that's on its way...
         const options = { async: true, preserveScroll: true, preserveState: true };
 
-        router.post(`/nanos/${nano.id}/stop`, {}, options);
+        router.post(`${chat}/stop`, {}, options);
     }
 
     return (
-        <Button variant="secondary" size="icon" aria-label={`Stop ${nano.name}`} onClick={stop}>
+        <Button variant="secondary" size="icon" aria-label={`Stop ${name}`} onClick={stop}>
             <SquareIcon className="size-3 fill-current" />
         </Button>
     );

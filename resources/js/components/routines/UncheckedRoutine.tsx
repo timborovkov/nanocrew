@@ -4,7 +4,7 @@ import type { MouseEvent } from 'react';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { reveal } from '@/lib/reveal';
-import { UNTIL_CHECKED } from '@/lib/routines';
+import { askedFor, UNTIL_CHECKED } from '@/lib/routines';
 import { ifOffline, inBackground } from '@/lib/saves';
 import type { ApprovalMode, Routine } from '@/lib/types';
 
@@ -13,7 +13,7 @@ interface Props {
     mode: ApprovalMode;
 }
 
-/** What a nano wrote that may be a stranger's idea, for its owner to read and vouch for. */
+/** What a nano wrote that may be a stranger's idea or another nano's, for its owner to read and vouch for. */
 export default function UncheckedRoutine({ routine, mode }: Props) {
     const { id, name, instruction } = routine;
     const { transform, post, processing, errors, setError } = useForm({ instruction: '' });
@@ -32,10 +32,18 @@ export default function UncheckedRoutine({ routine, mode }: Props) {
 
     return (
         <section aria-label="Not checked" className="space-y-3 rounded-xl border p-3 text-body-sm">
-            <p className="text-muted-foreground">
-                Nobody checked this. The nano wrote it after reading something from outside, such as
-                a web page. {UNTIL_CHECKED[mode]}
-            </p>
+            {routine.unchecked && (
+                <p className="text-muted-foreground">
+                    Nobody checked this. The nano wrote it after reading something from outside,
+                    such as a web page. {UNTIL_CHECKED[mode]}
+                </p>
+            )}
+            {routine.on_behalf && (
+                <p className="wrap-anywhere text-muted-foreground">
+                    {askedFor(routine.on_behalf)} That ends when you rewrite the instruction, or say
+                    it looks right.
+                </p>
+            )}
             <div className="space-y-1 wrap-anywhere">
                 <p className="font-medium">{reveal(name)}</p>
                 <p className="whitespace-pre-wrap">{reveal(instruction)}</p>
