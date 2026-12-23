@@ -20,6 +20,8 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Send files. They go into the nano's workspace, and the model sees images
 - Connect Anthropic, OpenAI, OpenRouter, Gemini, xAI or an OpenAI-compatible server such as Ollama, and pick a model for each nano
 - Connect other services through MCP servers, such as GitHub, Linear and Notion. Choose which nanos may use them, and when they ask you first
+- Write to your nanos from [Telegram](#telegram), with files, and answer what they ask there
+- Get notified in your browser or in Telegram when a nano needs you, finishes something long, or a routine reports. Each nano has its own setting
 
 Not built yet: chats with several nanos.
 
@@ -52,6 +54,16 @@ If nginx, Caddy or a load balancer sits in front, set `TRUSTED_PROXIES` in `.env
 ### Update it
 
 Only one server can use a database at a time. A new one waits up to 30 seconds for the old one to stop, and then refuses to start. Commands like `migrate` work beside a running server.
+
+### Telegram
+
+Whoever has the first account sets it up in Settings, under Messaging, with a token from Telegram's @BotFather. Everyone on the install then links their own Telegram account there with a code.
+
+The server asks Telegram for messages, so it needs no public address. If it has one, and `APP_URL` starts with `https://`, Telegram can call it instead. Use a bot for one install only.
+
+### Notifications
+
+Browsers only allow these over HTTPS or on `localhost`. Turn them on in Settings, under Notifications, in each browser that should get them.
 
 ### Give nanos a browser
 
@@ -89,8 +101,10 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Connected services can read what a nano sends them, and what they send back is written by others. It's marked as untrusted, like web pages. A tool that's new or that changed asks you again, whatever you allowed before. What tools say about themselves is written by others too, so read it on the connection's page. Until you've looked at a tool as it is now, a nano that has it also asks before it saves to memory or sets up a routine on Ask, and the checking model looks at it on Auto.
 - Connections only go to addresses on the internet. To let the first account use a server on your own network, set `CONNECTIONS_ON_OWN_NETWORK=true` in `.env`.
 - Signing in to a service sends you back to `APP_URL`, so set that to the address you open Nanocrew at.
+- What you and your nanos write in Telegram goes through Telegram's servers, where it isn't end-to-end encrypted. Whoever can open your Telegram can write to your nanos and answer their questions, so lock it and unlink it if you lose a device. What you forward there counts as a stranger's words. Files you send yourself count as yours, so say so or forward them if they aren't.
+- Notifications in a browser go through its maker's push service, encrypted so only your browser can read them.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
-- Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again.
+- Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again, and turn on notifications again.
 - Only the first account can connect a model server on Nanocrew's own network, such as Ollama on localhost. Others need a public `https://` address.
 - Nanocrew controls Docker, which is effectively root on the machine it runs on. Don't expose it to the internet without HTTPS in front.
 

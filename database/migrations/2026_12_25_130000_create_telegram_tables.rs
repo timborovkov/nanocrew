@@ -49,6 +49,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.string("album").nullable();
             table.text("payload").nullable();
             table.integer("attempts").default(0);
+            table.timestamp("not_before").nullable();
             table.timestamp("received_at");
             table.boolean("handled").default(false);
             table.index(["handled", "id"]);

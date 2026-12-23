@@ -28,7 +28,8 @@ const ALBUM_GAP: SignedDuration = SignedDuration::from_secs(2);
 /// How many messages one album has at most.
 const ALBUM: usize = 10;
 
-const MAX_ATTEMPTS: u32 = 3;
+/// How often to try an update. The pauses in between double, so this is about a minute.
+const MAX_ATTEMPTS: u32 = 6;
 
 /// How many updates one round handles.
 const BATCH: u64 = 100;
@@ -54,6 +55,7 @@ struct Row {
     payload: Option<String>,
     attempts: u32,
     received_at: Timestamp,
+    not_before: Option<Timestamp>,
 }
 
 /// Ask Telegram for news. A tick calls it, unless Telegram calls this server.
@@ -131,7 +133,7 @@ pub async fn handle() -> laravel::Result<()> {
     };
     let api = Api::new(&bot.token);
     let rows: Vec<Row> = db::query!(
-        "SELECT id, sender_id, album, payload, attempts, received_at FROM telegram_updates
+        "SELECT id, sender_id, album, payload, attempts, received_at, not_before FROM telegram_updates
         WHERE NOT handled ORDER BY received_at, id LIMIT {BATCH}"
     )
     .select_as()
@@ -139,9 +141,15 @@ pub async fn handle() -> laravel::Result<()> {
     // People with something that has to be done before anything later of theirs...
     let mut held = HashSet::new();
     let mut done = HashSet::new();
+    let now = laravel::now().timestamp();
 
     for row in &rows {
         if held.contains(&row.sender_id) || done.contains(&row.id) {
+            continue;
+        }
+
+        if row.not_before.is_some_and(|after| after > now) {
+            held.insert(row.sender_id);
             continue;
         }
 
@@ -156,7 +164,7 @@ pub async fn handle() -> laravel::Result<()> {
         let newest = together.iter().map(|part| part.received_at).max();
         let may_grow = row.album.is_some()
             && together.len() < ALBUM
-            && newest.is_some_and(|at| laravel::now().timestamp().duration_since(at) < ALBUM_GAP);
+            && newest.is_some_and(|at| now.duration_since(at) < ALBUM_GAP);
 
         if may_grow {
             held.insert(row.sender_id);
@@ -175,12 +183,16 @@ pub async fn handle() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Count a failure. After a few, tell them it didn't work instead of holding up what comes after.
+/// Try again later. After a few times, tell them it didn't work instead of holding up what comes
+/// after.
 async fn give_up(row: &Row, together: &[&Row]) -> laravel::Result<()> {
     if row.attempts + 1 < MAX_ATTEMPTS {
         db::table(UPDATES)
             .filter(db::col("id").eq(row.id))
-            .update(values! { attempts: row.attempts + 1 })
+            .update(values! {
+                attempts: row.attempts + 1,
+                not_before: laravel::now().timestamp() + SignedDuration::from_secs(2 << row.attempts),
+            })
             .await?;
 
         return Ok(());
@@ -314,7 +326,8 @@ async fn start(rows: &[&Row], code: &str, sender: &Person) -> laravel::Result<()
         }
 
         let answer = match accounts::link(code, sender.id, &sender.name()).await? {
-            Linked::Done(user, nano) => {
+            Linked::Done(linked) => {
+                let (user, nano) = *linked;
                 accounts::tell(user.id).await?;
 
                 format!(
@@ -434,6 +447,10 @@ async fn deliver(
             Ok(Some(bytes)) => read.push((file.name.as_str(), bytes)),
             Ok(None) => return refuse(TOO_LARGE).await,
             Err(refusal) => {
+                if let Refusal::TooFast { seconds } = refusal {
+                    bots::pause(seconds).await?;
+                }
+
                 return Err(laravel::abort_with(
                     502,
                     format!("couldn't read a file from Telegram: {refusal:?}"),

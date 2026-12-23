@@ -150,6 +150,18 @@ pub async fn note(refusal: Option<&Refusal>) -> laravel::Result<()> {
     note_problem(problem, problem.map(|_| laravel::now().timestamp() + PAUSE)).await
 }
 
+/// Send nothing for a while, because Telegram said so.
+pub async fn pause(seconds: u64) -> laravel::Result<()> {
+    let seconds = i64::try_from(seconds).unwrap_or(i64::MAX).clamp(1, 3_600);
+
+    TelegramBot::query()
+        .update()
+        .send_after(Some(laravel::now().timestamp() + SignedDuration::from_secs(seconds)))
+        .await?;
+
+    Ok(())
+}
+
 async fn note_problem(problem: Option<&str>, until: Option<Timestamp>) -> laravel::Result<()> {
     let Some(mut bot) = current().await? else {
         return Ok(());

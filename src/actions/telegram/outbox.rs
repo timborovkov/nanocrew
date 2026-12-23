@@ -4,7 +4,7 @@ use laravel::time::{SignedDuration, Timestamp};
 use serde_json::Value;
 
 use super::{accounts, bots, cards};
-use crate::models::{TelegramBot, TelegramCard, TelegramOutgoing};
+use crate::models::{TelegramCard, TelegramOutgoing};
 use crate::services::telegram::{Api, Refusal};
 
 /// How many messages one round sends. Telegram takes about 30 a second, and one a second in a chat.
@@ -36,7 +36,7 @@ pub async fn send() -> laravel::Result<()> {
             continue;
         }
 
-        if !deliver(&api, &bot, message, now).await? {
+        if !deliver(&api, message, now).await? {
             break;
         }
     }
@@ -52,7 +52,7 @@ async fn next() -> laravel::Result<Vec<TelegramOutgoing>> {
 }
 
 /// Send one. Returns false if the others have to wait too.
-async fn deliver(api: &Api, bot: &TelegramBot, mut message: TelegramOutgoing, now: Timestamp) -> laravel::Result<bool> {
+async fn deliver(api: &Api, mut message: TelegramOutgoing, now: Timestamp) -> laravel::Result<bool> {
     let mut body: Value = serde_json::from_str(&message.body)?;
     let mut sent = api.call::<Value>(&message.method, &body).await;
 
@@ -69,14 +69,13 @@ async fn deliver(api: &Api, bot: &TelegramBot, mut message: TelegramOutgoing, no
             Ok(true)
         }
         Err(Refusal::TooFast { seconds }) => {
-            let seconds = i64::try_from(seconds).unwrap_or(MAX_WAIT_SECONDS).clamp(1, 3_600);
-            pause(bot, now + SignedDuration::from_secs(seconds)).await?;
+            bots::pause(seconds).await?;
 
             Ok(false)
         }
         Err(refusal @ Refusal::BadToken) => {
             bots::note(Some(&refusal)).await?;
-            pause(bot, now + SignedDuration::from_mins(1)).await?;
+            bots::pause(60).await?;
 
             Ok(false)
         }
@@ -147,16 +146,6 @@ async fn arrived(message: &TelegramOutgoing, message_id: Option<i64>) -> laravel
         Ok(())
     })
     .await
-}
-
-async fn pause(bot: &TelegramBot, until: Timestamp) -> laravel::Result<()> {
-    TelegramBot::query()
-        .filter(TelegramBot::id.eq(bot.id))
-        .update()
-        .send_after(Some(until))
-        .await?;
-
-    Ok(())
 }
 
 /// They blocked the bot, so don't try again until they write.

@@ -21,7 +21,7 @@ pub struct Offered {
 /// How linking went.
 pub enum Linked {
     /// To this person.
-    Done(User, Nano),
+    Done(Box<(User, Nano)>),
     /// The code is wrong, used or too old.
     NoSuchCode,
     /// This Telegram account belongs to someone else here.
@@ -109,7 +109,7 @@ pub async fn link(code: &str, telegram_id: i64, name: &str) -> laravel::Result<L
     .await?;
     code.delete().await?;
 
-    Ok(Linked::Done(user, nano))
+    Ok(Linked::Done(Box::new((user, nano))))
 }
 
 /// Forget a Telegram account, and what was still on its way there.

@@ -13,7 +13,7 @@ use crate::services::telegram::format::{MOST_UNITS, Rich};
 
 /// What a pressed button led to.
 pub enum Pressed {
-    Answered(Nano, &'static str),
+    Answered(Box<Nano>, &'static str),
     Shown,
     /// It was answered before, or the nano asks something else by now.
     Over,
@@ -250,7 +250,7 @@ pub async fn press(account: &TelegramAccount, action: &str, token: &str) -> lara
 
     settle(card, account.telegram_id, label).await?;
 
-    Ok(Pressed::Answered(nano, label))
+    Ok(Pressed::Answered(Box::new(nano), label))
 }
 
 async fn still_asks(card: &TelegramCard, run: &Run, nano: &Nano) -> laravel::Result<bool> {

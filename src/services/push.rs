@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use aws_lc_rs::aead::{AES_128_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use aws_lc_rs::agreement::{ECDH_P256, PrivateKey, UnparsedPublicKey, agree};
 use aws_lc_rs::error::Unspecified;
@@ -7,7 +9,7 @@ use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPai
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
 use laravel::http::client::reqwest::Url;
 use laravel::http::client::{self, Response};
-use laravel::time::{Timestamp, ToSpan};
+use laravel::time::Timestamp;
 use serde_json::json;
 
 use crate::services::addresses::Address;
@@ -20,6 +22,8 @@ const KEEP_SECONDS: u32 = 24 * 60 * 60;
 
 /// How long a signature counts. The most is a day.
 const SIGNED_FOR_SECONDS: i64 = 12 * 60 * 60;
+
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// The size of the only record in a message. It has to be more than what's in it.
 const RECORD_BYTES: u32 = 4096;
@@ -134,12 +138,12 @@ impl Recipient {
             .header("urgency", "high")
             .header("content-encoding", "aes128gcm")
             .header("authorization", format!("vapid t={token}, k={}", keys.public()))
-            .body(body, "application/octet-stream")
-            .timeout(10.seconds());
+            .body(body, "application/octet-stream");
 
-        Ok(match request.await {
-            Ok(response) => outcome(&response),
-            Err(_) => Sent::Later(None),
+        // The guard allows minutes, but nobody else should wait for an address someone made up...
+        Ok(match tokio::time::timeout(PATIENCE, request.into_future()).await {
+            Ok(Ok(response)) => outcome(&response),
+            _ => Sent::Later(None),
         })
     }
 

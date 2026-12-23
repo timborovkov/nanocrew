@@ -31,12 +31,6 @@ pub struct Press {
     pub id: String,
     pub from: Person,
     pub data: Option<String>,
-    pub message: Option<Pressed>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct Pressed {
-    pub message_id: i64,
 }
 
 #[derive(Debug, Deserialize)]

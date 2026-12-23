@@ -185,9 +185,7 @@ impl Rich {
 }
 
 fn is_blank(unit: u16) -> bool {
-    [b' ', b'\n', b'\t', b'\r']
-        .into_iter()
-        .any(|blank| unit == u16::from(blank))
+    b" \n\t\r".iter().any(|blank| unit == u16::from(*blank))
 }
 
 /// Turns Markdown into text and formatting as it's read.

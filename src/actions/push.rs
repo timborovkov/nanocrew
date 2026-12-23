@@ -1,3 +1,4 @@
+use futures_util::future::join_all;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::SignedDuration;
@@ -154,17 +155,17 @@ pub async fn deliver() -> laravel::Result<()> {
 
     let keys = Keys::read(&key().await?.private_key)?;
 
-    for message in due {
-        // An earlier one may have found out that this browser is gone...
-        if let Some(device) = PushSubscription::find(message.push_subscription_id).await? {
-            send(&keys, message, device).await?;
-        }
-    }
+    // Side by side, so a push service that takes its time holds up nobody else...
+    let sent = join_all(due.into_iter().map(|message| send(&keys, message))).await;
 
-    Ok(())
+    sent.into_iter().collect()
 }
 
-async fn send(keys: &Keys, mut message: PushMessage, device: PushSubscription) -> laravel::Result<()> {
+async fn send(keys: &Keys, mut message: PushMessage) -> laravel::Result<()> {
+    // Another one may have found out that this browser is gone...
+    let Some(device) = PushSubscription::find(message.push_subscription_id).await? else {
+        return Ok(());
+    };
     let sent = match Recipient::parse(&device.endpoint, &device.public_key, &device.auth) {
         Ok(recipient) => recipient.send(keys, message.payload.as_bytes()).await?,
         Err(_) => Sent::Gone,
