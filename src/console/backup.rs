@@ -26,7 +26,7 @@ async fn backup(
     }
 
     console.success(format!(
-        "Saved {} MB, with the files of {} nanos. It holds your key and private data, so keep it safe.",
+        "Saved {} MB. Nanos whose files are in it: {}. It holds your key and private data, so keep it safe.",
         backup.bytes.div_ceil(1_000_000),
         backup.workspaces
     ));
