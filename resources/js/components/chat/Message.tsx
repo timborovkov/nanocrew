@@ -70,7 +70,11 @@ export default function Message({
                 <div className="bubbles">{children}</div>
                 <MessageActions text={text} onReply={onReply} />
             </div>
-            {note && <p className="mt-1 text-right text-label text-muted-foreground">{note}</p>}
+            {note && (
+                <p className="mt-1 text-right text-label wrap-anywhere text-muted-foreground">
+                    {note}
+                </p>
+            )}
         </article>
     );
 }

@@ -4,6 +4,7 @@ import type { RefObject } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { cardId, jumpTo } from '@/lib/jump';
+import { wantsTakeover } from '@/lib/screen';
 import type { Card } from '@/lib/types';
 
 interface Props {
@@ -17,6 +18,12 @@ interface Props {
 /** A way back to something that waits for its owner, while the chat has moved on past it. */
 export default function CardLink({ card, count, scroller }: Props) {
     const id = cardId(card.message_id);
+    const label =
+        count > 1
+            ? `${count} things wait for you`
+            : wantsTakeover(card.questions)
+              ? 'It needs you in its browser'
+              : 'Something waits for your OK';
     const [isAway, setIsAway] = useState(false);
 
     useEffect(() => {
@@ -44,7 +51,7 @@ export default function CardLink({ card, count, scroller }: Props) {
             onClick={() => jumpTo(id)}
         >
             <ArrowUpIcon />
-            {count === 1 ? 'Something waits for your OK' : `${count} things wait for your OK`}
+            {label}
         </Button>
     ) : null;
 }

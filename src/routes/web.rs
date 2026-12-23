@@ -7,9 +7,10 @@ use crate::http::handlers::{
     approval_rules, approval_settings, approvals, archives, chatgpt_sign_ins, computers, connection_checks,
     connection_sign_ins, connection_tests, connection_tools, connections, feed, files, images, invited_accounts,
     invites, joins, memories, messages, model_choices, model_connections, nanos, notifications, open_spaces,
-    push_subscriptions, registrations, routine_owners, routine_runs, routine_webhooks, routines, screenshots, sessions,
-    settings, shared_memories, space_invites, space_members, spaces, stops, telegram_accounts, telegram_bots,
-    telegram_codes, timezones, uploads, usage, vouches, watches,
+    push_subscriptions, registrations, routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots,
+    sessions, settings, shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
+    space_invites, space_members, spaces, stops, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads,
+    usage, vouches, watches,
 };
 use crate::services::chatgpt::CALLBACK_PATH;
 
@@ -67,6 +68,7 @@ pub fn routes(route: &mut Router) {
             .delete("/nanos/{nano}/files", files::destroy)
             .middleware(Timeout::after(2.minutes()));
         route.get("/nanos/{nano}/files/image", images::show);
+        route.get("/nanos/{nano}/screen", screens::show);
         route.get("/nanos/{nano}/screenshots/{screenshot}", screenshots::show);
         route.post("/nanos/{nano}/archive", archives::store);
         route.delete("/nanos/{nano}/archive", archives::destroy);
@@ -99,6 +101,21 @@ pub fn routes(route: &mut Router) {
         route.delete("/invites/{space_invite}", space_invites::destroy);
         route.put("/members/{space_member}/owner", space_members::update);
         route.delete("/members/{space_member}", space_members::destroy);
+        route.get("/settings/skills", skills::index);
+        route.post("/settings/skills", skills::store);
+        route.get("/settings/skills/new", skills::create);
+        route.get("/settings/skills/{skill}", skills::show);
+        route.put("/settings/skills/{skill}", skills::update);
+        route.patch("/settings/skills/{skill}", skill_settings::update);
+        route.delete("/settings/skills/{skill}", skills::destroy);
+        route.post("/settings/skills/{skill}/vouch", skill_vouches::store);
+        // GitHub may take its time...
+        route.middleware(Timeout::after(2.minutes())).group(|route| {
+            route.get("/settings/skills/github", skill_imports::create);
+            route.post("/settings/skills/github", skill_imports::store);
+            route.get("/settings/skills/{skill}/update", skill_updates::show);
+            route.put("/settings/skills/{skill}/update", skill_updates::update);
+        });
         route.get("/settings/usage", usage::index);
         route.get("/settings/models", model_connections::index);
         route.post("/settings/models", model_connections::store);

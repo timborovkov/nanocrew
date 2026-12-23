@@ -341,6 +341,13 @@ async fn an_approval_nobody_answers_expires(app: Application) -> laravel::Result
         .prevent_stray_prompts();
 
     app.travel_to(at("2027-01-09T07:31:00Z"));
+
+    // Its owner is using its browser right now, maybe for this...
+    let using = laravel::resolve::<Runner>().await?.reserve(nano.id);
+    app.tick("expire-approvals").await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting]);
+    drop(using);
+
     app.tick("expire-approvals").await?;
     settle(&nano).await?;
 

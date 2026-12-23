@@ -8,6 +8,7 @@ import CardLink from '@/components/chat/CardLink';
 import DayHeading from '@/components/chat/DayHeading';
 import FoldLine from '@/components/chat/FoldLine';
 import SignInCard from '@/components/chat/SignInCard';
+import TakeoverCard from '@/components/chat/TakeoverCard';
 import Timeline from '@/components/chat/Timeline';
 import ToolBlock from '@/components/chat/ToolBlock';
 import WaitingCard from '@/components/chat/WaitingCard';
@@ -21,6 +22,7 @@ import { useDraft } from '@/lib/feed';
 import { useFolding } from '@/lib/folding';
 import { answered } from '@/lib/replies';
 import type { Answered } from '@/lib/replies';
+import { wantsTakeover } from '@/lib/screen';
 import { signInsNeeded } from '@/lib/tools';
 import type { Chat, Nano, Service } from '@/lib/types';
 import { firstOfWriter } from '@/lib/writers';
@@ -102,16 +104,7 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
                     />
                 );
             case 'card':
-                return line.card.person ? (
-                    <WaitingCard nano={nano} card={line.card} />
-                ) : (
-                    <ApprovalCard
-                        nano={nano}
-                        card={line.card}
-                        held={line.held}
-                        services={services}
-                    />
-                );
+                return <Waiting nano={nano} line={line} services={services} />;
             case 'gap':
                 return <p className="chat-note">Some messages in between aren’t shown.</p>;
         }
@@ -152,6 +145,25 @@ export default function Conversation({ nano, chat, services, scroller, onReply }
                 )}
             </Timeline>
         </>
+    );
+}
+
+interface WaitingProps {
+    nano: Nano;
+    line: Extract<Line, { kind: 'card' }>;
+    services: Service[];
+}
+
+/** What someone has to answer or do, and only its own person can. */
+function Waiting({ nano, line: { card, held }, services }: WaitingProps) {
+    if (card.person !== null) {
+        return <WaitingCard nano={nano} card={card} />;
+    }
+
+    return wantsTakeover(card.questions) ? (
+        <TakeoverCard nano={nano} card={card} />
+    ) : (
+        <ApprovalCard nano={nano} card={card} held={held} services={services} />
     );
 }
 

@@ -30,6 +30,7 @@ export function Bubble({ entry, ...actions }: Actions & { entry: Said }) {
         forwarded,
         trigger,
         routine,
+        skill,
         at,
         reply_to: quote,
     } = entry;
@@ -65,6 +66,7 @@ export function Bubble({ entry, ...actions }: Actions & { entry: Said }) {
             files={files}
             quote={quote}
             forwarded={forwarded}
+            skill={skill}
         />
     );
 }
@@ -118,6 +120,8 @@ interface UserBubbleProps extends Actions {
     forwarded?: boolean;
     /** Whether the nano hasn't read it yet. It's an outline until then. */
     queued?: boolean;
+    /** The skill that went along with it. */
+    skill?: string | null;
 }
 
 export function UserBubble({
@@ -130,9 +134,12 @@ export function UserBubble({
     quote,
     forwarded = false,
     queued = false,
+    skill,
     onReply,
     onJump,
 }: UserBubbleProps) {
+    const notes = [skill && `With the skill ${skill}`, queued && 'Not read yet'].filter(Boolean);
+
     return (
         <Message
             name={name}
@@ -142,7 +149,7 @@ export function UserBubble({
             first={first}
             heading={[first && writer, forwarded && 'Forwarded'].filter(Boolean).join(' · ')}
             quote={quote && <QuoteLine quote={quote} nano={nano.name} onJump={onJump} />}
-            note={queued ? 'Not read yet' : undefined}
+            note={notes.join(', ')}
             onReply={
                 onReply &&
                 (() => onReply({ key: name, by: 'user', writer, text, files, forwarded }))

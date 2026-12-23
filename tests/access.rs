@@ -7,7 +7,7 @@ use app::actions::{invites, members, spaces};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Effect, McpServer, Memory, ModelConnection, Nano, Provider, PushSubscription, Routine, RuleKind, Run,
-    Screenshot, SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload, User,
+    Screenshot, Skill, SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -69,6 +69,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /nanos/{nano}/files", Members),
     ("GET /nanos/{nano}/files/image", Members),
     ("GET /nanos/{nano}/screenshots/{screenshot}", Members),
+    ("GET /nanos/{nano}/screen", Members),
     ("POST /nanos/{nano}/archive", Members),
     ("DELETE /nanos/{nano}/archive", Members),
     ("DELETE /nanos/{nano}", MakerOrOwners),
@@ -88,6 +89,18 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /settings/appearance", SignedIn),
     ("GET /settings/memory", SignedIn),
     ("GET /settings/space", SignedIn),
+    ("GET /settings/skills", SignedIn),
+    ("POST /settings/skills", SignedIn),
+    ("GET /settings/skills/new", SignedIn),
+    ("GET /settings/skills/github", SignedIn),
+    ("POST /settings/skills/github", SignedIn),
+    ("GET /settings/skills/{skill}", Theirs),
+    ("PUT /settings/skills/{skill}", Theirs),
+    ("PATCH /settings/skills/{skill}", Theirs),
+    ("DELETE /settings/skills/{skill}", Theirs),
+    ("POST /settings/skills/{skill}/vouch", Theirs),
+    ("GET /settings/skills/{skill}/update", Theirs),
+    ("PUT /settings/skills/{skill}/update", Theirs),
     ("GET /settings/usage", SignedIn),
     ("GET /settings/models", SignedIn),
     ("POST /settings/models", SignedIn),
@@ -251,6 +264,16 @@ impl World {
             .state(move |made, _| made.user_id(holder_id).name("Private notes").address(NOWHERE))
             .create()
             .await?;
+        let skill = Skill::factory()
+            .state(move |made, _| {
+                made.user_id(holder_id)
+                    .steps("Private steps")
+                    .repository(Some("ann/skills".to_owned()))
+                    .folder(Some(String::new()))
+                    .revision(Some("1".repeat(40)))
+            })
+            .create()
+            .await?;
         let rule = create!(ApprovalRule {
             user_id: holder.id,
             kind: RuleKind::Tool,
@@ -303,6 +326,7 @@ impl World {
                 ("{routine}", routine.id),
                 ("{model_connection}", connection.id),
                 ("{mcp_server}", server.id),
+                ("{skill}", skill.id),
                 ("{approval_rule}", rule.id),
                 ("{push_subscription}", device.id),
                 ("{space_invite}", invite.id),
@@ -340,6 +364,8 @@ impl World {
         };
 
         match route {
+            // Only our own pages may open one. This still isn't a WebSocket, so it ends there...
+            "GET /nanos/{nano}/screen" => request.header("Origin", &laravel::config().app.url).await,
             "PATCH /routines/{routine}" => request.json(json!({ "active": false })).await,
             _ if method == "GET" => request.await,
             _ => request.json(json!({})).await,
@@ -444,6 +470,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
             for secret in [
                 "127.0.0.1:9",
                 "Private notes",
+                "Private steps",
                 "Private laptop",
                 "@private",
                 "sk-ant",
@@ -457,6 +484,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
     // They're there to be found, by the one they belong to...
     for (route, secret) in [
         ("GET /settings/connections", "Private notes"),
+        ("GET /settings/skills/{skill}", "Private steps"),
         ("GET /settings/models", "\"1234\""),
         ("GET /settings/notifications", "Private laptop"),
         ("GET /settings/messaging", "@private"),

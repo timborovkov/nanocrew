@@ -1,4 +1,4 @@
--- What came after `before-spaces.sql` until spaces did: Telegram, notifications, and some work that isn't done.
+-- What came after `before-spaces.sql` until spaces did: skills, Telegram, notifications, and some work that isn't done.
 ALTER TABLE "nanos" ADD COLUMN `notify` varchar not null default 'everything';
 ALTER TABLE "routines" ADD COLUMN `to_telegram` tinyint(1) not null default 0;
 ALTER TABLE "users" ADD COLUMN `private_notifications` tinyint(1) not null default 1;
@@ -27,6 +27,13 @@ CREATE TABLE `push_keys` (`id` integer primary key autoincrement not null, `encr
 CREATE TABLE `push_subscriptions` (`id` integer primary key autoincrement not null, `user_id` integer not null, `endpoint` varchar not null, `public_key` varchar not null, `encrypted_auth` text not null, `device` varchar not null, `created_at` datetime null, `updated_at` datetime null, constraint `push_subscriptions_user_id_foreign` foreign key (`user_id`) references `users` (`id`) on delete cascade);
 CREATE UNIQUE INDEX `push_subscriptions_endpoint_unique` on `push_subscriptions` (`endpoint`);
 CREATE TABLE `push_messages` (`id` integer primary key autoincrement not null, `push_subscription_id` integer not null, `nano_id` integer not null, `payload` text not null, `attempts` integer not null default 0, `not_before` datetime null, `created_at` datetime null, `updated_at` datetime null, constraint `push_messages_push_subscription_id_foreign` foreign key (`push_subscription_id`) references `push_subscriptions` (`id`) on delete cascade, constraint `push_messages_nano_id_foreign` foreign key (`nano_id`) references `nanos` (`id`) on delete cascade);
+CREATE TABLE `skills` (`id` integer primary key autoincrement not null, `user_id` integer not null, `author_id` integer null, `name` varchar not null, `description` text not null, `steps` text not null, `all_nanos` tinyint(1) not null, `active` tinyint(1) not null default 1, `unchecked` tinyint(1) not null default 0, `repository` varchar null, `branch` varchar null, `folder` varchar null, `revision` varchar null, `created_at` datetime null, `updated_at` datetime null, constraint `skills_user_id_foreign` foreign key (`user_id`) references `users` (`id`) on delete cascade, constraint `skills_author_id_foreign` foreign key (`author_id`) references `nanos` (`id`) on delete set null);
+CREATE UNIQUE INDEX `skills_user_id_name_unique` on `skills` (`user_id`, `name`);
+CREATE TABLE `skill_files` (`id` integer primary key autoincrement not null, `skill_id` integer not null, `path` varchar not null, `content` text not null, constraint `skill_files_skill_id_foreign` foreign key (`skill_id`) references `skills` (`id`) on delete cascade);
+CREATE UNIQUE INDEX `skill_files_skill_id_path_unique` on `skill_files` (`skill_id`, `path`);
+CREATE TABLE `nano_skill` (`nano_id` integer not null, `skill_id` integer not null, constraint `nano_skill_nano_id_foreign` foreign key (`nano_id`) references `nanos` (`id`) on delete cascade, constraint `nano_skill_skill_id_foreign` foreign key (`skill_id`) references `skills` (`id`) on delete cascade);
+CREATE UNIQUE INDEX `nano_skill_nano_id_skill_id_unique` on `nano_skill` (`nano_id`, `skill_id`);
+INSERT INTO "migrations" VALUES(36,'2026_12_25_100000_create_skills_table',2);
 INSERT INTO "migrations" VALUES(32,'2026_12_24_130500_find_runs_in_a_long_past',2);
 INSERT INTO "migrations" VALUES(33,'2026_12_25_130000_create_telegram_tables',2);
 INSERT INTO "migrations" VALUES(34,'2026_12_25_130100_create_push_tables',2);
@@ -44,3 +51,6 @@ INSERT INTO "telegram_cards" VALUES(1,1,13,30,'["call-13"]','a-token',77,0,'2026
 INSERT INTO "telegram_outgoing" VALUES(1,4242,'sendMessage','{}',8,NULL,0,NULL,'2026-12-21 10:00:00','2026-12-21 10:00:00');
 INSERT INTO "push_subscriptions" VALUES(1,5,'https://push.example.com/1','key','auth','Firefox on Linux','2026-12-21 10:00:00','2026-12-21 10:00:00');
 INSERT INTO "push_messages" VALUES(1,1,8,'{}',0,NULL,'2026-12-21 10:00:00','2026-12-21 10:00:00');
+INSERT INTO "skills" VALUES(1,5,8,'weekly-report','For the week.','Write it.',0,1,0,NULL,NULL,NULL,NULL,'2026-12-21 10:00:00','2026-12-21 10:00:00');
+INSERT INTO "skill_files" VALUES(1,1,'notes.md','Hi');
+INSERT INTO "nano_skill" VALUES(8,1);

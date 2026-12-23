@@ -10,6 +10,7 @@ const PAGES = [
     { href: '/settings/space', label: 'Space' },
     { href: '/settings/connections', label: 'Connections' },
     { href: '/settings/memory', label: 'Memory' },
+    { href: '/settings/skills', label: 'Skills' },
     { href: '/settings/models', label: 'Models' },
     { href: '/settings/usage', label: 'Usage' },
     { href: '/settings/approvals', label: 'Approvals' },

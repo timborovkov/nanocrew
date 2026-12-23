@@ -8,6 +8,7 @@ mod docker;
 mod fake;
 mod files;
 mod railway;
+mod screen;
 mod starting;
 
 use std::collections::HashMap;
@@ -22,6 +23,7 @@ use serde::Serialize;
 
 pub use browser::{Act, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
+pub use screen::{Screen, ScreenInput};
 pub use starting::Stage;
 
 use crate::config::services::{RailwayConfig, SandboxConfig};

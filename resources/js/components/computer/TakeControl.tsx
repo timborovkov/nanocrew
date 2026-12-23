@@ -1,0 +1,179 @@
+import { usePage } from '@inertiajs/react';
+import { CameraIcon, KeyboardIcon } from 'lucide-react';
+import { useRef, useState } from 'react';
+import type { ComponentProps, ReactNode, SubmitEvent } from 'react';
+
+import Screen from '@/components/computer/Screen';
+import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogTitle,
+    DialogTrigger,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Spinner } from '@/components/ui/spinner';
+import type { Ending, OpenScreen } from '@/lib/screen';
+import type { Nano } from '@/lib/types';
+
+interface Props {
+    nano: Nano;
+    /** What the nano wants done, if it asked. */
+    request?: string;
+    variant?: ComponentProps<typeof Button>['variant'];
+    /** What ends it, in place of the button that only gives control back. */
+    actions?: ReactNode;
+    onChange?: (open: boolean) => void;
+}
+
+/** A button that opens a nano's browser over the whole window, for its owner to use. */
+export default function TakeControl({ nano, request, variant, actions, onChange }: Props) {
+    const [open, setOpen] = useState(false);
+
+    function change(next: boolean) {
+        setOpen(next);
+        onChange?.(next);
+    }
+
+    return (
+        <Dialog
+            open={open}
+            onOpenChange={(next, { reason }) => {
+                // Escape and clicks belong to the page on the screen...
+                if (reason === 'trigger-press') {
+                    change(next);
+                }
+            }}
+        >
+            <DialogTrigger render={<Button variant={variant} />}>Take control</DialogTrigger>
+            <DialogContent
+                showCloseButton={false}
+                className="inset-0 flex h-dvh max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 sm:max-w-none"
+            >
+                <Controls
+                    nano={nano}
+                    request={request}
+                    actions={actions}
+                    onClose={() => change(false)}
+                />
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+interface ControlsProps extends Pick<Props, 'nano' | 'request' | 'actions'> {
+    onClose: () => void;
+}
+
+function Controls({ nano, request, actions, onClose }: ControlsProps) {
+    const { isShared } = usePage<{ isShared: boolean }>().props;
+    const [screen, setScreen] = useState<OpenScreen | null>(null);
+    const [ending, setEnding] = useState<Ending | null>(null);
+    const [typing, setTyping] = useState(false);
+    const status = ending ? 'You don’t have control' : screen ? 'You have control' : 'Connecting…';
+
+    return (
+        <>
+            <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
+                <div className="min-w-40 flex-1">
+                    <DialogTitle className="text-body font-medium">
+                        {nano.name}’s browser: <span role="status">{status}</span>
+                    </DialogTitle>
+                    <DialogDescription className="text-body-sm wrap-anywhere text-muted-foreground">
+                        {request ??
+                            `${nano.name} waits until you’re done. ${isShared ? 'It and everyone in this space' : 'It'} can use whatever you sign in to.`}
+                    </DialogDescription>
+                </div>
+                {screen && (
+                    <>
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Type or paste text"
+                            aria-pressed={typing}
+                            onClick={() => setTyping(!typing)}
+                        >
+                            <KeyboardIcon />
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Save a screenshot"
+                            onClick={() => screen.save(`${nano.name}.png`)}
+                        >
+                            <CameraIcon />
+                        </Button>
+                    </>
+                )}
+                {actions ? (
+                    <>
+                        <Button variant="ghost" onClick={onClose}>
+                            Close
+                        </Button>
+                        {actions}
+                    </>
+                ) : (
+                    <Button onClick={onClose}>{screen ? 'Hand back control' : 'Close'}</Button>
+                )}
+            </header>
+            {typing && screen && <TextForm onSend={screen.paste} />}
+            <div className="relative flex min-h-0 flex-1 items-center justify-center bg-muted">
+                {ending ? (
+                    <div className="max-w-sm space-y-3 p-4 text-center">
+                        <p role="alert">{ending.reason}</p>
+                        <Button variant="secondary" onClick={() => setEnding(null)}>
+                            Try again
+                        </Button>
+                    </div>
+                ) : (
+                    <Screen
+                        label={`${nano.name}’s browser`}
+                        nanoId={nano.id}
+                        control
+                        className="absolute inset-0"
+                        onOpen={(opened) => {
+                            setScreen(opened);
+                            opened.focus();
+                        }}
+                        onEnd={(next) => {
+                            setScreen(null);
+                            setEnding(next);
+                        }}
+                    />
+                )}
+                {!screen && !ending && <Spinner aria-label="Connecting" />}
+            </div>
+        </>
+    );
+}
+
+/** Phones have no keyboard for the screen itself, and long text is quicker to paste. */
+function TextForm({ onSend }: { onSend: (text: string) => void }) {
+    const field = useRef<HTMLInputElement>(null);
+
+    function send(event: SubmitEvent) {
+        event.preventDefault();
+
+        if (field.current) {
+            onSend(field.current.value);
+            field.current.value = '';
+        }
+    }
+
+    return (
+        <form className="flex gap-2 border-b px-4 py-2" onSubmit={send}>
+            <Input
+                ref={field}
+                aria-label="Text to type"
+                placeholder="Click a field on the screen, then type or paste here"
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+            />
+            <Button type="submit" variant="secondary">
+                Send
+            </Button>
+        </form>
+    );
+}

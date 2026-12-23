@@ -281,9 +281,16 @@ async fn forget_choices(nanos: &[Nano], person: Person) -> laravel::Result<()> {
         .delete()
         .await?;
     db::table("mcp_server_nano")
-        .filter(db::col("nano_id").is_in(ids))
+        .filter(db::col("nano_id").is_in(ids.clone()))
         .filter(db::raw!(
             "mcp_server_id IN (SELECT id FROM mcp_servers WHERE user_id = {user_id})"
+        ))
+        .delete()
+        .await?;
+    db::table("nano_skill")
+        .filter(db::col("nano_id").is_in(ids))
+        .filter(db::raw!(
+            "skill_id IN (SELECT id FROM skills WHERE user_id = {user_id})"
         ))
         .delete()
         .await?;

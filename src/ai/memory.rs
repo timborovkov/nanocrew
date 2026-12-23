@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::NanoAgent;
 use crate::actions::memories::{self, Author, Saved};
-use crate::models::{Memory, Nano, Person};
+use crate::models::{Memory, Nano, Person, SkillBefore};
 
 /// How much of its own memory a nano sees at once, and how much of the shared one, tags included.
 const SHOWN_CHARS: usize = 4_000;
@@ -29,27 +29,47 @@ or keys. The block may leave entries out, so use recall_memory before you say yo
 ///
 /// Its owner can change one in the meantime. A nano that hasn't seen that mustn't undo it.
 #[derive(Clone, Default)]
-pub struct Shown(Arc<Mutex<HashMap<u64, String>>>);
+pub struct Shown {
+    entries: Arc<Mutex<HashMap<u64, String>>>,
+    /// The skills it loaded, by name. The same goes for those.
+    skills: Arc<Mutex<HashMap<String, SkillBefore>>>,
+}
 
 impl Shown {
     /// What a nano saw before it had to wait for an answer.
     pub fn restore(&self, id: u64, text: String) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(id, text);
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, text);
     }
 
     fn add<'a>(&self, memories: impl IntoIterator<Item = &'a Memory>) {
-        let mut shown = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut shown = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
 
         shown.extend(memories.into_iter().map(|memory| (memory.id, memory.text.clone())));
     }
 
     pub fn get(&self, id: u64) -> laravel::Result<String> {
-        let shown = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let shown = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
 
         shown
             .get(&id)
             .cloned()
             .ok_or_else(|| laravel::abort_with(409, "Look at that entry with recall_memory first."))
+    }
+
+    pub fn add_skill(&self, skill: SkillBefore) {
+        self.skills
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(skill.name.clone(), skill);
+    }
+
+    pub fn skill(&self, name: &str) -> Option<SkillBefore> {
+        let skills = self.skills.lock().unwrap_or_else(PoisonError::into_inner);
+
+        skills.get(name).cloned()
     }
 }
 

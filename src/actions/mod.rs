@@ -23,6 +23,8 @@ pub mod routine_runs;
 pub mod routines;
 pub mod runs;
 pub mod sign_ins;
+pub mod skill_imports;
+pub mod skills;
 pub mod spaces;
 pub mod steering;
 pub mod telegram;

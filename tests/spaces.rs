@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, memories, spaces};
+use app::actions::{chats, members, memories, spaces};
 use app::ai::NanoAgent;
 use app::models::{ApprovalMode, Memory, Nano, NanoChoice, Notify, Role, Run, RunStatus, Space, SpaceMember, User};
 use app::services::feed::{Feed, FeedEvent, Following};
@@ -192,6 +192,28 @@ async fn only_members_hear_about_a_nano(_app: Application) -> laravel::Result<()
 }
 
 #[laravel::test]
+async fn what_stays_open_ends_when_someone_leaves(_app: Application) -> laravel::Result<()> {
+    let Home { ann, ben, nano, .. } = home().await?;
+    let mut left = Box::pin(spaces::until_they_leave(&ben, nano.space_id));
+    let wait = Duration::from_millis(100);
+
+    laravel::resolve::<Feed>().await?.moved(&ben);
+    assert!(tokio::time::timeout(wait, &mut left).await.is_err());
+
+    let membership = SpaceMember::query()
+        .filter(SpaceMember::user_id.eq(ben.id) & SpaceMember::space_id.eq(nano.space_id))
+        .first_or_fail()
+        .await?;
+    assert!(members::remove(&membership, &ann).await?);
+    tokio::time::timeout(wait, &mut left).await.expect("it ended")?;
+
+    // Someone who wasn't there to begin with doesn't wait...
+    tokio::time::timeout(wait, spaces::until_they_leave(&ben, nano.space_id))
+        .await
+        .expect("it ended")
+}
+
+#[laravel::test]
 async fn a_page_that_fell_behind_still_loses_what_it_may_not_hear(_app: Application) -> laravel::Result<()> {
     let Home { ann, ben, nano, .. } = home().await?;
     let feed = laravel::resolve::<Feed>().await?;
@@ -249,6 +271,9 @@ async fn nothing_is_lost_when_nanos_move_into_spaces(app: Application) -> larave
 async fn work_goes_on_after_nanos_move_into_spaces(app: Application) -> laravel::Result<()> {
     fill(&[BEFORE_SPACES, include_str!("fixtures/before-spaces-later.sql")]).await?;
     let tables = [
+        "skills",
+        "skill_files",
+        "nano_skill",
         "telegram_accounts",
         "telegram_requests",
         "telegram_cards",

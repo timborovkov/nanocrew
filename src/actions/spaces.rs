@@ -6,6 +6,7 @@ use laravel::model::{create, update};
 use serde::Serialize;
 
 use crate::models::{Nano, Person, Role, Space, SpaceInvite, SpaceMember, User};
+use crate::services::feed::{Feed, FeedEvent};
 
 /// What someone is in a space, or nothing if it's not theirs to see. Every check of whether someone
 /// belongs somewhere ends up here.
@@ -50,6 +51,25 @@ pub struct Choice {
     id: u64,
     name: String,
     space_id: u64,
+}
+
+/// Wait until someone isn't in a space any more. For what stays open, like the live screen.
+pub async fn until_they_leave(person: impl Into<Person>, space_id: u64) -> laravel::Result<()> {
+    let person = person.into();
+    let mut events = laravel::resolve::<Feed>().await?.follow(person).await?;
+
+    // After following, in case they left just before...
+    while role(person, space_id).await?.is_some() {
+        loop {
+            match events.next().await? {
+                Some(FeedEvent::Moved | FeedEvent::Connected) => break,
+                Some(_) => {}
+                None => return Ok(()),
+            }
+        }
+    }
+
+    Ok(())
 }
 
 /// The nanos someone may choose from for something that's only theirs, like a connection.

@@ -5,6 +5,7 @@ use laravel::db::{self, values};
 use serde_json::json;
 
 use crate::actions::{replies, routine_runs, uploads};
+use crate::ai::skills;
 use crate::models::{Nano, Run, Trigger, Upload};
 use crate::services::sandbox::Sandbox;
 
@@ -26,8 +27,8 @@ pub struct Delivery {
     run_id: u64,
     forwarded: bool,
     said: String,
-    /// What the model reads, if that's more: where the files are, which message this one answers, which
-    /// routine this is, or that someone else wrote it.
+    /// What the model reads, if that's more: the skill it asks for, which message this one answers, where
+    /// the files are, which routine this is, or that someone else wrote it.
     told: Option<String>,
     images: Vec<Image>,
 }
@@ -73,24 +74,29 @@ impl Delivery {
             }
         }
 
+        // The chat finds the skill again right after the words that picked it, so that comes first...
+        let mut more = skills::picked(nano, run).await?.unwrap_or_default();
+
+        if let Some(answered) = replies::framed(nano, run).await? {
+            more.push_str(&format!("\n\n{answered}"));
+        }
+
+        if !lines.is_empty() {
+            more.push_str(&format!("\n\nFiles sent with this message:\n{}", lines.join("\n")));
+        }
+
         let words = if run.forwarded {
             as_forwarded(&run.prompt)
         } else {
             run.prompt.clone()
         };
-        let files = (!lines.is_empty()).then(|| format!("Files sent with this message:\n{}", lines.join("\n")));
-        let notes: Vec<_> = [replies::framed(nano, run).await?, files]
-            .into_iter()
-            .flatten()
-            .collect();
-        let with_notes = (run.forwarded || !notes.is_empty())
-            .then(|| format!("{words}\n\n{}", notes.join("\n\n")).trim().to_owned());
+        let told = (run.forwarded || !more.is_empty()).then(|| format!("{words}{more}").trim_start().to_owned());
 
         Ok(Self {
             run_id: run.id,
             forwarded: run.forwarded,
             said: run.prompt.clone(),
-            told: routine_runs::told(run).await?.or(with_notes),
+            told: routine_runs::told(run).await?.or(told),
             images,
         })
     }

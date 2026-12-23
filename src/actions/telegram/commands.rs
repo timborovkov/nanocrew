@@ -13,7 +13,8 @@ const MAX_CHOICES: u64 = 50;
 pub const HELP: &str = "Write to your nano here, or send photos and files. It’s the same chat as in the app.\n\n\
     /switch: choose which nano answers\n\
     /stop: stop what it’s doing\n\
-    /unlink: unlink this Telegram account";
+    /unlink: unlink this Telegram account\n\n\
+    To use one of your skills, start a message with / and its name.";
 
 /// Something to do instead of a message for the nano.
 #[derive(Debug, PartialEq, Eq)]

@@ -8,6 +8,7 @@ use serde_json::json;
 
 use crate::actions::transcripts::{self, Transcript, interrupted};
 use crate::actions::{approvals, people, unread_tools};
+use crate::ai::skills;
 use crate::models::{Nano, Person, Run, RunStatus, Trigger};
 
 /// How many messages a nano gets of its conversation, besides what its routines did.
@@ -125,7 +126,7 @@ impl Row {
         if message.role == Role::User {
             for part in &mut message.content {
                 if let ContentPart::Text { text } = part {
-                    *text = people::quoted(name, writer_id, text);
+                    *text = people::quoted(name, writer_id, &skills::without(&self.content, text));
                 }
             }
         }

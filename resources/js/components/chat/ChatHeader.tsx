@@ -4,14 +4,16 @@ import type { LucideIcon } from 'lucide-react';
 import Glyph from '@/components/Glyph';
 import PageHeader from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
+import { wantsTakeover } from '@/lib/screen';
 import type { Chat, Nano } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { PANELS } from '@/panels';
 
-type Status = 'Archived' | 'Needs your OK' | 'Working' | 'Ready';
+type Status = 'Archived' | 'Needs you' | 'Needs your OK' | 'Working' | 'Ready';
 
 const STATUS_ICONS: Partial<Record<Status, LucideIcon>> = {
     Archived: ArchiveIcon,
+    'Needs you': CircleAlertIcon,
     'Needs your OK': CircleAlertIcon,
     Working: EllipsisIcon,
 };
@@ -43,7 +45,7 @@ export default function ChatHeader({ nano, chat, openPanel, onOpenPanel }: Props
                     className={cn('shrink-0 text-body-sm text-muted-foreground', {
                         'sr-only': status === 'Ready',
                         'text-status-working': status === 'Working',
-                        'text-warning': status === 'Needs your OK',
+                        'text-warning': status.startsWith('Needs'),
                     })}
                 >
                     {/* Next to a name on a phone, there's only room for a sign of it... */}
@@ -79,8 +81,12 @@ function statusOf(nano: Nano, { cards, working }: Chat): Status {
         return 'Archived';
     }
 
-    if (cards.some(({ person }) => person === null)) {
-        return 'Needs your OK';
+    const own = cards.filter(({ person }) => person === null);
+
+    if (own.length > 0) {
+        return own.every(({ questions }) => wantsTakeover(questions))
+            ? 'Needs you'
+            : 'Needs your OK';
     }
 
     return working ? 'Working' : 'Ready';

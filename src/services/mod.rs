@@ -2,6 +2,7 @@ pub mod addresses;
 pub mod approvals;
 pub mod chatgpt;
 pub mod feed;
+pub mod github;
 pub mod hidden;
 pub mod mcp;
 pub mod prices;

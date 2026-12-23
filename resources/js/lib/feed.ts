@@ -161,6 +161,7 @@ const LIVE_PROPS = [
     'isShared',
     'approvalModel',
     'approvalRules',
+    'skills',
     'telegramBot',
     'telegramAccount',
     'pushDevices',

@@ -136,6 +136,27 @@ impl Sandbox {
         self.start(name).await?;
         self.save(name, "write", path, bytes).await
     }
+
+    /// Save a file that can be run by its path, replacing what was there.
+    pub async fn write_program(&self, name: &str, path: &str, bytes: &[u8]) -> laravel::Result<()> {
+        self.start(name).await?;
+        self.save(name, "program", path, bytes).await
+    }
+
+    /// Delete whatever is at a path, if anything is.
+    pub async fn clear(&self, name: &str, path: &str) -> laravel::Result<()> {
+        self.start(name).await?;
+        let path = WorkspacePath::file(path)?;
+
+        match &self.mode {
+            Mode::Docker(docker) => {
+                script(docker, name, "clear", &path, "0", &[], 0).await?;
+            }
+            Mode::Fake(fake) => fake.clear(&path.full()),
+        }
+
+        Ok(())
+    }
 }
 
 /// For the owner. These only work while the computer is on, and never start or create it.
@@ -220,7 +241,7 @@ impl Sandbox {
 
         let docker = match &self.mode {
             Mode::Docker(docker) => docker,
-            Mode::Fake(fake) if fake.write(path.full(), bytes, action == "write") => return Ok(()),
+            Mode::Fake(fake) if fake.write(path.full(), bytes, action != "add") => return Ok(()),
             Mode::Fake(_) => return Err(path.explain(Some(42))),
         };
 

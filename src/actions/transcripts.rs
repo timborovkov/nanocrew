@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::actions::people::Writer;
 use crate::actions::replies::{self, Quote};
 use crate::actions::uploads::Sent;
+use crate::ai::skills::sent_with;
 use crate::models::{Nano, Person, Trigger};
 use crate::services::approvals::{Declared, is_connected};
 use crate::services::mcp::schemas::SEPARATOR;
@@ -45,6 +46,8 @@ pub enum Entry {
         trigger: Trigger,
         /// The routine it belongs to.
         routine: Option<String>,
+        /// The skill its owner picked for it.
+        skill: Option<String>,
         /// Someone else wrote it, and the owner passed it on.
         forwarded: bool,
         files: Vec<Sent>,
@@ -208,10 +211,13 @@ pub struct Transcript {
 
 static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 
+/// A skill is its owner's, so its steps are too.
+const SKILL_TOOLS: [&str; 3] = ["use_skill", "save_skill", "change_skill"];
+
 /// Whether everyone who uses a nano may see what one call was given and what came of it, and not only
 /// the person it worked for.
 pub fn is_public(tool: &str, answered: bool, denied: bool) -> bool {
-    !is_connected(tool) && answered && !denied
+    !is_connected(tool) && !SKILL_TOOLS.contains(&tool) && answered && !denied
 }
 
 /// What others see a tool called. Which connection it's from is only for whoever has that.
@@ -616,6 +622,7 @@ impl Transcript {
                     text: saved.said.clone(),
                     trigger: saved.trigger,
                     routine: saved.routine.clone(),
+                    skill: sent_with(&saved.said, &saved.message.text()).map(str::to_owned),
                     forwarded: saved.forwarded,
                     files: run_id.and_then(|id| files.get(&id).cloned()).unwrap_or_default(),
                     reply_to: run_id.and_then(|id| quotes.get(&id).cloned()),
@@ -634,6 +641,7 @@ impl Transcript {
                         text: text.clone(),
                         trigger: saved.trigger,
                         routine: saved.routine.clone(),
+                        skill: None,
                         forwarded: false,
                         files: Vec::new(),
                         reply_to: None,

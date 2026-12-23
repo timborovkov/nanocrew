@@ -1,8 +1,8 @@
-import { Link, router } from '@inertiajs/react';
-import { useState } from 'react';
+import { Link } from '@inertiajs/react';
 import type { MouseEvent } from 'react';
 
 import ChatCard from '@/components/chat/ChatCard';
+import TakeControl from '@/components/computer/TakeControl';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -17,9 +17,10 @@ import {
 import { Button } from '@/components/ui/button';
 import { alsoHeld, offered, question, reasons } from '@/lib/approvals';
 import { cardId } from '@/lib/jump';
-import { MESSAGE_BOX } from '@/lib/message';
+import { isTakeover } from '@/lib/screen';
 import { serviceCall, toolNames } from '@/lib/tools';
 import type { Card, Nano, Question, Service } from '@/lib/types';
+import { useAnswer } from '@/lib/use-answer';
 
 interface Props {
     nano: Nano;
@@ -38,29 +39,7 @@ export default function ApprovalCard({ nano, card, held, services }: Props) {
     );
     const nothingLeft = asked.every(({ outdated }) => outdated);
     const unseen = nothingLeft ? [] : uses.filter(({ review }) => review);
-    const [sending, setSending] = useState(false);
-
-    function answer(event: MouseEvent, approve: boolean, always = false) {
-        const byKeyboard = event.detail === 0;
-
-        router.post(
-            `/nanos/${nano.id}/approvals`,
-            // A provider can use the calls' IDs again later, so say which message they're in...
-            { message_id: messageId, calls: asked.map(({ id }) => id), approve, always },
-            {
-                preserveScroll: true,
-                preserveState: true,
-                onStart: () => setSending(true),
-                onSuccess: () => {
-                    // The card takes the focus with it. By touch, this would open the keyboard...
-                    if (byKeyboard) {
-                        document.getElementById(MESSAGE_BOX)?.focus();
-                    }
-                },
-                onFinish: () => setSending(false),
-            },
-        );
-    }
+    const { answer, sending } = useAnswer(nano.id, messageId, asked);
 
     return (
         <ChatCard
@@ -105,8 +84,21 @@ export default function ApprovalCard({ nano, card, held, services }: Props) {
                 </p>
             )}
             {unseen.length > 0 && <Unseen unseen={unseen} uses={uses} />}
+            {asked.some(isTakeover) && <Takeover nano={nano} />}
             {held > 0 && <p>{alsoHeld(held)}</p>}
         </ChatCard>
+    );
+}
+
+/** Saying yes to this together with something else also tells the nano that its owner is done. */
+function Takeover({ nano }: { nano: Nano }) {
+    return (
+        <div className="flex flex-wrap items-center gap-2">
+            <p className="min-w-40 flex-1">
+                It also needs you in its browser. Do your part there before you allow this.
+            </p>
+            <TakeControl nano={nano} variant="secondary" />
+        </div>
     );
 }
 
