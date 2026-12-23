@@ -106,6 +106,7 @@ pub async fn show(
     spaces::open(&user, nano.space_id).await?;
 
     let chat = actions::chats::load(&nano, &user).await?;
+    let carded = chat.pages();
     let (looked_at, scrolled, planned) = (nano.clone(), nano.clone(), nano.clone());
     let (viewer, reader) = (user.clone(), user.clone());
     let memories = actions::memories::cards(actions::memories::own(&nano).await?, &user).await?;
@@ -130,6 +131,7 @@ pub async fn show(
             }),
             routines => inertia::optional(async move || actions::routine_cards::load(&planned, &viewer).await),
             memories => memories,
+            pages => actions::pages::list(nano.id, &carded).await?,
             memoryFitsShared => memory_fits_shared,
             mayDelete => may_delete,
             isShared => spaces::is_shared(nano.space_id).await?,

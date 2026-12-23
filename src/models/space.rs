@@ -117,8 +117,9 @@ pub struct SpaceFactory;
 impl SpaceFactory {
     fn definition(fake: &mut Faker) -> impl IntoCreate<Space> {
         create!(Space {
-            // Never the same as a person's, so tests notice when the two are mixed up...
-            id: fake.unique().number(1_000..=1_000_000),
+            // Never the same as a person's, so tests notice when the two are mixed up. So many that none
+            // comes up again as the id of a space made without a factory...
+            id: fake.unique().number(1_000..=1_000_000_000_000),
             name: fake.company(),
         })
     }

@@ -28,6 +28,9 @@ pub struct Run {
     pub review: Option<Json<Vec<Reviewed>>>,
     /// The message whose calls wait for the owner, until their answer is acted on.
     pub waits_in: Option<u64>,
+    /// Whether the owner took control of the browser since those calls were asked about.
+    #[default]
+    pub browser_taken: bool,
     /// Whether an earlier run may take this message in while it works.
     #[default]
     pub steers: bool,

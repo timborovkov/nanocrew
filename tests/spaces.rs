@@ -274,6 +274,9 @@ async fn work_goes_on_after_nanos_move_into_spaces(app: Application) -> laravel:
         "skills",
         "skill_files",
         "nano_skill",
+        "pages",
+        "page_revisions",
+        "page_pictures",
         "telegram_accounts",
         "telegram_requests",
         "telegram_cards",
@@ -299,6 +302,15 @@ async fn work_goes_on_after_nanos_move_into_spaces(app: Application) -> laravel:
 
     let ben = User::find_or_fail(5).await?;
     let nano = Nano::find_or_fail(8).await?;
+
+    // The page is still Ben's, and its link still works...
+    app.get("/pages/1").acting_as(&ben).await.assert_ok();
+    app.get("/pages/1")
+        .acting_as(&User::find_or_fail(2).await?)
+        .await
+        .assert_not_found();
+    app.get(format!("/p/{}", "k".repeat(43))).await.assert_ok();
+
     let mut people = Vec::new();
 
     for id in [13, 14, 15] {

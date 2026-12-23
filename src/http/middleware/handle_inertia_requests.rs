@@ -5,10 +5,17 @@ use crate::actions::spaces::{self, SpaceCard};
 use crate::actions::{crew, models};
 use crate::models::{Nano, User};
 
+use super::is_shared_page;
+
 pub struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
+        // The same for everyone, so a page with a link can't show who's signed in...
+        if is_shared_page(request.path()) {
+            return Ok(props! { appName => laravel::config().app.name.clone() });
+        }
+
         let user = request.user::<User>().await?;
         let spaces = match &user {
             Some(user) => spaces::of(user).await?,

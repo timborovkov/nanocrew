@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{approvals, chats, runs};
+use app::actions::{approvals, chats, pages, runs};
 use app::ai::NanoAgent;
 use app::models::{Nano, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
@@ -339,9 +339,12 @@ async fn an_original_out_of_reach_comes_with_what_is_around_it(app: Application)
     let oldest = key(&nano, "The oldest.").await?;
     fill(&nano, 230).await?;
 
-    let earlier = async |around: &str| -> Value {
+    let blocks = serde_json::from_value(json!([{ "kind": "text", "text": "Fine." }]))?;
+    let page = pages::make(&nano, &Sandbox::fake(), "Report", blocks, false).await?;
+
+    let earlier = async |path: &str, around: &str| -> Value {
         let mut earlier = Value::Null;
-        app.get(format!("/nanos/{}?around={around}", nano.id))
+        app.get(format!("{path}?around={around}"))
             .acting_as(&user)
             .await
             .assert_inertia()
@@ -356,7 +359,10 @@ async fn an_original_out_of_reach_comes_with_what_is_around_it(app: Application)
         earlier
     };
 
-    let part = earlier(&oldest).await;
+    // The chat beside a page can do it too...
+    let path = format!("/nanos/{}", nano.id);
+    let part = earlier(&path, &oldest).await;
+    assert_eq!(earlier(&format!("/pages/{}", page.id), &oldest).await, part);
     let entries = part["entries"].as_array().expect("entries");
 
     assert_eq!(entries[0]["text"], "Hello");
@@ -368,7 +374,7 @@ async fn an_original_out_of_reach_comes_with_what_is_around_it(app: Application)
 
     // What the page has already isn't loaded twice, and nothing is what an unknown key gets...
     for key in [key(&nano, "Filler 229").await?, "9999-0".to_owned()] {
-        assert_eq!(earlier(&key).await, Value::Null);
+        assert_eq!(earlier(&path, &key).await, Value::Null);
     }
 
     Ok(())

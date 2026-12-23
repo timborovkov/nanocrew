@@ -97,6 +97,15 @@ pub async fn nanos_of(person: impl Into<Person>) -> laravel::Result<Vec<Nano>> {
         .await
 }
 
+/// Whether a space is there, and wasn't deleted.
+pub async fn exists(space_id: u64) -> laravel::Result<bool> {
+    Space::query()
+        .filter(Space::id.eq(space_id))
+        .filter(Space::deleted_at.is_null())
+        .exists()
+        .await
+}
+
 /// Whether more than one person is in a space.
 pub async fn is_shared(space_id: u64) -> laravel::Result<bool> {
     let members = SpaceMember::query()

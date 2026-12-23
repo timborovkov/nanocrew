@@ -1,0 +1,143 @@
+import { router, usePage } from '@inertiajs/react';
+import { GlobeIcon, LockIcon } from 'lucide-react';
+import { useId, useState } from 'react';
+
+import CopyButton from '@/components/chat/CopyButton';
+import Problem from '@/components/Problem';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+    Popover,
+    PopoverContent,
+    PopoverDescription,
+    PopoverHeader,
+    PopoverTitle,
+    PopoverTrigger,
+} from '@/components/ui/popover';
+import { Switch } from '@/components/ui/switch';
+import type { OwnPage, PageLink } from '@/lib/pages';
+import { inBackground, orSay } from '@/lib/saves';
+
+interface Props {
+    page: OwnPage;
+    /** The version on screen, which is the one that gets shared. */
+    shown: number;
+    nanoName: string;
+}
+
+/** Who can see the page. Only people in its space get here, and nanos have no way to do any of this. */
+export default function ShareButton({ page, shown, nanoName }: Props) {
+    const { isShared } = usePage<{ isShared: boolean }>().props;
+    const id = useId();
+    const [error, setError] = useState<string>();
+    const [saving, setSaving] = useState(false);
+    const url = `/pages/${page.id}/link`;
+    const options = {
+        ...inBackground,
+        ...orSay(setError),
+        onStart: () => {
+            setError(undefined);
+            setSaving(true);
+        },
+        onFinish: () => setSaving(false),
+    };
+    const share = (revision: number, follows: boolean) =>
+        router.put(url, { revision, follows }, options);
+
+    return (
+        <Popover>
+            <PopoverTrigger render={<Button variant="secondary" />}>
+                {page.link ? <GlobeIcon /> : <LockIcon />}
+                Share
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-80 max-w-[calc(100vw-1.5rem)] gap-4 p-4">
+                <PopoverHeader>
+                    <PopoverTitle>Share this page</PopoverTitle>
+                    <PopoverDescription>
+                        {page.link
+                            ? 'Anyone with the link can read it, without signing in.'
+                            : `Only ${isShared ? 'people in this space' : 'you'} can see it now.`}
+                    </PopoverDescription>
+                </PopoverHeader>
+                <div className="flex items-center justify-between gap-4">
+                    <Label htmlFor={id}>Anyone with the link</Label>
+                    <Switch
+                        id={id}
+                        checked={page.link !== null}
+                        disabled={saving}
+                        onCheckedChange={(on) =>
+                            on ? share(shown, false) : router.delete(url, options)
+                        }
+                    />
+                </div>
+                {page.link && (
+                    <LinkSettings
+                        link={page.link}
+                        shown={shown}
+                        newest={page.revision}
+                        nanoName={nanoName}
+                        saving={saving}
+                        onShare={share}
+                    />
+                )}
+                <Problem text={error} />
+            </PopoverContent>
+        </Popover>
+    );
+}
+
+interface LinkSettingsProps {
+    link: PageLink;
+    shown: number;
+    newest: number;
+    nanoName: string;
+    saving: boolean;
+    onShare: (revision: number, follows: boolean) => void;
+}
+
+function LinkSettings({ link, shown, newest, nanoName, saving, onShare }: LinkSettingsProps) {
+    const id = useId();
+    const address = window.location.origin + link.path;
+    const follows = link.revision === null;
+
+    return (
+        <>
+            <div className="flex items-center gap-1">
+                <Input
+                    readOnly
+                    aria-label="Link"
+                    value={address}
+                    className="min-w-0 flex-1 text-body-sm"
+                    onFocus={(event) => event.target.select()}
+                />
+                <CopyButton label="Copy link" read={() => address} />
+            </div>
+            <div className="space-y-1">
+                <div className="flex items-center justify-between gap-4">
+                    <Label htmlFor={id}>Keep it up to date</Label>
+                    <Switch
+                        id={id}
+                        checked={follows}
+                        disabled={saving}
+                        onCheckedChange={(on) => onShare(on ? newest : shown, on)}
+                    />
+                </div>
+                <p className="text-body-sm text-muted-foreground">
+                    {follows
+                        ? `Whatever ${nanoName} changes shows up for everyone at once, before you’ve seen it.`
+                        : `The link shows version ${link.revision}. Later changes stay private until you share them.`}
+                </p>
+            </div>
+            {!follows && link.revision !== shown && (
+                <Button variant="secondary" disabled={saving} onClick={() => onShare(shown, false)}>
+                    Share version {shown} instead
+                </Button>
+            )}
+            <p className="text-body-sm text-muted-foreground">
+                The link keeps working while {nanoName} is archived. Turning it off stops it at
+                once, and turning it on again makes a new one.
+            </p>
+        </>
+    );
+}

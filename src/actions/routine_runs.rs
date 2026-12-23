@@ -286,7 +286,7 @@ pub async fn expire_approvals() -> laravel::Result<()> {
 
     for run in late {
         // They may be doing what it asked for right now, in its browser...
-        if runner.is_active(run.nano_id) && !is_working(run.nano_id).await? {
+        if runner.is_held(run.nano_id) {
             continue;
         }
 
@@ -307,17 +307,6 @@ pub async fn expire_approvals() -> laravel::Result<()> {
     }
 
     Ok(())
-}
-
-/// Whether a nano is on a run now. If something else keeps it busy, that may be its owner.
-async fn is_working(nano_id: u64) -> laravel::Result<bool> {
-    let running = Run::query()
-        .filter(Run::nano_id.eq(nano_id))
-        .filter(Run::status.eq(RunStatus::Running))
-        .first()
-        .await?;
-
-    Ok(running.is_some())
 }
 
 /// Count how a routine's run ended. Call it in the transaction that ends the run.

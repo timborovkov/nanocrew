@@ -159,6 +159,31 @@ export function describeTool(
                 title: 'Look at its routines',
                 output: routineNames(result.routines) || plain,
             };
+        case 'make_page':
+        case 'change_page': {
+            const { title: _, ...rest } = use.arguments;
+            const doing = use.tool === 'make_page' ? 'Make a page' : 'Change a page';
+
+            return {
+                title: text('title') ? `${doing}: ${text('title')}` : doing,
+                input: readable(rest),
+                output: plain,
+            };
+        }
+        case 'list_pages':
+            return { title: 'Look at which pages there are', output: plain };
+        case 'look_at_page':
+            return {
+                title: result.title
+                    ? `Read the page “${reveal(asText(result.title))}”`
+                    : 'Read a page',
+                output: plain,
+            };
+        case 'save_picture':
+            return {
+                title: `Save the picture at ${text('address')}`,
+                output: result.path ? workspacePath(reveal(asText(result.path))) : plain,
+            };
         case 'use_skill':
             return { title: `Load the skill “${text('name')}”`, output: use.failed ? plain : '' };
         case 'save_skill':

@@ -43,6 +43,15 @@ jobs:
                   docker run --detach --name nanocrew --publish 8000:8000 --volume storage:/app/storage nanocrew
                   curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8000/up > /dev/null
 
+            - name: Back up while it runs, and put that back
+              run: |
+                  docker exec nanocrew ./start.sh backup --without-workspaces
+                  docker rm --force nanocrew
+                  run="docker run --volume storage:/app/storage --publish 8000:8000 --name"
+                  $run restore nanocrew ./start.sh restore --replace --without-workspaces "storage/backups/$(docker run --rm --volume storage:/app/storage nanocrew ls storage/backups)"
+                  $run nanocrew --detach nanocrew
+                  curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8000/up > /dev/null
+
             - name: Show its log
               if: failure()
               run: docker logs nanocrew

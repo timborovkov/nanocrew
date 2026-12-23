@@ -79,6 +79,23 @@ pub struct ToolUse {
     pub private: bool,
 }
 
+impl ToolUse {
+    /// The page this made, which the chat shows a card for.
+    pub fn made_page(&self) -> Option<u64> {
+        let output = self.output.as_ref().filter(|_| self.tool == "make_page")?;
+
+        page_in(output)
+    }
+}
+
+/// The page that `make_page` and `change_page` say they saved.
+pub fn page_in(output: &ToolOutput) -> Option<u64> {
+    match output {
+        ToolOutput::Json(output) => output["page"].as_u64(),
+        _ => None,
+    }
+}
+
 /// What a nano has done in the current step, before the framework saves it.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Draft {

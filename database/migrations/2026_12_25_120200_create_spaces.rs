@@ -70,6 +70,19 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         })
         .await?;
 
+    // Pages are where their nano is...
+    tx.schema()
+        .alter("pages", |table| {
+            table.drop_index(["user_id"]);
+            table.drop_foreign(["user_id"]);
+        })
+        .await?;
+    tx.schema()
+        .alter("pages", |table| {
+            table.drop_column("user_id");
+        })
+        .await?;
+
     for statement in [
         "UPDATE nanos SET space_id = creator_id, name_by = creator_id, role_by = creator_id, job_by = creator_id",
         "UPDATE memories SET space_id = writer_id",

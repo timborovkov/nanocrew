@@ -6,12 +6,14 @@ use app::actions::nanos::open_conversation;
 use app::actions::{invites, members, spaces};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Effect, McpServer, Memory, ModelConnection, Nano, Provider, PushSubscription, Routine, RuleKind, Run,
-    Screenshot, Skill, SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload, User,
+    ApprovalRule, Effect, McpServer, Memory, ModelConnection, Nano, Page, PagePicture, PageRevision, Provider,
+    PushSubscription, Routine, RuleKind, Run, Screenshot, Skill, SpaceInvite, SpaceMember, TelegramAccount, Trigger,
+    Upload, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
 use laravel::ai::Agent;
+use laravel::db::Json;
 use laravel::model::create;
 use laravel::storage;
 use laravel::testing::TestResponse;
@@ -85,6 +87,15 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /routines/{routine}/vouch", TheirsInSight),
     ("POST /routines/{routine}/webhook", TheirsInSight),
     ("DELETE /routines/{routine}/webhook", Members),
+    ("GET /pages/{page}", Members),
+    ("PATCH /pages/{page}", Members),
+    ("DELETE /pages/{page}", Members),
+    ("GET /pages/{page}/pictures/{picture}", Members),
+    ("POST /pages/{page}/versions", Members),
+    ("PUT /pages/{page}/link", Members),
+    ("DELETE /pages/{page}/link", Members),
+    ("GET /p/{key}", Anyone),
+    ("GET /p/{key}/pictures/{picture}", Anyone),
     ("GET /settings", SignedIn),
     ("GET /settings/appearance", SignedIn),
     ("GET /settings/memory", SignedIn),
@@ -94,6 +105,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /settings/skills/new", SignedIn),
     ("GET /settings/skills/github", SignedIn),
     ("POST /settings/skills/github", SignedIn),
+    ("GET /settings/skills/starters/{name}", SignedIn),
+    ("POST /settings/skills/starters/{name}", SignedIn),
     ("GET /settings/skills/{skill}", Theirs),
     ("PUT /settings/skills/{skill}", Theirs),
     ("PATCH /settings/skills/{skill}", Theirs),
@@ -187,6 +200,9 @@ const NOWHERE: &str = "http://127.0.0.1:9";
 /// What someone sent along with a message.
 const FILE: &str = "uploads/1/a";
 
+/// How the key of a picture on a page starts.
+const PICTURE: &str = "a-picture-";
+
 /// One space with one of everything.
 struct World {
     outsider: User,
@@ -194,6 +210,7 @@ struct World {
     member: User,
     holder: User,
     owner: User,
+    picture: String,
     ids: Vec<(&'static str, u64)>,
 }
 
@@ -241,6 +258,31 @@ impl World {
         let screenshot = create!(Screenshot {
             nano_id: nano.id,
             address: "https://news.example.com",
+            image: vec![1_u8],
+        })
+        .await?;
+        let page = create!(Page {
+            nano: &nano,
+            title: "Sales",
+            revision: 1,
+            preview: Json(Vec::new()),
+            saved_at: laravel::now().timestamp(),
+        })
+        .await?;
+        create!(PageRevision {
+            page_id: page.id,
+            number: 1,
+            blocks: Json(Vec::new()),
+            pictures: Json(vec![format!("{PICTURE}{}", page.id)]),
+        })
+        .await?;
+        create!(PagePicture {
+            page_id: page.id,
+            key: format!("{PICTURE}{}", page.id),
+            digest: "digest",
+            media_type: "image/png",
+            width: 1,
+            height: 1,
             image: vec![1_u8],
         })
         .await?;
@@ -318,10 +360,12 @@ impl World {
             member,
             holder,
             owner,
+            picture: format!("{PICTURE}{}", page.id),
             ids: vec![
                 ("{nano}", nano.id),
                 ("{upload}", upload.id),
                 ("{screenshot}", screenshot.id),
+                ("{page}", page.id),
                 ("{memory}", memory.id),
                 ("{routine}", routine.id),
                 ("{model_connection}", connection.id),
@@ -341,7 +385,9 @@ impl World {
         let path = self
             .ids
             .iter()
-            .fold(path.to_owned(), |path, (name, id)| path.replace(name, &id.to_string()));
+            .fold(path.to_owned(), |path, (name, id)| path.replace(name, &id.to_string()))
+            .replace("{picture}", &self.picture)
+            .replace("starters/{name}", "starters/weekly-report");
         let path = if path.contains("/files") {
             path + "?path=a.txt"
         } else {

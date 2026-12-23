@@ -28,7 +28,7 @@ const GRACE: Duration = Duration::from_secs(10);
 /// Keeps a container for each nano.
 pub struct Docker {
     pub config: SandboxConfig,
-    host: Host,
+    pub host: Host,
     /// Whether the image turned out to have no browser, the last time a computer started.
     lacks_browser: AtomicBool,
 }
@@ -367,7 +367,7 @@ impl Process {
     }
 }
 
-fn browser_volume(name: &str) -> String {
+pub(super) fn browser_volume(name: &str) -> String {
     format!("{name}-browser")
 }
 

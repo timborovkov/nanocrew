@@ -1,4 +1,4 @@
--- What came after `before-spaces.sql` until spaces did: skills, Telegram, notifications, and some work that isn't done.
+-- What came after `before-spaces.sql` until spaces did: skills, pages, Telegram, notifications, and some work that isn't done.
 ALTER TABLE "nanos" ADD COLUMN `notify` varchar not null default 'everything';
 ALTER TABLE "routines" ADD COLUMN `to_telegram` tinyint(1) not null default 0;
 ALTER TABLE "users" ADD COLUMN `private_notifications` tinyint(1) not null default 1;
@@ -33,6 +33,15 @@ CREATE TABLE `skill_files` (`id` integer primary key autoincrement not null, `sk
 CREATE UNIQUE INDEX `skill_files_skill_id_path_unique` on `skill_files` (`skill_id`, `path`);
 CREATE TABLE `nano_skill` (`nano_id` integer not null, `skill_id` integer not null, constraint `nano_skill_nano_id_foreign` foreign key (`nano_id`) references `nanos` (`id`) on delete cascade, constraint `nano_skill_skill_id_foreign` foreign key (`skill_id`) references `skills` (`id`) on delete cascade);
 CREATE UNIQUE INDEX `nano_skill_nano_id_skill_id_unique` on `nano_skill` (`nano_id`, `skill_id`);
+CREATE TABLE `pages` (`id` integer primary key autoincrement not null, `user_id` integer not null, `nano_id` integer not null, `title` varchar not null, `titled_after_outside` tinyint(1) not null default 0, `pinned` tinyint(1) not null default 0, `revision` integer not null, `share_key` varchar null, `shared_revision` integer null, `shared_title` varchar null, `preview` text not null, `saved_at` datetime not null, `created_at` datetime null, `updated_at` datetime null, constraint `pages_user_id_foreign` foreign key (`user_id`) references `users` (`id`) on delete cascade, constraint `pages_nano_id_foreign` foreign key (`nano_id`) references `nanos` (`id`) on delete cascade);
+CREATE UNIQUE INDEX `pages_share_key_unique` on `pages` (`share_key`);
+CREATE INDEX `pages_nano_id_saved_at_index` on `pages` (`nano_id`, `saved_at`);
+CREATE INDEX `pages_user_id_index` on `pages` (`user_id`);
+CREATE TABLE `page_revisions` (`id` integer primary key autoincrement not null, `page_id` integer not null, `number` integer not null, `blocks` text not null, `pictures` text not null, `outside` tinyint(1) not null default 0, `restored_from` integer null, `created_at` datetime null, `updated_at` datetime null, constraint `page_revisions_page_id_foreign` foreign key (`page_id`) references `pages` (`id`) on delete cascade);
+CREATE UNIQUE INDEX `page_revisions_page_id_number_unique` on `page_revisions` (`page_id`, `number`);
+CREATE TABLE `page_pictures` (`id` integer primary key autoincrement not null, `page_id` integer not null, `key` varchar not null, `digest` varchar not null, `media_type` varchar not null, `width` integer not null, `height` integer not null, `image` blob not null, `created_at` datetime null, `updated_at` datetime null, constraint `page_pictures_page_id_foreign` foreign key (`page_id`) references `pages` (`id`) on delete cascade);
+CREATE UNIQUE INDEX `page_pictures_key_unique` on `page_pictures` (`key`);
+INSERT INTO "migrations" VALUES(37,'2026_12_25_110000_create_pages_tables',2);
 INSERT INTO "migrations" VALUES(36,'2026_12_25_100000_create_skills_table',2);
 INSERT INTO "migrations" VALUES(32,'2026_12_24_130500_find_runs_in_a_long_past',2);
 INSERT INTO "migrations" VALUES(33,'2026_12_25_130000_create_telegram_tables',2);
@@ -54,3 +63,6 @@ INSERT INTO "push_messages" VALUES(1,1,8,'{}',0,NULL,'2026-12-21 10:00:00','2026
 INSERT INTO "skills" VALUES(1,5,8,'weekly-report','For the week.','Write it.',0,1,0,NULL,NULL,NULL,NULL,'2026-12-21 10:00:00','2026-12-21 10:00:00');
 INSERT INTO "skill_files" VALUES(1,1,'notes.md','Hi');
 INSERT INTO "nano_skill" VALUES(8,1);
+INSERT INTO "pages" VALUES(1,5,8,'Sales',0,1,1,'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk',1,'Sales','[{"kind": "text", "text": "Up."}]','2026-12-21 10:00:00','2026-12-21 10:00:00','2026-12-21 10:00:00');
+INSERT INTO "page_revisions" VALUES(1,1,1,'[{"kind": "text", "text": "Up."}]','["a-key"]',0,NULL,'2026-12-21 10:00:00','2026-12-21 10:00:00');
+INSERT INTO "page_pictures" VALUES(1,1,'a-key','a-digest','image/png',1,1,x'89504e47','2026-12-21 10:00:00','2026-12-21 10:00:00');

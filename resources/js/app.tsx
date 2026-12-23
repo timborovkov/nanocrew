@@ -2,6 +2,7 @@ import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
 
 import AppLayout from '@/layouts/AppLayout';
+import PageLayout from '@/layouts/PageLayout';
 import SettingsLayout from '@/layouts/SettingsLayout';
 import { readRefusals } from '@/lib/refusals';
 
@@ -11,8 +12,14 @@ void createInertiaApp({
     serverHead: true,
     progress: { color: 'var(--primary)' },
     layout: (name) => {
-        if (name === 'Error' || name === 'Invite' || name.startsWith('Auth/')) {
+        const alone = ['Error', 'Invite', 'Pages/Shared'];
+
+        if (alone.includes(name) || name.startsWith('Auth/')) {
             return undefined;
+        }
+
+        if (name === 'Pages/Show') {
+            return PageLayout;
         }
 
         return name.startsWith('Settings/') ? [AppLayout, SettingsLayout] : AppLayout;

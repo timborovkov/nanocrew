@@ -1,0 +1,600 @@
+use std::collections::{BTreeMap, HashSet};
+
+use laravel::db::{self, FromRow, Json, col};
+use laravel::model::{create, update};
+use laravel::time::Timestamp;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+use super::pictures::{self, MAX_BYTES, Redrawn};
+use crate::models::{Block, Checked, Nano, NewBlock, Page, PagePicture, PageRevision, PictureSource, Screenshot};
+use crate::services::feed::Feed;
+use crate::services::sandbox::Sandbox;
+
+pub const MAX_TITLE: usize = 120;
+
+const MAX_PAGES: u64 = 100;
+const MAX_BLOCKS: usize = 60;
+pub const MAX_PICTURES: usize = 24;
+const MAX_CONTENT_BYTES: usize = 400 * 1024;
+
+/// How far back a page can be restored. The one that people with the link see is always kept.
+const KEPT_REVISIONS: usize = 50;
+
+/// How many pictures all the kept revisions of a page may use together.
+const KEPT_PICTURES: usize = 60;
+
+/// What to do with one part of a page.
+pub enum Edit {
+    Replace(usize, Vec<NewBlock>),
+    /// Zero is the top of the page.
+    InsertAfter(usize, Vec<NewBlock>),
+    Remove(usize),
+}
+
+pub enum Content {
+    Same,
+    Whole(Vec<NewBlock>),
+    Edits(Vec<Edit>),
+}
+
+/// A block on its way to a page.
+enum Drawn {
+    Ready(Block),
+    Picture {
+        picture: Redrawn,
+        alt: String,
+        caption: Option<String>,
+    },
+}
+
+/// What tells which revisions can go.
+#[derive(FromRow)]
+struct Kept {
+    id: u64,
+    number: u32,
+    #[db(json)]
+    pictures: Vec<String>,
+}
+
+/// A revision, as the list of versions shows it.
+#[derive(FromRow, Serialize)]
+pub struct Version {
+    number: u32,
+    restored_from: Option<u32>,
+    #[serde(rename = "saved_at")]
+    created_at: Timestamp,
+}
+
+/// A nano's pages, as the chat and the panel show them.
+#[derive(Serialize)]
+pub struct Listed {
+    pub id: u64,
+    pub title: String,
+    pub pinned: bool,
+    pub shared: bool,
+    pub saved_at: String,
+    /// Only for the ones with a card in the chat, because this goes along each time the chat loads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Vec<Block>>,
+}
+
+/// The pinned ones first, then the ones changed last.
+pub async fn of(nano_id: u64) -> laravel::Result<Vec<Page>> {
+    Page::query()
+        .filter(Page::nano_id.eq(nano_id))
+        .order_by(Page::pinned.desc())
+        .order_by(Page::saved_at.desc())
+        .order_by(Page::id.desc())
+        .get()
+        .await
+}
+
+/// A nano's pages. `carded` are the ones that the chat shows a card for.
+pub async fn list(nano_id: u64, carded: &HashSet<u64>) -> laravel::Result<Vec<Listed>> {
+    let pages = of(nano_id).await?.into_iter().map(|page| Listed {
+        preview: carded.contains(&page.id).then(|| Block::preview(&page.preview.0)),
+        id: page.id,
+        shared: page.share_key.is_some(),
+        title: page.title,
+        pinned: page.pinned,
+        saved_at: page.saved_at.to_string(),
+    });
+
+    Ok(pages.collect())
+}
+
+pub async fn revision(page: &Page, number: u32) -> laravel::Result<Option<PageRevision>> {
+    PageRevision::query()
+        .filter(PageRevision::page_id.eq(page.id))
+        .filter(PageRevision::number.eq(number))
+        .first()
+        .await
+}
+
+/// Newest first.
+pub async fn versions(page: &Page) -> laravel::Result<Vec<Version>> {
+    db::table("page_revisions")
+        .select(["number", "restored_from", "created_at"])
+        .filter(col("page_id").eq(page.id))
+        .order_by(col("number").desc())
+        .get()
+        .await
+}
+
+pub async fn latest(page: &Page) -> laravel::Result<PageRevision> {
+    revision(page, page.revision).await?.ok_or_else(|| laravel::abort(404))
+}
+
+/// Make a page. `outside` says whether its nano had read something from outside by then.
+pub async fn make(
+    nano: &Nano,
+    sandbox: &Sandbox,
+    title: &str,
+    blocks: Vec<NewBlock>,
+    outside: bool,
+) -> laravel::Result<Page> {
+    let title = titled(title)?;
+    let title = title.as_str();
+    let drawn = draw(nano, sandbox, None, blocks).await?;
+    fit(&drawn)?;
+
+    let page = db::transaction(async |_tx| {
+        // Its nano may have been deleted while the pictures were drawn...
+        let nano = Nano::find_or_fail(nano.id).await?;
+
+        if Page::query().filter(Page::nano_id.eq(nano.id)).count().await? >= MAX_PAGES {
+            return Err(refused(format!(
+                "You have {MAX_PAGES} pages, which is the most. Change one of them, or ask your owner to delete some."
+            )));
+        }
+
+        let mut page = create!(Page {
+            nano: &nano,
+            title: title,
+            titled_after_outside: outside,
+            revision: 0,
+            preview: Json(Vec::new()),
+            saved_at: laravel::now().timestamp(),
+        })
+        .await?;
+
+        save(&mut page, drawn, outside, None).await?;
+
+        Ok(page)
+    })
+    .await?;
+
+    announce(&page).await?;
+
+    Ok(page)
+}
+
+/// Change a page its nano looked at. `seen` is the revision it read, so it never writes over something
+/// it doesn't know about.
+pub async fn change(
+    nano: &Nano,
+    sandbox: &Sandbox,
+    page: &Page,
+    seen: u32,
+    title: Option<&str>,
+    content: Content,
+    outside: bool,
+) -> laravel::Result<Page> {
+    let title = title.map(titled).transpose()?;
+    let old = match revision(page, seen).await? {
+        Some(old) if seen == page.revision => old,
+        _ => return Err(changed_meanwhile()),
+    };
+
+    let (drawn, outside) = match content {
+        Content::Same => (None, outside),
+        Content::Whole(blocks) => (Some(draw(nano, sandbox, Some(page), blocks).await?), outside),
+        // What stays was written by whoever wrote it...
+        Content::Edits(edits) => (
+            Some(edit(nano, sandbox, page, old.blocks.0, edits).await?),
+            outside || old.outside,
+        ),
+    };
+
+    if let Some(drawn) = &drawn {
+        fit(drawn)?;
+    }
+
+    let page = db::transaction(async |_tx| {
+        let mut page = Page::find(page.id).await?.ok_or_else(|| laravel::abort(404))?;
+
+        if page.revision != seen {
+            return Err(changed_meanwhile());
+        }
+
+        if let Some(title) = title.as_deref().filter(|title| *title != page.title) {
+            update!(page {
+                title: title,
+                titled_after_outside: outside,
+            })
+            .await?;
+        }
+
+        if let Some(drawn) = drawn {
+            save(&mut page, drawn, outside, None).await?;
+        }
+
+        Ok(page)
+    })
+    .await?;
+
+    announce(&page).await?;
+
+    Ok(page)
+}
+
+/// Bring back what a page said before, as its newest revision. Nothing in between is lost.
+pub async fn restore(page: &Page, number: u32) -> laravel::Result<()> {
+    db::transaction(async |_tx| {
+        let mut page = Page::find(page.id).await?.ok_or_else(|| laravel::abort(404))?;
+        let old = revision(&page, number).await?.ok_or_else(|| laravel::abort(404))?;
+
+        if number == page.revision {
+            return Ok(());
+        }
+
+        let drawn = old.blocks.0.into_iter().map(Drawn::Ready).collect();
+
+        save(&mut page, drawn, old.outside, Some(number)).await
+    })
+    .await?;
+
+    announce(page).await
+}
+
+/// What its owner calls it, which is also what people with the link see from then on.
+pub async fn rename(page: &Page, title: &str) -> laravel::Result<()> {
+    let title = titled(title)?;
+    let title = title.as_str();
+    let mut page = page.clone();
+    let shared = page.shared_revision.map(|_| title);
+
+    update!(page {
+        title: title,
+        titled_after_outside: false,
+        shared_title: shared,
+    })
+    .await?;
+
+    announce(&page).await
+}
+
+pub async fn pin(page: &Page, pinned: bool) -> laravel::Result<()> {
+    let mut page = page.clone();
+
+    update!(page { pinned: pinned }).await?;
+
+    announce(&page).await
+}
+
+pub async fn delete(page: Page) -> laravel::Result<()> {
+    let nano = Nano::find_or_fail(page.nano_id).await?;
+
+    page.delete().await?;
+
+    tell(&nano).await
+}
+
+/// Add a revision, in the caller's transaction.
+async fn save(page: &mut Page, drawn: Vec<Drawn>, outside: bool, restored_from: Option<u32>) -> laravel::Result<()> {
+    let mut blocks = Vec::with_capacity(drawn.len());
+
+    for part in drawn {
+        blocks.push(match part {
+            Drawn::Ready(block) => block,
+            Drawn::Picture { picture, alt, caption } => {
+                let picture = keep(page, picture).await?;
+
+                Block::Picture {
+                    picture: picture.key,
+                    width: picture.width,
+                    height: picture.height,
+                    alt,
+                    caption,
+                }
+            }
+        });
+    }
+
+    let number = page.revision + 1;
+    let preview = Block::preview(&blocks);
+    let used: Vec<String> = blocks.iter().filter_map(Block::picture).map(str::to_owned).collect();
+
+    create!(PageRevision {
+        page_id: page.id,
+        number: number,
+        blocks: Json(blocks),
+        pictures: Json(used),
+        outside: outside,
+        restored_from: restored_from,
+    })
+    .await?;
+
+    update!(page {
+        revision: number,
+        preview: Json(preview),
+        saved_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    prune(page).await
+}
+
+/// The page may have the same picture from before, and then it isn't kept twice.
+async fn keep(page: &Page, picture: Redrawn) -> laravel::Result<PagePicture> {
+    let digest: String = Sha256::digest(&picture.bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+
+    let kept = PagePicture::query()
+        .filter(PagePicture::page_id.eq(page.id))
+        .filter(PagePicture::digest.eq(&digest))
+        .first()
+        .await?;
+
+    match kept {
+        Some(kept) => Ok(kept),
+        None => {
+            create!(PagePicture {
+                page_id: page.id,
+                key: laravel::str::random(32),
+                digest: digest,
+                media_type: picture.media_type,
+                width: picture.width,
+                height: picture.height,
+                image: picture.bytes,
+            })
+            .await
+        }
+    }
+}
+
+/// Forget the oldest revisions once there are too many, and the pictures only they used.
+async fn prune(page: &Page) -> laravel::Result<()> {
+    let revisions: Vec<Kept> = db::table("page_revisions")
+        .select(["id", "number", "pictures"])
+        .filter(col("page_id").eq(page.id))
+        .order_by(col("number").desc())
+        .get()
+        .await?;
+    let is_held = |number: u32| number == page.revision || Some(number) == page.shared_revision;
+
+    // The ones that have to stay count first...
+    let (held, rest): (Vec<_>, Vec<_>) = revisions.into_iter().partition(|revision| is_held(revision.number));
+    let mut used = HashSet::new();
+    let mut count = 0;
+    let mut over = Vec::new();
+    let mut is_full = false;
+
+    for Kept { id, number, pictures } in held.into_iter().chain(rest) {
+        let with: HashSet<String> = used.iter().cloned().chain(pictures).collect();
+
+        is_full |= !is_held(number) && (count >= KEPT_REVISIONS || with.len() > KEPT_PICTURES);
+
+        if is_full {
+            over.push(id);
+        } else {
+            used = with;
+            count += 1;
+        }
+    }
+
+    if !over.is_empty() {
+        PageRevision::query()
+            .filter(PageRevision::id.is_in(over))
+            .delete()
+            .await?;
+    }
+
+    PagePicture::query()
+        .filter(PagePicture::page_id.eq(page.id))
+        .filter(PagePicture::key.is_not_in(used.into_iter().collect::<Vec<_>>()))
+        .delete()
+        .await?;
+
+    Ok(())
+}
+
+/// Check blocks and draw their pictures. This can take a while, so it's done before anything is locked.
+async fn draw(
+    nano: &Nano,
+    sandbox: &Sandbox,
+    page: Option<&Page>,
+    blocks: Vec<NewBlock>,
+) -> laravel::Result<Vec<Drawn>> {
+    let pictures = blocks.iter().filter(|block| block.is_picture()).count();
+
+    if blocks.len() > MAX_BLOCKS || pictures > MAX_PICTURES {
+        return Err(too_many());
+    }
+
+    let mut drawn = Vec::with_capacity(blocks.len());
+
+    for (index, block) in blocks.into_iter().enumerate() {
+        let explain = |reason: &str| refused(format!("Block {}: {reason}", index + 1));
+
+        drawn.push(match block.check().map_err(|reason| explain(&reason))? {
+            Checked::Ready(block) => Drawn::Ready(block),
+            Checked::Picture { source, alt, caption } => {
+                let bytes = match source {
+                    PictureSource::Workspace(path) => sandbox.read_file(&nano.sandbox, &path, MAX_BYTES).await?,
+                    PictureSource::Screenshot(id) => {
+                        let screenshot = Screenshot::find(id).await?;
+
+                        screenshot
+                            .filter(|screenshot| screenshot.nano_id == nano.id)
+                            .ok_or_else(|| explain("You have no screenshot with that number."))?
+                            .image
+                    }
+                    PictureSource::Kept(key) => {
+                        let kept = kept(page, &key)
+                            .await?
+                            .ok_or_else(|| explain("This page has no such picture."))?;
+
+                        drawn.push(Drawn::Ready(Block::Picture {
+                            picture: kept.key,
+                            width: kept.width,
+                            height: kept.height,
+                            alt,
+                            caption,
+                        }));
+
+                        continue;
+                    }
+                };
+
+                Drawn::Picture {
+                    picture: pictures::redraw(bytes).await?,
+                    alt,
+                    caption,
+                }
+            }
+        });
+    }
+
+    Ok(drawn)
+}
+
+async fn kept(page: Option<&Page>, key: &str) -> laravel::Result<Option<PagePicture>> {
+    let Some(page) = page else { return Ok(None) };
+
+    PagePicture::query()
+        .filter(PagePicture::page_id.eq(page.id))
+        .filter(PagePicture::key.eq(key))
+        .first()
+        .await
+}
+
+/// Every edit goes by the numbers the nano saw, so one doesn't move what the next one means.
+async fn edit(
+    nano: &Nano,
+    sandbox: &Sandbox,
+    page: &Page,
+    old: Vec<Block>,
+    edits: Vec<Edit>,
+) -> laravel::Result<Vec<Drawn>> {
+    let mut instead: BTreeMap<usize, Vec<Drawn>> = BTreeMap::new();
+    let mut after: BTreeMap<usize, Vec<Drawn>> = BTreeMap::new();
+    let added = edits.iter().map(|edit| match edit {
+        Edit::Replace(_, blocks) | Edit::InsertAfter(_, blocks) => blocks.len(),
+        Edit::Remove(_) => 0,
+    });
+
+    if added.sum::<usize>() > MAX_BLOCKS {
+        return Err(too_many());
+    }
+
+    for change in edits {
+        let (number, blocks, inserts) = match change {
+            Edit::Replace(number, blocks) if blocks.is_empty() => {
+                return Err(refused(format!("Say what to put in place of block {number}.")));
+            }
+            Edit::Replace(number, blocks) => (number, blocks, false),
+            Edit::Remove(number) => (number, Vec::new(), false),
+            Edit::InsertAfter(number, blocks) => (number, blocks, true),
+        };
+
+        if number > old.len() || (number == 0 && !inserts) {
+            return Err(refused(format!("This page has no block {number}.")));
+        }
+
+        let drawn = draw(nano, sandbox, Some(page), blocks).await?;
+
+        if inserts {
+            after.entry(number).or_default().extend(drawn);
+        } else if instead.insert(number, drawn).is_some() {
+            return Err(refused(format!("Change block {number} only once.")));
+        }
+    }
+
+    let mut blocks = after.remove(&0).unwrap_or_default();
+
+    for (index, block) in old.into_iter().enumerate() {
+        blocks.extend(
+            instead
+                .remove(&(index + 1))
+                .unwrap_or_else(|| vec![Drawn::Ready(block)]),
+        );
+        blocks.extend(after.remove(&(index + 1)).unwrap_or_default());
+    }
+
+    Ok(blocks)
+}
+
+fn fit(drawn: &[Drawn]) -> laravel::Result<()> {
+    if drawn.is_empty() {
+        return Err(refused("A page needs at least one block.".to_owned()));
+    }
+
+    let pictures = drawn.iter().filter(|part| match part {
+        Drawn::Ready(block) => block.picture().is_some(),
+        Drawn::Picture { .. } => true,
+    });
+
+    if drawn.len() > MAX_BLOCKS || pictures.count() > MAX_PICTURES {
+        return Err(too_many());
+    }
+
+    let mut bytes = 0;
+
+    for part in drawn {
+        if let Drawn::Ready(block) = part {
+            bytes += serde_json::to_vec(block)?.len();
+        }
+    }
+
+    if bytes > MAX_CONTENT_BYTES {
+        return Err(refused("That's too much for one page. Split it up.".to_owned()));
+    }
+
+    Ok(())
+}
+
+fn titled(title: &str) -> laravel::Result<String> {
+    let title = in_one_line(title);
+
+    if title.is_empty() || title.chars().count() > MAX_TITLE {
+        return Err(refused(format!("Give it a title of up to {MAX_TITLE} characters.")));
+    }
+
+    Ok(title)
+}
+
+/// A title without line breaks, which could pass for lines of the app's own.
+pub fn in_one_line(title: &str) -> String {
+    title.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn too_many() -> laravel::Error {
+    refused(format!(
+        "A page holds up to {MAX_BLOCKS} blocks, and up to {MAX_PICTURES} of them can be pictures."
+    ))
+}
+
+fn changed_meanwhile() -> laravel::Error {
+    laravel::abort_with(
+        409,
+        "This page changed since you looked at it. Look again with look_at_page, then change it.",
+    )
+}
+
+fn refused(reason: String) -> laravel::Error {
+    laravel::abort_with(422, reason)
+}
+
+pub(super) async fn announce(page: &Page) -> laravel::Result<()> {
+    tell(&Nano::find_or_fail(page.nano_id).await?).await
+}
+
+async fn tell(nano: &Nano) -> laravel::Result<()> {
+    laravel::resolve::<Feed>().await?.changed(nano);
+
+    Ok(())
+}

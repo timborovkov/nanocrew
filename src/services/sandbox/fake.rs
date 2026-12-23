@@ -41,11 +41,12 @@ impl Fake {
     }
 
     pub async fn run(&self, command: &str) -> laravel::Result<CommandOutput> {
+        lock(&self.commands).push(command.to_owned());
+
         let output = if self.endless {
             self.finished.notified().await;
             "finished".to_owned()
         } else {
-            lock(&self.commands).push(command.to_owned());
             format!("ran: {command}")
         };
 

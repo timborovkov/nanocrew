@@ -6,9 +6,15 @@ import Problem from '@/components/Problem';
 import SkillSwitch from '@/components/skills/SkillSwitch';
 import { Button } from '@/components/ui/button';
 import { whoHas } from '@/lib/skills';
-import type { Pickable, SharedProps, Skill } from '@/lib/types';
+import type { Pickable, SharedProps, Skill, SkillChoice } from '@/lib/types';
 
-export default function Skills({ skills }: { skills: Skill[] }) {
+interface Props {
+    skills: Skill[];
+    /** Skills that come with the server and aren't theirs yet. */
+    starters: SkillChoice[];
+}
+
+export default function Skills({ skills, starters }: Props) {
     const [problem, setProblem] = useState<string>();
 
     return (
@@ -42,6 +48,33 @@ export default function Skills({ skills }: { skills: Skill[] }) {
                     Add from GitHub
                 </Button>
             </div>
+            {starters.length > 0 && <Starters starters={starters} />}
+        </section>
+    );
+}
+
+function Starters({ starters }: { starters: SkillChoice[] }) {
+    return (
+        <section aria-labelledby="starters" className="mt-10">
+            <h3 id="starters" className="mb-1 text-body-lg font-medium">
+                Starter skills
+            </h3>
+            <p className="mb-4 text-body text-muted-foreground">
+                Read one, and add it if you like it. No nano has it before that.
+            </p>
+            <ul className="divide-y overflow-hidden rounded-xl border">
+                {starters.map(({ name, description }) => (
+                    <li key={name}>
+                        <Link
+                            href={`/settings/skills/starters/${name}`}
+                            className="block px-4 py-3 -outline-offset-2 hover:bg-accent"
+                        >
+                            <span className="block text-body font-medium">{name}</span>
+                            <span className="block text-body-sm">{description}</span>
+                        </Link>
+                    </li>
+                ))}
+            </ul>
         </section>
     );
 }
