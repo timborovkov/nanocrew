@@ -10,6 +10,7 @@ use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use laravel::ai::{self, Agent, Reply};
 use laravel::db;
+use laravel::http::client::Attachment;
 use laravel::storage;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -331,6 +332,50 @@ async fn an_original_out_of_reach_comes_with_what_is_around_it(app: Application)
     for key in [key(&nano, "Filler 229").await?, "9999-0".to_owned()] {
         assert_eq!(earlier(&key).await, Value::Null);
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_reply_can_have_files_and_so_can_what_it_answers(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let _disk = storage::fake("local")?;
+    let user = User::factory().create().await?;
+    let nano = hire(&user).await?;
+    let _fake = NanoAgent::fake()
+        .reply("Which list?")
+        .reply("Got it.")
+        .reply("That one.")
+        .prevent_stray_prompts();
+
+    say(&nano, "Sort my list").await?;
+    let asked = key(&nano, "Which list?").await?;
+
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(&user)
+        .form([("message", ""), ("reply_to", asked.as_str())])
+        .attach("files[]", Attachment::from_data("b,a", "list.csv"))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    let shown = chat(&nano).await?["entries"][2].clone();
+    assert_eq!(shown["files"][0]["name"], "list.csv");
+    assert_eq!(shown["reply_to"]["original"]["text"], "Which list?");
+
+    let sent = told().await?;
+    assert!(sent[1].contains("Which list?") && sent[1].contains("list.csv"));
+
+    // A message without words is quoted by its files, and what's in them may be anyone's...
+    let files = shown["key"].as_str().expect("a key").to_owned();
+    reply(&app, &user, &nano, &files, "Which did I send?")
+        .await?
+        .assert_redirect();
+
+    let shown = chat(&nano).await?["entries"][4].clone();
+    assert_eq!(shown["reply_to"]["original"]["text"], "list.csv");
+    assert!(told().await?[2].contains("list.csv"));
+    assert!(latest_run(&nano).await?.outside);
 
     Ok(())
 }

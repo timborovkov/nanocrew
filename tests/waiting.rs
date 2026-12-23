@@ -5,11 +5,12 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{approvals, chats, runs};
-use app::models::{Effect, Nano, RuleKind, Run, RunStatus, Trigger, User};
+use app::models::{Effect, ModelConnection, Nano, Provider, RuleKind, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use laravel::db;
 use laravel::http::client::{self, Request};
+use laravel::model::update;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -757,6 +758,86 @@ async fn a_no_covers_every_call_in_a_step_that_was_set_aside(app: Application) -
         lines(&nano).await?,
         ["Look around", "Hello", "Hi.", "ls: denied", "pwd: denied", "All right."]
     );
+
+    Ok(())
+}
+
+/// A streamed answer from Gemini, which wants its own steps back as they were.
+fn gemini_answers(steps: &[Value]) -> client::FakeResponse {
+    let started = steps
+        .iter()
+        .enumerate()
+        .map(|(index, step)| json!({ "event_type": "step.start", "index": index, "step": step }));
+    let completed = json!({ "event_type": "interaction.completed", "interaction": {
+        "id": "i", "status": "completed", "usage": { "total_input_tokens": 1, "total_output_tokens": 1 }
+    } });
+    let body: String = started
+        .chain([completed])
+        .map(|event| format!("data: {event}\n\n"))
+        .collect();
+
+    client::response()
+        .header("content-type", "text/event-stream")
+        .body(body)
+}
+
+#[laravel::test]
+async fn what_gemini_said_and_thought_is_sent_back_once(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, mut nano) = nano().await?;
+    let connection = ModelConnection::factory()
+        .for_(ModelConnection::user, &user)
+        .state(|connection, _| connection.provider(Provider::Gemini))
+        .create()
+        .await?;
+    update!(nano {
+        model_connection_id: Some(connection.id),
+        model_name: Some("gemini-x".to_owned()),
+    })
+    .await?;
+
+    let said = |text: &str| json!({ "type": "model_output", "content": [{ "type": "text", "text": text }] });
+    let thought = json!({ "type": "thought", "signature": "signed-thought", "summary": [] });
+    let call = json!({
+        "type": "function_call", "id": "call_1", "name": "run_command",
+        "arguments": { "command": "ls" }, "signature": "signed-call",
+    });
+    let (_http, requests) = provider(vec![
+        gemini_answers(&[thought.clone(), said("Let me look."), call.clone()]),
+        gemini_answers(&[said("Sure.")]),
+        gemini_answers(&[said("One file.")]),
+    ]);
+
+    say(&nano, "What's there?").await?;
+    let card = chat(&nano).await?["cards"][0].clone();
+    say(&nano, "And say hi").await?;
+    answer(&app, &user, &nano, &card, true).await.assert_redirect();
+    settle(&nano).await?;
+
+    assert_eq!(sandbox.commands(), ["ls"]);
+
+    let last = requests.lock().expect("lock")[2]["input"].clone();
+    let sent = last.as_array().expect("the conversation");
+    let kinds: Vec<_> = sent
+        .iter()
+        .map(|step| step["type"].as_str().unwrap_or_default())
+        .collect();
+
+    assert_eq!(
+        kinds,
+        [
+            "user_input",
+            "model_output",
+            "user_input",
+            "model_output",
+            "thought",
+            "function_call",
+            "function_result"
+        ]
+    );
+    // What it signed goes back unchanged, next to the calls it belongs to...
+    assert_eq!((&sent[4], &sent[5]), (&thought, &call));
+    assert_eq!(last.to_string().matches("Let me look.").count(), 1);
 
     Ok(())
 }

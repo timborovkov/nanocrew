@@ -125,10 +125,12 @@ impl Step {
                 .await?;
         }
 
-        let asked = Message {
+        let mut asked = Message {
             content: asked,
             ..self.message.clone()
         };
+        // ...but Gemini's has the words in it too, and those stay where they are.
+        asked.replay_blocks.retain(|block| block.data["type"] != "model_output");
 
         insert(
             nano,
