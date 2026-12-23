@@ -37,12 +37,36 @@ const MAX_LINE_CHARS: usize = 300;
 /// As much as `open_page` takes, so a nano can go back to where it was.
 const MAX_ADDRESS_CHARS: usize = 2_000;
 
-/// How long a page gets to react to a click before it's read again.
-const SETTLE_MS: &str = "500";
+/// Wait until a page has words that stopped changing, for up to `$PATIENCE` milliseconds, and twice that
+/// if it's still empty. Many pages only fill in after they've loaded.
+const SETTLE: &str = "(async () => {
+    const start = Date.now();
+    let length = -1, since = start;
+    for (;;) {
+        const now = Date.now();
+        const current = (document.body?.innerText ?? '').trim().length;
+        if (current !== length) { length = current; since = now; }
+        if (length && document.readyState === 'complete' && now - since >= 500) return;
+        if (now - start >= (length ? $PATIENCE : 2 * $PATIENCE)) return;
+        await new Promise((done) => setTimeout(done, 100));
+    }
+})()";
+const PATIENCE: Duration = Duration::from_secs(4);
+const SETTLED_PATIENCE: Duration = Duration::from_secs(1);
 /// How often a page that moves on while it's read gets another chance.
 const READS: usize = 3;
+/// When the open page's document began. A page can lead to another one and back while it's looked at, so
+/// the same address before and after isn't enough to tell that it stayed.
+const BEGAN: &str = "performance.timeOrigin";
 /// Read in one go, so all of it is from the same page, even if that page is about to move on.
-const WORDS: &str = "({ url: location.href, title: document.title, text: document.body?.innerText ?? '' })";
+const WORDS: &str = "({
+    began: performance.timeOrigin,
+    url: location.href,
+    title: document.title,
+    text: document.body?.innerText ?? '',
+})";
+const EMPTY: &str = "This page is empty. The site may need a login, block automated browsers, or be slow. \
+                     Try another source, or read it again.";
 const MOVED: &str = "nanocrew: moved";
 const JPEG: &[u8] = b"\xFF\xD8\xFF";
 
@@ -65,6 +89,9 @@ pub struct Page {
     /// What can be clicked or typed in, one a line, each with its ref.
     pub controls: String,
     pub text: String,
+    /// Why there's nothing to read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<&'static str>,
     /// What a pop-up asked. It's always turned down, so it can't agree to anything by itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dismissed: Option<String>,
@@ -99,6 +126,11 @@ impl Answer {
             .and_then(|result| result[field].as_str())
             .unwrap_or_default()
             .to_owned()
+    }
+
+    /// What a script on the page came to.
+    fn value(&self) -> Option<&Value> {
+        self.result.as_ref().map(|result| &result["result"])
     }
 }
 
@@ -144,26 +176,34 @@ impl Sandbox {
         }
 
         // A question in a pop-up blocks the page until it's answered...
-        let read = [
-            json!(["dialog", "status"]),
-            json!(["dialog", "dismiss"]),
-            json!(["wait", SETTLE_MS]),
-            json!(["get", "url"]),
-            json!(["snapshot", "-i"]),
-            json!(["eval", WORDS]),
-            json!(["get", "url"]),
-        ];
+        let read = |patience: Duration| {
+            let settle = SETTLE.replace("$PATIENCE", &patience.as_millis().to_string());
+
+            [
+                json!(["dialog", "status"]),
+                json!(["dialog", "dismiss"]),
+                json!(["eval", settle]),
+                json!(["get", "url"]),
+                json!(["eval", BEGAN]),
+                json!(["snapshot", "-i"]),
+                json!(["eval", WORDS]),
+                json!(["get", "url"]),
+            ]
+        };
         let mut dismissed = None;
+        let mut patience = PATIENCE;
 
-        for _ in 0..READS {
-            let answers = self.browse(name, &read, &[]).await?;
+        for reads_left in (0..READS).rev() {
+            let answers = self.browse(name, &read(patience), &[]).await?;
+            // It had its time to load, so from now on it only has to hold still...
+            patience = SETTLED_PATIENCE;
 
-            let [dialog, _, _, before, controls, words, after] = answers.as_slice() else {
+            let [dialog, _, settled, before, began, controls, words, after] = answers.as_slice() else {
                 return Err(unavailable("the browser gave half an answer"));
             };
 
             let address = before.text("url");
-            let words = words.result.as_ref().map(|result| &result["result"]);
+            let words = words.value();
             let word = |field: &str| words.and_then(|words| words[field].as_str()).unwrap_or_default();
             let message = shorten(&dialog.text("message"), MAX_LINE_CHARS);
             dismissed = dismissed.or(Some(message).filter(|message| !message.is_empty()));
@@ -172,13 +212,24 @@ impl Sandbox {
                 return Err(laravel::abort_with(422, "No page is open. Open one first."));
             }
 
+            // The page moved on while it filled in, so the next one gets time for that too...
+            if !settled.success && reads_left > 0 {
+                continue;
+            }
+
             // Otherwise what was read may belong to another site than the address...
-            if word("url") == address && after.text("url") == address {
+            let stayed = began.value().is_some() && began.value() == words.map(|words| &words["began"]);
+            if stayed && word("url") == address && after.text("url") == address {
+                let controls = controls.text("snapshot");
+                let text = word("text");
+                let is_empty = text.trim().is_empty() && !controls.contains("ref=");
+
                 return Ok(Page {
                     address: shorten(&address, MAX_ADDRESS_CHARS),
                     title: shorten(word("title"), MAX_LINE_CHARS),
-                    controls: shorten(&controls.text("snapshot"), MAX_CONTROLS_CHARS),
-                    text: shorten(word("text"), MAX_TEXT_CHARS),
+                    controls: shorten(&controls, MAX_CONTROLS_CHARS),
+                    text: shorten(text, MAX_TEXT_CHARS),
+                    note: is_empty.then_some(EMPTY),
                     dismissed,
                 });
             }
@@ -306,7 +357,9 @@ impl Sandbox {
     async fn take_screenshot(&self, name: &str) -> laravel::Result<String> {
         let look = [
             json!(["get", "url"]),
+            json!(["eval", BEGAN]),
             json!(["screenshot", "/home/browser/page.jpg"]),
+            json!(["eval", BEGAN]),
             json!(["get", "url"]),
         ];
 
@@ -314,7 +367,9 @@ impl Sandbox {
             let answers = self.act(name, &look).await?;
             let address = answers[0].text("url");
 
-            if !address.is_empty() && answers[2].text("url") == address {
+            let stayed = answers[1].value().is_some() && answers[1].value() == answers[3].value();
+
+            if stayed && !address.is_empty() && answers[4].text("url") == address {
                 return Ok(address);
             }
         }
