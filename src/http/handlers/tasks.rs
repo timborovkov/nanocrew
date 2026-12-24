@@ -24,6 +24,8 @@ pub struct Search {
 #[validate(authorize(SpacePolicy::view, route))]
 pub struct NewTask {
     pub title: Option<String>,
+    /// The first column if it's left out.
+    pub status: Option<TaskStatus>,
     pub doer: Option<String>,
     /// Made up by the page. Sending the same again adds nothing.
     #[validate(max_length(64))]
@@ -81,6 +83,10 @@ pub async fn index(
                 Some(number) => boards::detail(space.id, viewer, number).await?,
                 None => None,
             },
+            entries => match search.task {
+                Some(number) => boards::entries(space.id, viewer, number).await?,
+                None => None,
+            },
             deleted => match search.view.as_deref() {
                 Some("deleted") => boards::deleted(space.id).await?,
                 _ => Vec::new(),
@@ -100,9 +106,16 @@ pub async fn store(
     let title = input.title.unwrap_or_default();
     let doer = input.doer.map(|doer| read_doer(&doer)).transpose()?;
 
-    tasks::add(space.id, &user, &title, doer, input.key.as_deref())
-        .await?
-        .map_err(refusal)?;
+    tasks::add(
+        space.id,
+        &user,
+        &title,
+        input.status.unwrap_or_default(),
+        doer,
+        input.key.as_deref(),
+    )
+    .await?
+    .map_err(refusal)?;
 
     Ok(Redirect::back())
 }

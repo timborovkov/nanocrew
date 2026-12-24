@@ -1,123 +1,263 @@
-import { CommentCount, DoerName, DueDate, PriorityBadge } from '@/components/tasks/TaskFacts';
-import TaskMenu from '@/components/tasks/TaskMenu';
+import { PlusIcon } from 'lucide-react';
+import { useState } from 'react';
+import type { PointerEvent, ReactNode, RefObject } from 'react';
+import { createPortal } from 'react-dom';
+
+import BoardCard, { CardFace, SURFACE } from '@/components/tasks/BoardCard';
+import NewCard from '@/components/tasks/NewCard';
+import { StatusSign } from '@/components/tasks/signs';
 import type { TaskActions } from '@/components/tasks/TaskMenu';
 import { Button } from '@/components/ui/button';
-import { reveal } from '@/lib/reveal';
-import { STATUSES } from '@/lib/tasks';
+import { isOpen, landingPlace, LATEST, STATUSES, statusIn } from '@/lib/tasks';
 import type { TaskCard, TaskColumn, TaskStatus } from '@/lib/tasks';
+import { useCardDrag } from '@/lib/use-card-drag';
+import type { Held } from '@/lib/use-card-drag';
 import { cn } from '@/lib/utils';
 
 interface Props {
     columns: TaskColumn[];
     /** The one that shows where there's only room for one. */
     chosen: TaskStatus;
+    /** The one with an empty card at its end. */
+    adding: TaskStatus | undefined;
     actions: TaskActions;
     onChoose: (status: TaskStatus) => void;
+    onAdding: (status: TaskStatus | undefined) => void;
+    onAdd: (title: string, status: TaskStatus) => void;
     onMore: () => void;
 }
 
-/** Five columns, or one of them with buttons for the others where the screen is narrow. */
-export default function TaskColumns({ columns, chosen, actions, onChoose, onMore }: Props) {
+/** Columns side by side, or one of them with buttons for the others where the screen is narrow. */
+export default function TaskColumns({ columns, chosen, adding, onChoose, ...rest }: Props) {
+    const [isUnfolded, setUnfolded] = useState(false);
+    const { held, board, hand, grab } = useCardDrag((task, status) => {
+        if (statusIn(columns, task) !== status) {
+            rest.actions.onMove(task, status);
+        }
+    });
+    // Someone else can move it while it's in the hand...
+    const from = held && statusIn(columns, held.task);
+    const over = held?.over === from ? undefined : held?.over;
+
     return (
-        <div className="@container space-y-3">
-            <div
-                role="group"
-                aria-label="Column"
-                className="flex gap-0.5 overflow-x-auto py-0.75 @3xl:hidden"
-            >
+        <div
+            className={cn(
+                '@container flex min-h-0 flex-1 flex-col',
+                held && 'cursor-grabbing select-none **:cursor-grabbing [&_li]:pointer-events-none',
+            )}
+        >
+            <div role="group" aria-label="Column" className="flex gap-1 px-3 pt-3 @3xl:hidden">
                 {columns.map(({ status, count }) => (
                     <Button
                         key={status}
                         id={`column-${status}`}
+                        data-column={status}
                         variant="ghost"
                         size="sm"
                         aria-pressed={status === chosen}
-                        className="gap-1 px-1.5 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+                        aria-label={`${STATUSES[status]}, ${count}`}
+                        className={cn(
+                            'flex-1 gap-1.5 px-2 font-normal text-muted-foreground aria-pressed:grow-4 aria-pressed:bg-muted aria-pressed:font-medium aria-pressed:text-foreground pointer-coarse:h-11',
+                            status === over && 'bg-accent ring-2 ring-ring/50',
+                        )}
                         onClick={() => onChoose(status)}
                     >
-                        {STATUSES[status]} <span className="tabular-nums">{count}</span>
+                        <StatusSign status={status} />
+                        {status === chosen && STATUSES[status]}
+                        <span className="text-muted-foreground tabular-nums">{count}</span>
                     </Button>
                 ))}
             </div>
-            <div className="flex items-start gap-3 @3xl:overflow-x-auto @3xl:pb-2">
+            <div ref={board} className="flex min-h-0 flex-1 gap-3 @3xl:overflow-x-auto @3xl:px-3">
                 {columns.map((column) => (
                     <Column
                         key={column.status}
+                        {...rest}
                         column={column}
-                        actions={actions}
                         isChosen={column.status === chosen}
-                        onMore={onMore}
+                        isAdding={column.status === adding}
+                        held={held}
+                        isOver={column.status === over}
+                        onGrab={grab}
+                        onUnfold={
+                            column.status === 'wont_do' ? () => setUnfolded(!isUnfolded) : undefined
+                        }
+                        isFolded={column.status === 'wont_do' && !isUnfolded}
                     />
                 ))}
+            </div>
+            {held && <Hand held={held} hand={hand} into={held.isFolded ? over : undefined} />}
+        </div>
+    );
+}
+
+interface HandProps {
+    held: Held;
+    hand: RefObject<HTMLDivElement | null>;
+    /** The column it goes to, where nothing else says so. */
+    into: TaskStatus | undefined;
+}
+
+/** The card that follows the mouse or finger. */
+function Hand({ held, hand, into }: HandProps) {
+    return createPortal(
+        <div
+            ref={hand}
+            aria-hidden="true"
+            style={{ width: held.width }}
+            className="pointer-events-none fixed top-0 left-0 z-50"
+        >
+            <div className={cn(SURFACE, 'rotate-1 shadow-lg ring-1 ring-border')}>
+                <CardFace task={held.task} />
+            </div>
+            {into && (
+                <p className="mx-auto mt-2 flex w-fit items-center gap-2 rounded-lg bg-popover px-3 py-1.5 text-body font-medium shadow-lg ring-1 ring-border">
+                    <StatusSign status={into} /> Move to {STATUSES[into]}
+                </p>
+            )}
+        </div>,
+        document.body,
+    );
+}
+
+interface ColumnProps extends Omit<Props, 'columns' | 'chosen' | 'adding' | 'onChoose'> {
+    column: TaskColumn;
+    isChosen: boolean;
+    isAdding: boolean;
+    held: Held | undefined;
+    /** Whether the card in someone's hand would land here. */
+    isOver: boolean;
+    onGrab: (event: PointerEvent<HTMLElement>, task: TaskCard) => void;
+    /** Only a line at the side, where there's room for more than one column. */
+    isFolded: boolean;
+    onUnfold: (() => void) | undefined;
+}
+
+function Column({ column, isChosen, isFolded, onUnfold, ...rest }: ColumnProps) {
+    const { status, count } = column;
+
+    return (
+        <>
+            {isFolded && (
+                <button
+                    type="button"
+                    data-column={status}
+                    aria-expanded="false"
+                    className={cn(
+                        'my-1.5 hidden w-9 shrink-0 flex-col items-center gap-2 rounded-lg py-2.5 text-body text-muted-foreground outline-none hover:bg-card hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 @3xl:flex',
+                        rest.isOver && 'bg-accent ring-2 ring-ring/50',
+                    )}
+                    onClick={onUnfold}
+                >
+                    <StatusSign status={status} />
+                    <span className="[text-orientation:sideways] [writing-mode:vertical-rl]">
+                        {STATUSES[status]}
+                    </span>
+                    <span className="tabular-nums">{count}</span>
+                </button>
+            )}
+            <section
+                aria-labelledby={`heading-${status}`}
+                data-column={status}
+                className={cn(
+                    'group/column min-h-0 min-w-0 flex-1 flex-col @3xl:flex @3xl:max-w-76 @3xl:min-w-62',
+                    isChosen ? 'flex' : 'hidden',
+                    isFolded && '@3xl:hidden',
+                )}
+            >
+                <div className="flex h-11 shrink-0 items-center gap-2 pr-1 pl-4 @max-3xl:sr-only">
+                    <StatusSign status={status} />
+                    <h2 id={`heading-${status}`} className="text-body font-medium">
+                        {STATUSES[status]}
+                    </h2>
+                    <span className="text-body text-muted-foreground tabular-nums">{count}</span>
+                    {onUnfold ? (
+                        <Button variant="ghost" size="xs" className="ml-auto" onClick={onUnfold}>
+                            Fold
+                        </Button>
+                    ) : (
+                        <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={`Add a task to ${STATUSES[status]}`}
+                            className="ml-auto text-muted-foreground opacity-0 group-hover/column:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+                            onClick={() => rest.onAdding(status)}
+                        >
+                            <PlusIcon className="size-4" />
+                        </Button>
+                    )}
+                </div>
+                <Cards column={column} {...rest} />
+            </section>
+        </>
+    );
+}
+
+type CardsProps = Omit<ColumnProps, 'isChosen' | 'isFolded' | 'onUnfold'>;
+
+function Cards({ column, held, isOver, isAdding, onGrab, ...rest }: CardsProps) {
+    const { status, count, tasks } = column;
+    const [isWhole, setWhole] = useState(() => isOpen(status));
+    const shown = isWhole ? tasks : tasks.slice(0, LATEST);
+    const place = held && isOver ? landingPlace(held.task, status, shown) : undefined;
+    const cards = shown.map((task) => (
+        <BoardCard
+            key={task.id}
+            task={task}
+            actions={rest.actions}
+            isHeld={task.id === held?.task.id}
+            onGrab={onGrab}
+        />
+    ));
+
+    if (held && place !== undefined) {
+        cards.splice(place, 0, <Landing key="landing" height={held.height} />);
+    }
+
+    return (
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-4 @3xl:px-1">
+            <ul className="space-y-2">{cards}</ul>
+            <div className={cn(cards.length > 0 && 'mt-2')}>
+                {isAdding && (
+                    <NewCard
+                        status={status}
+                        onAdd={rest.onAdd}
+                        onClose={() => rest.onAdding(undefined)}
+                    />
+                )}
+                {!isAdding && count > shown.length && (
+                    <Quiet onClick={isWhole ? rest.onMore : () => setWhole(true)}>
+                        {(count - shown.length).toLocaleString()} more
+                    </Quiet>
+                )}
+                {!isAdding && isOpen(status) && (
+                    <Quiet onClick={() => rest.onAdding(status)}>
+                        <PlusIcon /> Add task
+                    </Quiet>
+                )}
             </div>
         </div>
     );
 }
 
-interface ColumnProps {
-    column: TaskColumn;
-    actions: TaskActions;
-    isChosen: boolean;
-    onMore: () => void;
-}
-
-function Column({ column: { status, count, tasks }, actions, isChosen, onMore }: ColumnProps) {
+/** Where a card goes once it's dropped. The order in a column isn't up to whoever drops it. */
+function Landing({ height }: { height: number }) {
     return (
-        <section
-            aria-labelledby={`heading-${status}`}
-            className={cn(
-                'min-w-0 flex-1 space-y-2 @3xl:block @3xl:min-w-44 @3xl:rounded-xl @3xl:border @3xl:bg-card @3xl:p-2',
-                !isChosen && 'hidden',
-            )}
-        >
-            <h2
-                id={`heading-${status}`}
-                className="flex items-center gap-2 px-1 text-body-sm font-medium @max-3xl:sr-only"
-            >
-                {STATUSES[status]}
-                <span className="text-muted-foreground tabular-nums">{count}</span>
-            </h2>
-            {tasks.length === 0 ? (
-                <p className="px-1 py-2 text-body-sm text-muted-foreground">Nothing here.</p>
-            ) : (
-                <ul className="space-y-2">
-                    {tasks.map((task) => (
-                        <Card key={task.id} task={task} actions={actions} />
-                    ))}
-                </ul>
-            )}
-            {count > tasks.length && (
-                <Button variant="ghost" size="sm" className="w-full" onClick={onMore}>
-                    {tasks.length} of {count}. Show more
-                </Button>
-            )}
-        </section>
+        <li
+            ref={(element) => element?.scrollIntoView({ block: 'nearest' })}
+            aria-hidden="true"
+            style={{ height }}
+            className="rounded-lg border border-dashed border-ring/60 bg-accent/40"
+        />
     );
 }
 
-function Card({ task, actions }: { task: TaskCard; actions: TaskActions }) {
+function Quiet(props: { onClick: () => void; children: ReactNode }) {
     return (
-        <li className="relative rounded-lg border bg-background">
-            <button
-                type="button"
-                id={`task-${task.id}`}
-                className="flex w-full flex-col gap-1.5 rounded-lg p-3 text-left text-body outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50"
-                onClick={() => actions.onOpen(task)}
-            >
-                <span dir="auto" className="w-full pr-7 font-medium wrap-anywhere">
-                    {reveal(task.title)}
-                </span>
-                <span className="flex w-full flex-wrap items-center gap-x-2.5 gap-y-1 text-label text-muted-foreground">
-                    <span className="tabular-nums">#{task.number}</span>
-                    {task.priority !== 'normal' && <PriorityBadge priority={task.priority} />}
-                    <DueDate task={task} />
-                    <CommentCount count={task.comments} />
-                    {task.doer && <DoerName doer={task.doer} className="max-w-full" />}
-                </span>
-            </button>
-            <div className="absolute top-1.5 right-1.5">
-                <TaskMenu task={task} actions={actions} />
-            </div>
-        </li>
+        <Button
+            variant="ghost"
+            className="w-full justify-start px-3 font-normal text-muted-foreground"
+            {...props}
+        />
     );
 }

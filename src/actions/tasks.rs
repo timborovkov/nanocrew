@@ -48,6 +48,15 @@ impl FromStr for Doer {
     }
 }
 
+impl fmt::Display for Doer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Person(id) => write!(f, "person-{id}"),
+            Self::Nano(id) => write!(f, "nano-{id}"),
+        }
+    }
+}
+
 impl Doer {
     pub fn of(task: &Task) -> Option<Self> {
         task.doer_nano_id.map(Self::Nano).or(task.doer_id.map(Self::Person))
@@ -115,12 +124,13 @@ impl fmt::Display for Refused {
     }
 }
 
-/// Add a task to the first column. `form_key` is the same each time a page tries to add it, because an
+/// Add a task to a column. `form_key` is the same each time a page tries to add it, because an
 /// answer can get lost.
 pub async fn add(
     space_id: u64,
     by: impl Into<Byline>,
     title: &str,
+    status: TaskStatus,
     doer: Option<Doer>,
     form_key: Option<&str>,
 ) -> laravel::Result<Result<Task, Refused>> {
@@ -137,7 +147,9 @@ pub async fn add(
             return Ok(if is_same { Ok(first) } else { Err(Refused::Added) });
         }
 
-        if let Some(refused) = no_room(space_id).await? {
+        if status.is_open()
+            && let Some(refused) = no_room(space_id).await?
+        {
             return Ok(Err(refused));
         }
 
@@ -166,7 +178,7 @@ pub async fn add(
             title_by: Json(by.clone()),
             description: "",
             description_by: Json(by.clone()),
-            status: TaskStatus::Todo,
+            status: status,
             priority: TaskPriority::Normal,
             maker_id: by.person_id,
             doer_id: person_of(doer),
@@ -180,7 +192,7 @@ pub async fn add(
         let mut lines = vec![Line::new(TaskPart::Made, None, Some(title.clone()))];
 
         if doer_name.is_some() {
-            lines.push(Line::new(TaskPart::Doer, None, doer_name));
+            lines.push(Line::doer((None, None), (doer, doer_name)));
         }
 
         write_down(&task, &by, lines).await?;
@@ -240,6 +252,7 @@ pub async fn change(
             due_on: next.due_on,
             doer_id: next.doer_id,
             doer_nano_id: next.doer_nano_id,
+            doer_name: next.doer_name,
             moved_at: next.moved_at,
             version: task.version + 1,
         })
@@ -298,8 +311,20 @@ async fn changed(old: &Task, by: &Byline, change: Change) -> laravel::Result<Res
             note: change.note,
             ..Line::new(TaskPart::Status, code(task.status)?, code(status)?)
         });
+        let is_opened = status.is_open() && !task.status.is_open();
         task.status = status;
         task.moved_at = laravel::now().timestamp();
+
+        // Whoever finished it may be gone by now, and can't go on with it...
+        if is_opened
+            && change.doer.is_none()
+            && let Some(name) = gone(&task).await?
+        {
+            lines.push(Line::nobodys((Doer::of(&task), Some(name))));
+            task.doer_id = None;
+            task.doer_nano_id = None;
+            task.doer_name = None;
+        }
     }
 
     if let Some(priority) = change.priority.filter(|priority| *priority != task.priority) {
@@ -315,7 +340,7 @@ async fn changed(old: &Task, by: &Byline, change: Change) -> laravel::Result<Res
 
     let before = Doer::of(&task);
 
-    if let Some(doer) = change.doer.filter(|doer| *doer != before) {
+    if let Some(doer) = change.doer.filter(|doer| *doer != before || task.doer_name.is_some()) {
         let after = match doer {
             Some(doer) => match doer.name(task.space_id).await? {
                 Some(name) => Some(name),
@@ -324,7 +349,8 @@ async fn changed(old: &Task, by: &Byline, change: Change) -> laravel::Result<Res
             None => None,
         };
 
-        lines.push(Line::new(TaskPart::Doer, last_name(before).await?, after));
+        let name = task.doer_name.take().or(last_name(before).await?);
+        lines.push(Line::doer((before, name), (doer, after)));
         task.doer_id = person_of(doer);
         task.doer_nano_id = nano_of(doer);
     }
@@ -334,9 +360,33 @@ async fn changed(old: &Task, by: &Byline, change: Change) -> laravel::Result<Res
 
 /// Whose words a text is once someone changed it. Some of what it said may still be in there.
 fn rewritten(by: &Byline, old: &str, old_by: &Byline) -> Byline {
+    let was_outside = !old.is_empty() && old_by.is_from_others(by.person_id);
+    let since = [
+        by.outside.then_some(by.outside_since),
+        was_outside.then_some(old_by.outside_since),
+    ];
+
     Byline {
-        outside: by.outside || !old.is_empty() && old_by.is_from_others(by.person_id),
+        outside: by.outside || was_outside,
+        // Without a time for one of them, only this change is sure to be later than it...
+        outside_since: since
+            .into_iter()
+            .flatten()
+            .collect::<Option<Vec<_>>>()
+            .and_then(|times| times.into_iter().max()),
         ..by.clone()
+    }
+}
+
+/// What the one who does it was called, if they're no longer here. An archived nano still is.
+async fn gone(task: &Task) -> laravel::Result<Option<String>> {
+    if let Some(name) = &task.doer_name {
+        return Ok(Some(name.clone()));
+    }
+
+    match Doer::of(task) {
+        Some(person @ Doer::Person(_)) if person.name(task.space_id).await?.is_none() => last_name(Some(person)).await,
+        _ => Ok(None),
     }
 }
 
@@ -480,18 +530,20 @@ pub async fn remove_comment(comment: TaskComment) -> laravel::Result<()> {
     announce(task.space_id).await
 }
 
-/// Someone leaves the space. What they were going to do is free to take, and what they made passes to
-/// this heir. Runs in the transaction that takes them out.
+/// Someone leaves the space. What they were going to do is free to take, what they finished stays
+/// theirs, and what they made passes to this heir. Runs in the transaction that takes them out.
 pub async fn leave(space_id: u64, person: Person, heir: Person) -> laravel::Result<()> {
     let user = User::find_or_fail(person.id()).await?;
-    let (id, name) = (person.id(), user.name);
 
-    let ids = db::query!("SELECT id FROM tasks WHERE space_id = {space_id} AND doer_id = {id}")
-        .select_as::<u64>()
-        .await?;
-    set_free(&ids, &name).await?;
-
-    update!(Task::query().filter(Task::space_id.eq(space_id)).filter(Task::maker_id.eq(id)) {
+    set_free(
+        Task::query()
+            .filter(Task::space_id.eq(space_id))
+            .filter(Task::doer_id.eq(person.id())),
+        Doer::Person(person.id()),
+        &user.name,
+    )
+    .await?;
+    update!(Task::query().filter(Task::space_id.eq(space_id)).filter(Task::maker_id.eq(person.id())) {
         maker_id: heir.id(),
     })
     .await?;
@@ -501,21 +553,28 @@ pub async fn leave(space_id: u64, person: Person, heir: Person) -> laravel::Resu
 
 /// The same for a nano that's about to be deleted, in the transaction that does it.
 pub async fn lose(nano: &Nano) -> laravel::Result<()> {
-    let nano_id = nano.id;
-    let ids = db::query!("SELECT id FROM tasks WHERE doer_nano_id = {nano_id}")
-        .select_as::<u64>()
-        .await?;
+    let its = Task::query().filter(Task::doer_nano_id.eq(nano.id));
 
-    set_free(&ids, &nano.name).await
+    set_free(its.clone(), Doer::Nano(nano.id), &nano.name).await?;
+    // Only finished ones are left, and those would forget it...
+    update!(its {
+        doer_name: nano.name.clone(),
+    })
+    .await?;
+
+    Ok(())
 }
 
-/// Nobody chose this, so the history names nobody for it. All at once, because it can be thousands.
-async fn set_free(ids: &[u64], name: &str) -> laravel::Result<()> {
-    let (ids, now, part) = (serde_json::to_string(ids)?, laravel::now().timestamp(), TaskPart::Doer);
+/// Nobody does these any more, as far as they're open. Nobody chose this, so the history names nobody for
+/// it. All at once, because it can be thousands.
+async fn set_free(tasks: db::Builder<Task>, doer: Doer, name: &str) -> laravel::Result<()> {
+    let ids = tasks.filter(Task::status.is_in(open())).pluck(Task::id).await?;
+    let (ids, now, part) = (serde_json::to_string(&ids)?, laravel::now().timestamp(), TaskPart::Doer);
+    let doer = doer.to_string();
 
     db::query!(
-        "INSERT INTO task_changes (task_id, part, before, created_at, updated_at)
-        SELECT value, {part}, {name}, {now}, {now} FROM json_each({ids})"
+        "INSERT INTO task_changes (task_id, part, before, before_doer, created_at, updated_at)
+        SELECT value, {part}, {name}, {doer}, {now}, {now} FROM json_each({ids})"
     )
     .insert()
     .await?;
@@ -527,6 +586,10 @@ async fn set_free(ids: &[u64], name: &str) -> laravel::Result<()> {
     .await?;
 
     Ok(())
+}
+
+fn open() -> impl Iterator<Item = TaskStatus> {
+    TaskStatus::ALL.into_iter().filter(|status| status.is_open())
 }
 
 /// Drop what was deleted too long ago. Runs once a day.
@@ -571,7 +634,7 @@ async fn no_room(space_id: u64) -> laravel::Result<Option<Refused>> {
     let open = Task::query()
         .filter(Task::space_id.eq(space_id))
         .filter(Task::deleted_at.is_null())
-        .filter(Task::status.is_in(TaskStatus::ALL.into_iter().filter(|status| status.is_open())))
+        .filter(Task::status.is_in(open()))
         .count()
         .await?;
 
@@ -629,6 +692,10 @@ struct Line {
     before: Option<String>,
     after: Option<String>,
     note: Option<String>,
+    before_doer: Option<Doer>,
+    after_doer: Option<Doer>,
+    /// Whether it happened by itself.
+    is_nobodys: bool,
 }
 
 impl Line {
@@ -638,6 +705,25 @@ impl Line {
             before,
             after,
             note: None,
+            before_doer: None,
+            after_doer: None,
+            is_nobodys: false,
+        }
+    }
+
+    fn doer(before: (Option<Doer>, Option<String>), after: (Option<Doer>, Option<String>)) -> Self {
+        Self {
+            before_doer: before.0,
+            after_doer: after.0,
+            ..Self::new(TaskPart::Doer, before.1, after.1)
+        }
+    }
+
+    /// Whoever did it is gone, which nobody chose.
+    fn nobodys(before: (Option<Doer>, Option<String>)) -> Self {
+        Self {
+            is_nobodys: true,
+            ..Self::doer(before, (None, None))
         }
     }
 }
@@ -655,7 +741,9 @@ async fn write_down(task: &Task, by: &Byline, lines: Vec<Line>) -> laravel::Resu
             part: line.part,
             before: line.before,
             after: line.after,
-            by: Some(Json(by.clone())),
+            before_doer: line.before_doer.map(|doer| doer.to_string()),
+            after_doer: line.after_doer.map(|doer| doer.to_string()),
+            by: (!line.is_nobodys).then(|| Json(by.clone())),
             note: line.note,
         })
         .await?;

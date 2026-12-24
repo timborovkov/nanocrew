@@ -5,11 +5,13 @@ import AppLayout from '@/layouts/AppLayout';
 import PageLayout from '@/layouts/PageLayout';
 import SettingsLayout from '@/layouts/SettingsLayout';
 import { guardGoingBack } from '@/lib/goingBack';
+import { guardTyping } from '@/lib/use-stay';
 import { readRefusals } from '@/lib/refusals';
 
 readRefusals();
 
 if (guardGoingBack()) {
+    guardTyping();
     void createInertiaApp({
         serverHead: true,
         progress: { color: 'var(--primary)' },

@@ -20,9 +20,12 @@ export default function DeletedTasks({ tasks, onRestore }: Props) {
                     : 'Everyone here can bring these back, for 30 days after they were deleted.'}
             </p>
             {tasks.length > 0 && (
-                <ul className="divide-y rounded-xl border">
+                <ul className="-mx-3">
                     {tasks.map((task) => (
-                        <li key={task.id} className="flex items-center gap-3 px-3 py-2 text-body">
+                        <li
+                            key={task.id}
+                            className="flex items-center gap-3 rounded-lg px-3 py-2 text-body hover:bg-card dark:hover:bg-muted"
+                        >
                             <span className="shrink-0 text-label text-muted-foreground tabular-nums">
                                 #{task.number}
                             </span>

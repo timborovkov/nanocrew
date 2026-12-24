@@ -1,9 +1,9 @@
-import { router } from '@inertiajs/react';
-import { Trash2Icon } from 'lucide-react';
-import { useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import { ChevronRightIcon, EllipsisIcon, Trash2Icon } from 'lucide-react';
+import { memo, useState } from 'react';
 
-import Problem from '@/components/Problem';
+import Markdown from '@/components/chat/Markdown';
+import NewComment from '@/components/tasks/NewComment';
+import { Face } from '@/components/tasks/signs';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -15,59 +15,90 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
-import { formKey } from '@/lib/records';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { reveal } from '@/lib/reveal';
-import { inBackground, orSay } from '@/lib/saves';
-import { problemOf, sayChange, TASK_PROPS, writerOf } from '@/lib/tasks';
-import type { TaskChange, TaskComment, TaskDetail } from '@/lib/tasks';
+import { sayChange, writerOf } from '@/lib/tasks';
+import type { TaskChange, TaskComment, TaskEntry } from '@/lib/tasks';
 import { shortTime } from '@/lib/time';
 
 /** How many of the last ones show at first. */
 const SHOWN = 30;
 
 interface Props {
-    task: TaskDetail;
-    comment: string;
-    onComment: (text: string) => void;
+    task: number;
+    entries: TaskEntry[];
+    you: string;
+    /** Whether it was deleted, so nothing more can be said. */
+    isGone: boolean;
+    onTyping: (isTyping: boolean) => void;
     onRemove: (id: number) => void;
 }
 
-/** What people said about a task and what happened to it, in one line of time. */
-export default function TaskEntries({ task, comment, onComment, onRemove }: Props) {
+/** What people said about a task, and folded below that what happened to it. */
+export default memo(function TaskEntries({
+    task,
+    entries,
+    you,
+    isGone,
+    onTyping,
+    onRemove,
+}: Props) {
     const [isWhole, setWhole] = useState(false);
-    const entries = isWhole ? task.entries : task.entries.slice(-SHOWN);
-    const earlier = task.entries.length - entries.length;
+    const comments = entries.filter((entry) => entry.kind === 'comment');
+    const changes = entries.filter((entry) => entry.kind === 'change');
+    const shown = isWhole ? comments : comments.slice(-SHOWN);
+    const earlier = comments.length - shown.length;
 
     return (
-        <section aria-labelledby="activity" className="space-y-3 border-t pt-4">
-            <h3 id="activity" className="text-body font-medium">
-                Comments and history
-            </h3>
+        <section aria-label="Comments and history" className="space-y-5">
             {earlier > 0 && (
                 <Button variant="ghost" size="sm" onClick={() => setWhole(true)}>
                     Show {earlier} earlier
                 </Button>
             )}
-            <ol className="space-y-2.5">
-                {entries.map((entry) => (
-                    <li key={`${entry.kind}-${entry.id}`}>
-                        {entry.kind === 'comment' ? (
-                            <Comment comment={entry} onRemove={() => onRemove(entry.id)} />
-                        ) : (
+            {shown.length > 0 && (
+                <ol className="space-y-5">
+                    {shown.map((entry) => (
+                        <li key={entry.id}>
+                            <Comment comment={entry} isGone={isGone} onRemove={onRemove} />
+                        </li>
+                    ))}
+                </ol>
+            )}
+            <NewComment task={task} you={you} isGone={isGone} onTyping={onTyping} />
+            <details className="group/history">
+                <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-md text-body-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-10 [&::-webkit-details-marker]:hidden">
+                    <ChevronRightIcon
+                        aria-hidden="true"
+                        className="size-3.5 group-open/history:rotate-90"
+                    />
+                    History
+                    <span className="tabular-nums">{changes.length}</span>
+                </summary>
+                <ol className="mt-2 space-y-2 pl-4.5">
+                    {changes.map((entry) => (
+                        <li key={entry.id}>
                             <Change change={entry} />
-                        )}
-                    </li>
-                ))}
-            </ol>
-            <NewComment task={task.id} text={comment} onText={onComment} />
+                        </li>
+                    ))}
+                </ol>
+            </details>
         </section>
     );
-}
+});
 
 function When({ at }: { at: string }) {
     return (
-        <time dateTime={at} title={new Date(at).toLocaleString()} className="whitespace-nowrap">
+        <time
+            dateTime={at}
+            title={new Date(at).toLocaleString()}
+            className="text-label whitespace-nowrap text-muted-foreground"
+        >
             {shortTime(at)}
         </time>
     );
@@ -77,7 +108,7 @@ function Change({ change }: { change: TaskChange }) {
     return (
         <div className="text-body-sm text-muted-foreground">
             <p className="wrap-anywhere">
-                {writerOf(change)} {sayChange(change)} · <When at={change.at} />
+                {writerOf(change)} {sayChange(change)} <When at={change.at} />
             </p>
             {change.note && (
                 <p dir="auto" className="mt-1 border-l-2 pl-3 whitespace-pre-wrap wrap-anywhere">
@@ -88,31 +119,49 @@ function Change({ change }: { change: TaskChange }) {
     );
 }
 
-function Comment({ comment, onRemove }: { comment: TaskComment; onRemove: () => void }) {
+interface CommentProps {
+    comment: TaskComment;
+    isGone: boolean;
+    onRemove: (id: number) => void;
+}
+
+const Comment = memo(function Comment({ comment, isGone, onRemove }: CommentProps) {
     const [isAsking, setAsking] = useState(false);
 
     return (
-        <article className="rounded-lg border px-3 py-2">
-            <header className="flex min-h-7 items-center gap-2 text-body-sm text-muted-foreground">
-                <span className="min-w-0 truncate font-medium text-foreground">
-                    {writerOf(comment)}
-                </span>
-                <When at={comment.at} />
-                {comment.may_delete && (
-                    <Button
-                        variant="destructive-ghost"
-                        size="icon-sm"
-                        aria-label="Delete this comment"
-                        className="-mr-1.5 ml-auto"
-                        onClick={() => setAsking(true)}
-                    >
-                        <Trash2Icon />
-                    </Button>
-                )}
-            </header>
-            <p dir="auto" className="text-body whitespace-pre-wrap wrap-anywhere">
-                {reveal(comment.text)}
-            </p>
+        <article className="group/comment flex gap-3">
+            <Face name={comment.nano ?? comment.person ?? ''} face={null} className="size-6" />
+            <div className="min-w-0 flex-1">
+                <header className="flex h-6 items-center gap-2">
+                    <span className="min-w-0 truncate font-medium">{writerOf(comment)}</span>
+                    <When at={comment.at} />
+                    {comment.may_delete && !isGone && (
+                        <DropdownMenu>
+                            <DropdownMenuTrigger
+                                render={
+                                    <Button
+                                        variant="ghost"
+                                        size="icon-xs"
+                                        aria-label={`More for the comment by ${writerOf(comment)}`}
+                                        className="ml-auto text-muted-foreground opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-60"
+                                    />
+                                }
+                            >
+                                <EllipsisIcon className="size-4" />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                                <DropdownMenuItem
+                                    variant="destructive"
+                                    onClick={() => setAsking(true)}
+                                >
+                                    <Trash2Icon /> Delete
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    )}
+                </header>
+                <Markdown text={reveal(comment.text)} />
+            </div>
             <AlertDialog open={isAsking} onOpenChange={setAsking}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
@@ -127,7 +176,7 @@ function Comment({ comment, onRemove }: { comment: TaskComment; onRemove: () => 
                             variant="destructive"
                             onClick={() => {
                                 setAsking(false);
-                                onRemove();
+                                onRemove(comment.id);
                             }}
                         >
                             Delete comment
@@ -137,78 +186,4 @@ function Comment({ comment, onRemove }: { comment: TaskComment; onRemove: () => 
             </AlertDialog>
         </article>
     );
-}
-
-interface NewCommentProps {
-    task: number;
-    text: string;
-    onText: (text: string) => void;
-}
-
-function NewComment({ task, text, onText }: NewCommentProps) {
-    const [problem, setProblem] = useState<string>();
-    const [isSaving, setSaving] = useState(false);
-    const key = useRef<string>(undefined);
-
-    function send(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-
-        if (!text.trim() || isSaving) {
-            return;
-        }
-
-        // The same key each time, so what got lost on the way back isn't added twice...
-        key.current ??= formKey();
-        router.post(
-            `/tasks/${task}/comments`,
-            { text, key: key.current },
-            {
-                ...inBackground,
-                only: TASK_PROPS,
-                ...orSay(setProblem),
-                onStart: () => {
-                    setProblem(undefined);
-                    setSaving(true);
-                },
-                onSuccess: () => {
-                    key.current = undefined;
-                    onText('');
-                },
-                onError: (errors) => {
-                    setProblem(problemOf(errors));
-
-                    // It's there now, so the next time they mean one more...
-                    if ('added' in errors) {
-                        key.current = undefined;
-                    }
-                },
-                onFinish: () => setSaving(false),
-            },
-        );
-    }
-
-    return (
-        <form onSubmit={send} className="space-y-2">
-            <Textarea
-                aria-label="Add a comment"
-                placeholder="Add a comment"
-                dir="auto"
-                maxLength={5000}
-                readOnly={isSaving}
-                value={text}
-                onChange={(event) => onText(event.target.value)}
-                onKeyDown={(event) => {
-                    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                        event.currentTarget.form?.requestSubmit();
-                    }
-                }}
-            />
-            <Problem text={problem} />
-            <div className="flex justify-end">
-                <Button type="submit" variant="secondary" disabled={!text.trim()}>
-                    Comment
-                </Button>
-            </div>
-        </form>
-    );
-}
+});

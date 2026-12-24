@@ -30,6 +30,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .nullable()
                 .references("nanos")
                 .null_on_delete();
+            table.string("doer_name").nullable();
             table.timestamp("moved_at");
             table.integer("version");
             table.timestamp("deleted_at").nullable();
@@ -61,6 +62,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.string("part");
             table.text("before").nullable();
             table.text("after").nullable();
+            table.string("before_doer").nullable();
+            table.string("after_doer").nullable();
             table.json("by").nullable();
             table.text("note").nullable();
             table.timestamps();

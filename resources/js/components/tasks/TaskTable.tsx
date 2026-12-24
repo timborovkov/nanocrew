@@ -1,10 +1,14 @@
-import { CommentCount, DoerName, DueDate, PriorityBadge } from '@/components/tasks/TaskFacts';
+import { useState } from 'react';
+
+import { Face, PrioritySign, StatusSign } from '@/components/tasks/signs';
+import { CommentCount, DueDate } from '@/components/tasks/TaskFacts';
 import TaskMenu from '@/components/tasks/TaskMenu';
 import type { TaskActions } from '@/components/tasks/TaskMenu';
 import { Button } from '@/components/ui/button';
 import { reveal } from '@/lib/reveal';
-import { STATUSES } from '@/lib/tasks';
+import { isOpen, LATEST, PRIORITIES, STATUSES } from '@/lib/tasks';
 import type { TaskCard, TaskColumn } from '@/lib/tasks';
+import { cn } from '@/lib/utils';
 
 interface Props {
     columns: TaskColumn[];
@@ -12,62 +16,97 @@ interface Props {
     onMore: () => void;
 }
 
-/** The same tasks in rows, or on a phone in one block each. */
+/** The same tasks in rows, one column of the board below the other. */
 export default function TaskTable({ columns, actions, onMore }: Props) {
-    const tasks = columns.flatMap((column) => column.tasks);
-    const count = columns.reduce((sum, column) => sum + column.count, 0);
-
     return (
-        <div className="space-y-3">
-            <div className="overflow-x-auto rounded-xl border">
-                <table aria-label="Tasks" className="w-full border-collapse text-body max-sm:block">
-                    <thead className="max-sm:sr-only">
-                        <tr className="border-b text-left text-body-sm text-muted-foreground *:px-3 *:py-2 *:font-medium">
-                            <th scope="col">Task</th>
-                            <th scope="col">Column</th>
-                            <th scope="col">Who</th>
-                            <th scope="col">Priority</th>
-                            <th scope="col">Due</th>
-                            <th scope="col">
-                                <span className="sr-only">More</span>
-                            </th>
-                        </tr>
-                    </thead>
-                    <tbody className="max-sm:block">
-                        {tasks.map((task) => (
-                            <Row key={task.id} task={task} actions={actions} />
-                        ))}
-                    </tbody>
-                </table>
-            </div>
-            {count > tasks.length && (
-                <div className="flex items-center gap-3 text-body-sm text-muted-foreground">
-                    <p>
-                        {tasks.length} of {count}
-                    </p>
-                    <Button variant="secondary" size="sm" onClick={onMore}>
-                        Show more
-                    </Button>
-                </div>
-            )}
-        </div>
+        <table aria-label="Tasks" className="block text-body @3xl:table @3xl:w-full">
+            <thead className="sr-only">
+                <tr>
+                    <th scope="col">Task</th>
+                    <th scope="col">Priority</th>
+                    <th scope="col">Due</th>
+                    <th scope="col">Who</th>
+                    <th scope="col">More</th>
+                </tr>
+            </thead>
+            {columns
+                .filter(({ count }) => count > 0)
+                .map((column) => (
+                    <Group key={column.status} column={column} actions={actions} onMore={onMore} />
+                ))}
+        </table>
     );
 }
 
-function Row({ task, actions }: { task: TaskCard; actions: TaskActions }) {
+interface GroupProps extends Omit<Props, 'columns'> {
+    column: TaskColumn;
+}
+
+function Group({ column: { status, count, tasks }, actions, onMore }: GroupProps) {
+    const [isWhole, setWhole] = useState(() => isOpen(status));
+    const shown = isWhole ? tasks : tasks.slice(0, LATEST);
+
     return (
-        <tr className="border-b last:border-0 max-sm:relative max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-1 max-sm:p-3 max-sm:pr-12 sm:*:px-3 sm:*:py-1.5">
-            <td className="max-sm:w-full sm:w-full">
+        <tbody className="block @3xl:table-row-group">
+            <tr className="block @3xl:table-row">
+                <th
+                    scope="rowgroup"
+                    colSpan={5}
+                    className="block px-3 pt-5 pb-1.5 text-left font-medium @3xl:table-cell"
+                >
+                    <span className="flex items-center gap-2">
+                        <StatusSign status={status} />
+                        {STATUSES[status]}
+                        <span className="font-normal text-muted-foreground tabular-nums">
+                            {count}
+                        </span>
+                    </span>
+                </th>
+            </tr>
+            {shown.map((task) => (
+                <Row key={task.id} task={task} actions={actions} />
+            ))}
+            {count > shown.length && (
+                <tr className="block @3xl:table-row">
+                    <td colSpan={5} className="block @3xl:table-cell">
+                        <Button
+                            variant="ghost"
+                            className="px-3 font-normal text-muted-foreground @3xl:pl-9"
+                            onClick={isWhole ? onMore : () => setWhole(true)}
+                        >
+                            {(count - shown.length).toLocaleString()} more
+                        </Button>
+                    </td>
+                </tr>
+            )}
+        </tbody>
+    );
+}
+
+const CELL =
+    'whitespace-nowrap text-body-sm text-muted-foreground empty:hidden @3xl:px-3 @3xl:empty:table-cell';
+
+function Row({ task, actions }: { task: TaskCard; actions: TaskActions }) {
+    const hasPriority = task.priority !== 'normal' && isOpen(task.status);
+
+    return (
+        <tr className="group/row relative flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 pr-12 pl-3 hover:bg-card @3xl:table-row dark:hover:bg-muted [&>td:first-child]:rounded-l-lg [&>td:last-child]:rounded-r-lg">
+            <td className="w-full @3xl:py-2.5 @3xl:pr-3 @3xl:pl-9">
                 <button
                     type="button"
                     id={`task-${task.id}`}
-                    className="flex min-h-6 w-full items-baseline gap-2 rounded-md text-left outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-10 pointer-coarse:items-center"
+                    title={`#${task.number}`}
+                    // The whole row opens it...
+                    className="flex w-full items-center gap-3 rounded-md text-left outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
                     onClick={() => actions.onOpen(task)}
                 >
-                    <span className="shrink-0 text-label text-muted-foreground tabular-nums">
-                        #{task.number}
-                    </span>
-                    <span dir="auto" className="min-w-0 font-medium wrap-anywhere">
+                    <span
+                        dir="auto"
+                        className={cn(
+                            'min-w-0 wrap-anywhere',
+                            !isOpen(task.status) && 'text-muted-foreground',
+                        )}
+                    >
                         {reveal(task.title)}
                     </span>
                     <span className="shrink-0 text-label text-muted-foreground">
@@ -75,18 +114,30 @@ function Row({ task, actions }: { task: TaskCard; actions: TaskActions }) {
                     </span>
                 </button>
             </td>
-            <td className="whitespace-nowrap text-muted-foreground">{STATUSES[task.status]}</td>
-            <td className="max-w-48 text-muted-foreground empty:hidden sm:empty:table-cell">
-                {task.doer && <DoerName doer={task.doer} />}
+            <td className={CELL}>
+                {hasPriority && (
+                    <span className="flex items-center gap-1.5">
+                        <PrioritySign priority={task.priority} /> {PRIORITIES[task.priority]}
+                    </span>
+                )}
             </td>
-            <td className={task.priority === 'normal' ? 'max-sm:hidden' : undefined}>
-                <PriorityBadge priority={task.priority} />
-            </td>
-            <td className="whitespace-nowrap text-body-sm text-muted-foreground empty:hidden sm:empty:table-cell">
+            <td className={CELL}>
                 <DueDate task={task} />
             </td>
-            <td className="max-sm:absolute max-sm:top-1.5 max-sm:right-1.5">
-                <TaskMenu task={task} actions={actions} />
+            <td className={CELL}>
+                {task.doer && (
+                    <span className="flex max-w-40 items-center gap-2">
+                        <Face {...task.doer} className="size-4.5" />
+                        <span className="truncate">{reveal(task.doer.name)}</span>
+                    </span>
+                )}
+            </td>
+            <td className="absolute top-1.5 right-1.5 z-10 @3xl:static @3xl:pr-2">
+                <TaskMenu
+                    task={task}
+                    actions={actions}
+                    className="relative z-10 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-100"
+                />
             </td>
         </tr>
     );

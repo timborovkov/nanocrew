@@ -44,6 +44,7 @@
     --color-destructive: var(--destructive);
     --color-warning: var(--warning);
     --color-status-working: var(--status-working);
+    --color-status-review: var(--status-review);
     --color-border: var(--border);
     --color-input: var(--input);
     --color-ring: var(--ring);

@@ -8,7 +8,7 @@ use app::actions::{chats, members, memories, nano_choices, runs, spaces, tasks};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, FieldKind, Memory, Nano, NanoChoice, Person, Role, Routine, Run, RunStatus, Space, SpaceMember,
-    TelegramAccount, TelegramCode, TelegramOutgoing, Trigger, User, When,
+    TaskStatus, TelegramAccount, TelegramCode, TelegramOutgoing, Trigger, User, When,
 };
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
@@ -440,7 +440,7 @@ async fn deleting_a_space_leaves_nothing_behind(app: Application) -> laravel::Re
         values: [("f1".to_owned(), "Dishes".to_owned())].into(),
     };
     lists::save(&list, &ben, vec![entry]).await?.expect("it's fine");
-    let task = tasks::add(nano.space_id, &ben, "Sweep", None, None)
+    let task = tasks::add(nano.space_id, &ben, "Sweep", TaskStatus::Todo, None, None)
         .await?
         .expect("a task");
     tasks::comment(&task, &ben, "Today.", None).await?.expect("a comment");

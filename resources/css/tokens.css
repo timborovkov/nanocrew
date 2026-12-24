@@ -44,6 +44,7 @@
     --destructive: oklch(0.465 0.185 18);
     --warning: oklch(0.495 0.105 75);
     --status-working: oklch(0.475 0.085 172);
+    --status-review: oklch(0.52 0.13 262);
 
     /* A chart's series, in an order that people with a colour deficiency can tell apart. */
     --series-1: #257de0;
@@ -106,6 +107,7 @@
     --destructive: oklch(0.755 0.135 18);
     --warning: oklch(0.8 0.125 78);
     --status-working: oklch(0.77 0.1 172);
+    --status-review: oklch(0.76 0.1 262);
 
     --series-1: #338ced;
     --series-2: #e76624;

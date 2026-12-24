@@ -12,6 +12,9 @@ export const STATUSES: Record<TaskStatus, string> = {
     wont_do: 'Won’t do',
 };
 
+/** How many of the finished ones show until someone asks for the rest. */
+export const LATEST = 5;
+
 export const PRIORITIES: Record<TaskPriority, string> = {
     low: 'Low',
     normal: 'Normal',
@@ -63,7 +66,14 @@ export interface DeletedTask {
 
 export interface TaskDetail extends TaskCard {
     description: string;
-    entries: TaskEntry[];
+    /** Another one for every change and comment. */
+    as_of: string;
+}
+
+/** What was said and what happened. Read apart from the task, because it can be a lot. */
+export interface TaskHistory {
+    as_of: string;
+    all: TaskEntry[];
 }
 
 interface Written {
@@ -181,7 +191,8 @@ export function dueOf(
     // Rounded, because a day the clocks change on isn't 24 hours long...
     const away = Math.round((due.getTime() - today.getTime()) / 86_400_000);
     const near = { '-1': 'Yesterday', '0': 'Today', '1': 'Tomorrow' }[String(away)];
-    const isThisYear = due.getFullYear() === now.getFullYear();
+    // In December, January needs no year...
+    const isNear = Math.abs(away) < 180;
 
     return {
         label:
@@ -189,7 +200,7 @@ export function dueOf(
             due.toLocaleDateString([], {
                 day: 'numeric',
                 month: 'short',
-                year: isThisYear ? undefined : 'numeric',
+                year: isNear ? undefined : 'numeric',
             }),
         late: away < 0 && isOpen(task.status),
     };
@@ -199,28 +210,116 @@ export function isOpen(status: TaskStatus): boolean {
     return status !== 'done' && status !== 'wont_do';
 }
 
+const RANKS: Record<TaskPriority, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
+
+/** Where a task goes among those of another column. The same order as in `actions::boards`. */
+export function landingPlace(
+    task: TaskCard,
+    status: TaskStatus,
+    tasks: readonly TaskCard[],
+): number {
+    // The one that's finished last comes first...
+    if (!isOpen(status)) {
+        return 0;
+    }
+
+    const next = tasks.findIndex((other) => isBefore(task, other));
+
+    return next === -1 ? tasks.length : next;
+}
+
+function isBefore(one: TaskCard, other: TaskCard): boolean {
+    if (one.priority !== other.priority) {
+        return RANKS[one.priority] < RANKS[other.priority];
+    }
+
+    if (one.due_on !== other.due_on) {
+        // No date comes after every date...
+        return (one.due_on ?? '~') < (other.due_on ?? '~');
+    }
+
+    return one.id < other.id;
+}
+
+/** Where a task is now, which can be somewhere else than when someone last looked. */
+export function statusIn(columns: readonly TaskColumn[], task: TaskCard): TaskStatus {
+    return (
+        columns.find(({ tasks }) => tasks.some(({ id }) => id === task.id))?.status ?? task.status
+    );
+}
+
+/** The board as it is once a task is in another column, to show before the server says so. */
+export function moveTask(board: TaskBoard, id: number, status: TaskStatus): TaskBoard {
+    const task = board.columns.flatMap(({ tasks }) => tasks).find((one) => one.id === id);
+
+    if (!task || task.status === status) {
+        return board;
+    }
+
+    const columns = board.columns.map((column) => {
+        if (column.status === task.status) {
+            return {
+                ...column,
+                count: column.count - 1,
+                tasks: column.tasks.filter((one) => one.id !== id),
+            };
+        }
+
+        if (column.status === status) {
+            const place = landingPlace(task, status, column.tasks);
+
+            return {
+                ...column,
+                count: column.count + 1,
+                tasks: column.tasks.toSpliced(place, 0, { ...task, status }),
+            };
+        }
+
+        return column;
+    });
+
+    return { ...board, columns };
+}
+
 interface Named {
     id: number;
     name: string;
 }
 
+interface NamedNano extends Named {
+    glyph: number;
+    color: Color;
+}
+
+export interface DoerOption extends Omit<Doer, 'key'> {
+    value: string;
+    label: string;
+}
+
 /** Everyone who can be named to do a task, with whoever does it now even if they couldn't be picked. */
 export function doersOf(
     people: readonly Named[],
-    nanos: readonly Named[],
+    nanos: readonly NamedNano[],
     you: number,
     now?: Doer | null,
-): { value: string; label: string }[] {
-    const doers = [
+): DoerOption[] {
+    const doers: DoerOption[] = [
         ...people.map(({ id, name }) => ({
             value: `person-${id}`,
             label: id === you ? `${reveal(name)} (you)` : reveal(name),
+            name,
+            face: null,
         })),
-        ...nanos.map(({ id, name }) => ({ value: `nano-${id}`, label: reveal(name) })),
+        ...nanos.map(({ id, name, glyph, color }) => ({
+            value: `nano-${id}`,
+            label: reveal(name),
+            name,
+            face: { glyph, color },
+        })),
     ];
 
     if (now && !doers.some(({ value }) => value === now.key)) {
-        doers.push({ value: now.key, label: reveal(now.name) });
+        doers.push({ value: now.key, label: reveal(now.name), name: now.name, face: now.face });
     }
 
     return doers;

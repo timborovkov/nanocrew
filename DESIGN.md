@@ -15,25 +15,26 @@ Nanocrew is a place to talk with teammates, so a chat looks like a messenger and
 
 Use them by role, with Tailwind's names, like `bg-card` or `text-muted-foreground`. Never write a raw value in a component. Then both themes work.
 
-| Role                       | Light                | Dark                 | Use it for                                                               |
-| -------------------------- | -------------------- | -------------------- | ------------------------------------------------------------------------ |
-| `background`, `foreground` | `#fefcfb`, `#201915` | `#13100e`, `#f0ece7` | The page and its text                                                    |
-| `card`                     | `#f8f5f1`            | `#1c1815`            | A list or a row that stands apart from the page                          |
-| `popover`                  | `#ffffff`            | `#221d1a`            | Menus and dialogs, over `overlay`                                        |
-| `sidebar`                  | `#f8f6f4`            | `#1a1512`            | The list of nanos                                                        |
-| `muted`, `accent`          | `#f1eeec`, `#eee9e6` | `#262220`, `#302b29` | Under the pointer, and what's chosen in a list                           |
-| `muted-foreground`         | `#675d56`            | `#b0a8a0`            | Hints, times, what a nano did                                            |
-| `faint-foreground`         | `#6d625b`            | `#a39992`            | Less than that, like the slashes in a path. No text is fainter           |
-| `primary`                  | `#bd4419`            | `#ee7e51`            | The one main button, a switch or box that's on, and how far something is |
-| `secondary`                | `#e5e0dd`            | `#312d2a`            | Other buttons that need a surface                                        |
-| `link`, `ring`             | `#a73b15`, `#cf5423` | `#f6996f`, `#e77140` | Links, and the ring round what has the focus                             |
-| `destructive`              | `#a8032f`            | `#f98a8f`            | Errors, and what can't be undone                                         |
-| `warning`                  | `#845800`            | `#eab358`            | What needs a look but isn't broken                                       |
-| `status-working`           | `#166b57`            | `#6ac9ad`            | Busy or fine right now                                                   |
-| `border`, `input`          | `#e3ddd7`, `#cec5be` | `#362f2b`, `#504540` | A line that has to be there, and the edge of a field                     |
-| `chat-user`, `chat-nano`   | `#211d1b`, `#eceae8` | `#514c49`, `#282423` | Your bubbles, and a nano's                                               |
-| `series-1` to `series-6`   | see the file         | see the file         | Charts only, in this order, which works with a colour deficiency         |
-| `code-…`                   | see the file         | see the file         | Code only                                                                |
+| Role                       | Light                | Dark                 | Use it for                                                                                                |
+| -------------------------- | -------------------- | -------------------- | --------------------------------------------------------------------------------------------------------- |
+| `background`, `foreground` | `#fefcfb`, `#201915` | `#13100e`, `#f0ece7` | The page and its text                                                                                     |
+| `card`                     | `#f8f5f1`            | `#1c1815`            | A list or a row that stands apart from the page                                                           |
+| `popover`                  | `#ffffff`            | `#221d1a`            | Menus and dialogs, over `overlay`                                                                         |
+| `sidebar`                  | `#f8f6f4`            | `#1a1512`            | The list of nanos                                                                                         |
+| `muted`, `accent`          | `#f1eeec`, `#eee9e6` | `#262220`, `#302b29` | Under the pointer, and what's chosen in a list                                                            |
+| `muted-foreground`         | `#675d56`            | `#b0a8a0`            | Hints, times, what a nano did                                                                             |
+| `faint-foreground`         | `#6d625b`            | `#a39992`            | Less than that, like the slashes in a path. No text is fainter                                            |
+| `primary`                  | `#bd4419`            | `#ee7e51`            | The one main button, a switch or box that's on, and how far something is                                  |
+| `secondary`                | `#e5e0dd`            | `#312d2a`            | Other buttons that need a surface                                                                         |
+| `link`, `ring`             | `#a73b15`, `#cf5423` | `#f6996f`, `#e77140` | Links, and the ring round what has the focus                                                              |
+| `destructive`              | `#a8032f`            | `#f98a8f`            | Errors, and what can't be undone                                                                          |
+| `warning`                  | `#845800`            | `#eab358`            | What needs a look but isn't broken                                                                        |
+| `status-working`           | `#166b57`            | `#6ac9ad`            | Busy or fine right now                                                                                    |
+| `status-review`            | `#3e66b3`            | `#8eb1f1`            | Waiting for someone to look at it, only as the sign of a column                                           |
+| `border`, `input`          | `#e3ddd7`, `#cec5be` | `#362f2b`, `#504540` | A line that has to be there, and the edge of a field                                                      |
+| `chat-user`, `chat-nano`   | `#211d1b`, `#eceae8` | `#514c49`, `#282423` | Your bubbles, and a nano's                                                                                |
+| `series-1` to `series-6`   | see the file         | see the file         | Charts, in this order, which works with a colour deficiency. Faint, the ground behind a person's initials |
+| `code-…`                   | see the file         | see the file         | Code only                                                                                                 |
 
 Colour never says something alone. A status also has a word or an icon.
 
@@ -69,6 +70,7 @@ It shows where something came from, and is over in 100 to 200 ms. Menus and dial
 - Icons come from `lucide-react`: `size-4` in a button, `size-3.5` in a line of a chat. An icon alone only works for what everyone knows, like closing or copying, and always has an `aria-label`. Otherwise add a word.
 - A nano's face is a `Glyph`: five by five squares, mirrored, the same each time for the same number. Its owner picks one of twelve faces and six colours. `GroupFace` shows several.
 - The six colours belong to the faces. Don't use them for anything else, or people look for a nano that isn't there.
+- A column and a priority on the board of tasks have signs of seven by seven squares, in `tasks/signs.tsx`. Their colours are the ones for a status. The empty board shows them too, instead of the logo.
 - The logo comes from `resources/brand/`, in `components/Logo.tsx`: `Logo` where someone signs in, and `Mark` beside the name in the sidebar, on errors and on the first empty screen. Its orange is `fill-logo` (`--color-logo`), and nothing else has that colour. Never redraw it by hand: change the drawing there, and `bun run brand` makes the rest.
 - Next to its nano's name a face is decoration, so it's hidden from screen readers. Don't use photos, drawings or emojis in its place.
 
@@ -115,7 +117,7 @@ Cards in columns, for things that move from one state to the next.
 - **Columns are about 250 px wide,** always. When they don't fit, the board scrolls sideways. One that hardly matters can be folded to a narrow strip.
 - **At 390 px there's one column at a time,** as wide as the screen. The signs and counts above it switch between them.
 - **One filter is in the bar,** the one people use most, beside the search. The rest is in a menu with three dots.
-- To add one, write in the column itself. A menu on each card moves it too, for touch and the keyboard.
+- To add one, write in the column itself. Drag a card to move it, with a finger after a long press. A menu on each card moves it too, for the keyboard. Either way, a message at the bottom offers to undo it for ten seconds.
 
 `lists/RecordBoard.tsx` is older and still has a box round each column. Don't copy it.
 

@@ -16,9 +16,10 @@ use app::services::sandbox::Sandbox;
 use app::testing::{join, space_of};
 use laravel::ai::Agent;
 use laravel::db;
+use laravel::model::update;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use laravel::time::SignedDuration;
+use laravel::time::{SignedDuration, Timestamp};
 use serde_json::Value;
 
 /// Ann, who owns a space, Ben, who is in it, and a nano that works there.
@@ -41,7 +42,9 @@ async fn home() -> laravel::Result<Home> {
 
 impl Home {
     async fn add(&self, by: &User, title: &str) -> laravel::Result<Task> {
-        Ok(tasks::add(self.space, by, title, None, None).await?.expect("added"))
+        Ok(tasks::add(self.space, by, title, TaskStatus::Todo, None, None)
+            .await?
+            .expect("added"))
     }
 
     /// What the page gets when someone looks at the board.
@@ -133,9 +136,9 @@ async fn people_work_from_one_board(app: Application) -> laravel::Result<()> {
     assert_eq!(card["comments"], 1);
     assert_eq!(page["people"].as_array().map(Vec::len), Some(2));
 
-    let task = &page["task"];
-    assert_eq!(task["description"], "Rye and wheat.");
-    let said: Vec<_> = task["entries"]
+    assert_eq!(page["task"]["description"], "Rye and wheat.");
+    assert_eq!(page["task"]["as_of"], page["entries"]["as_of"]);
+    let said: Vec<_> = page["entries"]["all"]
         .as_array()
         .expect("entries")
         .iter()
@@ -250,7 +253,7 @@ async fn tasks_added_at_once_get_their_own_numbers(_app: Application) -> laravel
 async fn a_task_of_another_space_does_not_exist(app: Application) -> laravel::Result<()> {
     let home = home().await?;
     let cat = User::factory().create().await?;
-    let theirs = tasks::add(space_of(&cat), &cat, "Fire Ann", None, None)
+    let theirs = tasks::add(space_of(&cat), &cat, "Fire Ann", TaskStatus::Todo, None, None)
         .await?
         .expect("added");
     let comment = tasks::comment(&theirs, &cat, "Soon.", None).await?.expect("added");
@@ -395,6 +398,28 @@ async fn sending_the_same_again_adds_nothing(app: Application) -> laravel::Resul
 }
 
 #[laravel::test]
+async fn a_task_goes_into_the_column_it_was_added_to(app: Application) -> laravel::Result<()> {
+    let home = home().await?;
+    let url = format!("/spaces/{}/tasks", home.space);
+    let add = async |body: Value| app.post(&url).acting_as(&home.ann).json(body).await;
+
+    add(json!({ "title": "Order flour" })).await.assert_redirect();
+    add(json!({ "title": "Clean the oven", "status": "review" }))
+        .await
+        .assert_redirect();
+    add(json!({ "title": "Sweep", "status": "archived" }))
+        .await
+        .assert_invalid(&["status"]);
+
+    let page = home.look(&app, &home.ann, "").await;
+    assert_eq!(titles(&page["board"], 0), ["Order flour"]);
+    assert_eq!(titles(&page["board"], 2), ["Clean the oven"]);
+    assert_eq!(page["board"]["total"], 2);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn deleted_tasks_come_back_for_30_days(app: Application) -> laravel::Result<()> {
     let home = home().await?;
     app.freeze_time();
@@ -466,10 +491,22 @@ async fn whoever_leaves_does_nothing_there_any_more(app: Application) -> laravel
     let (ann, ben) = (&home.ann, &home.ben);
     let bens = Some(Doer::Person(ben.id));
     let made = home.add(ben, "Order flour").await?;
-    let doing = tasks::add(home.space, ann, "Clean", bens, None).await?.expect("added");
-    let deleted = tasks::add(home.space, ann, "Sweep", bens, None).await?.expect("added");
+    let doing = tasks::add(home.space, ann, "Clean", TaskStatus::Todo, bens, None)
+        .await?
+        .expect("added");
+    let deleted = tasks::add(home.space, ann, "Sweep", TaskStatus::Todo, bens, None)
+        .await?
+        .expect("added");
     tasks::remove(&deleted, ann, 1).await?.expect("deleted");
     tasks::comment(&made, ben, "By Friday.", None).await?.expect("said");
+
+    let finished = tasks::add(home.space, ann, "Bake", TaskStatus::Done, bens, None)
+        .await?
+        .expect("added");
+    // What he does elsewhere is none of this space's business...
+    let elsewhere = tasks::add(space_of(ben), ben, "Read", TaskStatus::Todo, bens, None)
+        .await?
+        .expect("added");
 
     let left = SpaceMember::query()
         .filter(SpaceMember::user_id.eq(ben.id) & SpaceMember::space_id.eq(home.space))
@@ -494,17 +531,33 @@ async fn whoever_leaves_does_nothing_there_any_more(app: Application) -> laravel
     assert_eq!(fresh(&deleted).await?.doer_id, None);
     assert_eq!(fresh(&made).await?.maker_id, ann.id);
 
+    // What he finished stays his, until it has to be done again...
+    let done = fresh(&finished).await?;
+    assert_eq!((done.doer_id, done.version), (Some(ben.id), 1));
+    let page = home.look(&app, ann, "").await;
+    assert_eq!(page["board"]["columns"][3]["tasks"][0]["doer"]["name"], ben.name);
+    let opened = tasks::change(&done, ann, 1, to(TaskStatus::Todo))
+        .await?
+        .expect("moved");
+    assert_eq!(opened.doer_id, None);
+    let lines = history(&finished).await?;
+    let line = lines.iter().rfind(|line| line.part == TaskPart::Doer).expect("a line");
+    assert_eq!((line.before.as_ref(), line.by.is_none()), (Some(&ben.name), true));
+    assert_eq!(line.before_doer, Some(format!("person-{}", ben.id)));
+    let other = fresh(&elsewhere).await?;
+    assert_eq!((other.doer_id, other.version), (Some(ben.id), 1));
+
     // What he said and did stays his, and nobody is said to have taken the task off him...
     let page = home.look(&app, ann, "?task=2").await;
-    let last = page["task"]["entries"]
+    let last = page["entries"]["all"]
         .as_array()
         .and_then(|all| all.last())
         .expect("one");
     assert_eq!((&last["part"], &last["person"]), (&json!("doer"), &Value::Null));
     assert_eq!((&last["before"], &last["after"]), (&json!(ben.name), &Value::Null));
     let page = home.look(&app, ann, "?task=1").await;
-    assert_eq!(page["task"]["entries"][0]["person"], ben.name);
-    assert_eq!(page["task"]["entries"][1]["person"], ben.name);
+    assert_eq!(page["entries"]["all"][0]["person"], ben.name);
+    assert_eq!(page["entries"]["all"][1]["person"], ben.name);
 
     // Whoever looked before that hasn't seen it...
     save(&app, ann, &doing, json!({ "version": 1, "status": "done" }))
@@ -519,7 +572,11 @@ async fn a_deleted_nano_leaves_its_tasks_free(app: Application) -> laravel::Resu
     let sandbox = app.swap(Sandbox::fake());
     let home = home().await?;
     let nano = Some(Doer::Nano(home.nano.id));
-    let task = tasks::add(home.space, &home.ann, "Order flour", nano, None)
+    let task = tasks::add(home.space, &home.ann, "Order flour", TaskStatus::Todo, nano, None)
+        .await?
+        .expect("added");
+
+    let finished = tasks::add(home.space, &home.ann, "Bake", TaskStatus::Done, nano, None)
         .await?
         .expect("added");
 
@@ -528,7 +585,7 @@ async fn a_deleted_nano_leaves_its_tasks_free(app: Application) -> laravel::Resu
     assert_eq!(fresh(&task).await?.doer_nano_id, Some(home.nano.id));
     let page = home.look(&app, &home.ann, "").await;
     assert_eq!(page["board"]["columns"][0]["tasks"][0]["doer"]["name"], home.nano.name);
-    let more = tasks::add(home.space, &home.ann, "Order rye", nano, None).await?;
+    let more = tasks::add(home.space, &home.ann, "Order rye", TaskStatus::Todo, nano, None).await?;
     assert!(matches!(more, Err(Refused::Part("doer", _))));
 
     let name = home.nano.name.clone();
@@ -536,9 +593,34 @@ async fn a_deleted_nano_leaves_its_tasks_free(app: Application) -> laravel::Resu
     assert_eq!(fresh(&task).await?.doer_nano_id, None);
     let last = history(&task).await?.pop().expect("a line");
     assert_eq!(
-        (last.part, last.before, last.by.is_none()),
-        (TaskPart::Doer, Some(name), true)
+        (last.part, last.before.as_ref(), last.by.is_none()),
+        (TaskPart::Doer, Some(&name), true)
     );
+    assert_eq!(last.before_doer, Some(format!("nano-{}", home.nano.id)));
+
+    // What it finished still says so, until someone else is named or it has to be done again...
+    let page = home.look(&app, &home.ann, "").await;
+    let doer = &page["board"]["columns"][3]["tasks"][0]["doer"];
+    assert_eq!((&doer["key"], &doer["name"]), (&json!("gone"), &json!(name)));
+    let nobodys = home.look(&app, &home.ann, "?who=nobody").await;
+    assert_eq!(nobodys["board"]["columns"][3]["count"], 0);
+    let done = fresh(&finished).await?;
+    save(&app, &home.ann, &done, json!({ "version": done.version, "doer": null }))
+        .await
+        .assert_redirect();
+    let mut free = fresh(&finished).await?;
+    assert_eq!((free.doer_name.as_ref(), free.version), (None, done.version + 1));
+    update!(free {
+        doer_name: name.clone()
+    })
+    .await?;
+    let opened = tasks::change(&free, &home.ann, free.version, to(TaskStatus::Doing))
+        .await?
+        .expect("moved");
+    assert_eq!(opened.doer_name, None);
+    let lines = history(&finished).await?;
+    let line = lines.iter().rfind(|line| line.part == TaskPart::Doer).expect("a line");
+    assert_eq!((line.before.as_ref(), line.by.is_none()), (Some(&name), true));
 
     Ok(())
 }
@@ -629,8 +711,12 @@ async fn a_board_only_holds_so_much(_app: Application) -> laravel::Result<()> {
     copies("done", 5_000, 10).await?;
 
     let full = |refused: Refused| matches!(refused, Refused::Other(reason) if reason.contains("2000 open"));
-    let one_more = tasks::add(home.space, &home.ann, "One more", None, None).await?;
+    let one_more = tasks::add(home.space, &home.ann, "One more", TaskStatus::Todo, None, None).await?;
     assert!(full(one_more.expect_err("it's full")));
+
+    // What's finished already takes up no room there...
+    let done = tasks::add(home.space, &home.ann, "Did it", TaskStatus::Done, None, None).await?;
+    assert!(done.is_ok());
 
     // Nor by opening one again. Moving an open one is no more...
     let done = Task::query().filter(Task::number.eq(5_000)).first_or_fail().await?;
@@ -658,6 +744,88 @@ async fn a_board_only_holds_so_much(_app: Application) -> laravel::Result<()> {
     };
     let board = serde_json::to_value(boards::load(home.space, viewer, &most).await?)?;
     assert_eq!(titles(&board, 0).len() as u64, MAX_OPEN);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_space_only_holds_so_many_with_the_finished_ones(_app: Application) -> laravel::Result<()> {
+    let home = home().await?;
+    let first = home.add(&home.ann, "The first").await?;
+    let id = first.id;
+    db::query!(
+        "WITH RECURSIVE numbers(n) AS (SELECT 10 UNION ALL SELECT n + 1 FROM numbers WHERE n < 20007)
+        INSERT INTO tasks (space_id, number, title, title_by, description, description_by, status, priority,
+            maker_id, moved_at, version, created_at, updated_at)
+        SELECT space_id, n, 'Copy ' || n, title_by, description, description_by, 'done', priority, maker_id,
+            moved_at, version, created_at, updated_at
+        FROM tasks, numbers WHERE tasks.id = {id}"
+    )
+    .insert()
+    .await?;
+    assert_eq!(Task::query().count().await?, 19_999);
+
+    home.add(&home.ann, "The last").await?;
+    let more = tasks::add(home.space, &home.ann, "One more", TaskStatus::Done, None, None).await?;
+    let refused = more.expect_err("it's full").to_string();
+    assert!(refused.contains("room for 20000 tasks"), "{refused}");
+
+    // Deleting one doesn't help at once, because it can come back...
+    tasks::remove(&first, &home.ann, 1).await?.expect("deleted");
+    let more = tasks::add(home.space, &home.ann, "One more", TaskStatus::Done, None, None).await?;
+    assert!(more.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_looked_before_it_came_back_changes_nothing(_app: Application) -> laravel::Result<()> {
+    let home = home().await?;
+    let task = home.add(&home.ann, "Order flour").await?;
+
+    tasks::remove(&task, &home.ann, 1).await?.expect("deleted");
+    tasks::restore(&task, &home.ben).await?.expect("back");
+    // Twice is once...
+    tasks::restore(&task, &home.ben).await?.expect("back");
+    assert_eq!(fresh(&task).await?.version, 3);
+
+    for seen in [1, 2] {
+        let late = tasks::change(&task, &home.ann, seen, to(TaskStatus::Done)).await?;
+        assert_eq!(late.err(), Some(Refused::Stale));
+    }
+
+    Ok(())
+}
+
+/// A page only reads a task's comments and history again once this is another one.
+#[laravel::test]
+async fn a_page_can_tell_when_there_is_more_to_read(app: Application) -> laravel::Result<()> {
+    let home = home().await?;
+    let task = home.add(&home.ann, "Order flour").await?;
+    let as_of = async || {
+        let page = home.look(&app, &home.ann, "?task=1").await;
+        assert_eq!(page["task"]["as_of"], page["entries"]["as_of"]);
+
+        page["task"]["as_of"].as_str().expect("one").to_owned()
+    };
+
+    let mut seen = vec![as_of().await];
+    assert_eq!(as_of().await, seen[0]);
+    let first = tasks::comment(&task, &home.ann, "One", None).await?.expect("said");
+    seen.push(as_of().await);
+    tasks::comment(&task, &home.ben, "Two", None).await?.expect("said");
+    seen.push(as_of().await);
+    tasks::remove_comment(first).await?;
+    seen.push(as_of().await);
+    tasks::change(&task, &home.ann, 1, to(TaskStatus::Done))
+        .await?
+        .expect("moved");
+    seen.push(as_of().await);
+
+    let mut different = seen.clone();
+    different.sort_unstable();
+    different.dedup();
+    assert_eq!(different.len(), seen.len(), "{seen:?}");
 
     Ok(())
 }
@@ -714,7 +882,7 @@ async fn what_matters_most_comes_first(app: Application) -> laravel::Result<()> 
         tasks::change(&task, &home.ann, 1, change).await?.expect("saved");
     }
     let page = home.look(&app, &home.ann, "").await;
-    let first = ["Now", "Tomorrow", "Next week", "Newer", "Older", "Someday"];
+    let first = ["Now", "Tomorrow", "Next week", "Older", "Newer", "Someday"];
     assert_eq!(titles(&page["board"], 0), first);
 
     // What's finished goes by when that was...
@@ -738,6 +906,7 @@ async fn people_find_the_task_they_mean(app: Application) -> laravel::Result<()>
         home.space,
         &home.ann,
         "ÉCLAIRS for Friday",
+        TaskStatus::Todo,
         Some(Doer::Person(home.ben.id)),
         None,
     )
@@ -752,6 +921,7 @@ async fn people_find_the_task_they_mean(app: Application) -> laravel::Result<()>
         home.space,
         &home.ann,
         "Call the bank",
+        TaskStatus::Todo,
         Some(Doer::Nano(home.nano.id)),
         None,
     )
@@ -832,11 +1002,58 @@ async fn every_text_remembers_who_wrote_it(_app: Application) -> laravel::Result
             .is_some_and(|by| by.0.outside)
     );
 
-    // A nano that read something of a stranger's writes for whoever it works for...
-    let nanos = Byline::of_nano(&home.nano, ann, true);
-    let told = tasks::add(home.space, nanos.clone(), "Call this number", None, None)
+    // The same goes for a description. Before Ben there was none, so all of his is his...
+    let describe = |text: &str| Change {
+        description: Some(text.to_owned()),
+        ..Change::default()
+    };
+    let bens = tasks::change(&again, ben, 4, describe("Rye.")).await?.expect("saved");
+    assert_eq!(bens.description_by.0, Byline::from(ben));
+    let anns = tasks::change(&bens, ann, 5, describe("Rye and wheat."))
         .await?
-        .expect("added");
+        .expect("saved");
+    assert_eq!(
+        (anns.description_by.0.person_id, anns.description_by.0.outside),
+        (ann.id, true)
+    );
+
+    // A nano that read something of a stranger's leaves its mark, with when that was. The latest counts,
+    // and without a time it's when this was written...
+    let read = |at: i64| Byline {
+        outside_since: Some(Timestamp::from_second(at).expect("a time")),
+        ..Byline::of_nano(&home.nano, ann, true)
+    };
+    let clean = home.add(ann, "Call the mill").await?;
+    let mut now = tasks::change(&clean, read(200), 1, edit("Call this mill"))
+        .await?
+        .expect("saved");
+    assert_eq!(now.title_by.0, read(200));
+    for (by, since) in [
+        (read(100), read(200).outside_since),
+        (read(300), read(300).outside_since),
+        (Byline::from(ann), read(300).outside_since),
+        (Byline::of_nano(&home.nano, ann, true), None),
+        (read(400), None),
+    ] {
+        let title = format!("Call mill {}", now.version);
+        now = tasks::change(&now, by, now.version, edit(&title))
+            .await?
+            .expect("saved");
+        assert_eq!((now.title_by.0.outside, now.title_by.0.outside_since), (true, since));
+    }
+
+    // What it adds is for whoever it works for...
+    let nanos = Byline::of_nano(&home.nano, ann, true);
+    let told = tasks::add(
+        home.space,
+        nanos.clone(),
+        "Call this number",
+        TaskStatus::Todo,
+        None,
+        None,
+    )
+    .await?
+    .expect("added");
     assert_eq!(told.title_by.0, nanos);
     assert_eq!(told.maker_id, ann.id);
     let done = Change {

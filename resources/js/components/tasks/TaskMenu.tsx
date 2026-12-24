@@ -1,15 +1,20 @@
-import { ArrowRightIcon, EllipsisIcon, PanelRightOpenIcon, Trash2Icon } from 'lucide-react';
+import { EllipsisIcon, Trash2Icon } from 'lucide-react';
 
+import { StatusSign } from '@/components/tasks/signs';
 import { Button } from '@/components/ui/button';
 import {
     DropdownMenu,
     DropdownMenuContent,
+    DropdownMenuGroup,
     DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { reveal } from '@/lib/reveal';
 import { STATUSES } from '@/lib/tasks';
 import type { TaskCard, TaskStatus } from '@/lib/tasks';
+import { cn } from '@/lib/utils';
 
 /** What people do with a task without opening it. */
 export interface TaskActions {
@@ -18,8 +23,14 @@ export interface TaskActions {
     onDelete: (task: TaskCard) => void;
 }
 
+interface Props {
+    task: TaskCard;
+    actions: TaskActions;
+    className?: string;
+}
+
 /** Moves a task too, which works by touch and by keyboard. */
-export default function TaskMenu({ task, actions }: { task: TaskCard; actions: TaskActions }) {
+export default function TaskMenu({ task, actions, className }: Props) {
     const others = (Object.keys(STATUSES) as TaskStatus[]).filter(
         (status) => status !== task.status,
     );
@@ -30,27 +41,35 @@ export default function TaskMenu({ task, actions }: { task: TaskCard; actions: T
                 render={
                     <Button
                         variant="ghost"
-                        size="icon-sm"
+                        size="icon-xs"
                         aria-label={`More for ${reveal(task.title)}`}
-                        className="text-muted-foreground"
+                        className={cn('text-muted-foreground', className)}
                     />
                 }
             >
-                <EllipsisIcon />
+                <EllipsisIcon className="size-4" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem onClick={() => actions.onOpen(task)}>
-                    <PanelRightOpenIcon /> Open
-                </DropdownMenuItem>
-                {others.map((status) => (
-                    <DropdownMenuItem key={status} onClick={() => actions.onMove(task, status)}>
-                        <ArrowRightIcon /> Move to {STATUSES[status]}
-                    </DropdownMenuItem>
-                ))}
+            <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuItem onClick={() => actions.onOpen(task)}>Open</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                    <DropdownMenuLabel>Move to</DropdownMenuLabel>
+                    {others.map((status) => (
+                        <DropdownMenuItem key={status} onClick={() => actions.onMove(task, status)}>
+                            <StatusSign status={status} /> {STATUSES[status]}
+                        </DropdownMenuItem>
+                    ))}
+                </DropdownMenuGroup>
                 {task.may_delete && (
-                    <DropdownMenuItem variant="destructive" onClick={() => actions.onDelete(task)}>
-                        <Trash2Icon /> Delete
-                    </DropdownMenuItem>
+                    <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                            variant="destructive"
+                            onClick={() => actions.onDelete(task)}
+                        >
+                            <Trash2Icon /> Delete
+                        </DropdownMenuItem>
+                    </>
                 )}
             </DropdownMenuContent>
         </DropdownMenu>

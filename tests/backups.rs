@@ -2121,7 +2121,7 @@ async fn tasks_come_back_with_what_was_said_and_deleted() -> laravel::Result<()>
             let user = User::find_or_fail(nano.creator_id).await?;
             let by = Byline::of_nano(&nano, &user, true);
             let doer = Some(Doer::Nano(nano.id));
-            let kept = tasks::add(nano.space_id, by, "From outside", doer, None)
+            let kept = tasks::add(nano.space_id, by, "From outside", TaskStatus::Todo, doer, None)
                 .await?
                 .expect("added");
             let done = Change {
@@ -2131,7 +2131,7 @@ async fn tasks_come_back_with_what_was_said_and_deleted() -> laravel::Result<()>
             };
             tasks::change(&kept, &user, 1, done).await?.expect("done");
             tasks::comment(&kept, &user, "Thanks.", None).await?.expect("said");
-            let gone = tasks::add(nano.space_id, &user, "Gone", None, None)
+            let gone = tasks::add(nano.space_id, &user, "Gone", TaskStatus::Todo, None, None)
                 .await?
                 .expect("added");
             tasks::remove(&gone, &user, 1).await?.expect("deleted");
@@ -2160,7 +2160,7 @@ async fn tasks_come_back_with_what_was_said_and_deleted() -> laravel::Result<()>
             assert_eq!(notes.count().await?, 1);
 
             tasks::restore(gone, &user).await?.expect("it comes back");
-            let next = tasks::add(nano.space_id, &user, "Next", None, None)
+            let next = tasks::add(nano.space_id, &user, "Next", TaskStatus::Todo, None, None)
                 .await?
                 .expect("added");
             assert_eq!(next.number, 3);

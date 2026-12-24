@@ -32,6 +32,8 @@ pub struct Task {
     /// Who does it: one of these, or nobody yet. It's only a name, and starts nothing.
     pub doer_id: Option<u64>,
     pub doer_nano_id: Option<u64>,
+    /// What the nano was called that finished it, if it was deleted since.
+    pub doer_name: Option<String>,
     /// When it got to the column it's in.
     pub moved_at: Timestamp,
     /// Counts up with every change, so nobody writes over what they haven't seen.
@@ -63,6 +65,9 @@ pub struct TaskChange {
     pub part: TaskPart,
     pub before: Option<String>,
     pub after: Option<String>,
+    /// Who those are if this is about who does it, such as `person-5` or `nano-3`.
+    pub before_doer: Option<String>,
+    pub after_doer: Option<String>,
     /// Nothing when nobody chose this, such as when a nano was deleted.
     pub by: Option<Json<Byline>>,
     /// What they say about it, such as how a nano checked that it's done.
@@ -80,6 +85,10 @@ pub struct Byline {
     pub nano: Option<NanoName>,
     /// A stranger, or someone else in the space, may have had a hand in it.
     pub outside: bool,
+    /// When the newest of those words were first read, for `actions::marks`. Without it, that counts
+    /// as when this was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside_since: Option<Timestamp>,
 }
 
 /// A nano and what it was called then. It may be gone by now.
@@ -95,6 +104,7 @@ impl<T: Into<Person>> From<T> for Byline {
             person_id: person.into().id(),
             nano: None,
             outside: false,
+            outside_since: None,
         }
     }
 }
@@ -109,6 +119,7 @@ impl Byline {
                 name: nano.name.clone(),
             }),
             outside,
+            outside_since: None,
         }
     }
 

@@ -8,7 +8,7 @@ use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, McpServer, Memory, ModelConnection, Nano, Page,
     PagePicture, PageRevision, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run,
-    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload, User,
+    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, TaskStatus, TelegramAccount, Trigger, Upload, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -390,7 +390,7 @@ impl World {
             image: vec![1_u8],
         })
         .await?;
-        let task = tasks::add(space.id, &holder, "Private task", None, None)
+        let task = tasks::add(space.id, &holder, "Private task", TaskStatus::Todo, None, None)
             .await?
             .expect("a task");
         let comment = tasks::comment(&task, &holder, "Hi", None).await?.expect("a comment");

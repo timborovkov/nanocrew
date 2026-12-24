@@ -78,7 +78,7 @@ pub struct Card {
 /// Who does it, with a face if it's a nano.
 #[derive(Debug, Serialize)]
 struct ShownDoer {
-    /// Such as `person-5` or `nano-3`.
+    /// Such as `person-5` or `nano-3`, or `gone` for a nano that was deleted.
     key: String,
     name: String,
     face: Option<Face>,
@@ -102,6 +102,7 @@ struct Row {
     maker_id: u64,
     doer_id: Option<u64>,
     doer_nano_id: Option<u64>,
+    doer_name: Option<String>,
     person_name: Option<String>,
     nano_name: Option<String>,
     glyph: Option<u32>,
@@ -123,6 +124,12 @@ impl Row {
             face: self.glyph.zip(self.color).map(|(glyph, color)| Face { glyph, color }),
         });
 
+        let gone = self.doer_name.map(|name| ShownDoer {
+            key: "gone".to_owned(),
+            name,
+            face: None,
+        });
+
         Card {
             may_delete: viewer.may_delete(self.maker_id),
             id: self.id,
@@ -132,14 +139,15 @@ impl Row {
             status: self.status,
             priority: self.priority,
             due_on: self.due_on,
-            doer: nano.or(person),
+            doer: nano.or(person).or(gone),
             comments: self.comments,
         }
     }
 }
 
-/// The tasks by column. The most urgent and then the first due come first, and otherwise the newest. What's
-/// finished goes by when that was.
+/// The tasks by column. The most urgent and then the first due come first, and otherwise the oldest, so a
+/// new one goes to the end. What's finished goes by when that was. `landingPlace` in `lib/tasks.ts` goes by
+/// the same order.
 pub async fn load(space_id: u64, viewer: Viewer, look: &Look) -> laravel::Result<Board> {
     let ids = match look.find.trim() {
         "" => None,
@@ -157,20 +165,20 @@ pub async fn load(space_id: u64, viewer: Viewer, look: &Look) -> laravel::Result
         "SELECT shown.*, users.name AS person_name, nanos.name AS nano_name, nanos.glyph, nanos.color,
             (SELECT COUNT(*) FROM task_comments WHERE task_comments.task_id = shown.id) AS comments
         FROM (
-            SELECT id, number, version, title, status, priority, due_on, maker_id, doer_id, doer_nano_id,
+            SELECT id, number, version, title, status, priority, due_on, maker_id, doer_id, doer_nano_id, doer_name,
                 COUNT(*) OVER (PARTITION BY status) AS found,
                 ROW_NUMBER() OVER (
                     PARTITION BY status
                     ORDER BY CASE WHEN status IN ('done', 'wont_do') THEN moved_at END DESC,
                         CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
-                        due_on IS NULL, due_on, id DESC
+                        due_on IS NULL, due_on, id
                 ) AS place
             FROM tasks
             WHERE space_id = {space_id} AND deleted_at IS NULL
                 AND ({ids} IS NULL OR id IN (SELECT value FROM json_each({ids})))
                 AND ({person} IS NULL OR doer_id = {person})
                 AND ({nano} IS NULL OR doer_nano_id = {nano})
-                AND (NOT {nobody} OR (doer_id IS NULL AND doer_nano_id IS NULL))
+                AND (NOT {nobody} OR COALESCE(doer_id, doer_nano_id, doer_name) IS NULL)
         ) AS shown
         LEFT JOIN users ON users.id = shown.doer_id
         LEFT JOIN nanos ON nanos.id = shown.doer_nano_id
@@ -264,8 +272,16 @@ pub struct Detail {
     #[serde(flatten)]
     card: Card,
     description: String,
-    /// Comments and changes, the oldest first.
-    entries: Vec<Entry>,
+    /// Another one for every change and comment, so the page knows when to read `Entries` again.
+    as_of: String,
+}
+
+/// What was said about a task and what happened to it, the oldest first.
+#[derive(Debug, Serialize)]
+pub struct Entries {
+    /// The same as in `Detail`, if that's no newer.
+    as_of: String,
+    all: Vec<Entry>,
 }
 
 #[derive(Debug, Serialize)]
@@ -297,13 +313,67 @@ enum What {
 
 /// The task with this number, if it's in this space and wasn't deleted.
 pub async fn detail(space_id: u64, viewer: Viewer, number: u32) -> laravel::Result<Option<Detail>> {
-    let task = Task::query()
+    let Some(task) = find(space_id, number).await? else {
+        return Ok(None);
+    };
+
+    let of_task = TaskComment::query().filter(TaskComment::task_id.eq(task.id));
+    let comments = of_task.clone().count().await?;
+    let last = of_task.max(TaskComment::id).await?;
+    let as_of = as_of(&task, comments, last);
+    let person = match task.doer_id {
+        Some(id) => User::find(id).await?,
+        None => None,
+    };
+    let nano = match task.doer_nano_id {
+        Some(id) => Nano::find(id).await?,
+        None => None,
+    };
+    let row = Row {
+        id: task.id,
+        number: task.number,
+        version: task.version,
+        title: task.title,
+        status: task.status,
+        priority: task.priority,
+        due_on: task.due_on,
+        maker_id: task.maker_id,
+        doer_id: task.doer_id,
+        doer_nano_id: task.doer_nano_id,
+        doer_name: task.doer_name,
+        person_name: person.map(|person| person.name),
+        glyph: nano.as_ref().map(|nano| nano.glyph),
+        color: nano.as_ref().map(|nano| nano.color),
+        nano_name: nano.map(|nano| nano.name),
+        comments,
+        found: 1,
+    };
+
+    Ok(Some(Detail {
+        card: row.card(viewer),
+        description: task.description,
+        as_of,
+    }))
+}
+
+async fn find(space_id: u64, number: u32) -> laravel::Result<Option<Task>> {
+    Task::query()
         .filter(Task::space_id.eq(space_id))
         .filter(Task::number.eq(number))
         .filter(Task::deleted_at.is_null())
         .first()
-        .await?;
-    let Some(task) = task else { return Ok(None) };
+        .await
+}
+
+/// A comment that's deleted changes how many there are, and a new one which is the last.
+fn as_of(task: &Task, comments: u64, last: Option<u64>) -> String {
+    format!("{}-{}-{comments}-{}", task.id, task.version, last.unwrap_or_default())
+}
+
+pub async fn entries(space_id: u64, viewer: Viewer, number: u32) -> laravel::Result<Option<Entries>> {
+    let Some(task) = find(space_id, number).await? else {
+        return Ok(None);
+    };
 
     let comments = TaskComment::query()
         .filter(TaskComment::task_id.eq(task.id))
@@ -315,7 +385,7 @@ pub async fn detail(space_id: u64, viewer: Viewer, number: u32) -> laravel::Resu
         .order_by(TaskChange::id.asc())
         .get()
         .await?;
-    let count = comments.len() as u64;
+    let as_of = as_of(&task, comments.len() as u64, comments.last().map(|comment| comment.id));
 
     let writers: Vec<u64> = comments
         .iter()
@@ -358,38 +428,7 @@ pub async fn detail(space_id: u64, viewer: Viewer, number: u32) -> laravel::Resu
     }));
     entries.sort_by_key(|entry| entry.at);
 
-    let person = match task.doer_id {
-        Some(id) => User::find(id).await?,
-        None => None,
-    };
-    let nano = match task.doer_nano_id {
-        Some(id) => Nano::find(id).await?,
-        None => None,
-    };
-    let row = Row {
-        id: task.id,
-        number: task.number,
-        version: task.version,
-        title: task.title,
-        status: task.status,
-        priority: task.priority,
-        due_on: task.due_on,
-        maker_id: task.maker_id,
-        doer_id: task.doer_id,
-        doer_nano_id: task.doer_nano_id,
-        person_name: person.map(|person| person.name),
-        glyph: nano.as_ref().map(|nano| nano.glyph),
-        color: nano.as_ref().map(|nano| nano.color),
-        nano_name: nano.map(|nano| nano.name),
-        comments: count,
-        found: 1,
-    };
-
-    Ok(Some(Detail {
-        card: row.card(viewer),
-        description: task.description,
-        entries,
-    }))
+    Ok(Some(Entries { as_of, all: entries }))
 }
 
 /// Someone who can be named to do a task.

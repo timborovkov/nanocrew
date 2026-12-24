@@ -6,13 +6,15 @@ import {
     doersOf,
     dueOf,
     isChanged,
+    landingPlace,
+    moveTask,
     problemOf,
     readLook,
     sayChange,
     typed,
     writerOf,
 } from './tasks';
-import type { TaskChange } from './tasks';
+import type { TaskBoard, TaskCard, TaskChange, TaskStatus } from './tasks';
 
 function change(more: Partial<TaskChange>): TaskChange {
     return {
@@ -41,9 +43,12 @@ describe('dueOf', () => {
         expect(due('2026-05-05')).toEqual({ label: 'Tomorrow', late: false });
     });
 
-    test('names the year only when it is another one', () => {
+    test('names the year only when it is far away', () => {
         expect(due('2026-08-20')?.label).not.toContain('2026');
         expect(due('2027-08-20')?.label).toContain('2027');
+        expect(
+            dueOf({ due_on: '2027-01-07', status: 'todo' }, new Date(2026, 11, 24))?.label,
+        ).not.toContain('2027');
     });
 
     test('is never late once the task is finished', () => {
@@ -93,17 +98,19 @@ test('whoever does it now stays in the list, even if they could not be picked', 
         { id: 1, name: 'Ann' },
         { id: 2, name: 'Ben' },
     ];
-    const nanos = [{ id: 2, name: 'Scout' }];
+    const nanos = [{ id: 2, name: 'Scout', glyph: 4, color: 'teal' as const }];
     const archived = { key: 'nano-9', name: 'Old one', face: null };
 
     expect(doersOf(people, nanos, 1)).toEqual([
-        { value: 'person-1', label: 'Ann (you)' },
-        { value: 'person-2', label: 'Ben' },
-        { value: 'nano-2', label: 'Scout' },
+        { value: 'person-1', label: 'Ann (you)', name: 'Ann', face: null },
+        { value: 'person-2', label: 'Ben', name: 'Ben', face: null },
+        { value: 'nano-2', label: 'Scout', name: 'Scout', face: { glyph: 4, color: 'teal' } },
     ]);
     expect(doersOf(people, nanos, 1, archived).at(-1)).toEqual({
         value: 'nano-9',
         label: 'Old one',
+        name: 'Old one',
+        face: null,
     });
     expect(doersOf(people, nanos, 1, { key: 'nano-2', name: 'Scout', face: null })).toHaveLength(3);
 });
@@ -121,6 +128,62 @@ describe('what someone types', () => {
         expect(clashes(mine, 'Pay')).toBe(false);
         expect(clashes(mine, 'Pay the bill')).toBe(true);
         expect(clashes(mine, 'Pay rent')).toBe(false);
+    });
+});
+
+describe('a card that is moved', () => {
+    const card = (id: number, more: Partial<TaskCard> = {}): TaskCard => ({
+        id,
+        number: id,
+        version: 1,
+        title: `Task ${id}`,
+        status: 'todo',
+        priority: 'normal',
+        due_on: null,
+        doer: null,
+        comments: 0,
+        may_delete: true,
+        ...more,
+    });
+    const doing = [
+        card(1, { priority: 'urgent' }),
+        card(2, { due_on: '2026-05-04' }),
+        card(5),
+        card(9),
+        card(3, { priority: 'low' }),
+    ];
+    const place = (more: Partial<TaskCard>, id = 7) => landingPlace(card(id, more), 'doing', doing);
+
+    test('lands where the server puts it', () => {
+        expect(place({ priority: 'urgent' })).toBe(1);
+        expect(place({ priority: 'urgent' }, 0)).toBe(0);
+        expect(place({ priority: 'high' })).toBe(1);
+        expect(place({ due_on: '2026-05-03' })).toBe(1);
+        expect(place({ due_on: '2026-05-05' })).toBe(2);
+        expect(place({})).toBe(3);
+        expect(place({ priority: 'low' })).toBe(5);
+        expect(landingPlace(card(7), 'done', doing)).toBe(0);
+    });
+
+    test('is in the other column at once, and counts there', () => {
+        const column = (status: TaskStatus, count: number, tasks: TaskCard[]) => ({
+            status,
+            count,
+            tasks,
+        });
+        const board: TaskBoard = {
+            columns: [column('todo', 60, [card(7), card(8)]), column('done', 1, [card(4)])],
+            total: 61,
+        };
+        const moved = moveTask(board, 7, 'done');
+
+        expect(moved.columns.map(({ count }) => count)).toEqual([59, 2]);
+        expect(moved.columns[1]?.tasks.map(({ id, status }) => [id, status])).toEqual([
+            [7, 'done'],
+            [4, 'todo'],
+        ]);
+        expect(moveTask(board, 7, 'todo')).toBe(board);
+        expect(moveTask(board, 99, 'done')).toBe(board);
     });
 });
 
