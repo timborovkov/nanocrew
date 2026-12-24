@@ -254,7 +254,8 @@ async fn pass_on(
         ended = devices::until_logged_out(user, device_id) => {
             ended?;
 
-            Err(laravel::abort_with(401, "You logged out."))
+            // Their own browser may just have a new login, and its page connects again by itself...
+            Ok(LOST)
         }
         ended = relay(socket, nano, sandbox, purpose) => ended,
     }

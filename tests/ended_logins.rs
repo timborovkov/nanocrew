@@ -1,0 +1,355 @@
+//! What someone still had going when they were logged out from elsewhere.
+
+#[path = "support/browser.rs"]
+mod browser;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use app::actions::challenges::{self, Reason};
+use app::actions::devices::{self, Browser as Seen, Came};
+use app::actions::groups;
+use app::models::{
+    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, Nano, NanoChoice, PushSubscription, RuleKind,
+    TelegramBot, TelegramCode, ToolRule, User,
+};
+use app::services::sandbox::Sandbox;
+use browser::Browser;
+use laravel::auth::RememberToken;
+use laravel::cache;
+use laravel::crypt::encrypt_string;
+use laravel::db;
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::session::Session;
+use laravel::testing::prelude::*;
+use serde_json::{Value, json};
+use tokio::io::AsyncReadExt;
+use tokio::net::TcpStream;
+use tokio::time::timeout;
+
+const OTHERS: &str = "/settings/login/devices";
+const SOON: Duration = Duration::from_secs(10);
+
+/// A database in a file of its own, because only there one request can wait for another to save.
+struct OnDisk(PathBuf);
+
+impl OnDisk {
+    fn new() -> Self {
+        let name = format!("ended-logins-{}.sqlite", laravel::str::uuid7());
+
+        Self(Path::new(env!("CARGO_TARGET_TMPDIR")).join(name))
+    }
+
+    fn app(&self) -> Application {
+        let url = format!(
+            "sqlite://{}?mode=rwc&journal_mode=wal&busy_timeout=5000",
+            self.0.display()
+        );
+
+        app::testing::configure_without_database()
+            .with_env("DATABASE_URL", url)
+            .create()
+    }
+}
+
+impl Drop for OnDisk {
+    fn drop(&mut self) {
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{end}", self.0.display()));
+        }
+    }
+}
+
+/// Send something that's all there while its sender is still logged in, and log them out before it can be
+/// saved.
+async fn send_and_log_out(browser: &Browser<'_>, method: &str, url: &str, body: &Value) -> laravel::Result<u16> {
+    let request = browser.begin(method, url, body).await;
+    let answer = db::transaction(async |_tx| {
+        Device::query().delete().await?;
+        let answer = tokio::spawn(request.finish());
+        // Until it waits to save, which nothing says...
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        Ok(answer)
+    })
+    .await?;
+
+    Ok(answer.await?)
+}
+
+#[tokio::test]
+async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_meanwhile() -> laravel::Result<()> {
+    let disk = OnDisk::new();
+    let app = disk.app();
+    app.command("migrate --force").await.assert_successful();
+    let app = &app;
+
+    app.scope(async || {
+        let user = User::factory().create().await?;
+        let nano = Nano::factory().of(&user).create().await?;
+        let server = McpServer::factory().for_(McpServer::user, &user).create().await?;
+        let tool = McpTool::factory().for_(McpTool::mcp_server, &server).create().await?;
+        let rule = create!(ApprovalRule {
+            user_id: user.id,
+            kind: RuleKind::Site,
+            value: "old.example",
+            effect: Effect::Ask,
+        })
+        .await?;
+        create!(TelegramBot {
+            telegram_id: 123_456,
+            username: "crew_bot",
+            encrypted_token: encrypt_string("token")?,
+            encrypted_secret: None,
+        })
+        .await?;
+
+        let all = [
+            (
+                "POST",
+                "/settings/approval-rules".to_owned(),
+                json!({ "kind": "site", "value": "new.example", "effect": "allow" }),
+            ),
+            (
+                "PATCH",
+                format!("/settings/approval-rules/{}", rule.id),
+                json!({ "effect": "allow" }),
+            ),
+            ("PUT", "/settings/approvals".to_owned(), json!({ "mode": "never" })),
+            (
+                "PATCH",
+                format!("/nanos/{}", nano.id),
+                json!({ "approval_mode": "never" }),
+            ),
+            (
+                "PUT",
+                format!("/settings/connections/{}/tools", server.id),
+                json!({ "tools": [{ "id": tool.id, "fingerprint": tool.fingerprint }], "rule": "allow" }),
+            ),
+            (
+                "POST",
+                "/settings/notifications/devices".to_owned(),
+                json!({
+                    "endpoint": "https://push.example.com/a",
+                    "key": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+                    "auth": "BTBZMqHH6r4Tts7J_aSIgg",
+                    "device": "Firefox",
+                }),
+            ),
+            (
+                "POST",
+                "/settings/messaging/code".to_owned(),
+                json!({ "nano_id": nano.id }),
+            ),
+        ];
+
+        for (method, url, body) in &all {
+            let mut there = Browser::new(app);
+            there.log_in(&user).await;
+            assert_eq!(
+                send_and_log_out(&there, method, url, body).await?,
+                401,
+                "{method} {url}"
+            );
+        }
+
+        assert_eq!(ApprovalRule::query().count().await?, 1);
+        assert_eq!(ApprovalRule::find_or_fail(rule.id).await?.effect, Effect::Ask);
+        assert_ne!(User::find_or_fail(user.id).await?.approval_mode, ApprovalMode::Never);
+        assert_eq!(NanoChoice::query().count().await?, 0);
+        assert_ne!(McpTool::find_or_fail(tool.id).await?.rule, ToolRule::Allow);
+        assert_eq!(PushSubscription::query().count().await?, 0);
+        assert_eq!(TelegramCode::query().count().await?, 0);
+
+        // All of them work for someone who's still here...
+        let mut here = Browser::new(app);
+        here.log_in(&user).await;
+
+        for (method, url, body) in &all {
+            let status = here.begin(method, url, body).await.finish().await;
+            assert!(status < 400, "{method} {url} {status}");
+        }
+
+        Ok(())
+    })
+    .await
+}
+
+async fn log_out_the_others(app: &Application, user: &User) {
+    let mut here = Browser::new(app);
+    here.log_in(user).await;
+    here.post("/settings/login/confirm", json!({ "password": "password" }))
+        .await
+        .assert_redirect();
+    here.delete(OTHERS).await.assert_redirect();
+}
+
+/// All that still comes until the other side ends it.
+async fn rest_of(mut stream: TcpStream) -> Vec<u8> {
+    let mut rest = Vec::new();
+    timeout(SOON, stream.read_to_end(&mut rest))
+        .await
+        .expect("an end")
+        .expect("what came before");
+
+    rest
+}
+
+#[laravel::test]
+async fn streams_end(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nanos = Nano::factory().of(&user).count(2).create().await?;
+    let group = groups::start(nanos[0].space_id, &user, "Launch", &[nanos[0].id, nanos[1].id])
+        .await?
+        .expect("a group");
+
+    for url in [
+        "/feed".to_owned(),
+        format!("/nanos/{}/watch", nanos[0].id),
+        format!("/groups/{}/watch", group.id),
+    ] {
+        let mut there = Browser::new(&app);
+        there.log_in(&user).await;
+        let mut stream = there.open(&url, "Connection: close\r\n").await;
+        // It goes on until then...
+        let mut some = [0; 512];
+        let waits = async {
+            loop {
+                assert_ne!(stream.read(&mut some).await.expect("more"), 0, "{url}");
+            }
+        };
+        let () = timeout(Duration::from_millis(200), waits).await.unwrap_or_default();
+
+        log_out_the_others(&app, &user).await;
+        rest_of(stream).await;
+    }
+
+    Ok(())
+}
+
+/// The page connects again by itself, which only works with a login that still counts.
+#[laravel::test]
+async fn the_live_screen_ends(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_screen());
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    sandbox.start(&nano.sandbox).await?;
+    let headers = format!(
+        "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: {}\r\n",
+        laravel::config().app.url
+    );
+
+    for control in [false, true] {
+        let mut there = Browser::new(&app);
+        there.log_in(&user).await;
+        let url = format!(
+            "/nanos/{}/screen?screen=browser&control={control}&exposed=false",
+            nano.id
+        );
+        let mut screen = there.open(&url, &headers).await;
+        let mut first = [0];
+        timeout(SOON, screen.read_exact(&mut first)).await??;
+
+        log_out_the_others(&app, &user).await;
+        let rest = rest_of(screen).await;
+        let lost = 4004_u16.to_be_bytes();
+        assert!(rest.windows(2).any(|bytes| bytes == lost), "{rest:?}");
+    }
+
+    Ok(())
+}
+
+/// Between showing who they are and getting a device, someone else can log them out.
+async fn meet_late(session: Session, request: Request) -> laravel::Result<Json<Value>> {
+    let mut now = User::query().first_or_fail().await?;
+    let browser = Seen::of(&request);
+    update!(now {
+        remember_token: Some(RememberToken::from("one".to_owned()))
+    })
+    .await?;
+    let before = now.clone();
+    update!(now {
+        remember_token: Some(RememberToken::from("another".to_owned()))
+    })
+    .await?;
+
+    let late = devices::meet(&before, &session, &browser, Came::LoggingIn).await?;
+    let in_time = devices::meet(&now, &session, &browser, Came::LoggingIn).await?;
+
+    Ok(Json(json!([late.is_some(), in_time.is_some()])))
+}
+
+/// What one is for has to be the same, also in the same session.
+async fn mix_up(session: Session) -> laravel::Result<Json<Value>> {
+    let all = [Reason::LogIn, Reason::Confirm(1), Reason::Confirm(2), Reason::Add(1)];
+    let mut wrong = Vec::new();
+
+    for given in all {
+        for used in all {
+            let challenge = challenges::new(given, &session)?;
+
+            if challenges::use_up(&challenge, used, &session).await? != (given == used) {
+                wrong.push(format!("{given:?} {used:?}"));
+            }
+        }
+    }
+
+    Ok(Json(json!(wrong)))
+}
+
+/// Someone gets new cookies while this one is answered.
+async fn log_out_late(request: Request) -> laravel::Result<Redirect> {
+    let cookie = devices::cookie_of(&request).expect("a device");
+    let now = laravel::now().timestamp().as_millisecond();
+    cache::put(&format!("replaced-device:{cookie}"), now, 1.minute()).await?;
+
+    Ok(Redirect::to("/login"))
+}
+
+fn with_more_routes() -> Application {
+    app::testing::configure()
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/test/meet-late", meet_late);
+                route.get("/test/mix-up", mix_up);
+                route.get("/test/log-out-late", log_out_late);
+            });
+        })
+        .create()
+}
+
+#[laravel::test(app = with_more_routes)]
+async fn a_login_from_before_a_logout_gets_no_device(app: Application) -> laravel::Result<()> {
+    User::factory().create().await?;
+    let answer = app.get("/test/meet-late").await;
+    assert_eq!(answer.assert_ok().json(), json!([false, true]));
+
+    Ok(())
+}
+
+#[laravel::test(app = with_more_routes)]
+async fn a_challenge_is_for_one_reason(app: Application) -> laravel::Result<()> {
+    let answer = app.get("/test/mix-up").await;
+    assert_eq!(answer.assert_ok().json(), json!([]));
+
+    Ok(())
+}
+
+/// Its browser has new cookies by then, so it only has to ask again.
+#[laravel::test(app = with_more_routes)]
+async fn a_page_that_comes_back_logged_out_is_asked_for_again(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut browser = Browser::new(&app);
+    browser.log_in(&user).await;
+
+    let answer = browser.look("/test/log-out-late?a=1").await;
+    answer
+        .assert_status(307)
+        .assert_redirect_to("/test/log-out-late?a=1")
+        .assert_header("cache-control", "no-store");
+    assert!(answer.headers().get("set-cookie").is_none());
+
+    Ok(())
+}

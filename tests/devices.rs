@@ -324,6 +324,20 @@ async fn notifications_only_go_on_here(app: Application) -> laravel::Result<()> 
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].user_id, other.id);
 
+    // This browser's own stay...
+    let mine = create!(PushSubscription {
+        user_id: user.id,
+        endpoint: "https://push.example.com/mine",
+        public_key: "key",
+        encrypted_auth: "",
+        device: "This one",
+    })
+    .await?;
+    here.have("push_device", &mine.id.to_string());
+    confirm(&mut here).await;
+    here.delete(OTHERS).await.assert_redirect();
+    assert!(PushSubscription::find(mine.id).await?.is_some());
+
     Ok(())
 }
 
@@ -344,9 +358,17 @@ async fn late_answers_change_nothing(app: &Application) -> laravel::Result<()> {
     for url in ["/", PAGE, "/feed", "/settings/login?a=1&b=2"] {
         let answer = before.look(url).await;
         assert!(answer.headers().get("set-cookie").is_none(), "{url}");
-        answer.assert_status(307).assert_redirect_to(url);
+        answer
+            .assert_status(307)
+            .assert_redirect_to(url)
+            .assert_header("cache-control", "no-store");
         here.keep(&answer);
     }
+
+    // This would be another site...
+    let answer = before.look("//evil.example/x").await;
+    assert_ne!(answer.status(), 307);
+    here.keep(&answer);
 
     let answer = before.send("/nanos", &nano).await;
     assert!(answer.headers().get("set-cookie").is_none());
@@ -839,6 +861,24 @@ async fn a_body_counts_only_while_its_sender_is_logged_in(app: Application) -> l
     let names: Vec<_> = Nano::query().get().await?.into_iter().map(|nano| nano.name).collect();
     assert_eq!(names, ["Slow"]);
     assert_eq!(User::query().first_or_fail().await?.id, user.id);
+
+    Ok(())
+}
+
+/// Two people share a browser, which still has the first one's cookie.
+#[laravel::test]
+async fn a_browser_of_two_people_is_a_device_for_each(app: Application) -> laravel::Result<()> {
+    let (ann, ben) = (User::factory().create().await?, User::factory().create().await?);
+    let mut browser = Browser::new(&app);
+    browser.log_in(&ann).await;
+    browser.lose_session();
+    browser.forget("remember_web");
+    browser.log_in(&ben).await;
+
+    browser.get("/").await.assert_ok();
+    assert_eq!(listed(&mut browser).await.len(), 1);
+    assert_eq!(Device::query().filter(Device::user_id.eq(ben.id)).count().await?, 1);
+    assert_eq!(Device::query().filter(Device::user_id.eq(ann.id)).count().await?, 1);
 
     Ok(())
 }

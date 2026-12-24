@@ -208,6 +208,38 @@ impl Install {
     }
 }
 
+/// With them, logging out wouldn't always end a session.
+#[tokio::test]
+async fn a_server_with_sessions_in_cookies_does_not_start() -> laravel::Result<()> {
+    let install = Install::empty().await?;
+    let said = install.at("said.log");
+    let log = fs::File::create(&said)?;
+    let server = Command::new(env!("CARGO_BIN_EXE_nanocrew"))
+        .args(["serve", "--port", "0"])
+        .current_dir(&install.folder)
+        .env("APP_KEY", fs::read_to_string(install.at("app/app.key"))?)
+        .env("DB_CONNECTION", "sqlite")
+        .env("DATABASE_URL", "sqlite://storage/app/database.sqlite?mode=rwc")
+        .env("SESSION_DRIVER", "cookie")
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()?;
+    let mut server = Server(server);
+
+    for _ in 0..600 {
+        if let Some(status) = server.0.try_wait()? {
+            let said = fs::read_to_string(said)?;
+            assert!(!status.success() && said.contains("SESSION_DRIVER"), "{said}");
+
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    panic!("it started: {}", fs::read_to_string(said)?);
+}
+
 struct Server(Child);
 
 impl Drop for Server {
@@ -787,6 +819,11 @@ async fn a_download_takes_the_password() -> laravel::Result<()> {
 
     // Only that one, for a moment, only for the browser that asked, and for nothing else...
     copy.look(&url).await.assert_redirect_to(PAGE);
+    let mut elsewhere = Browser::new(&install.app);
+    elsewhere.log_in(&user).await;
+    let confirmed = browser.cookie("confirmed_download").expect("a cookie");
+    elsewhere.have("confirmed_download", confirmed);
+    elsewhere.look(&url).await.assert_redirect_to(PAGE);
     let other = format!("{PAGE}/nanocrew-0.1.0-20250101-000000.tar/download");
     browser.look(&other).await.assert_redirect_to(PAGE);
     browser

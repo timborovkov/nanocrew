@@ -177,6 +177,35 @@ async fn a_new_one_is_not_saved_without_confirming(app: Application) -> laravel:
         .assert_invalid(&["passkey"]);
     assert_eq!(Passkey::query().count().await?, 0);
 
+    // The other way round, the challenge still counts and the ten minutes are over...
+    app.travel(7.minutes());
+    let options = browser.challenge(PASSKEYS).await;
+    app.travel(4.minutes());
+    browser
+        .post(PASSKEYS, device.make(&options))
+        .await
+        .assert_invalid(&["confirm"]);
+    assert_eq!(Passkey::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn logging_in_with_one_has_a_limit(app: Application) -> laravel::Result<()> {
+    let (_, mut device) = with_passkey(&app, phone()).await?;
+    let mut browser = Browser::new(&app);
+    let options = browser.challenge(LOGIN).await;
+
+    for _ in 0..29 {
+        browser.post(LOGIN, json!({})).await.assert_status(422);
+    }
+
+    browser.post(LOGIN, device.answer(&options)).await.assert_status(429);
+    browser
+        .post(&format!("{LOGIN}/challenge"), json!({}))
+        .await
+        .assert_status(429);
+
     Ok(())
 }
 

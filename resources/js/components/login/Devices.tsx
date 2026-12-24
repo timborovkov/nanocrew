@@ -1,4 +1,4 @@
-import { router } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import ConfirmButton from '@/components/ConfirmButton';
@@ -59,7 +59,16 @@ export default function Devices({ devices, current, confirm }: Props) {
                 onConfirm={endOthers}
             >
                 You stay logged in here. Every other browser needs your password or a passkey again.
-                A linked Telegram account stays linked. Unlink it in Settings, under Messaging.
+                A linked Telegram account stays linked, and open invites still let someone in. Look
+                at them under{' '}
+                <Link href="/settings/messaging" className="text-link hover:underline">
+                    Messaging
+                </Link>{' '}
+                and{' '}
+                <Link href="/settings/space" className="text-link hover:underline">
+                    Space
+                </Link>
+                .
             </ConfirmButton>
             <Problem text={failure} className="mt-2" />
         </section>

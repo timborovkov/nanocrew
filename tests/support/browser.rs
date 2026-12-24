@@ -125,6 +125,51 @@ impl<'a> Browser<'a> {
         self.cookies.get(name)
     }
 
+    /// Have a cookie that didn't come with an answer.
+    pub fn have(&mut self, name: &str, value: &str) {
+        self.cookies.insert(name.to_owned(), value.to_owned());
+    }
+
+    /// Open something for real that goes on, such as a stream. Returns once it's there.
+    pub async fn open(&self, url: &str, headers: &str) -> TcpStream {
+        let mut server = self.connect().await;
+        let head = format!(
+            "GET {url} HTTP/1.1\r\nHost: localhost\r\n{headers}User-Agent: {}\r\nCookie: {}\r\n\r\n",
+            self.agent,
+            self.raw_cookies(),
+        );
+        server.write_all(head.as_bytes()).await.expect("a request");
+        let answer = read_head(&mut server).await;
+        assert!(
+            answer.starts_with("HTTP/1.1 200") || answer.starts_with("HTTP/1.1 101"),
+            "{answer}"
+        );
+
+        server
+    }
+
+    async fn connect(&self) -> TcpStream {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let server = TcpStream::connect(listener.local_addr().expect("an address"))
+            .await
+            .expect("a connection");
+        let router = self.app.clone().into_router();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        server
+    }
+
+    fn raw_cookies(&self) -> String {
+        let cookies: Vec<_> = self
+            .raw
+            .iter()
+            .filter(|(name, _)| self.cookies.contains_key(*name))
+            .map(|(_, raw)| raw.as_str())
+            .collect();
+
+        cookies.join("; ")
+    }
+
     /// Send a request for real, without its body. Returns once the server waits for that.
     pub async fn begin(&self, method: &str, url: &str, body: &Value) -> Unfinished {
         let body = body.to_string();
@@ -146,25 +191,13 @@ impl<'a> Browser<'a> {
     }
 
     async fn begin_with(&self, method: &str, url: &str, length: &str, body: String) -> Unfinished {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
-        let mut server = TcpStream::connect(listener.local_addr().expect("an address"))
-            .await
-            .expect("a connection");
-        let router = self.app.clone().into_router();
-        tokio::spawn(async move { axum::serve(listener, router).await });
-
-        let cookies: Vec<_> = self
-            .raw
-            .iter()
-            .filter(|(name, _)| self.cookies.contains_key(*name))
-            .map(|(_, raw)| raw.as_str())
-            .collect();
+        let mut server = self.connect().await;
         let head = format!(
             "{method} {url} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nExpect: 100-continue\r\n\
              Accept: application/json\r\nContent-Type: application/json\r\n{length}\r\n\
              Sec-Fetch-Site: same-origin\r\nUser-Agent: {}\r\nCookie: {}\r\n\r\n",
             self.agent,
-            cookies.join("; "),
+            self.raw_cookies(),
         );
         server.write_all(head.as_bytes()).await.expect("a request");
         let waits = read_head(&mut server).await;

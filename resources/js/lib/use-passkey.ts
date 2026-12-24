@@ -69,7 +69,8 @@ export function usePasskey<Options>(url: string) {
 
         router.post(url, answer, {
             preserveScroll: true,
-            preserveState: 'errors',
+            // Whatever waits for this to be confirmed is still on the page...
+            preserveState: true,
             onSuccess,
             onError: refuse,
             onNetworkError: () => fail(),
