@@ -175,17 +175,17 @@ const PAGE = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Can’t reach Nanocrew</title>
 <style>
-:root { color-scheme: light; --back: #fefcfb; --text: #1e1915; --soft: #635a54; --line: #cbc3bd; }
-[data-theme=dark] { color-scheme: dark; --back: #13100e; --text: #f0ebe7; --soft: #b0a7a0; --line: #514842; }
+:root { color-scheme: light; --back: #fefcfb; --text: #1e1915; --soft: #635a54; --line: #cbc3bd; --logo: #d4532a; }
+[data-theme=dark] { color-scheme: dark; --back: #13100e; --text: #f0ebe7; --soft: #b0a7a0; --line: #514842; --logo: #ee7549; }
 body { display: grid; place-content: center; justify-items: center; gap: 1rem; min-height: 100dvh; margin: 0; padding: 1.5rem; box-sizing: border-box; background: var(--back); color: var(--text); font: 0.875rem/1.5 ui-sans-serif, system-ui, sans-serif; text-align: center; }
-svg { width: 3rem; }
+svg { width: 3rem; fill: var(--logo); }
 h1 { margin: 0; font-size: 1.25rem; font-weight: 600; }
 p { margin: 0; max-width: 22rem; color: var(--soft); }
 button { min-height: 2.5rem; padding: 0 1rem; border: 1px solid var(--line); border-radius: 0.5rem; background: none; color: inherit; font: inherit; font-weight: 500; }
 </style>
 </head>
 <body>
-<svg viewBox="0 0 5 5" shape-rendering="crispEdges" aria-hidden="true"><path fill="#e0643c" d="M1 0h1v1h-1zM3 0h1v1h-1zM0 1h1v1h-1zM1 1h1v1h-1zM2 1h1v1h-1zM3 1h1v1h-1zM4 1h1v1h-1zM0 2h1v1h-1zM2 2h1v1h-1zM4 2h1v1h-1zM0 3h1v1h-1zM1 3h1v1h-1zM2 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM0 4h1v1h-1zM1 4h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1z"/></svg>
+<svg viewBox="0 0 160 160" aria-hidden="true"><path d="M0 160V0h80a80 80 0 0 1 80 80v80h-40V80a40 40 0 0 0-40-40H40v120zM60 160V90h20a20 20 0 0 1 20 20v50z"/></svg>
 <h1>Can’t reach Nanocrew</h1>
 <p role="status">You’re offline, or the server isn’t answering. This page opens by itself as soon as it does. Text you typed in a chat is kept.</p>
 <button type="button">Try again</button>
