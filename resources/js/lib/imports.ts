@@ -1,3 +1,5 @@
+import { HttpResponseError } from '@inertiajs/core';
+
 import type { GithubEvent, When } from '@/lib/types';
 import { listEvents } from '@/lib/routines';
 import { describeSchedules } from '@/lib/schedules';
@@ -64,6 +66,8 @@ export interface ImportPreview {
     groups: NewGroup[];
     skipped: { name: string; reason: string }[];
     had_hidden: boolean;
+    /** Where something looked like a key or a password, outside of the bots. */
+    secrets: string[];
     /** The bots that seem to be here already. */
     already: string[];
     seen: string;
@@ -100,6 +104,24 @@ export function refuseFiles(files: { size: number }[]): string | undefined {
     return files.reduce((sum, { size }) => sum + size, 0) > MAX_REQUEST_BYTES
         ? 'All files together can be up to 20 MB.'
         : undefined;
+}
+
+/** Why nothing came back from an import. A refusal says so itself. */
+export function explainFailure(error: unknown): string | undefined {
+    if (!(error instanceof HttpResponseError)) {
+        return 'The connection broke, so some of this may be there already. Import again to finish. Nothing is made twice.';
+    }
+
+    switch (error.response.status) {
+        case 422:
+            return undefined;
+        case 404:
+            return 'You can’t use this space any more.';
+        case 429:
+            return 'That was a lot at once. Wait a minute and try again.';
+        default:
+            return 'Something went wrong on the server, so some of this may be there already. Import again to finish. Nothing is made twice.';
+    }
 }
 
 export function partsOf({ memories, skills, routines }: NewBot): string[] {

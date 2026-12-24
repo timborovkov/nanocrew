@@ -234,6 +234,11 @@ async fn trying_again_makes_nothing_twice(app: Application) -> laravel::Result<(
     let page = Page::open(&app, &user, two_bots().to_string());
     let preview = page.preview().await;
 
+    let memories = (0..2)
+        .filter_map(|bot| preview["bots"][bot]["memories"].as_array())
+        .map(|list| list.len() as u64)
+        .sum::<u64>();
+
     // As if the connection got lost after the first one...
     page.store(&preview, &["b0", "b0.s0"].map(str::to_owned))
         .await
@@ -248,6 +253,11 @@ async fn trying_again_makes_nothing_twice(app: Application) -> laravel::Result<(
     assert_eq!(nanos_of(&user).await?.len(), 2);
     assert_eq!(Skill::query().count().await?, 1);
     assert_eq!(Group::query().count().await?, 1);
+    // What wasn't ticked the first time came along later...
+    assert_eq!(
+        (Memory::query().count().await?, Routine::query().count().await?),
+        (memories, 4)
+    );
 
     // The same file later says what's there, and makes new ones only if they're picked...
     assert_eq!(page.preview().await["already"], json!(["b0", "b1"]));
@@ -328,6 +338,11 @@ async fn says_what_did_not_fit(app: Application) -> laravel::Result<()> {
         "{to_do}"
     );
 
+    // The same again when the answer got lost...
+    let again: Value = page.store(&preview, &all_of(&preview)).await.assert_ok().json();
+    assert_eq!(again["nanos"][0], outcome["nanos"][0]);
+    assert_eq!(Memory::query().count().await?, 16);
+
     Ok(())
 }
 
@@ -350,6 +365,49 @@ async fn only_people_of_a_space_import_into_it(app: Application) -> laravel::Res
     mine.store(&preview, &["b1".to_owned()]).await.assert_ok();
     let creators: Vec<_> = nanos_of(&user).await?.iter().map(|nano| nano.creator_id).collect();
     assert_eq!(creators, [stranger.id, user.id]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn two_tries_at_once_make_one(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let page = Page::open(&app, &user, two_bots().to_string());
+    let preview = page.preview().await;
+    let all = all_of(&preview);
+    let (first, second) = tokio::join!(page.store(&preview, &all), page.store(&preview, &all));
+    let (first, second): (Value, Value) = (first.assert_ok().json(), second.assert_ok().json());
+
+    assert_eq!(first, second);
+    assert_eq!((nanos_of(&user).await?.len(), Group::query().count().await?), (2, 1));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_leaves_halfway_adds_nothing_more(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let member = User::factory().create().await?;
+    join(&member, space_of(&owner)).await?;
+    let page = Page {
+        space_id: space_of(&owner),
+        ..Page::open(&app, &member, two_bots().to_string())
+    };
+    let preview = page.preview().await;
+
+    // As if they were removed right after the first one...
+    laravel::db::query!(
+        "CREATE TRIGGER leaves AFTER INSERT ON nanos BEGIN DELETE FROM space_members WHERE user_id = (SELECT MAX(id) FROM users); END"
+    )
+    .statement()
+    .await?;
+
+    let outcome: Value = page.store(&preview, &all_of(&preview)).await.assert_ok().json();
+    let gone = "You’re not in this space any more.";
+
+    assert_eq!(outcome["nanos"][1]["problem"], gone);
+    assert_eq!(nanos_of(&owner).await?.len(), 1);
+    assert_eq!(Group::query().count().await?, 0);
 
     Ok(())
 }

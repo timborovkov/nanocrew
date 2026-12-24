@@ -71,7 +71,7 @@ pub async fn store(
     let found = read(&user, &input.files).await?;
 
     if found.fingerprint() != input.seen {
-        invalid!(files => "These files changed since you looked at them. Read them again.");
+        invalid!(files => "Something changed since you looked at this. Start over and read the files again.");
     }
 
     let chosen = input.chosen.split(',').map(str::to_owned).collect();

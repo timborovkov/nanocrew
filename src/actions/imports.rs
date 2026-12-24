@@ -14,8 +14,13 @@ use crate::models::{Color, Group, Nano, User};
 use crate::services::feed::Feed;
 use crate::services::imports::{self, File, Found, NewBot, NewGroup, NewRoutine, NewSkill, free_name};
 
+const NOT_THERE: &str = "You’re not in this space any more.";
+
 /// How many characters a routine's instruction can have, with the skills it uses.
 const MAX_INSTRUCTION: usize = 10_000;
+
+const READ_ROUTINES: &str =
+    "Read its routines and turn on those you want. Turn them off in the other app first, or they run twice.";
 
 /// Reading one can take a lot of memory.
 static READING: Semaphore = Semaphore::const_new(1);
@@ -90,7 +95,7 @@ pub async fn preview(space_id: u64, found: Found) -> laravel::Result<Preview> {
 /// Make nanos of what someone chose, by the IDs in `chosen`. One that fails doesn't stop the others.
 ///
 /// Every routine is paused, and nothing is connected. With the same `key`, whatever is there already stays
-/// as it is.
+/// as it is, and only what's missing is added.
 pub async fn make(
     user: &User,
     space_id: u64,
@@ -127,7 +132,8 @@ async fn make_all(
 
         let conversation_id = conversation_id(user, space_id, key, &bot.id);
         let (id, problem, to_do) = match make_one(user, space_id, bot, index, chosen, &conversation_id).await {
-            Ok((nano, to_do)) => {
+            Ok(Err(refusal)) => (None, Some(refusal.to_owned()), Vec::new()),
+            Ok(Ok((nano, to_do))) => {
                 feed.changed(&nano);
                 ids.insert(bot.id.as_str(), nano.id);
 
@@ -188,9 +194,12 @@ async fn make_one(
     index: usize,
     chosen: &HashSet<String>,
     conversation_id: &str,
-) -> laravel::Result<(Nano, Vec<String>)> {
+) -> laravel::Result<Result<(Nano, Vec<String>), &'static str>> {
     db::transaction(async |_tx| {
-        laravel::abort_unless(spaces::role(user, space_id).await?.is_some(), 404)?;
+        // They may have left while the others were made...
+        if spaces::role(user, space_id).await?.is_none() {
+            return Ok(Err(NOT_THERE));
+        }
 
         let mut to_do = bot.to_do.clone();
         let made_before = Nano::query()
@@ -198,22 +207,22 @@ async fn make_one(
             .first()
             .await?;
 
-        // The answer to an earlier try got lost...
-        if let Some(nano) = made_before {
-            to_do.extend(routines_to_do(bot, chosen));
+        let nano = match made_before {
+            // The answer to an earlier try got lost, or they want more of it...
+            Some(nano) => nano,
+            None => {
+                let (color, glyph) = look(index);
+                let profile = Profile {
+                    name: bot.name.clone(),
+                    role: bot.role.clone(),
+                    job: bot.job.clone(),
+                    color,
+                    glyph,
+                };
 
-            return Ok((nano, to_do));
-        }
-
-        let look = look(index);
-        let profile = Profile {
-            name: bot.name.clone(),
-            role: bot.role.clone(),
-            job: bot.job.clone(),
-            color: look.0,
-            glyph: look.1,
+                nanos::hire_into(user, space_id, profile, conversation_id).await?
+            }
         };
-        let nano = nanos::hire_into(user, space_id, profile, conversation_id).await?;
         let texts: Vec<&str> = bot
             .memories
             .iter()
@@ -241,38 +250,29 @@ async fn make_one(
             }
         }
 
+        let mut has_routines = false;
+
         for routine in bot.routines.iter().filter(|routine| chosen.contains(&routine.id)) {
-            if let Some(reason) = bring_routine(user, &nano, routine, &names).await? {
-                to_do.push(format!("The routine “{}” didn’t come over. {reason}", routine.name));
+            match bring_routine(user, &nano, routine, &names).await? {
+                Ok(tasks) => {
+                    has_routines = true;
+                    to_do.extend(tasks.iter().map(|task| format!("“{}”: {task}", routine.name)));
+                }
+                Err(reason) => to_do.push(format!("The routine “{}” didn’t come over. {reason}", routine.name)),
             }
         }
 
-        to_do.extend(routines_to_do(bot, chosen));
+        if has_routines {
+            to_do.push(READ_ROUTINES.to_owned());
+        }
 
-        Ok((nano, to_do))
+        // Two routines can have the same name...
+        let mut said = HashSet::new();
+        to_do.retain(|task| said.insert(task.clone()));
+
+        Ok(Ok((nano, to_do)))
     })
     .await
-}
-
-fn routines_to_do(bot: &NewBot, chosen: &HashSet<String>) -> Vec<String> {
-    let routines: Vec<_> = bot
-        .routines
-        .iter()
-        .filter(|routine| chosen.contains(&routine.id))
-        .collect();
-    let mut to_do: Vec<String> = routines
-        .iter()
-        .flat_map(|routine| routine.to_do.iter().map(|task| format!("“{}”: {task}", routine.name)))
-        .collect();
-
-    if !routines.is_empty() {
-        to_do.push(
-            "Read its routines and turn on those you want. Turn them off in the other app first, or they run twice."
-                .to_owned(),
-        );
-    }
-
-    to_do
 }
 
 /// Add a skill for this nano alone, and return what it's called. One that's there already with the same
@@ -313,13 +313,15 @@ async fn bring_skill(user: &User, nano: &Nano, skill: &NewSkill) -> laravel::Res
     )
 }
 
-/// Add a routine, paused. Returns why it couldn't be.
+/// Add a routine, paused, unless it's there from an earlier try. Returns what's left to do for it, or why it
+/// couldn't be added.
 async fn bring_routine(
     user: &User,
     nano: &Nano,
     routine: &NewRoutine,
     names: &HashMap<&str, String>,
-) -> laravel::Result<Option<String>> {
+) -> laravel::Result<Result<Vec<String>, String>> {
+    let mut to_do = routine.to_do.clone();
     let starts = Starts {
         when: routine.when.clone().into(),
         only_when: Vec::new(),
@@ -327,24 +329,44 @@ async fn bring_routine(
         github: routine.github.clone(),
     };
     // Under the names they have here...
-    let used: Vec<&str> = routine
+    let (used, missing): (Vec<&String>, Vec<&String>) = routine
         .skills
         .iter()
-        .filter_map(|skill| names.get(skill.as_str()))
-        .map(String::as_str)
-        .collect();
-    let with_skills = format!("{}\n\nSkills to use: {}.", routine.instruction, used.join(", "));
-    let instruction = if used.is_empty() || with_skills.chars().count() > MAX_INSTRUCTION {
-        &routine.instruction
+        .partition(|skill| names.contains_key(skill.as_str()));
+    let used: Vec<&str> = used.iter().map(|skill| names[skill.as_str()].as_str()).collect();
+    let used = used.join(", ");
+    let with_skills = format!("{}\n\nSkills to use: {used}.", routine.instruction);
+    let mut instruction = &routine.instruction;
+
+    if used.is_empty() {
+        // There's nothing to add...
+    } else if with_skills.chars().count() > MAX_INSTRUCTION {
+        to_do.push(format!(
+            "There’s no room in its instruction to name the skills it uses: {used}."
+        ));
     } else {
-        &with_skills
-    };
+        instruction = &with_skills;
+    }
+
+    if !missing.is_empty() {
+        let missing: Vec<&str> = missing.into_iter().map(String::as_str).collect();
+        to_do.push(format!("It used skills that didn’t come over: {}.", missing.join(", ")));
+    }
+
+    let there = routines::of(nano.id).await?;
+
+    if there
+        .iter()
+        .any(|known| known.name == routine.name && known.instruction == *instruction)
+    {
+        return Ok(Ok(to_do));
+    }
 
     Ok(
         match routines::add(nano, user, &routine.name, instruction, starts, routines::Author::Import).await? {
-            routines::Saved::Done(_) => None,
-            routines::Saved::Full => Some("It has as many as it can have.".to_owned()),
-            routines::Saved::Refused(refused) => Some(refused.message.to_owned()),
+            routines::Saved::Done(_) => Ok(to_do),
+            routines::Saved::Full => Err("It has as many as it can have.".to_owned()),
+            routines::Saved::Refused(refused) => Err(refused.message.to_owned()),
         },
     )
 }
@@ -370,25 +392,32 @@ async fn make_group(
         return Ok(Err(refusal));
     }
 
-    let wanted: HashSet<u64> = members.iter().copied().collect();
-    let same_name = Group::query()
-        .filter(Group::space_id.eq(space_id))
-        .filter(Group::name.eq(group.name.as_str()))
-        .get()
-        .await?;
-
-    // These nanos are new, so it can only be from an earlier try...
-    for known in same_name {
-        let there = groups::members(&known).await?;
-
-        if there.iter().map(|(_, nano)| nano.id).collect::<HashSet<_>>() == wanted {
-            return Ok(Ok(known.id));
+    db::transaction(async |_tx| {
+        if spaces::role(user, space_id).await?.is_none() {
+            return Ok(Err(NOT_THERE.to_owned()));
         }
-    }
 
-    Ok(groups::start(space_id, user, &group.name, &members)
-        .await?
-        .map(|group| group.id))
+        let wanted: HashSet<u64> = members.iter().copied().collect();
+        let same_name = Group::query()
+            .filter(Group::space_id.eq(space_id))
+            .filter(Group::name.eq(group.name.as_str()))
+            .get()
+            .await?;
+
+        // These nanos are new, so it can only be from an earlier try...
+        for known in same_name {
+            let there = groups::members(&known).await?;
+
+            if there.iter().map(|(_, nano)| nano.id).collect::<HashSet<_>>() == wanted {
+                return Ok(Ok(known.id));
+            }
+        }
+
+        Ok(groups::start(space_id, user, &group.name, &members)
+            .await?
+            .map(|group| group.id))
+    })
+    .await
 }
 
 /// The conversation a bot gets, which says whether it was made before. No two nanos can have the same.

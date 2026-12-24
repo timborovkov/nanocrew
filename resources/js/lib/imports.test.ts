@@ -1,8 +1,10 @@
+import { HttpResponseError } from '@inertiajs/core';
 import { describe, expect, test } from 'bun:test';
 
 import {
     choose,
     chooseAll,
+    explainFailure,
     listChosen,
     memorySize,
     refuseFiles,
@@ -34,6 +36,7 @@ const preview: ImportPreview = {
     groups: [{ id: 'g0', name: 'Paper', members: ['b0', 'b1'], missing: 0 }],
     skipped: [],
     had_hidden: false,
+    secrets: [],
     already: [],
     seen: '',
     key: '',
@@ -83,6 +86,18 @@ describe('files', () => {
         expect(refuseFiles([megabytes(11)])).toContain('Each file');
         expect(refuseFiles([megabytes(9), megabytes(9), megabytes(9)])).toContain('together');
         expect(refuseFiles(Array.from({ length: 21 }, () => megabytes(0)))).toContain('20 files');
+    });
+});
+
+describe('failures', () => {
+    test('say what happened', () => {
+        const answer = (status: number) =>
+            new HttpResponseError('', { status, data: '', headers: {} }, '/import');
+
+        expect(explainFailure(new TypeError('offline'))).toContain('connection');
+        expect(explainFailure(answer(500))).toContain('on the server');
+        expect(explainFailure(answer(404))).toContain('space');
+        expect(explainFailure(answer(422))).toBeUndefined();
     });
 });
 

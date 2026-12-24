@@ -30,16 +30,18 @@ static KEYS: LazyLock<Regex> = LazyLock::new(|| {
         | \beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?
         | \b[0-9]{8,10}:[A-Za-z0-9_-]{35}\b
         | https?://hooks\.(?:slack|zapier)\.com/[^\s<>)\x22']+
-        | https?://(?:[a-z]+\.)?discord(?:app)?\.com/api/webhooks/[^\s<>)\x22']+";
+        | https?://(?:[a-z]+\.)?discord(?:app)?\.com/api/webhooks/[^\s<>)\x22']+
+        | https?://(?:[a-z0-9-]+\.webhook\.office\.com|outlook\.office(?:365)?\.com/webhook)/[^\s<>)\x22']+";
 
     Regex::new(pattern).expect("the pattern is valid")
 });
 
-/// A password in an address, and what says who asks at the end of one.
+/// A password in an address or a command, and what says who asks at the end of an address.
 static IN_ADDRESSES: LazyLock<Regex> = LazyLock::new(|| {
     let pattern = r"(?xi)
         [a-z][a-z0-9+.-]*://[^/\s:@]*:(?<password>[^@\s/]+)@
-        | [?&\#](?:[a-z0-9_-]*(?:key|token|secret|password|signature)|sig|auth|code)=(?<value>[^&\s\#<>\x22')]{6,})";
+        | [?&\#](?:[a-z0-9_-]*(?:key|token|secret|password|signature)|sig|auth|code)=(?<value>[^&\s\#<>\x22')]{6,})
+        | \s(?:-u|--user)[=\ ]+[\x22']?[^\s:\x22']+:(?<user>[^\s\x22']+)";
 
     Regex::new(pattern).expect("the pattern is valid")
 });
@@ -48,23 +50,50 @@ static IN_ADDRESSES: LazyLock<Regex> = LazyLock::new(|| {
 static SAID: LazyLock<Regex> = LazyLock::new(|| {
     let pattern = r"(?xi)
         (?:
-            (?<open>\b[\w-]*(?:password|passwort|passwd|passphrase|passcode|pwd)|\bpin(?:[\ ]code)?)
-            | \b[\w-]*(?:secret|token|(?:api|access|auth|private|secret|signing|encryption|service)[\ _-]?key
-                | credential|cookie|authorization)
+            (?<open>\b[\w-]*(?:password|passwort|kennwort|passwd|passphrase|passcode|pwd)|\bpass|\bpin(?:[\ ]code)?)
+            | \b[\w-]*(?:password|secret|token|(?:api|access|auth|private|secret|signing|encryption|service)[\ _-]?key
+                | credential|cookie|authorization)s?
         )
         (?:[\ ]?\([^)\n]{0,40}\))?
         [\x22'`*_]*
-        (?<sign>[\ \t]*(?:=>|->|[:=])[\ \t]*|[\ \t]+is[:\ \t]+)
+        (?<sign>
+            (?<set>[^\S\n]*(?:=>|->|[:=：＝])[^\S\n]*)
+            | [^\S\n]+is[:\s]+
+            | (?<beside>[^\S\n]*(?:[:=：＝][*_]*[^\S\n]*)?(?:\n[\s*_>-]{0,40}|\|[^\S\n]+))
+            | (?<space>[^\S\n]+)
+        )
         [*_]*
         (?:
             \x22(?<double>[^\x22\n]+)\x22
             | '(?<single>[^'\n]+)'
             | `(?<tick>[^`\n]+)`
-            | (?<scheme>(?:bearer|basic|token|bot)[\ ]+)?(?<bare>[^\s\x22'`]+)(?<rest>[^\n]*)
+            | (?:(?:bearer|basic|token|bot)[\ ]+)?(?<bare>[^\s\x22'`]+)
         )";
 
     Regex::new(pattern).expect("the pattern is valid")
 });
+
+/// What only says where the real one would go.
+static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
+    let pattern = r"(?x)^(?:
+        \$[A-Z_][A-Z0-9_]* | \$\{[^}]*\}? | \$\([^)]*\)?
+        | %[A-Z_][A-Z0-9_]*%
+        | <[A-Za-z\ _-]*>? | \{\{?[A-Za-z\ _.-]*\}{0,2} | \[[A-Za-z\ _.-]*\]?
+        | (?i:your(?:[\ _-][a-z\ _-]*)?)
+        | os\.(?:environ|getenv)\S* | process\.env\S* | env[.:]\S+
+        | (?:\.\.\.|…).*
+        | [*xX.•|_-]+
+    )$";
+
+    Regex::new(pattern).expect("the pattern is valid")
+});
+
+/// A number that may be on a card, with or without gaps.
+static CARD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b[3-6](?:[ -]?[0-9]){12,18}\b").expect("the pattern is valid"));
+
+/// As long as the secret keys of a large cloud, which can have slashes in them.
+static CLOUD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9/+]{40,}").expect("the pattern is valid"));
 
 static BEARER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(?:bearer|basic)[ \t]+(?<value>[A-Za-z0-9._~+/=-]{12,})").expect("the pattern is valid")
@@ -79,7 +108,7 @@ pub fn leave_out(text: &mut String) -> usize {
 
     for address in IN_ADDRESSES.captures_iter(text) {
         found.extend(
-            ["password", "value"]
+            ["password", "value", "user"]
                 .iter()
                 .filter_map(|name| address.name(name))
                 .filter(|value| !is_placeholder(value.as_str()))
@@ -103,11 +132,35 @@ pub fn leave_out(text: &mut String) -> usize {
             .map(|long| long.range()),
     );
 
+    found.extend(
+        CARD.find_iter(text)
+            .filter(|card| is_card(card.as_str()))
+            .map(|card| card.range()),
+    );
+    found.extend(
+        CLOUD
+            .find_iter(text)
+            .filter(|key| key.len() == 40 && is_jumbled(key.as_str()))
+            .map(|key| key.range()),
+    );
+
     let found = joined(found);
 
-    for range in found.iter().rev() {
-        text.replace_range(range.clone(), LEFT_OUT);
+    if found.is_empty() {
+        return 0;
     }
+
+    let mut clean = String::with_capacity(text.len());
+    let mut at = 0;
+
+    for range in &found {
+        clean.push_str(&text[at..range.start]);
+        clean.push_str(LEFT_OUT);
+        at = range.end;
+    }
+
+    clean.push_str(&text[at..]);
+    *text = clean;
 
     found.len()
 }
@@ -119,50 +172,83 @@ fn said(text: &str) -> Vec<Range<usize>> {
 
     while let Some(one) = SAID.captures_at(text, at) {
         let is_password = one.name("open").is_some();
-        let is_set = one.name("sign").is_some_and(|sign| !sign.as_str().contains("is"));
+        let is_set = one.name("set").is_some();
+        let is_beside = one.name("beside").is_some();
         let quoted = ["double", "single", "tick"].iter().find_map(|name| one.name(name));
-        // What comes after a bare one may say the next...
-        at = one
-            .name("bare")
-            .map_or(one.get_match().end(), |bare| bare.end())
-            .max(one.get_match().start() + 1);
+        let sign = one.name("sign").map_or(one.get_match().end(), |sign| sign.end());
 
         let value = if let Some(quoted) = quoted {
-            let is_one = is_password && is_set || is_mixed(quoted.as_str());
+            let is_one = is_password && (is_set || is_beside) || is_mixed(quoted.as_str());
 
             is_one.then(|| quoted.range())
         } else {
             one.name("bare").and_then(|bare| {
-                let word = bare.as_str().trim_end_matches(['.', ',', ';', ')', ']', '}', '*', '_']);
-                let is_alone = one
-                    .name("rest")
-                    .is_none_or(|rest| rest.as_str().trim_matches([' ', '\t', '|', '*', '_', '.']).is_empty());
-                let is_number = word.chars().all(|char| char.is_ascii_digit());
+                let word = bare
+                    .as_str()
+                    .trim_end_matches(['.', ',', ';', ')', ']', '}', '*', '_', '|']);
                 let whole = bare.start()..bare.start() + word.len();
+                let rest = rest_of_line(&text[bare.end()..]);
+                let is_alone = rest.trim_matches([' ', '\t', '|', '*', '_', '.']).is_empty();
+                let is_next_cell = is_beside && rest.trim_start().starts_with('|');
+                let has_number = word.chars().any(|char| char.is_ascii_digit());
 
                 if word.is_empty() {
                     None
-                } else if is_password && is_set {
-                    // It can be a few words, so the rest of the line goes too...
-                    let end = one.name("rest").map_or(whole.end, |rest| rest.end());
+                } else if one.name("space").is_some() {
+                    let long_enough = is_password || word.len() >= 12;
 
-                    Some(bare.start()..if is_mixed(word) || is_alone { whole.end } else { end })
-                } else {
-                    let is_one = if is_number {
-                        is_password && word.len() >= 4
+                    (has_number && long_enough && is_mixed(word)).then_some(whole)
+                } else if is_password && is_set {
+                    if is_mixed(word) || is_alone {
+                        Some(whole)
                     } else {
-                        is_mixed(word) || is_set && is_alone && word.len() >= 8
-                    };
+                        // It can be a few words, but a sentence is none...
+                        (rest.split_whitespace().count() <= 6).then(|| bare.start()..bare.end() + rest.len())
+                    }
+                } else if is_password && word.chars().all(|char| char.is_ascii_digit()) {
+                    (word.len() >= 4).then_some(whole)
+                } else if is_beside {
+                    let is_one = is_mixed(word) || is_password && has_letters(word) && (is_alone || is_next_cell);
+
+                    is_one.then_some(whole)
+                } else {
+                    let is_one = is_mixed(word) || is_set && is_alone && has_letters(word) && word.len() >= 8;
 
                     is_one.then_some(whole)
                 }
             })
         };
 
+        // What was no secret may be the name of the next one, but it's never read more than once...
+        at = match &value {
+            Some(value) => value.end,
+            None if is_set => one.get_match().end(),
+            None => sign,
+        }
+        .max(one.get_match().start() + 1);
+
         found.extend(value.filter(|range| !is_placeholder(&text[range.clone()])));
     }
 
     found
+}
+
+/// What comes after a word in its line, as far as anyone would write a password.
+fn rest_of_line(text: &str) -> &str {
+    let end = text
+        .char_indices()
+        .take(200)
+        .find(|(_, char)| *char == '\n')
+        .map_or_else(
+            || text.char_indices().nth(200).map_or(text.len(), |(at, _)| at),
+            |(at, _)| at,
+        );
+
+    &text[..end]
+}
+
+fn has_letters(word: &str) -> bool {
+    word.chars().any(char::is_alphabetic)
 }
 
 /// Ranges in order, with those that touch made one.
@@ -181,17 +267,43 @@ fn joined(mut found: Vec<Range<usize>>) -> Vec<Range<usize>> {
     joined
 }
 
-/// Something that only says where the real one would go.
 fn is_placeholder(value: &str) -> bool {
-    let value = value.trim().to_lowercase();
-    let starts = [
-        "$", "<", "{", "%", "[", "...", "…", "your", "os.", "process.", "env.", "env:",
-    ];
+    PLACEHOLDER.is_match(value.trim())
+}
 
-    starts.iter().any(|start| value.starts_with(start))
-        || value
-            .chars()
-            .all(|char| matches!(char, '*' | 'x' | '.' | '•' | '-' | '_' | '|'))
+/// Whether the last digit fits the others, as it does on every card.
+fn is_card(text: &str) -> bool {
+    let digits: Vec<u32> = text.chars().filter_map(|char| char.to_digit(10)).collect();
+    let sum: u32 = digits
+        .iter()
+        .rev()
+        .enumerate()
+        .map(|(index, digit)| match (index % 2, digit * 2) {
+            (0, _) => *digit,
+            (_, twice) if twice > 9 => twice - 9,
+            (_, twice) => twice,
+        })
+        .sum();
+
+    sum.is_multiple_of(10)
+}
+
+/// Letters and numbers that change all the time, which no path does.
+fn is_jumbled(value: &str) -> bool {
+    let kind = |char: &u8| {
+        (
+            char.is_ascii_uppercase(),
+            char.is_ascii_lowercase(),
+            char.is_ascii_digit(),
+        )
+    };
+    let changes = value
+        .as_bytes()
+        .windows(2)
+        .filter(|pair| kind(&pair[0]) != kind(&pair[1]))
+        .count();
+
+    changes >= 16 && value.bytes().any(|char| char.is_ascii_digit())
 }
 
 /// No plain word: it has numbers, signs or capitals in the middle.
@@ -259,6 +371,11 @@ mod tests {
             format!("AIza{}", "Sy0123456789abcdefghijklmnopqrstuv"),
             format!("123456789:{}", "AAabcdefghijklmnopqrstuvwxyz0123456"),
             format!("https://hooks.slack.com/{}", "services/T0/B0/abc"),
+            format!(
+                "https://a.webhook.office.com/{}",
+                "webhookb2/abc@def/IncomingWebhook/ghi"
+            ),
+            format!("wJalrXUt{}", "nFEMI/K7MDENG9bPxRfi+CYzEXa3PLEk"),
             format!("eyJhbGciOiJI.{}.abc", "eyJzdWIiOiIx"),
         ] {
             assert_eq!(without(&format!("Use {key} for it.")), "Use [left out] for it.");
@@ -293,6 +410,25 @@ mod tests {
             ("MY_API_TOKEN=abcdefgh", "MY_API_TOKEN=[left out]"),
             ("client_secret => 'a1b2c3d4'", "client_secret => '[left out]'"),
             ("PIN: 4821", "PIN: [left out]"),
+            ("Password: $tr0ngP@ss!", "Password: [left out]"),
+            ("password=yourdog99!", "password=[left out]"),
+            ("Password: %Zx9qwe12", "Password: [left out]"),
+            ("password: <Hunter22>", "password: [left out]"),
+            ("password:\u{a0}hunter22", "password:\u{a0}[left out]"),
+            ("Password： hunter22", "Password： [left out]"),
+            ("Password:\nhunter2", "Password:\n[left out]"),
+            ("- **Password**\n  hunter2", "- **Password**\n  [left out]"),
+            ("| Password | hunter2 |", "| Password | [left out] |"),
+            ("Kennwort: Sonne", "Kennwort: [left out]"),
+            ("pass: hunter", "pass: [left out]"),
+            ("password token: abcdef12", "password token: [left out]"),
+            ("credentials: ann:Hunter22x", "credentials: [left out]"),
+            (
+                "curl -u ann:Hunter22 https://a.example.com",
+                "curl -u ann:[left out] https://a.example.com",
+            ),
+            ("X-Api-Key abcdef123456789", "X-Api-Key [left out]"),
+            ("Card 4111 1111 1111 1111, please", "Card [left out], please"),
             (
                 "Authorization: Bearer abc.def-12345",
                 "Authorization: Bearer [left out]",
@@ -323,9 +459,42 @@ mod tests {
             "Order 12345678901234567890123456789012",
             "The key is to listen first.",
             "Tokenise it: carefully",
+            "Reset password: click the link and follow the steps in the mail",
+            "password: $DB_PASSWORD",
+            "password: ${DB_PASSWORD}",
+            "password: your password here",
+            "Ask for a password, then go on.",
+            "Tokens\n\nCount them first.",
+            "Projects/Shop2024/Reports/Quarter3/Final/Old",
+            "Call +49 30 1234567 or order 4111 1111 1111 1112.",
         ] {
             assert_eq!(without(text), text);
         }
+    }
+
+    /// Whatever is in a text, reading it takes about as long as it is.
+    #[test]
+    fn never_takes_long() {
+        let started = std::time::Instant::now();
+
+        for part in [
+            "pin: a ",
+            "pin: 1234\n",
+            "token:",
+            "token|",
+            "token ",
+            "password\n",
+            "password: \"",
+            "-u a:",
+            "eyJ",
+            "4111 ",
+            "-----BEGIN PRIVATE KEY-----",
+            "password=your ",
+        ] {
+            leave_out(&mut part.repeat(400_000 / part.len()));
+        }
+
+        assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
     }
 
     #[test]

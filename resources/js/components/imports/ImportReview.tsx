@@ -6,7 +6,7 @@ import Tick from '@/components/imports/Tick';
 import Problem from '@/components/Problem';
 import LeftOut from '@/components/skills/LeftOut';
 import { Button } from '@/components/ui/button';
-import { choose, chooseAll, count, listChosen, whyNoGroup } from '@/lib/imports';
+import { choose, chooseAll, count, explainFailure, listChosen, whyNoGroup } from '@/lib/imports';
 import type { Chosen, ImportPreview, NewGroup, Outcome } from '@/lib/imports';
 import { reveal } from '@/lib/reveal';
 import type { SharedProps } from '@/lib/types';
@@ -49,10 +49,8 @@ export default function ImportReview({ files, preview, onDone, onStartOver }: Pr
     function make() {
         setProblem(undefined);
         form.transform((data) => ({ ...data, chosen: listChosen(preview, chosen) }));
-        form.post('/import', { onSuccess: onDone }).catch(() =>
-            setProblem(
-                'Nanocrew didn’t answer, so some of this may be there already. Import again to finish. Nothing is made twice.',
-            ),
+        form.post('/import', { onSuccess: onDone }).catch((error: unknown) =>
+            setProblem(explainFailure(error)),
         );
     }
 
@@ -69,6 +67,12 @@ export default function ImportReview({ files, preview, onDone, onStartOver }: Pr
                 {preview.had_hidden && (
                     <p className="text-body-sm text-warning">
                         There were characters nobody can see. They were taken out.
+                    </p>
+                )}
+                {preview.secrets.length > 0 && (
+                    <p className="text-body-sm text-warning">
+                        Something looked like a key or a password, and was left out of{' '}
+                        {preview.secrets.join(', ')}.
                     </p>
                 )}
             </div>

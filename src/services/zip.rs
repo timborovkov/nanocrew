@@ -97,6 +97,11 @@ impl<'a> Zip<'a> {
             entries.push(entry);
         }
 
+        // Files that share their contents would come to far more than was sent...
+        if entries.iter().map(|entry| entry.packed).sum::<usize>() > bytes.len() {
+            return Err(BROKEN);
+        }
+
         Ok(Self { bytes, entries })
     }
 
@@ -105,8 +110,9 @@ impl<'a> Zip<'a> {
         &self.entries
     }
 
-    /// Unpack one file, up to so many bytes. What it says about its own size counts for nothing.
-    pub fn read(&self, entry: &Entry, limit: usize) -> Result<Vec<u8>, Refusal> {
+    /// Unpack one file into the room there is, and take what it needed off that, also when it turns out to be
+    /// damaged. What it says about its own size counts for nothing.
+    pub fn read(&self, entry: &Entry, room: &mut usize) -> Result<Vec<u8>, Refusal> {
         if entry.is_link {
             return Err(LINK);
         }
@@ -130,12 +136,15 @@ impl<'a> Zip<'a> {
             .and_then(|stop| local.get(start..stop))
             .ok_or(DAMAGED)?;
         let mut contents = Vec::new();
+        let limit = *room;
         let up_to = limit as u64 + 1;
         let read = match entry.method {
             0 => packed.take(up_to).read_to_end(&mut contents),
             8 => DeflateDecoder::new(packed).take(up_to).read_to_end(&mut contents),
             _ => return Err(UNKNOWN),
         };
+
+        *room = limit.saturating_sub(contents.len());
 
         if contents.len() > limit {
             return Err(TOO_LARGE);
@@ -320,8 +329,8 @@ mod tests {
         let paths: Vec<_> = zip.entries().iter().map(|entry| entry.path.as_str()).collect();
 
         assert_eq!(paths, ["bots/pip.json", "./a.txt"]);
-        assert_eq!(zip.read(&zip.entries()[0], 5), Ok(b"hello".to_vec()));
-        assert_eq!(zip.read(&zip.entries()[0], 4), Err(TOO_LARGE));
+        assert_eq!(zip.read(&zip.entries()[0], &mut 5), Ok(b"hello".to_vec()));
+        assert_eq!(zip.read(&zip.entries()[0], &mut 4), Err(TOO_LARGE));
     }
 
     #[test]
@@ -334,7 +343,7 @@ mod tests {
         let zip = Zip::open(&archive).expect("an archive");
 
         assert!(archive.len() < 100_000);
-        assert_eq!(zip.read(&zip.entries()[0], 1_000), Err(TOO_LARGE));
+        assert_eq!(zip.read(&zip.entries()[0], &mut 1_000), Err(TOO_LARGE));
     }
 
     #[test]
@@ -351,6 +360,37 @@ mod tests {
     }
 
     #[test]
+    fn refuses_files_that_share_their_contents() {
+        let noise: Vec<u8> = (0..500_u32)
+            .flat_map(|number| crc(&number.to_le_bytes()).to_le_bytes())
+            .collect();
+        let mut archive = pack(&[file("a", &noise), file("b", b"1"), file("c", b"2")]);
+        let lines: Vec<_> = (0..archive.len())
+            .filter(|at| archive[*at..].starts_with(&LISTED))
+            .collect();
+        let packed: Vec<u8> = archive[lines[0] + 20..lines[0] + 24].to_vec();
+
+        for line in &lines[1..] {
+            archive[line + 20..line + 24].copy_from_slice(&packed);
+            archive[line + 42..line + 46].copy_from_slice(&[0; 4]);
+        }
+
+        assert_eq!(refusal(&archive), BROKEN);
+    }
+
+    #[test]
+    fn a_damaged_file_uses_up_room_too() {
+        let archive = pack(&[Made {
+            size: Some(1),
+            ..file("a", b"hello")
+        }]);
+        let zip = Zip::open(&archive).expect("an archive");
+        let mut room = 10;
+
+        assert_eq!((zip.read(&zip.entries()[0], &mut room), room), (Err(DAMAGED), 5));
+    }
+
+    #[test]
     fn leaves_links_and_locked_files_alone() {
         let archive = pack(&[
             Made {
@@ -364,8 +404,8 @@ mod tests {
         ]);
         let zip = Zip::open(&archive).expect("an archive");
 
-        assert_eq!(zip.read(&zip.entries()[0], 100), Err(LINK));
-        assert_eq!(zip.read(&zip.entries()[1], 100), Err(LOCKED));
+        assert_eq!(zip.read(&zip.entries()[0], &mut 100), Err(LINK));
+        assert_eq!(zip.read(&zip.entries()[1], &mut 100), Err(LOCKED));
     }
 
     #[test]
@@ -384,7 +424,7 @@ mod tests {
 
                 if let Ok(zip) = Zip::open(&wrong) {
                     for entry in zip.entries() {
-                        let _ = zip.read(entry, 1_000);
+                        let _ = zip.read(entry, &mut 1_000);
                     }
                 }
             }

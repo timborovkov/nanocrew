@@ -16,8 +16,24 @@ pub struct Starts {
 }
 
 pub fn read(routine: &Routine, zone: &TimeZone, now: Timestamp) -> Starts {
+    if ["", "schedule", "scheduled", "time", "cron", "interval"].contains(&routine.trigger.as_str()) {
+        return scheduled(routine, zone, now);
+    }
+
+    let mut starts = on_event(routine);
+
+    // It can have both...
+    if !routine.cron.is_empty() {
+        let scheduled = scheduled(routine, zone, now);
+        starts.when = scheduled.when;
+        starts.to_do.extend(scheduled.to_do);
+    }
+
+    starts
+}
+
+fn on_event(routine: &Routine) -> Starts {
     match routine.trigger.as_str() {
-        "" | "schedule" | "scheduled" | "time" | "cron" | "interval" => scheduled(routine, zone, now),
         "webhook" | "linear" | "sentry" | "pagerduty" => {
             let from = match routine.trigger.as_str() {
                 "linear" => "Linear",
@@ -280,6 +296,15 @@ mod tests {
         };
 
         assert!(on("sentry", "").webhook);
+
+        // A schedule beside it isn't lost...
+        let both = starts(&Routine {
+            trigger: "webhook".to_owned(),
+            cron: "0 8 * * *".to_owned(),
+            ..Routine::default()
+        });
+        assert!(both.webhook && both.when.is_some());
+
         assert_eq!(on("github", "new PRs in ann/shop").github, [GithubEvent::PullRequest]);
         assert_eq!(on("github", "ann/shop").github, GithubEvent::ALL);
 

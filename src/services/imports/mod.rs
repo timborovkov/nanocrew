@@ -9,6 +9,8 @@ mod schedules;
 mod secrets;
 
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
+use std::time::{Duration, Instant};
 
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
@@ -28,6 +30,8 @@ const MAX_SKILLS: usize = 100;
 const MAX_ROUTINES: usize = 25;
 const MAX_SKIPPED: usize = 50;
 const MAX_NAMED: usize = 20;
+/// How many lines a list of what's left out or left to do has, for each bot.
+const MAX_LINES: usize = 50;
 
 const MAX_NAME: usize = 60;
 const MAX_ROLE: usize = 80;
@@ -41,7 +45,11 @@ const MAX_QUOTE: usize = 300;
 
 const NOTHING: &str =
     "There are no bots in this. Send the prompt to one of your bots, then use the file or reply you get back.";
+const TOO_SLOW: &str = "This import takes too long to read. Import it in parts.";
 const TOO_MANY: &str = "An import can have up to 100 bots and 100 groups. Import them in parts.";
+
+/// How long reading one may take. It's far more than any real one needs.
+const MAX_TIME: Duration = Duration::from_secs(30);
 
 /// A file as someone sent it.
 pub struct File {
@@ -64,6 +72,8 @@ pub struct Found {
     pub skipped: Vec<Skipped>,
     /// Whether there were characters nobody can see.
     pub had_hidden: bool,
+    /// Where something looked like a key or a password, outside of the bots.
+    pub secrets: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -151,7 +161,7 @@ pub fn read(files: &[File], zone: &TimeZone, now: Timestamp) -> Result<Found, &'
             // Each part of an export may list them all again...
             match groups
                 .iter()
-                .position(|known| !group.id.is_empty() && known.id == group.id)
+                .position(|known| !group.id.is_empty() && known.id == group.id && known.name == group.name)
             {
                 Some(known) => groups[known].members.extend(group.members),
                 None if groups.len() == MAX_GROUPS => return Err(TOO_MANY),
@@ -169,19 +179,18 @@ pub fn read(files: &[File], zone: &TimeZone, now: Timestamp) -> Result<Found, &'
             .unwrap_or(NOTHING));
     }
 
-    let mut skipped = documents.skipped;
-    skipped.truncate(MAX_SKIPPED);
-
-    let mut cleaner = Cleaner::default();
+    let mut cleaner = Cleaner::new();
+    let skipped = skipped(documents.skipped, &mut cleaner);
     let groups = place(&groups, &bots, &mut cleaner);
+    let secrets = std::mem::take(&mut cleaner.secrets);
     let bots = bots
         .into_iter()
         .enumerate()
         .map(|(index, bot)| tidy(format!("b{index}"), bot, &mut cleaner, zone, now))
         .collect();
 
-    for file in &mut skipped {
-        file.name = line(&cleaner.clean(&file.name, ""), MAX_QUOTE);
+    if cleaner.is_late {
+        return Err(TOO_SLOW);
     }
 
     Ok(Found {
@@ -189,29 +198,88 @@ pub fn read(files: &[File], zone: &TimeZone, now: Timestamp) -> Result<Found, &'
         groups,
         skipped,
         had_hidden: cleaner.had_hidden,
+        secrets,
     })
 }
 
+/// The files that couldn't be read, with a count of those there's no room for.
+fn skipped(mut files: Vec<Skipped>, cleaner: &mut Cleaner) -> Vec<Skipped> {
+    let more = files.len().saturating_sub(MAX_SKIPPED);
+    files.truncate(MAX_SKIPPED);
+
+    for file in &mut files {
+        file.name = line(&cleaner.clean(&file.name, "the name of a file"), MAX_QUOTE);
+    }
+
+    if more > 0 {
+        files.push(Skipped {
+            name: format!("{more} more files"),
+            reason: "They couldn’t be read either.",
+        });
+    }
+
+    files
+}
+
 /// Takes out what nobody should see, or can.
-#[derive(Default)]
 struct Cleaner {
     had_hidden: bool,
-    /// Where secrets were, for the bot that's being read.
+    /// Where secrets were, and what was cut, for the bot that's being read.
     secrets: Vec<String>,
+    cut: Vec<String>,
+    /// When to stop, whatever is left.
+    until: Instant,
+    is_late: bool,
 }
 
 impl Cleaner {
+    fn new() -> Self {
+        Self {
+            had_hidden: false,
+            secrets: Vec::new(),
+            cut: Vec::new(),
+            until: Instant::now() + MAX_TIME,
+            is_late: false,
+        }
+    }
+
     fn clean(&mut self, text: &str, place: &str) -> String {
+        self.is_late |= Instant::now() > self.until;
+
+        // Nothing of it will be used...
+        if self.is_late {
+            return String::new();
+        }
+
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         // First, because they could hide a key from what looks for it...
         let mut clean = hidden::strip(&text);
         self.had_hidden |= clean != text;
 
-        if secrets::leave_out(&mut clean) > 0 && !place.is_empty() && !self.secrets.iter().any(|known| known == place) {
-            self.secrets.push(place.to_owned());
+        if secrets::leave_out(&mut clean) > 0 {
+            note(&mut self.secrets, place);
         }
 
         clean.trim().to_owned()
+    }
+
+    /// A text on one line. If its end has to go, that gets said.
+    fn line(&mut self, text: &str, place: &str, limit: usize) -> String {
+        let whole = line(&self.clean(text, place), usize::MAX);
+        let short = line(&whole, limit);
+
+        if short.len() < whole.len() {
+            note(&mut self.cut, place);
+        }
+
+        short
+    }
+}
+
+/// Add a place, unless it's there already or there are too many.
+fn note(places: &mut Vec<String>, place: &str) {
+    if places.len() < MAX_LINES && !places.iter().any(|known| known == place) {
+        places.push(place.to_owned());
     }
 }
 
@@ -219,12 +287,15 @@ fn tidy(id: String, bot: raw::Bot, cleaner: &mut Cleaner, zone: &TimeZone, now: 
     let mut left_out = Vec::new();
     let mut to_do = Vec::new();
 
-    let name = line(&cleaner.clean(&bot.name, "its name"), MAX_NAME);
-    let title = line(&cleaner.clean(&bot.title, "its role"), usize::MAX);
-    let description = cleaner.clean(&bot.description, "its description");
-    let instructions = cleaner.clean(&bot.instructions, "its instructions");
-    let role = line(if title.is_empty() { &description } else { &title }, MAX_ROLE);
-    let mut job = instructions;
+    let name = cleaner.line(&bot.name, "its name", MAX_NAME);
+    let title = cleaner.line(&bot.title, "its role", MAX_ROLE);
+    let description = joined(bot.descriptions, cleaner, "its description");
+    let mut job = joined(bot.instructions, cleaner, "its instructions");
+    let role = if title.is_empty() {
+        line(&description, MAX_ROLE)
+    } else {
+        title
+    };
 
     if !description.is_empty() && role != description && !job.contains(&description) {
         job = format!("{description}\n\n{job}").trim().to_owned();
@@ -235,22 +306,28 @@ fn tidy(id: String, bot: raw::Bot, cleaner: &mut Cleaner, zone: &TimeZone, now: 
         left_out.push("The end of its instructions, because they can have up to 20,000 characters.".to_owned());
     }
 
-    let memories = memories(&id, &bot.memories, cleaner, &mut left_out);
-    let (skills, names) = skills(&id, &bot.skills, cleaner, &mut left_out);
+    let memories = memories(&id, bot.memories, cleaner, &mut left_out);
+    let (skills, names) = skills(&id, bot.skills, cleaner, &mut left_out);
     let routines = routines(&id, bot.routines, &names, cleaner, &mut left_out, zone, now);
 
-    for app in apps(&bot.apps, cleaner) {
+    for app in apps(bot.apps, cleaner, &mut left_out) {
         to_do.push(format!("Connect {app}, if you still want it."));
     }
 
-    let files: Vec<String> = bot
-        .files
-        .iter()
-        .map(|file| line(&cleaner.clean(file, ""), MAX_NAME))
-        .collect();
+    if !bot.files.is_empty() {
+        let files = listed(bot.files, cleaner, "the name of a file on its computer");
+        left_out.push(format!("Files on its computer: {files}."));
+    }
 
-    if !files.is_empty() {
-        left_out.push(format!("Files on its computer: {}.", listed(&files)));
+    if !bot.unknown.is_empty() {
+        let fields = listed(bot.unknown, cleaner, "the name of something Nanocrew doesn’t know");
+        left_out.push(format!("What Nanocrew doesn’t know: {fields}."));
+    }
+
+    let cut = std::mem::take(&mut cleaner.cut);
+
+    if !cut.is_empty() {
+        left_out.push(format!("The end of what was too long: {}.", cut.join(", ")));
     }
 
     NewBot {
@@ -261,26 +338,70 @@ fn tidy(id: String, bot: raw::Bot, cleaner: &mut Cleaner, zone: &TimeZone, now: 
         memories,
         skills,
         routines,
-        to_do,
-        left_out,
+        to_do: shorten(to_do),
+        left_out: shorten(left_out),
         secrets: std::mem::take(&mut cleaner.secrets),
     }
 }
 
-fn memories(id: &str, memories: &[String], cleaner: &mut Cleaner, left_out: &mut Vec<String>) -> Vec<NewMemory> {
-    let mut known = HashSet::new();
-    let mut parts: Vec<String> = memories
+/// Texts that belong together, without those that are in there already.
+fn joined(parts: Vec<String>, cleaner: &mut Cleaner, place: &str) -> String {
+    let parts: Vec<String> = distinct(parts).iter().map(|part| cleaner.clean(part, place)).collect();
+    // With so many it would take long, and they'd be cut anyway...
+    let look = parts.len() <= MAX_NAMED;
+    let kept: Vec<&str> = parts
         .iter()
-        .flat_map(|memory| split(&cleaner.clean(memory, "its memory")))
-        .filter(|part| known.insert(part.clone()))
+        .enumerate()
+        .filter(|(at, part)| {
+            let is_in = |(other, text): (usize, &String)| {
+                other != *at && text.contains(part.as_str()) && (text.len() > part.len() || other < *at)
+            };
+
+            !part.is_empty() && !(look && parts.iter().enumerate().any(is_in))
+        })
+        .map(|(_, part)| part.as_str())
         .collect();
 
-    if parts.len() > MAX_MEMORIES {
+    kept.join("\n\n")
+}
+
+/// Each only once, in the order they came.
+fn distinct<T: Clone + Eq + Hash>(items: Vec<T>) -> Vec<T> {
+    let mut known = HashSet::new();
+
+    items.into_iter().filter(|item| known.insert(item.clone())).collect()
+}
+
+/// A list that a page can show, with a count of what's not on it.
+fn shorten(lines: Vec<String>) -> Vec<String> {
+    let mut lines = distinct(lines);
+    let more = lines.len().saturating_sub(MAX_LINES);
+
+    if more > 0 {
+        lines.truncate(MAX_LINES);
+        lines.push(format!("{more} more like these."));
+    }
+
+    lines
+}
+
+fn memories(id: &str, memories: Vec<String>, cleaner: &mut Cleaner, left_out: &mut Vec<String>) -> Vec<NewMemory> {
+    let mut memories = distinct(memories);
+    // Before anything else is done with them...
+    let mut more = memories.len().saturating_sub(MAX_MEMORIES);
+    memories.truncate(MAX_MEMORIES);
+
+    let parts = memories
+        .iter()
+        .flat_map(|memory| split(&cleaner.clean(memory, "its memory")));
+    let mut parts = distinct(parts.collect());
+    more += parts.len().saturating_sub(MAX_MEMORIES);
+    parts.truncate(MAX_MEMORIES);
+
+    if more > 0 {
         left_out.push(format!(
-            "{} of its memories, because an import takes up to {MAX_MEMORIES} for each bot.",
-            parts.len() - MAX_MEMORIES
+            "{more} of its memories, because an import takes up to {MAX_MEMORIES} for each bot."
         ));
-        parts.truncate(MAX_MEMORIES);
     }
 
     parts
@@ -296,18 +417,32 @@ fn memories(id: &str, memories: &[String], cleaner: &mut Cleaner, left_out: &mut
 /// The skills, and what each is called here by the name it had there.
 fn skills(
     id: &str,
-    skills: &[raw::Skill],
+    skills: Vec<raw::Skill>,
     cleaner: &mut Cleaner,
     left_out: &mut Vec<String>,
 ) -> (Vec<NewSkill>, HashMap<String, String>) {
     let mut found: Vec<NewSkill> = Vec::new();
     let mut names = HashMap::new();
+    let mut skills = distinct(skills);
+    // Some may only have a name, so there's room for more than come over...
+    let more = skills.len().saturating_sub(MAX_SKILLS * 2);
+    skills.truncate(MAX_SKILLS * 2);
+
+    if more > 0 {
+        left_out.push(format!(
+            "{more} of its skills, because a bot can bring up to {MAX_SKILLS}."
+        ));
+    }
 
     for skill in skills {
-        let said = line(&cleaner.clean(&skill.name, "the name of a skill"), MAX_QUOTE);
+        let said = cleaner.line(&skill.name, "the name of a skill", MAX_QUOTE);
         let place = format!("the skill “{said}”");
         let steps = cleaner.clean(&skill.steps, &place);
-        let description = line(&cleaner.clean(&skill.description, &place), MAX_DESCRIPTION);
+        let description = cleaner.line(
+            &skill.description,
+            &format!("the description of the skill “{said}”"),
+            MAX_DESCRIPTION,
+        );
         let refused = if steps.is_empty() {
             Some("it came without its steps")
         } else if steps.chars().count() > MAX_STEPS {
@@ -322,6 +457,11 @@ fn skills(
             left_out.push(format!("The skill “{said}”, because {reason}."));
 
             continue;
+        }
+
+        if !skill.unknown.is_empty() {
+            let fields = listed(skill.unknown, cleaner, &place);
+            left_out.push(format!("What Nanocrew doesn’t know of the skill “{said}”: {fields}."));
         }
 
         let name = skill_name(&said);
@@ -385,22 +525,20 @@ fn routines(
     now: Timestamp,
 ) -> Vec<NewRoutine> {
     let mut found: Vec<NewRoutine> = Vec::new();
-    let mut known: Vec<raw::Routine> = Vec::new();
+    let mut routines = distinct(routines);
+    let more = routines.len().saturating_sub(MAX_ROUTINES * 2);
+    routines.truncate(MAX_ROUTINES * 2);
+
+    if more > 0 {
+        left_out.push(format!(
+            "{more} of its routines, because a nano can have up to {MAX_ROUTINES}."
+        ));
+    }
 
     for routine in routines {
-        if known.contains(&routine) {
-            continue;
-        }
-
-        let said = line(&cleaner.clean(&routine.name, "the name of a routine"), MAX_ROUTINE_NAME);
+        let said = cleaner.line(&routine.name, "the name of a routine", MAX_ROUTINE_NAME);
         let place = format!("the routine “{said}”");
         let instruction = cleaner.clean(&routine.instruction, &place);
-        let used = routine
-            .skills
-            .iter()
-            .filter_map(|skill| names.get(&line(skill, MAX_QUOTE)))
-            .cloned()
-            .collect();
         let refused = if instruction.is_empty() {
             Some("it came without an instruction".to_owned())
         } else if instruction.chars().count() > MAX_INSTRUCTION {
@@ -417,15 +555,39 @@ fn routines(
             continue;
         }
 
+        if !routine.unknown.is_empty() {
+            let fields = listed(routine.unknown, cleaner, &place);
+            left_out.push(format!("What Nanocrew doesn’t know of the routine “{said}”: {fields}."));
+        }
+
+        let about = format!("what starts the routine “{said}”");
         let details = raw::Routine {
-            cron: cleaner.clean(&routine.cron, &place),
-            said: line(&cleaner.clean(&routine.said, &place), MAX_QUOTE),
-            timezone: line(&cleaner.clean(&routine.timezone, &place), MAX_NAME),
-            details: line(&cleaner.clean(&routine.details, &place), MAX_QUOTE),
-            trigger: line(&cleaner.clean(&routine.trigger, &place), MAX_NAME),
+            cron: cleaner.line(&routine.cron, &about, MAX_QUOTE),
+            said: cleaner.line(&routine.said, &about, MAX_QUOTE),
+            timezone: cleaner.line(&routine.timezone, &about, MAX_NAME),
+            details: cleaner.line(&routine.details, &about, MAX_QUOTE),
+            trigger: cleaner.line(&routine.trigger, &about, MAX_NAME),
             ..raw::Routine::default()
         };
-        let starts = schedules::read(&details, zone, now);
+        let mut starts = schedules::read(&details, zone, now);
+        let mut used = Vec::new();
+        let mut missing = Vec::new();
+
+        for skill in distinct(routine.skills) {
+            let skill = line(&cleaner.clean(&skill, &place), MAX_QUOTE);
+
+            match names.get(&skill) {
+                Some(name) => used.push(name.clone()),
+                None => missing.push(skill),
+            }
+        }
+
+        if !missing.is_empty() {
+            let skills = listed(missing, cleaner, &place);
+            starts
+                .to_do
+                .push(format!("It used skills that don’t come over: {skills}."));
+        }
 
         found.push(NewRoutine {
             id: format!("{id}.r{}", found.len()),
@@ -434,10 +596,9 @@ fn routines(
             when: starts.when.into_iter().collect(),
             webhook: starts.webhook,
             github: starts.github,
-            skills: used,
+            skills: distinct(used),
             to_do: starts.to_do,
         });
-        known.push(routine);
     }
 
     found
@@ -445,14 +606,16 @@ fn routines(
 
 /// The groups, with their members by the IDs they get here.
 fn place(groups: &[raw::Group], bots: &[raw::Bot], cleaner: &mut Cleaner) -> Vec<NewGroup> {
-    let position = |member: &str| {
-        let by_id = bots.iter().position(|bot| bot.id == member);
+    let mut by_id = HashMap::new();
+    let mut by_name = HashMap::new();
 
-        by_id.or_else(|| {
-            bots.iter()
-                .position(|bot| bot.name.to_lowercase() == member.to_lowercase())
-        })
-    };
+    for (index, bot) in bots.iter().enumerate() {
+        if !bot.id.is_empty() {
+            by_id.entry(bot.id.as_str()).or_insert(index);
+        }
+
+        by_name.entry(bot.name.to_lowercase()).or_insert(index);
+    }
 
     groups
         .iter()
@@ -462,21 +625,24 @@ fn place(groups: &[raw::Group], bots: &[raw::Bot], cleaner: &mut Cleaner) -> Vec
             let mut missing = HashSet::new();
 
             for member in &group.members {
-                match position(member) {
-                    Some(bot) if !members.contains(&format!("b{bot}")) => members.push(format!("b{bot}")),
-                    Some(_) => {}
+                let bot = by_id
+                    .get(member.as_str())
+                    .or_else(|| by_name.get(&member.to_lowercase()));
+
+                match bot {
+                    Some(bot) => members.push(format!("b{bot}")),
                     None => {
                         missing.insert(member);
                     }
                 }
             }
 
-            let name = line(&cleaner.clean(&group.name, ""), MAX_NAME);
+            let name = line(&cleaner.clean(&group.name, "the name of a group"), MAX_NAME);
 
             NewGroup {
                 id: format!("g{index}"),
                 name: if name.is_empty() { "Unnamed".to_owned() } else { name },
-                members,
+                members: distinct(members),
                 missing: missing.len(),
             }
         })
@@ -484,35 +650,42 @@ fn place(groups: &[raw::Group], bots: &[raw::Bot], cleaner: &mut Cleaner) -> Vec
 }
 
 /// Each app once, with where it is if that's an address on the internet.
-fn apps(apps: &[(String, String)], cleaner: &mut Cleaner) -> Vec<String> {
-    let mut found = Vec::new();
+fn apps(apps: Vec<(String, String)>, cleaner: &mut Cleaner, left_out: &mut Vec<String>) -> Vec<String> {
+    let mut apps = distinct(apps);
+    let more = apps.len().saturating_sub(MAX_LINES);
+    apps.truncate(MAX_LINES);
 
-    for (name, address) in apps {
-        let name = line(&cleaner.clean(name, "the name of an app"), MAX_NAME);
+    if more > 0 {
+        left_out.push(format!("The names of {more} more apps."));
+    }
+
+    let named = apps.iter().map(|(name, address)| {
+        let name = cleaner.line(name, "the name of an app", MAX_NAME);
         // Anything else in the address may be a key...
         let host = url::Url::parse(address)
             .ok()
             .and_then(|url| url.host_str().map(str::to_owned))
-            .map(|host| cleaner.clean(&host, ""));
-        let app = match host {
+            .map(|host| cleaner.clean(&host, "the address of an app"));
+
+        match host {
             Some(host) if name.is_empty() => host,
             Some(host) => format!("{name} ({host})"),
             None => name,
-        };
-
-        if !app.is_empty() && !found.contains(&app) {
-            found.push(app);
         }
-    }
+    });
 
-    found.truncate(MAX_SKILLS);
-
-    found
+    distinct(named.filter(|app| !app.is_empty()).collect())
 }
 
 /// A few names, and how many more there are.
-fn listed(names: &[String]) -> String {
-    let shown = names.iter().take(MAX_NAMED).cloned().collect::<Vec<_>>().join(", ");
+fn listed(names: Vec<String>, cleaner: &mut Cleaner, place: &str) -> String {
+    let names = distinct(names);
+    let shown: Vec<String> = names
+        .iter()
+        .take(MAX_NAMED)
+        .map(|name| line(&cleaner.clean(name, place), MAX_NAME))
+        .collect();
+    let shown = shown.join(", ");
 
     match names.len().saturating_sub(MAX_NAMED) {
         0 => shown,

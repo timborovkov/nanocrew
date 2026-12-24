@@ -13,11 +13,69 @@ const VERSION: f64 = 1.0;
 
 type Fields = Map<String, Value>;
 
-/// Whether a text begins like an export, even when the rest of it is broken.
-pub fn looks_like_one(text: &str) -> bool {
-    let start: String = text.chars().take(300).filter(|char| !char.is_whitespace()).collect();
+/// Everything we know of a bot, a skill and a routine. Whatever else there is gets named, so nobody thinks
+/// it came along.
+const BOT_FIELDS: &[&[&str]] = &[
+    ID,
+    &["name"],
+    TITLE,
+    DESCRIPTION,
+    INSTRUCTIONS,
+    MEMORIES,
+    SKILLS,
+    ROUTINES,
+    APPS,
+    FILES,
+];
+const SKILL_FIELDS: &[&[&str]] = &[ID, NAME, SUMMARY, STEPS];
+const ROUTINE_FIELDS: &[&[&str]] = &[ID, NAME, TASK, TRIGGER, CRON, SAID, TIMEZONE, SKILLS, DETAILS, STATE];
 
-    start.contains(FORMAT) || start.contains("\"bots\":[") || start.contains("\"export_id\":")
+const ID: &[&str] = &["export_id", "exportId", "id"];
+const NAME: &[&str] = &["name", "title"];
+const TITLE: &[&str] = &["title", "role"];
+const DESCRIPTION: &[&str] = &["description", "summary", "purpose"];
+const INSTRUCTIONS: &[&str] = &[
+    "instructions",
+    "soul",
+    "systemPrompt",
+    "system_prompt",
+    "prompt",
+    "persona",
+    "rules",
+    "standing_rules",
+    "standingRules",
+    "guidelines",
+];
+const MEMORIES: &[&str] = &["memories", "memory", "user_facts", "userFacts"];
+const SKILLS: &[&str] = &["skills"];
+const ROUTINES: &[&str] = &["routines"];
+const APPS: &[&str] = &["apps", "plugins", "integrations"];
+const FILES: &[&str] = &["workspace_files", "workspaceFiles", "files"];
+const SUMMARY: &[&str] = &["description", "summary"];
+const STEPS: &[&str] = &["instructions", "steps", "body", "content", "text"];
+const TASK: &[&str] = &["instruction", "prompt", "instructions", "task"];
+const TRIGGER: &[&str] = &["trigger"];
+const CRON: &[&str] = &["schedule_cron", "cron", "cronExpression"];
+const SAID: &[&str] = &["schedule_text", "schedule", "when"];
+const TIMEZONE: &[&str] = &["timezone", "timeZone", "tz"];
+const DETAILS: &[&str] = &["trigger_details", "triggerDetails", "details"];
+/// Every routine comes over paused, whatever it was.
+const STATE: &[&str] = &["enabled", "active", "paused", "status"];
+
+/// Whether a text begins like an export or a bot, even when the rest of it is broken.
+pub fn looks_like_one(text: &str) -> bool {
+    let start: String = text.chars().take(2_000).filter(|char| !char.is_whitespace()).collect();
+    let own = [
+        "export_id",
+        "bots",
+        "instructions",
+        "memories",
+        "user_facts",
+        "skills",
+        "routines",
+    ];
+
+    start.contains(FORMAT) || own.iter().any(|field| start.contains(&format!("\"{field}\":")))
 }
 
 pub fn is_newer(value: &Value) -> bool {
@@ -34,7 +92,7 @@ pub fn is_export(value: &Value) -> bool {
     is_ours
         && ["bots", "groups"]
             .iter()
-            .any(|list| value.get(list).is_some_and(Value::is_array))
+            .any(|list| value.get(list).is_some_and(|list| list.is_array() || list.is_object()))
 }
 
 /// One bot without anything around it. A skill has a name and instructions as well, so that isn't enough.
@@ -45,102 +103,177 @@ pub fn is_bot(value: &Value) -> bool {
 }
 
 pub fn bots(export: &Value) -> impl Iterator<Item = Bot> {
-    objects(export.get("bots")).map(bot)
+    items(export.get("bots"))
+        .into_iter()
+        .map(|(name, value)| bot(name, value))
 }
 
 pub fn groups(export: &Value) -> impl Iterator<Item = Group> {
-    objects(export.get("groups")).map(|group| Group {
-        id: first(group, &["export_id", "exportId", "id"]),
-        name: first(group, &["name", "title"]),
-        members: texts(
-            group,
-            &["members", "member_ids", "memberIds", "bot_ids", "botIds", "bots"],
-            &["export_id", "exportId", "bot_id", "botId", "id", "name"],
-        ),
+    items(export.get("groups")).into_iter().map(|(name, value)| {
+        let group = fields(name, value);
+
+        Group {
+            id: first(&group, ID),
+            name: first(&group, NAME),
+            members: named(
+                &group,
+                &["members", "member_ids", "memberIds", "bot_ids", "botIds", "bots"],
+                &["export_id", "exportId", "bot_id", "botId", "id", "name"],
+            ),
+        }
     })
 }
 
-fn bot(bot: &Fields) -> Bot {
+fn bot(name: Option<&str>, value: &Value) -> Bot {
+    let bot = &fields(name, value);
+
     Bot {
-        id: first(bot, &["export_id", "exportId", "id"]),
+        id: first(bot, ID),
         name: first(bot, &["name"]),
-        title: first(bot, &["title", "role"]),
-        description: first(bot, &["description"]),
-        instructions: first(bot, &["instructions", "soul", "systemPrompt", "system_prompt"]),
-        memories: texts(
-            bot,
-            &["memories", "memory", "user_facts", "userFacts"],
-            &["text", "content", "memory", "fact", "value"],
-        ),
-        skills: objects(bot.get("skills"))
-            .map(|skill| Skill {
-                name: first(skill, &["name", "title"]),
-                description: first(skill, &["description", "summary"]),
-                steps: first(skill, &["instructions", "body", "content", "text"]),
-            })
-            .chain(names(bot, &["skills"]).map(|name| Skill {
-                name,
-                ..Skill::default()
-            }))
+        title: first(bot, TITLE),
+        descriptions: every(bot, DESCRIPTION),
+        instructions: every(bot, INSTRUCTIONS),
+        memories: MEMORIES
+            .iter()
+            .flat_map(|list| items(bot.get(*list)))
+            .map(|(name, value)| memory(name, value))
+            .filter(|memory| !memory.is_empty())
             .collect(),
-        routines: objects(bot.get("routines")).map(routine).collect(),
-        apps: objects(bot.get("apps"))
-            .chain(objects(bot.get("plugins")))
-            .chain(objects(bot.get("integrations")))
-            .map(|app| {
+        skills: items(bot.get("skills"))
+            .into_iter()
+            .map(|(name, value)| {
+                let skill = &fields(name, value);
+
+                Skill {
+                    name: first(skill, NAME),
+                    description: first(skill, SUMMARY),
+                    steps: every(skill, STEPS).join("\n\n"),
+                    unknown: unknown(skill, SKILL_FIELDS),
+                }
+            })
+            .collect(),
+        routines: items(bot.get("routines"))
+            .into_iter()
+            .map(|(name, value)| routine(&fields(name, value)))
+            .collect(),
+        apps: APPS
+            .iter()
+            .flat_map(|list| items(bot.get(*list)))
+            .map(|(name, value)| {
+                let app = &fields(name, value);
+
                 (
                     first(app, &["name", "label", "id", "slug"]),
                     first(app, &["mcp_url", "mcpUrl", "url"]),
                 )
             })
-            .chain(names(bot, &["apps", "plugins", "integrations"]).map(|name| (name, String::new())))
             .collect(),
-        files: texts(
-            bot,
-            &["workspace_files", "workspaceFiles", "files"],
-            &["path", "name", "archive_path"],
-        ),
+        files: named(bot, FILES, &["path", "name", "archive_path"]),
+        unknown: unknown(bot, BOT_FIELDS),
     }
 }
 
 fn routine(routine: &Fields) -> Routine {
     Routine {
-        name: first(routine, &["name", "title"]),
-        instruction: first(routine, &["instruction", "prompt", "instructions", "task"]),
-        trigger: first(routine, &["trigger"]).to_lowercase(),
-        cron: first(routine, &["schedule_cron", "cron", "cronExpression"]),
-        said: first(routine, &["schedule_text", "schedule", "when"]),
-        timezone: first(routine, &["timezone", "timeZone", "tz"]),
-        skills: texts(routine, &["skills"], &["name"]),
-        details: first(routine, &["trigger_details", "details"]),
+        name: first(routine, NAME),
+        instruction: every(routine, TASK).join("\n\n"),
+        trigger: first(routine, TRIGGER).to_lowercase(),
+        cron: first(routine, CRON),
+        said: first(routine, SAID),
+        timezone: first(routine, TIMEZONE),
+        skills: named(routine, SKILLS, &["name"]),
+        details: first(routine, DETAILS),
+        unknown: unknown(routine, ROUTINE_FIELDS),
     }
 }
 
-fn objects(list: Option<&Value>) -> impl Iterator<Item = &Fields> {
-    list.and_then(Value::as_array)
+/// One thing it remembers, with everything that was said about it.
+fn memory(name: Option<&str>, value: &Value) -> String {
+    let Some(memory) = value.as_object() else {
+        return [name.map(str::to_owned), words(value)]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(": ");
+    };
+    let own = ["text", "content", "memory", "fact", "value"];
+    let labels = ["title", "name", "key", "topic"];
+    let label = name.map(str::to_owned).unwrap_or_else(|| first(memory, &labels));
+    let text = every(memory, &own).join("\n");
+    let rest: Vec<String> = memory
+        .iter()
+        .filter(|(field, _)| {
+            ![&own[..], &labels, ID]
+                .iter()
+                .any(|known| known.contains(&field.as_str()))
+        })
+        .filter_map(|(field, value)| Some(format!("{field}: {}", words(value)?)))
+        .collect();
+    let text = [label, text]
         .into_iter()
-        .flatten()
-        .filter_map(Value::as_object)
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(": ");
+
+    match (text.is_empty(), rest.is_empty()) {
+        (_, true) => text,
+        (true, false) => rest.join(", "),
+        (false, false) => format!("{text} ({})", rest.join(", ")),
+    }
 }
 
-/// What's in some lists as plain text.
-fn names<'a>(fields: &'a Fields, lists: &'a [&str]) -> impl Iterator<Item = String> + 'a {
-    lists
-        .iter()
-        .filter_map(|list| fields.get(*list)?.as_array())
-        .flatten()
-        .filter_map(text)
+/// What's in a list, or in an object that stands for one, with the name each has in there.
+fn items(value: Option<&Value>) -> Vec<(Option<&str>, &Value)> {
+    match value {
+        Some(Value::Array(list)) => list
+            .iter()
+            .filter(|value| !is_empty(value))
+            .map(|value| (None, value))
+            .collect(),
+        Some(Value::Object(one)) if one.contains_key("name") || one.contains_key("text") => {
+            value.map(|value| (None, value)).into_iter().collect()
+        }
+        Some(Value::Object(list)) => list
+            .iter()
+            .filter(|(_, value)| !is_empty(value))
+            .map(|(name, value)| (Some(name.as_str()), value))
+            .collect(),
+        Some(value) if !is_empty(value) => vec![(None, value)],
+        _ => Vec::new(),
+    }
 }
 
-/// Everything in some lists, whether it's a text or an object that has one.
-fn texts(fields: &Fields, lists: &[&str], inside: &[&str]) -> Vec<String> {
+/// The fields of one thing. If there's only a text, that's its name, or what it says if it has one already.
+fn fields(name: Option<&str>, value: &Value) -> Fields {
+    let mut fields = value.as_object().cloned().unwrap_or_default();
+
+    match (name, words(value).filter(|_| !value.is_object())) {
+        (Some(name), text) => {
+            fields.entry("name").or_insert_with(|| name.into());
+
+            if let Some(text) = text {
+                fields.insert("instructions".to_owned(), text.into());
+            }
+        }
+        (None, Some(text)) => {
+            fields.insert("name".to_owned(), text.into());
+        }
+        (None, None) => {}
+    }
+
+    fields
+}
+
+/// Everything in some lists, by what it's called there.
+fn named(fields: &Fields, lists: &[&str], inside: &[&str]) -> Vec<String> {
     lists
         .iter()
-        .filter_map(|list| fields.get(*list)?.as_array())
-        .flatten()
-        .filter_map(|item| match item.as_object() {
-            Some(item) => Some(first(item, inside)).filter(|text| !text.is_empty()),
-            None => text(item),
+        .flat_map(|list| items(fields.get(*list)))
+        .filter_map(|(name, value)| match value.as_object() {
+            Some(item) => Some(first(item, inside))
+                .filter(|text| !text.is_empty())
+                .or_else(|| name.map(str::to_owned)),
+            None => words(value),
         })
         .collect()
 }
@@ -149,15 +282,47 @@ fn texts(fields: &Fields, lists: &[&str], inside: &[&str]) -> Vec<String> {
 fn first(fields: &Fields, names: &[&str]) -> String {
     names
         .iter()
-        .find_map(|name| text(fields.get(*name)?))
+        .find_map(|name| words(fields.get(*name)?))
         .unwrap_or_default()
 }
 
-fn text(value: &Value) -> Option<String> {
+/// What each of some fields says.
+fn every(fields: &Fields, names: &[&str]) -> Vec<String> {
+    names.iter().filter_map(|name| words(fields.get(*name)?)).collect()
+}
+
+/// The names of the fields that say something and that nothing here reads.
+fn unknown(fields: &Fields, known: &[&[&str]]) -> Vec<String> {
+    fields
+        .iter()
+        .filter(|(name, value)| !is_empty(value) && !known.iter().any(|names| names.contains(&name.as_str())))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+fn is_empty(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => true,
+        Value::String(text) => text.trim().is_empty(),
+        Value::Array(list) => list.iter().all(is_empty),
+        Value::Object(fields) => fields.values().all(is_empty),
+        _ => false,
+    }
+}
+
+/// Whatever something says, as text.
+fn words(value: &Value) -> Option<String> {
     let text = match value {
-        Value::String(text) => text.trim().to_owned(),
+        Value::Null => return None,
+        Value::Bool(value) => value.to_string(),
         Value::Number(number) => number.to_string(),
-        _ => return None,
+        Value::String(text) => text.trim().to_owned(),
+        Value::Array(list) => list.iter().filter_map(words).collect::<Vec<_>>().join("\n"),
+        Value::Object(fields) => fields
+            .iter()
+            .filter_map(|(name, value)| Some(format!("{name}: {}", words(value)?)))
+            .collect::<Vec<_>>()
+            .join("\n"),
     };
 
     (!text.is_empty()).then_some(text)

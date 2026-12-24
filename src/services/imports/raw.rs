@@ -5,24 +5,28 @@ pub struct Bot {
     pub id: String,
     pub name: String,
     pub title: String,
-    pub description: String,
-    pub instructions: String,
+    /// In parts, if there are more of them.
+    pub descriptions: Vec<String>,
+    pub instructions: Vec<String>,
     pub memories: Vec<String>,
     pub skills: Vec<Skill>,
     pub routines: Vec<Routine>,
     /// The name and address of each app it was connected to.
     pub apps: Vec<(String, String)>,
     pub files: Vec<String>,
+    /// The names of fields that nothing here reads.
+    pub unknown: Vec<String>,
 }
 
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Default, Eq, Hash, PartialEq)]
 pub struct Skill {
     pub name: String,
     pub description: String,
     pub steps: String,
+    pub unknown: Vec<String>,
 }
 
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Default, Eq, Hash, PartialEq)]
 pub struct Routine {
     pub name: String,
     pub instruction: String,
@@ -35,6 +39,7 @@ pub struct Routine {
     pub skills: Vec<String>,
     /// What else there is to know about what starts it.
     pub details: String,
+    pub unknown: Vec<String>,
 }
 
 #[derive(Default)]
@@ -51,30 +56,19 @@ impl Bot {
     }
 
     pub fn add(&mut self, part: Self) {
-        for (mine, more) in [
-            (&mut self.instructions, part.instructions),
-            (&mut self.description, part.description),
-        ] {
-            if mine.contains(&more) {
-                continue;
-            }
-
-            if more.contains(mine.as_str()) {
-                *mine = more;
-            } else {
-                mine.push_str("\n\n");
-                mine.push_str(&more);
-            }
-        }
-
         if self.title.is_empty() {
             self.title = part.title;
+        } else if self.title != part.title {
+            self.descriptions.push(part.title);
         }
 
+        self.descriptions.extend(part.descriptions);
+        self.instructions.extend(part.instructions);
         self.memories.extend(part.memories);
         self.skills.extend(part.skills);
         self.routines.extend(part.routines);
         self.apps.extend(part.apps);
         self.files.extend(part.files);
+        self.unknown.extend(part.unknown);
     }
 }
