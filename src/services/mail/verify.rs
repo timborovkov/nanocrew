@@ -1410,6 +1410,9 @@ mod tests {
             "The price is what it was before, and it's =20\r\n",
             "The price=20\r\n",
             "It's a=3D1 and not a=1\r\n",
+            "wait while n !=20\r\n",
+            "pay EUR 1,=20\r\n",
+            "> F=C3=BCr die Reise w=C3=A4re das alles noch viel zu teuer, sagt Bo, und =\r\nNo\r\nsend it tomorrow\r\n",
             // Words that nobody could read...
             "=E5=88=A0=E9=99=A4\r\n",
             "=D1=83=D0=B4.=D0=B0=D0=BB.=D0=B8=D1=82=D1=8C\r\n",
@@ -1909,6 +1912,17 @@ mod tests {
                 "Hi <a href='https://example.org/x'></a>",
                 false,
             ),
+            (
+                "Hi <https://example.org/x>",
+                "Hi<!-- <a href='https://example.org/x'></a> -->",
+                false,
+            ),
+            (
+                "Hi <https://example.org/x>",
+                "<p class='https://example.org/x'>Hi",
+                false,
+            ),
+            ("[image: no] Hi", "<p class='no' style='a:no'>Hi", false),
             ("[our bank](https://evil.example/)", "our bank", false),
             ("10) 000 EUR", "000 EUR", false),
             ("1) 000 EUR", "000 EUR", false),

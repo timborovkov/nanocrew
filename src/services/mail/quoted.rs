@@ -17,6 +17,9 @@ use crate::services::hidden::has_hidden;
 const MAX_LINE: usize = 76;
 const MIN_LINE: usize = 70;
 
+/// Below this nobody would break it, however long the next word is.
+const MIN_BROKEN: usize = 56;
+
 /// How many encoded letters may be next to each other, such as in `größer` or `créée`.
 const MAX_LETTERS: usize = 2;
 
@@ -37,7 +40,14 @@ pub(super) fn certain_text(body: &[u8]) -> Option<String> {
 
         match line.strip_suffix('=') {
             Some(start) => {
-                if !goes_on(start, lines.peek()?) {
+                // After a quote the next line can be the sender's own again, so it can't be joined...
+                let is_quote = if is_broken {
+                    text[start_of_line..].trim_ascii_start().starts_with(b">")
+                } else {
+                    start.trim_start().starts_with('>')
+                };
+
+                if is_quote || !goes_on(start, lines.peek()?) {
                     return None;
                 }
 
@@ -45,10 +55,7 @@ pub(super) fn certain_text(body: &[u8]) -> Option<String> {
                 is_broken = true;
             }
             None => {
-                // After the end of a sentence nobody means a number by it...
-                let is_space = line
-                    .strip_suffix("=20")
-                    .filter(|line| line.ends_with(['.', ',', '!', '?']));
+                let is_space = line.strip_suffix("=20").filter(|line| ends_words(line));
                 decode(is_space.unwrap_or(line), &mut text)?;
                 text.extend_from_slice(if is_space.is_some() { b" \r\n" } else { b"\r\n" });
 
@@ -102,18 +109,36 @@ fn decode(line: &str, text: &mut Vec<u8>) -> Option<()> {
 /// that joins nothing but words.
 fn goes_on(start: &str, next: &str) -> bool {
     let next = next.strip_suffix('=').unwrap_or(next);
-    let first = next.split(' ').next().unwrap_or_default();
+    let after_space = next.strip_prefix(' ');
+    let first = after_space.unwrap_or(next).split(' ').next().unwrap_or_default();
     let length = start.len() + 1;
+
+    // Before a number, or a mark that begins a line, it could be someone's own...
+    if !is_words(first) {
+        return false;
+    }
 
     // Between two words...
     if let Some(start) = start.strip_suffix(' ') {
-        return length + first.len() >= MIN_LINE && is_words(last_word(start)) && is_words(first);
+        return after_space.is_none()
+            && length >= MIN_BROKEN
+            && length + first.len() >= MIN_LINE
+            && is_words(last_word(start));
     }
 
     // Or because there's no room for another letter, which takes more of it if it's encoded...
     let has_no_room = length == MAX_LINE || next.starts_with('=') && length > MAX_LINE - 6;
 
-    has_no_room && is_words(last_word(start)) && (first.is_empty() && next.starts_with(' ') || is_words(first))
+    has_no_room && is_words(last_word(start))
+}
+
+/// Whether words end here, so a `=20` after it can't be a number: it's neither an amount nor a formula.
+fn ends_words(line: &str) -> bool {
+    line.strip_suffix(['.', ',', '?']).is_some_and(|line| {
+        let is_encoded = line.len() >= 3 && line.as_bytes()[line.len() - 3] == b'=';
+
+        is_encoded || line.ends_with(|char: char| char.is_ascii_alphabetic())
+    })
 }
 
 fn last_word(text: &str) -> &str {
@@ -171,13 +196,16 @@ fn is_readable(word: &str) -> bool {
                 .all(|encoded| encoded.chars().count() <= MAX_LETTERS)
 }
 
-/// A Latin letter with an accent, or one like `ß` and `œ`.
+/// A letter that languages written like German, French or Polish have besides the usual ones. Some others
+/// look just like a usual one, such as `ı`.
 fn is_accented(char: char) -> bool {
-    matches!(char, 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ſ' | 'Ș'..='ț' | 'ẞ')
+    "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜÝàáâãäåæçèéêëìíîïñòóôõöøùúûüýÿßẞŒœŸ".contains(char)
+        || "ĄąĆćĘęŃńŚśŹźŻżČčĎďĚěŇňŘřŠšŤťŮůŽžŐőŰűȘșȚț".contains(char)
 }
 
 fn is_common_sign(char: char) -> bool {
-    // Spaces that keep a line together, quotes, dashes and a few more...
+    // Spaces that keep a line together, quotes, dashes and a few more. Some do say something, such as
+    // `=C2=A3500`, which reads as £500. But nobody writes that and means something else...
     matches!(
         char,
         '\u{a0}' | '\u{202f}' | '«' | '»' | '‹' | '›' | '‘'..='‟' | '–' | '—' | '…' | '•' | '€' | '£' | '§' | '°'
@@ -205,6 +233,13 @@ mod tests {
             "",
             "Hi\r\n",
             "a = b\r\n",
+            // Someone's own numbers...
+            "F=C3=BCr n !=20\r\n",
+            "F=C3=BCr EUR 1,=20\r\n",
+            "F=C3=BCr n=20\r\n",
+            // Letters that look like others...
+            "na=C4=B1ve\r\n",
+            "=C5=BFa\r\n",
             // No program writes it like that...
             "=e2=80=99\r\n",
             "Gr=FC=DFe\r\n",
@@ -229,6 +264,10 @@ mod tests {
         for (end, next, goes_on) in [
             (" mie=", "ten, bitte", true),
             (" mieten=", " und", true),
+            (" mieten=", " -5 EUR", false),
+            (" mieten=", " 000 EUR", false),
+            (" mieten=", " > dann", false),
+            (" mieten=", "  dann", false),
             (" gro=", "=C3=9F", true),
             (" und =", "dann", true),
             (" (und =", "\"dann\"", true),
@@ -246,6 +285,15 @@ mod tests {
             let text = format!("{}\r\n{next} =C3=BCb\r\n", line(end));
             assert_eq!(certain_text(text.as_bytes()).is_some(), goes_on, "{text}");
         }
+
+        // The one after a quote can be the sender's own...
+        for start in ["> F=C3=BCr", "  >F=C3=BCr"] {
+            let text = format!("{start}{} und =\r\nNo\r\n", &" ab".repeat(30)[..60]);
+            assert_eq!(certain_text(text.as_bytes()), None, "{text}");
+        }
+
+        let text = format!("F=C3=BCr{} =\r\n{}\r\n", &" ab".repeat(30)[..30], "sehr".repeat(9));
+        assert_eq!(certain_text(text.as_bytes()), None, "{text}");
 
         // Someone's own line is shorter, or happens to be as long...
         for length in [30, 60, 74] {

@@ -15,7 +15,7 @@ const MAX_LONG: usize = 2_100;
 /// `html` is what `page_text::read_plainly` makes of `source`.
 pub(super) fn say_the_same(plain: &str, html: &str, source: &str) -> bool {
     // Links are written with it there...
-    let source = source.replace("&amp;", "&");
+    let source = without_comments(source).replace("&amp;", "&");
     let mut wanted = pieces(html).peekable();
 
     for piece in pieces(plain) {
@@ -62,10 +62,38 @@ impl What {
                 let after = &source[at + whole.len()..];
                 let after = after.strip_prefix('/').unwrap_or(after);
 
-                (after.is_empty() || after.starts_with(is_end))
-                    && source[..at].ends_with(|char: char| is_end(char) || matches!(char, '=' | ':'))
+                (after.is_empty() || after.starts_with(is_end)) && names_it(&source[..at])
             })
     }
+}
+
+/// Whether what comes next in HTML is a link, or a picture's address or description.
+fn names_it(before: &str) -> bool {
+    let before = before.strip_suffix("mailto:").unwrap_or(before);
+    let before = before.strip_suffix("cid:").unwrap_or(before);
+    let before = before.strip_suffix(['"', '\'']).unwrap_or(before);
+
+    before
+        .strip_suffix('=')
+        .and_then(|before| before.rsplit(char::is_whitespace).next())
+        .is_some_and(|name| {
+            ["href", "src", "alt"]
+                .iter()
+                .any(|other| name.eq_ignore_ascii_case(other))
+        })
+}
+
+fn without_comments(source: &str) -> String {
+    let mut kept = String::with_capacity(source.len());
+    let mut rest = source;
+
+    while let Some((before, comment)) = rest.split_once("<!--") {
+        kept.push_str(before);
+        rest = comment.split_once("-->").map_or("", |(_, after)| after);
+    }
+
+    kept.push_str(rest);
+    kept
 }
 
 fn is_link(to: &str) -> bool {
