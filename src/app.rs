@@ -11,7 +11,9 @@ use crate::actions::{
     uploads, usage,
 };
 use crate::config::services::{Proxies, TrustedProxies};
-use crate::http::middleware::{HandleInertiaRequests, encrypt_history, guard_shared_pages, refuse_nanos_browser};
+use crate::http::middleware::{
+    HandleInertiaRequests, encrypt_history, guard_shared_pages, limit_permissions, refuse_nanos_browser,
+};
 use crate::models::User;
 use crate::routes;
 use crate::services::addresses;
@@ -153,6 +155,7 @@ pub fn configure() -> ApplicationBuilder {
 
             middleware.web(|web| {
                 web.prepend(refuse_nanos_browser);
+                web.append(limit_permissions);
                 web.append(guard_shared_pages);
                 web.append(inertia::middleware(HandleInertiaRequests));
                 web.append(encrypt_history);

@@ -11,6 +11,7 @@
 ## Use it
 
 - [What you can do with your nanos](using.md)
+- [Speak to your nanos](voice.md)
 - [Telegram](telegram.md)
 - [Notifications](notifications.md)
 - [Share a space with others](sharing.md)

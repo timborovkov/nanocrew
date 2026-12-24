@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 
+import { forgetDictation } from '@/lib/dictation';
 import { forgetDrafts } from '@/lib/drafts';
 import { keep, kept } from '@/lib/kept';
 
@@ -61,6 +62,7 @@ export function guardGoingBack(): boolean {
         if (!wentBack && isNewHere(first, theirs())) {
             router.clearHistory();
             forgetDrafts();
+            forgetDictation();
         }
 
         if (!wentBack) {
@@ -87,6 +89,7 @@ export function guardGoingBack(): boolean {
         if (isNewHere(person, theirs())) {
             page.clearHistory = true;
             forgetDrafts();
+            forgetDictation();
         }
 
         remember(person);

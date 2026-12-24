@@ -10,6 +10,7 @@ import {
     startSending,
     subscribe,
 } from '@/lib/drafts';
+import type { MessageDraft } from '@/lib/drafts';
 import { choose, fileCount, MAX_FILES, pick, release, shrink } from '@/lib/files';
 import type { Picked } from '@/lib/files';
 import { keepMentions } from '@/lib/mentions';
@@ -63,8 +64,7 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
         };
     }, [chat]);
 
-    const isEmpty = draft.text.trim() === '' && draft.picks.length === 0;
-    const canSend = !isEmpty && !draft.sending && draft.preparing === 0;
+    const canSend = isReady(draft);
 
     async function add(files: File[]) {
         changeDraft(chat, ({ preparing }) => ({ preparing: preparing + 1 }));
@@ -96,11 +96,14 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
     }
 
     function send() {
-        if (!canSend) {
+        // Words can have been put in since this was drawn...
+        const latest = read();
+
+        if (!isReady(latest)) {
             return;
         }
 
-        const problem = whyTooMuch(draft);
+        const problem = whyTooMuch(latest);
 
         if (problem) {
             changeDraft(chat, () => ({ problem }));
@@ -131,6 +134,10 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
         reply: (answers) => changeDraft(chat, () => ({ answers, problem: undefined })),
         send,
     };
+}
+
+function isReady({ text, picks, sending, preparing }: MessageDraft): boolean {
+    return (text.trim() !== '' || picks.length > 0) && !sending && preparing === 0;
 }
 
 /** A message that came back may be more than one can hold, together with what was added since. */

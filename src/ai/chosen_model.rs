@@ -128,7 +128,7 @@ impl ChosenModel {
         // A check is one request that nothing follows, so there's nothing to gain...
         let prompt = match purpose {
             Purpose::Work => self.caching().ask(prompt),
-            Purpose::Check => prompt,
+            Purpose::Check | Purpose::Listen => prompt,
         };
 
         match &self.connected {
@@ -238,7 +238,7 @@ pub async fn access(connection: &ModelConnection) -> laravel::Result<Result<Acce
 }
 
 /// Whether someone may use the server's own model: the person who set it up, and others if it's shared.
-async fn may_use_server(person: Person) -> laravel::Result<bool> {
+pub async fn may_use_server(person: Person) -> laravel::Result<bool> {
     Ok(laravel::config().section::<Registration>().shares_model || User::runs_install(person.id()).await?)
 }
 

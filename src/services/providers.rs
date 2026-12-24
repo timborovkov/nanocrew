@@ -12,7 +12,7 @@ use crate::models::{ListedModel, Provider};
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
 use crate::services::chatgpt::{self, Account};
 
-const OPENROUTER: &str = "https://openrouter.ai/api/v1";
+pub const OPENROUTER: &str = "https://openrouter.ai/api/v1";
 
 /// OpenRouter lists hundreds of models in about a megabyte.
 const MAX_LIST_BYTES: usize = 8 * 1024 * 1024;
@@ -226,18 +226,29 @@ impl Access {
     }
 
     fn list_url(&self) -> String {
+        let base = self.base();
+
         match self.provider {
-            Provider::Anthropic => format!("{}/models?limit=1000", Anthropic::default().base_url),
-            Provider::OpenAi => format!("{}/models", OpenAi::default().base_url),
-            Provider::ChatGpt => format!("{}/models", chatgpt::API),
-            Provider::Gemini => format!("{}/models?pageSize=1000", Gemini::default().base_url),
-            Provider::Xai => format!("{}/models", Xai::default().base_url),
-            Provider::OpenRouter => format!("{OPENROUTER}/models"),
-            Provider::Compatible => format!("{}/models", self.server()),
+            Provider::Anthropic => format!("{base}/models?limit=1000"),
+            Provider::Gemini => format!("{base}/models?pageSize=1000"),
+            _ => format!("{base}/models"),
         }
     }
 
-    fn sign(&self, request: PendingRequest) -> PendingRequest {
+    /// Where the provider's API is.
+    pub fn base(&self) -> String {
+        match self.provider {
+            Provider::Anthropic => Anthropic::default().base_url,
+            Provider::OpenAi => OpenAi::default().base_url,
+            Provider::ChatGpt => chatgpt::API.to_owned(),
+            Provider::Gemini => Gemini::default().base_url,
+            Provider::Xai => Xai::default().base_url,
+            Provider::OpenRouter => OPENROUTER.to_owned(),
+            Provider::Compatible => self.server().to_owned(),
+        }
+    }
+
+    pub fn sign(&self, request: PendingRequest) -> PendingRequest {
         let request = match &self.address {
             Some(address) => {
                 let (name, value) = address.guard();

@@ -24,6 +24,7 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { forgetDictation } from '@/lib/dictation';
 import { forgetDrafts } from '@/lib/drafts';
 import { shortTime } from '@/lib/time';
 import type { Archived, ListedGroup, Member, SharedProps, Status } from '@/lib/types';
@@ -108,7 +109,10 @@ export default function Sidebar({ className }: { className?: string }) {
                     method="post"
                     as="button"
                     aria-label="Log out"
-                    onSuccess={forgetDrafts}
+                    onSuccess={() => {
+                        forgetDrafts();
+                        forgetDictation();
+                    }}
                     className={iconLink}
                 >
                     <LogOutIcon />

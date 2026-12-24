@@ -131,7 +131,7 @@ async fn every_step_is_written_down(_app: Application) -> laravel::Result<()> {
     let records = written(2).await?;
 
     assert_eq!(records.len(), 2);
-    assert_eq!((records[0].user_id, records[0].nano_id), (user.id, nano.id));
+    assert_eq!((records[0].user_id, records[0].nano_id), (user.id, Some(nano.id)));
     assert_eq!((records[0].input_tokens, records[1].input_tokens), (100, 150));
     assert_eq!((records[0].cached_tokens, records[0].output_tokens), (60, 20));
     assert_eq!(records[0].purpose, Purpose::Work);
@@ -213,7 +213,7 @@ async fn work_counts_once_for_the_nano_that_did_it(_app: Application) -> laravel
         .map(|record| (record.input_tokens, record.nano_id, record.purpose))
         .collect();
     used.sort_unstable_by_key(|(tokens, ..)| *tokens);
-    let work = |tokens, nano: &Nano| (tokens, nano.id, Purpose::Work);
+    let work = |tokens, nano: &Nano| (tokens, Some(nano.id), Purpose::Work);
     assert_eq!(
         used,
         [

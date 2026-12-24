@@ -75,6 +75,14 @@ An address can point anywhere, also at your own network. That's why every addres
 
 Telegram may send an update twice, so what it did and that it was handled are saved together. A file can take minutes to arrive, and someone who writes "stop" can't wait for that, so files come in a tick of their own.
 
+## Voice
+
+- What listens is worked out for every recording: the model someone picked, or else the first of their connections that can. If their pick is gone, nothing listens, because the sound would go to someone they didn't choose.
+- Each recording comes with where the person was told it goes. If that has changed meanwhile, the server refuses it and nothing is sent.
+- The sound is only in memory. A provider's own error is never shown or logged, since it can repeat what was said. The debug log says how long listening took, and nothing else.
+- Models make words up when they hear nothing, so the browser doesn't send silence, and an answer without a letter or a digit counts as nothing.
+- `Permissions-Policy` keeps the microphone from shared pages and from anything a page embeds.
+
 ## Backups
 
 A backup has to be whole or not there, and a restore has to leave the old data or the new. So both prepare everything under other names first, and one rename makes it count. What's in `.restoring` and `.unfinished-…` afterwards says how far it got.
