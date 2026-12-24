@@ -155,6 +155,13 @@ export function forgetDrafts(): void {
     }
 }
 
+/** Whether files are picked in some chat, or a message is on its way. Neither lasts longer than the page. */
+export function holdsFiles(): boolean {
+    return [...drafts.values()].some(
+        ({ picks, sending, preparing }) => picks.length > 0 || sending || preparing > 0,
+    );
+}
+
 /** Let go of picked files. The text stays, and so does a message that's being sent. */
 export function leaveDraft(chat: string): void {
     readDraft(chat).picks.forEach(release);

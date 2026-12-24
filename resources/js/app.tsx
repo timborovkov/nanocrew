@@ -5,9 +5,19 @@ import AppLayout from '@/layouts/AppLayout';
 import PageLayout from '@/layouts/PageLayout';
 import SettingsLayout from '@/layouts/SettingsLayout';
 import { guardGoingBack } from '@/lib/goingBack';
+import { watchInstall } from '@/lib/install';
 import { readRefusals } from '@/lib/refusals';
+import { watchVersion } from '@/lib/updates';
+import { startWorker } from '@/lib/worker';
 
 readRefusals();
+
+// Whoever only has a link to a page isn't offered the app...
+if (!window.location.pathname.startsWith('/p/')) {
+    startWorker();
+    watchInstall();
+    watchVersion();
+}
 
 if (guardGoingBack()) {
     void createInertiaApp({

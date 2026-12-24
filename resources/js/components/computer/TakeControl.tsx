@@ -59,7 +59,7 @@ export default function TakeControl({
             <DialogTrigger render={<Button variant={variant} />}>{label}</DialogTrigger>
             <DialogContent
                 showCloseButton={false}
-                className="inset-0 flex h-dvh max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 sm:max-w-none"
+                className="inset-0 flex h-dvh max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) sm:max-w-none"
             >
                 <Controls
                     nano={nano}

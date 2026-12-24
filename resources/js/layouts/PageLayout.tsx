@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 
+import AppNotice from '@/components/AppNotice';
 import { useNoStrayDrops } from '@/lib/drops';
 import { useFeed } from '@/lib/feed';
+import { useKeyboard } from '@/lib/keyboard';
 import { useLightPrint } from '@/lib/print';
 import { useTheme } from '@/lib/theme';
 import { useDetectedTimezone } from '@/lib/timezone';
@@ -13,10 +15,14 @@ export default function PageLayout({ children }: { children: ReactNode }) {
     useNoStrayDrops();
     useDetectedTimezone();
     useLightPrint();
+    useKeyboard();
 
     return (
-        <main className="flex h-dvh overflow-hidden print:block print:h-auto print:overflow-visible">
-            {children}
-        </main>
+        <div className="app-screen print:block print:h-auto print:overflow-visible">
+            <AppNotice />
+            <main className="app-body pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) print:block print:overflow-visible">
+                {children}
+            </main>
+        </div>
     );
 }
