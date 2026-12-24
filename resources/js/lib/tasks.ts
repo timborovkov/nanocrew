@@ -57,6 +57,19 @@ export interface TaskBoard {
     total: number;
 }
 
+/** A move of whoever looks, which they can undo as long as it's the last one of that task. */
+export interface TaskMove {
+    id: number;
+    task_id: number;
+}
+
+/** Where a task goes once the saves before that are done. */
+export interface WaitingMove {
+    /** The task's. */
+    id: number;
+    status: TaskStatus;
+}
+
 export interface DeletedTask {
     id: number;
     number: number;
@@ -120,7 +133,7 @@ export type TaskEdit = Partial<{
 }>;
 
 /** What the board reads again once something was saved. */
-export const TASK_PROPS = ['board', 'task', 'deleted', 'people', 'asked'];
+export const TASK_PROPS = ['board', 'task', 'deleted', 'people', 'asked', 'moved'];
 
 /** Who did it, and for whom if that was a nano. */
 export function writerOf({ person, nano }: Written): string {
@@ -281,6 +294,16 @@ export function moveTask(board: TaskBoard, id: number, status: TaskStatus): Task
     return { ...board, columns };
 }
 
+/** The column a task will be in then. */
+export function statusOf({ id, status }: TaskCard, moves: readonly WaitingMove[]): TaskStatus {
+    return moves.findLast((move) => move.id === id)?.status ?? status;
+}
+
+/** The board as it will be once these moves are saved. */
+export function withMoves(board: TaskBoard, moves: readonly WaitingMove[]): TaskBoard {
+    return moves.reduce((next, { id, status }) => moveTask(next, id, status), board);
+}
+
 interface Named {
     id: number;
     name: string;
@@ -335,8 +358,28 @@ export function typed(draft: TextDraft | undefined, saved: string, value: string
     return { base: draft?.base ?? saved, value };
 }
 
+/** A text as the server keeps it. */
+export function asSaved(part: 'title' | 'description', text: string): string {
+    return part === 'title' ? text.trim().split(/\s+/).join(' ') : text.trim();
+}
+
 export function isChanged(draft: TextDraft | undefined, saved: string): draft is TextDraft {
     return draft !== undefined && draft.value.trim() !== saved;
+}
+
+/** What's left to save of a text once this much of it is, if they went on typing meanwhile. */
+export function sinceSaved(
+    part: 'title' | 'description',
+    draft: TextDraft | undefined,
+    saved: TextDraft | undefined,
+): TextDraft | undefined {
+    if (!draft || !saved) {
+        return draft;
+    }
+
+    return draft.value === saved.value
+        ? undefined
+        : { base: asSaved(part, saved.value), value: draft.value };
 }
 
 /** Whether someone else changed the same text since. */

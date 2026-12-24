@@ -11,7 +11,11 @@ import {
     problemOf,
     readLook,
     sayChange,
+    sinceSaved,
+    statusIn,
+    statusOf,
     typed,
+    withMoves,
     writerOf,
 } from './tasks';
 import type { TaskBoard, TaskCard, TaskChange, TaskStatus } from './tasks';
@@ -129,6 +133,17 @@ describe('what someone types', () => {
         expect(clashes(mine, 'Pay the bill')).toBe(true);
         expect(clashes(mine, 'Pay rent')).toBe(false);
     });
+
+    test('goes on from what was saved meanwhile', () => {
+        const sent = typed(undefined, 'Pay', ' Pay  rent ');
+        const next = sinceSaved('title', typed(sent, 'Pay', 'Pay rent today'), sent);
+
+        expect(sinceSaved('title', sent, sent)).toBeUndefined();
+        expect(sinceSaved('title', sent, undefined)).toBe(sent);
+        expect(next).toEqual({ base: 'Pay rent', value: 'Pay rent today' });
+        expect(clashes(next, 'Pay rent')).toBe(false);
+        expect(clashes(next, 'Pay the bill')).toBe(true);
+    });
 });
 
 describe('a card that is moved', () => {
@@ -184,6 +199,22 @@ describe('a card that is moved', () => {
         ]);
         expect(moveTask(board, 7, 'todo')).toBe(board);
         expect(moveTask(board, 99, 'done')).toBe(board);
+
+        // It goes by where it is now, whatever it was when someone picked it up...
+        expect(statusIn(moved.columns, card(7))).toBe('done');
+        expect(statusIn(moved.columns, card(99, { status: 'review' }))).toBe('review');
+
+        const waiting = [
+            { id: 7, status: 'done' },
+            { id: 8, status: 'done' },
+            { id: 7, status: 'todo' },
+        ] as const;
+        const later = withMoves(board, waiting);
+
+        expect(later.columns.map(({ tasks }) => tasks.map(({ id }) => id))).toEqual([[7], [8, 4]]);
+        expect(statusOf(card(8), waiting)).toBe('done');
+        expect(statusOf(card(7, { status: 'done' }), waiting)).toBe('todo');
+        expect(statusOf(card(9), waiting)).toBe('todo');
     });
 });
 

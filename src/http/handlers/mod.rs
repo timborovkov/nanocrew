@@ -69,6 +69,7 @@ pub mod spaces;
 pub mod starter_skills;
 pub mod stops;
 pub mod task_comments;
+pub mod task_moves;
 pub mod tasks;
 pub mod telegram;
 pub mod telegram_accounts;

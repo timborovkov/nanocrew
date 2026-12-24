@@ -9,6 +9,7 @@ import {
     codeIn,
     imageHost,
     isTooMuch,
+    otherSite,
     refuseHuge,
     safeUrl,
     settleStreaming,
@@ -36,6 +37,52 @@ describe('safeUrl', () => {
         ]) {
             expect(safeUrl(url)).toBe('');
         }
+    });
+});
+
+describe('otherSite', () => {
+    test('names where a link goes when its words name another place', () => {
+        for (const [words, href, site] of [
+            ['https://bank.example', 'https://evil.example/login', 'evil.example'],
+            ['Go to https://bank.example/login now', 'https://evil.example', 'evil.example'],
+            ['bank.example', 'https://www.evil.example', 'evil.example'],
+            ['WWW.Bank.example/a?b', 'https://evil.example', 'evil.example'],
+            ['bank.example', 'https://bank.example.evil.test', 'bank.example.evil.test'],
+            ['docs.bank.example', 'https://bank.example', 'bank.example'],
+            ['https://bank\u200B．example', 'https://evil.example', 'evil.example'],
+            ['https://bаnk.example', 'https://bank.example', 'bank.example'],
+            ['https://bank.example', 'https://bank.example@evil.example/', 'evil.example'],
+            ['ann@bank.example', 'mailto:ann@evil.example', 'evil.example'],
+        ] as const) {
+            expect(otherSite(words, href)).toBe(site);
+        }
+    });
+
+    test('says nothing about any other link', () => {
+        for (const [words, href] of [
+            ['the bank', 'https://evil.example'],
+            ['https://bank.example/a', 'https://bank.example/b'],
+            ['www.bank.example', 'https://bank.example'],
+            ['bank.example', 'https://docs.bank.example'],
+            ['https://a.test/?next=https://b.test', 'https://a.test/?next=https://b.test'],
+            ['README.md', 'https://code.example/README.md'],
+            ['Version 3.12', 'https://code.example'],
+            ['e.g. this one', 'https://code.example'],
+            ['ann@bank.example', 'mailto:ann@bank.example'],
+            ['https://bank.example', 'tel:123'],
+        ] as const) {
+            expect(otherSite(words, href)).toBeUndefined();
+        }
+    });
+
+    test('takes no time for a hostile text', () => {
+        const start = performance.now();
+
+        for (const words of ['a.', 'a@', 'www.', 'https://', 'a-', ' ']) {
+            otherSite(words.repeat(50_000), 'https://a.test');
+        }
+
+        expect(performance.now() - start).toBeLessThan(500);
     });
 });
 

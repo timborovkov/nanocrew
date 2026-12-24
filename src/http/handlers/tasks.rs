@@ -92,6 +92,7 @@ pub async fn index(
                 _ => Vec::new(),
             },
             people => boards::people(space.id).await?,
+            moved => boards::last_move(space.id, viewer.person).await?,
             // So the page can tell when an answer comes late, after someone went on to look at more...
             asked => request.full_url(),
         },

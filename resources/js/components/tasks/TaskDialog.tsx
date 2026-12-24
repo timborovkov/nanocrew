@@ -20,7 +20,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { reveal } from '@/lib/reveal';
-import { clashes, isChanged, typed } from '@/lib/tasks';
+import { clashes, isChanged, sinceSaved, typed } from '@/lib/tasks';
 import type { DoerOption, TaskDetail, TaskEntry, TextDraft } from '@/lib/tasks';
 import { useStay } from '@/lib/use-stay';
 import type { TaskSaves } from '@/lib/use-task-saves';
@@ -51,11 +51,11 @@ export default function TaskDialog({
 }: Props) {
     const { title, description, changed, isContested, setTitle, setDescription } = useTexts(task);
     const [isCommenting, setCommenting] = useState(false);
-    const [leaving, setLeaving] = useState<{ go: () => void }>();
+    const [leaving, setLeaving] = useState<Leave>();
     const hasText = Object.keys(changed).length > 0;
     const hasTyped = hasText || isCommenting;
 
-    useStay(hasTyped, (go) => setLeaving({ go }));
+    useStay(hasTyped, (go) => setLeaving({ go, action: 'Close' }));
 
     function save(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -64,11 +64,20 @@ export default function TaskDialog({
             return;
         }
 
-        saves.change(task, changed, () => {
-            // Unless they went on typing meanwhile...
-            setTitle((now) => (now?.value === title?.value ? undefined : now));
-            setDescription((now) => (now?.value === description?.value ? undefined : now));
+        saves.write(task, changed, () => {
+            setTitle((now) => sinceSaved('title', now, changed.title));
+            setDescription((now) => sinceSaved('description', now, changed.description));
         });
+    }
+
+    function remove() {
+        const go = () => actions.onDelete(task);
+
+        if (hasTyped) {
+            setLeaving({ go, action: 'Delete' });
+        } else {
+            go();
+        }
     }
 
     return (
@@ -76,7 +85,9 @@ export default function TaskDialog({
             <Dialog
                 open
                 disablePointerDismissal={hasTyped}
-                onOpenChange={() => (hasTyped ? setLeaving({ go: onClose }) : onClose())}
+                onOpenChange={() =>
+                    hasTyped ? setLeaving({ go: onClose, action: 'Close' }) : onClose()
+                }
             >
                 <DialogContent
                     initialFocus={false}
@@ -86,7 +97,13 @@ export default function TaskDialog({
                         <DialogTitle className="flex-1 pr-0 text-body-sm font-normal text-muted-foreground">
                             Task {task.number}
                         </DialogTitle>
-                        {!isGone && <TaskMenu task={task} actions={actions} className="size-7" />}
+                        {!isGone && (
+                            <TaskMenu
+                                task={task}
+                                actions={{ ...actions, onDelete: remove }}
+                                className="size-7"
+                            />
+                        )}
                     </div>
                     {isGone && (
                         <Gone hasTyped={hasTyped} onRestore={() => saves.restore(task.id)} />
@@ -190,12 +207,20 @@ export default function TaskDialog({
                 </DialogContent>
             </Dialog>
             <Leaving
-                isOpen={leaving !== undefined}
-                onStay={() => setLeaving(undefined)}
+                isOpen={leaving !== undefined && !leaving.isOver}
+                action={leaving?.action ?? 'Close'}
+                onStay={() => setLeaving(leaving && { ...leaving, isOver: true })}
                 onClose={() => leaving?.go()}
             />
         </>
     );
+}
+
+interface Leave {
+    go: () => void;
+    action: 'Close' | 'Delete';
+    /** They stay after all. It still says the same while it fades. */
+    isOver?: boolean;
 }
 
 /** What someone types over the title and description, until they save it. */
@@ -203,8 +228,8 @@ function useTexts(task: TaskDetail) {
     const [title, setTitle] = useState<TextDraft>();
     const [description, setDescription] = useState<TextDraft>();
     const changed = {
-        ...(isChanged(title, task.title) && { title: title.value }),
-        ...(isChanged(description, task.description) && { description: description.value }),
+        ...(isChanged(title, task.title) && { title }),
+        ...(isChanged(description, task.description) && { description }),
     };
     const isContested = clashes(title, task.title) || clashes(description, task.description);
 
@@ -213,23 +238,24 @@ function useTexts(task: TaskDetail) {
 
 interface LeavingProps {
     isOpen: boolean;
+    action: Leave['action'];
     onStay: () => void;
     onClose: () => void;
 }
 
-function Leaving({ isOpen, onStay, onClose }: LeavingProps) {
+function Leaving({ isOpen, action, onStay, onClose }: LeavingProps) {
     return (
         <AlertDialog open={isOpen} onOpenChange={onStay}>
             <AlertDialogContent>
                 <AlertDialogHeader>
-                    <AlertDialogTitle>Close without saving?</AlertDialogTitle>
+                    <AlertDialogTitle>{action} without saving?</AlertDialogTitle>
                     <AlertDialogDescription>
                         What you typed here isn’t saved yet.
                     </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     <AlertDialogCancel>Keep typing</AlertDialogCancel>
-                    <AlertDialogAction onClick={onClose}>Close</AlertDialogAction>
+                    <AlertDialogAction onClick={onClose}>{action}</AlertDialogAction>
                 </AlertDialogFooter>
             </AlertDialogContent>
         </AlertDialog>

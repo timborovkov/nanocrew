@@ -3,12 +3,14 @@
 use std::collections::BTreeSet;
 
 use app::actions::nanos::open_conversation;
+use app::actions::tasks::Change;
 use app::actions::{groups, invites, lists, members, spaces, tasks};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, McpServer, Memory, ModelConnection, Nano, Page,
     PagePicture, PageRevision, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run,
-    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, TaskStatus, TelegramAccount, Trigger, Upload, User,
+    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, TaskChange, TaskPart, TaskStatus, TelegramAccount,
+    Trigger, Upload, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -120,6 +122,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /tasks/{task}/restore", Members),
     ("POST /tasks/{task}/comments", Members),
     ("DELETE /comments/{task_comment}", MakerOrOwners),
+    ("DELETE /moves/{task_change}", Members),
     ("POST /pages/{page}/versions", MakerOrOwners),
     ("PUT /pages/{page}/link", MakerOrOwners),
     ("DELETE /pages/{page}/link", MakerOrOwners),
@@ -394,6 +397,22 @@ impl World {
             .await?
             .expect("a task");
         let comment = tasks::comment(&task, &holder, "Hi", None).await?.expect("a comment");
+        let moved = tasks::change(
+            &task,
+            &holder,
+            1,
+            Change {
+                status: Some(TaskStatus::Doing),
+                ..Change::default()
+            },
+        )
+        .await?
+        .expect("a move");
+        let moved = TaskChange::query()
+            .filter(TaskChange::task_id.eq(moved.id))
+            .filter(TaskChange::part.eq(TaskPart::Status))
+            .first_or_fail()
+            .await?;
         let memory = create!(Memory {
             space_id: space.id,
             nano_id: Some(nano.id),
@@ -480,6 +499,7 @@ impl World {
                 ("{record}", records[0].id),
                 ("{task}", task.id),
                 ("{task_comment}", comment.id),
+                ("{task_change}", moved.id),
                 ("{memory}", memory.id),
                 ("{routine}", routine.id),
                 ("{model_connection}", connection.id),

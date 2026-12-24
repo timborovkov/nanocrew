@@ -48,7 +48,8 @@ function write(place: string, tasks: readonly NewTask[]): void {
     }
 }
 
-export function stay(event: BeforeUnloadEvent): void {
+// Only for this. With one that others use too, either would take away the other's...
+function stay(event: BeforeUnloadEvent): void {
     event.preventDefault();
 }
 

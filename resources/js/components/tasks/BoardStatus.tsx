@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { reveal } from '@/lib/reveal';
 import { STATUSES } from '@/lib/tasks';
-import type { TaskCard, TaskStatus } from '@/lib/tasks';
+import type { TaskMove, TaskStatus } from '@/lib/tasks';
 
 /** What someone just did to a task. */
 export interface Done {
@@ -18,7 +18,7 @@ export interface Done {
 
 export type Offer =
     | { kind: 'restore'; id: number }
-    | { kind: 'back'; task: TaskCard; from: TaskStatus; to: TaskStatus }
+    | { kind: 'back'; title: string; move: TaskMove; from: TaskStatus }
     | { kind: 'all' }
     | { kind: 'more' };
 

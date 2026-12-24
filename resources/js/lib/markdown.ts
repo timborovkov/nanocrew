@@ -1,3 +1,5 @@
+import { isTooDeep } from '@/lib/nesting';
+
 const SAFE_LINK = /^(?:https?|mailto|tel):/i;
 
 /** A link a model may offer. Anything else, such as `javascript:`, loses its address. */
@@ -22,6 +24,44 @@ export function imageHost(src: string): string | undefined {
 
     try {
         return new URL(src).host;
+    } catch {
+        return undefined;
+    }
+}
+
+const NAMED_SITE =
+    /(?:https?:\/\/|www\.)\s*(?:[^\s/?#@]*@)?([^\s/?#@:]+)|^\s*(?:[^\s/?#@:]*@)?((?:[\p{L}\p{N}-]+\.)+[\p{L}-]{2,})(?=[:/?#\s]|$)\S*\s*$/iu;
+/** Also how the name of a site can end, but people mean the file. */
+const FILE =
+    /\.(?:css|csv|go|html?|jpe?g|js|json|jsx|md|pdf|png|py|rb|rs|sh|sql|svg|toml|ts|tsx|txt|xml|ya?ml|zip)$/i;
+
+/** Where a link really goes, if its words name another site. */
+export function otherSite(words: string, href: string): string | undefined {
+    // Without what can't be seen, and with the dots and slashes that browsers read as such...
+    const [, address, name] =
+        words
+            .normalize('NFKC')
+            .replace(/\p{Cf}/gu, '')
+            .match(NAMED_SITE) ?? [];
+    const named = address ?? (name && !FILE.test(name) ? name : undefined);
+    const site = siteOf(href);
+
+    if (!named || !site) {
+        return undefined;
+    }
+
+    const shown = siteOf(`https://${named}`);
+
+    // Someone's own `docs.` or `www.` is no surprise...
+    return shown && (site === shown || site.endsWith(`.${shown}`)) ? undefined : site;
+}
+
+function siteOf(href: string): string | undefined {
+    try {
+        const { protocol, hostname, pathname } = new URL(href);
+        const host = protocol === 'mailto:' ? pathname.split('@').at(-1) : hostname;
+
+        return host?.replace(/^www\./, '') || undefined;
     } catch {
         return undefined;
     }
@@ -170,6 +210,8 @@ const MAX_LENGTH = 200_000;
 const MAX_MARKS = 5_000;
 const MAX_PARTS = 10_000;
 const MAX_ADDRESSES = 100_000;
+/** React and the browser go into each part from the one around it, and give up at some depth. */
+const MAX_DEPTH = 100;
 
 interface Node {
     type: string;
@@ -179,9 +221,13 @@ interface Node {
     children?: Node[];
 }
 
-/** Whether text is too much to even read. Unmatched marks take the parser quadratic time. */
+/** Whether text is too much to even read. Unmatched marks and deep lists take the parser quadratic time. */
 export function isTooMuch(markdown: string): boolean {
-    return markdown.length > MAX_LENGTH || (markdown.match(/[*_~\]]/g)?.length ?? 0) > MAX_MARKS;
+    return (
+        markdown.length > MAX_LENGTH ||
+        (markdown.match(/[*_~\]]/g)?.length ?? 0) > MAX_MARKS ||
+        isTooDeep(markdown)
+    );
 }
 
 /**
@@ -192,10 +238,11 @@ export function refuseHuge() {
     return (tree: Node): void => {
         const addresses = new Map<string | undefined, number>();
         const references: (string | undefined)[] = [];
-        const left = [tree];
+        const left = [{ node: tree, depth: 0 }];
         let parts = 0;
 
-        for (let node = left.pop(); node; node = left.pop()) {
+        for (let next = left.pop(); next; next = left.pop()) {
+            const { node, depth } = next;
             const children = node.children ?? [];
 
             parts +=
@@ -212,8 +259,12 @@ export function refuseHuge() {
                 throw new RangeError('This text has too many parts to draw.');
             }
 
+            if (depth > MAX_DEPTH) {
+                throw new RangeError('This text has too much inside each other to draw.');
+            }
+
             for (const child of children) {
-                left.push(child);
+                left.push({ node: child, depth: depth + 1 });
             }
         }
 
@@ -223,6 +274,16 @@ export function refuseHuge() {
             throw new RangeError('This text repeats too many addresses to draw.');
         }
     };
+}
+
+interface Words {
+    value?: string;
+    children?: object[];
+}
+
+/** What's written in a part, whatever that looks like. */
+export function wordsIn({ value = '', children = [] }: Words = {}): string {
+    return value + children.map(wordsIn).join('');
 }
 
 interface Element {

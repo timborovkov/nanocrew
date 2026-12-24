@@ -3,7 +3,6 @@ import { beforeEach, expect, spyOn, test } from 'bun:test';
 import { router } from '@inertiajs/react';
 
 import { addTask, readNew } from '@/lib/new-tasks';
-import { stepsBetween } from '@/lib/use-stay';
 
 type Visit = NonNullable<Parameters<typeof router.post>[2]>;
 
@@ -67,10 +66,4 @@ test('every task that did not get there is kept, and tried again under the same 
     await answer(5, (visit) => visit.onSuccess?.({ props: {} } as never));
     expect(readNew('1-1')).toEqual([]);
     expect(listening.has('beforeunload')).toBe(false);
-});
-
-test('whoever pressed Back or Forward is taken the other way', () => {
-    expect(stepsBetween(2, 3)).toBe(1);
-    expect(stepsBetween(5, 3)).toBe(-2);
-    expect(stepsBetween(undefined, undefined)).toBe(1);
 });

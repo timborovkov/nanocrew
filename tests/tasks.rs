@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use app::actions::boards::{self, Look, Viewer, Who};
+use app::actions::members;
 use app::actions::nanos;
 use app::actions::tasks::{self, Change, Doer, KEPT_CHANGES, MAX_COMMENTS, MAX_OPEN, Refused};
 use app::ai::NanoAgent;
@@ -567,6 +568,124 @@ async fn whoever_leaves_does_nothing_there_any_more(app: Application) -> laravel
     Ok(())
 }
 
+/// The move someone made last, as their page hears of it.
+async fn moved(home: &Home, app: &Application, by: &User) -> Value {
+    home.look(app, by, "").await["moved"].clone()
+}
+
+async fn undo(app: &Application, by: &User, moved: &Value) -> TestResponse {
+    app.delete(format!("/moves/{}", moved["id"]))
+        .acting_as(by)
+        .json(json!({}))
+        .await
+}
+
+#[laravel::test]
+async fn a_move_can_be_undone_until_someone_moves_it_again(app: Application) -> laravel::Result<()> {
+    let home = home().await?;
+    let (ann, ben) = (&home.ann, &home.ben);
+    let task = home.add(ann, "Order flour").await?;
+
+    assert_eq!(moved(&home, &app, ann).await, Value::Null);
+    save(&app, ann, &task, json!({ "version": 1, "status": "doing" }))
+        .await
+        .assert_redirect();
+    let anns = moved(&home, &app, ann).await;
+    assert_eq!(anns["task_id"], task.id);
+    assert_eq!(moved(&home, &app, ben).await, Value::Null);
+
+    // Ben moves it there too, which changes nothing, so there's nothing of his to undo...
+    save(&app, ben, &task, json!({ "version": 1, "status": "doing" }))
+        .await
+        .assert_redirect();
+    assert_eq!(moved(&home, &app, ben).await, Value::Null);
+
+    // What else he changes stays...
+    save(&app, ben, &task, json!({ "version": 2, "priority": "high" }))
+        .await
+        .assert_redirect();
+    undo(&app, ann, &anns).await.assert_redirect();
+    let now = fresh(&task).await?;
+    assert_eq!((now.status, now.priority), (TaskStatus::Todo, TaskPriority::High));
+
+    // Once it was moved again, it stays there, also if that's the same column...
+    undo(&app, ann, &anns).await.assert_invalid(&["task"]);
+    let first = tasks::change(&task, ann, now.version, to(TaskStatus::Doing)).await?;
+    let anns = moved(&home, &app, ann).await;
+    let away = tasks::change(&task, ben, first.expect("moved").version, to(TaskStatus::Review)).await?;
+    undo(&app, ann, &anns).await.assert_invalid(&["task"]);
+    let back = tasks::change(&task, ben, away.expect("moved").version, to(TaskStatus::Doing)).await?;
+    undo(&app, ann, &anns).await.assert_invalid(&["task"]);
+    assert_eq!(fresh(&task).await?.status, TaskStatus::Doing);
+
+    // Only a move is one...
+    let made = history(&task).await?.remove(0);
+    undo(&app, ann, &json!({ "id": made.id })).await.assert_not_found();
+
+    tasks::remove(&task, ann, back.expect("moved").version)
+        .await?
+        .expect("deleted");
+    undo(&app, ben, &moved(&home, &app, ben).await)
+        .await
+        .assert_invalid(&["task"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn undoing_a_move_out_of_done_keeps_who_did_it(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let home = home().await?;
+    let (ann, ben) = (&home.ann, &home.ben);
+    let mut finished = Vec::new();
+
+    for doer in [Doer::Person(ben.id), Doer::Nano(home.nano.id)] {
+        let task = tasks::add(home.space, ann, "Bake", TaskStatus::Done, Some(doer), None).await?;
+        finished.push(task.expect("added"));
+    }
+
+    let left = SpaceMember::query()
+        .filter(SpaceMember::user_id.eq(ben.id) & SpaceMember::space_id.eq(home.space))
+        .first_or_fail()
+        .await?;
+    app.delete(format!("/members/{}", left.id))
+        .acting_as(ann)
+        .json(json!({}))
+        .await
+        .assert_redirect();
+    nanos::retire(home.nano.clone(), &sandbox, false).await?;
+
+    let shown = async || {
+        let page = home.look(&app, ann, "").await;
+
+        page["board"]["columns"][3]["tasks"].as_array().map(|tasks| {
+            let mut doers: Vec<_> = tasks.iter().map(|task| task["doer"].to_string()).collect();
+            doers.sort();
+            doers
+        })
+    };
+    let before = shown().await;
+
+    for task in &finished {
+        let task = fresh(task).await?;
+        let opened = tasks::change(&task, ann, task.version, to(TaskStatus::Todo))
+            .await?
+            .expect("moved");
+        assert_eq!((Doer::of(&opened), opened.doer_name), (None, None));
+        undo(&app, ann, &moved(&home, &app, ann).await).await.assert_redirect();
+    }
+
+    assert_eq!(shown().await, before);
+
+    // Someone who finishes it later did it themselves, or says who did...
+    let task = fresh(&finished[0]).await?;
+    let opened = tasks::change(&task, ann, task.version, to(TaskStatus::Todo)).await?;
+    let done = tasks::change(&task, ann, opened.expect("moved").version, to(TaskStatus::Done)).await?;
+    assert_eq!(done.expect("moved").doer_id, None);
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_deleted_nano_leaves_its_tasks_free(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
@@ -674,6 +793,92 @@ async fn only_open_boards_of_that_space_hear_of_a_change(_app: Application) -> l
 
     let quiet = tokio::time::timeout(Duration::from_millis(50), cats.next()).await;
     assert!(quiet.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn open_boards_hear_when_someone_is_gone(_app: Application) -> laravel::Result<()> {
+    let home = home().await?;
+    let cat = User::factory().create().await?;
+    join(&cat, home.space).await?;
+    let feed = laravel::resolve::<Feed>().await?;
+
+    let mut bens = feed.follow(&home.ben).await?;
+    let membership = SpaceMember::query()
+        .filter(SpaceMember::user_id.eq(cat.id))
+        .filter(SpaceMember::space_id.eq(home.space))
+        .first_or_fail()
+        .await?;
+    assert!(members::remove(&membership, &home.ann).await?);
+    heard_among_others(&mut bens, home.space).await?;
+
+    let mut bens = feed.follow(&home.ben).await?;
+    nanos::retire(home.nano.clone(), &Sandbox::fake(), false).await?;
+    heard_among_others(&mut bens, home.space).await?;
+
+    Ok(())
+}
+
+/// Wait until a board has to be read again, whatever else happens first.
+async fn heard_among_others(events: &mut Following, space: u64) -> laravel::Result<()> {
+    let heard = async {
+        while let Some(event) = events.next().await? {
+            if matches!(event, FeedEvent::TasksChanged { space_id } if space_id == space) {
+                return Ok::<_, laravel::Error>(true);
+            }
+        }
+
+        Ok(false)
+    };
+
+    assert!(
+        tokio::time::timeout(Duration::from_secs(10), heard)
+            .await
+            .expect("an event")?
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_page_shows_the_space_from_its_address(app: Application) -> laravel::Result<()> {
+    let home = home().await?;
+    let elsewhere = Nano::factory().create().await?.space_id;
+    join(&home.ann, elsewhere).await?;
+
+    // Neither depends on which one Ann opened last...
+    for space in [home.space, elsewhere] {
+        app.get(format!("/spaces/{space}/tasks"))
+            .acting_as(&home.ann)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("space.id", space);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_owner_may_delete_what_others_wrote(app: Application) -> laravel::Result<()> {
+    let home = home().await?;
+    let cat = User::factory().create().await?;
+    join(&cat, home.space).await?;
+    let task = home.add(&home.ben, "Order flour").await?;
+    tasks::comment(&task, &home.ben, "Hm.", None).await?.expect("said");
+
+    for (viewer, may) in [(&home.ann, true), (&home.ben, true), (&cat, false)] {
+        let page = home.look(&app, viewer, "?task=1").await;
+        assert_eq!(page["board"]["columns"][0]["tasks"][0]["may_delete"], may);
+        assert_eq!(page["task"]["may_delete"], may);
+        let entries = page["entries"]["all"].as_array().expect("entries");
+        let comment = entries
+            .iter()
+            .find(|entry| entry["kind"] == "comment")
+            .expect("a comment");
+        assert_eq!(comment["may_delete"], may);
+    }
 
     Ok(())
 }

@@ -13,7 +13,7 @@ use crate::http::handlers::{
     place_files, place_keys, place_tests, push_subscriptions, registrations, restored_records, restored_tasks,
     routine_github, routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings,
     sessions, settings, shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
-    space_invites, space_members, spaces, starter_skills, stops, task_comments, tasks, telegram_accounts,
+    space_invites, space_members, spaces, starter_skills, stops, task_comments, task_moves, tasks, telegram_accounts,
     telegram_bots, telegram_codes, timezones, uploads, usage, vouches, watches,
 };
 use crate::http::middleware::{limit_pictures, limit_visits, refuse_nanos_browser};
@@ -136,6 +136,7 @@ pub fn routes(route: &mut Router) {
                 route.post("/tasks/{task}/restore", restored_tasks::store);
                 route.post("/tasks/{task}/comments", task_comments::store);
                 route.delete("/comments/{task_comment}", task_comments::destroy);
+                route.delete("/moves/{task_change}", task_moves::destroy);
             });
 
         route.get("/lists/{list}", lists::show);

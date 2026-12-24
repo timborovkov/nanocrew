@@ -17,6 +17,8 @@ use crate::models::{
 const SHOWN: u64 = 50;
 const MAX_SHOWN: u64 = 2_000;
 const SHOWN_DELETED: u32 = 200;
+/// How many of the newest changes can have someone's last move.
+const RECENT: u32 = 500;
 
 /// Which tasks someone wants to see.
 #[derive(Debug, Default)]
@@ -429,6 +431,31 @@ pub async fn entries(space_id: u64, viewer: Viewer, number: u32) -> laravel::Res
     entries.sort_by_key(|entry| entry.at);
 
     Ok(Some(Entries { as_of, all: entries }))
+}
+
+/// A move that whoever made it can undo.
+#[derive(Debug, Serialize, db::FromRow)]
+pub struct Move {
+    id: u64,
+    task_id: u64,
+}
+
+/// What this person moved last, so their page can tell whether a save of theirs moved anything. That was
+/// just now, so it only looks at the newest changes.
+pub async fn last_move(space_id: u64, person: Person) -> laravel::Result<Option<Move>> {
+    let (person, part) = (person.id(), TaskPart::Status);
+    let moves: Vec<Move> = db::query!(
+        "SELECT newest.id, newest.task_id
+        FROM (SELECT id, task_id, part, \"by\" FROM task_changes ORDER BY id DESC LIMIT {RECENT}) AS newest
+        JOIN tasks ON tasks.id = newest.task_id
+        WHERE tasks.space_id = {space_id} AND newest.part = {part} AND json_extract(newest.\"by\", '$.person_id') = {person}
+            AND json_extract(newest.\"by\", '$.nano') IS NULL
+        ORDER BY newest.id DESC LIMIT 1"
+    )
+    .select_as()
+    .await?;
+
+    Ok(moves.into_iter().next())
 }
 
 /// Someone who can be named to do a task.

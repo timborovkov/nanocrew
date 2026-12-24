@@ -24,7 +24,16 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useTaskProps } from '@/lib/feed';
 import { useNewTasks } from '@/lib/new-tasks';
-import { addressOf, doersOf, MORE, readLook, statusIn, TASK_PROPS } from '@/lib/tasks';
+import {
+    addressOf,
+    doersOf,
+    MORE,
+    readLook,
+    statusIn,
+    statusOf,
+    TASK_PROPS,
+    withMoves,
+} from '@/lib/tasks';
 import type {
     DeletedTask,
     Look,
@@ -33,6 +42,7 @@ import type {
     TaskDetail,
     TaskEntry,
     TaskHistory,
+    TaskMove,
     TaskStatus,
     View,
 } from '@/lib/tasks';
@@ -49,6 +59,8 @@ interface Props {
     people: { id: number; name: string }[];
     /** The address this answers. */
     asked: string;
+    /** What they moved last themselves. */
+    moved: TaskMove | null;
 }
 
 /** Fewer than this fit on the screen, so there's nothing to search. */
@@ -60,7 +72,7 @@ const VIEWS = [
 ] as const;
 
 /** What there is to do in a space. */
-export default function Index({ board, task, entries, deleted, people, asked }: Props) {
+export default function Index({ task, entries, deleted, people, asked, ...rest }: Props) {
     const { props, url } = usePage<SharedProps>();
     const { space, crew, userId, userName } = props;
     const look = readLook(url);
@@ -68,7 +80,8 @@ export default function Index({ board, task, entries, deleted, people, asked }: 
     const [done, setDone] = useState<Done>();
     const [cleared, setCleared] = useState(0);
     const [adding, setAdding] = useState<TaskStatus>();
-    const saves = useTaskSaves(shownIn(board, task));
+    const saves = useTaskSaves({ tasks: shownIn(rest.board, task), open: task, moved: rest.moved });
+    const board = withMoves(rest.board, saves.moves);
     const doers = doersOf(people, crew, userId ?? 0);
 
     useTaskProps(TASK_PROPS, space.id);
@@ -122,13 +135,13 @@ export default function Index({ board, task, entries, deleted, people, asked }: 
     const move = (one: TaskCard, to: TaskStatus) => {
         const from = statusIn(board.columns, one);
 
-        saves.change(one, { status: to }, () => {
+        saves.change(one, { status: to }, (moved) => {
             setDone({
                 before: 'Moved “',
                 title: one.title,
                 after: '” to ',
                 to,
-                offer: { kind: 'back', task: one, from, to },
+                offer: moved && { kind: 'back', title: one.title, move: moved, from },
             });
             focusOn(one.id);
         });
@@ -147,10 +160,10 @@ export default function Index({ board, task, entries, deleted, people, asked }: 
                 setRemoved(undefined);
                 focusOn(offer.id);
             });
-        } else if (statusIn(board.columns, offer.task) === offer.to) {
-            saves.change(offer.task, { status: offer.from }, () => {
-                setDone({ before: 'Moved “', title: offer.task.title, after: '” back.' });
-                focusOn(offer.task.id);
+        } else {
+            saves.takeBack(offer.move, offer.from, () => {
+                setDone({ before: 'Moved “', title: offer.title, after: '” back.' });
+                focusOn(offer.move.task_id);
             });
         }
     };
@@ -231,7 +244,7 @@ export default function Index({ board, task, entries, deleted, people, asked }: 
             {open && (
                 <TaskDialog
                     key={open.id}
-                    task={open}
+                    task={{ ...open, status: statusOf(open, saves.moves) }}
                     isGone={isGone && !isLate}
                     entries={entriesOf(open, entries)}
                     doers={doersOf(people, crew, userId ?? 0, open.doer)}

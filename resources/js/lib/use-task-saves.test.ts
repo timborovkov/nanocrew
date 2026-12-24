@@ -2,9 +2,10 @@ import { beforeEach, expect, spyOn, test } from 'bun:test';
 
 import { router } from '@inertiajs/react';
 
-import { TASK_PROPS } from '@/lib/tasks';
-import type { TaskBoard, TaskCard } from '@/lib/tasks';
+import { TASK_PROPS, typed } from '@/lib/tasks';
+import type { TaskCard, TaskDetail, TaskMove, WaitingMove } from '@/lib/tasks';
 import { createTaskSaves } from '@/lib/use-task-saves';
+import type { Shown } from '@/lib/use-task-saves';
 
 type Visit = NonNullable<Parameters<typeof router.patch>[2]>;
 
@@ -20,74 +21,173 @@ const card: TaskCard = {
     comments: 0,
     may_delete: true,
 };
-const sent: { body: unknown; visit: Visit }[] = [];
+const sent: { url: string; body: unknown; visit: Visit }[] = [];
 const reload = spyOn(router, 'reload');
 const patch = spyOn(router, 'patch');
+const remove = spyOn(router, 'delete');
+
+/** What the page shows, the problems it hears of, and the moves that wait. */
+let shown: Shown;
+let problems: (string | undefined)[] = [];
+let waiting: readonly WaitingMove[] = [];
 
 beforeEach(() => {
     sent.length = 0;
+    problems = [];
+    waiting = [];
+    show({ version: 4 });
     reload.mockReset();
-    patch.mockReset().mockImplementation((_url, body, visit = {}) => {
-        sent.push({ body, visit: visit as Visit });
+    patch.mockReset().mockImplementation((url, body, visit = {}) => {
+        sent.push({ url: url as string, body, visit: visit as Visit });
+    });
+    remove.mockReset().mockImplementation((url, visit = {}) => {
+        sent.push({ url: url as string, body: undefined, visit: visit as Visit });
     });
 });
 
-/** Whatever the callbacks of a visit are called with here is what `useTaskSaves` reads of it. */
-function finish(at: number): void {
-    sent[at]?.visit.onFinish?.({} as Parameters<NonNullable<Visit['onFinish']>>[0]);
+function show(more: Partial<TaskDetail>, moved: TaskMove | null = null): TaskDetail {
+    const open: TaskDetail = { ...card, description: 'Rye', as_of: '', ...more };
+
+    shown = { tasks: [open], open, moved };
+
+    return open;
 }
 
-test('each save waits for the one before it, and sends the version on screen by then', async () => {
-    const versions = new Map([[7, 4]]);
-    const problems: (string | undefined)[] = [];
-    const saves = createTaskSaves(
-        (id) => versions.get(id),
+const saving = () =>
+    createTaskSaves(
+        () => shown,
         (problem) => problems.push(problem),
+        (moves) => {
+            waiting = moves;
+        },
     );
+
+/** The server took it, and the page has its answer. */
+async function answer(at: number, moved?: TaskMove): Promise<void> {
+    void sent[at]?.visit.onSuccess?.({ props: { moved } } as never);
+    await finish(at);
+}
+
+async function finish(at: number): Promise<void> {
+    sent[at]?.visit.onFinish?.({} as never);
+    await Bun.sleep(1);
+}
+
+test('each save waits for the one before it, and a move sends the version on screen by then', async () => {
+    const saves = saving();
 
     saves.change(card, { priority: 'high' });
     saves.change(card, { status: 'done' });
-    saves.change({ ...card, id: 8 }, { title: 'Not on screen' });
+    saves.change({ ...card, id: 8 }, { status: 'doing' });
     await Bun.sleep(1);
     expect(sent.map(({ body }) => body)).toEqual([{ priority: 'high', version: 4 }]);
 
-    versions.set(7, 5);
-    finish(0);
-    await Bun.sleep(1);
+    show({ version: 5 });
+    await finish(0);
     expect(sent[1]?.body).toEqual({ status: 'done', version: 5 });
 
     // One that was refused doesn't hold up the next, and shows what's there now...
     sent[1]?.visit.onError?.({ version: 'Someone was first.' });
     expect(problems).toEqual(['Someone was first.']);
     expect(reload).toHaveBeenCalledWith({ only: TASK_PROPS });
-    finish(1);
-    await Bun.sleep(1);
-    expect(sent[2]?.body).toEqual({ title: 'Not on screen', version: 1 });
-    finish(2);
+    await finish(1);
+    // One that isn't on screen has the version they saw...
+    expect(sent[2]?.body).toEqual({ status: 'doing', version: 1 });
+    await finish(2);
 });
 
-test('only moving a card shows before the server answers', async () => {
-    const saves = createTaskSaves(
-        () => 1,
-        () => {},
-    );
-    const board: TaskBoard = {
-        columns: [
-            { status: 'todo', count: 1, tasks: [card] },
-            { status: 'done', count: 0, tasks: [] },
-        ],
-        total: 1,
-    };
-    const early = (at: number) =>
-        sent[at]?.visit.optimistic?.({ board } as never) as { board: TaskBoard } | undefined;
+test('a text never replaces one that nobody showed them before they saved', async () => {
+    const saves = saving();
+    const task = show({ version: 4 });
+    const drafts = { description: typed(undefined, 'Rye', 'Rye and wheat') };
+    let saved = 0;
 
-    saves.change(card, { status: 'done' });
+    saves.change(task, { priority: 'high' });
+    saves.write(task, drafts, () => (saved += 1));
     await Bun.sleep(1);
-    expect(early(0)?.board.columns.map(({ count }) => count)).toEqual([0, 1]);
-    finish(0);
 
+    // Someone else was faster...
+    const theirs = show({ version: 6, description: 'Spelt' });
+    await finish(0);
+    expect(sent).toHaveLength(1);
+    expect(saved).toBe(0);
+
+    // Now they've seen it, and save again...
+    saves.write(theirs, drafts, () => (saved += 1));
+    await Bun.sleep(1);
+    expect(sent[1]?.body).toEqual({ description: 'Rye and wheat', version: 6 });
+    await answer(1);
+    expect(saved).toBe(1);
+});
+
+test('a text goes on top of what else changed, and of what they saved themselves', async () => {
+    const saves = saving();
+    const task = show({ version: 4 });
+
+    saves.write(task, { title: typed(undefined, 'Order flour', ' Order  rye ') });
+    saves.write(task, { title: typed(undefined, 'Order flour', 'Order rye now') });
+    await Bun.sleep(1);
+    show({ version: 6, title: 'Order rye', description: 'Changed by someone else' });
+    await answer(0);
+    expect(sent[1]?.body).toEqual({ title: 'Order rye now', version: 6 });
+    await finish(1);
+});
+
+test('a text waits for its task to come back', async () => {
+    const saves = saving();
+    const task = show({ version: 4 });
+
+    saves.change(task, { priority: 'high' });
+    saves.write(task, { title: typed(undefined, 'Order flour', 'Order rye') });
+    await Bun.sleep(1);
+    shown = { tasks: [], open: null, moved: null };
+    await finish(0);
+    expect(sent).toHaveLength(1);
+});
+
+test('a move shows while it waits, and until it was answered', async () => {
+    const saves = saving();
+    const early = { ...card, id: 8 };
+
+    saves.change(card, { status: 'doing' });
+    saves.change(early, { status: 'done' });
     saves.change(card, { title: 'Order rye' });
+    expect(waiting).toEqual([
+        { id: 7, status: 'doing' },
+        { id: 8, status: 'done' },
+    ]);
     await Bun.sleep(1);
-    expect(early(1)).toBeUndefined();
-    finish(1);
+    await finish(0);
+    expect(waiting).toEqual([{ id: 8, status: 'done' }]);
+    await finish(1);
+    expect(waiting).toEqual([]);
+    await finish(2);
+});
+
+test('only a move of their own can be undone', async () => {
+    const saves = saving();
+    const moves: (TaskMove | undefined)[] = [];
+    const change = () => saves.change(card, { status: 'doing' }, (move) => moves.push(move));
+
+    show({}, { id: 1, task_id: 7 });
+    change();
+    await Bun.sleep(1);
+    await answer(0, { id: 2, task_id: 7 });
+    show({}, { id: 2, task_id: 7 });
+
+    // Someone else had put it there already, so the last one is still the same, or of another task...
+    change();
+    await Bun.sleep(1);
+    await answer(1, { id: 2, task_id: 7 });
+    change();
+    await Bun.sleep(1);
+    await answer(2, { id: 3, task_id: 8 });
+    expect(moves).toEqual([{ id: 2, task_id: 7 }, undefined, undefined]);
+
+    // It's back at once, and only the server knows if that was still the last one...
+    saves.takeBack({ id: 2, task_id: 7 }, 'todo');
+    expect(waiting).toEqual([{ id: 7, status: 'todo' }]);
+    await Bun.sleep(1);
+    expect(sent[3]?.url).toBe('/moves/2');
+    await finish(3);
 });

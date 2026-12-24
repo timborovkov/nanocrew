@@ -11,6 +11,7 @@ import CopyButton from '@/components/chat/CopyButton';
 import CodeText from '@/components/CodeText';
 import { Button } from '@/components/ui/button';
 import { splitIntoBubbles } from '@/lib/bubbles';
+import SiteOf from '@/components/SiteOf';
 import { codeIn, imageHost, isTooMuch, refuseHuge, safeUrl, settleStreaming } from '@/lib/markdown';
 
 interface Props {
@@ -82,15 +83,18 @@ function Drawn({ text, streaming, rehypePlugins }: DrawnProps) {
 
 const PARTS = { a: SafeLink, img: ImageOnRequest, pre: Code };
 
-function SafeLink({ href, title, children }: ComponentProps<'a'>) {
+function SafeLink({ href, title, children, node }: ComponentProps<'a'> & ExtraProps) {
     if (!href) {
         return <span>{children}</span>;
     }
 
     return (
-        <a href={href} title={title ?? href} target="_blank" rel="noreferrer noopener">
-            {children}
-        </a>
+        <>
+            <a href={href} title={title ?? href} target="_blank" rel="noreferrer noopener">
+                {children}
+            </a>
+            <SiteOf href={href} link={node} />
+        </>
     );
 }
 

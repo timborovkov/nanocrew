@@ -1,0 +1,42 @@
+import { afterAll, expect, mock, test } from 'bun:test';
+
+import * as inertia from '@inertiajs/react';
+
+import * as goingBack from '@/lib/goingBack';
+import * as refusals from '@/lib/refusals';
+import * as stay from '@/lib/use-stay';
+
+const real = [
+    ['@inertiajs/react', { ...inertia }],
+    ['@/lib/goingBack', { ...goingBack }],
+    ['@/lib/refusals', { ...refusals }],
+    ['@/lib/use-stay', { ...stay }],
+] as const;
+
+afterAll(async () => {
+    for (const [name, all] of real) {
+        await mock.module(name, () => all);
+    }
+});
+
+test('what looks after the Back button is there before Inertia listens to it', async () => {
+    const calls: string[] = [];
+    const note = (name: string) => () => {
+        calls.push(name);
+
+        return true;
+    };
+    const fakes = [
+        { createInertiaApp: note('Inertia') },
+        { guardGoingBack: note('whose page it is') },
+        { readRefusals: note('refusals') },
+        { guardTyping: note('what they typed') },
+    ];
+
+    for (const [at, [name, all]] of real.entries()) {
+        await mock.module(name, () => ({ ...all, ...fakes[at] }));
+    }
+
+    await import('@/app');
+    expect(calls).toEqual(['refusals', 'whose page it is', 'what they typed', 'Inertia']);
+});

@@ -28,6 +28,12 @@ export function useCardDrag(onDrop: (task: TaskCard, status: TaskStatus) => void
     const board = useRef<HTMLDivElement>(null);
     const hand = useRef<HTMLDivElement>(null);
     const letGo = useRef<() => void>(undefined);
+    // The board can change while the card is in the hand, so what counts is how it is on the drop...
+    const drop = useRef(onDrop);
+
+    useEffect(() => {
+        drop.current = onDrop;
+    }, [onDrop]);
 
     useEffect(() => {
         const element = board.current;
@@ -97,7 +103,7 @@ export function useCardDrag(onDrop: (task: TaskCard, status: TaskStatus) => void
                 setHeld(undefined);
 
                 if (isDropped && over) {
-                    onDrop(task, over);
+                    drop.current(task, over);
                 }
             },
         });

@@ -106,6 +106,8 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | `Speaker`  | Whose words follow, where more than one nano talks          |
 | `Timeline` | The part that scrolls                                       |
 
+When the words of a link name another site than the one it goes to, that one follows in `text-label`, in brackets (`SiteOf`).
+
 The chat's column is 768 px wide at most, and a message 576 px, so lines stay readable. Your messages are dark and on the right, a nano's light and on the left. No shadows, and no colour beyond the faces, links, the main button, a status and code.
 
 ### A board
@@ -117,7 +119,7 @@ Cards in columns, for things that move from one state to the next.
 - **Columns are about 250 px wide,** always. When they don't fit, the board scrolls sideways. One that hardly matters can be folded to a narrow strip.
 - **At 390 px there's one column at a time,** as wide as the screen. The signs and counts above it switch between them.
 - **One filter is in the bar,** the one people use most, beside the search. The rest is in a menu with three dots.
-- To add one, write in the column itself. Drag a card to move it, with a finger after a long press. A menu on each card moves it too, for the keyboard. Either way, a message at the bottom offers to undo it for ten seconds.
+- To add one, write in the column itself. Drag a card to move it, with a finger after a long press. A menu on each card moves it too, for the keyboard. Either way it's there at once, and a message at the bottom offers to undo it for ten seconds.
 
 `lists/RecordBoard.tsx` is older and still has a box round each column. Don't copy it.
 

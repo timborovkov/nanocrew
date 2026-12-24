@@ -219,7 +219,7 @@ pub async fn change(
     let by = by.into();
 
     let changed = db::transaction(async |_tx| {
-        let Some(mut task) = here(task.id).await? else {
+        let Some(task) = here(task.id).await? else {
             return Ok(Err(Refused::Gone));
         };
         let (next, lines) = match changed(&task, &by, change).await? {
@@ -235,31 +235,7 @@ pub async fn change(
             return Ok(Err(Refused::Stale));
         }
 
-        if next.status.is_open()
-            && !task.status.is_open()
-            && let Some(refused) = no_room(task.space_id).await?
-        {
-            return Ok(Err(refused));
-        }
-
-        update!(task {
-            title: next.title,
-            title_by: next.title_by,
-            description: next.description,
-            description_by: next.description_by,
-            status: next.status,
-            priority: next.priority,
-            due_on: next.due_on,
-            doer_id: next.doer_id,
-            doer_nano_id: next.doer_nano_id,
-            doer_name: next.doer_name,
-            moved_at: next.moved_at,
-            version: task.version + 1,
-        })
-        .await?;
-        write_down(&task, &by, lines).await?;
-
-        Ok(Ok(task))
+        put(task, next, &by, lines).await
     })
     .await?;
 
@@ -268,6 +244,97 @@ pub async fn change(
     }
 
     Ok(changed)
+}
+
+/// Save what a task is now, with the lines about it.
+async fn put(mut task: Task, next: Task, by: &Byline, lines: Vec<Line>) -> laravel::Result<Result<Task, Refused>> {
+    if next.status.is_open()
+        && !task.status.is_open()
+        && let Some(refused) = no_room(task.space_id).await?
+    {
+        return Ok(Err(refused));
+    }
+
+    update!(task {
+        title: next.title,
+        title_by: next.title_by,
+        description: next.description,
+        description_by: next.description_by,
+        status: next.status,
+        priority: next.priority,
+        due_on: next.due_on,
+        doer_id: next.doer_id,
+        doer_nano_id: next.doer_nano_id,
+        doer_name: next.doer_name,
+        moved_at: next.moved_at,
+        version: task.version + 1,
+    })
+    .await?;
+    write_down(&task, by, lines).await?;
+
+    Ok(Ok(task))
+}
+
+/// Put a task back where it was before this move. That only counts while nobody moved it since. What else
+/// they changed stays, so this needs no version.
+pub async fn take_back(moved: &TaskChange, by: impl Into<Byline>) -> laravel::Result<Result<Task, Refused>> {
+    let by = by.into();
+
+    let back = db::transaction(async |_tx| {
+        let Some(task) = here(moved.task_id).await? else {
+            return Ok(Err(Refused::Gone));
+        };
+        let of_task = TaskChange::query()
+            .filter(TaskChange::task_id.eq(task.id))
+            .order_by(TaskChange::id.desc());
+        let last = of_task
+            .clone()
+            .filter(TaskChange::part.eq(TaskPart::Status))
+            .first()
+            .await?;
+
+        if last.is_none_or(|last| last.id != moved.id) {
+            return Ok(Err(Refused::Other(
+                "This task was moved again since, so it stays where it is.".to_owned(),
+            )));
+        }
+
+        let status: TaskStatus = serde_json::from_value(moved.before.clone().into())?;
+        let change = Change {
+            status: Some(status),
+            ..Change::default()
+        };
+        let (mut next, mut lines) = match changed(&task, &by, change).await? {
+            Ok(changed) => changed,
+            Err(refused) => return Ok(Err(refused)),
+        };
+
+        // It lost whoever finished it, because they're gone. Finished again, it's still theirs...
+        if !status.is_open()
+            && Doer::of(&task).is_none()
+            && let Some(lost) = of_task.filter(TaskChange::part.eq(TaskPart::Doer)).first().await?
+            && lost.id > moved.id
+            && lost.by.is_none()
+        {
+            let doer = lost.before_doer.as_deref().and_then(|doer| doer.parse().ok());
+            let is_known = last_name(doer).await?.is_some();
+            let doer = doer.filter(|_| is_known);
+
+            next.doer_id = person_of(doer);
+            next.doer_nano_id = nano_of(doer);
+            next.doer_name = lost.before.clone().filter(|_| !is_known);
+            lines.push(Line::doer((None, None), (doer, lost.before)));
+        }
+
+        put(task, next, &by, lines).await
+    })
+    .await?;
+
+    if let Ok(task) = &back {
+        announce(task.space_id).await?;
+    }
+
+    Ok(back)
 }
 
 /// What a task is once a change is done, with a line for each part that's different then.
