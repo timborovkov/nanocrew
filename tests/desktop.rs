@@ -409,8 +409,10 @@ echo "$server""#;
     let closed = sandbox
         .run(
             &name,
-            "pkill -u nano xfce4-panel; pkill -u nano xfwm4; pkill -u nano dbus-daemon
-            for _ in $(seq 600); do pgrep -u nano -x 'xfce4-panel|xfwm4|dbus-daemon' >/dev/null || exit 0; sleep 0.1; done; exit 1",
+            "for program in dbus-daemon xfwm4 xfce4-panel; do
+                for _ in $(seq 600); do pgrep -u nano -x $program >/dev/null && break; sleep 0.1; done
+            done
+            for _ in $(seq 600); do pkill -u nano -x 'xfce4-panel|xfwm4|dbus-daemon' || exit 0; sleep 0.1; done; exit 1",
         )
         .await?;
     Viewer::connect(sandbox.desktop_screen(&name, true).await?).await?;

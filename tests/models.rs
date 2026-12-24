@@ -4,7 +4,7 @@ use std::time::Duration;
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, models, nano_choices};
 use app::ai::chosen_model::server_model;
-use app::config::ai::undecided;
+use app::config::ai::reason_without_model;
 use app::models::{ModelConnection, Nano, Provider, User};
 use app::services::addresses;
 use app::services::runner::Runner;
@@ -299,7 +299,7 @@ async fn the_only_key_in_the_environment_says_which_provider_it_is(app: Applicat
     http.assert_sent(|request| {
         request.has_header("x-api-key", "sk-ant-only") && request.data().to_string().contains("cache_control")
     });
-    assert_eq!(undecided(), [""; 0]);
+    assert_eq!(reason_without_model(), None);
 
     Ok(())
 }
@@ -324,19 +324,29 @@ async fn that_can_be_any_provider(app: Application) -> laravel::Result<()> {
 #[laravel::test(app = with_two_keys)]
 async fn someone_has_to_choose_between_several_keys(_app: Application) {
     assert_eq!(server_model(), None);
-    assert_eq!(undecided(), ["anthropic", "openai"]);
+    assert_eq!(
+        reason_without_model().as_deref(),
+        Some(
+            "there are keys for several AI providers: anthropic, openai. Set AI_PROVIDER to the one for the server's own model."
+        )
+    );
 }
 
 #[laravel::test(app = with_two_keys_and_a_provider)]
 async fn what_they_chose_wins(_app: Application) {
     assert_eq!(server_model().as_deref(), Some("from-openai"));
-    assert_eq!(undecided(), [""; 0]);
+    assert_eq!(reason_without_model(), None);
 }
 
 #[laravel::test(app = with_a_provider_that_has_no_key)]
 async fn a_choice_without_a_key_is_never_swapped_for_another(_app: Application) {
     assert_eq!(server_model(), None);
-    assert_eq!(undecided(), [""; 0]);
+    assert_eq!(
+        reason_without_model().as_deref(),
+        Some(
+            "AI_PROVIDER is anthropic, which has no key, so the server has no model of its own. There's a key for: openai."
+        )
+    );
 }
 
 #[laravel::test(app = without_any_key)]
@@ -346,7 +356,7 @@ async fn no_key_means_no_model(app: Application) -> laravel::Result<()> {
     let http = client::fake().prevent_stray_requests();
 
     assert_eq!(server_model(), None);
-    assert_eq!(undecided(), [""; 0]);
+    assert_eq!(reason_without_model(), None);
     let reason = send(&app, &user, &nano).await?.expect("a reason");
     assert!(reason.starts_with("No model is connected yet."), "{reason}");
     http.assert_nothing_sent();
