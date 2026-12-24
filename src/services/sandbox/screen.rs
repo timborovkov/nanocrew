@@ -1,4 +1,4 @@
-//! The screen that a nano's browser is on, so its owner can watch and use it.
+//! The screen that a nano's browser is on, so its owner can watch and use it. `desktop.rs` has the other.
 //!
 //! A small script inside the container passes the screen on over its own input and output. That needs no
 //! open port, and works the same on this machine and on Railway.
@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use laravel::prelude::Enum;
+use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, timeout};
@@ -15,18 +17,19 @@ use super::browser::{AS_BROWSER, using_browser};
 use super::docker::{Process, unavailable};
 use super::{Mode, Sandbox};
 
-/// Start the screen if it isn't on yet. An image without one leaves the browser to find its own.
+/// Start a screen for `$who` if it isn't on yet, and then do `$AFTER`. An image without one leaves the
+/// browser to find its own.
 ///
-/// It only listens on a socket in the browser's own folder, and takes only programs that know its
+/// It only listens on a socket in the user's own folder, and takes only programs that know its
 /// secret. So a nano's commands can't use the browser that way, around its owner's rules. What's selected
 /// or copied stays there, or everyone who watches would get it too.
 ///
 /// Programs find a screen by a number that anyone may take first, and a nano's own programs do take the
 /// usual ones. So pick one nobody would, and before anything is shown there, make sure that who answers is
 /// ours. Nobody else can have the number while that one runs. An agent-browser that's left from another
-/// screen would look for its number, so it goes. And Chromium shares its pictures with a screen in memory
+/// screen would look for its number, so it goes. And programs share their pictures with a screen in memory
 /// that every user can read, so this one doesn't take any.
-pub(super) const SCREEN: &str = "\
+const SCREEN: &str = "\
     IS_OURS='
 import os, socket, struct, sys
 screen = socket.socket(socket.AF_UNIX)
@@ -34,35 +37,48 @@ screen.connect(\"\\0/tmp/.X11-unix/X\" + sys.argv[1])
 _, user, _ = struct.unpack(\"3i\", screen.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
 raise SystemExit(user != os.getuid())'
     if command -v Xtigervnc >/dev/null; then
-        export XAUTHORITY=/home/browser/.screen/secret
+        export XAUTHORITY=/home/$who/.screen/secret
         mkdir -p -m 700 .screen
         exec 9>.screen/lock
         flock 9
-        if ! pgrep -x -u browser Xtigervnc >/dev/null; then
-            pkill -KILL -x -u browser agent-browser
+        if ! pgrep -x -u $who Xtigervnc >/dev/null; then
+            pkill -KILL -x -u $who agent-browser
             for number in $(shuf -i 100-999 -n 3) none; do
                 [ $number != none ] || exit 4
                 rm -f .screen/socket .screen/secret
                 (umask 077; : >.screen/secret)
                 xauth -q add :$number . \"$(od -An -N16 -tx1 /dev/urandom | tr -d ' \\n')\"
                 setsid Xtigervnc :$number -geometry 1280x800 -depth 24 -auth \"$XAUTHORITY\" -nolisten tcp \
-                    -extension MIT-SHM -rfbport -1 -rfbunixpath /home/browser/.screen/socket -rfbunixmode 0600 \
-                    -SecurityTypes None -AlwaysShared -SendCutText=0 >/dev/null 2>&1 </dev/null 9>&- &
+                    -extension MIT-SHM -rfbport -1 -rfbunixpath /home/$who/.screen/socket -rfbunixmode 0600 \
+                    -SecurityTypes None -AlwaysShared -SendCutText=0 $OPTIONS >/dev/null 2>&1 </dev/null 9>&- &
                 for _ in $(seq 100); do
                     [ -S .screen/socket ] || ! grep -qs ') [^Z] ' /proc/$!/stat && break
                     sleep 0.1
                 done
                 python3 -I -c \"$IS_OURS\" $number 2>/dev/null && break
-                pkill -KILL -x -u browser Xtigervnc
+                pkill -KILL -x -u $who Xtigervnc
             done
             echo $number >.screen/number
         fi
         # One from before there was a choice has the first...
         export DISPLAY=:$(cat .screen/number 2>/dev/null || echo 1)
-        pgrep -x -u browser matchbox-window >/dev/null \
-            || setsid matchbox-window-manager -use_titlebar no >/dev/null 2>&1 </dev/null 9>&- &
+        $AFTER
         exec 9>&-
     fi";
+/// The browser fills its screen.
+const WINDOWS: &str = "pgrep -x -u browser matchbox-window >/dev/null \
+            || setsid matchbox-window-manager -use_titlebar no >/dev/null 2>&1 </dev/null 9>&- &";
+
+/// Turns on the screen that the browser is on.
+pub(super) fn browser_screen() -> String {
+    screen_for("browser", "", WINDOWS)
+}
+
+pub(super) fn screen_for(user: &str, options: &str, after: &str) -> String {
+    let script = SCREEN.replace("$OPTIONS", options).replace("$AFTER", after);
+
+    format!("who={user}\n{script}")
+}
 
 /// Someone who uses it needs a browser, even if the nano hasn't opened one yet. One that closed
 /// meanwhile gets its last page back.
@@ -103,7 +119,7 @@ const OPEN: &str = "\
     esac
     exec 8>&-";
 
-const SHOW: &str = "\
+pub(super) const SHOW: &str = "\
     [ -S .screen/socket ] || exit 3
     exec python3 -c \"$2\" \"$1\"";
 const NO_SCREEN: i32 = 3;
@@ -116,7 +132,7 @@ pub(super) const TAKEN: &str =
 /// Passes the screen on as lines of Base64, because Railway's gateway only takes text, and stops once
 /// `WINDOW` bytes are on their way. An empty line says that `PART` more were read, and `-` that
 /// somebody is still there. Every other line is input.
-const BRIDGE: &str = "\
+pub(super) const BRIDGE: &str = "\
 import base64, os, selectors, socket, subprocess, sys, time
 
 PART, WINDOW = 512 * 1024, 2 * 1024 * 1024
@@ -166,6 +182,15 @@ const STILL_HERE_EVERY: Duration = Duration::from_secs(30);
 /// How long a computer may take to answer, or to take in what someone types.
 const ANSWERS_WITHIN: Duration = Duration::from_mins(1);
 
+/// Which of a computer's two screens. Nothing on one can get to the other.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenOf {
+    #[default]
+    Browser,
+    Desktop,
+}
+
 /// An open connection to a nano's screen. It speaks RFB, the protocol of VNC.
 pub struct Screen {
     process: Process,
@@ -184,12 +209,25 @@ impl Sandbox {
     /// Connect to the screen of a computer that's on. To use it is to use the browser, so that one
     /// starts if it isn't open.
     pub async fn screen(&self, name: &str, use_it: bool) -> laravel::Result<Screen> {
-        self.screen_within(name, use_it, ANSWERS_WITHIN).await
+        self.screen_within(ScreenOf::Browser, name, use_it, ANSWERS_WITHIN)
+            .await
     }
 
-    async fn screen_within(&self, name: &str, use_it: bool, limit: Duration) -> laravel::Result<Screen> {
+    /// The same for its desktop. To use it opens it, and to watch one that isn't open fails.
+    pub async fn desktop_screen(&self, name: &str, use_it: bool) -> laravel::Result<Screen> {
+        self.screen_within(ScreenOf::Desktop, name, use_it, ANSWERS_WITHIN)
+            .await
+    }
+
+    async fn screen_within(&self, of: ScreenOf, name: &str, use_it: bool, limit: Duration) -> laravel::Result<Screen> {
         let (input, typed) = mpsc::channel(64);
-        let process = timeout(limit, self.open_screen(name, use_it, typed))
+        let opening = async {
+            match of {
+                ScreenOf::Browser => self.open_screen(name, use_it, typed).await,
+                ScreenOf::Desktop => self.open_desktop(name, use_it, typed).await,
+            }
+        };
+        let process = timeout(limit, opening)
             .await
             .map_err(|_| unavailable("its screen took too long to start"))??;
 
@@ -226,7 +264,7 @@ impl Sandbox {
         let (purpose, script) = if use_it {
             ("use", using_browser(&format!("{OPEN}\n{SHOW}")))
         } else {
-            ("watch", format!("{SCREEN}\n{SHOW}"))
+            ("watch", format!("{}\n{SHOW}", browser_screen()))
         };
 
         let script = (script.as_str(), [purpose, BRIDGE]);
@@ -327,7 +365,7 @@ mod tests {
     async fn a_screen_that_does_not_start_is_given_up_on() {
         let sandbox = Sandbox::fake_with_browser();
         let _held = sandbox.hold_starts().await;
-        let opening = sandbox.screen_within("nano-1", true, Duration::from_millis(20));
+        let opening = sandbox.screen_within(ScreenOf::Browser, "nano-1", true, Duration::from_millis(20));
         let opened = timeout(Duration::from_secs(5), opening).await.expect("it gives up");
 
         assert!(opened.err().is_some_and(|error| error.to_string().contains("too long")));

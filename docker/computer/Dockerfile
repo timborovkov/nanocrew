@@ -2,6 +2,10 @@
 # can't install any itself. Build it from the root of the repository:
 #
 #     docker build --tag nanocrew-computer docker/computer
+#
+# The same with a desktop, for a person to use too:
+#
+#     docker build --target desktop --tag nanocrew-desktop docker/computer
 
 FROM node:24-trixie-slim AS node
 
@@ -25,7 +29,7 @@ RUN apt-get update && apt-get install --yes --no-install-recommends gcc libc6-de
 COPY no_ports.c /
 RUN gcc -O2 -Wall -Werror -shared -fPIC -o /no_ports.so /no_ports.c
 
-FROM debian:trixie-slim
+FROM debian:trixie-slim AS computer
 
 # Lets Nanocrew see that this image has a browser.
 LABEL nanocrew.browser="1"
@@ -82,3 +86,50 @@ ENV AGENT_BROWSER_CONFIG=/etc/agent-browser.json \
     AGENT_BROWSER_NO_WEBMCP=1 \
     AGENT_BROWSER_SCREENSHOT_FORMAT=jpeg \
     AGENT_BROWSER_SCREENSHOT_QUALITY=80
+
+FROM debian:trixie-slim AS network
+RUN apt-get update && apt-get install --yes --no-install-recommends gcc libc6-dev
+COPY no_network.c /
+RUN gcc -O2 -Wall -Werror -shared -fPIC -o /no_network.so /no_network.c
+
+FROM computer AS desktop
+
+# A browser here would share the screen with everything a nano runs, so nothing on the desktop starts one.
+#
+# And the nano's browser starts nothing of the desktop: a document from a stranger would be open where the
+# sign-ins are. So every program and every handler that's new here is only for the nano's own group, and so is
+# what looks for a program that opens something (`xdg-open`). A link to a program leaves the page as it is.
+RUN programs() { find / -xdev \( -path /proc -o -path /sys -o -path /tmp \) -prune -o -type f -perm /111 -print | sort; } \
+    && programs > /tmp/before \
+    && apt-get update \
+    && apt-get install --yes --no-install-recommends \
+        adwaita-icon-theme dbus-bin dbus-daemon dbus-session-bus-common fonts-crosextra-caladea fonts-crosextra-carlito \
+        libreoffice-calc libreoffice-gtk3 libreoffice-impress libreoffice-writer librsvg2-common mousepad ristretto \
+        thunar xfce4-panel xfce4-settings xfce4-terminal xfdesktop4 xfwm4 \
+    && rm -rf /var/lib/apt/lists/* \
+    && cd /usr/share/applications \
+    && rm chromium.desktop python3*.desktop xfce4-mail-reader.desktop xfce4-web-browser.desktop thunar.desktop \
+    && programs | comm -13 /tmp/before - > /tmp/new \
+    && printf '%s\n' /usr/bin/xdg-* /usr/lib/libreoffice /usr/share/applications >> /tmp/new \
+    && xargs --delimiter '\n' chgrp nano < /tmp/new \
+    && xargs --delimiter '\n' chmod o-rwx < /tmp/new \
+    && rm /tmp/before /tmp/new
+
+# Its screen runs as a user of its own, so the programs on it can't end it or put another in its place.
+# They get in with a secret in this folder, which that user leaves for them. The label says all this is here.
+LABEL nanocrew.desktop="1"
+RUN useradd --create-home --uid 1002 --groups nano screen \
+    && chown screen:nano /home/screen \
+    && chmod 710 /home/screen
+COPY --from=network --chmod=644 /no_network.so /usr/local/lib/nanocrew/no_network.so
+COPY --chown=root:nano --chmod=750 desktop/start.sh /usr/local/lib/nanocrew/desktop
+COPY --chown=root:nano --chmod=750 desktop/link.py /usr/local/lib/nanocrew/link
+COPY --chmod=644 desktop/files.desktop desktop/link.desktop /usr/share/applications/
+COPY --chmod=644 desktop/office.xcd /usr/lib/libreoffice/share/registry/nanocrew.xcd
+COPY desktop/etc /etc/xdg
+# Office programs show no welcome to whoever has seen this version, or so they think...
+RUN sed -i "s/VERSION/$(soffice --version | grep -oE '[0-9]+\.[0-9]+' | head -n 1)/" /usr/lib/libreoffice/share/registry/nanocrew.xcd \
+    && update-desktop-database /usr/share/applications
+
+# Last, so this is what a build without a target makes.
+FROM computer

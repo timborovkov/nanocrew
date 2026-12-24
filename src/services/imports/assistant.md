@@ -1,41 +1,52 @@
-I'm setting up another app and want to take you with me. Write down how you're set up and what you know about me, in the form below, so I can copy it. Only read. Don't change or send anything.
+I'm setting up an assistant like you in another app, Nanocrew. Please write down how you work for me, so it can start where we are now.
 
-1. Go through my custom instructions, everything you remember about me, and what you can see of our past chats and projects.
-2. Copy instructions and memories word for word where you can read them. Leave out what you'd have to guess.
-3. If I have several assistants, custom versions of you or projects with instructions of their own, and you can read them, give each its own entry in "bots". Otherwise there's one entry, for you.
-4. Reply with one code block that holds only the JSON. If it gets too long for one reply, stop after a whole entry and close the JSON. When I write "go on", send the rest in the same form, with the same export_id and name.
+Answer with one JSON code block in this form and nothing else:
 
+```json
 {
-"bots": [
-{
-"export_id": "assistant-1",
-"name": "a short name for it",
-"description": "what it's for in one sentence",
-"instructions": "my custom instructions, and how I like you to work and to answer",
-"memories": ["one thing you remember, such as a project, a decision or a tool I use"],
-"user_facts": ["one thing you know about me"],
-"skills": [
-{
-"name": "something you often do for me in a set way",
-"description": "when to do it",
-"instructions": "the steps, one after the other"
+    "nanocrew": 1,
+    "crew": [
+        {
+            "key": "me",
+            "name": "What I call you, or your own name",
+            "role": "Your job for me in a few words",
+            "how_it_works": "My instructions to you, in my own words",
+            "remembers": ["One thing about our work"],
+            "about_owner": ["One thing about me"],
+            "skills": [
+                {
+                    "name": "Weekly summary",
+                    "use_when": "When I ask for one",
+                    "how": "The steps you follow"
+                }
+            ],
+            "routines": [
+                {
+                    "name": "Morning news",
+                    "does": "What you do each time",
+                    "starts": [
+                        {
+                            "on": "schedule",
+                            "cron": "0 8 * * 1-5",
+                            "words": "weekdays at 8",
+                            "timezone": "Europe/Berlin"
+                        }
+                    ]
+                }
+            ],
+            "connected": [{ "name": "An app you can use for me" }]
+        }
+    ]
 }
-],
-"routines": [
-{
-"name": "a scheduled task you have for me",
-"instruction": "all of what it does",
-"schedule_cron": "five fields, such as 0 8 * * 1-5",
-"schedule_text": "when it runs, in words",
-"timezone": "such as Europe/Berlin"
-}
-]
-}
-]
-}
+```
 
-Rules:
+The texts above only explain the fields. Fill in what's true for us, and drop every field you have nothing for.
 
-- Never include passwords, keys, tokens or card numbers. Write [left out] where one was.
-- Leave a list empty if there's nothing for it. Don't make anything up to fill it.
-- Write valid JSON, without comments. Write line breaks inside a text as \n.
+- **My instructions:** quote what I wrote in your settings, or in the project we're in, without shortening it. Rules I gave you in chats belong there too. Leave out what your maker told you.
+- **Memory:** list everything you've saved about me and our work, one fact in each text.
+- **Skills:** things I ask for again and again, and how I like them done.
+- **Routines:** only tasks that you really run by themselves for me.
+- **Honesty:** if you can't see something, leave it out. Never guess.
+- **Secrets:** write `[left out]` where a password, key, token or card number would be.
+
+If it gets too long for one answer, stop after a complete entry, close the JSON, and wait until I say "go on". Then send the rest in the same form, with the same `key` and `name`.

@@ -8,7 +8,7 @@ use app::http::handlers::feed;
 use app::models::{Nano, Screenshot, User};
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
-use app::services::sandbox::Sandbox;
+use app::services::sandbox::{Desktop, Sandbox};
 use futures_util::StreamExt;
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::Attachment;
@@ -776,6 +776,23 @@ async fn a_computer_that_takes_long_to_start_says_so(app: Application) -> larave
 }
 
 #[laravel::test]
+async fn a_desktop_stays_when_nobody_answers_for_a_moment(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_screen());
+    sandbox.add_desktop(Desktop::Ready);
+    let (user, nano) = nano(true).await?;
+    sandbox.start(&nano.sandbox).await?;
+    sandbox.hang();
+
+    let computer = computers::load(&nano, &user, &sandbox, String::new(), None).await?;
+    let computer = serde_json::to_value(computer)?;
+
+    assert_eq!(computer["state"], "unavailable");
+    assert_eq!(computer["desktop"], "ready");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_start_that_fails_is_over(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(true).await?;
@@ -846,15 +863,22 @@ async fn a_second_start_joins_the_first(app: Application) -> laravel::Result<()>
     Ok(())
 }
 
-/// What an open page of this person's hears once it has connected, until it has been quiet for a moment.
-async fn hears(user: User) -> laravel::Result<impl Future<Output = String>> {
+/// What a page gets when a nano's computer begins to start, and again when it's done.
+fn changed(nano: &Nano) -> String {
+    format!(r#"{{"type":"changed","nano_id":{}}}"#, nano.id)
+}
+
+/// What an open page of this person's hears once it has connected, until the `last` nano's computer is on.
+async fn hears(user: User, last: &Nano) -> laravel::Result<impl Future<Output = String>> {
     let stream = feed::show(Some(Authenticated(user)), laravel::resolve::<Feed>().await?).await?;
     let mut body = stream.into_response().into_http().into_body().into_data_stream();
+    let last = changed(last);
 
     Ok(async move {
         let mut heard = String::new();
 
-        while let Ok(Some(Ok(part))) = timeout(Duration::from_millis(500), body.next()).await {
+        while heard.matches(&last).count() < 2 {
+            let part = body.next().await.expect("an open page").expect("a part");
             heard.push_str(&String::from_utf8_lossy(&part));
         }
 
@@ -866,24 +890,34 @@ async fn hears(user: User) -> laravel::Result<impl Future<Output = String>> {
 async fn only_open_pages_of_the_space_hear_about_a_start(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(true).await?;
-    let (stranger, _) = self::nano(true).await?;
+    let (stranger, theirs) = self::nano(true).await?;
+    let last = Nano::factory().of(&user).create().await?;
     let member = User::factory().create().await?;
     app::testing::join(&member, nano.space_id).await?;
-    let (own, shared, other) = (hears(user).await?, hears(member).await?, hears(stranger).await?);
+    let (own, shared, other) = (
+        hears(user, &last).await?,
+        hears(member, &last).await?,
+        hears(stranger, &theirs).await?,
+    );
 
-    sandbox.start(&nano.sandbox).await?;
+    // Everyone hears these in order...
+    for nano in [&nano, &last, &theirs] {
+        sandbox.start(&nano.sandbox).await?;
+        // The fake has one computer for all of them, which only starts when it's off...
+        sandbox.interrupt(&nano.sandbox).await?;
+    }
 
-    let (own, shared, other) = tokio::join!(own, shared, other);
-    let changed = format!(r#"{{"type":"changed","nano_id":{}}}"#, nano.id);
+    let all = async { tokio::join!(own, shared, other) };
+    let (own, shared, other) = timeout(Duration::from_mins(1), all).await.expect("all of it");
     for heard in [own, shared] {
         assert_eq!(
-            heard.matches(&changed).count(),
+            heard.matches(&changed(&nano)).count(),
             2,
             "when it begins and when it's done: {heard}"
         );
     }
     assert!(other.contains("connected"), "{other}");
-    assert!(!other.contains("changed"), "{other}");
+    assert_eq!(other.matches("changed").count(), 2, "only its own: {other}");
 
     Ok(())
 }

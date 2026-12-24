@@ -1,63 +1,74 @@
 import { describe, expect, test } from 'bun:test';
 
-import { checksum, pack, pickFiles, refuseFolder } from '@/lib/folders';
+import { areBackups, checksum, pack, pickFiles, refuseFolder } from '@/lib/folders';
+import type { Home } from '@/lib/folders';
+
+import cases from '../../../tests/fixtures/import-homes.json';
 
 function folder(...paths: string[]) {
     return paths.map((path) => ({ path, file: new Blob([path]) }));
 }
 
 describe('what leaves the computer', () => {
-    test('is never a file with keys or chats', () => {
-        const picked = pickFiles(
-            folder(
-                '.openclaw/openclaw.json',
-                '.openclaw/.env',
-                '.openclaw/credentials/oauth.json',
-                '.openclaw/agents/main/sessions/SOUL.md',
-                '.openclaw/workspace/SOUL.md',
-                '.openclaw/workspace/notes/plan.md',
-                '.openclaw/workspace/.git/AGENTS.md',
-                '.openclaw/cron/jobs.json',
-                '.hermes/config.yaml',
-                '.hermes/auth.json',
-                '.hermes/skills/.bundled_manifest',
-                '.hermes/memories/USER.md',
-            ),
-        );
+    test('is what the server opens, and never a file with keys or chats', () => {
+        for (const { source, opened, closed } of cases) {
+            const picked = pickFiles(folder(...closed, ...opened), source as Home);
+            const sent = picked.filter(({ file }) => file).map(({ path }) => path);
 
-        expect(picked.map(({ path }) => path)).toEqual([
-            '.openclaw/workspace/SOUL.md',
-            '.openclaw/cron/jobs.json',
-            '.hermes/skills/.bundled_manifest',
-            '.hermes/memories/USER.md',
-        ]);
+            expect(sent.toSorted()).toEqual(opened.toSorted());
+        }
     });
 
-    test('is only the name of what a skill has besides', () => {
-        const picked = pickFiles(folder('w/skills/a/SKILL.md', 'w/skills/a/run.sh'));
+    test('is only the name of what stays behind', () => {
+        const picked = pickFiles(
+            folder(
+                'w/SOUL.md',
+                'w/skills/a/run.sh',
+                'w/TOOLS.md',
+                'w/memory/people/ann.md',
+                'w/memory/dreaming/x.md',
+                'w/plan.md',
+            ),
+            'openclaw',
+        );
 
-        expect(picked.map(({ path, file }) => [path, Boolean(file)])).toEqual([
-            ['w/skills/a/SKILL.md', true],
-            ['w/skills/a/run.sh', false],
+        expect(picked.filter(({ file }) => !file).map(({ path }) => path)).toEqual([
+            'w/TOOLS.md',
+            'w/memory/people/ann.md',
+            'w/skills/a/run.sh',
         ]);
     });
 
     test('is the newest daily notes, and the names of the others', () => {
         const days = Array.from({ length: 31 }, (_, day) => `w/memory/2029-01-${10 + day}.md`);
-        const picked = pickFiles(folder(...days, 'w/memory/people.md'));
+        const picked = pickFiles(folder('w/SOUL.md', ...days, 'w/memory/people.md'), 'openclaw');
+        const sent = picked.filter(({ file }) => file).map(({ path }) => path);
 
-        expect(picked.filter(({ file }) => file)).toHaveLength(30);
-        expect(picked[0]?.path).toBe('w/memory/people.md');
-        expect(picked[1]?.path).toBe('w/memory/2029-01-40.md');
-        expect(picked.at(-1)).toEqual({ path: 'w/memory/2029-01-10.md' });
+        expect(sent).toHaveLength(31);
+        expect(sent).toContain('w/memory/people.md');
+        expect(sent).toContain('w/memory/2029-01-40.md');
+        expect(picked.filter(({ file }) => !file)).toEqual(
+            [{ path: 'w/memory/2029-01-11.md' }, { path: 'w/memory/2029-01-10.md' }].toReversed(),
+        );
     });
 
     test('is nothing at all from another folder', () => {
-        const picked = pickFiles(folder('photos/cat.png'));
+        const picked = pickFiles(folder('photos/cat.png'), 'hermes');
 
         expect(picked).toEqual([]);
         expect(refuseFolder(picked, 'hermes')).toContain('.hermes');
         expect(refuseFolder(folder('SOUL.md'), 'openclaw')).toBeUndefined();
+        expect(
+            refuseFolder(
+                Array.from({ length: 10_001 }, () => ({ path: 'a' })),
+                'openclaw',
+            ),
+        ).toContain('too many');
+    });
+
+    test('is a backup as it is', () => {
+        expect(areBackups([new File([''], 'old.tar.gz')])).toBe(true);
+        expect(areBackups([new File([''], 'SOUL.md')])).toBe(false);
     });
 });
 

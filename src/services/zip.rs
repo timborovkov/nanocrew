@@ -202,7 +202,7 @@ fn read_listed(list: &[u8], at: usize) -> Result<(Option<Entry>, usize), Refusal
 }
 
 fn is_inside(path: &str) -> bool {
-    let is_drive = path.as_bytes().get(1) == Some(&b':');
+    let is_drive = matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
     // Some programs start every path with a dot...
     let path = path.strip_prefix("./").unwrap_or(path);
 
@@ -240,7 +240,7 @@ fn crc(bytes: &[u8]) -> u32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::io::Write;
 
     use flate2::Compression;
@@ -312,6 +312,13 @@ mod tests {
         archive.extend([0; 2]);
 
         archive
+    }
+
+    /// An ordinary .zip, for other tests too.
+    pub fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let files: Vec<_> = files.iter().map(|(name, contents)| file(name, contents)).collect();
+
+        pack(&files)
     }
 
     fn refusal(archive: &[u8]) -> Refusal {

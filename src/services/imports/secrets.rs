@@ -29,6 +29,14 @@ static KEYS: LazyLock<Regex> = LazyLock::new(|| {
         | \bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}
         | \beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?
         | \b[0-9]{8,10}:[A-Za-z0-9_-]{35}\b
+        | \bkey-[0-9a-f]{32}\b
+        | \bdapi[0-9a-f]{32}
+        | \bsbp_[0-9a-f]{40}
+        | \bAGE-SECRET-KEY-1[A-Z0-9]{20,}
+        | \b1//0[A-Za-z0-9_-]{20,}
+        | https?://calendar\.google\.com/calendar/ical/[^\s<>)\x22']+/private-[^\s<>)\x22']+
+        | https?://outlook\.(?:live|office|office365)\.com/owa/calendar/[^\s<>)\x22']+
+        | (?:webcal|https?)://p[0-9]+-(?:caldav|calendars|calendarws)\.icloud\.com/published/[^\s<>)\x22']+
         | https?://hooks\.(?:slack|zapier)\.com/[^\s<>)\x22']+
         | https?://(?:[a-z]+\.)?discord(?:app)?\.com/api/webhooks/[^\s<>)\x22']+
         | https?://(?:[a-z0-9-]+\.webhook\.office\.com|outlook\.office(?:365)?\.com/webhook)/[^\s<>)\x22']+";
@@ -46,19 +54,44 @@ static IN_ADDRESSES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(pattern).expect("the pattern is valid")
 });
 
+/// A name and a password behind it, as people note them down.
+static LOGIN: LazyLock<Regex> = LazyLock::new(|| {
+    let pattern = r"(?i)\b(?:logins?|log-in|zugang|zugangsdaten|anmeldung|account|credentials?)[^\S\n]*[:=][^\S\n]*[^\s/|]+[^\S\n]*[/|][^\S\n]*(?<value>[^\s/|]+)[^\S\n]*(?:$|[\n.,;)|])";
+
+    Regex::new(pattern).expect("the pattern is valid")
+});
+
+/// The words that open a wallet, with or without numbers.
+static SEED: LazyLock<Regex> = LazyLock::new(|| {
+    let pattern = r"(?i)\b(?:seed|recovery|mnemonic|wallet|backup)\b[^\n:=]{0,40}(?:[:=]|\bis\b|\n)\s*(?<value>(?:(?:\d{1,2}[.)]\s*)?[a-z]{3,8}[\s,]+){11,23}(?:\d{1,2}[.)]\s*)?[a-z]{3,8})\b";
+
+    Regex::new(pattern).expect("the pattern is valid")
+});
+
+/// What people write for the parts of a login, and not one of them.
+const PARTS: [&str; 10] = [
+    "password", "passwort", "pass", "pw", "email", "e-mail", "username", "user", "phone", "google",
+];
+
 /// A name for a secret, and what it's said to be.
 static SAID: LazyLock<Regex> = LazyLock::new(|| {
     let pattern = r"(?xi)
         (?:
-            (?<open>\b[\w-]*(?:password|passwort|kennwort|passwd|passphrase|passcode|pwd)|(?<short>\bpass|\bpin(?:[\ ]code)?))
+            (?<open>\b[\w-]*(?:password|passwort|kennwort|passwd|passphrase|passcode|pwd|contraseña|contrasena|wachtwoord)
+                |\b(?:mot\ de\ passe|senha)
+                |(?<short>\bpass|\b(?:[\w-]*[_-])?pw|(?<pin>\bpin(?:[\ ]code)?)))
+            | \b(?:[\w-]*[_-])?session[\ _-]?id
+            | \b(?:[\w-]*[_\ -])?(?:schlüssel|schluessel)
             | \b[\w-]*(?:password|secret|token|(?:api|access|auth|private|secret|signing|encryption|service)[\ _-]?key
                 | credential|cookie|authorization)s?
         )
         (?:[\ ]?\([^)\n]{0,40}\))?
         [\x22'`*_]*
         (?<sign>
-            (?<set>[^\S\n]*(?:=>|->|[:=：＝])[^\S\n]*)
-            | [^\S\n]+is[:\s]+
+            (?<about>[\ ](?:for|of|to|für|fürs|vom|von|zum|zur|para|del|de|pour)[\ ][^\n:=.,;!?]{1,40}?
+                (?:(?<told>[^\S\n]*[:=：＝][^\S\n]*)|[^\S\n]+(?:is[t]?|lautet|es|est)[:\s]+))
+            | (?<set>[^\S\n]*(?:=>|->|[:=：＝])[^\S\n]*)
+            | [^\S\n]+(?:is[t]?|lautet|es|est)[:\s]+
             | (?<beside>[^\S\n]*(?:[:=：＝][*_]*[^\S\n]*)?(?:\n(?:[^\S\n]|[*_>-]){0,40}|\|[^\S\n]+))
             | (?<space>[^\S\n]+)
         )
@@ -132,6 +165,18 @@ pub fn leave_out(text: &mut String) -> usize {
     );
     found.extend(said(text));
     found.extend(
+        LOGIN
+            .captures_iter(text)
+            .filter_map(|login| login.name("value"))
+            .filter(|value| !PARTS.contains(&value.as_str().to_lowercase().as_str()) && !is_placeholder(value.as_str()))
+            .map(|value| value.range()),
+    );
+    found.extend(
+        SEED.captures_iter(text)
+            .filter_map(|seed| seed.name("value"))
+            .map(|value| value.range()),
+    );
+    found.extend(
         LONG.find_iter(text)
             // Part of an address, such as the ID of a document...
             .filter(|long| !text[..long.start()].ends_with(['/', '.', '=', '#']))
@@ -181,7 +226,9 @@ fn said(text: &str) -> Vec<Range<usize>> {
         let is_password = one.name("open").is_some();
         // These are ordinary words too...
         let is_short = one.name("short").is_some();
-        let is_set = one.name("set").is_some();
+        let is_set = one.name("set").or(one.name("told")).is_some();
+        // Such as the one "for the router". More often what follows is about something else...
+        let is_about = one.name("about").is_some();
         // Unless it's a field...
         let is_field = one.name("double").is_some() && text[..one.get_match().start()].ends_with('"');
         let is_equal = one.name("set").is_some_and(|sign| sign.as_str().contains(['=', '＝']));
@@ -205,6 +252,16 @@ fn said(text: &str) -> Vec<Range<usize>> {
                 if word.is_empty() {
                     None
                 } else if one.name("space").is_some() {
+                    let is_pin = one
+                        .name("pin")
+                        .is_some_and(|pin| pin.as_str().starts_with("PIN") || is_alone)
+                        && (4..=8).contains(&word.len())
+                        && word.chars().all(|char| char.is_ascii_digit());
+
+                    if is_pin {
+                        return Some(whole);
+                    }
+
                     // The names of models and versions have dashes...
                     let long_enough = is_password || word.len() >= 12 && (!word.contains('-') || has_key_part(word));
 
@@ -212,6 +269,8 @@ fn said(text: &str) -> Vec<Range<usize>> {
                 } else if is_password && is_set && !is_short {
                     if is_mixed(word) || is_alone {
                         Some(whole)
+                    } else if is_about {
+                        None
                     } else {
                         // It can be a few words, but a sentence is none...
                         (rest.split_whitespace().count() <= 6).then(|| bare.start()..bare.end() + rest.len())
@@ -388,6 +447,16 @@ mod tests {
                 "https://a.webhook.office.com/{}",
                 "webhookb2/abc@def/IncomingWebhook/ghi"
             ),
+            format!("key-{}", "0123456789abcdef0123456789abcdef"),
+            format!("dapi{}", "0123456789abcdef0123456789abcdef"),
+            format!("sbp_{}", "0123456789abcdef0123456789abcdef01234567"),
+            format!("AGE-SECRET-KEY-1{}", "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L"),
+            format!("1//0g{}", "AbCdEfGhIjKlMnOpQrStUvWx"),
+            format!(
+                "https://calendar.google.com/calendar/ical/ann%40example.com/private-{}",
+                "0123456789abcdef/basic.ics"
+            ),
+            format!("webcal://p12-caldav.icloud.com/published/2/{}", "0123456789abcdef"),
             format!("wJalrXUt{}", "nFEMI/K7MDENG9bPxRfi+CYzEXa3PLEk"),
             format!("eyJhbGciOiJI.{}.abc", "eyJzdWIiOiIx"),
         ] {
@@ -457,6 +526,32 @@ mod tests {
                 "https://a.example.com/x?user=1&api_key=[left out]",
             ),
             ("It's 0123456789abcdef0123456789abcdef.", "It's [left out]."),
+            ("pw: Sommer2024!", "pw: [left out]"),
+            (r#""pw": "sonne""#, r#""pw": "[left out]""#),
+            ("db_pw=Sommer2024", "db_pw=[left out]"),
+            (
+                "password for the router: sonnenblume",
+                "password for the router: [left out]",
+            ),
+            (
+                "The WiFi password for guests is Sommer2024!",
+                "The WiFi password for guests is [left out]",
+            ),
+            ("Das Passwort lautet Sommer2024", "Das Passwort lautet [left out]"),
+            ("Login: anna / sonnenblume", "Login: anna / [left out]"),
+            ("The PIN 4821 opens it", "The PIN [left out] opens it"),
+            ("Contraseña: girasol", "Contraseña: [left out]"),
+            ("API-Schlüssel: abc123def", "API-Schlüssel: [left out]"),
+            (
+                "Seed phrase: army van defense carry jealous true garbage claim echo media make crunch",
+                "Seed phrase: [left out]",
+            ),
+            (
+                "My recovery phrase\n1. army 2. van 3. defense 4. carry 5. jealous 6. true 7. garbage 8. claim 9. echo \
+                 10. media 11. make 12. crunch",
+                "My recovery phrase\n[left out]",
+            ),
+            ("session_id=a1b2c3d4e5", "session_id=[left out]"),
         ] {
             assert_eq!(without(text), left);
         }
@@ -477,6 +572,13 @@ mod tests {
             "Order 12345678901234567890123456789012",
             "The key is to listen first.",
             "Tokenise it: carefully",
+            "Reset the password for a customer: ask Ann first",
+            "Login: email / password",
+            "Login: use the button on the left / right side",
+            "Pin 3 posts to the top",
+            "Post 2 pw: one on Monday and one on Friday",
+            "Our session: Monday at nine",
+            "Seed the garden: water it every single morning before the sun gets too strong for it",
             "Reset password: click the link and follow the steps in the mail",
             "password: $DB_PASSWORD",
             "password: ${DB_PASSWORD}",
@@ -518,6 +620,11 @@ mod tests {
             "4111 ",
             "-----BEGIN PRIVATE KEY-----",
             "password=your ",
+            "password for a ",
+            "password for a: b ",
+            "login: a / b ",
+            "seed army van ",
+            "seed: army ",
         ] {
             leave_out(&mut part.repeat(400_000 / part.len()));
         }

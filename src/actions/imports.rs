@@ -4,6 +4,8 @@ use laravel::cache;
 use laravel::db;
 use laravel::prelude::*;
 use laravel::task;
+use laravel::time::Timestamp;
+use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, Semaphore};
@@ -74,8 +76,16 @@ pub struct Made {
 
 /// Read what someone sent. Nothing is saved.
 pub async fn read(user: &User, files: Vec<File>, from: Source) -> laravel::Result<Result<Found, &'static str>> {
+    in_turn(files, from, user.zone(), laravel::now().timestamp()).await
+}
+
+async fn in_turn(
+    files: Vec<File>,
+    from: Source,
+    zone: TimeZone,
+    now: Timestamp,
+) -> laravel::Result<Result<Found, &'static str>> {
     let room = READING.acquire().await?;
-    let (zone, now) = (user.zone(), laravel::now().timestamp());
 
     // Nothing stops this once it has started, so it keeps its place even if whoever asked is gone...
     Ok(task::spawn_blocking(move || {
@@ -464,4 +474,23 @@ fn look(index: usize) -> (Color, u32) {
     ];
 
     (colors[index % colors.len()], index as u32 + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::time::timeout;
+
+    use super::*;
+
+    /// Each may need a lot of memory, so many at once could use it all up.
+    #[tokio::test]
+    async fn one_is_read_at_a_time() {
+        let read = in_turn(Vec::new(), Source::GrokBot, TimeZone::UTC, Timestamp::UNIX_EPOCH);
+        let other = READING.acquire().await.expect("its turn");
+
+        assert!(timeout(Duration::from_millis(500), read).await.is_err());
+        drop(other);
+    }
 }

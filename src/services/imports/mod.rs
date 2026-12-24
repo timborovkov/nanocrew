@@ -31,6 +31,8 @@ const MAX_MEMORIES: usize = 300;
 const MAX_SKILLS: usize = 100;
 const MAX_ROUTINES: usize = 25;
 const MAX_SKIPPED: usize = 50;
+/// How many things that start a routine are looked at.
+const MAX_STARTS: usize = 10;
 const MAX_NAMED: usize = 20;
 /// How many lines a list of what's left out or left to do has, for each bot.
 const MAX_LINES: usize = 50;
@@ -83,6 +85,10 @@ impl Source {
         }
     }
 }
+
+/// How much of a bot's instructions the page shows by itself.
+const SHOWN_CHARS: usize = 600;
+const SHOWN_LINES: usize = 12;
 
 /// A file as someone sent it.
 pub struct File {
@@ -163,6 +169,14 @@ pub struct NewGroup {
     pub missing: usize,
 }
 
+impl NewBot {
+    /// Whether the page only shows the start of its instructions until someone asks for all of them. It
+    /// counts the same way, in `imports.ts`.
+    pub fn is_cut_short(&self) -> bool {
+        self.job.chars().count() > SHOWN_CHARS || self.job.lines().count() > SHOWN_LINES
+    }
+}
+
 impl Found {
     /// Stands for all of it, so a yes only counts for what was on screen.
     pub fn fingerprint(&self) -> String {
@@ -177,7 +191,16 @@ impl Found {
 
 /// Read everything someone sent, or say what's wrong with it. Times are in their timezone.
 pub fn read(files: &[File], from: Source, zone: &TimeZone, now: Timestamp) -> Result<Found, &'static str> {
-    let until = Instant::now() + MAX_TIME;
+    read_until(files, from, zone, now, Instant::now() + MAX_TIME)
+}
+
+fn read_until(
+    files: &[File],
+    from: Source,
+    zone: &TimeZone,
+    now: Timestamp,
+    until: Instant,
+) -> Result<Found, &'static str> {
     let all = match from {
         Source::GrokBot | Source::Assistant => exported(files, until)?,
         Source::Openclaw | Source::Hermes => {
@@ -196,7 +219,7 @@ pub fn read(files: &[File], from: Source, zone: &TimeZone, now: Timestamp) -> Re
 
         return Err(why
             .into_iter()
-            .find(|reason| *reason != documents::NOTHING)
+            .find(|reason| !documents::NOT_FOR_US.contains(reason))
             .unwrap_or(from.nothing()));
     }
 
@@ -349,7 +372,7 @@ impl Cleaner {
             note(&mut self.secrets, place);
         }
 
-        clean.trim().to_owned()
+        without_gaps(clean.trim())
     }
 
     /// A text on one line. If its end has to go, that gets said.
@@ -363,6 +386,28 @@ impl Cleaner {
 
         short
     }
+}
+
+/// A text with no more than one empty line in a row, so nothing in it is far below where it seems to end.
+fn without_gaps(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut empty = 0;
+
+    for (at, line) in text.split('\n').enumerate() {
+        empty = if line.trim().is_empty() { empty + 1 } else { 0 };
+
+        if empty > 1 {
+            continue;
+        }
+
+        if at > 0 {
+            kept.push('\n');
+        }
+
+        kept.push_str(line);
+    }
+
+    kept
 }
 
 /// Add a place, unless it's there already or there are too many.
@@ -650,16 +695,26 @@ fn routines(
         }
 
         let about = format!("what starts the routine “{said}”");
-        let details = raw::Routine {
-            cron: cleaner.line(&routine.cron, &about, MAX_QUOTE),
-            said: cleaner.line(&routine.said, &about, MAX_QUOTE),
-            timezone: cleaner.line(&routine.timezone, &about, MAX_NAME),
-            details: cleaner.line(&routine.details, &about, MAX_QUOTE),
-            minutes: routine.minutes,
-            trigger: cleaner.line(&routine.trigger, &about, MAX_NAME),
-            ..raw::Routine::default()
-        };
-        let mut starts = schedules::read(&details, zone, now);
+        let all = distinct(routine.starts);
+        let more_starts = all.len().saturating_sub(MAX_STARTS);
+        let all: Vec<raw::Start> = all
+            .iter()
+            .take(MAX_STARTS)
+            .map(|start| raw::Start {
+                cron: cleaner.line(&start.cron, &about, MAX_QUOTE),
+                said: cleaner.line(&start.said, &about, MAX_QUOTE),
+                timezone: cleaner.line(&start.timezone, &about, MAX_NAME),
+                details: cleaner.line(&start.details, &about, MAX_QUOTE),
+                minutes: start.minutes,
+                trigger: cleaner.line(&start.trigger, &about, MAX_NAME),
+            })
+            .collect();
+        let mut starts = schedules::read(&all, zone, now);
+
+        if more_starts > 0 {
+            starts.to_do.push(format!("{more_starts} more things started it."));
+        }
+
         let mut used = Vec::new();
         let mut missing = Vec::new();
 
@@ -683,7 +738,7 @@ fn routines(
             id: format!("{id}.r{}", found.len()),
             name: if said.is_empty() { "Unnamed".to_owned() } else { said },
             instruction,
-            when: starts.when.into_iter().collect(),
+            when: starts.when,
             webhook: starts.webhook,
             github: starts.github,
             skills: distinct(used),

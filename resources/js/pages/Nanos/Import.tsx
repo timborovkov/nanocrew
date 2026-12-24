@@ -11,6 +11,7 @@ import { SOURCES } from '@/lib/imports';
 import type { ImportPreview, Outcome, Source } from '@/lib/imports';
 
 interface Found {
+    source: Source;
     files: File[];
     preview: ImportPreview;
 }
@@ -55,7 +56,9 @@ export default function Import({ prompts }: Props) {
                                 key={source}
                                 source={source}
                                 prompts={prompts}
-                                onRead={(files, preview) => setFound({ files, preview })}
+                                onRead={(from, files, preview) =>
+                                    setFound({ source: from, files, preview })
+                                }
                             />
                         </div>
                     )}
@@ -64,7 +67,6 @@ export default function Import({ prompts }: Props) {
                         <div hidden={outcome !== undefined}>
                             <ImportReview
                                 key={found.preview.key}
-                                source={source}
                                 {...found}
                                 onDone={setOutcome}
                                 onStartOver={startOver}

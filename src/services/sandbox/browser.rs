@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::docker::{Docker, unavailable};
-use super::screen::{SCREEN, SCREEN_TAKEN, TAKEN};
+use super::screen::{SCREEN_TAKEN, TAKEN, browser_screen};
 use super::{Mode, Sandbox};
 
 /// Goes with everything a page may have written, because whoever made the page wrote it.
@@ -653,7 +653,10 @@ impl Sandbox {
 
 /// A script that uses the browser.
 pub(super) fn using_browser(script: &str) -> String {
-    format!("MARK={BROWSER_MARK}\n{SCREEN}\n{TAKE_TURNS}\n{PREPARE}\n{script}")
+    format!(
+        "MARK={BROWSER_MARK}\n{}\n{TAKE_TURNS}\n{PREPARE}\n{script}",
+        browser_screen()
+    )
 }
 
 fn digest(parts: &[&str]) -> String {

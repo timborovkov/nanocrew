@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use laravel::http::UploadedFile;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -40,6 +42,9 @@ pub struct NewImport {
     /// What comes over, by the IDs from the preview, with commas between them.
     #[validate(required, max_length(1000000))]
     pub chosen: String,
+    /// The bots whose instructions they had in front of them, all of it.
+    #[validate(max_length(1000))]
+    pub read: Option<String>,
     /// What was on the page.
     #[validate(required, max_length(100))]
     pub seen: String,
@@ -81,7 +86,19 @@ pub async fn store(
         invalid!(files => "Something changed since you looked at this. Start over and read the files again.");
     }
 
-    let chosen = input.chosen.split(',').map(str::to_owned).collect();
+    let chosen: HashSet<String> = input.chosen.split(',').map(str::to_owned).collect();
+    let read: HashSet<&str> = input.read.as_deref().unwrap_or_default().split(',').collect();
+
+    // From here on they count as the words of whoever imports them...
+    let unread = found
+        .bots
+        .iter()
+        .find(|bot| chosen.contains(&bot.id) && bot.is_cut_short() && !read.contains(bot.id.as_str()));
+
+    if let Some(bot) = unread {
+        invalid!(files => format!("Open all instructions of {} first.", bot.name));
+    }
+
     let outcome = imports::make(&user, input.space_id, found, chosen, input.key).await?;
 
     Ok(Json(outcome))

@@ -8,7 +8,7 @@ import CopyPrompt from '@/components/imports/CopyPrompt';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { pack, pickFiles, refuseFolder } from '@/lib/folders';
+import { areBackups, pack, pickFiles, refuseFolder } from '@/lib/folders';
 import { explainUnread, refuseFiles } from '@/lib/imports';
 import type { ImportPreview, Source } from '@/lib/imports';
 import type { SharedProps } from '@/lib/types';
@@ -16,7 +16,7 @@ import type { SharedProps } from '@/lib/types';
 interface Props {
     source: Source;
     prompts: { grok_bot: string; assistant: string };
-    onRead: (files: File[], preview: ImportPreview) => void;
+    onRead: (source: Source, files: File[], preview: ImportPreview) => void;
 }
 
 /** How to get the setup out of another app, and where it goes in. */
@@ -40,7 +40,8 @@ export default function ImportSource({ source, prompts, onRead }: Props) {
 
         form.transform(() => ({ space_id: space.id, from: source, files }));
         form.post('/import/preview', {
-            onSuccess: (preview) => onRead(files, preview),
+            // They may have picked another app meanwhile...
+            onSuccess: (preview) => onRead(source, files, preview),
         }).catch((error: unknown) => setProblem(explainUnread(error)));
     }
 
@@ -128,19 +129,27 @@ function Homes({ source, processing, onRead, onProblem }: HomesProps) {
             return;
         }
 
-        const picked = pickFiles(
-            files.map((file) => ({ path: file.webkitRelativePath || file.name, file })),
-        );
-        const refused = refuseFolder(picked, source);
-        onProblem(refused);
+        // Phones and some browsers have no way to choose a folder, only files...
+        if (areBackups(files)) {
+            onRead(files);
 
-        if (refused) {
             return;
         }
 
         setPacking(true);
 
         try {
+            const picked = pickFiles(
+                files.map((file) => ({ path: file.webkitRelativePath || file.name, file })),
+                source,
+            );
+            const refused = refuseFolder(picked, source);
+            onProblem(refused);
+
+            if (refused) {
+                return;
+            }
+
             onRead([await pack(picked)]);
         } catch {
             onProblem('Your browser couldn’t read that folder. Try again.');
@@ -155,7 +164,7 @@ function Homes({ source, processing, onRead, onProblem }: HomesProps) {
                 <Step title="1. Save its routines">
                     <Note>
                         OpenClaw keeps them where Nanocrew can’t read them. If you have any, run
-                        this first. It writes them into the folder.
+                        this first, while OpenClaw is running. It writes them into the folder.
                     </Note>
                     <pre
                         tabIndex={0}

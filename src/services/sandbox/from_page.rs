@@ -1,4 +1,5 @@
-//! Keeps someone who may only watch a screen from using it.
+//! Checks what a page sends to a screen. It keeps someone who may only watch from using it, and leaves out
+//! what a program on the desktop could turn against the page.
 
 /// The only version whose start is known here. In an older one the same bytes mean something else.
 const VERSION: &[u8] = b"RFB 003.008\n";
@@ -7,15 +8,23 @@ const NO_PASSWORD: u8 = 1;
 /// How much of a message to wait for. The longest lists the ways to send a picture, of which there are
 /// far fewer than this.
 const MAX_WAITING_BYTES: usize = 4 * 1024;
+const WAYS_TO_SHOW: u8 = 2;
+/// The ways to send the pointer's picture apart from the rest: as VMware does, with alpha, and the two old ones.
+const POINTERS: [i32; 4] = [0x574d_5664, -314, -240, -239];
 
-/// What a watcher's page sends, taken apart message by message. Their bytes come in pieces of any size,
-/// so looking at how one starts wouldn't do.
+/// What a page sends, taken apart message by message. Their bytes come in pieces of any size, so looking
+/// at how one starts wouldn't do.
 #[derive(Default)]
-pub struct ViewOnly {
+pub struct FromPage {
+    /// Whether they may use it, or only watch.
+    uses: bool,
+    /// Whether the pointer is part of the picture. Any program on a desktop chooses how it looks, and can make
+    /// it so large that its picture alone would stop the page.
+    draws_pointer: bool,
     stage: Stage,
     waiting: Vec<u8>,
-    /// How much is still to come of a message that's left out.
-    skip: usize,
+    /// How much is still to come of a message that someone who only watches can't send.
+    rest: usize,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -29,20 +38,41 @@ enum Stage {
 
 enum Next {
     Pass(usize),
-    Skip(usize),
+    /// Something they do there.
+    Use(usize),
     /// Too little of it is here to tell.
     Unclear,
 }
 
-impl ViewOnly {
-    /// What may go on to the screen: how to show it, and when to send more. Keys, the pointer, text to
-    /// paste and a new size are left out. Nothing if this isn't something a page of ours sends.
-    pub fn pass(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
-        let skipped = self.skip.min(bytes.len());
-        self.skip -= skipped;
-        self.waiting.extend_from_slice(&bytes[skipped..]);
+impl FromPage {
+    pub fn who_watches() -> Self {
+        Self::default()
+    }
 
-        let mut passed = Vec::new();
+    pub fn who_uses() -> Self {
+        Self {
+            uses: true,
+            ..Self::default()
+        }
+    }
+
+    /// For a screen whose programs aren't trusted to say how the pointer looks.
+    pub fn with_drawn_pointer(self) -> Self {
+        Self {
+            draws_pointer: true,
+            ..self
+        }
+    }
+
+    /// What may go on to the screen: how to show it, and when to send more. Keys, the pointer, text to
+    /// paste and a new size only do from someone who uses it. Nothing if this isn't something a page of ours
+    /// sends.
+    pub fn pass(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
+        let (rest, bytes) = bytes.split_at(self.rest.min(bytes.len()));
+        self.rest -= rest.len();
+        self.waiting.extend_from_slice(bytes);
+
+        let mut passed = if self.uses { rest.to_vec() } else { Vec::new() };
         let mut done = 0;
 
         while done < self.waiting.len() {
@@ -50,7 +80,14 @@ impl ViewOnly {
 
             match self.stage.next(rest)? {
                 Next::Pass(length) if length <= rest.len() => {
-                    passed.extend_from_slice(&rest[..length]);
+                    let message = &rest[..length];
+
+                    if self.draws_pointer && matches!(self.stage, Stage::Open) && message[0] == WAYS_TO_SHOW {
+                        passed.extend(without_pointers(message));
+                    } else {
+                        passed.extend_from_slice(message);
+                    }
+
                     done += length;
                     self.stage = match self.stage {
                         Stage::Version => Stage::WayIn,
@@ -58,10 +95,15 @@ impl ViewOnly {
                         Stage::Sharing | Stage::Open => Stage::Open,
                     };
                 }
-                Next::Skip(length) => {
+                Next::Use(length) => {
                     let here = length.min(rest.len());
+
+                    if self.uses {
+                        passed.extend_from_slice(&rest[..here]);
+                    }
+
                     done += here;
-                    self.skip = length - here;
+                    self.rest = length - here;
                 }
                 Next::Pass(_) | Next::Unclear if rest.len() <= MAX_WAITING_BYTES => break,
                 Next::Pass(_) | Next::Unclear => return None,
@@ -92,7 +134,7 @@ impl Stage {
             // The colours, and a request for a picture...
             0 => Next::Pass(20),
             3 | 150 => Next::Pass(10),
-            2 => match bytes.get(2..4) {
+            WAYS_TO_SHOW => match bytes.get(2..4) {
                 Some(count) => Next::Pass(4 + 4 * usize::from(u16::from_be_bytes([count[0], count[1]]))),
                 None => Next::Unclear,
             },
@@ -101,28 +143,41 @@ impl Stage {
                 Some(length) => Next::Pass(9 + usize::from(*length)),
                 None => Next::Unclear,
             },
-            4 => Next::Skip(8),
+            4 => Next::Use(8),
             // The highest bit says that there are more buttons...
             5 => match bytes.get(1) {
-                Some(buttons) => Next::Skip(if buttons & 0x80 == 0 { 6 } else { 7 }),
+                Some(buttons) => Next::Use(if buttons & 0x80 == 0 { 6 } else { 7 }),
                 None => Next::Unclear,
             },
             // Text to paste. A length below zero means that it's in the newer form...
             6 => match bytes.get(4..8) {
                 Some(length) => {
                     let length = i32::from_be_bytes([length[0], length[1], length[2], length[3]]);
-                    Next::Skip(8 + length.unsigned_abs() as usize)
+                    Next::Use(8 + length.unsigned_abs() as usize)
                 }
                 None => Next::Unclear,
             },
             251 => match bytes.get(6) {
-                Some(screens) => Next::Skip(8 + 16 * usize::from(*screens)),
+                Some(screens) => Next::Use(8 + 16 * usize::from(*screens)),
                 None => Next::Unclear,
             },
-            255 => Next::Skip(12),
+            255 => Next::Use(12),
             _ => return None,
         })
     }
+}
+
+/// A list of ways to show the screen, without the pointer's picture. The screen then draws it itself.
+fn without_pointers(message: &[u8]) -> Vec<u8> {
+    let (ways, _) = message[4..].as_chunks::<4>();
+    let ways: Vec<[u8; 4]> = ways
+        .iter()
+        .filter(|way| !POINTERS.contains(&i32::from_be_bytes(**way)))
+        .copied()
+        .collect();
+    let count = u16::try_from(ways.len()).unwrap_or(u16::MAX).to_be_bytes();
+
+    [&[WAYS_TO_SHOW, 0], count.as_slice(), ways.as_flattened()].concat()
 }
 
 #[cfg(test)]
@@ -173,7 +228,7 @@ mod tests {
 
         // However it's cut up, also with a click behind something harmless...
         for size in [1, 2, 7, 13, sent.len()] {
-            let mut viewer = ViewOnly::default();
+            let mut viewer = FromPage::who_watches();
             let passed: Option<Vec<_>> = sent.chunks(size).map(|bytes| viewer.pass(bytes)).collect();
 
             assert_eq!(passed.map(|passed| passed.concat()), Some(expected.clone()), "{size}");
@@ -181,8 +236,50 @@ mod tests {
     }
 
     #[test]
+    fn everything_from_someone_who_uses_it_arrives() {
+        let sent = [START.to_vec(), uses().concat(), shows(), uses().concat()].concat();
+
+        for size in [1, 2, 7, 13, sent.len()] {
+            let mut user = FromPage::who_uses().with_drawn_pointer();
+            let passed: Option<Vec<_>> = sent.chunks(size).map(|bytes| user.pass(bytes)).collect();
+
+            assert_eq!(passed.map(|passed| passed.concat()), Some(sent.clone()), "{size}");
+        }
+    }
+
+    #[test]
+    fn a_program_cannot_send_the_pointers_picture() {
+        let ways = |ways: &[i32]| {
+            let count = u16::try_from(ways.len()).unwrap_or_default().to_be_bytes();
+            let ways: Vec<u8> = ways.iter().flat_map(|way| way.to_be_bytes()).collect();
+
+            [&[2, 0], count.as_slice(), &ways].concat()
+        };
+        let sent = [
+            START.to_vec(),
+            ways(&[7, -239, 0x574d_5664, 0, -240, -314, -308]),
+            shows(),
+            ways(&[-239]),
+        ]
+        .concat();
+        let expected = [START.to_vec(), ways(&[7, 0, -308]), shows(), ways(&[])].concat();
+
+        for start in [FromPage::who_uses, FromPage::who_watches] {
+            for size in [1, 3, sent.len()] {
+                let mut page = start().with_drawn_pointer();
+                let passed: Option<Vec<_>> = sent.chunks(size).map(|bytes| page.pass(bytes)).collect();
+
+                assert_eq!(passed.map(|passed| passed.concat()), Some(expected.clone()), "{size}");
+            }
+
+            // A browser's pages can't make it large, so there it stays as it is...
+            assert_eq!(start().pass(&sent), Some(sent.clone()));
+        }
+    }
+
+    #[test]
     fn a_lot_of_clicks_takes_no_time() {
-        let mut viewer = ViewOnly::default();
+        let mut viewer = FromPage::who_watches();
         assert!(viewer.pass(START).is_some());
         let clicks = [5, 1, 0, 9, 0, 9].repeat(200_000);
         let began = std::time::Instant::now();
@@ -194,15 +291,15 @@ mod tests {
     #[test]
     fn what_no_page_of_ours_sends_ends_it() {
         for start in [&b"RFB 003.003\n"[..], b"RFB 003.008\n\x02", b"\x04"] {
-            assert!(ViewOnly::default().pass(start).is_none(), "{start:?}");
+            assert!(FromPage::who_watches().pass(start).is_none(), "{start:?}");
         }
 
-        let mut viewer = ViewOnly::default();
+        let mut viewer = FromPage::who_watches();
         assert!(viewer.pass(START).is_some());
         assert!(viewer.pass(&[99]).is_none());
 
         // A list that never ends...
-        let mut viewer = ViewOnly::default();
+        let mut viewer = FromPage::who_watches();
         assert!(viewer.pass(&[START, &[2, 0, 255, 255]].concat()).is_some());
         assert!(viewer.pass(&[0; MAX_WAITING_BYTES]).is_none());
     }

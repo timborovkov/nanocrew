@@ -12,16 +12,19 @@ interface Props extends ScreenOptions {
 /** A nano's screen, as it is right now. It connects when it's put on the page. */
 export default function Screen({
     nanoId,
+    screen,
     control,
     exposed,
     onOpen,
     onEnd,
+    onPaste,
     label,
     className,
 }: Props) {
     const target = useRef<HTMLDivElement>(null);
     const opened = useEffectEvent(onOpen);
     const ended = useEffectEvent(onEnd);
+    const pasted = useEffectEvent((fits: boolean) => onPaste?.(fits));
 
     useEffect(() => {
         if (!target.current) {
@@ -30,12 +33,14 @@ export default function Screen({
 
         return openScreen(target.current, {
             nanoId,
+            screen,
             control,
             exposed,
-            onOpen: (screen) => opened(screen),
+            onOpen: (open) => opened(open),
             onEnd: (ending) => ended(ending),
+            onPaste: (fits) => pasted(fits),
         });
-    }, [nanoId, control, exposed]);
+    }, [nanoId, screen, control, exposed]);
 
     return (
         <div ref={target} role="group" aria-label={label} className={cn('size-full', className)} />

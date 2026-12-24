@@ -1,0 +1,72 @@
+[
+    {
+        "source": "openclaw",
+        "opened": [
+            ".openclaw/automations.json",
+            ".openclaw/cron/jobs.json",
+            ".openclaw/skills/shared/SKILL.md",
+            ".openclaw/workspace/SOUL.md",
+            ".openclaw/workspace/IDENTITY.md",
+            ".openclaw/workspace/memory/2029-01-01.md",
+            ".openclaw/workspace/memory/people.md",
+            ".openclaw/workspace/skills/news/digest/SKILL.md",
+            ".openclaw/workspace-ops/USER.md",
+            ".openclaw/workspace/coach/SOUL.md",
+            ".openclaw/workspace/coach/AGENTS.md"
+        ],
+        "closed": [
+            ".openclaw/openclaw.json",
+            ".openclaw/.env",
+            ".openclaw/credentials/oauth.json",
+            ".openclaw/agents/main/sessions/SOUL.md",
+            ".openclaw/sandboxes/agent-main-1/SOUL.md",
+            ".openclaw/skills/.old/SKILL.md",
+            ".openclaw/workspace/TOOLS.md",
+            ".openclaw/workspace/HEARTBEAT.md",
+            ".openclaw/workspace/.git/AGENTS.md",
+            ".openclaw/workspace/memory/people/anna.md",
+            ".openclaw/workspace/notes/plan.md",
+            ".openclaw/workspace/projects/bank/USER.md",
+            ".openclaw/workspace/projects/bank/SOUL.md",
+            ".openclaw/workspace/projects/bank/skills/pay/SKILL.md",
+            ".openclaw/workspace/skills/news/digest/run.sh"
+        ]
+    },
+    {
+        "source": "openclaw",
+        "opened": [
+            ".openclaw-work/workspace-main/SOUL.md",
+            ".openclaw-work/workspace-main/memory/2029-01-01.md",
+            ".openclaw-work/cron/jobs.json"
+        ],
+        "closed": [".openclaw-work/openclaw.json", ".openclaw.old/workspace/SOUL.md"]
+    },
+    {
+        "source": "openclaw",
+        "opened": ["my-agent/SOUL.md", "my-agent/skills/a/SKILL.md"],
+        "closed": ["my-agent/node_modules/x/SOUL.md", "my-agent/run.sh"]
+    },
+    {
+        "source": "hermes",
+        "opened": [
+            ".hermes/SOUL.md",
+            ".hermes/.hermes.md",
+            ".hermes/memories/USER.md",
+            ".hermes/cron/jobs.json",
+            ".hermes/skills/.bundled_manifest",
+            ".hermes/skills/news/digest/SKILL.md",
+            ".hermes/profiles/coder/memories/MEMORY.md",
+            ".hermes/profiles/coder/skills/a/SKILL.md"
+        ],
+        "closed": [
+            ".hermes/config.yaml",
+            ".hermes/auth.json",
+            ".hermes/.env",
+            ".hermes/skills/.archive/old/SKILL.md",
+            ".hermes/memory/2029-01-01.md",
+            ".hermes/projects/bank/SOUL.md",
+            ".hermes/projects/bank/cron/jobs.json",
+            ".hermes/skills/news/digest/run.sh"
+        ]
+    }
+]

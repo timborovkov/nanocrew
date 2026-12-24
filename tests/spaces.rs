@@ -7,7 +7,7 @@ use app::models::{
     ApprovalMode, GithubEvent, Group, Memory, Nano, NanoChoice, Notify, Role, Routine, Run, RunStatus, Space,
     SpaceMember, User,
 };
-use app::services::feed::{Feed, FeedEvent, Following};
+use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -16,6 +16,12 @@ use laravel::db::{self, FromRow, col, values};
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::json;
+use tokio::time::timeout;
+
+use heard::IN_TIME;
+
+#[path = "support/heard.rs"]
+mod heard;
 
 /// Ann with a nano, Ben who's in the same space, and Cat who isn't.
 struct Home {
@@ -175,9 +181,9 @@ async fn only_members_hear_about_a_nano(_app: Application) -> laravel::Result<()
     let mut cats = feed.follow(&cat).await?;
 
     feed.changed(&nano);
-    assert!(next(&mut anns).await?.is_some());
-    assert!(next(&mut bens).await?.is_some());
-    assert!(next(&mut cats).await?.is_none());
+    heard::next(&mut anns).await?;
+    heard::next(&mut bens).await?;
+    assert!(heard::so_far(&cat, &mut cats).await?.is_empty());
 
     // Someone who leaves hears nothing more, also on a stream that was open before...
     SpaceMember::query()
@@ -186,14 +192,14 @@ async fn only_members_hear_about_a_nano(_app: Application) -> laravel::Result<()
         .await?;
     feed.moved(&ben);
     feed.changed(&nano);
-    assert!(matches!(next(&mut bens).await?, Some(FeedEvent::Moved)));
-    assert!(next(&mut bens).await?.is_none());
-    assert!(next(&mut anns).await?.is_some());
+    assert!(matches!(heard::next(&mut bens).await?, FeedEvent::Moved));
+    assert!(heard::so_far(&ben, &mut bens).await?.is_empty());
+    heard::next(&mut anns).await?;
 
     // What's only one person's stays with them...
     feed.person_changed(&cat);
-    assert!(next(&mut cats).await?.is_some());
-    assert!(next(&mut anns).await?.is_none());
+    heard::next(&mut cats).await?;
+    assert!(heard::so_far(&ann, &mut anns).await?.is_empty());
 
     Ok(())
 }
@@ -204,18 +210,20 @@ async fn what_stays_open_ends_when_someone_leaves(_app: Application) -> laravel:
     let mut left = Box::pin(spaces::until_they_leave(&ben, nano.space_id));
     let wait = Duration::from_millis(100);
 
+    // It only listens once it's waited for...
+    assert!(timeout(wait, &mut left).await.is_err());
     laravel::resolve::<Feed>().await?.moved(&ben);
-    assert!(tokio::time::timeout(wait, &mut left).await.is_err());
+    assert!(timeout(wait, &mut left).await.is_err());
 
     let membership = SpaceMember::query()
         .filter(SpaceMember::user_id.eq(ben.id) & SpaceMember::space_id.eq(nano.space_id))
         .first_or_fail()
         .await?;
     assert!(members::remove(&membership, &ann).await?);
-    tokio::time::timeout(wait, &mut left).await.expect("it ended")?;
+    timeout(IN_TIME, &mut left).await.expect("it ended")?;
 
     // Someone who wasn't there to begin with doesn't wait...
-    tokio::time::timeout(wait, spaces::until_they_leave(&ben, nano.space_id))
+    timeout(IN_TIME, spaces::until_they_leave(&ben, nano.space_id))
         .await
         .expect("it ended")
 }
@@ -237,11 +245,11 @@ async fn a_page_that_fell_behind_still_loses_what_it_may_not_hear(_app: Applicat
         feed.person_changed(&ann);
     }
 
-    assert!(matches!(next(&mut bens).await?, Some(FeedEvent::Connected)));
-    while next(&mut bens).await?.is_some() {}
+    assert!(matches!(heard::next(&mut bens).await?, FeedEvent::Connected));
+    heard::so_far(&ben, &mut bens).await?;
 
     feed.changed(&nano);
-    assert!(next(&mut bens).await?.is_none());
+    assert!(heard::so_far(&ben, &mut bens).await?.is_empty());
 
     Ok(())
 }
@@ -696,12 +704,4 @@ async fn broken_references() -> laravel::Result<i64> {
         .await?;
 
     Ok(broken.unwrap_or_default())
-}
-
-/// What a page hears next, or nothing if it stays quiet.
-async fn next(events: &mut Following) -> laravel::Result<Option<FeedEvent>> {
-    match tokio::time::timeout(Duration::from_millis(100), events.next()).await {
-        Ok(event) => event,
-        Err(_) => Ok(None),
-    }
 }

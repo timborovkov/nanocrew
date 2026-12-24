@@ -3,19 +3,79 @@
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 
-use super::raw::Routine;
-use crate::models::{GithubEvent, Kind, When};
+use super::raw::Start;
+use crate::models::{GithubEvent, Kind, MAX_TIMERS, When};
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Starts {
-    pub when: Option<When>,
+    pub when: Vec<When>,
     pub webhook: bool,
     pub github: Vec<GithubEvent>,
     /// What its owner has to do before it can start by itself.
     pub to_do: Vec<String>,
 }
 
-pub fn read(routine: &Routine, zone: &TimeZone, now: Timestamp) -> Starts {
+/// Everything that starts a routine, together.
+pub fn read(all: &[Start], zone: &TimeZone, now: Timestamp) -> Starts {
+    let nothing = [Start::default()];
+    let mut starts = Starts::default();
+
+    for one in if all.is_empty() { &nothing } else { all } {
+        let one = read_one(one, zone, now);
+
+        starts.webhook |= one.webhook;
+        add(&mut starts.when, one.when);
+        add(&mut starts.github, one.github);
+        add(&mut starts.to_do, one.to_do);
+    }
+
+    if starts.when.len() > MAX_TIMERS {
+        starts.to_do.push(format!(
+            "It had {} schedules, and here it can have up to {MAX_TIMERS}. The first ones came over.",
+            starts.when.len()
+        ));
+        starts.when.truncate(MAX_TIMERS);
+    }
+
+    let ways: Vec<String> = [
+        match starts.when.len() {
+            0 => None,
+            1 => Some("on a schedule".to_owned()),
+            many => Some(format!("on {many} schedules")),
+        },
+        starts.webhook.then(|| "by a webhook".to_owned()),
+        (!starts.github.is_empty()).then(|| "by GitHub".to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
+    if let Some((last, others)) = ways.split_last()
+        && (!others.is_empty() || starts.when.len() > 1)
+    {
+        let ways = if others.is_empty() {
+            last.clone()
+        } else {
+            format!("{} and {last}", others.join(", "))
+        };
+        starts.to_do.insert(
+            0,
+            format!("It starts in more than one way: {ways}. Remove those you don’t want."),
+        );
+    }
+
+    starts
+}
+
+fn add<T: PartialEq>(all: &mut Vec<T>, more: Vec<T>) {
+    for one in more {
+        if !all.contains(&one) {
+            all.push(one);
+        }
+    }
+}
+
+fn read_one(routine: &Start, zone: &TimeZone, now: Timestamp) -> Starts {
     if ["", "schedule", "scheduled", "time", "cron", "interval"].contains(&routine.trigger.as_str()) {
         return scheduled(routine, zone, now);
     }
@@ -32,7 +92,7 @@ pub fn read(routine: &Routine, zone: &TimeZone, now: Timestamp) -> Starts {
     starts
 }
 
-fn on_event(routine: &Routine) -> Starts {
+fn on_event(routine: &Start) -> Starts {
     match routine.trigger.as_str() {
         "webhook" | "linear" | "sentry" | "pagerduty" => {
             let from = match routine.trigger.as_str() {
@@ -89,7 +149,7 @@ fn was(details: &str) -> String {
     }
 }
 
-fn scheduled(routine: &Routine, zone: &TimeZone, now: Timestamp) -> Starts {
+fn scheduled(routine: &Start, zone: &TimeZone, now: Timestamp) -> Starts {
     let when = match routine.minutes {
         Some(minutes) => When {
             kind: Kind::Interval,
@@ -115,7 +175,7 @@ fn scheduled(routine: &Routine, zone: &TimeZone, now: Timestamp) -> Starts {
     let is_elsewhere = !routine.timezone.is_empty() && !routine.timezone.eq_ignore_ascii_case(here);
 
     Starts {
-        when: Some(when),
+        when: vec![when],
         to_do: is_elsewhere
             .then(|| {
                 format!(
@@ -221,17 +281,21 @@ fn events(details: &str) -> Vec<GithubEvent> {
 mod tests {
     use super::*;
 
-    fn starts(routine: &Routine) -> Starts {
+    fn starts(routine: &Start) -> Starts {
         let zone = TimeZone::get("Europe/Berlin").expect("a timezone");
 
-        read(routine, &zone, "2030-01-01T00:00:00Z".parse().expect("a time"))
+        read(
+            std::slice::from_ref(routine),
+            &zone,
+            "2030-01-01T00:00:00Z".parse().expect("a time"),
+        )
     }
 
     fn cron(cron: &str) -> Starts {
-        starts(&Routine {
+        starts(&Start {
             cron: cron.to_owned(),
             said: "now and then".to_owned(),
-            ..Routine::default()
+            ..Start::default()
         })
     }
 
@@ -251,11 +315,11 @@ mod tests {
         ] {
             let starts = cron(expression);
 
-            assert_eq!(starts.when.expect(expression).kind, kind, "{expression}");
+            assert_eq!(starts.when.first().expect(expression).kind, kind, "{expression}");
             assert!(starts.to_do.is_empty(), "{expression}");
         }
 
-        let sunday = cron("0 8 * * 0").when.expect("a schedule");
+        let sunday = cron("0 8 * * 0").when.remove(0);
         assert_eq!((sunday.weekday, sunday.time.as_deref()), (Some(7), Some("08:00")));
     }
 
@@ -272,17 +336,17 @@ mod tests {
         ] {
             let starts = cron(expression);
 
-            assert_eq!(starts.when, None, "{expression}");
+            assert_eq!(starts.when, [], "{expression}");
             assert_eq!(starts.to_do, ["Set when it runs. It had this: “now and then”"]);
         }
     }
 
     #[test]
     fn says_when_times_were_for_another_timezone() {
-        let routine = |timezone: &str| Routine {
+        let routine = |timezone: &str| Start {
             cron: "0 8 * * *".to_owned(),
             timezone: timezone.to_owned(),
-            ..Routine::default()
+            ..Start::default()
         };
 
         assert!(starts(&routine("Europe/Berlin")).to_do.is_empty());
@@ -295,28 +359,28 @@ mod tests {
     #[test]
     fn knows_what_can_start_one_here() {
         let on = |trigger: &str, details: &str| {
-            starts(&Routine {
+            starts(&Start {
                 trigger: trigger.to_owned(),
                 details: details.to_owned(),
-                ..Routine::default()
+                ..Start::default()
             })
         };
 
         assert!(on("sentry", "").webhook);
 
         // A schedule beside it isn't lost...
-        let both = starts(&Routine {
+        let both = starts(&Start {
             trigger: "webhook".to_owned(),
             cron: "0 8 * * *".to_owned(),
-            ..Routine::default()
+            ..Start::default()
         });
-        assert!(both.webhook && both.when.is_some());
+        assert!(both.webhook && both.when.len() == 1);
 
         assert_eq!(on("github", "new PRs in ann/shop").github, [GithubEvent::PullRequest]);
         assert_eq!(on("github", "ann/shop").github, GithubEvent::ALL);
 
         let email = on("email", "from ann");
-        assert_eq!((email.when, email.webhook, email.github.len()), (None, false, 0));
+        assert_eq!((email.when, email.webhook, email.github.len()), (vec![], false, 0));
         assert_eq!(
             email.to_do,
             ["An email started it. Pick something else, such as a schedule or a webhook. It had this: “from ann”"]
