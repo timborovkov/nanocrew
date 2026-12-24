@@ -5,16 +5,16 @@ use std::time::Duration;
 use app::actions::lists::{self, Entry, NewField};
 use app::actions::nanos::open_conversation;
 use app::actions::telegram::{accounts, bots, inbox};
-use app::actions::{chats, groups, nano_choices, page_links, routine_runs, routines, runs, skills};
+use app::actions::{chats, groups, members, nano_choices, page_links, routine_runs, routines, runs, skills};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, Exchange, ExchangeStatus, FieldKind, McpServer, McpTool, Nano, Page, Record, Run, RunStatus,
-    ServerKind, Skill, TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User,
+    ApprovalMode, Exchange, ExchangeStatus, FieldKind, McpServer, McpTool, MessageRequest, Nano, Page, Record, Run,
+    RunStatus, ServerKind, Skill, SpaceMember, TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User,
 };
 use app::services::api::Operation;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{owner, space_of};
+use app::testing::{join, owner, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
 use laravel::db::{self, Json};
@@ -2433,6 +2433,167 @@ async fn messages_that_joined_other_work_find_it_after_the_update(_app: Applicat
 
     let joined: Vec<Option<u64>> = db::table("runs").order_by("id").pluck("joined").await?;
     assert_eq!(joined, [None, None, None, None, Some(3), Some(3), None, Some(4)]);
+
+    Ok(())
+}
+
+/// What the version before this change left when it was stopped in the middle of work.
+fn with_work_from_before() -> Application {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("before-message-requests.sqlite");
+    std::fs::File::create(&path).expect("an empty file");
+
+    app::testing::configure_without_database()
+        .with_env("DATABASE_URL", format!("sqlite:{}", path.display()))
+        .create()
+}
+
+#[laravel::test(app = with_work_from_before)]
+async fn work_from_before_the_update_goes_on_without_repeating_anything(app: Application) -> laravel::Result<()> {
+    type Waiting = (u64, u64, Option<u64>, u64, bool, String, String);
+    let columns = (
+        "id",
+        "run_id",
+        "telegram_account_id",
+        "sent_up_to",
+        "answered",
+        "created_at",
+        "updated_at",
+    );
+    db::default_connection()?
+        .schema()
+        .without_foreign_key_constraints(async |tx| {
+            tx.query(include_str!("fixtures/before-message-requests.sql"))
+                .unprepared()
+                .await
+        })
+        .await?;
+    let before: Vec<Waiting> = db::table("telegram_requests")
+        .select(columns)
+        .order_by("id")
+        .get()
+        .await?;
+    assert_eq!(before.len(), 5);
+
+    app.command("migrate --force").await.assert_successful();
+
+    let after: Vec<Waiting> = db::table("message_requests")
+        .select(columns)
+        .order_by("id")
+        .get()
+        .await?;
+    assert_eq!(after, before);
+    let is_there = db::default_connection()?
+        .schema()
+        .has_table("telegram_requests")
+        .await?;
+    assert!(!is_there);
+    let broken = db::query!("SELECT COUNT(*) FROM pragma_foreign_key_check")
+        .scalar::<i64>()
+        .await?;
+    assert_eq!(broken, Some(0));
+
+    let telegram = Telegram::start();
+    *telegram.updates.lock().expect("lock") = 506;
+    let sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake()
+        .reply("Then tea.")
+        .reply("One more it is.")
+        .reply("Both done.")
+        .reply("It's there.")
+        .reply("Your hat is in the attic.")
+        .prevent_stray_prompts();
+    create!(TelegramBot {
+        telegram_id: 123_456,
+        username: "crew_bot",
+        encrypted_token: encrypt_string(TOKEN)?,
+        encrypted_secret: Some(encrypt_string(SECRET)?),
+    })
+    .await?;
+    let (ada, scout, cleo) = (
+        Nano::find_or_fail(1).await?,
+        Nano::find_or_fail(2).await?,
+        Nano::find_or_fail(3).await?,
+    );
+    let everyone = [&ada, &scout, &cleo];
+
+    // The rest of a story, and then the answer to what was in the queue...
+    app.tick("recover-runs").await?;
+    settle_all(&app, &everyone).await?;
+    let mut sent = vec!["Two.", "Three.", "Then tea."];
+    assert_eq!(telegram.texts(), sent);
+
+    // Telegram may send its last update again, because it doesn't know that it arrived...
+    let mut again = telegram.text(ADA, "One more thing");
+    again["update_id"] = json!(506);
+    deliver(&app, &again).await;
+    take_in(&app).await?;
+    settle_all(&app, &everyone).await?;
+    sent.push("One more it is.");
+    assert_eq!(telegram.texts(), sent);
+
+    // The buttons from before still count, once. Two messages wait for the first answer...
+    for (card, answer) in [
+        ("a:card-of-cleo", "Both done."),
+        ("a:card-of-scout", "Ada\nYour hat is in the attic."),
+    ] {
+        sent.push(answer);
+
+        for _ in 0..2 {
+            deliver(&app, &telegram.press(ADA, card)).await;
+            take_in(&app).await?;
+            settle_all(&app, &everyone).await?;
+            assert_eq!(telegram.texts(), sent);
+        }
+    }
+
+    assert_eq!(sandbox.commands(), ["ls attic"]);
+    assert_eq!(db::table("memories").count().await?, 1);
+    let mut requests = MessageRequest::query().get().await?;
+    assert_eq!(requests.len(), 6);
+    requests.retain(|request| !request.answered);
+    assert!(requests.is_empty(), "{requests:?}");
+
+    // Unlinking forgets them, and nothing else that was said.
+    deliver(&app, &telegram.text(ADA, "/unlink")).await;
+    take_in(&app).await?;
+    assert_eq!(MessageRequest::query().count().await?, 0);
+    assert_eq!(runs_of(&cleo).await?.len(), 4);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_leaves_a_space_gets_no_more_answers_from_there(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let sandbox = app.swap(Sandbox::fake());
+    let _model = NanoAgent::fake().script([command("ls")]).prevent_stray_prompts();
+    let (user, nano) = install(false).await?;
+    let ben = User::factory().create().await?;
+    join(&ben, nano.space_id).await?;
+    create!(TelegramAccount {
+        user_id: ben.id,
+        telegram_id: STRANGER,
+        name: "@ben",
+        nano_id: Some(nano.id),
+        notices: true,
+    })
+    .await?;
+    hear(&app, &nano, telegram.text(STRANGER, "Look around")).await?;
+    let allow = telegram.button("Allow once");
+    let sent = telegram.texts();
+
+    let member = SpaceMember::query()
+        .filter(SpaceMember::user_id.eq(ben.id) & SpaceMember::space_id.eq(nano.space_id))
+        .first_or_fail()
+        .await?;
+    assert!(members::remove(&member, &user).await?);
+    settle(&nano).await?;
+    hear(&app, &nano, telegram.press(STRANGER, &allow)).await?;
+
+    assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Stopped);
+    assert_eq!(telegram.buttons()[0].0, "No longer waiting");
+    assert_eq!(telegram.texts(), sent);
+    assert!(sandbox.commands().is_empty());
 
     Ok(())
 }

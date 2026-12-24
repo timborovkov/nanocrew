@@ -7,8 +7,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, group_chats, groups, memories, nano_choices, routine_cards, routine_runs, routines, runs};
 use app::ai::{MAX_STEPS, NanoAgent};
 use app::models::{
-    Exchange, ExchangeStatus, GroupMessage, ModelConnection, Nano, Provider, PushMessage, Run, RunStatus,
-    TelegramAccount, TelegramOutgoing, TelegramRequest, Trigger, UsageRecord, User,
+    Exchange, ExchangeStatus, GroupMessage, MessageRequest, ModelConnection, Nano, Provider, PushMessage, Run,
+    RunStatus, TelegramAccount, TelegramOutgoing, Trigger, UsageRecord, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -532,8 +532,8 @@ async fn whoever_wrote_in_telegram_hears_about_the_limit(app: Application) -> la
     let runner = laravel::resolve::<Runner>().await?;
     let held = runner.reserve(nano.id);
     let run = runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
-    create!(TelegramRequest {
-        telegram_account_id: account.id,
+    create!(MessageRequest {
+        telegram_account_id: Some(account.id),
         run_id: run.id,
         answered: false,
         sent_up_to: 0,

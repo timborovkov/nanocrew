@@ -1444,6 +1444,63 @@ async fn a_change_that_was_cut_off_is_not_damage() -> laravel::Result<()> {
 }
 
 #[tokio::test]
+async fn a_backup_from_before_an_update_keeps_what_telegram_waits_for() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    old.app
+        .scope(async || {
+            laravel::resolve::<DatabaseManager>()
+                .await?
+                .connection("sqlite")?
+                .schema()
+                .without_foreign_key_constraints(async |tx| {
+                    tx.query(include_str!("fixtures/before-message-requests.sql"))
+                        .unprepared()
+                        .await
+                })
+                .await
+        })
+        .await?;
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let backup = old.only_backup().to_string_lossy().into_owned();
+
+    let mut new = Install::new().await?;
+    new.app.command_args(["restore", &backup]).await.assert_successful();
+    new.restart();
+    new.migrate().await;
+
+    // And once more, now that they're where they belong...
+    new.app.command("backup --without-workspaces").await.assert_successful();
+    let backup = new.only_backup().to_string_lossy().into_owned();
+    let last = Install::new().await?;
+    last.app.command_args(["restore", &backup]).await.assert_successful();
+
+    for install in [&new, &last] {
+        let rows = db::query!(
+            install.database().await?,
+            "SELECT run_id, sent_up_to, answered FROM message_requests WHERE telegram_account_id = 1 ORDER BY id"
+        )
+        .select()
+        .await?;
+        let waiting = rows
+            .iter()
+            .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
+            .collect::<laravel::Result<Vec<(i64, i64, bool)>>>()?;
+        assert_eq!(
+            waiting,
+            [
+                (1, 5, false),
+                (2, 5, false),
+                (3, 9, false),
+                (5, 13, true),
+                (6, 0, false)
+            ]
+        );
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_restore_that_was_cut_off_can_be_done_again() -> laravel::Result<()> {
     let old = Install::new().await?;
     fill(&old).await?;
