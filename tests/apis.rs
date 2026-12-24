@@ -116,7 +116,7 @@ async fn connect(app: &Application, user: &User, new: Value) -> laravel::Result<
 async fn look_at_all(server: &McpServer) -> laravel::Result<()> {
     let tools = connections::tools_of(server).await?;
     let seen: Vec<_> = tools.into_iter().map(|tool| (tool.id, tool.fingerprint)).collect();
-    assert!(connections::review(server, &seen, None).await?);
+    assert!(connections::review(server, &app::testing::login(), &seen, None).await?);
 
     Ok(())
 }
@@ -1066,7 +1066,15 @@ async fn an_api_asks_in_every_mode_once_someone_else_was_there(app: Application)
 
     let nano = nano_of(&ann, true).await?;
     let tool = &connections::tools_of(&api).await?[0];
-    assert!(connections::review(&api, &[(tool.id, tool.fingerprint.clone())], Some(ToolRule::Allow)).await?);
+    assert!(
+        connections::review(
+            &api,
+            &app::testing::login(),
+            &[(tool.id, tool.fingerprint.clone())],
+            Some(ToolRule::Allow)
+        )
+        .await?
+    );
     use_tool(&app, &ann, &nano, "pets__getPet", wanted).await?;
     assert_eq!(status(&nano).await?, RunStatus::Completed);
     assert_eq!(server.requests("/v1/pets/7").len(), 2);

@@ -66,7 +66,7 @@ async fn look_at_all(server: &McpServer) -> laravel::Result<()> {
         .into_iter()
         .map(|tool| (tool.id, tool.fingerprint))
         .collect();
-    assert!(connections::review(server, &seen, None).await?);
+    assert!(connections::review(server, &app::testing::login(), &seen, None).await?);
 
     Ok(())
 }
@@ -2893,7 +2893,7 @@ async fn a_choice_is_saved_or_refused_while_a_tool_changes(app: Application) -> 
         let choose = async {
             // The check asks its server first, so start somewhere around when it saves...
             tokio::time::sleep(Duration::from_micros(round * 40)).await;
-            connections::review(&connected, &seen, Some(ToolRule::Block)).await
+            connections::review(&connected, &app::testing::login(), &seen, Some(ToolRule::Block)).await
         };
         let (checked, saved) = tokio::join!(connections::check(&connected), choose);
         let _ = checked?;

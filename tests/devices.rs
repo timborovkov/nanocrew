@@ -5,7 +5,7 @@ mod browser;
 
 use std::time::Duration;
 
-use app::actions::devices;
+use app::actions::{devices, invites, page_links};
 use app::models::{
     Device, Nano, Page, PageRevision, PushSubscription, SearchSetting, Space, SpaceInvite, TelegramCode, User,
 };
@@ -800,6 +800,13 @@ async fn what_lets_something_in_is_not_saved_after_logging_out(app: Application)
     assert_eq!(SpaceInvite::query().count().await?, 0);
     assert!(Page::find_or_fail(page.id).await?.share_key.is_none());
     assert_eq!(SearchSetting::query().count().await?, 0);
+
+    // It's also looked at when it's saved, because someone can be logged out while a handler works...
+    let (gone, space) = (app::testing::ended_login(), Space::find_or_fail(nano.space_id).await?);
+    assert!(invites::invite(&space, &gone, &user, None).await.is_err());
+    assert!(page_links::share(&page, &gone, 1, true).await.is_err());
+    assert_eq!(SpaceInvite::query().count().await?, 0);
+    assert!(Page::find_or_fail(page.id).await?.share_key.is_none());
 
     // The same requests work for someone who's still here...
     let mut here = Browser::new(&app);

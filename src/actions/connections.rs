@@ -770,42 +770,48 @@ pub async fn always_allow(server_id: u64, tool_id: u64, fingerprint: &str) -> la
 /// Set the rule for tools as their owner saw them, or only note that they were seen.
 ///
 /// Returns false, and changes nothing, if one of them has changed since.
-pub async fn review(server: &McpServer, seen: &[(u64, String)], rule: Option<ToolRule>) -> laravel::Result<bool> {
-    let saved = db::transaction(async |_tx| {
-        // Compared in here, because a check may store a new version at any time...
-        let tools = McpTool::query()
-            .filter(McpTool::mcp_server_id.eq(server.id))
-            .filter(McpTool::offered.eq(true))
-            .lock_for_update()
-            .get()
-            .await?;
-        let still_the_same = seen.iter().all(|(id, fingerprint)| {
-            tools
-                .iter()
-                .any(|tool| tool.id == *id && tool.fingerprint == *fingerprint)
-        });
+pub async fn review(
+    server: &McpServer,
+    login: &Login,
+    seen: &[(u64, String)],
+    rule: Option<ToolRule>,
+) -> laravel::Result<bool> {
+    let saved = login
+        .transaction(async || {
+            // Compared in here, because a check may store a new version at any time...
+            let tools = McpTool::query()
+                .filter(McpTool::mcp_server_id.eq(server.id))
+                .filter(McpTool::offered.eq(true))
+                .lock_for_update()
+                .get()
+                .await?;
+            let still_the_same = seen.iter().all(|(id, fingerprint)| {
+                tools
+                    .iter()
+                    .any(|tool| tool.id == *id && tool.fingerprint == *fingerprint)
+            });
 
-        if !still_the_same {
-            return Ok(false);
-        }
+            if !still_the_same {
+                return Ok(false);
+            }
 
-        for (id, fingerprint) in seen {
-            let tool = McpTool::query()
-                .filter(McpTool::id.eq(*id))
-                .filter(McpTool::fingerprint.eq(fingerprint));
-            let tool = tool.update().approved_fingerprint(Some(fingerprint.clone()));
+            for (id, fingerprint) in seen {
+                let tool = McpTool::query()
+                    .filter(McpTool::id.eq(*id))
+                    .filter(McpTool::fingerprint.eq(fingerprint));
+                let tool = tool.update().approved_fingerprint(Some(fingerprint.clone()));
 
-            match rule {
-                Some(rule) => tool.rule(rule).await?,
-                None => tool.await?,
-            };
+                match rule {
+                    Some(rule) => tool.rule(rule).await?,
+                    None => tool.await?,
+                };
 
-            unread_tools::forget(*id, fingerprint).await?;
-        }
+                unread_tools::forget(*id, fingerprint).await?;
+            }
 
-        Ok(true)
-    })
-    .await?;
+            Ok(true)
+        })
+        .await?;
 
     if saved {
         tell(server).await?;

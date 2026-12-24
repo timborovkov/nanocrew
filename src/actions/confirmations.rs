@@ -117,3 +117,40 @@ impl Confirmation {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use laravel::testing::prelude::*;
+
+    use super::*;
+
+    /// Looked at once more in there, because it can end after a handler looked.
+    #[laravel::test(app = crate::testing::create)]
+    async fn nothing_is_saved_once_the_login_or_the_confirmation_ended(_app: Application) -> laravel::Result<()> {
+        cache::put("the-key", "session", 1.minute()).await?;
+        let confirmation = |login, key: &str| Confirmation {
+            login,
+            key: Some(key.to_owned()),
+            session: "session".to_owned(),
+        };
+        let (here, gone) = (crate::testing::login(), crate::testing::ended_login());
+
+        for (confirmation, saves) in [
+            (confirmation(here.clone(), "the-key"), true),
+            (confirmation(gone, "the-key"), false),
+            (confirmation(here, "another-key"), false),
+        ] {
+            let mut saved = false;
+            let result = confirmation
+                .transaction(async || {
+                    saved = true;
+                    Ok(())
+                })
+                .await;
+
+            assert_eq!((saved, result.is_ok()), (saves, saves));
+        }
+
+        Ok(())
+    }
+}

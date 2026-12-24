@@ -135,6 +135,12 @@ impl Login {
         Self { device_id: None }
     }
 
+    pub(crate) const fn on(device_id: u64) -> Self {
+        Self {
+            device_id: Some(device_id),
+        }
+    }
+
     pub const fn device_id(&self) -> Option<u64> {
         self.device_id
     }

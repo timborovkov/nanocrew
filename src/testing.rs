@@ -71,3 +71,8 @@ pub async fn join(user: &User, space_id: u64) -> laravel::Result<()> {
 pub const fn login() -> Login {
     Login::without_device()
 }
+
+/// One that was logged out meanwhile.
+pub fn ended_login() -> Login {
+    Login::on(0)
+}
