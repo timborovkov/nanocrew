@@ -190,6 +190,21 @@ impl<'a> Browser<'a> {
         request
     }
 
+    /// For what reads no body, so all of it comes when it's finished.
+    pub async fn ready(&self, method: &str, url: &str) -> Unfinished {
+        let body = format!(
+            "{method} {url} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAccept: application/json\r\n\
+             Sec-Fetch-Site: same-origin\r\nUser-Agent: {}\r\nCookie: {}\r\n\r\n",
+            self.agent,
+            self.raw_cookies(),
+        );
+
+        Unfinished {
+            server: self.connect().await,
+            body,
+        }
+    }
+
     async fn begin_with(&self, method: &str, url: &str, length: &str, body: String) -> Unfinished {
         let mut server = self.connect().await;
         let head = format!(
@@ -216,8 +231,19 @@ pub struct Unfinished {
 #[allow(dead_code, reason = "not every test file needs it")]
 impl Unfinished {
     /// Send the body, and give back the status.
-    pub async fn finish(mut self) -> u16 {
-        self.server.write_all(self.body.as_bytes()).await.expect("the body");
+    pub async fn finish(self) -> u16 {
+        let body = self.body.clone();
+
+        self.go_on(&body).await
+    }
+
+    /// Send one more piece of a body, and give back the status without ever ending it.
+    pub async fn send_more(self) -> u16 {
+        self.go_on("1\r\n \r\n").await
+    }
+
+    async fn go_on(mut self, rest: &str) -> u16 {
+        self.server.write_all(rest.as_bytes()).await.expect("the body");
         let head = read_head(&mut self.server).await;
 
         head.split(' ')

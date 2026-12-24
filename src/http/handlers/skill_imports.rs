@@ -83,17 +83,19 @@ pub async fn store(
     }
 
     // GitHub can take a while, and they may have been logged out meanwhile...
-    Login::of(&session).ensure().await?;
-
     let skill = saved(
-        skills::add(
-            &user,
-            &preview.contents,
-            Author::Owner,
-            input.nano_ids.as_deref(),
-            Some(&preview.source),
-        )
-        .await?,
+        Login::of(&session)
+            .transaction(async || {
+                skills::add(
+                    &user,
+                    &preview.contents,
+                    Author::Owner,
+                    input.nano_ids.as_deref(),
+                    Some(&preview.source),
+                )
+                .await
+            })
+            .await?,
     )?;
 
     Ok(Redirect::to(format!("/settings/skills/{}", skill.id)))

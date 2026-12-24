@@ -2,6 +2,8 @@
 
 #[path = "support/browser.rs"]
 mod browser;
+#[expect(dead_code, reason = "most of it is for connections")]
+mod support;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -10,25 +12,29 @@ use app::actions::challenges::{self, Reason};
 use app::actions::confirmations::{self, Purpose};
 use app::actions::devices::{self, Browser as Seen, Came};
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, groups, runs};
+use app::actions::skills::Contents;
+use app::actions::{chats, groups, members, pages, runs};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, Nano, NanoChoice, PushSubscription, RuleKind, Run,
-    RunStatus, TelegramBot, TelegramCode, ToolRule, Trigger, User,
+    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, ModelConnection, Nano, NanoChoice,
+    PushSubscription, Routine, RuleKind, Run, RunStatus, SignIn, Skill, SpaceMember, TelegramBot, TelegramCode,
+    ToolRule, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use browser::Browser;
+use browser::{Browser, Unfinished};
 use laravel::ai::{Agent, Reply};
 use laravel::auth::RememberToken;
 use laravel::cache;
 use laravel::crypt::encrypt_string;
 use laravel::db;
+use laravel::http::client::{self, HttpFake};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
+use support::FakeServer;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -54,6 +60,7 @@ impl OnDisk {
 
         app::testing::configure_without_database()
             .with_env("DATABASE_URL", url)
+            .with_env("CONNECTIONS_ON_OWN_NETWORK", "true")
             .create()
     }
 }
@@ -68,8 +75,16 @@ impl Drop for OnDisk {
 
 /// Send something that's all there while its sender is still logged in, and log them out before it can be
 /// saved.
+async fn begin(browser: &Browser<'_>, method: &str, url: &str, body: &Value) -> Unfinished {
+    if body.is_null() {
+        browser.ready(method, url).await
+    } else {
+        browser.begin(method, url, body).await
+    }
+}
+
 async fn send_and_log_out(browser: &Browser<'_>, method: &str, url: &str, body: &Value) -> laravel::Result<u16> {
-    let request = browser.begin(method, url, body).await;
+    let request = begin(browser, method, url, body).await;
     let answer = db::transaction(async |_tx| {
         Device::query().delete().await?;
         let answer = tokio::spawn(request.finish());
@@ -155,15 +170,7 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
             ),
         ];
 
-        for (method, url, body) in &all {
-            let mut there = Browser::new(app);
-            there.log_in(&user).await;
-            assert_eq!(
-                send_and_log_out(&there, method, url, body).await?,
-                401,
-                "{method} {url}"
-            );
-        }
+        nobody_logged_out(app, &user, &all).await?;
 
         assert_eq!(ApprovalRule::query().count().await?, 1);
         assert_eq!(ApprovalRule::find_or_fail(rule.id).await?.effect, Effect::Ask);
@@ -174,16 +181,7 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
         assert_eq!(PushSubscription::query().count().await?, 0);
         assert_eq!(TelegramCode::query().count().await?, 0);
 
-        // All of them work for someone who's still here...
-        let mut here = Browser::new(app);
-        here.log_in(&user).await;
-
-        for (method, url, body) in &all {
-            let status = here.begin(method, url, body).await.finish().await;
-            assert!(status < 400, "{method} {url} {status}");
-        }
-
-        Ok(())
+        someone_here(app, &user, &all).await
     })
     .await
 }
@@ -274,6 +272,203 @@ async fn two_at_once_leave_the_browser_logged_in() -> laravel::Result<()> {
         Ok(())
     })
     .await
+}
+
+/// What someone lets in by a key, a link or a role. Some of it is only saved once another server answered.
+#[tokio::test]
+async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> laravel::Result<()> {
+    let disk = OnDisk::new();
+    let app = disk.app();
+    app.command("migrate --force").await.assert_successful();
+    app.swap(Sandbox::fake());
+    let app = &app;
+
+    app.scope(async || {
+        let _http = other_services();
+        let server = FakeServer::start().await;
+        let user = User::factory().create().await?;
+        let nano = Nano::factory().of(&user).create().await?;
+        let friend = User::factory().create().await?;
+        members::add(&friend, nano.space_id).await?;
+        let member = SpaceMember::query()
+            .filter(SpaceMember::user_id.eq(friend.id))
+            .filter(SpaceMember::space_id.eq(nano.space_id))
+            .first_or_fail()
+            .await?;
+        let routine = Routine::factory()
+            .for_(Routine::user, &user)
+            .for_(Routine::nano, &nano)
+            .create()
+            .await?;
+        let words = serde_json::from_value(json!([{ "kind": "text", "text": "Hello" }]))?;
+        let page = pages::make(&nano, &Sandbox::fake(), "Report", words, false).await?;
+        let model = ModelConnection::factory()
+            .for_(ModelConnection::user, &user)
+            .create()
+            .await?;
+        let mut notes = McpServer::factory().for_(McpServer::user, &user).create().await?;
+        update!(notes {
+            address: server.address(),
+            sign_in: SignIn::Token
+        })
+        .await?;
+        let mut skill = Skill::factory().for_(Skill::user, &user).create().await?;
+        update!(skill {
+            repository: Some("acme/skills".to_owned()),
+            branch: Some("main".to_owned()),
+            folder: Some("report".to_owned()),
+            revision: Some("a".repeat(40)),
+        })
+        .await?;
+        let replaces = Contents::of(&skill).await?.fingerprint();
+        let [report, renamed] = ["report", &skill.name].map(|name| {
+            Contents::read(name, "For reports.", "Write it.", Vec::new())
+                .expect("a skill")
+                .fingerprint()
+        });
+        let revision = "b".repeat(40);
+
+        let all = [
+            ("POST", format!("/routines/{}/webhook", routine.id), Value::Null),
+            ("POST", format!("/routines/{}/github", routine.id), Value::Null),
+            ("POST", format!("/spaces/{}/invites", nano.space_id), json!({})),
+            ("PUT", format!("/members/{}/owner", member.id), Value::Null),
+            (
+                "PUT",
+                format!("/pages/{}/link", page.id),
+                json!({ "revision": 1, "follows": true }),
+            ),
+            ("PUT", "/settings/search".to_owned(), json!({ "service": "keenable" })),
+            (
+                "PUT",
+                "/settings/computers/railway/key".to_owned(),
+                json!({ "key": "a-token-1234" }),
+            ),
+            (
+                "PUT",
+                "/settings/messaging/bot".to_owned(),
+                json!({ "token": "123456:AAEhBP0av28fcTx-kAL_0123456789abcde", "webhook": false }),
+            ),
+            (
+                "POST",
+                "/settings/models".to_owned(),
+                json!({ "provider": "anthropic", "key": "sk-ant-new" }),
+            ),
+            (
+                "PUT",
+                format!("/settings/models/{}", model.id),
+                json!({ "key": "sk-ant-other" }),
+            ),
+            (
+                "POST",
+                "/settings/connections".to_owned(),
+                json!({ "name": "New", "address": server.address(), "sign_in": "none" }),
+            ),
+            (
+                "POST",
+                format!("/settings/connections/{}/sign-in", notes.id),
+                json!({ "secret": "another" }),
+            ),
+            (
+                "POST",
+                "/settings/connections/apis".to_owned(),
+                json!({
+                    "name": "Pets",
+                    "text": PETS,
+                    "address": format!("{}/v1", server.origin),
+                    "sign_in": "none",
+                }),
+            ),
+            (
+                "POST",
+                "/settings/skills/github".to_owned(),
+                json!({
+                    "repository": "acme/skills",
+                    "branch": "main",
+                    "folder": "report",
+                    "revision": revision,
+                    "seen": report,
+                }),
+            ),
+            (
+                "PUT",
+                format!("/settings/skills/{}/update", skill.id),
+                json!({ "revision": revision, "seen": renamed, "replaces": replaces }),
+            ),
+        ];
+
+        nobody_logged_out(app, &user, &all).await?;
+        someone_here(app, &user, &all).await
+    })
+    .await
+}
+
+const PETS: &str = r#"{
+    "openapi": "3.0.3",
+    "info": { "title": "Pets", "version": "1" },
+    "paths": { "/pets": { "get": { "operationId": "listPets", "summary": "List the pets." } } }
+}"#;
+
+fn other_services() -> HttpFake {
+    client::fake()
+        .with(
+            "api.anthropic.com/v1/models*",
+            json!({ "data": [{ "id": "claude-a" }], "has_more": false }),
+        )
+        .with(
+            "backboard.railway.com/*",
+            json!({ "data": { "projectToken": { "environmentId": "one" } } }),
+        )
+        .with("telegram.test/*", |request: &client::Request| {
+            let result = if request.url().ends_with("/getMe") {
+                json!({ "id": 123_456, "username": "crew_bot" })
+            } else {
+                json!(true)
+            };
+
+            client::response().json(json!({ "ok": true, "result": result }))
+        })
+        .with(
+            "https://api.github.com/repos/acme/skills/git/trees/*",
+            json!({
+                "truncated": false,
+                "tree": [{ "path": "report/SKILL.md", "mode": "100644", "type": "blob", "size": 60 }],
+            }),
+        )
+        .with(
+            "https://raw.githubusercontent.com/acme/skills/*",
+            client::response().body("---\nname: report\ndescription: For reports.\n---\nWrite it.\n"),
+        )
+}
+
+type Asked = (&'static str, String, Value);
+
+/// None of them does anything for someone who's logged out meanwhile.
+async fn nobody_logged_out(app: &Application, user: &User, all: &[Asked]) -> laravel::Result<()> {
+    for (method, url, body) in all {
+        let mut there = Browser::new(app);
+        there.log_in(user).await;
+        assert_eq!(
+            send_and_log_out(&there, method, url, body).await?,
+            401,
+            "{method} {url}"
+        );
+    }
+
+    Ok(())
+}
+
+/// All of them work for someone who's still here.
+async fn someone_here(app: &Application, user: &User, all: &[Asked]) -> laravel::Result<()> {
+    let mut here = Browser::new(app);
+    here.log_in(user).await;
+
+    for (method, url, body) in all {
+        let status = begin(&here, method, url, body).await.finish().await;
+        assert!(status < 400, "{method} {url} {status}");
+    }
+
+    Ok(())
 }
 
 async fn until(nano: &Nano, status: RunStatus) -> laravel::Result<()> {

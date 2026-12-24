@@ -160,7 +160,8 @@ impl Login {
     pub async fn transaction<T>(&self, save: impl AsyncFnOnce() -> laravel::Result<T>) -> laravel::Result<T> {
         db::transaction(async |_tx| {
             self.ensure().await?;
-            save().await
+            // On the heap, because what an action saves is large, and it all adds up on the stack...
+            Box::pin(save()).await
         })
         .await
     }
