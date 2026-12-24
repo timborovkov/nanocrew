@@ -753,7 +753,10 @@ async fn a_turn_lists_only_so_many_files(app: Application) -> laravel::Result<()
 
     let told = fake.recorded()[0].text.clone();
     assert_eq!(told.matches("\n- /workspace/shared/").count(), 50, "{told}");
-    assert!(told.contains("got 11 more files"), "{told}");
+    assert!(
+        told.contains("got 11 more files") && told.contains("in the folders above or in other new ones"),
+        "{told}"
+    );
     assert!(told.contains("/map.csv (") && !told.contains("0-9.txt"), "{told}");
     // They're all there, listed or not...
     for file in SharedFile::query().get().await? {
@@ -789,6 +792,80 @@ async fn a_nano_keeps_what_it_has_not_read(app: Application) -> laravel::Result<
     .await?;
     shared_files::forget_old().await?;
     assert_eq!(Upload::find_or_fail(upload.id).await?.path, "");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_reply_counts_with_the_files_of_its_run(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, pip, scout) = pair().await?;
+    let group = group_of(&user, &[&pip, &scout]).await?;
+    let fake = NanoAgent::fake().reply_with(|_| "Thanks.".to_owned());
+    let mut last = String::new();
+
+    // Thirty turns with a file and a reply each fit, and one more doesn't...
+    for turns in [30, 31] {
+        for turn in 1..=turns {
+            let (member, run) = at_work_in(&group, &pip).await?;
+            let name = format!("{turns}-{turn}.txt");
+            sandbox.write_file(&pip.sandbox, &name, name.as_bytes()).await?;
+            give(&member, &run, &[&name]).await?;
+            groups::reply(&run, &pip, &format!("Done with {turns}-{turn}.")).await?;
+        }
+
+        say_in(&group, &user, "@Scout look").await?;
+        last = fake.recorded().last().expect("a turn").text.clone();
+        assert_eq!(last.contains("older messages that you missed"), turns == 31, "{last}");
+        assert_eq!(last.matches("- /workspace/shared/").count(), 30, "{last}");
+        assert_eq!(last.matches("Done with").count(), 30, "{last}");
+    }
+
+    assert!(!last.contains("31-1.txt") && last.contains("31-2.txt"), "{last}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_sweep_copes_with_very_many_files(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    app.swap(Sandbox::fake());
+    let (user, pip, scout) = pair().await?;
+    let group = group_of(&user, &[&pip, &scout]).await?;
+    let work = running(&scout, Trigger::Message).await?;
+    let (many, size) = (40_000_u64, 20_000_u64);
+    let (group_id, nano_id, run_id) = (group.id, scout.id, work.id);
+    let long_ago = laravel::now().timestamp() - SignedDuration::from_hours(24 * 30);
+
+    laravel::db::query!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {many})
+        INSERT INTO group_messages (group_id, nano_id, author, text, recipients, created_at, updated_at)
+        SELECT {group_id}, {nano_id}, 'Scout', 'x', '[]', {long_ago}, {long_ago} FROM n"
+    )
+    .statement()
+    .await?;
+    laravel::db::query!(
+        "INSERT INTO shared_files
+            (group_message_id, source, folder, name, media_type, size, path, created_at, updated_at)
+        SELECT id, 'x', 'shared/x', 'x', 'text/plain', {size}, 'uploads/x' || id, {long_ago}, {long_ago}
+        FROM group_messages"
+    )
+    .statement()
+    .await?;
+    laravel::db::query!(
+        "INSERT INTO uploads (nano_id, run_id, name, media_type, size, path, folder, created_at, updated_at)
+        SELECT {nano_id}, {run_id}, 'x', 'text/plain', {size}, 'uploads/y' || id, 'shared/x', {long_ago}, {long_ago}
+        FROM group_messages"
+    )
+    .statement()
+    .await?;
+
+    // All of the nano's are unread, and 500 MB of the group's stay...
+    shared_files::forget_old().await?;
+    let kept = SharedFile::query().filter(SharedFile::path.ne("")).count().await?;
+    assert_eq!(kept, (500 << 20) / size);
+    assert_eq!(Upload::query().filter(Upload::path.ne("")).count().await?, many);
 
     Ok(())
 }
