@@ -17,7 +17,7 @@ use app::models::{
     ApprovalMode, ApprovalRule, Effect, Exchange, Group, ModelConnection, Nano, Person, Provider, Routine, RuleKind,
     Run, RunStatus, SpaceMember, Trigger, User, When, Whens,
 };
-use app::services::feed::{Feed, FeedEvent};
+use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::{Browser, Sandbox};
 use app::testing::{join, owner, space_of};
@@ -28,6 +28,9 @@ use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use serde_json::Value;
+
+#[path = "support/heard.rs"]
+mod heard;
 
 fn with_a_server_key() -> Application {
     app::testing::configure()
@@ -595,19 +598,36 @@ async fn only_the_one_it_works_for_sees_what_a_nano_asks(app: Application) -> la
     runs::start(&nano).await?;
     settle(&nano).await?;
 
-    // Neither do the drafts they get while it works...
-    for (stream, sees_it) in [(&mut anns, false), (&mut bens, true)] {
+    // Neither do the drafts they get while it works. One that waits right away has none, so send one...
+    let mut draft = app::actions::transcripts::Draft {
+        person: Some(Person::from(&ben)),
+        ..Default::default()
+    };
+    draft.called(laravel::ai::ToolCall {
+        id: "a".to_owned(),
+        name: "run_command".to_owned(),
+        arguments: json!({ "command": "cat secret-of-ben" }),
+        result_id: None,
+    });
+    feed.publish(
+        Audience::Space(nano.space_id),
+        FeedEvent::Draft {
+            nano_id: nano.id,
+            group_id: None,
+            draft,
+        },
+    );
+    for (person, stream, sees_it) in [(&ann, &mut anns, false), (&ben, &mut bens, true)] {
         let mut seen = String::new();
 
-        while let Ok(event) = tokio::time::timeout(Duration::from_millis(50), stream.next()).await {
-            if let Some(FeedEvent::Draft { draft, .. }) = event? {
+        for event in heard::so_far(person, stream).await? {
+            if let FeedEvent::Draft { draft, .. } = event {
                 seen += &serde_json::to_string(&draft)?;
             }
         }
 
-        if !sees_it {
-            assert!(!seen.contains("secret-of-ben"), "{seen}");
-        }
+        assert!(seen.contains("run_command"), "{seen}");
+        assert_eq!(seen.contains("secret-of-ben"), sees_it, "{seen}");
     }
 
     // It didn't hold up Ann. She can't answer it, and her stop leaves it alone...
