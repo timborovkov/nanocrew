@@ -1,6 +1,10 @@
 //! What an export says, before any of it is checked.
 
-#[derive(Default)]
+use std::io::{Error, Write};
+
+use serde::Serialize;
+
+#[derive(Default, Serialize)]
 pub struct Bot {
     pub id: String,
     pub name: String,
@@ -21,7 +25,7 @@ pub struct Bot {
     pub left_out: Vec<String>,
 }
 
-#[derive(Clone, Default, Eq, Hash, PartialEq)]
+#[derive(Clone, Default, Eq, Hash, PartialEq, Serialize)]
 pub struct Skill {
     pub name: String,
     pub description: String,
@@ -29,17 +33,19 @@ pub struct Skill {
     pub unknown: Vec<String>,
 }
 
-#[derive(Clone, Default, Eq, Hash, PartialEq)]
+#[derive(Clone, Default, Eq, Hash, PartialEq, Serialize)]
 pub struct Routine {
     pub name: String,
     pub instruction: String,
     /// Everything that starts it.
     pub starts: Vec<Start>,
+    /// For what starts it without saying one. Never copied into each, because there can be thousands.
+    pub timezone: String,
     pub skills: Vec<String>,
     pub unknown: Vec<String>,
 }
 
-#[derive(Clone, Default, Eq, Hash, PartialEq)]
+#[derive(Clone, Default, Eq, Hash, PartialEq, Serialize)]
 pub struct Start {
     /// In one word.
     pub trigger: String,
@@ -53,7 +59,7 @@ pub struct Start {
     pub details: String,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize)]
 pub struct Group {
     pub id: String,
     pub name: String,
@@ -84,5 +90,28 @@ impl Bot {
         self.unknown.extend(part.unknown);
         self.to_do.extend(part.to_do);
         self.left_out.extend(part.left_out);
+    }
+}
+
+/// How much more text there may be. A small file could turn into a very large one if anything in it is repeated,
+/// so all that's read and all that comes out has to fit.
+pub struct Room(pub usize);
+
+impl Room {
+    /// Whether there's still room for this too.
+    pub fn takes(&mut self, value: &impl Serialize) -> bool {
+        serde_json::to_writer(&mut *self, value).is_ok()
+    }
+}
+
+impl Write for Room {
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        self.0 = self.0.checked_sub(bytes.len()).ok_or_else(|| Error::other("full"))?;
+
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> Result<(), Error> {
+        Ok(())
     }
 }

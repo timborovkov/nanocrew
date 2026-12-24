@@ -89,6 +89,9 @@ impl Source {
 /// How much text may be looked through for keys. It's more than all agents of a folder can have together, with
 /// what they share, so only a mistake here could take more.
 const MAX_CLEANED: usize = MAX_BYTES * 5;
+/// How much may be kept of what was read, with the names of its fields, which take the most room in a long list of
+/// short things.
+const MAX_READ: usize = MAX_CLEANED + documents::MAX_VALUES * 100;
 
 /// How much of a bot's instructions the page shows by itself.
 const SHOWN_CHARS: usize = 600;
@@ -209,6 +212,11 @@ fn read_until(
         Source::GrokBot | Source::Assistant => exported(files, until)?,
         Source::Openclaw | Source::Hermes => {
             let (bots, skipped) = homes::read(files, from, until)?;
+            let mut room = raw::Room(MAX_READ);
+
+            if !bots.iter().all(|bot| room.takes(bot)) {
+                return Err(TOO_SLOW);
+            }
 
             Everything {
                 bots,
@@ -235,19 +243,21 @@ fn read_until(
     });
     let skipped = skipped(all.skipped.into_iter().chain(long).collect(), &mut cleaner);
     let secrets = std::mem::take(&mut cleaner.secrets);
-    let bots = all
-        .bots
-        .into_iter()
-        .enumerate()
-        .map(|(index, bot)| tidy(format!("b{index}"), bot, &mut cleaner, zone, now))
-        .collect();
+    let mut room = raw::Room(MAX_CLEANED);
+    let mut found = Vec::new();
 
-    if cleaner.is_late {
-        return Err(TOO_SLOW);
+    for (index, bot) in all.bots.into_iter().enumerate() {
+        let bot = tidy(format!("b{index}"), bot, &mut cleaner, zone, now);
+
+        if cleaner.is_late || !room.takes(&bot) {
+            return Err(TOO_SLOW);
+        }
+
+        found.push(bot);
     }
 
     Ok(Found {
-        bots,
+        bots: found,
         groups,
         skipped,
         had_hidden: cleaner.had_hidden,
@@ -270,9 +280,14 @@ fn exported(files: &[File], until: Instant) -> Result<Everything, &'static str> 
     let mut others = Vec::new();
     let mut bots: Vec<raw::Bot> = Vec::new();
     let mut groups: Vec<raw::Group> = Vec::new();
+    let mut room = raw::Room(MAX_READ);
 
     for export in &documents.exports {
         for bot in grok_bot::bots(export) {
+            if !room.takes(&bot) || Instant::now() > until {
+                return Err(TOO_SLOW);
+            }
+
             let whole = bot.whole();
 
             match whole.as_ref().and_then(|whole| parts.get(whole)) {
@@ -288,6 +303,10 @@ fn exported(files: &[File], until: Instant) -> Result<Everything, &'static str> 
         others.extend(grok_bot::others(export));
 
         for group in grok_bot::groups(export) {
+            if !room.takes(&group) || Instant::now() > until {
+                return Err(TOO_SLOW);
+            }
+
             if !group.unknown.is_empty() {
                 let name: String = group.name.chars().take(MAX_NAME).collect();
                 others.push(format!("The group “{name}”: {}", group.unknown.join(", ")));
@@ -704,6 +723,10 @@ fn routines(
         }
 
         let about = format!("what starts the routine “{said}”");
+        let timezone = match routine.starts.iter().any(|start| start.timezone.is_empty()) {
+            true => cleaner.line(&routine.timezone, &about, MAX_NAME),
+            false => String::new(),
+        };
         let all = distinct(routine.starts);
         let more_starts = all.len().saturating_sub(MAX_STARTS);
         let all: Vec<raw::Start> = all
@@ -712,13 +735,17 @@ fn routines(
             .map(|start| raw::Start {
                 cron: cleaner.line(&start.cron, &about, MAX_QUOTE),
                 said: cleaner.line(&start.said, &about, MAX_QUOTE),
-                timezone: cleaner.line(&start.timezone, &about, MAX_NAME),
+                timezone: if start.timezone.is_empty() {
+                    timezone.clone()
+                } else {
+                    cleaner.line(&start.timezone, &about, MAX_NAME)
+                },
                 details: cleaner.line(&start.details, &about, MAX_QUOTE),
                 minutes: start.minutes,
                 trigger: cleaner.line(&start.trigger, &about, MAX_NAME),
             })
             .collect();
-        let mut starts = schedules::read(&all, zone, now);
+        let mut starts = schedules::read(&distinct(all), zone, now);
 
         if more_starts > 0 {
             starts.to_do.push(format!("{more_starts} more things started it."));

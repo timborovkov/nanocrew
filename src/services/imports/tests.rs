@@ -374,6 +374,10 @@ fn no_file_is_read_again_and_again_or_comes_to_much() {
         .map(|number| json!({ "id": 1, "name": format!("{number}{}", "É".repeat(5_000)) }))
         .chain(vec![json!({ "id": 1, "name": "Ann" }); 10_000])
         .collect();
+    let mut unread = json!({ "name": "Ann", "title": vec![1; 60_000] });
+    let fields = numbered("a").into_iter().map(|name| (name, json!(1)));
+    unread.as_object_mut().expect("an object").extend(fields);
+
     for text in [
         json!({ "bots": one_id }),
         json!({ "bots": names, "groups": [{ "name": "a", "members": many }] }),
@@ -386,6 +390,8 @@ fn no_file_is_read_again_and_again_or_comes_to_much() {
         json!({ "bots": [{ "name": "Ann", "skills": numbered("skill"), "routines": numbered("routine") }] }),
         json!({ "bots": [{ "name": "Ann", "memories": numbered("memory") }] }),
         json!({ "bots": [{ "name": "Ann", "instructions": "pin: a ".repeat(30_000) }] }),
+        // A long title beside many fields that nothing reads...
+        json!({ "bots": [unread] }),
     ] {
         let found = read_text(text.to_string());
         let size = json!(found).to_string().len();
@@ -1254,4 +1260,50 @@ fn long_names_are_not_repeated_without_end() {
 
     let used = json!([{ "name": long, "prompt": "Go", "skills": vec!["pay"; 1_000] }]);
     assert!(read("tea", used).is_err());
+}
+
+/// It counts for all that don't say one, and is only cut once.
+#[test]
+fn a_timezone_beside_what_starts_a_routine_counts_for_all_of_it() {
+    let starts: Vec<Value> = (0..1_000)
+        .map(|at| json!({ "on": "schedule", "words": format!("x{at}") }))
+        .collect();
+    let routine = |timezone: String, starts: Value| json!({ "name": "b", "routines": [{ "name": "r", "does": "Go", "starts": starts, "timezone": timezone }] });
+    let found = read_text(export(json!([routine("A".repeat(100_000), starts.into())])));
+    assert!(json!(found.bots).to_string().len() < 10_000);
+
+    let starts =
+        json!([{ "on": "schedule", "cron": "0 8 * * *" }, { "on": "schedule", "cron": "0 9 * * *", "tz": "UTC" }]);
+    let found = read_text(export(json!([routine("Asia/Tokyo".to_owned(), starts)])));
+    let to_do = found.bots[0].routines[0].to_do.join("\n");
+    assert!(to_do.contains("They were for Asia/Tokyo"), "{to_do}");
+}
+
+/// Saying it again for some of them doesn't make those other starts.
+#[test]
+fn the_same_start_with_its_timezone_is_the_same() {
+    let starts = |more: Value| {
+        (0..10).map(move |at| {
+            let mut start = json!({ "on": "schedule", "cron": format!("0 {at} * * *") });
+            start
+                .as_object_mut()
+                .expect("an object")
+                .extend(more.as_object().expect("an object").clone());
+            start
+        })
+    };
+    let all: Vec<Value> = starts(json!({ "tz": "Asia/Tokyo" })).chain(starts(json!({}))).collect();
+    let found = read_text(export(json!([
+        { "name": "b", "routines": [{ "name": "r", "does": "Go", "starts": all, "timezone": "Asia/Tokyo" }] },
+    ])));
+
+    assert!(!found.bots[0].routines[0].to_do.join(" ").contains("more things"));
+}
+
+#[test]
+fn has_room_for_only_so_much_text() {
+    let mut room = raw::Room(10);
+
+    assert!(room.takes(&"123456"));
+    assert!(!room.takes(&"1"));
 }

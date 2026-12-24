@@ -320,8 +320,11 @@ fn routine(routine: Cow<Fields>) -> Routine {
         ..Start::default()
     };
 
-    for start in starts.iter_mut().filter(|start| start.timezone.is_empty()) {
-        start.timezone.clone_from(&own.timezone);
+    let timezone = own.timezone.clone();
+
+    // It's the same as saying nothing...
+    for start in starts.iter_mut().filter(|start| start.timezone == timezone) {
+        start.timezone.clear();
     }
 
     // It can have a list and still say something beside it...
@@ -337,6 +340,7 @@ fn routine(routine: Cow<Fields>) -> Routine {
         name: first(&routine, NAME),
         instruction: every(&routine, TASK).join("\n\n"),
         starts,
+        timezone,
         skills: uses(&routine),
         unknown: unknown(&routine, &ROUTINE_FIELDS),
     }
@@ -509,9 +513,11 @@ fn unknown(fields: &Fields, known: &Known) -> Vec<String> {
 
         Some((names, first))
     });
+    // Once, or it would read all of them again for each field...
+    let used: Vec<_> = used.collect();
     let is_repeated = |name: &str| {
-        used.clone()
-            .any(|(names, first)| name == *first || names.contains(&name) && fields.get(name) == fields.get(*first))
+        used.iter()
+            .any(|(names, first)| name == **first || names.contains(&name) && fields.get(name) == fields.get(**first))
     };
 
     fields
@@ -549,4 +555,58 @@ fn words(value: &Value) -> Option<String> {
     };
 
     (!text.is_empty()).then_some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::super::raw::Room;
+    use super::*;
+
+    /// Anything that's said once and copied into each entry of a list turns a small file into a very large one.
+    #[test]
+    fn nothing_is_repeated_for_each_entry_of_a_list() {
+        let every: Vec<&str> = [
+            ID,
+            NAME,
+            MEMBERS,
+            TITLE,
+            DESCRIPTION,
+            INSTRUCTIONS,
+            MEMORIES,
+            SKILLS,
+            ROUTINES,
+            APPS,
+            FILES,
+            SUMMARY,
+            STEPS,
+            TASK,
+            USES,
+            STARTS,
+            TRIGGER,
+            CRON,
+            SAID,
+            TIMEZONE,
+            DETAILS,
+            STATE,
+        ]
+        .concat();
+        let long = "A".repeat(20_000);
+
+        for list in &every {
+            for field in every.iter().filter(|field| *field != list) {
+                for entry in [json!("x"), json!({ "name": "x", "on": "schedule" })] {
+                    let entries: Vec<Value> = vec![entry; 100];
+                    let part = json!({ *list: entries, *field: long });
+                    let export = json!({ "bots": [part, { "name": "b", "routines": [part], "skills": [part] }] });
+                    let export = json!({ "bots": export["bots"], "groups": [part] });
+                    let mut room = Room(400_000);
+
+                    assert!(bots(&export).all(|bot| room.takes(&bot)), "{field} beside {list}");
+                    assert!(groups(&export).all(|group| room.takes(&group)), "{field} beside {list}");
+                }
+            }
+        }
+    }
 }

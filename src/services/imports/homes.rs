@@ -803,6 +803,7 @@ fn hermes(
             starts: vec![start],
             skills,
             unknown,
+            ..Routine::default()
         };
 
         if !["", "local"].contains(&text(&job["deliver"]).as_str()) {

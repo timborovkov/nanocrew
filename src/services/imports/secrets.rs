@@ -1,10 +1,11 @@
 //! Finds what looks like a key or a password in a text, to leave it out. It can't know them all, so the
 //! page still asks people to look.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::{Captures, Regex};
 
 /// What stands where one was.
 pub const LEFT_OUT: &str = "[left out]";
@@ -55,11 +56,23 @@ static IN_ADDRESSES: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// A name and a password behind it, as people note them down.
-static LOGIN: LazyLock<Regex> = LazyLock::new(|| {
-    let pattern = r"(?i)\b(?:logins?|log-in|zugang|zugangsdaten|credentials?)[^\S\n]*[:=][^\S\n]*(?<who>[^\s/|]+)(?<between>[^\S\n]*[/|][^\S\n]*)(?<value>[^\s/|]+)[^\S\n]*(?:$|[\n.,;)|])";
+static LOGIN: LazyLock<Regex> = LazyLock::new(|| login("logins?|log-in|zugang|zugangsdaten|login-?daten|credentials?"));
 
-    Regex::new(pattern).expect("the pattern is valid")
-});
+/// These are more often about something else, such as a day and a time.
+static ACCOUNT: LazyLock<Regex> =
+    LazyLock::new(|| login("accounts?|anmeldung|anmeldedaten|konto|user(?:name)?|benutzer(?:name)?"));
+
+fn login(labels: &str) -> Regex {
+    let pattern = format!(
+        r"(?xi)
+        \b(?:{labels})
+        (?:[\ ]\([^)\n]{{0,40}}\))?
+        [*_]*[^\S\n]*[:=][*_]*[^\S\n]*
+        (?<who>[^\s/|]+)(?<between>[^\S\n]*[/|][^\S\n]*)(?<value>[^\s/|]+)[^\S\n]*(?:$|[\n.,;()|])"
+    );
+
+    Regex::new(&pattern).expect("the pattern is valid")
+}
 
 /// What the words that open a wallet come after.
 static SEED: LazyLock<Regex> = LazyLock::new(|| {
@@ -68,8 +81,32 @@ static SEED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(pattern).expect("the pattern is valid")
 });
 
+/// How a site ends, besides with the two letters of a country.
+const SITES: [&str; 36] = [
+    "agency", "app", "aspx", "berlin", "biz", "blog", "box", "cloud", "com", "dev", "digital", "edu", "email", "gov",
+    "group", "home", "htm", "html", "info", "intern", "internal", "intranet", "lan", "live", "local", "net", "online",
+    "org", "page", "php", "shop", "site", "store", "studio", "tech", "xyz",
+];
+
+static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\W_]+").expect("the pattern is valid"));
+
 /// How many words open a wallet.
-const SEEDS: [usize; 5] = [12, 15, 18, 21, 24];
+const SEEDS: [usize; 7] = [12, 15, 18, 20, 21, 24, 25];
+
+/// The list nearly all wallets take their words from (BIP-39), as it's published.
+static WALLET_WORDS: LazyLock<HashSet<&str>> = LazyLock::new(|| include_str!("wallet-words.txt").lines().collect());
+
+static ABOUT_WALLETS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)seed|wallet|recover|mnemonic|phrase|backup|wiederherst|crypto|krypto|bitcoin|ledger|trezor")
+        .expect("the pattern is valid")
+});
+
+/// Those on it that nearly every sentence has. A wallet hardly ever has more than a few.
+const COMMON: [&str; 30] = [
+    "about", "again", "all", "any", "can", "have", "into", "just", "like", "make", "more", "must", "only", "other",
+    "that", "then", "there", "they", "this", "use", "very", "what", "when", "where", "will", "with", "you", "need",
+    "one", "until",
+];
 /// Words of sentences, which are never among them.
 const NEVER_SEEDS: [&str; 9] = ["and", "are", "but", "for", "not", "the", "was", "with", "your"];
 
@@ -176,20 +213,19 @@ pub fn leave_out(text: &mut String) -> Vec<&'static str> {
             .map(|value| (value.range(), KEY)),
     );
     found.extend(said(text).0);
-    found.extend(LOGIN.captures_iter(text).filter_map(|login| {
-        let (who, between, value) = (&login["who"], &login["between"], login.name("value")?);
-        // Two apps or places are no login, and neither is a page of a site...
-        let has_sign = |char: char| char.is_ascii_digit() || "!@#$%^&*+=~?".contains(char);
-        let is_page = between.trim().len() == between.len() && who.contains('.') && !who.contains('@');
-        let is_one = value.len() >= 4 && value.as_str().contains(has_sign) && !is_page;
-
-        (is_one && !is_placeholder(value.as_str())).then(|| (value.range(), PASSWORD))
-    }));
     found.extend(
-        SEED.find_iter(text)
-            .filter_map(|label| seed(text, label.end()))
-            .map(|range| (range, "the words of a wallet")),
+        LOGIN
+            .captures_iter(text)
+            .filter_map(|login| password_of(&login))
+            .chain(
+                ACCOUNT
+                    .captures_iter(text)
+                    .filter(|account| is_account(text, account))
+                    .filter_map(|account| password_of(&account)),
+            )
+            .map(|range| (range, PASSWORD)),
     );
+    found.extend(seeds(text).0.into_iter().map(|range| (range, "the words of a wallet")));
     found.extend(
         LONG.find_iter(text)
             // Part of an address, such as the ID of a document...
@@ -231,8 +267,134 @@ pub fn leave_out(text: &mut String) -> Vec<&'static str> {
     found.into_iter().map(|(_, kind)| kind).collect()
 }
 
-/// The words of a wallet that start at one place, up to the end of a line.
-fn seed(text: &str, start: usize) -> Option<Range<usize>> {
+fn password_of(login: &Captures) -> Option<Range<usize>> {
+    let (who, between, value) = (&login["who"], &login["between"], login.name("value")?);
+    // Two apps or places are no login, and neither is a page of a site...
+    let has_sign = |char: char| char.is_ascii_digit() || "!@#$%^&*+=~?".contains(char);
+    let is_page = between.trim().len() == between.len() && !who.contains('@') && is_site(who);
+    let is_one = value.len() >= 4 && value.as_str().contains(has_sign) && !is_page;
+
+    (is_one && !is_placeholder(value.as_str())).then(|| value.range())
+}
+
+/// Whether it's a name and a password, and not a day, a place or a version. An address can have a user too.
+fn is_account(text: &str, account: &Captures) -> bool {
+    let (who, between, value) = (&account["who"], &account["between"], &account["value"]);
+    let is_address = account.get(0).is_some_and(|all| text[..all.start()].ends_with('/'));
+    let is_apart = between.trim().len() < between.len();
+    let is_name = who.contains('@') || is_apart && !who.contains(char::is_uppercase);
+    let is_email = value.starts_with('@') || value.contains('@') && value.contains('.');
+    let is_label = value.contains('-') && value.chars().all(|char| char.is_alphanumeric() || char == '-');
+    let is_setting = value
+        .split_once('=')
+        .is_some_and(|(name, value)| !value.is_empty() && name.chars().all(char::is_alphabetic));
+
+    is_name && !is_address && value.chars().count() >= 6 && has_letters(value) && !(is_email || is_label || is_setting)
+}
+
+/// Whether a name is the address of a site.
+fn is_site(name: &str) -> bool {
+    let name = name.split(':').next().unwrap_or_default();
+
+    name.rsplit_once('.').is_some_and(|(start, end)| {
+        start.contains('.')
+            || end.len() == 2 && end.chars().all(char::is_alphabetic)
+            || SITES.contains(&end.to_lowercase().as_str())
+    })
+}
+
+/// The words of wallets, and how many characters it went through to find them.
+fn seeds(text: &str) -> (Vec<Range<usize>>, usize) {
+    let mut found = listed_seeds(text);
+    let mut read = text.len();
+    let (mut at, mut looks) = (0, 0);
+
+    // Some wallets have words of their own, so what a text says about them counts too...
+    let mut labels = SEED.find_iter(text).peekable();
+
+    while let Some(label) = labels.next() {
+        // Some stand right behind another, but going back again and again would take long...
+        looks = if label.end() < at { looks + 1 } else { 0 };
+
+        // The last one is right before the words...
+        if looks > 3 && labels.peek().is_some_and(|next| next.end() < at) {
+            continue;
+        }
+
+        let (words, end) = seed(text, label.end());
+        read += end - label.end();
+        at = at.max(end);
+        found.extend(words);
+    }
+
+    (found, read)
+}
+
+/// Words from the list that nearly all wallets use, one after another, whatever is between them.
+fn listed_seeds(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut row: Option<Range<usize>> = None;
+    let (mut count, mut kinds) = (0, HashSet::new());
+
+    for word in WORD.find_iter(text) {
+        // They often have numbers in front, with or without a gap...
+        let bare = word.as_str().trim_start_matches(|char: char| char.is_ascii_digit());
+
+        // ...or behind "Word", and a page has its own marks between them.
+        let is_number = |text: &str| text.trim_start().starts_with(|char: char| char.is_ascii_digit());
+        let is_mark = text[..word.start()].ends_with(['<', '/']) && text[word.end()..].starts_with('>')
+            || ["word", "wort"].contains(&bare.to_lowercase().as_str()) && is_number(&text[word.end()..]);
+
+        if bare.is_empty() || is_mark {
+            continue;
+        }
+
+        let listed = WALLET_WORDS.get(bare.to_lowercase().as_str()).copied();
+        // What stands before a colon only says what follows...
+        let is_label = row.as_ref().is_some_and(|row| {
+            text[row.end..]
+                .strip_prefix(':')
+                .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+        });
+
+        if listed.is_none() || is_label {
+            found.extend(row.take().filter(|row| is_wallet(text, row, count, &kinds)));
+            count = 0;
+            kinds.clear();
+        }
+
+        if let Some(listed) = listed {
+            row.get_or_insert(word.end() - bare.len()..0).end = word.end();
+            count += 1;
+            kinds.insert(listed);
+        }
+    }
+
+    found.extend(row.filter(|row| is_wallet(text, row, count, &kinds)));
+
+    found
+}
+
+/// Whether words in a row are one. A sentence has more common ones, and other lists repeat theirs.
+fn is_wallet(text: &str, row: &Range<usize>, count: usize, kinds: &HashSet<&str>) -> bool {
+    let common = COMMON.iter().filter(|word| kinds.contains(*word)).count();
+    // It can be there twice...
+    let is_repeated = kinds.len() >= SEEDS[0] && count.is_multiple_of(kinds.len());
+
+    if count < SEEDS[0] || kinds.len() * 4 < count * 3 && !is_repeated || common * 4 > count {
+        return false;
+    }
+
+    // Lists of animals or groceries have words like these too, so it takes a bit more if nothing says what it is...
+    let near = text[..row.start].char_indices().rev().nth(200).map_or(0, |(at, _)| at);
+    let is_said = ABOUT_WALLETS.is_match(&text[near..row.end]);
+    let is_whole = SEEDS.contains(&count) || SEEDS.contains(&kinds.len());
+
+    is_said || is_whole && !text[row.clone()].contains(',')
+}
+
+/// The words of a wallet that start at one place, up to the end of a line, and where it stopped looking.
+fn seed(text: &str, start: usize) -> (Option<Range<usize>>, usize) {
     let (mut first, mut end) = (None, None);
     let mut count = 0;
     let mut at = start;
@@ -260,7 +422,7 @@ fn seed(text: &str, start: usize) -> Option<Range<usize>> {
             let is_one = (3..=8).contains(&bare.len()) && bare.bytes().all(|char| char.is_ascii_alphabetic());
 
             if !is_one || NEVER_SEEDS.contains(&bare.to_lowercase().as_str()) {
-                return Some(first?..end?);
+                return (first.zip(end).map(|(first, end)| first..end), at);
             }
 
             count += 1;
@@ -274,7 +436,7 @@ fn seed(text: &str, start: usize) -> Option<Range<usize>> {
         }
     }
 
-    Some(first?..end?)
+    (first.zip(end).map(|(first, end)| first..end), at)
 }
 
 fn is_line_end(text: &str) -> bool {
@@ -622,13 +784,28 @@ mod tests {
             (
                 "My recovery phrase\n1. army 2. van 3. defense 4. carry 5. jealous 6. true 7. garbage 8. claim 9. echo \
                  10. media 11. make 12. crunch",
-                "My recovery phrase\n1. [left out]",
+                "My recovery [left out]",
             ),
             (
                 "Wallet seed:\narmy\nvan\ndefense\ncarry\njealous\ntrue\ngarbage\nclaim\necho\nmedia\nmake\ncrunch\n\nBe brief",
                 "Wallet seed:\n[left out]\n\nBe brief",
             ),
             ("session_id=a1b2c3d4e5", "session_id=[left out]"),
+            ("Account: anna / Sommer2024!", "Account: anna / [left out]"),
+            (
+                "Account: anna@example.com / hunter2",
+                "Account: anna@example.com / [left out]",
+            ),
+            ("Anmeldung: anna / Sommer2024", "Anmeldung: anna / [left out]"),
+            ("Login: anna.berg/Sommer2024", "Login: anna.berg/[left out]"),
+            ("Login: anna / 2004", "Login: anna / [left out]"),
+            (
+                "**Login:** anna / hunter2 (at home)",
+                "**Login:** anna / [left out] (at home)",
+            ),
+            ("Login (shop): anna / hunter2", "Login (shop): anna / [left out]"),
+            ("Username: anna / hunter2", "Username: anna / [left out]"),
+            ("User: Login:anna/Hunter22", "User: Login:anna/[left out]"),
         ] {
             assert_eq!(without(text), left);
         }
@@ -651,6 +828,29 @@ mod tests {
             "Tokenise it: carefully",
             "Reset the password for a customer: ask Ann first",
             "Login: email / password",
+            "Login: github.io/start2024",
+            "Login: portal.firma.local/start1",
+            "Login: example.io:8080/start24",
+            "Account: Berlin / 2024",
+            "Anmeldung: Montag/18:30",
+            "Anmeldung: mo / 18:00",
+            "Anmeldung: Mail / info@example.com",
+            "Accounts: 4400 / 4410",
+            "Account: prod / us-east-1",
+            "User: admin / role=editor",
+            "| Account: sales | Q4-2024 |",
+            "Account: node / v18.2",
+            "mysql://username:$DB_PASS@localhost/app123",
+            "Login: router.lan/admin1",
+            "Topics: travel, food, music, sport, art, science, health, camera, video, photo, garden, kitchen",
+            "Animals: cat, dog, bird, lion, tiger, fox, wolf, monkey, zebra, snake, turtle, whale, spider",
+            "Accounts: Google / Office365",
+            "Account: Acme / ACME-1234",
+            "Account: marketing/team1",
+            "Backup: copy every photo from her phone onto that drive each Sunday night before bed.",
+            "Backup: immer erst alle Dateien sichern und dann das alte Backup vom Server nehmen.",
+            "Seed: tomato, basil, onion, carrot, pepper, bean, corn, squash, radish, lettuce, spinach, kale, leek (early)",
+            "When you can, use this one only until they have more, then make another like that",
             "Login: GitHub / GitLab",
             "Login: example.com/start2024",
             "Account: Berlin / Hamburg",
@@ -688,6 +888,76 @@ mod tests {
         }
     }
 
+    #[test]
+    fn leaves_out_the_words_of_a_wallet_however_they_are_written() {
+        assert_eq!(WALLET_WORDS.len(), 2_048);
+
+        let words = "army van defense carry jealous true garbage claim echo media make crunch gospel lava tide \
+                     ugly loud wolf pave okay sugar tent visa west";
+        let words: Vec<&str> = words.split(' ').collect();
+
+        for count in [12, 15, 18, 20, 21, 24] {
+            for between in [
+                " ",
+                ", ",
+                ". ",
+                "\n",
+                ".\n",
+                "\n\n",
+                " - ",
+                " / ",
+                "; ",
+                "** **",
+                "` `",
+                "\n- [ ] ",
+                "\n001 ",
+                "\n1. 1. ",
+                " | 7 | ",
+                ":",
+                "<br>",
+                "</li><li>",
+                "\nWord 3: ",
+                "\nWort 3: ",
+                "\n3/24 ",
+                ",\n(4) ",
+            ] {
+                for (before, after) in [
+                    ("Seed phrase: ", ". Never share it."),
+                    ("Seedphrase\n2023\n", " (don't lose it)"),
+                    ("Wiederherstellungswörter: \"", "\""),
+                    ("**Wallet:** 24 words: **1. ", "** and never share it"),
+                    ("My ledger ", ", wallet at home"),
+                ] {
+                    let left = without(&format!("{before}{}{after}", words[..count].join(between)));
+
+                    // Some of what's around them may be on the list too...
+                    assert!(left.contains("[left out]"), "{between:?}: {left}");
+                    assert!(
+                        words[..count].iter().all(|word| !left.contains(word)),
+                        "{between:?}: {left}"
+                    );
+                }
+            }
+        }
+
+        // Not on that list, so only what stands before them tells.
+        let others = "alfa bravo delta golf hotel india kilo lima oscar papa romeo sierra tango uniform victor \
+                      whiskey xray yankee zulu oxen";
+        assert_eq!(without(&format!("Seed phrase: {others}")), "Seed phrase: [left out]");
+        assert_eq!(
+            without(&format!("Wallet\nSeed phrase\n{others}")),
+            "Wallet\nSeed phrase\n[left out]"
+        );
+        let chained = without(&format!("Wallet\nSeed\nRecovery phrase\nBackup\nMnemonic\n{others}"));
+        assert!(others.split(' ').all(|word| !chained.contains(word)), "{chained}");
+        assert_eq!(without(others), others);
+
+        // Without a word about what it is, and twice...
+        let one = words[..12].join(" ");
+        assert_eq!(without(&one), "[left out]");
+        assert_eq!(without(&format!("{one}\n{one}")), "[left out]");
+    }
+
     /// Whatever is in a text, none of it is read again and again.
     #[test]
     fn goes_through_a_text_about_once() {
@@ -709,12 +979,17 @@ mod tests {
             "login: a / b ",
             "seed army van ",
             "seed: army ",
+            "seed\n",
+            "seed seed\n",
+            "seed:",
+            "seed, ",
         ] {
             let mut text = part.repeat(50_000 / part.len());
             let (_, read) = said(&text);
 
             // The rest of a line is looked at too, up to 200 characters for each...
             assert!(read <= text.len() * 50, "{part:?}: {read}");
+            assert!(seeds(&text).1 <= text.len() * 6, "{part:?}");
             leave_out(&mut text);
         }
     }
