@@ -5,7 +5,7 @@ use laravel::model::update;
 use crate::actions::app_offers::offered_app;
 use crate::actions::delegation;
 use crate::actions::transcripts::page_in;
-use crate::models::{MessageRequest, Nano, Page, Run, RunStatus};
+use crate::models::{IncomingMail, MessageRequest, Nano, Page, Run, RunStatus};
 use crate::services::apps::App;
 
 /// Something the nano said, exactly as it is. Whoever shows it spells out hidden characters
@@ -103,6 +103,7 @@ pub async fn made(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Made>
 pub enum Origin {
     /// Someone's account there, by its ID.
     Telegram(u64),
+    Mail(u64),
 }
 
 /// The messages from one place that have no answer yet, or not all of it. A channel never gets another's,
@@ -110,6 +111,14 @@ pub enum Origin {
 pub async fn unanswered(origin: Origin) -> laravel::Result<Vec<MessageRequest>> {
     let from_there = match origin {
         Origin::Telegram(account_id) => MessageRequest::telegram_account_id.eq(Some(account_id)),
+        Origin::Mail(account_id) => {
+            let mails = IncomingMail::query()
+                .filter(IncomingMail::mail_account_id.eq(Some(account_id)))
+                .pluck(IncomingMail::id)
+                .await?;
+
+            MessageRequest::mail_id.is_in(mails.into_iter().map(Some))
+        }
     };
 
     MessageRequest::query()
@@ -181,6 +190,17 @@ pub struct SoFar {
     /// Empty if another nano than the one they wrote to says it. That stays in the app, but its question is
     /// one that they wait for too.
     pub said: Vec<Said>,
+}
+
+/// The messages among these that wait for a run, the oldest first. It sends nothing on, so what was said
+/// until now still comes with the answer.
+pub async fn waiting_for(run: &Run, requests: Vec<MessageRequest>) -> laravel::Result<Vec<MessageRequest>> {
+    let waiting = open(requests).await?.into_iter();
+
+    Ok(waiting
+        .filter(|open| open.is_answered_by(run) || open.led_to(run))
+        .map(|open| open.request)
+        .collect())
 }
 
 /// What a run said until now that wasn't sent on yet, if any of these messages waits for it.

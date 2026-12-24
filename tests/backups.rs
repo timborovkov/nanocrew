@@ -11,8 +11,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{group_chats, groups, invites, page_links, pages};
 use app::ai::NanoAgent;
 use app::models::{
-    Block, Exchange, ExchangeStatus, FieldKind, Group, Nano, Page, PagePicture, PageRevision, Routine, Run, RunStatus,
-    Space, Trigger, Upload, User,
+    Block, Exchange, ExchangeStatus, FieldKind, Group, IncomingMail, MailAccount, Mailbox, Nano, OutgoingMail, Page,
+    PagePicture, PageRevision, Routine, Run, RunStatus, Space, Trigger, Upload, User,
 };
 use app::services::archive::{self, About, Writer};
 use app::services::runner::Runner;
@@ -2140,6 +2140,72 @@ async fn lists_come_back_with_their_records_and_what_was_deleted() -> laravel::R
             laravel::Result::<()>::Ok(())
         })
         .await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restored_mailbox_starts_after_the_newest_mail() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    old.migrate().await;
+    old.app
+        .scope(async || {
+            let user = User::factory().create().await?;
+            create!(Mailbox {
+                address: "box@example.net",
+                imap_host: "imap.example.net",
+                imap_port: 993,
+                smtp_host: "smtp.example.net",
+                smtp_port: 465,
+                username: "box",
+                at_home: false,
+                encrypted_password: "a secret",
+                numbering: Some(7),
+                read_up_to: Some(40),
+            })
+            .await?;
+            let account = create!(MailAccount {
+                user_id: user.id,
+                address: "ada@example.com",
+            })
+            .await?;
+
+            for handled in [true, false] {
+                create!(IncomingMail {
+                    mail_account_id: Some(account.id),
+                    number: 40,
+                    handled: handled,
+                })
+                .await?;
+            }
+
+            create!(OutgoingMail {
+                mail_account_id: Some(account.id),
+                recipient: "ada@example.com",
+                letter: "Hi",
+            })
+            .await
+        })
+        .await?;
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let backup = old.only_backup().to_string_lossy().into_owned();
+
+    let new = Install::new().await?;
+    new.app.command_args(["restore", &backup]).await.assert_successful();
+    let rows = db::query!(
+        new.database().await?,
+        "SELECT (SELECT count(*) FROM mailboxes WHERE numbering IS NULL AND read_up_to IS NULL), \
+         (SELECT count(*) FROM mail_accounts), (SELECT count(*) FROM mails), (SELECT count(*) FROM mail_outgoing)"
+    )
+    .select()
+    .await?;
+    let counts: [i64; 4] = [
+        rows[0].try_get(0)?,
+        rows[0].try_get(1)?,
+        rows[0].try_get(2)?,
+        rows[0].try_get(3)?,
+    ];
+    assert_eq!(counts, [1, 1, 1, 0]);
 
     Ok(())
 }

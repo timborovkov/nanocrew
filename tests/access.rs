@@ -6,9 +6,9 @@ use app::actions::nanos::open_conversation;
 use app::actions::{groups, invites, lists, members, spaces};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, Can, Effect, FieldKind, McpServer, Memory, ModelConnection, Nano, Page, PagePicture,
-    PageRevision, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run, Screenshot, Skill,
-    SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload, User,
+    ApprovalRule, Block, Can, Effect, FieldKind, IncomingMail, MailAccount, McpServer, Memory, ModelConnection, Nano,
+    Page, PagePicture, PageRevision, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run,
+    Screenshot, Skill, SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload, User, WaitingMail,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -175,6 +175,14 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /settings/messaging/account", Theirs),
     ("PUT /settings/messaging/bot", Installer),
     ("DELETE /settings/messaging/bot", Installer),
+    ("PUT /settings/messaging/mailbox", Installer),
+    ("DELETE /settings/messaging/mailbox", Installer),
+    ("POST /settings/messaging/address/code", SignedIn),
+    ("POST /settings/messaging/address", SignedIn),
+    ("PATCH /settings/messaging/address", Theirs),
+    ("DELETE /settings/messaging/address", Theirs),
+    ("POST /settings/messaging/mails/{waiting_mail}", Theirs),
+    ("DELETE /settings/messaging/mails/{waiting_mail}", Theirs),
     ("GET /settings/notifications", SignedIn),
     ("PUT /settings/notifications", SignedIn),
     ("POST /settings/notifications/devices", SignedIn),
@@ -417,6 +425,26 @@ impl World {
             notices: true,
         })
         .await?;
+        let mail_account = create!(MailAccount {
+            user_id: holder.id,
+            address: format!("private-mail@{}.example.com", holder.id),
+            nano_id: Some(nano.id),
+        })
+        .await?;
+        let mail = create!(IncomingMail {
+            mail_account_id: Some(mail_account.id),
+            number: 1,
+            handled: true,
+        })
+        .await?;
+        let waiting = create!(WaitingMail {
+            mail_account_id: mail_account.id,
+            mail_id: mail.id,
+            nano_ids: Json(vec![nano.id]),
+            sent_at: laravel::now().timestamp(),
+            text: "Private words",
+        })
+        .await?;
         invites::invite(&space, &owner, None).await?;
         let invite = SpaceInvite::query()
             .filter(SpaceInvite::space_id.eq(space.id))
@@ -454,6 +482,7 @@ impl World {
                 ("{skill}", skill.id),
                 ("{approval_rule}", rule.id),
                 ("{push_subscription}", device.id),
+                ("{waiting_mail}", waiting.id),
                 ("{space_invite}", invite.id),
                 ("{space_member}", held.id),
                 ("{space}", space.id),
@@ -643,6 +672,8 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
                 "Private steps",
                 "Private laptop",
                 "@private",
+                "private-mail@",
+                "Private words",
                 "sk-ant",
                 "\"1234\"",
             ] {
@@ -658,6 +689,8 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
         ("GET /settings/models", "\"1234\""),
         ("GET /settings/notifications", "Private laptop"),
         ("GET /settings/messaging", "@private"),
+        ("GET /settings/messaging", "private-mail@"),
+        ("GET /settings/messaging", "Private words"),
     ] {
         let page = world.visit(&app, route, Visitor::Holder).await;
         assert!(page.text().contains(secret), "{route}");

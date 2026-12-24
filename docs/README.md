@@ -12,6 +12,7 @@
 
 - [What you can do with your nanos](using.md)
 - [Telegram](telegram.md)
+- [Email](mail.md)
 - [Notifications](notifications.md)
 - [Share a space with others](sharing.md)
 - [Start routines from other apps](routines.md)

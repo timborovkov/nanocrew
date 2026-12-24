@@ -324,7 +324,7 @@ export interface Said {
     /** Who wrote it, if that's someone else. */
     writer?: string | null;
     text: string;
-    trigger: 'message' | 'recovery' | 'group' | 'request' | 'answer' | 'routine';
+    trigger: 'message' | 'mail' | 'recovery' | 'group' | 'request' | 'answer' | 'routine';
     /** The exchange with another nano that this is part of. */
     exchange_id?: number | null;
     /** The routine it belongs to. */

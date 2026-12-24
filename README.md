@@ -24,7 +24,7 @@ It's early, so expect rough edges. There's no release yet, so for now you build 
 - **Work by themselves** in routines: on a schedule, or when another app or GitHub calls
 - **Make pages:** reports and dashboards, or a small CRM or expense tracker you work in
 - **Use your other services,** such as Google Calendar, Slack, GitHub and Notion
-- **Reach you** in Telegram or with a notification
+- **Reach you** in Telegram, by email or with a notification
 
 Use a model from Anthropic, OpenAI, OpenRouter, Gemini or xAI, one of your own with Ollama, or your ChatGPT plan. Share a space with others, who keep their own keys.
 
@@ -51,7 +51,7 @@ Open <http://localhost:8000>, sign up, and connect a model in Settings, under Mo
 - [Settings](docs/configure.md), [models](docs/models.md) and [costs](docs/costs.md)
 - [Computers, browser and desktop](docs/computers.md), and [where they run](docs/places.md)
 - [Web search](docs/web-search.md), and [routines from other apps](docs/routines.md)
-- [Telegram](docs/telegram.md), [notifications](docs/notifications.md) and [sharing](docs/sharing.md)
+- [Telegram](docs/telegram.md), [email](docs/mail.md), [notifications](docs/notifications.md) and [sharing](docs/sharing.md)
 - [Backups](docs/backups.md) and [updates](docs/updates.md)
 
 [All guides](docs/README.md) are in one list.

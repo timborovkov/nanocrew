@@ -21,6 +21,7 @@ pub mod invites;
 pub mod list_changes;
 pub mod list_files;
 pub mod lists;
+pub mod mail;
 pub mod marks;
 pub mod members;
 pub mod memories;

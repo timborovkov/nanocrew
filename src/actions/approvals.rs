@@ -345,14 +345,33 @@ impl Gate {
 /// When a nano checks with the person it works for. What it does for other nanos goes by whichever of
 /// them asks more often, or anyone could get around their own setting by asking one with more freedom.
 pub async fn mode(nano: &Nano, person: Person, run: Option<&Run>) -> laravel::Result<ApprovalMode> {
-    let mode = own_mode(nano, person).await?;
+    let mut mode = own_mode(nano, person).await?;
 
-    match run {
-        Some(run) => Ok(delegation::on_behalf(run)
-            .await?
-            .map_or(mode, |on_behalf| mode.stricter(on_behalf.mode))),
-        None => Ok(mode),
+    if let Some(run) = run {
+        if let Some(on_behalf) = delegation::on_behalf(run).await? {
+            mode = mode.stricter(on_behalf.mode);
+        }
+
+        if came_by_mail(run).await? {
+            mode = mode.stricter(ApprovalMode::Auto);
+        }
     }
+
+    Ok(mode)
+}
+
+/// Whether a mail set this off, through however many nanos. Someone always looks at what a nano does then,
+/// because whoever gets into a mail account isn't signed in here.
+async fn came_by_mail(run: &Run) -> laravel::Result<bool> {
+    if run.trigger == Trigger::Mail || run.chain.is_empty() {
+        return Ok(run.trigger == Trigger::Mail);
+    }
+
+    Run::query()
+        .filter(Run::chain.eq(run.chain.as_str()))
+        .filter(Run::trigger.eq(Trigger::Mail))
+        .exists()
+        .await
 }
 
 /// The mode this person chose for a nano, or else for all of theirs.
@@ -865,13 +884,13 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
 /// The runs that a piece of work began with: the owner's message, or a routine. In a group, one
 /// message starts a run for each nano it's for.
 async fn origin(run: &Run) -> laravel::Result<Vec<Run>> {
-    if run.chain.is_empty() || run.trigger.is_owner() || run.trigger == Trigger::Routine {
+    if run.chain.is_empty() || run.trigger.is_owner() || matches!(run.trigger, Trigger::Mail | Trigger::Routine) {
         return Ok(vec![run.clone()]);
     }
 
     Run::query()
         .filter(Run::chain.eq(run.chain.as_str()))
-        .filter(Run::trigger.is_in([Trigger::Message, Trigger::Group, Trigger::Routine]))
+        .filter(Run::trigger.is_in([Trigger::Message, Trigger::Mail, Trigger::Group, Trigger::Routine]))
         .order_by(Run::id.asc())
         .get()
         .await

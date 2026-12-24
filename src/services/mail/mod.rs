@@ -1,12 +1,18 @@
 //! Reads a mail as it came in, and decides whether its sender is who it says.
 //!
 //! `Mail::read` takes the raw bytes and `verify::sender` checks them, with whatever answers for DNS.
-//! Nothing here knows a mailbox, a nano or the database.
+//! `imap` gets them from a mailbox, `letter` writes one and `smtp` sends it. Nothing here knows a nano or
+//! the database.
 
 mod canonical;
+pub mod imap;
 mod layout;
+pub mod letter;
 pub mod message;
 mod quoted;
+pub mod room;
+pub mod server;
+pub mod smtp;
 mod text_versions;
 pub mod verify;
 

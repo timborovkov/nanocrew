@@ -4,6 +4,7 @@ use laravel::time::SignedDuration;
 
 use crate::actions::backup_schedules::PAGE as BACKUPS;
 use crate::actions::delegation::Errand;
+use crate::actions::mail;
 use crate::actions::messaging::{self, answers, asked};
 use crate::actions::telegram::{accounts, cards, replies};
 use crate::actions::{delegation, nano_choices, previews, push};
@@ -66,7 +67,7 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
 }
 
 /// Ask whoever wrote from outside the app right there, wherever else they're looking. Returns whether
-/// anyone did.
+/// anyone did. A mail only says where to answer, and may be read much later, so it doesn't count.
 ///
 /// One run can answer messages from several channels, and each only knows its own. So all of them get
 /// their turn before anything returns.
@@ -79,6 +80,8 @@ async fn ask_writers(run: &Run, nano: &Nano, account: Option<&TelegramAccount>) 
         cards::ask(account, run, nano, false).await?;
         is_asked = true;
     }
+
+    mail::replies::ask(run, nano).await?;
 
     Ok(is_asked)
 }
@@ -97,6 +100,8 @@ async fn answer_writers(
     if let Some(account) = account {
         is_answered |= replies::answer(run, nano, account, status, error).await?;
     }
+
+    is_answered |= mail::replies::answer(run, nano, status, error).await?;
 
     Ok(is_answered)
 }

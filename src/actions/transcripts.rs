@@ -204,7 +204,16 @@ impl Saved {
 
     /// The skill its owner picked for it.
     fn skill(&self) -> Option<String> {
-        sent_with(&self.said, &self.message.text()).map(str::to_owned)
+        self.skill_with(&self.said)
+    }
+
+    /// A mail never picks one, whatever it looks like.
+    fn skill_with(&self, said: &str) -> Option<String> {
+        if self.trigger == Trigger::Mail {
+            return None;
+        }
+
+        sent_with(said, &self.message.text()).map(str::to_owned)
     }
 
     /// The name of whoever it was for, if that's not this person.
@@ -234,7 +243,7 @@ impl Saved {
                 trigger: self.trigger,
                 exchange_id: self.exchange_id,
                 routine: self.routine.clone(),
-                skill: sent_with(said, &self.message.text()).map(str::to_owned),
+                skill: self.skill_with(said),
                 forwarded: self.forwarded,
                 files: run_id.and_then(|id| files.get(&id).cloned()).unwrap_or_default(),
                 reply_to: run_id.and_then(|id| quotes.get(&id).cloned()),

@@ -1342,6 +1342,18 @@ async fn adjust(
             .await?;
     }
 
+    // Mails that came since the backup were read already, and its numbers may belong to others by now. So
+    // reading starts again with what comes next, and nothing goes out a second time...
+    if has_table(database, "mailboxes").await? {
+        database
+            .query("UPDATE mailboxes SET numbering = NULL, read_up_to = NULL")
+            .update()
+            .await?;
+        database.query("DELETE FROM mails WHERE NOT handled").delete().await?;
+        database.query("DELETE FROM mail_outgoing").delete().await?;
+        database.query("DELETE FROM mail_codes").delete().await?;
+    }
+
     if pause_routines {
         database
             .query("UPDATE routines SET active = 0, next_run_at = NULL")

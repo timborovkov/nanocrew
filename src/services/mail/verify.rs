@@ -76,6 +76,10 @@ pub enum Verdict {
     /// The domain of `Mail::from` vouches for its sender, recipients, subject, date, text and files, and
     /// for `Proof::thread`. It doesn't for `Mail::unproven`.
     Verified(Proof),
+    /// Everything is proven but how its text is to be read. So its sender wrote this mail to these people, but
+    /// someone who has it could have made it say something else. Never act on it unless its sender looked at
+    /// it and says that it's theirs.
+    TextInDoubt(Why, Box<Proof>),
     /// With what a signature of the sender's domain that's real still says, if there is one. It never makes
     /// the mail count, but save its `fingerprints`: the same mail could come back changed so that it does.
     NotVerified(Why, Option<Box<Proof>>),
@@ -294,7 +298,7 @@ impl fmt::Display for Verdict {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Verified(_) => f.write_str("This mail is from its sender."),
-            Self::NotVerified(why, _) => why.fmt(f),
+            Self::TextInDoubt(why, _) | Self::NotVerified(why, _) => why.fmt(f),
             Self::CantTell(domain) => write!(
                 f,
                 "Nanocrew couldn't look up the key of {domain} just now, so it can't tell yet whether this mail is \
@@ -321,6 +325,8 @@ async fn check(mail: &Mail, dns: &impl Dns, received: Timestamp, look_up_for: Du
     let mut keys: Vec<(String, Option<Vec<String>>)> = Vec::new();
     let mut proof: Option<Proof> = None;
     let mut only_sender: Option<Proof> = None;
+    let mut in_doubt: Option<Proof> = None;
+    let mut doubt = None;
     let mut unfit: Option<Proof> = None;
     let mut fingerprints = Vec::new();
     let mut signed_at = Vec::new();
@@ -337,10 +343,13 @@ async fn check(mail: &Mail, dns: &impl Dns, received: Timestamp, look_up_for: Du
             }
         };
         let tells_mails_apart = signature.lists("Subject") && signature.lists("Date");
-        let is_unfit = signature
-            .fits(mail, received)
-            .map_err(|why| problem.get_or_insert(why))
-            .is_err();
+        let misfit = signature.fits(mail, received).err();
+        // Everything else fits then...
+        let leaves_doubt = matches!(misfit, Some(Why::LayoutNotSigned { .. } | Why::SpacesMatter));
+
+        if let Some(why) = &misfit {
+            problem.get_or_insert(why.clone());
+        }
 
         // Whatever is wrong with it now, the mail can come back with only this one, unless it never
         // counts...
@@ -361,7 +370,7 @@ async fn check(mail: &Mail, dns: &impl Dns, received: Timestamp, look_up_for: Du
         };
 
         let Some(records) = &keys[at].1 else {
-            is_unsure |= !is_unfit;
+            is_unsure |= misfit.is_none() || leaves_doubt;
             continue;
         };
 
@@ -370,7 +379,10 @@ async fn check(mail: &Mail, dns: &impl Dns, received: Timestamp, look_up_for: Du
             continue;
         }
 
-        let found = if is_unfit {
+        let found = if leaves_doubt && signature.covers_recipients(mail) {
+            doubt = doubt.or(misfit);
+            &mut in_doubt
+        } else if misfit.is_some() {
             &mut unfit
         } else if signature.covers_recipients(mail) {
             &mut proof
@@ -423,6 +435,8 @@ async fn check(mail: &Mail, dns: &impl Dns, received: Timestamp, look_up_for: Du
         Verdict::Verified(complete(proof))
     } else if is_unsure {
         Verdict::CantTell(domain.to_owned())
+    } else if let Some((why, proof)) = doubt.zip(in_doubt) {
+        Verdict::TextInDoubt(why, Box::new(complete(proof)))
     } else if let Some(proof) = only_sender {
         Verdict::NotVerified(Why::RecipientsNotSigned, Some(Box::new(complete(proof))))
     } else {
@@ -1042,7 +1056,7 @@ mod tests {
 
     async fn why(raw: &str, dns: &impl Dns) -> Why {
         match verdict(raw, dns).await {
-            Verdict::NotVerified(why, _) => why,
+            Verdict::NotVerified(why, _) | Verdict::TextInDoubt(why, _) => why,
             other => panic!("{other:?} for {raw}"),
         }
     }
@@ -1057,7 +1071,7 @@ mod tests {
     /// What's proven of a mail that doesn't count.
     async fn refused(raw: &str, dns: &impl Dns) -> (Why, Proof) {
         match verdict(raw, dns).await {
-            Verdict::NotVerified(why, Some(proof)) => (why, *proof),
+            Verdict::NotVerified(why, Some(proof)) | Verdict::TextInDoubt(why, proof) => (why, *proof),
             other => panic!("{other:?} for {raw}"),
         }
     }
@@ -2043,9 +2057,44 @@ mod tests {
         let odd = format!("{}\r\n--real--\r\n", mail.replace("utf-8\r\n\r\n", "utf-8\r\n \r\n"));
         let found = verdict(&exact(&odd), &dns).await;
         assert!(
-            !matches!(found, Verdict::NotVerified(Why::SpacesMatter, _)),
+            !matches!(found, Verdict::TextInDoubt(Why::SpacesMatter, _)),
             "{found:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn only_the_text_can_be_in_doubt() {
+        let key = Key::new();
+        let dns = key.dns();
+        let text = parts(&[&format!("{PLAIN}Pay"), &format!("{HTML}Don't")]);
+        let mail = laid_out(&key, ALTERNATIVE, &text);
+        let unsigned = &mail[mail.find("\r\nFrom: ").expect("a sender") + 2..];
+        let signed = async |tags: &str| verdict(&key.sign(unsigned, tags), &dns).await;
+        let doubt = Why::LayoutNotSigned { in_parts: true };
+
+        let found = signed("d=example.com; s=a; c=relaxed/relaxed; h=From:To:Cc:Subject:Date").await;
+        assert!(
+            matches!(&found, Verdict::TextInDoubt(why, proof) if *why == doubt && !proof.fingerprints.is_empty()),
+            "{found:?}"
+        );
+
+        // Whatever else isn't proven, it's not just the text...
+        for tags in [
+            "d=example.com; s=a; c=relaxed/relaxed; h=From:Subject:Date",
+            "d=example.com; s=a; c=relaxed/relaxed; h=From:To:Cc:Date",
+            "d=example.com; s=a; c=relaxed/relaxed; h=From:To:Cc:Subject",
+            "d=example.com; s=a; c=relaxed/relaxed; t=1; x=2; h=From:To:Cc:Subject:Date",
+            "d=example.com; s=a; c=relaxed/relaxed; h=From:To:Cc:Subject:Date; l=1",
+        ] {
+            let found = signed(tags).await;
+            assert!(matches!(found, Verdict::NotVerified(..)), "{tags} {found:?}");
+        }
+
+        let good = "d=example.com; s=a; c=relaxed/relaxed; h=From:To:Cc:Subject:Date";
+        let other = key.sign(unsigned, good).replacen("Subject: ", "Subject: Not ", 1);
+        assert!(matches!(verdict(&other, &dns).await, Verdict::NotVerified(..)));
+        let other = Key::new().sign(unsigned, good);
+        assert!(matches!(verdict(&other, &dns).await, Verdict::NotVerified(..)));
     }
 
     #[tokio::test]

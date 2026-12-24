@@ -8,13 +8,13 @@ use crate::http::handlers::{
     apis, approval_rules, approval_settings, approvals, archives, backup_downloads, backups, chatgpt_sign_ins,
     computer_places, computers, connection_checks, connection_sign_ins, connection_tests, connection_tools,
     connections, feed, files, group_messages, group_stops, groups, images, invited_accounts, invites, joins,
-    list_exports, list_imports, lists, memories, messages, model_choices, model_connections, nanos, notifications,
-    old_files, open_spaces, page_links, page_records, page_versions, pages, place_computers, place_files, place_keys,
-    place_tests, push_subscriptions, registrations, restored_records, routine_github, routine_owners, routine_runs,
-    routine_webhooks, routines, screens, screenshots, search_settings, sessions, settings, shared_memories,
-    skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces,
-    starter_skills, stops, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads, usage, vouches,
-    watches,
+    list_exports, list_imports, lists, mail_accounts, mail_codes, mailboxes, memories, messages, model_choices,
+    model_connections, nanos, notifications, old_files, open_spaces, page_links, page_records, page_versions, pages,
+    place_computers, place_files, place_keys, place_tests, push_subscriptions, registrations, restored_records,
+    routine_github, routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings,
+    sessions, settings, shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
+    space_invites, space_members, spaces, starter_skills, stops, telegram_accounts, telegram_bots, telegram_codes,
+    timezones, uploads, usage, vouches, waiting_mails, watches,
 };
 use crate::http::middleware::{limit_pictures, limit_visits, refuse_nanos_browser};
 use crate::services::chatgpt::CALLBACK_PATH;
@@ -215,6 +215,16 @@ pub fn routes(route: &mut Router) {
         route.post("/settings/messaging/code", telegram_codes::store);
         route.put("/settings/messaging/bot", telegram_bots::update);
         route.delete("/settings/messaging/bot", telegram_bots::destroy);
+        route.put("/settings/messaging/mailbox", mailboxes::update);
+        route.delete("/settings/messaging/mailbox", mailboxes::destroy);
+        route.post("/settings/messaging/address/code", mail_codes::store);
+        route
+            .post("/settings/messaging/address", mail_accounts::store)
+            .middleware(Throttle::per_minute(10).bucket("mail-codes"));
+        route.patch("/settings/messaging/address", mail_accounts::update);
+        route.delete("/settings/messaging/address", mail_accounts::destroy);
+        route.post("/settings/messaging/mails/{waiting_mail}", waiting_mails::update);
+        route.delete("/settings/messaging/mails/{waiting_mail}", waiting_mails::destroy);
         route.get("/settings/notifications", notifications::index);
         route.put("/settings/notifications", notifications::update);
         route.post("/settings/notifications/devices", push_subscriptions::store);

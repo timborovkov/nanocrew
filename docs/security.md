@@ -60,7 +60,7 @@ On Never ask, they aren't. A page could then plant something for later chats and
 ## Other people
 
 - [What people in your space can see](sharing.md#what-others-can-see), and [what a page's link shows](sharing.md#pages).
-- [What Telegram can see](telegram.md#good-to-know).
+- [What Telegram can see](telegram.md#good-to-know), and [who can read mail to your nanos](mail.md#good-to-know).
 
 ## Keys and sign-ins
 

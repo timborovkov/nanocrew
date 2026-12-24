@@ -44,6 +44,8 @@ jsonwebtoken = { version = "=12.0.0", default-features = false, features = [
     "use_pem",
 ] }
 laravel-rust = { version = "0.5", features = ["ai", "database-sqlite"] }
+# Puts a mail together. The framework uses it too, but only for its own mails.
+mail-builder = { version = "=2.0.2", default-features = false }
 # Takes a mail apart. Whether its sender is real is checked in `services/mail/verify.rs`.
 mail-parser = { version = "=1.0.6", default-features = false, features = ["full_encoding"] }
 mimalloc = "0.1"
@@ -54,6 +56,8 @@ rmcp = { version = "=3.17.0", default-features = false, features = [
     "client",
     "transport-streamable-http-client-reqwest",
 ] }
+# Checks a mail server's certificate as this machine would. Keep it at the version reqwest uses.
+rustls-platform-verifier = { version = "=0.7.1", default-features = false }
 rustix = { version = "=1.1.7", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -66,6 +70,8 @@ subtle = "=2.6.1"
 tar = { version = "=0.4.47", default-features = false }
 thiserror = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+# Encrypts what goes to and from a mail server. Keep it at the version hyper uses.
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tracing = "0.1"
 url = "=2.5.9"
 

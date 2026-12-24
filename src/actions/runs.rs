@@ -449,7 +449,7 @@ pub async fn record_stop(nano: &Nano, person: Person) -> laravel::Result<Afterma
         steering::let_go_of(nano, person).await?;
 
         for run in unfinished(vec![nano.id]).await? {
-            if Person::from(&run) == person && run.trigger == Trigger::Message && run.status != RunStatus::Running {
+            if Person::from(&run) == person && is_message(&run) && run.status != RunStatus::Running {
                 waiting::close(nano, &run).await?;
             }
         }
@@ -458,7 +458,7 @@ pub async fn record_stop(nano: &Nano, person: Person) -> laravel::Result<Afterma
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::user_id.eq(person.id()))
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Waiting]))
-            .filter(Run::trigger.eq(Trigger::Message))
+            .filter(Run::trigger.is_in([Trigger::Message, Trigger::Mail]))
             .update()
             .status(RunStatus::Stopped)
             .await?;
@@ -521,6 +521,11 @@ pub async fn stop_group(group: &Group, person: impl Into<Person>) -> laravel::Re
     Ok(())
 }
 
+/// Whether its person wrote to the nano's own chat, from wherever that was.
+fn is_message(run: &Run) -> bool {
+    matches!(run.trigger, Trigger::Message | Trigger::Mail)
+}
+
 /// Whether a run waits with a question about what its owner asked for in the nano's own chat, so a stop
 /// ends it.
 pub fn asks_for_owner(run: &Run) -> bool {
@@ -536,7 +541,7 @@ pub async fn held(nano: &Nano) -> laravel::Result<Vec<Run>> {
     Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.is_in([RunStatus::Stopped, RunStatus::Failed]))
-        .filter(Run::trigger.eq(Trigger::Message))
+        .filter(Run::trigger.is_in([Trigger::Message, Trigger::Mail]))
         .filter(Run::prompt_saved.eq(false))
         .order_by(Run::id.asc())
         .get()
@@ -960,7 +965,7 @@ async fn deliver(
     progress: &Progress,
 ) -> laravel::Result<PendingPrompt<NanoAgent>> {
     // The owner is back, so the nano can read what it missed...
-    if run.trigger == Trigger::Message {
+    if is_message(run) {
         for held in held_for(nano, run).await? {
             deliveries::catch_up(nano, &held).await?;
         }

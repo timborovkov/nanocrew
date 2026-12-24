@@ -8,7 +8,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::delegation::{self, Aftermath};
-use crate::actions::{nanos, push, routines, runs, spaces, telegram};
+use crate::actions::{mail, nanos, push, routines, runs, spaces, telegram};
 use crate::models::{
     Group, List, Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User,
 };
@@ -160,6 +160,7 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
         forget_choices(&nanos, person).await?;
         push::forget(person, &nanos).await?;
         telegram::accounts::leave(person, &nanos).await?;
+        mail::accounts::leave(person, &nanos).await?;
         leave_nobody_homeless(person).await?;
 
         Ok(Some((nanos, aftermath)))
@@ -205,6 +206,7 @@ pub async fn delete_space(space: &Space, by: impl Into<Person>) -> laravel::Resu
         for member in &members {
             push::forget(*member, &nanos).await?;
             telegram::accounts::leave(*member, &nanos).await?;
+            mail::accounts::leave(*member, &nanos).await?;
             leave_nobody_homeless(*member).await?;
         }
 

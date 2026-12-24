@@ -74,6 +74,8 @@ An address can point anywhere, also at your own network. That's why every addres
 
 Telegram may send an update twice, so what it did and that it was handled are saved together. A file can take minutes to arrive, and someone who writes "stop" can't wait for that, so files come in a tick of their own.
 
+Anyone can write a mail in someone else's name, so only its signature (DKIM) counts. Most providers sign who wrote it, to whom, about what and the text, but not how it's laid out, and they let spaces change. Someone who passes a mail on could use that to have it read in another way. So a mail only counts if every way to read it says the same. It can also come back days later with fewer lines or signatures, which is why everything that was proven of it is remembered until it's too old. One case stays open: if a copy without the line that says a program wrote it comes before the original, it looks like a person's.
+
 ## Backups
 
 A backup has to be whole or not there, and a restore has to leave the old data or the new. So both prepare everything under other names first, and one rename makes it count. What's in `.restoring` and `.unfinished-…` afterwards says how far it got.

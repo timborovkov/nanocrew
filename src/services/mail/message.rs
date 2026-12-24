@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use laravel::time::Timestamp;
 use mail_parser::{Encoding, HeaderForm, Message, MessageParser, MessagePart, PartFlags, PartId};
+use serde::{Deserialize, Serialize};
 use url::Host;
 use url::quirks::domain_to_unicode;
 
@@ -156,7 +157,7 @@ pub struct Unproven {
 
 /// Which mail this is, and which it answers. All have their angle brackets and nothing that could
 /// break a line, so they can go into the head of a reply as they are.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Thread {
     pub message_id: Option<String>,
     pub in_reply_to: Option<String>,
@@ -529,7 +530,7 @@ impl Mailbox {
 }
 
 /// An address in the one way we write it. None if it isn't a plain one.
-fn normalize(address: &str) -> Option<String> {
+pub fn normalize(address: &str) -> Option<String> {
     let (local, domain) = address.trim_ascii().rsplit_once('@')?;
     let is_plain = |char: char| {
         if char.is_ascii() {

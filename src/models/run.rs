@@ -196,6 +196,8 @@ pub enum Trigger {
     Recovery,
     /// The owner wrote in a group.
     Group,
+    /// Someone's linked address sent a mail. It's proven to be from there, but it can hold anyone's words.
+    Mail,
     /// Another nano asked for something.
     Request,
     /// Another nano answered.
@@ -210,7 +212,7 @@ impl Trigger {
     pub fn is_owner(self) -> bool {
         match self {
             Self::Message | Self::Group => true,
-            Self::Recovery | Self::Request | Self::Answer | Self::Routine => false,
+            Self::Recovery | Self::Mail | Self::Request | Self::Answer | Self::Routine => false,
         }
     }
 
@@ -218,6 +220,7 @@ impl Trigger {
     /// depends on who sent it, say so with `marks::give` instead.
     pub fn brings_outside(self) -> bool {
         match self {
+            Self::Mail => true,
             Self::Message | Self::Recovery | Self::Group | Self::Request | Self::Answer | Self::Routine => false,
         }
     }
