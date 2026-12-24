@@ -1,7 +1,7 @@
 //! What keeps nanos that work together from lending each other freedom, or washing a stranger's
 //! words clean between them.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use app::actions::marks::{self, Mark};
 use app::actions::nanos::open_conversation;
@@ -20,6 +20,9 @@ use laravel::db;
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::Value;
+
+#[path = "support/reads.rs"]
+mod reads;
 
 /// Someone whose nanos ask, unless a nano goes by a mode of its own.
 async fn owner() -> laravel::Result<User> {
@@ -1145,10 +1148,16 @@ async fn live_long(nano: &Nano, group: &Group, runs: u64) -> laravel::Result<()>
     Ok(())
 }
 
-#[laravel::test]
-async fn passing_a_mark_on_takes_no_longer_as_a_nano_ages(_app: Application) -> laravel::Result<()> {
+fn on_disk() -> Application {
+    reads::on_disk(app::testing::configure_without_database(), "marks.sqlite").create()
+}
+
+#[laravel::test(app = on_disk)]
+#[cfg_attr(not(target_os = "linux"), ignore = "only Linux says how much was read")]
+async fn passing_a_mark_on_reads_no_more_as_a_nano_ages(app: Application) -> laravel::Result<()> {
+    app.command("migrate --force").await.assert_successful();
     let user = owner().await?;
-    let mut took = Vec::new();
+    let (mut nanos, mut read) = (Vec::new(), Vec::new());
 
     for runs in [1_000, 34_000] {
         let pip = named(&user, "Pip", ApprovalMode::Never).await?;
@@ -1158,26 +1167,29 @@ async fn passing_a_mark_on_takes_no_longer_as_a_nano_ages(_app: Application) -> 
             .expect("a group");
         let fake = NanoAgent::fake().reply_with(|_| "Hi.".to_owned());
         mark(&pip).await?;
-        let mut run = latest(&pip).await?;
+        let run = latest(&pip).await?;
         groups::post(&group, &user, "@Pip hi", &[]).await?.expect("sent");
         settle().await?;
         drop(fake);
         live_long(&pip, &group, runs).await?;
-        let mut best = Duration::MAX;
+        nanos.push((pip, group, run));
+    }
 
-        for _ in 0..10 {
-            let start = Instant::now();
+    // Both are in there by now, so finding one row takes as many pages for either...
+    for (pip, group, mut run) in nanos {
+        let (pages, ()) = reads::pages_for(async {
             let mark = Mark::of(&pip, &run).await?;
             marks::give(&mut run, &mark).await?;
             approvals::has_outside_content(&in_group(&pip, &group).await?).await?;
-            best = best.min(start.elapsed());
-        }
 
-        took.push(best);
+            Ok(())
+        })
+        .await?;
+        read.push(pages);
     }
 
-    // With 34 times the runs, anything that reads them all takes far longer than this.
-    assert!(took[1] < took[0] * 3, "{took:?}");
+    // Where the rows are can make a few pages of difference, however busy the machine is...
+    assert!(read[1] <= read[0] + 10, "{read:?}");
 
     Ok(())
 }

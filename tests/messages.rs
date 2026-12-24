@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use app::actions::memories;
 use app::actions::nanos::{Profile, hire, open_conversation};
@@ -18,6 +18,9 @@ use laravel::model::update;
 use laravel::storage;
 use laravel::testing::prelude::*;
 use serde_json::Value;
+
+#[path = "support/reads.rs"]
+mod reads;
 
 async fn settle(nano: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
@@ -1354,13 +1357,18 @@ async fn talk_long(nano: &Nano, messages: u64) -> laravel::Result<()> {
     Ok(())
 }
 
-#[laravel::test]
-async fn the_crew_list_takes_no_longer_as_chats_grow(_app: Application) -> laravel::Result<()> {
-    let mut took = Vec::new();
+fn on_disk() -> Application {
+    reads::on_disk(app::testing::configure_without_database(), "chats.sqlite").create()
+}
+
+#[laravel::test(app = on_disk)]
+#[cfg_attr(not(target_os = "linux"), ignore = "only Linux says how much was read")]
+async fn the_crew_list_reads_no_more_as_chats_grow(app: Application) -> laravel::Result<()> {
+    app.command("migrate --force").await.assert_successful();
+    let (mut users, mut read) = (Vec::new(), Vec::new());
 
     for messages in [1_000, 50_000] {
         let user = User::factory().create().await?;
-        let space = space_of(&user);
 
         for _ in 0..3 {
             let nano = Nano::factory().of(&user).create().await?;
@@ -1368,21 +1376,18 @@ async fn the_crew_list_takes_no_longer_as_chats_grow(_app: Application) -> larav
             talk_long(&nano, messages).await?;
         }
 
-        let mut best = Duration::MAX;
-
-        for _ in 0..10 {
-            let start = Instant::now();
-            let crew = serde_json::to_value(crew::load(space, &user).await?)?;
-            best = best.min(start.elapsed());
-
-            assert_eq!(crew[2]["preview"], format!("Message {messages}"));
-        }
-
-        took.push(best);
+        users.push((user, messages));
     }
 
-    // Reading them all takes about 50 times as long. A busy machine may triple it...
-    assert!(took[1] < took[0] * 8, "{took:?}");
+    // Both are in there by now, so finding one row takes as many pages for either...
+    for (user, messages) in users {
+        let (pages, crew) = reads::pages_for(crew::load(space_of(&user), &user)).await?;
+        assert_eq!(serde_json::to_value(crew)?[2]["preview"], format!("Message {messages}"));
+        read.push(pages);
+    }
+
+    // Where the rows are can make a few pages of difference, however busy the machine is...
+    assert!(read[1] <= read[0] + 10, "{read:?}");
 
     Ok(())
 }

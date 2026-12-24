@@ -147,6 +147,28 @@ Memories saved before this version aren't marked as unchecked, even if a nano sa
 
 Known limit: a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
 
+### Give nanos a desktop
+
+A nano's computer can have a desktop too, for you to use: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. Nanos don't use it themselves yet. Build the image that has it, which is about 0.7 GB larger than `nanocrew-computer` and has everything that one has:
+
+```sh
+docker build --target desktop --tag nanocrew-desktop docker/computer
+```
+
+Then set these in `.env` and restart:
+
+```sh
+SANDBOX_IMAGE=nanocrew-desktop
+SANDBOX_MEMORY=2g
+SANDBOX_PROCESSES=512
+```
+
+At a provider, use `ghcr.io/timborovkov/nanocrew-desktop`. There, the Desktop tab shows up once the computer has been started. Computers with less than 1.5 GB of memory have no desktop.
+
+In a nano's Computer panel, choose Desktop, then Open desktop. The nano waits until you hand it back. What you left open stays open until the computer turns off, which also happens when someone stops the nano. Save your work, or it's lost then. Everyone in the space can watch while nobody has control.
+
+**Never sign in to anything on the desktop.** Everything a nano runs can see it, and what you type there. That's also why it has no web browser. The nano's own browser stays apart: nothing on the desktop can get to it.
+
 ### Choose where computers run
 
 Settings, under Computers, says where every nano on the install has its computer: in Docker on this machine, which is the default and costs nothing extra, or at a provider. Only the first account sees that page. Until something is chosen there, the server's configuration decides.
@@ -210,6 +232,7 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Blocking a site covers the sites under it too. Nanos can't read it, and searches leave it out. Their browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page, and can sign it out of some sites. A command can still reach it when the container has internet access.
 - A nano can use every site its browser is signed in to, with its browser tools. On Never ask, nothing asks you first. Its commands can't, because they run as another user, unless [the image is an older one](#give-nanos-a-browser). Sign in only where you'd let it work, with an account made for it if you can.
 - Never sign in to Nanocrew itself in a nano's browser, because the nano could act as you. Nanocrew refuses that browser, but with [an older image](#give-nanos-a-browser) a command can interfere with it, so there that isn't a guarantee. Whatever you type on a page, its nano may be able to read.
+- [The desktop](#give-nanos-a-desktop) isn't kept from what a nano runs, as its browser is. Its commands can see everything on it and what you type, so never type a password there.
 - Sites can see that a nano's browser is one, and some may turn it away.
 - The browser runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
 - A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.

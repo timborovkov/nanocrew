@@ -4,7 +4,7 @@ use app::actions::{approvals, computers, members};
 use app::http::handlers::screens::{Purpose, attend, limited};
 use app::models::{Effect, Nano, Place, RuleKind, Run, RunStatus, Screenshot, SpaceMember, Trigger, User};
 use app::services::runner::Runner;
-use app::services::sandbox::Sandbox;
+use app::services::sandbox::{Desktop, Sandbox, ScreenOf};
 use app::testing::{join, space_of};
 use axum::Router;
 use axum::extract::ws::{WebSocket, WebSocketUpgrade};
@@ -69,8 +69,16 @@ async fn another_site_cannot_open_a_screen_for_its_owner(app: Application) -> la
 
 fn purpose(control: bool) -> Purpose {
     Purpose {
+        screen: ScreenOf::Browser,
         control,
         exposed: false,
+    }
+}
+
+fn desktop(control: bool) -> Purpose {
+    Purpose {
+        screen: ScreenOf::Desktop,
+        ..purpose(control)
     }
 }
 
@@ -152,12 +160,20 @@ const SOON: Duration = Duration::from_secs(10);
 
 /// Open the screen on a page of this person's.
 async fn show(person: &User, nano: &Nano, control: bool) -> laravel::Result<(TcpStream, JoinHandle<Option<String>>)> {
+    show_as(person, nano, purpose(control)).await
+}
+
+async fn show_as(
+    person: &User,
+    nano: &Nano,
+    purpose: Purpose,
+) -> laravel::Result<(TcpStream, JoinHandle<Option<String>>)> {
     let runner = laravel::resolve::<Runner>().await?;
     let sandbox = laravel::resolve::<Sandbox>().await?;
     let (person, nano) = (person.clone(), nano.clone());
-    let (mut socket, page) = connection(control).await;
+    let (mut socket, page) = connection(purpose.control).await;
     let shown = task::spawn(async move {
-        let ended = attend(&mut socket, &person, &nano, &runner, &sandbox, &purpose(control)).await;
+        let ended = attend(&mut socket, &person, &nano, &runner, &sandbox, &purpose).await;
 
         ended.err().map(|error| error.to_string())
     });
@@ -190,7 +206,7 @@ async fn nobody_else_sees_the_screen_while_someone_has_control(app: Application)
 
     let (mut anns, using) = show(&ann, &nano, true).await?;
     sees_the_screen(&mut anns).await;
-    let why = Some(format!("{} is using the browser.", ann.name));
+    let why = Some(format!("{} is using the computer.", ann.name));
     assert_eq!(end(watching).await, why);
 
     // Trying again shows nothing, and neither does the page...
@@ -437,6 +453,243 @@ async fn a_watcher_never_keeps_a_computer_awake_that_the_nano_left(app: Applicat
             .is_err()
     );
     assert!(!sandbox.is_running(&nano.sandbox).await?);
+
+    Ok(())
+}
+
+const NOT_OPEN: u16 = 4003;
+const LOST: u16 = 4004;
+
+#[laravel::test]
+async fn a_connection_that_a_program_ends_ends_control_too(app: Application) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let sandbox = app.swap(Sandbox::fake_with_screen());
+    sandbox.add_desktop(Desktop::Ready);
+    let (ann, ben, nano) = shared(&sandbox).await?;
+
+    for control in [true, false] {
+        let (mut socket, mut page) = connection(control).await;
+        let purpose = desktop(control);
+        let using = attend(&mut socket, &ann, &nano, &runner, &sandbox, &purpose);
+        let dropping = async {
+            sees_the_screen(&mut page).await;
+            sandbox.drop_screen();
+        };
+        let (ended, ()) = timeout(SOON, async { tokio::join!(using, dropping) })
+            .await
+            .expect("an end");
+
+        assert_eq!(ended?, LOST);
+        // The nano doesn't wait for someone who's gone, and others can use it...
+        until_free(&runner, &nano).await;
+    }
+
+    let (mut page, using) = show_as(&ben, &nano, desktop(true)).await?;
+    sees_the_screen(&mut page).await;
+    drop(page);
+    end(using).await;
+    until_free(&runner, &nano).await;
+
+    // Nor when nobody says whether it's on...
+    let (mut socket, mut page) = connection(true).await;
+    let purpose = desktop(true);
+    let using = attend(&mut socket, &ann, &nano, &runner, &sandbox, &purpose);
+    let dropping = async {
+        sees_the_screen(&mut page).await;
+        sandbox.hang();
+        sandbox.drop_screen();
+    };
+    let (ended, ()) = timeout(SOON, async { tokio::join!(using, dropping) })
+        .await
+        .expect("an end");
+    assert_eq!(ended?, LOST);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_someone_who_uses_the_desktop_opens_it(app: Application) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let sandbox = app.swap(Sandbox::fake_with_screen());
+    sandbox.add_desktop(Desktop::Ready);
+    let (ann, ben, nano) = shared(&sandbox).await?;
+    let looks = async |person: &User| {
+        let (mut socket, mut page) = connection(false).await;
+        page.write_all(&framed(CLOSE, &[])).await?;
+        attend(&mut socket, person, &nano, &runner, &sandbox, &desktop(false)).await
+    };
+
+    assert_eq!(looks(&ann).await?, NOT_OPEN);
+    assert!(!sandbox.is_desktop_open(&nano.sandbox).await?);
+
+    // It stays open once they're done, and everyone sees it...
+    let (mut page, using) = show_as(&ben, &nano, desktop(true)).await?;
+    sees_the_screen(&mut page).await;
+    drop(page);
+    end(using).await;
+    until_free(&runner, &nano).await;
+    assert_eq!(looks(&ann).await?, 1000);
+
+    // Until the computer goes off, and looking doesn't turn that on either...
+    sandbox.interrupt(&nano.sandbox).await?;
+    assert!(looks(&ann).await.is_err());
+    assert!(!sandbox.is_running(&nano.sandbox).await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_controls_one_screen_hides_both(app: Application) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let sandbox = app.swap(Sandbox::fake_with_screen());
+    sandbox.add_desktop(Desktop::Ready);
+    let (ann, ben, nano) = shared(&sandbox).await?;
+    let why = Some(format!("{} is using the computer.", ann.name));
+
+    for used in [purpose(true), desktop(true)] {
+        let (mut bens, watching) = show(&ben, &nano, false).await?;
+        sees_the_screen(&mut bens).await;
+        let (mut anns, using) = show_as(&ann, &nano, used).await?;
+        sees_the_screen(&mut anns).await;
+        assert_eq!(end(watching).await, why);
+
+        for watched in [purpose(false), desktop(false)] {
+            let (_page, refused) = show_as(&ben, &nano, watched).await?;
+            let ended = end(refused).await;
+            // The desktop isn't open yet the first time...
+            assert!(ended == why || ended.is_none(), "{ended:?}");
+        }
+        for taken in [purpose(true), desktop(true)] {
+            let (_page, refused) = show_as(&ben, &nano, taken).await?;
+            let ended = end(refused).await.expect("a reason");
+            assert!(ended.contains("using its computer already"), "{ended}");
+        }
+
+        drop(anns);
+        end(using).await;
+        until_free(&runner, &nano).await;
+    }
+
+    // Now that it's open, someone who watches it is cut off as well...
+    let (mut bens, watching) = show_as(&ben, &nano, desktop(false)).await?;
+    sees_the_screen(&mut bens).await;
+    let (_anns, _using) = show(&ann, &nano, true).await?;
+    assert_eq!(end(watching).await, why);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_the_desktop_draws_the_pointer_itself(app: Application) -> laravel::Result<()> {
+    const POINTER: &[u8] = &[2, 0, 0, 2, 0, 0, 0, 7, 0xff, 0xff, 0xff, 0x11];
+    const NONE: &[u8] = &[2, 0, 0, 1, 0, 0, 0, 7];
+    let runner = laravel::resolve::<Runner>().await?;
+
+    for (purpose, expected) in [
+        (desktop(true), NONE),
+        (desktop(false), NONE),
+        (purpose(true), POINTER),
+        (purpose(false), POINTER),
+    ] {
+        let sandbox = app.swap(Sandbox::fake_with_screen());
+        sandbox.add_desktop(Desktop::Ready);
+        let (ann, _, nano) = shared(&sandbox).await?;
+        sandbox.desktop_screen(&nano.sandbox, true).await?;
+        let (mut socket, mut page) = connection(purpose.control).await;
+
+        for message in [START, POINTER] {
+            page.write_all(&framed(BINARY, message)).await?;
+        }
+        page.write_all(&framed(CLOSE, &[])).await?;
+        attend(&mut socket, &ann, &nano, &runner, &sandbox, &purpose).await?;
+
+        let expected = [START, expected].concat();
+        assert_eq!(typed(&sandbox, expected.len()).await, expected);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_someone_in_control_can_type_on_the_desktop(app: Application) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let sandbox = app.swap(Sandbox::fake_with_screen());
+    sandbox.add_desktop(Desktop::Ready);
+    let (ann, _, nano) = shared(&sandbox).await?;
+    let mut expected = Vec::new();
+
+    for (control, passed) in [
+        (true, [START, KEY, CLICK, ASK].concat()),
+        (false, [START, ASK].concat()),
+    ] {
+        let (mut socket, mut page) = connection(control).await;
+
+        for message in [START, KEY, CLICK, ASK] {
+            page.write_all(&framed(BINARY, message)).await?;
+        }
+        page.write_all(&framed(CLOSE, &[])).await?;
+        attend(&mut socket, &ann, &nano, &runner, &sandbox, &desktop(control)).await?;
+        until_free(&runner, &nano).await;
+
+        expected.extend(passed);
+        assert_eq!(typed(&sandbox, expected.len()).await, expected);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_computer_without_room_for_a_desktop_says_so(app: Application) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let sandbox = app.swap(Sandbox::fake_with_screen());
+    let (ann, _, nano) = shared(&sandbox).await?;
+
+    for (desktop_is, shown, why) in [
+        (Desktop::Missing, "missing", "has no desktop"),
+        (Desktop::Small, "small", "1.5 GB"),
+    ] {
+        sandbox.add_desktop(desktop_is);
+        let computer = computers::load(&nano, &ann, &sandbox, String::new(), None).await?;
+        assert_eq!(serde_json::to_value(computer)?["desktop"], shown);
+
+        let (_page, refused) = show_as(&ann, &nano, desktop(true)).await?;
+        let ended = end(refused).await.expect("a reason");
+        assert!(ended.contains(why), "{ended}");
+        assert!(!sandbox.is_desktop_open(&nano.sandbox).await?);
+        until_free(&runner, &nano).await;
+    }
+
+    Ok(())
+}
+
+/// The nano's browser didn't move, so a yes to a click there still holds.
+#[laravel::test]
+async fn using_the_desktop_leaves_what_waits_for_the_browser_as_it_was(app: Application) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let sandbox = app.swap(Sandbox::fake_with_screen());
+    sandbox.add_desktop(Desktop::Ready);
+    let (ann, _, nano) = shared(&sandbox).await?;
+    let run = create!(Run {
+        nano: &nano,
+        user_id: ann.id,
+        trigger: Trigger::Message,
+        status: RunStatus::Waiting,
+        prompt: "Look.",
+        prompt_saved: true,
+        attempts: 1,
+        waits_in: Some(1_u64),
+        waiting_since: Some(laravel::now().timestamp()),
+    })
+    .await?;
+
+    for (used, taken) in [(desktop(true), false), (purpose(true), true)] {
+        let (mut page, using) = show_as(&ann, &nano, used).await?;
+        sees_the_screen(&mut page).await;
+        drop(page);
+        end(using).await;
+        until_free(&runner, &nano).await;
+        assert_eq!(Run::find_or_fail(run.id).await?.browser_taken, taken);
+    }
 
     Ok(())
 }

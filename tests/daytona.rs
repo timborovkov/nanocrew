@@ -14,7 +14,7 @@ use std::time::Duration;
 use app::actions::places;
 use app::config::services::SandboxConfig;
 use app::models::{Nano, Place, User};
-use app::services::sandbox::{Key, Sandbox};
+use app::services::sandbox::{Desktop, Key, Sandbox};
 use laravel::http::client::{self, Client, FakeResponse, HttpFake, Request};
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -116,6 +116,18 @@ impl Daytona {
         let path = folder.join("docker");
         fs::write(&path, docker).expect("it's written");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("it can run");
+    }
+
+    /// Which labels the image has, and what asking a container for its own does.
+    fn image_has(&self, labels: &str, container: &str) {
+        let folder = self.account().folder.clone();
+        let docker = format!(
+            "#!/bin/sh\necho \"$*\" >> {}/asked\ncase \"$*\" in\n  image*) echo 'sha256:abc {{\"Labels\":{labels}}}' ;;\n  \
+             container*Config.Labels}}}}*) {container} ;;\n  container*) echo 'true sha256:old none 512m 1 profile' ;;\n  \
+             ps*) echo abc ;;\nesac\n",
+            folder.display()
+        );
+        fs::write(folder.join("docker"), docker).expect("it's written");
     }
 
     fn asked(&self) -> String {
@@ -564,6 +576,45 @@ async fn a_page_is_checked_however_long_someone_looked(app: Application) -> lara
     let before = http.sent().len();
     let _ = sandbox.page_now("nano-1").await;
     assert!(http.sent().len() > before);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_computer_is_asked_once_whether_it_has_a_desktop(_app: Application) -> laravel::Result<()> {
+    const PLAIN: &str = r#"{"nanocrew.browser":"1"}"#;
+    const WITH_DESKTOP: &str = r#"{"nanocrew.browser":"1","nanocrew.apart":"1","nanocrew.desktop":"1"}"#;
+    let daytona = Daytona::with_machine("nano-1", "started");
+    let http = daytona.fake();
+    let sandbox = sandbox();
+
+    // One that's off isn't asked at all...
+    assert_eq!(sandbox.desktop("nano-1", false).await?, Desktop::Missing);
+    assert_eq!(http.sent().len(), 0);
+
+    // No answer isn't a "no", and neither is one that makes no sense...
+    for answer in ["exit 1", "echo what"] {
+        daytona.image_has(PLAIN, answer);
+        assert!(sandbox.desktop("nano-1", true).await.is_err(), "{answer}");
+    }
+
+    daytona.image_has(PLAIN, &format!("echo '{PLAIN}'"));
+    assert_eq!(sandbox.desktop("nano-1", true).await?, Desktop::Missing);
+    let (requests, asked) = (http.sent().len(), daytona.asked());
+    assert_eq!(asked.matches("json .Config.Labels").count(), 3);
+    assert!(!asked.contains("ps "));
+
+    for is_on in [true, false, true] {
+        assert_eq!(sandbox.desktop("nano-1", is_on).await?, Desktop::Missing);
+    }
+    assert_eq!((http.sent().len(), daytona.asked()), (requests, asked));
+
+    // A newer image counts from the next start on, for this computer...
+    daytona.image_has(WITH_DESKTOP, "exit 1");
+    sandbox.start("nano-1").await?;
+    let requests = http.sent().len();
+    assert_eq!(sandbox.desktop("nano-1", true).await?, Desktop::Small);
+    assert_eq!(http.sent().len(), requests);
 
     Ok(())
 }

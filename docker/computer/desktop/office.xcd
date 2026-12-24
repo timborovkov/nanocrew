@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oor:data xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:oor="http://openoffice.org/2001/registry">
+  <dependency file="main"/>
+  <oor:component-data oor:package="org.openoffice.Office" oor:name="Common">
+    <node oor:name="Misc">
+      <prop oor:name="FirstRun"><value>false</value></prop>
+      <prop oor:name="ShowTipOfTheDay"><value>false</value></prop>
+      <prop oor:name="ShowDonation"><value>false</value></prop>
+    </node>
+  </oor:component-data>
+  <!-- Where the nano's files are. Anything elsewhere is lost with its container. -->
+  <oor:component-data oor:package="org.openoffice.Office" oor:name="Paths">
+    <node oor:name="Variables">
+      <prop oor:name="Work"><value>file:///workspace</value></prop>
+    </node>
+  </oor:component-data>
+  <oor:component-data oor:package="org.openoffice" oor:name="Setup">
+    <node oor:name="Product">
+      <prop oor:name="ooSetupLastVersion"><value>VERSION</value></prop>
+    </node>
+  </oor:component-data>
+</oor:data>
