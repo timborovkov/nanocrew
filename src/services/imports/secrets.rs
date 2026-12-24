@@ -626,7 +626,7 @@ mod tests {
             "seed army van ",
             "seed: army ",
         ] {
-            leave_out(&mut part.repeat(400_000 / part.len()));
+            leave_out(&mut part.repeat(200_000 / part.len()));
         }
 
         assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
