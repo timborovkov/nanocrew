@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { isForSomeoneElse, isMixed, isNewHere } from '@/lib/goingBack';
+import { isForSomeoneElse, isMixed, isNewHere, mayBeAnother } from '@/lib/goingBack';
 
 const entry = (userId?: number | null) => ({
     page: { props: userId === undefined ? {} : { userId } },
@@ -48,4 +48,13 @@ test('a tab stays theirs while they are logged out', () => {
     expect(isNewHere('1', '1')).toBe(false);
     expect(isNewHere('', '1')).toBe(false);
     expect(isNewHere('1', null)).toBe(false);
+});
+
+test('what was shared is only for whoever is still here', () => {
+    expect(mayBeAnother('1', '1')).toBe(false);
+    expect(mayBeAnother('1', null)).toBe(false);
+    expect(mayBeAnother('2', '1')).toBe(true);
+    // Signed out, so it can't be told who comes next...
+    expect(mayBeAnother('', '1')).toBe(true);
+    expect(mayBeAnother('', null)).toBe(true);
 });

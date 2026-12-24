@@ -1,7 +1,7 @@
 import { router } from '@inertiajs/react';
 import { useSyncExternalStore } from 'react';
 
-import { holdsFiles } from '@/lib/drafts';
+import { currentWork, mayReload } from '@/lib/busy';
 import { keep, kept } from '@/lib/kept';
 
 /** When this tab last loaded a new version by itself. */
@@ -10,7 +10,6 @@ const NAME = 'updated-at';
 /** Two servers with different versions, during a deploy, mustn't keep a page loading. */
 const PAUSE = 60_000;
 
-const typed = new WeakSet<EventTarget>();
 const listeners = new Set<() => void>();
 let isOld = false;
 
@@ -18,11 +17,9 @@ let isOld = false;
  * Move on to a new version of the app. Called once, before the first page.
  *
  * A visit someone makes loads it by itself. But a page that only follows what happens would get
- * nothing new from then on, so this loads it again, unless they're in the middle of something.
+ * nothing new from then on. So this loads it again where that's safe, and says so everywhere else.
  */
 export function watchVersion(): void {
-    document.addEventListener('input', ({ target }) => target && typed.add(target), true);
-
     router.on('location', ({ detail: { url, versionChange } }) => {
         if (versionChange && url.pathname === window.location.pathname) {
             // Whatever was being sent is over by then...
@@ -39,7 +36,7 @@ export function watchVersion(): void {
 }
 
 function renew(): void {
-    if (isBusy() || !isDue(Date.now(), kept('sessionStorage', NAME))) {
+    if (!mayReload(currentWork()) || !isDue(Date.now(), kept('sessionStorage', NAME))) {
         isOld = true;
         listeners.forEach((listener) => listener());
 
@@ -52,17 +49,6 @@ function renew(): void {
 
 export function isDue(now: number, last: string | null): boolean {
     return now - Number(last ?? 0) > PAUSE;
-}
-
-/** Whether loading the page again would take something from them. */
-function isBusy(): boolean {
-    const fields = document.querySelectorAll<HTMLInputElement>('input, textarea');
-
-    return (
-        holdsFiles() ||
-        document.querySelector('[role=dialog], [role=alertdialog]') !== null ||
-        [...fields].some((field) => typed.has(field) && field.value !== '')
-    );
 }
 
 /** Whether there's a new version that waits for them. */

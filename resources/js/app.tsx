@@ -4,16 +4,19 @@ import { createInertiaApp, router } from '@inertiajs/react';
 import AppLayout from '@/layouts/AppLayout';
 import PageLayout from '@/layouts/PageLayout';
 import SettingsLayout from '@/layouts/SettingsLayout';
+import { watchWork } from '@/lib/busy';
 import { guardGoingBack } from '@/lib/goingBack';
 import { watchInstall } from '@/lib/install';
+import { watchConnection } from '@/lib/online';
 import { readRefusals } from '@/lib/refusals';
 import { watchVersion } from '@/lib/updates';
-import { startWorker } from '@/lib/worker';
+import { isForMembers, startWorker } from '@/lib/worker';
 
 readRefusals();
 
-// Whoever only has a link to a page isn't offered the app...
-if (!window.location.pathname.startsWith('/p/')) {
+if (isForMembers(window.location.pathname)) {
+    watchWork();
+    watchConnection();
     startWorker();
     watchInstall();
     watchVersion();

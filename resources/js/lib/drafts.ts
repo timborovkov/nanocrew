@@ -21,6 +21,10 @@ export interface MessageDraft extends Written {
     problem?: string;
 }
 
+/** Said where files were picked before the page was loaded again. */
+export const FILES_GONE =
+    'The page was loaded again, so the files you picked are gone. Add them again.';
+
 const EMPTY: MessageDraft = { text: '', picks: [], mentions: [], preparing: 0 };
 
 const PREFIX = 'draft-';
@@ -106,13 +110,14 @@ function nameOf(chat: string): string {
     return `${PREFIX}${chat}`;
 }
 
-/** Keep the words through a reload of the page, in this tab only. Files can't be kept that way. */
+/** Keep the words through a reload of the page, in this tab only. Of files, only how many there were. */
 function remember(chat: string, draft: MessageDraft): void {
     // A message on its way may not get there before the page is gone...
-    const kept = inOne(draft);
+    const files = draft.picks.length + (draft.sending?.picks.length ?? 0);
+    const kept = { ...inOne(draft), ...(files > 0 && { files }) };
 
     try {
-        if (kept.text || kept.answers) {
+        if (kept.text || kept.answers || files > 0) {
             sessionStorage.setItem(nameOf(chat), JSON.stringify(kept));
         } else {
             sessionStorage.removeItem(nameOf(chat));
@@ -124,13 +129,16 @@ function remember(chat: string, draft: MessageDraft): void {
 
 function restored(chat: string): MessageDraft {
     try {
-        const kept = JSON.parse(sessionStorage.getItem(nameOf(chat)) ?? '{}') as Partial<Written>;
+        const kept = JSON.parse(sessionStorage.getItem(nameOf(chat)) ?? '{}') as Partial<
+            Written & { files: number }
+        >;
 
         return {
             ...EMPTY,
             text: kept.text ?? '',
             mentions: kept.mentions ?? [],
             answers: kept.answers,
+            ...(kept.files && { problem: FILES_GONE }),
         };
     } catch {
         return EMPTY;

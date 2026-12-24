@@ -63,6 +63,22 @@ async fn the_apps_own_pages_offer_it(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
+/// The worker shows a page of its own for a proxy's 502, 503 or 504, and tells ours apart by this.
+#[laravel::test]
+async fn our_own_errors_differ_from_those_of_a_proxy(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let error = app.get("/nanos/999").acting_as(&user).await;
+
+    error.assert_not_found();
+    assert!(error.headers().get_all("vary").iter().any(|names| {
+        names
+            .to_str()
+            .is_ok_and(|names| names.to_lowercase().contains("x-inertia"))
+    }));
+
+    Ok(())
+}
+
 /// The worker keeps what was shared. Without one, the server takes nothing from another app.
 #[laravel::test]
 async fn sharing_only_opens_a_page(app: Application) -> laravel::Result<()> {

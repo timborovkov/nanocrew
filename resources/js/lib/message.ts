@@ -15,6 +15,7 @@ import type { Picked } from '@/lib/files';
 import { keepMentions } from '@/lib/mentions';
 import type { Mention } from '@/lib/mentions';
 import type { Answered } from '@/lib/replies';
+import { readShared } from '@/lib/share';
 
 /** The server has the same limit, in `messages.rs`. */
 export const MAX_TEXT = 20_000;
@@ -59,7 +60,11 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
 
         return () => {
             isOpen.current = false;
-            leaveDraft(chat);
+
+            // Someone who shared something is only away to choose a chat for it...
+            if (!readShared()) {
+                leaveDraft(chat);
+            }
         };
     }, [chat]);
 

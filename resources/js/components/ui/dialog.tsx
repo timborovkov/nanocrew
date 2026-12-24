@@ -41,10 +41,13 @@ function DialogContent({
     children,
     showCloseButton = true,
     size = 'sm',
+    onBack,
     ...props
 }: DialogPrimitive.Popup.Props & {
     size?: 'sm' | 'md';
     showCloseButton?: boolean;
+    /** What Back on a phone does, where Escape doesn't close it. */
+    onBack?: () => void;
 }) {
     return (
         <DialogPortal>
@@ -58,7 +61,7 @@ function DialogContent({
                 )}
                 {...props}
             >
-                <DialogBack />
+                <DialogBack onBack={onBack} />
                 {children}
                 {showCloseButton && (
                     <DialogPrimitive.Close

@@ -15,6 +15,12 @@ const NOT_OURS = /^\/p\/|\/(uploads|files|screenshots|pictures|export|download)(
 /** What was shared a moment ago, until the page that asks where it goes takes it. Never saved. */
 let shared;
 
+/** How long it waits for that, so it isn't there for whoever comes next. */
+const SHARED_FOR = 2 * 60_000;
+
+/** What a proxy says when Nanocrew isn't there, such as while it restarts. */
+const NOT_THERE = [502, 503, 504];
+
 self.addEventListener('install', () => self.skipWaiting());
 
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
@@ -30,13 +36,17 @@ self.addEventListener('fetch', (event) => {
     if (request.method === 'POST' && pathname === '/share') {
         event.respondWith(takeIn(request));
     } else if (request.method === 'GET' && !NOT_OURS.test(pathname)) {
-        event.respondWith(fetch(request).catch(unreachable));
+        event.respondWith(load(request));
     }
 });
 
 self.addEventListener('message', (event) => {
     if (event.data === 'take-shared') {
-        event.ports[0].postMessage(shared);
+        const isFresh = shared && Date.now() - shared.at < SHARED_FOR;
+
+        event.ports[0].postMessage(isFresh ? shared.content : undefined);
+        shared = undefined;
+    } else if (event.data === 'forget-shared') {
         shared = undefined;
     }
 });
@@ -50,12 +60,21 @@ self.addEventListener('notificationclick', (event) => {
     event.waitUntil(open(address(event.notification.data)));
 });
 
+async function load(request) {
+    const answer = await fetch(request).catch(() => undefined);
+
+    // Nanocrew's own answers say that they depend on who asks for them, also when it's an error...
+    return !answer || (NOT_THERE.includes(answer.status) && !/x-inertia/i.test(answer.headers.get('vary')))
+        ? unreachable()
+        : answer;
+}
+
 /** Keep what was shared out of the server until someone has chosen a chat and pressed Send. */
 async function takeIn(request) {
     const form = await request.formData();
     const words = ['title', 'text', 'url'].map((name) => String(form.get(name) ?? '').trim());
 
-    shared = {
+    const content = {
         // Most apps put the address in the text too...
         text: words
             .filter(
@@ -66,6 +85,15 @@ async function takeIn(request) {
             .join('\n'),
         files: form.getAll('files').filter((file) => file instanceof File && file.size > 0),
     };
+
+    // An app that's open takes it right there. Loading another page would drop the files picked in it...
+    for (const page of await ownPages()) {
+        if ((await ask(page, { share: content })) === 'taken') {
+            return new Response(null, { status: 204 });
+        }
+    }
+
+    shared = { content, at: Date.now() };
 
     return Response.redirect('/share', 303);
 }
@@ -84,32 +112,44 @@ async function show(data) {
     });
 }
 
-async function open(url) {
-    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const page = windows.find((page) => !new URL(page.url).pathname.startsWith('/p/'));
+async function ownPages() {
+    const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
 
-    if (!page) {
-        await self.clients.openWindow(url);
-
-        return;
-    }
-
-    await page.focus();
-
-    if (!(await goes(page, url))) {
-        // A page this worker doesn't control can't be sent anywhere...
-        await page.navigate(url).catch(() => self.clients.openWindow(url));
-    }
+    return pages.filter((page) => !new URL(page.url).pathname.startsWith('/p/'));
 }
 
-/** Have a page go there by itself, because only it knows where it is by now. `lib/worker.ts` answers. */
-function goes(page, url) {
+/** Show a page, in the window that already has it or else in one where nothing gets lost. */
+async function open(url) {
+    const pages = await Promise.all(
+        (await ownPages()).map(async (page) => ({ page, ...(await ask(page, 'where')) })),
+    );
+    const best =
+        pages.find(({ href }) => href === url) ?? pages.find(({ isFree }) => isFree) ?? pages[0];
+
+    if (best) {
+        await best.page.focus().catch(() => undefined);
+
+        // If it can't go there now, it says so and leaves that to them...
+        if (await ask(best.page, { open: url })) {
+            return;
+        }
+    }
+
+    await self.clients.openWindow(url);
+}
+
+/** Ask a page, because only it knows where it is by now and what's in it. `lib/worker.ts` answers. */
+function ask(page, question) {
     return new Promise((resolve) => {
         const { port1, port2 } = new MessageChannel();
+        const answer = (given) => {
+            port1.close();
+            resolve(given);
+        };
 
-        port1.onmessage = () => resolve(true);
-        page.postMessage({ open: url }, [port2]);
-        setTimeout(() => resolve(false), 1000);
+        port1.onmessage = ({ data }) => answer(data);
+        page.postMessage(question, [port2]);
+        setTimeout(answer, 1000);
     });
 }
 
