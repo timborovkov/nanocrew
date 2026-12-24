@@ -16,7 +16,9 @@ use crate::http::handlers::{
     skills, space_invites, space_members, spaces, starter_skills, stops, telegram_accounts, telegram_bots,
     telegram_codes, timezones, uploads, usage, vouches, watches,
 };
-use crate::http::middleware::{limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser};
+use crate::http::middleware::{
+    limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
+};
 use crate::services::chatgpt::CALLBACK_PATH;
 
 pub fn routes(route: &mut Router) {
@@ -207,15 +209,17 @@ pub fn routes(route: &mut Router) {
         route
             .post("/settings/login/confirm", confirmations::store)
             .middleware(limit_confirmations);
+        route
+            .post(
+                "/settings/login/confirm/passkey/challenge",
+                confirmations::create_passkey,
+            )
+            .middleware(limit_challenges);
         // Without a limit of its own, because nobody can guess what a device signs...
         route.post("/settings/login/confirm/passkey", confirmations::store_passkey);
         route
             .middleware(Throttle::per_minute(30).bucket("passkeys"))
             .group(|route| {
-                route.post(
-                    "/settings/login/confirm/passkey/challenge",
-                    confirmations::create_passkey,
-                );
                 route.post("/settings/passkeys/challenge", passkeys::create);
                 route.post("/settings/passkeys", passkeys::store);
             });

@@ -26,7 +26,7 @@ pub async fn keep_new_cookies(request: Request, next: Next) -> laravel::Result<R
         .flatten();
 
     if let Some(page) = &page
-        && devices::is_late(&cookie, began_at).await?
+        && devices::is_late(&cookie, began_at).await
     {
         return Ok(ask_again(page).await);
     }
@@ -38,12 +38,21 @@ pub async fn keep_new_cookies(request: Request, next: Next) -> laravel::Result<R
         .iter()
         .any(|header| header.to_str().is_ok_and(devices::is_new_cookie));
 
-    if is_new || !devices::is_late(&cookie, began_at).await? {
+    if is_new || !devices::is_late(&cookie, began_at).await {
         return Ok(response);
     }
 
-    match &page {
-        Some(page) => Ok(ask_again(page).await),
+    // Something that was done, such as a sign-in somewhere else, can't be done again. Only someone who
+    // seems logged out has to ask again...
+    let is_refused = response.status() == StatusCode::UNAUTHORIZED
+        || response
+            .headers()
+            .get(LOCATION)
+            .and_then(|location| location.to_str().ok())
+            .is_some_and(|location| location.ends_with("/login") && !location.contains("/settings/"));
+
+    match page.filter(|_| is_refused) {
+        Some(page) => Ok(ask_again(&page).await),
         None => {
             response.headers_mut().remove(SET_COOKIE);
 
@@ -70,6 +79,7 @@ pub async fn know_device(auth: Auth<User>, request: Request, next: Next) -> lara
         return Ok(next.run(request).await);
     };
     let browser = Browser::of(&request);
+    devices::leave_old_session(&session, &browser).await?;
     let was_logged_in = devices::has_login(&session);
     // This also logs in someone whose browser remembers them...
     let user = auth.user().await?;

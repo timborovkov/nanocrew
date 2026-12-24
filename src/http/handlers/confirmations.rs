@@ -1,4 +1,5 @@
 use laravel::hash::Password;
+use laravel::http::IntoResponse;
 use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::invalid;
@@ -22,10 +23,8 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     session: Session,
     Valid(_): Valid<Confirmation>,
-) -> laravel::Result<Redirect> {
-    confirmations::give(&user, &session).await?;
-
-    Ok(Redirect::back())
+) -> laravel::Result<impl IntoResponse> {
+    Ok(Redirect::back().with_cookie(confirmations::give(&user, &session).await?))
 }
 
 pub async fn create_passkey(
@@ -40,19 +39,17 @@ pub async fn store_passkey(
     Authenticated(user): Authenticated<User>,
     session: Session,
     Valid(answer): Valid<PasskeyAnswer>,
-) -> laravel::Result<Redirect> {
+) -> laravel::Result<impl IntoResponse> {
     if answer.owner(Reason::Confirm(user.id), &session).await?.is_none() {
         invalid!(passkey => "That passkey doesn’t work here. Enter your password instead.");
     }
 
-    confirmations::give(&user, &session).await?;
-
-    Ok(Redirect::back())
+    Ok(Redirect::back().with_cookie(confirmations::give(&user, &session).await?))
 }
 
 /// Refuse to go on until they did one of these. The page asks them once it sees this.
-pub async fn ensure(user: &User, session: &Session) -> laravel::Result<()> {
-    if confirmations::has(user, session).await? {
+pub async fn ensure(user: &User, session: &Session, request: &Request) -> laravel::Result<()> {
+    if confirmations::has(user, session, request).await? {
         return Ok(());
     }
 

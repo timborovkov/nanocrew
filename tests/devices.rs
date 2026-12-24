@@ -6,7 +6,7 @@ mod browser;
 use std::time::Duration;
 
 use app::actions::devices;
-use app::models::{Device, PushSubscription, User};
+use app::models::{Device, Nano, PushSubscription, TelegramCode, User};
 use browser::Browser;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -354,8 +354,8 @@ async fn late_answers_change_nothing(app: &Application) -> laravel::Result<()> {
     // Also one that took a long time...
     app.travel(20.minutes());
     let cookie = app::actions::invites::hash(&cookie);
-    assert!(devices::is_late(&cookie, began_at).await?);
-    assert!(!devices::is_late(&cookie, laravel::now().timestamp()).await?);
+    assert!(devices::is_late(&cookie, began_at).await);
+    assert!(!devices::is_late(&cookie, laravel::now().timestamp()).await);
 
     // Whoever only has the old ones, because the answer never came, can log in again...
     let mut before = before;
@@ -520,6 +520,155 @@ async fn changing_the_password_logs_out_elsewhere(app: Application) -> laravel::
     there.post("/login", old).await.assert_invalid(&["email"]);
     let form = json!({ "email": user.email, "password": "a long new password" });
     there.post("/login", form).await.assert_redirect_to("/");
+
+    Ok(())
+}
+
+/// Whoever copied the cookies is in the same session, and tries until its owner shows who they are.
+async fn a_copy_cannot_use_a_confirmation(app: &Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(app);
+    here.log_in(&user).await;
+    let mut thief = here.clone();
+    confirm(&mut here).await;
+
+    let theirs = json!({ "password": "the thief's password", "password_confirmation": "the thief's password" });
+    thief.put(PASSWORD, theirs).await.assert_invalid(&["confirm"]);
+    thief.delete(OTHERS).await.assert_invalid(&["confirm"]);
+    thief
+        .post("/settings/passkeys/challenge", json!({}))
+        .await
+        .assert_invalid(&["confirm"]);
+    here.delete(OTHERS).await.assert_redirect();
+    here.get("/").await.assert_ok();
+
+    // And it's for one session...
+    confirm(&mut here).await;
+    let secret = here.cookie("confirmed").expect("a cookie").clone();
+    here.post("/logout", json!({})).await;
+    here.log_in(&user).await;
+    assert_eq!(here.cookie("confirmed"), Some(&secret));
+    here.delete(OTHERS).await.assert_invalid(&["confirm"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_copied_session_cannot_use_a_confirmation(app: Application) -> laravel::Result<()> {
+    a_copy_cannot_use_a_confirmation(&app).await
+}
+
+#[laravel::test(app = with_sessions_in_cookies)]
+async fn nor_can_one_in_a_cookie(app: Application) -> laravel::Result<()> {
+    a_copy_cannot_use_a_confirmation(&app).await
+}
+
+#[laravel::test]
+async fn a_thief_cannot_use_up_what_confirms(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(&app);
+    here.log_in(&user).await;
+    let mut thief = here.clone();
+
+    for _ in 0..40 {
+        thief.post("/settings/passkeys/challenge", json!({})).await;
+    }
+
+    here.post("/settings/login/confirm/passkey/challenge", json!({}))
+        .await
+        .assert_ok();
+
+    Ok(())
+}
+
+/// A code made with copied cookies would let someone in through Telegram later.
+#[laravel::test]
+async fn a_code_for_telegram_ends_too(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(&app);
+    here.log_in(&user).await;
+    create!(TelegramCode {
+        user_id: user.id,
+        nano_id: Nano::factory().of(&user).create().await?.id,
+        hash: "hash",
+        expires_at: laravel::now().timestamp() + 10.minutes(),
+    })
+    .await?;
+    confirm(&mut here).await;
+    here.delete(OTHERS).await.assert_redirect();
+    assert_eq!(TelegramCode::query().count().await?, 0);
+
+    Ok(())
+}
+
+/// With sessions in cookies, an answer that was late brings the old one back beside the new cookies.
+#[laravel::test(app = with_sessions_in_cookies)]
+async fn an_old_session_beside_new_cookies_goes_on(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(&app);
+    here.log_in(&user).await;
+
+    for password in ["", "a long new password"] {
+        let mut old = here.clone();
+        let late = old.get(PAGE).await;
+        confirm(&mut here).await;
+
+        if password.is_empty() {
+            here.delete(OTHERS).await.assert_redirect();
+        } else {
+            let new = json!({ "password": password, "password_confirmation": password });
+            here.put(PASSWORD, new).await.assert_redirect();
+        }
+
+        here.keep(&late);
+        here.get(PAGE).await.assert_ok();
+        here.get(PAGE).await.assert_ok();
+        assert_eq!(Device::query().count().await?, 1);
+
+        // Without the new cookies, the old session is still over...
+        app.travel(6.seconds());
+        old.get("/").await.assert_redirect_to("/login");
+    }
+
+    Ok(())
+}
+
+/// If it fails, nothing of it counts.
+#[laravel::test(app = with_saved_sessions)]
+async fn a_password_changes_with_everything_or_not_at_all(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(&app);
+    here.log_in(&user).await;
+    confirm(&mut here).await;
+    laravel::db::query!(
+        "CREATE TRIGGER fails BEFORE UPDATE OF logged_out_elsewhere_at ON users BEGIN SELECT RAISE(ABORT, 'no'); END"
+    )
+    .statement()
+    .await?;
+    let new = json!({ "password": "a long new password", "password_confirmation": "a long new password" });
+
+    here.put(PASSWORD, new.clone()).await.assert_status(500);
+    assert_eq!(User::find_or_fail(user.id).await?.password, user.password);
+    here.get("/").await.assert_ok();
+    laravel::db::query!("DROP TRIGGER fails").statement().await?;
+    here.put(PASSWORD, new).await.assert_redirect();
+    here.get("/").await.assert_ok();
+
+    Ok(())
+}
+
+/// The token that remembers someone is the same in all their browsers.
+#[laravel::test]
+async fn a_copied_cookie_does_not_hide_in_a_new_login(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(&app);
+    here.log_in(&user).await;
+    here.get("/").await.assert_ok();
+    let mut thief = here.clone();
+    thief.lose_session();
+    thief.forget("device");
+    thief.get("/").await.assert_ok();
+    assert_eq!(listed(&mut here).await.len(), 2);
 
     Ok(())
 }

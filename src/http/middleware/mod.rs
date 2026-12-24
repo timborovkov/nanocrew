@@ -5,7 +5,7 @@ mod history;
 mod nanos_browser;
 mod shared_pages;
 
-pub use confirmations::limit_confirmations;
+pub use confirmations::{limit_challenges, limit_confirmations};
 pub use devices::{keep_new_cookies, know_device};
 pub use handle_inertia_requests::HandleInertiaRequests;
 pub use history::encrypt_history;

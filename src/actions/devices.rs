@@ -3,6 +3,7 @@
 use laravel::cache;
 use laravel::cookie::Cookie;
 use laravel::db;
+use laravel::hash::PasswordHash;
 use laravel::http::Request;
 use laravel::model::{create, update};
 use laravel::session::Session;
@@ -10,9 +11,8 @@ use laravel::time::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::actions::confirmations;
 use crate::actions::invites::hash;
-use crate::models::{Device, Person, User};
+use crate::models::{Device, Person, PushSubscription, TelegramCode, User};
 use crate::services::feed::{Audience, Feed, FeedEvent};
 
 /// Which device a session belongs to.
@@ -104,10 +104,23 @@ pub fn is_new_cookie(header: &str) -> bool {
 
 /// Whether a request was sent before its browser got new cookies in place of these. What it's told about
 /// cookies would come after them, and log it out.
-pub async fn is_late(cookie: &str, began_at: Timestamp) -> laravel::Result<bool> {
-    let replaced_at = cache::get::<i64>(&replaced(cookie)).await?;
+pub async fn is_late(cookie: &str, began_at: Timestamp) -> bool {
+    match cache::get::<i64>(&replaced(cookie)).await {
+        Ok(at) => at.is_some_and(|at| at + LATE_SECONDS * 1000 > began_at.as_millisecond()),
+        // At worst someone has to log in again, and without this no page would open at all...
+        Err(error) => {
+            tracing::warn!(%error, "couldn't look up whether a browser got new cookies");
+            false
+        }
+    }
+}
 
-    Ok(replaced_at.is_some_and(|at| at + LATE_SECONDS * 1000 > began_at.as_millisecond()))
+/// Refuse to save something that lasts for someone who was logged out while they still sent it.
+pub async fn ensure_here(session: &Session) -> laravel::Result<()> {
+    match current(session) {
+        Some(id) => laravel::abort_unless(Device::find(id).await?.is_some(), 401),
+        None => Ok(()),
+    }
 }
 
 fn replaced(cookie: &str) -> String {
@@ -127,6 +140,25 @@ pub async fn still_counts(user: &User, session: &Session, browser: &Browser) -> 
     see(device, browser).await?;
 
     Ok(true)
+}
+
+/// An old session may come back beside newer cookies, in an answer that was late. Forget who it's for, so
+/// those cookies decide, instead of all of them ending with it.
+pub async fn leave_old_session(session: &Session, browser: &Browser) -> laravel::Result<()> {
+    let (Some(id), Some(token)) = (current(session), &browser.token) else {
+        return Ok(());
+    };
+    let known = Device::query()
+        .filter(Device::token_hash.eq(hash(token)))
+        .first()
+        .await?;
+
+    if known.is_some_and(|known| known.id != id) && Device::find(id).await?.is_none() {
+        session.forget(HELD);
+        session.forget(LOGGED_IN);
+    }
+
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,6 +218,7 @@ pub async fn meet(
             token_hash: hash(&token),
             user_agent: &browser.agent,
             remember_hash: browser.remember_hash.clone(),
+            is_remembered: came == Came::Remembered,
             last_seen_at: now,
         })
         .await?;
@@ -215,7 +248,8 @@ pub async fn meet(
 }
 
 /// The device a browser without its cookie got a moment ago. One from before there were devices sends
-/// several requests at once, and only the first is new.
+/// several requests at once, and only the first is new. One that someone just logged in with is never
+/// that, or a copied cookie could hide there.
 async fn met_just_now(user_id: u64, browser: &Browser, now: Timestamp) -> laravel::Result<Option<Device>> {
     let Some(remember_hash) = browser.remember_hash.as_ref().filter(|_| browser.token.is_none()) else {
         return Ok(None);
@@ -225,6 +259,7 @@ async fn met_just_now(user_id: u64, browser: &Browser, now: Timestamp) -> larave
         .filter(Device::user_id.eq(user_id))
         .filter(Device::remember_hash.eq(remember_hash))
         .filter(Device::user_agent.eq(&browser.agent))
+        .filter(Device::is_remembered.eq(true))
         .filter(Device::created_at.gt(now - TOGETHER_SECONDS.seconds()))
         .order_by(Device::id.desc())
         .first()
@@ -323,27 +358,51 @@ pub async fn leave(user: &User, session: &Session) -> laravel::Result<()> {
 }
 
 /// End every login of this person, and what those browsers have open. Log the user it returns in again,
-/// which makes this browser a new device. Otherwise whoever copied its cookies would stay.
-pub async fn end_others(user: &User, session: &Session) -> laravel::Result<User> {
+/// which makes this browser a new device. Otherwise whoever copied its cookies would stay. A new
+/// password is saved with it, all or nothing.
+///
+/// `kept_push` is the only browser that still gets their notifications.
+pub async fn end_others(
+    user: &User,
+    session: &Session,
+    password: Option<PasswordHash>,
+    kept_push: Option<u64>,
+) -> laravel::Result<User> {
     let (user_id, session_id) = (user.id, session.id());
     let now = laravel::now().timestamp();
 
     // Before it counts, so no answer to these cookies can say otherwise after that...
-    if let Some(id) = current(session)
-        && let Some(device) = Device::find(id).await?
-    {
-        cache::put(
-            &replaced(&device.token_hash),
-            now.as_millisecond(),
-            REPLACED_MINUTES.minutes(),
-        )
-        .await?;
+    let cookie = match current(session) {
+        Some(id) => Device::find(id).await?.map(|device| replaced(&device.token_hash)),
+        None => None,
+    };
+
+    if let Some(cookie) = &cookie {
+        cache::put(cookie, now.as_millisecond(), REPLACED_MINUTES.minutes()).await?;
     }
 
-    let user = db::transaction(async |_tx| {
+    let ended = db::transaction(async |_tx| {
+        if let Some(password) = password {
+            let mut user = User::find_or_fail(user_id).await?;
+            update!(user { password: password }).await?;
+        }
+
         Device::query().filter(Device::user_id.eq(user_id)).delete().await?;
         // One from before there were devices would only be found when it's used next...
         db::query!("DELETE FROM sessions WHERE user_id = {user_id} AND id != {session_id}")
+            .delete()
+            .await?;
+
+        // Whoever has a lost phone would still read what nanos say...
+        PushSubscription::query()
+            .filter(PushSubscription::user_id.eq(user_id))
+            .filter(PushSubscription::id.ne(kept_push.unwrap_or_default()))
+            .delete()
+            .await?;
+
+        // With one of these, someone's Telegram account would be linked after all...
+        TelegramCode::query()
+            .filter(TelegramCode::user_id.eq(user_id))
             .delete()
             .await?;
 
@@ -356,11 +415,17 @@ pub async fn end_others(user: &User, session: &Session) -> laravel::Result<User>
 
         User::find_or_fail(user_id).await
     })
-    .await?;
+    .await;
 
-    session.forget(HELD);
-    confirmations::end(&user, session).await?;
+    if ended.is_err()
+        && let Some(cookie) = &cookie
+    {
+        cache::forget(cookie).await?;
+    }
+
+    let user = ended?;
     tell(&user).await?;
+    session.forget(HELD);
 
     Ok(user)
 }

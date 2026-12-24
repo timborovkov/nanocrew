@@ -15,6 +15,10 @@ pub struct Device {
     /// Of the token that would log it in again by itself. Logging out anywhere makes a new one.
     #[serde(skip)]
     pub remember_hash: Option<String>,
+    /// Whether its cookie logged it in, not a password or passkey.
+    #[serde(skip)]
+    #[default]
+    pub is_remembered: bool,
     pub last_seen_at: Timestamp,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

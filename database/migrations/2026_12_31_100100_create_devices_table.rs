@@ -8,6 +8,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.string("token_hash").unique();
             table.text("user_agent");
             table.string("remember_hash").nullable();
+            table.boolean("is_remembered").default(false);
             table.timestamp("last_seen_at");
             table.timestamps();
         })

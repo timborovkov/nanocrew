@@ -1,5 +1,5 @@
 use laravel::auth::Auth;
-use laravel::hash::Password;
+use laravel::hash::{self, Password};
 use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::ValidRequest;
@@ -21,10 +21,10 @@ pub async fn update(
     session: Session,
     input: ValidRequest<NewPassword>,
 ) -> laravel::Result<Redirect> {
-    confirmations::ensure(&user, &session).await?;
+    confirmations::ensure(&user, &session, input.request()).await?;
 
-    auth.update_password(&input.password).await?;
-    devices::log_out_elsewhere(&user, &auth, &session, input.request()).await?;
+    let password = hash::make(&input.password).await?;
+    devices::log_out_elsewhere(&user, &auth, &session, input.request(), Some(password)).await?;
 
     Ok(Redirect::back())
 }

@@ -1,7 +1,10 @@
 use laravel::cookie::Cookie;
+use laravel::db;
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::devices;
 use crate::actions::push::{self, Subscriber};
 use crate::models::{PushSubscription, PushSubscriptionPolicy, User};
 
@@ -23,6 +26,7 @@ pub struct Browser {
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     Valid(input): Valid<Browser>,
 ) -> laravel::Result<impl IntoResponse> {
     let subscriber = Subscriber {
@@ -32,7 +36,14 @@ pub async fn store(
         device: &input.device,
     };
 
-    match push::subscribe(&user, &subscriber).await? {
+    // Under the same lock, or a logout at the same time could miss it...
+    let subscribed = db::transaction(async |_tx| {
+        devices::ensure_here(&session).await?;
+        push::subscribe(&user, &subscriber).await
+    })
+    .await?;
+
+    match subscribed {
         Ok(id) => Ok(Redirect::back().with_cookie(Cookie::new(COOKIE, id.to_string()).forever())),
         Err(problem) => invalid!("endpoint" => problem),
     }

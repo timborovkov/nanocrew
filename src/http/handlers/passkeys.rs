@@ -2,7 +2,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::session::Session;
-use laravel::validation::invalid;
+use laravel::validation::{ValidRequest, invalid};
 use serde_json::Value;
 
 use crate::actions::devices;
@@ -26,9 +26,13 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
     ))
 }
 
-pub async fn create(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Json<Value>> {
+pub async fn create(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
     let site = here()?;
-    confirmations::ensure(&user, &session).await?;
+    confirmations::ensure(&user, &session, &request).await?;
 
     Ok(Json(passkeys::to_make(&user, &site, &session).await?))
 }
@@ -51,10 +55,10 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     session: Session,
     feed: Inject<Feed>,
-    Valid(input): Valid<NewPasskey>,
+    input: ValidRequest<NewPasskey>,
 ) -> laravel::Result<Redirect> {
     let site = here()?;
-    confirmations::ensure(&user, &session).await?;
+    confirmations::ensure(&user, &session, input.request()).await?;
 
     let new = New {
         name: &input.name,
@@ -99,9 +103,10 @@ pub async fn destroy(
     passkey: Passkey,
     session: Session,
     feed: Inject<Feed>,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     user.authorize(PasskeyPolicy::manage, &passkey).await?;
-    confirmations::ensure(&user, &session).await?;
+    confirmations::ensure(&user, &session, &request).await?;
 
     passkey.delete().await?;
     feed.person_changed(&user);

@@ -108,18 +108,6 @@ pub async fn subscribe(user: &User, from: &Subscriber<'_>) -> laravel::Result<Re
     Ok(Ok(id))
 }
 
-/// Send someone's notifications to no browser but this one, if it gets them.
-pub async fn end_others(user: &User, kept: Option<u64>) -> laravel::Result<()> {
-    PushSubscription::query()
-        .filter(PushSubscription::user_id.eq(user.id))
-        .filter(PushSubscription::id.ne(kept.unwrap_or_default()))
-        .delete()
-        .await?;
-    laravel::resolve::<Feed>().await?.person_changed(user);
-
-    Ok(())
-}
-
 pub async fn unsubscribe(subscription: PushSubscription) -> laravel::Result<()> {
     let person = Person::from(&subscription);
     subscription.delete().await?;
