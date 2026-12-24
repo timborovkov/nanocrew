@@ -2,12 +2,12 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use laravel::time::Timestamp;
-use mail_parser::{HeaderForm, Message, MessageParser, MessagePart, PartFlags, PartId};
+use mail_parser::{Encoding, HeaderForm, Message, MessageParser, MessagePart, PartFlags, PartId};
 use url::Host;
 use url::quirks::domain_to_unicode;
 
 use super::canonical;
-use super::layout::Layout;
+use super::layout::{Layout, Versions};
 use crate::actions::uploads::safe_name;
 use crate::services::page_text;
 
@@ -100,15 +100,25 @@ pub struct Attachment {
     pub size: usize,
     /// Shown within the text, like a picture in a signature.
     pub inline: bool,
+    /// Whether it's written down in a way that lets spaces in it change without anyone noticing, see
+    /// `Proof::covers`.
+    pub(super) has_loose_spaces: bool,
     part: PartId,
 }
 
 /// A mail as it was read. Nothing in it is proven until `verify::sender` says so.
 ///
-/// `Verdict::Verified` then covers `from`, `to`, `cc`, `subject`, `sent_at`, `text`, `is_cut` and
-/// `attachments`: they're what the sender's domain signed. Only a `Cc` line that the signature leaves
-/// out can be missing. It never covers `unproven`. What a mail answers is in `Proof::thread`, and
-/// `Reply-To` isn't read at all, so always answer `from`.
+/// `Verdict::Verified` then covers `from`, `to`, `cc`, `subject`, `sent_at`, `text`, `is_cut` and the
+/// names and types of `attachments`: they're what the sender's domain signed. Only a `Cc` line that the
+/// signature leaves out can be missing.
+///
+/// Most signatures leave spaces out, though. So the text has the sender's words and lines, but someone
+/// could have changed how far a line is moved in, or how many spaces there are in a row, unless
+/// `Proof::has_exact_spaces`. Tell whoever reads it. In a file that can change what it means, so ask
+/// `Proof::covers` before you take what's in one as the sender's.
+///
+/// It never covers `unproven`. What a mail answers is in `Proof::thread`, and `Reply-To` isn't read at
+/// all, so always answer `from`.
 #[derive(Debug)]
 pub struct Mail {
     /// None if it doesn't name exactly one sender, in a way that every program reads alike.
@@ -198,7 +208,8 @@ impl Mail {
 
         let raw = message.raw();
         let from = head.only(raw, "from").and_then(only_mailbox);
-        let (text, is_cut) = read_text(&message);
+        let versions = Versions::of(&message);
+        let (text, is_cut) = read_text(&message, versions);
 
         Ok(Self {
             to: mailboxes(&head, raw, "to"),
@@ -209,7 +220,7 @@ impl Mail {
                 kind: kind(&head, raw, &message, from.as_ref()),
                 thread: Thread::read(&head, raw, |_| true),
             },
-            layout: Layout::of(&message, raw.get(head.body..).unwrap_or_default()),
+            layout: Layout::of(&message, raw.get(head.body..).unwrap_or_default(), versions),
             attachments: attachments(&message),
             from,
             text,
@@ -236,7 +247,7 @@ impl Mail {
         text
     }
 
-    /// Whether they say the same, apart from how many spaces there are in a row.
+    /// Whether they say the same, apart from how many spaces there are in a row, which stays unproven.
     fn reads_like(&self, other: &Self) -> bool {
         let is_same = |one: &[u8], other: &[u8]| canonical::squeezed(one).eq(canonical::squeezed(other));
         let is_same_file = |one: &Attachment, two: &Attachment| {
@@ -645,10 +656,12 @@ fn kind(head: &Head, raw: &[u8], message: &Message, from: Option<&Mailbox>) -> K
 }
 
 /// The text of a mail, and whether there was more. It's the plain one if there is any, because the
-/// HTML beside it can hide words in more ways than anyone can check.
-fn read_text(message: &Message) -> (String, bool) {
+/// HTML beside it can hide words in more ways than anyone can check. What's in there twice is only read
+/// once.
+fn read_text(message: &Message, versions: Versions) -> (String, bool) {
     let root = message.root();
-    let (plain, is_cut) = join(root.text_body());
+    let is_new = |part: &MessagePart| versions != Versions::Same(part.id());
+    let (plain, is_cut) = join(root.text_body().filter(is_new));
 
     if plain.is_empty() && !is_cut {
         join(root.html_body())
@@ -736,10 +749,22 @@ fn attachments(message: &Message) -> Vec<Attachment> {
                     Some(kind) => kind.ctype().eq_ignore_ascii_case("inline"),
                     None => part.content_id().is_some(),
                 },
+                has_loose_spaces: has_loose_spaces(&part),
                 part: part.id(),
             }
         })
         .collect()
+}
+
+/// A relaxed signature counts any run of spaces as one and leaves out those at the end of a line, so it
+/// can't say how many a file had. Base64 has none that mean anything, and quoted-printable only within a
+/// line.
+fn has_loose_spaces(part: &MessagePart) -> bool {
+    match part.encoding() {
+        Encoding::Base64 => false,
+        Encoding::QuotedPrintable => part.raw_body().iter().any(|byte| matches!(byte, b' ' | b'\t')),
+        Encoding::None => true,
+    }
 }
 
 fn content<'m>(part: &MessagePart<'m>) -> std::borrow::Cow<'m, [u8]> {

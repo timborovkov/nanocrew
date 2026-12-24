@@ -2,7 +2,7 @@
 //!
 //! Mail programs write both from the same words, but mark a few things in the plain one that HTML has
 //! other ways for: `*bold*`, `> ` before a quote, `- ` or `1. ` before what's in a list, and a link's
-//! target after its words. Only those may be there in addition. It never goes the other way: nothing in
+//! target after its words, as in `[words](target)` too. Only those may be there in addition. It never goes the other way: nothing in
 //! the HTML may be missing in the plain text, because nobody would see it.
 
 use laravel::http::client::reqwest::Url;
@@ -45,6 +45,8 @@ fn pieces(text: &str) -> impl Iterator<Item = Piece> {
     // Whether nothing but spaces and marks came before it in its line...
     let mut is_first = true;
     let mut is_after_number = false;
+    // Where the words of a link with brackets end, and where its target does...
+    let mut link: Option<(usize, usize)> = None;
 
     std::iter::from_fn(move || {
         loop {
@@ -58,6 +60,22 @@ fn pieces(text: &str) -> impl Iterator<Item = Piece> {
 
             if char.is_whitespace() || is_invisible(char) {
                 at += char.len_utf8();
+                continue;
+            }
+
+            if let Some((_, end)) = link.take_if(|(words, _)| *words == at) {
+                let what = What::Link(target(&text[at + 2..end]));
+                at = end + 1;
+
+                return Some(Piece { what, is_added: true });
+            }
+
+            if char == '['
+                && link.is_none()
+                && let Some((words, end)) = bracketed_link(rest)
+            {
+                link = Some((at + words, at + end));
+                at += 1;
                 continue;
             }
 
@@ -142,6 +160,19 @@ fn read(rest: &str, first: char) -> (What, usize) {
     } else {
         (What::Sign(first), first.len_utf8())
     }
+}
+
+/// In `[words](target)`, where the words end and where the target does.
+fn bracketed_link(rest: &str) -> Option<(usize, usize)> {
+    let is_other = |char: char| matches!(char, '[' | ']');
+    let words = 1 + rest[1..rest.floor_char_boundary(MAX_LONG)].find(is_other)?;
+    let to = rest[words..].strip_prefix("](")?;
+    let end = to[..to.floor_char_boundary(MAX_LONG)].find(|char: char| char == ')' || char.is_whitespace())?;
+    let is_link = ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|scheme| to.starts_with(scheme));
+
+    (is_link && to[end..].starts_with(')')).then_some((words, words + 2 + end))
 }
 
 fn target(to: &str) -> String {

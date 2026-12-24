@@ -13,10 +13,10 @@ use std::time::Instant;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use mail_parser::{Encoding, Message, MessagePart};
+use mail_parser::{Encoding, Message, MessagePart, PartId};
 
 use super::message::{MAX_READ, READ_HTML_FOR};
-use super::text_versions;
+use super::{quoted, text_versions};
 use crate::services::page_text;
 
 pub(super) const TYPE: &str = "Content-Type";
@@ -26,7 +26,11 @@ pub(super) const DISPOSITION: &str = "Content-Disposition";
 /// How many lines that could stand between parts are looked at in plain text.
 const MAX_DASHED: usize = 1_000;
 
-const NOTE: &[u8] = b"This is a multi-part message in MIME format.\r\n";
+/// What common programs write for old ones before the first part.
+const NOTES: [&[u8]; 2] = [
+    b"This is a multi-part message in MIME format.\r\n",
+    b"This is a multipart message in MIME format.\r\n",
+];
 
 /// For each of the three lines, whether the mail can only be read in one way without it.
 #[derive(Debug)]
@@ -37,26 +41,63 @@ pub(super) struct Layout {
     without_disposition: bool,
 }
 
+/// Whether a mail has the same words twice, one after the other: as plain text and as HTML.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Versions {
+    None,
+    /// This part says again what the one before it said.
+    Same(PartId),
+    /// They look like two versions, but say different things.
+    Different,
+}
+
+impl Versions {
+    pub(super) fn of(message: &Message) -> Self {
+        two_versions(&message.root_part()).map_or(Self::None, |(plain, html)| {
+            if have_same_words(&plain, &html) {
+                Self::Same(html.id())
+            } else {
+                Self::Different
+            }
+        })
+    }
+}
+
 impl Layout {
-    pub(super) fn of(message: &Message, body: &[u8]) -> Self {
+    pub(super) fn of(message: &Message, body: &[u8], versions: Versions) -> Self {
         let root = message.root_part();
 
         if root.is_multipart() {
             return Self {
                 is_in_parts: true,
-                without_type: is_between(&root, body) && has_one_reading(&root),
+                without_type: is_between(&root, body) && has_one_reading(&root, versions),
                 // These mean nothing for a mail in parts, and nothing here reads them...
                 without_encoding: true,
                 without_disposition: true,
             };
         }
 
+        // Without a sign it means nothing that it's said to be quoted-printable...
+        let decoded = match root.encoding() {
+            Encoding::QuotedPrintable if body.contains(&b'=') => quoted::certain_text(body),
+            _ => None,
+        };
+        let is_written_plainly = match root.encoding() {
+            Encoding::None => true,
+            Encoding::QuotedPrintable => !body.contains(&b'='),
+            Encoding::Base64 => false,
+        };
+
         Self {
             is_in_parts: false,
-            without_type: is_plain(&root, body),
-            without_encoding: root.is_text() && root.encoding() == Encoding::None && !looks_encoded(body),
+            without_type: is_plain(&root, decoded.as_deref().map_or(body, str::as_bytes)),
+            without_encoding: root.is_text()
+                && (decoded.is_some() && !has_parts(body) || is_written_plainly && !looks_encoded(body)),
+            // Being shown within the mail is what happens without it too...
             without_disposition: root.is_text()
-                && root.content_disposition().is_none()
+                && root
+                    .content_disposition()
+                    .is_none_or(|kind| kind.ctype().eq_ignore_ascii_case("inline"))
                 && root.attachment_name().is_none(),
         }
     }
@@ -78,10 +119,13 @@ impl Layout {
 }
 
 /// Whether the text begins and ends with the line between its parts, as all common programs write it.
-/// Then no other one fits, whatever is quoted in it. One of them has a note for old programs before
-/// that, which nobody gets to see.
+/// Then no other one fits, whatever is quoted in it. Some have a note for old programs before that,
+/// which nobody gets to see.
 fn is_between(root: &MessagePart, body: &[u8]) -> bool {
-    let body = body.strip_prefix(NOTE).unwrap_or(body);
+    let body = NOTES
+        .iter()
+        .find_map(|note| body.strip_prefix(*note))
+        .map_or(body, |body| body.strip_prefix(b"\r\n").unwrap_or(body));
     let Some(first) = body
         .strip_prefix(b"--")
         .and_then(|body| Some(&body[..body.windows(2).take(200).position(|end| end == b"\r\n")?]))
@@ -103,15 +147,16 @@ fn is_between(root: &MessagePart, body: &[u8]) -> bool {
 }
 
 /// Whether calling its parts something else could hide one of them. As `mixed` all of them are shown,
-/// so nobody gains anything by that.
-fn has_one_reading(root: &MessagePart) -> bool {
+/// and two versions of the same words only once. If those differ, it may have been a mail that shows only
+/// one of them.
+fn has_one_reading(root: &MessagePart, versions: Versions) -> bool {
     let is = |subtype| root.is_content_type("multipart", subtype);
 
     // In a digest, a part without a type is a whole mail...
     root.children().all(|part| part.content_type().is_some())
-        && (is("mixed")
+        && (is("mixed") && versions != Versions::Different
             || (is("alternative") || is("related")) && has_one_shown(root)
-            || is("alternative") && are_two_versions(root))
+            || is("alternative") && matches!(versions, Versions::Same(_)) && root.children().count() == 2)
 }
 
 /// Whether at most the first part is there to be read, and the others are files. Then it doesn't
@@ -148,28 +193,38 @@ fn is_words(part: &MessagePart) -> bool {
     part.content_type().is_none() || part.is_content_type("text", "plain") || part.is_content_type("text", "html")
 }
 
-/// Whether it's plain text and then the same as HTML. If they were two texts to be read one after the
-/// other, calling them two versions would hide the second one. So both must say the same.
-fn are_two_versions(root: &MessagePart) -> bool {
+/// Its first part and the next one that's shown, if they're plain text and HTML.
+fn two_versions<'m>(root: &MessagePart<'m>) -> Option<(MessagePart<'m>, MessagePart<'m>)> {
     let is_bare = |part: &MessagePart, subtype| {
         part.is_content_type("text", subtype)
             && part.is_text()
             && part.content_disposition().is_none()
             && part.attachment_name().is_none()
     };
-    let mut parts = root.children();
-    let (Some(plain), Some(second), None) = (parts.next(), parts.next(), parts.next()) else {
-        return false;
+    let is_other_version = |part: &MessagePart| {
+        !is_shown(part)
+            && part
+                .content_type()
+                .is_some_and(|kind| kind.ctype().eq_ignore_ascii_case("text"))
+            && part.content_disposition().is_none()
     };
+    let mut parts = root.children();
+    let plain = parts.next().filter(|part| is_bare(part, "plain"))?;
+    // Some put one for other programs in between...
+    let second = parts.find(|part| !is_other_version(part))?;
     // Pictures go with the HTML...
     let html = if second.is_multipart() && second.is_content_type("multipart", "related") && has_one_shown(&second) {
-        second.children().next()
+        second.children().next()?
     } else {
-        Some(second)
+        second
     };
-    let Some(html) = html.filter(|html| is_bare(html, "html") && is_bare(&plain, "plain")) else {
-        return false;
-    };
+
+    is_bare(&html, "html").then_some((plain, html))
+}
+
+/// If they were two texts to be read one after the other, calling them two versions would hide the second
+/// one. So both must say the same.
+fn have_same_words(plain: &MessagePart, html: &MessagePart) -> bool {
     let (Some(plain), Some(html)) = (plain.text_prefix_bytes(MAX_READ), html.text_prefix_bytes(MAX_READ)) else {
         return false;
     };
@@ -180,7 +235,7 @@ fn are_two_versions(root: &MessagePart) -> bool {
             .is_some_and(|html| text_versions::say_the_same(&plain, &html))
 }
 
-/// Whether it's read exactly as it's written, and nothing in it looks like parts, HTML or a file.
+/// Whether it's read exactly as this, and nothing in it looks like parts, HTML or a file.
 fn is_plain(root: &MessagePart, body: &[u8]) -> bool {
     let is_type = root.content_type().is_none() || root.is_content_type("text", "plain");
     let Some(read) = root.text_prefix_bytes(MAX_READ).filter(|_| is_type) else {

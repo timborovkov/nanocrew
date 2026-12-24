@@ -6,6 +6,7 @@
 mod canonical;
 mod layout;
 pub mod message;
+mod quoted;
 mod text_versions;
 pub mod verify;
 
