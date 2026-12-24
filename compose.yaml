@@ -3,7 +3,7 @@
 #     docker compose up --detach --wait
 #
 # It needs Docker Compose 2.24 or newer. Settings go in a file called .env beside this one.
-# docs/server.md has the ones a server needs.
+# docs/configure.md lists them, and docs/server.md says which ones a server needs.
 
 name: nanocrew
 

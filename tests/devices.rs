@@ -819,10 +819,10 @@ async fn a_body_counts_only_while_its_sender_is_logged_in(app: Application) -> l
     let space_id = Space::query().first_or_fail().await?.id;
     let nano = |name: &str| json!({ "space_id": space_id, "name": name });
     let late = there.begin("POST", "/nanos", &nano("Late")).await;
-    let endless = there.begin_without_end("POST", "/nanos", &nano("Endless")).await;
     let slow = here.begin("POST", "/nanos", &nano("Slow")).await;
     app.travel(2.seconds());
     assert!(slow.finish().await < 400);
+    let endless = there.begin_without_end("POST", "/nanos", &nano("Endless")).await;
     here.delete(OTHERS).await.assert_redirect();
 
     // The end can come late too...

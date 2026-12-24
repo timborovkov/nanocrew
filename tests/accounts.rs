@@ -137,3 +137,19 @@ async fn a_new_install_can_ask_for_a_code(app: Application) -> laravel::Result<(
 async fn guests_are_sent_to_login(app: Application) {
     app.get("/").await.assert_redirect_to("/login");
 }
+
+#[laravel::test]
+async fn every_icon_a_page_names_is_there(app: Application) -> laravel::Result<()> {
+    let page = app.get("/login").await;
+
+    for (icon, kind) in [
+        ("/favicon.ico", "image/x-icon"),
+        ("/icons/icon.svg", "image/svg+xml"),
+        ("/icons/apple-touch.png", "image/png"),
+    ] {
+        page.assert_see_html(&format!("href=\"{icon}\""));
+        app.get(icon).await.assert_ok().assert_header("content-type", kind);
+    }
+
+    Ok(())
+}

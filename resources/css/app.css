@@ -39,6 +39,7 @@
     --color-code-type: var(--code-type);
     --color-code-attribute: var(--code-attribute);
     --color-code-removed: var(--code-removed);
+    --color-logo: var(--logo);
     --color-link: var(--link);
     --color-destructive: var(--destructive);
     --color-warning: var(--warning);

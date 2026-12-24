@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+    - name: Report a security hole
+      url: https://github.com/timborovkov/nanocrew/blob/main/SECURITY.md
+      about: Please tell us in private, not in an issue.
+    - name: Read the guides
+      url: https://github.com/timborovkov/nanocrew/blob/main/docs/README.md
+      about: How to install, set up, update and back up Nanocrew.

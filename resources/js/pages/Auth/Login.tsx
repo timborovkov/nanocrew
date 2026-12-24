@@ -15,7 +15,7 @@ interface Props {
 
 export default function Login({ can_register, passkey_origin }: Props) {
     return (
-        <AuthPage title="Log in to Nanocrew">
+        <AuthPage title="Log in" tab="Log in to Nanocrew">
             <Form action="/login" method="post" className="space-y-5">
                 {({ errors, processing }) => (
                     <>

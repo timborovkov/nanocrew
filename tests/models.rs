@@ -3,6 +3,8 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, models, nano_choices};
+use app::ai::chosen_model::server_model;
+use app::config::ai::undecided;
 use app::models::{ModelConnection, Nano, Provider, User};
 use app::services::addresses;
 use app::services::runner::Runner;
@@ -26,6 +28,52 @@ fn with_a_server_key() -> Application {
     app::testing::configure()
         .with_env("ANTHROPIC_API_KEY", "sk-ant-from-the-server-5555")
         .create()
+}
+
+/// A server whose `.env` has these, and otherwise nothing about models.
+fn with_env(settings: &[(&'static str, &'static str)]) -> Application {
+    app::testing::configure()
+        .with_envs([
+            ("AI_PROVIDER", ""),
+            ("ANTHROPIC_API_KEY", ""),
+            ("ANTHROPIC_BASE_URL", "https://anthropic.test/v1"),
+            ("GEMINI_API_KEY", ""),
+            ("LARAVEL_CLOUD_MODEL_GATEWAY_API_KEY", ""),
+            ("OPENAI_API_KEY", ""),
+            ("OPENAI_BASE_URL", "https://openai.test/v1"),
+            ("OPENAI_MODEL", "from-openai"),
+            ("XAI_API_KEY", ""),
+        ])
+        .with_envs(settings.iter().copied())
+        .create()
+}
+
+fn with_only_an_anthropic_key() -> Application {
+    with_env(&[("ANTHROPIC_API_KEY", "sk-ant-only")])
+}
+
+fn with_only_an_openai_key() -> Application {
+    with_env(&[("OPENAI_API_KEY", "sk-only")])
+}
+
+fn with_two_keys() -> Application {
+    with_env(&[("ANTHROPIC_API_KEY", "sk-ant-one"), ("OPENAI_API_KEY", "sk-two")])
+}
+
+fn with_two_keys_and_a_provider() -> Application {
+    with_env(&[
+        ("AI_PROVIDER", "openai"),
+        ("ANTHROPIC_API_KEY", "sk-ant-one"),
+        ("OPENAI_API_KEY", "sk-two"),
+    ])
+}
+
+fn with_a_provider_that_has_no_key() -> Application {
+    with_env(&[("AI_PROVIDER", "anthropic"), ("OPENAI_API_KEY", "sk-only")])
+}
+
+fn without_any_key() -> Application {
+    with_env(&[])
 }
 
 fn list(ids: &[&str]) -> serde_json::Value {
@@ -232,6 +280,75 @@ async fn other_people_cannot_reach_a_connection(app: Application) -> laravel::Re
         .await
         .assert_not_found();
 
+    http.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test(app = with_only_an_anthropic_key)]
+async fn the_only_key_in_the_environment_says_which_provider_it_is(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user).await?;
+    let http = client::fake()
+        .with("anthropic.test/v1/messages", anthropic_says("Hello."))
+        .prevent_stray_requests();
+
+    assert_eq!(send(&app, &user, &nano).await?, None);
+
+    // Marks for caching are only for Anthropic, so that part knows which one it is too...
+    http.assert_sent(|request| {
+        request.has_header("x-api-key", "sk-ant-only") && request.data().to_string().contains("cache_control")
+    });
+    assert_eq!(undecided(), [""; 0]);
+
+    Ok(())
+}
+
+#[laravel::test(app = with_only_an_openai_key)]
+async fn that_can_be_any_provider(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user).await?;
+    let http = client::fake()
+        .with("openai.test/*", client::response().status(401))
+        .prevent_stray_requests();
+
+    assert_eq!(server_model().as_deref(), Some("from-openai"));
+    assert_ne!(send(&app, &user, &nano).await?, None);
+    http.assert_sent(|request| {
+        request.has_header("authorization", "Bearer sk-only") && request.data()["model"] == "from-openai"
+    });
+
+    Ok(())
+}
+
+#[laravel::test(app = with_two_keys)]
+async fn someone_has_to_choose_between_several_keys(_app: Application) {
+    assert_eq!(server_model(), None);
+    assert_eq!(undecided(), ["anthropic", "openai"]);
+}
+
+#[laravel::test(app = with_two_keys_and_a_provider)]
+async fn what_they_chose_wins(_app: Application) {
+    assert_eq!(server_model().as_deref(), Some("from-openai"));
+    assert_eq!(undecided(), [""; 0]);
+}
+
+#[laravel::test(app = with_a_provider_that_has_no_key)]
+async fn a_choice_without_a_key_is_never_swapped_for_another(_app: Application) {
+    assert_eq!(server_model(), None);
+    assert_eq!(undecided(), [""; 0]);
+}
+
+#[laravel::test(app = without_any_key)]
+async fn no_key_means_no_model(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user).await?;
+    let http = client::fake().prevent_stray_requests();
+
+    assert_eq!(server_model(), None);
+    assert_eq!(undecided(), [""; 0]);
+    let reason = send(&app, &user, &nano).await?.expect("a reason");
+    assert!(reason.starts_with("No model is connected yet."), "{reason}");
     http.assert_nothing_sent();
 
     Ok(())
