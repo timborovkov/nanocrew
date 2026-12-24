@@ -56,22 +56,22 @@ static IN_ADDRESSES: LazyLock<Regex> = LazyLock::new(|| {
 
 /// A name and a password behind it, as people note them down.
 static LOGIN: LazyLock<Regex> = LazyLock::new(|| {
-    let pattern = r"(?i)\b(?:logins?|log-in|zugang|zugangsdaten|anmeldung|account|credentials?)[^\S\n]*[:=][^\S\n]*[^\s/|]+[^\S\n]*[/|][^\S\n]*(?<value>[^\s/|]+)[^\S\n]*(?:$|[\n.,;)|])";
+    let pattern = r"(?i)\b(?:logins?|log-in|zugang|zugangsdaten|credentials?)[^\S\n]*[:=][^\S\n]*(?<who>[^\s/|]+)(?<between>[^\S\n]*[/|][^\S\n]*)(?<value>[^\s/|]+)[^\S\n]*(?:$|[\n.,;)|])";
 
     Regex::new(pattern).expect("the pattern is valid")
 });
 
-/// The words that open a wallet, with or without numbers.
+/// What the words that open a wallet come after.
 static SEED: LazyLock<Regex> = LazyLock::new(|| {
-    let pattern = r"(?i)\b(?:seed|recovery|mnemonic|wallet|backup)\b[^\n:=]{0,40}(?:[:=]|\bis\b|\n)\s*(?<value>(?:(?:\d{1,2}[.)]\s*)?[a-z]{3,8}[\s,]+){11,23}(?:\d{1,2}[.)]\s*)?[a-z]{3,8})\b";
+    let pattern = r"(?i)\b(?:seed|recovery|mnemonic|wallet|backup)\b[^\n:=]{0,40}(?:[:=]|\bis\b|\n)";
 
     Regex::new(pattern).expect("the pattern is valid")
 });
 
-/// What people write for the parts of a login, and not one of them.
-const PARTS: [&str; 10] = [
-    "password", "passwort", "pass", "pw", "email", "e-mail", "username", "user", "phone", "google",
-];
+/// How many words open a wallet.
+const SEEDS: [usize; 5] = [12, 15, 18, 21, 24];
+/// Words of sentences, which are never among them.
+const NEVER_SEEDS: [&str; 9] = ["and", "are", "but", "for", "not", "the", "was", "with", "your"];
 
 /// A name for a secret, and what it's said to be.
 static SAID: LazyLock<Regex> = LazyLock::new(|| {
@@ -135,9 +135,21 @@ static BEARER: LazyLock<Regex> = LazyLock::new(|| {
 /// Many letters and numbers in a row that spell nothing.
 static LONG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9_+=-]{32,}").expect("the pattern is valid"));
 
-/// Leave out whatever looks like a key or a password. Returns how many there were.
-pub fn leave_out(text: &mut String) -> usize {
-    let mut found: Vec<Range<usize>> = KEYS.find_iter(text).map(|key| key.range()).collect();
+const KEY: &str = "a key";
+const PASSWORD: &str = "a password";
+
+type Found = (Range<usize>, &'static str);
+
+/// Leave out whatever looks like a key or a password. Returns what each of them seems to be.
+pub fn leave_out(text: &mut String) -> Vec<&'static str> {
+    let mut found: Vec<Found> = KEYS
+        .find_iter(text)
+        .map(|key| {
+            let is_address = ["http", "webcal"].iter().any(|start| key.as_str().starts_with(start));
+
+            (key.range(), if is_address { "a private address" } else { KEY })
+        })
+        .collect();
 
     for address in IN_ADDRESSES.captures_iter(text) {
         // The user and group a program runs as...
@@ -149,10 +161,10 @@ pub fn leave_out(text: &mut String) -> usize {
         found.extend(
             ["password", "value", "user"]
                 .iter()
-                .filter_map(|name| address.name(name))
+                .filter_map(|name| Some((address.name(name)?, if *name == "value" { KEY } else { PASSWORD })))
                 .filter(|_| address.name("user").is_none() || is_account)
-                .filter(|value| !is_placeholder(value.as_str()))
-                .map(|value| value.range()),
+                .filter(|(value, _)| !is_placeholder(value.as_str()))
+                .map(|(value, kind)| (value.range(), kind)),
         );
     }
 
@@ -161,51 +173,53 @@ pub fn leave_out(text: &mut String) -> usize {
             .captures_iter(text)
             .filter_map(|bearer| bearer.name("value"))
             .filter(|value| is_mixed(value.as_str()))
-            .map(|value| value.range()),
+            .map(|value| (value.range(), KEY)),
     );
-    found.extend(said(text));
+    found.extend(said(text).0);
+    found.extend(LOGIN.captures_iter(text).filter_map(|login| {
+        let (who, between, value) = (&login["who"], &login["between"], login.name("value")?);
+        // Two apps or places are no login, and neither is a page of a site...
+        let has_sign = |char: char| char.is_ascii_digit() || "!@#$%^&*+=~?".contains(char);
+        let is_page = between.trim().len() == between.len() && who.contains('.') && !who.contains('@');
+        let is_one = value.len() >= 4 && value.as_str().contains(has_sign) && !is_page;
+
+        (is_one && !is_placeholder(value.as_str())).then(|| (value.range(), PASSWORD))
+    }));
     found.extend(
-        LOGIN
-            .captures_iter(text)
-            .filter_map(|login| login.name("value"))
-            .filter(|value| !PARTS.contains(&value.as_str().to_lowercase().as_str()) && !is_placeholder(value.as_str()))
-            .map(|value| value.range()),
-    );
-    found.extend(
-        SEED.captures_iter(text)
-            .filter_map(|seed| seed.name("value"))
-            .map(|value| value.range()),
+        SEED.find_iter(text)
+            .filter_map(|label| seed(text, label.end()))
+            .map(|range| (range, "the words of a wallet")),
     );
     found.extend(
         LONG.find_iter(text)
             // Part of an address, such as the ID of a document...
             .filter(|long| !text[..long.start()].ends_with(['/', '.', '=', '#']))
             .filter(|long| is_random(long.as_str()))
-            .map(|long| long.range()),
+            .map(|long| (long.range(), KEY)),
     );
 
     found.extend(
         CARD.find_iter(text)
             .filter(|card| is_card(card.as_str()))
-            .map(|card| card.range()),
+            .map(|card| (card.range(), "a card number")),
     );
     found.extend(
         CLOUD
             .find_iter(text)
             .filter(|key| key.len() == 40 && is_jumbled(key.as_str()))
-            .map(|key| key.range()),
+            .map(|key| (key.range(), KEY)),
     );
 
     let found = joined(found);
 
     if found.is_empty() {
-        return 0;
+        return Vec::new();
     }
 
     let mut clean = String::with_capacity(text.len());
     let mut at = 0;
 
-    for range in &found {
+    for (range, _) in &found {
         clean.push_str(&text[at..range.start]);
         clean.push_str(LEFT_OUT);
         at = range.end;
@@ -214,15 +228,71 @@ pub fn leave_out(text: &mut String) -> usize {
     clean.push_str(&text[at..]);
     *text = clean;
 
-    found.len()
+    found.into_iter().map(|(_, kind)| kind).collect()
 }
 
-/// What a text says a password, a key or something like that is.
-fn said(text: &str) -> Vec<Range<usize>> {
+/// The words of a wallet that start at one place, up to the end of a line.
+fn seed(text: &str, start: usize) -> Option<Range<usize>> {
+    let (mut first, mut end) = (None, None);
+    let mut count = 0;
+    let mut at = start;
+
+    // The longest are about half as long...
+    for line in cut(&text[start..], 500).split_inclusive('\n') {
+        let words = line.split_inclusive([' ', '\t', ',', '\n']);
+        let is_empty = line.trim().is_empty();
+
+        if is_empty && first.is_some() {
+            break;
+        }
+
+        for part in words {
+            let word = part.trim_end_matches([' ', '\t', ',', '\n', '\r', '.', ')']);
+            // They often have numbers in front, with or without a gap...
+            let bare = word.trim_start_matches(|char: char| char.is_ascii_digit() || matches!(char, '.' | ')'));
+            let begin = at + word.len() - bare.len();
+            at += part.len();
+
+            if bare.is_empty() {
+                continue;
+            }
+
+            let is_one = (3..=8).contains(&bare.len()) && bare.bytes().all(|char| char.is_ascii_alphabetic());
+
+            if !is_one || NEVER_SEEDS.contains(&bare.to_lowercase().as_str()) {
+                return Some(first?..end?);
+            }
+
+            count += 1;
+            first.get_or_insert(begin);
+
+            if SEEDS.contains(&count) {
+                end = Some(begin + bare.len())
+                    .filter(|end| is_line_end(&text[*end..]))
+                    .or(end);
+            }
+        }
+    }
+
+    Some(first?..end?)
+}
+
+fn is_line_end(text: &str) -> bool {
+    let rest = text.trim_start_matches([' ', '\t', '.', '\r']);
+
+    rest.is_empty() || rest.starts_with('\n')
+}
+
+/// What a text says a password, a key or something like that is, and how many characters it went through to
+/// find out.
+fn said(text: &str) -> (Vec<Found>, usize) {
     let mut found = Vec::new();
+    let mut read = 0;
     let mut at = 0;
 
     while let Some(one) = SAID.captures_at(text, at) {
+        read += one.get_match().end() - at;
+
         let is_password = one.name("open").is_some();
         // These are ordinary words too...
         let is_short = one.name("short").is_some();
@@ -246,6 +316,7 @@ fn said(text: &str) -> Vec<Range<usize>> {
                     .trim_end_matches(['.', ',', ';', ')', ']', '}', '*', '_', '|']);
                 let whole = bare.start()..bare.start() + word.len();
                 let rest = rest_of_line(&text[bare.end()..]);
+                read += rest.len();
                 let is_alone = rest.trim_matches([' ', '\t', '|', '*', '_', '.']).is_empty();
                 let has_number = word.chars().any(|char| char.is_ascii_digit());
 
@@ -294,24 +365,25 @@ fn said(text: &str) -> Vec<Range<usize>> {
         }
         .max(one.get_match().start() + 1);
 
-        found.extend(value.filter(|range| !is_placeholder(&text[range.clone()])));
+        let kind = if is_password { PASSWORD } else { KEY };
+
+        found.extend(
+            value
+                .filter(|range| !is_placeholder(&text[range.clone()]))
+                .map(|range| (range, kind)),
+        );
     }
 
-    found
+    (found, read)
 }
 
 /// What comes after a word in its line, as far as anyone would write a password.
 fn rest_of_line(text: &str) -> &str {
-    let end = text
-        .char_indices()
-        .take(200)
-        .find(|(_, char)| *char == '\n')
-        .map_or_else(
-            || text.char_indices().nth(200).map_or(text.len(), |(at, _)| at),
-            |(at, _)| at,
-        );
+    cut(text, 200).split('\n').next().unwrap_or_default()
+}
 
-    &text[..end]
+fn cut(text: &str, limit: usize) -> &str {
+    text.char_indices().nth(limit).map_or(text, |(at, _)| &text[..at])
 }
 
 /// Whether something with dashes in it is more than words and versions, such as a UUID.
@@ -323,16 +395,16 @@ fn has_letters(word: &str) -> bool {
     word.chars().any(char::is_alphabetic)
 }
 
-/// Ranges in order, with those that touch made one.
-fn joined(mut found: Vec<Range<usize>>) -> Vec<Range<usize>> {
-    found.sort_by_key(|range| (range.start, range.end));
+/// Ranges in order, with those that overlap made one.
+fn joined(mut found: Vec<Found>) -> Vec<Found> {
+    found.sort_by_key(|(range, _)| (range.start, range.end));
 
-    let mut joined: Vec<Range<usize>> = Vec::new();
+    let mut joined: Vec<Found> = Vec::new();
 
-    for range in found {
+    for (range, kind) in found {
         match joined.last_mut() {
-            Some(last) if range.start < last.end => last.end = last.end.max(range.end),
-            _ => joined.push(range),
+            Some((last, _)) if range.start < last.end => last.end = last.end.max(range.end),
+            _ => joined.push((range, kind)),
         }
     }
 
@@ -538,7 +610,8 @@ mod tests {
                 "The WiFi password for guests is [left out]",
             ),
             ("Das Passwort lautet Sommer2024", "Das Passwort lautet [left out]"),
-            ("Login: anna / sonnenblume", "Login: anna / [left out]"),
+            ("Login: anna / blume24", "Login: anna / [left out]"),
+            ("Zugang: ann@example.com|sonne!", "Zugang: ann@example.com|[left out]"),
             ("The PIN 4821 opens it", "The PIN [left out] opens it"),
             ("Contraseña: girasol", "Contraseña: [left out]"),
             ("API-Schlüssel: abc123def", "API-Schlüssel: [left out]"),
@@ -549,7 +622,11 @@ mod tests {
             (
                 "My recovery phrase\n1. army 2. van 3. defense 4. carry 5. jealous 6. true 7. garbage 8. claim 9. echo \
                  10. media 11. make 12. crunch",
-                "My recovery phrase\n[left out]",
+                "My recovery phrase\n1. [left out]",
+            ),
+            (
+                "Wallet seed:\narmy\nvan\ndefense\ncarry\njealous\ntrue\ngarbage\nclaim\necho\nmedia\nmake\ncrunch\n\nBe brief",
+                "Wallet seed:\n[left out]\n\nBe brief",
             ),
             ("session_id=a1b2c3d4e5", "session_id=[left out]"),
         ] {
@@ -574,6 +651,15 @@ mod tests {
             "Tokenise it: carefully",
             "Reset the password for a customer: ask Ann first",
             "Login: email / password",
+            "Login: GitHub / GitLab",
+            "Login: example.com/start2024",
+            "Account: Berlin / Hamburg",
+            "Account: marketing | sales",
+            "Account: Acme/EMEA",
+            "Anmeldung: Mo / Di",
+            "Recovery: walk each day and drink some water then rest until evening comes around",
+            "Recovery: walk every day, drink some water, then rest until evening comes around once more",
+            "Backup: photos music mails notes",
             "Login: use the button on the left / right side",
             "Pin 3 posts to the top",
             "Post 2 pw: one on Monday and one on Friday",
@@ -602,11 +688,9 @@ mod tests {
         }
     }
 
-    /// Whatever is in a text, reading it takes about as long as it is.
+    /// Whatever is in a text, none of it is read again and again.
     #[test]
-    fn never_takes_long() {
-        let started = std::time::Instant::now();
-
+    fn goes_through_a_text_about_once() {
         for part in [
             "pin: a ",
             "pin: 1234\n",
@@ -626,17 +710,20 @@ mod tests {
             "seed army van ",
             "seed: army ",
         ] {
-            leave_out(&mut part.repeat(200_000 / part.len()));
-        }
+            let mut text = part.repeat(50_000 / part.len());
+            let (_, read) = said(&text);
 
-        assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+            // The rest of a line is looked at too, up to 200 characters for each...
+            assert!(read <= text.len() * 50, "{part:?}: {read}");
+            leave_out(&mut text);
+        }
     }
 
     #[test]
     fn counts_each_once() {
         let mut text = format!("token: {} and password: abc", key("ghp_"));
 
-        assert_eq!(leave_out(&mut text), 2);
+        assert_eq!(leave_out(&mut text), [KEY, PASSWORD]);
         assert_eq!(text, "token: [left out] and password: [left out]");
     }
 }

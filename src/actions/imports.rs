@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 
 use laravel::cache;
 use laravel::db;
@@ -8,7 +9,7 @@ use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::{Mutex, MutexGuard, Semaphore};
 
 use crate::actions::nanos::Profile;
 use crate::actions::routines::{self, Starts};
@@ -40,6 +41,11 @@ static READING: Semaphore = Semaphore::const_new(1);
 
 /// Two that make the same nanos at once would make them twice.
 static MAKING: Mutex<()> = Mutex::const_new(());
+
+/// Keep everyone from making nanos of an import, for as long as this is kept.
+pub async fn hold() -> MutexGuard<'static, ()> {
+    MAKING.lock().await
+}
 
 /// What an import comes to, before anything is made of it.
 #[derive(Serialize)]
@@ -74,13 +80,22 @@ pub struct Made {
     to_do: Vec<String>,
 }
 
-/// Read what someone sent. Nothing is saved.
-pub async fn read(user: &User, files: Vec<File>) -> laravel::Result<Result<Found, &'static str>> {
+/// Read what someone sent. Nothing is saved. The files are only loaded once it's their turn, or those of
+/// everyone who waits would take up memory.
+pub async fn read(
+    user: &User,
+    files: impl Future<Output = laravel::Result<Vec<File>>>,
+) -> laravel::Result<Result<Found, &'static str>> {
     in_turn(files, user.zone(), laravel::now().timestamp()).await
 }
 
-async fn in_turn(files: Vec<File>, zone: TimeZone, now: Timestamp) -> laravel::Result<Result<Found, &'static str>> {
+async fn in_turn(
+    files: impl Future<Output = laravel::Result<Vec<File>>>,
+    zone: TimeZone,
+    now: Timestamp,
+) -> laravel::Result<Result<Found, &'static str>> {
     let room = READING.acquire().await?;
+    let files = files.await?;
 
     // Nothing stops this once it has started, so it keeps its place even if whoever asked is gone...
     Ok(task::spawn_blocking(move || {
@@ -123,7 +138,7 @@ pub async fn make(
 
     // It goes on if whoever asked closes the page...
     task::spawn(async move {
-        let _one_at_a_time = MAKING.lock().await;
+        let _one_at_a_time = hold().await;
 
         make_all(&user, space_id, &found, &chosen, &key).await
     })
@@ -473,19 +488,28 @@ fn look(index: usize) -> (Color, u32) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
-    use tokio::time::timeout;
+    use std::cell::Cell;
 
     use super::*;
 
     /// Each may need a lot of memory, so many at once could use it all up.
     #[tokio::test]
-    async fn one_is_read_at_a_time() {
-        let read = in_turn(Vec::new(), TimeZone::UTC, Timestamp::UNIX_EPOCH);
-        let other = READING.acquire().await.expect("its turn");
+    async fn files_are_loaded_one_import_at_a_time() {
+        let is_loaded = Cell::new(false);
+        let load = async {
+            is_loaded.set(true);
 
-        assert!(timeout(Duration::from_millis(500), read).await.is_err());
+            std::future::pending().await
+        };
+        let other = READING.acquire().await.expect("its turn");
+        let mut read = Box::pin(in_turn(load, TimeZone::UTC, Timestamp::UNIX_EPOCH));
+
+        // As far as each gets without waiting...
+        tokio::select! { biased; _ = &mut read => {}, () = async {} => {} }
+        assert!(!is_loaded.get());
+
         drop(other);
+        tokio::select! { biased; _ = &mut read => {}, () = async {} => {} }
+        assert!(is_loaded.get());
     }
 }

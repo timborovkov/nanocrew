@@ -98,6 +98,13 @@ pub async fn store(
 }
 
 async fn read(user: &User, uploads: &[UploadedFile]) -> laravel::Result<Found> {
+    match imports::read(user, load(uploads)).await? {
+        Ok(found) => Ok(found),
+        Err(reason) => invalid!(files => reason),
+    }
+}
+
+async fn load(uploads: &[UploadedFile]) -> laravel::Result<Vec<File>> {
     let mut files = Vec::with_capacity(uploads.len());
 
     for upload in uploads {
@@ -107,8 +114,5 @@ async fn read(user: &User, uploads: &[UploadedFile]) -> laravel::Result<Found> {
         });
     }
 
-    match imports::read(user, files).await? {
-        Ok(found) => Ok(found),
-        Err(reason) => invalid!(files => reason),
-    }
+    Ok(files)
 }

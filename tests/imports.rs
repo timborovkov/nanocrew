@@ -427,6 +427,27 @@ async fn trying_again_leaves_what_its_owner_changed(app: Application) -> laravel
     Ok(())
 }
 
+/// Two at once could find that something isn't there yet, and both make it.
+#[laravel::test]
+async fn one_import_is_made_at_a_time(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let page = Page::open(&app, &user, two_bots().to_string());
+    let preview = page.preview().await;
+    let all = all_of(&preview);
+    let other = app::actions::imports::hold().await;
+    let mut store = Box::pin(page.store(&preview, &all));
+
+    let early = tokio::time::timeout(std::time::Duration::from_secs(1), &mut store).await;
+    assert!(early.is_err());
+    assert_eq!(nanos_of(&user).await?.len(), 0);
+
+    drop(other);
+    store.await.assert_ok();
+    assert_eq!(nanos_of(&user).await?.len(), 2);
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn two_tries_at_once_make_one(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;

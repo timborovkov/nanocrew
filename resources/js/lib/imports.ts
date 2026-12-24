@@ -52,7 +52,7 @@ export interface NewBot {
     routines: NewRoutine[];
     to_do: string[];
     left_out: string[];
-    /** Where something looked like a key or a password. */
+    /** What looked like a key or a password, and where. */
     secrets: string[];
 }
 
@@ -70,7 +70,7 @@ export interface ImportPreview {
     groups: NewGroup[];
     skipped: { name: string; reason: string }[];
     had_hidden: boolean;
-    /** Where something looked like a key or a password, outside of the bots. */
+    /** What looked like a key or a password, and where, outside of the bots. */
     secrets: string[];
     /** The bots that seem to be here already. */
     already: string[];

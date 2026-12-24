@@ -87,8 +87,7 @@ export default function ImportReview({ files, preview, onDone, onStartOver }: Pr
                 )}
                 {preview.secrets.length > 0 && (
                     <p className="text-body-sm text-warning">
-                        Something looked like a key or a password, and was left out of{' '}
-                        {preview.secrets.join(', ')}.
+                        Left out, because it looked like one: {preview.secrets.join(', ')}.
                     </p>
                 )}
             </div>

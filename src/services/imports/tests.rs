@@ -12,7 +12,8 @@ fn file(name: &str, bytes: impl Into<Vec<u8>>) -> File {
 fn try_read(files: &[File]) -> Result<Found, &'static str> {
     let now = "2030-01-01T00:00:00Z".parse().expect("a time");
 
-    read(files, &TimeZone::UTC, now)
+    // However busy this computer is...
+    read_until(files, &TimeZone::UTC, now, Instant::now() + MAX_TIME * 1_000)
 }
 
 fn read_text(text: impl Into<String>) -> Found {
@@ -174,12 +175,13 @@ fn leaves_out_keys_and_says_where_without_showing_them() {
     assert_eq!(
         found.bots[0].secrets,
         [
-            "its instructions",
-            "its memory",
-            "the skill “Mail”",
-            "the description of the skill “Mail”",
-            "the routine “Daily”",
-            "what starts the routine “Daily”"
+            "a key in its instructions",
+            "a password in its memory",
+            "a key in its memory",
+            "a key in the skill “Mail”",
+            "a key in the description of the skill “Mail”",
+            "a key in the routine “Daily”",
+            "a key in what starts the routine “Daily”"
         ]
     );
     assert_eq!(
@@ -338,7 +340,10 @@ fn keys_outside_of_the_bots_are_named_too() {
     let found = try_read(&[file("a.json", text), file(&key, "nothing")]).expect("an import");
 
     assert!(!json!(found).to_string().contains(&key));
-    assert_eq!(found.secrets, ["the name of a group", "the name of a file"]);
+    assert_eq!(
+        found.secrets,
+        ["a key in the name of a group", "a key in the name of a file"]
+    );
     assert!(found.bots[0].secrets.is_empty());
 }
 
@@ -354,7 +359,7 @@ fn groups_with_one_id_and_two_names_are_two() {
 
 /// Whatever is in a file, reading it takes about as long as it is, and what comes of it fits on a page.
 #[test]
-fn no_file_takes_long_or_comes_to_much() {
+fn no_file_is_read_again_and_again_or_comes_to_much() {
     let many = vec!["b"; 150_000];
     let numbered = |start: &str| (0..60_000).map(|number| format!("{start}{number}")).collect::<Vec<_>>();
     let part = json!({ "export_id": "1", "name": "Ann", "instructions": "Do it", "description": "d" });
@@ -365,8 +370,6 @@ fn no_file_takes_long_or_comes_to_much() {
         .map(|number| json!({ "id": 1, "name": format!("{number}{}", "É".repeat(5_000)) }))
         .chain(vec![json!({ "id": 1, "name": "Ann" }); 10_000])
         .collect();
-    let started = Instant::now();
-
     for text in [
         json!({ "bots": one_id }),
         json!({ "bots": names, "groups": [{ "name": "a", "members": many }] }),
@@ -378,7 +381,7 @@ fn no_file_takes_long_or_comes_to_much() {
         json!({ "bots": [{ "name": "Ann", "apps": numbered("app"), "files": numbered("file") }] }),
         json!({ "bots": [{ "name": "Ann", "skills": numbered("skill"), "routines": numbered("routine") }] }),
         json!({ "bots": [{ "name": "Ann", "memories": numbered("memory") }] }),
-        json!({ "bots": [{ "name": "Ann", "instructions": "pin: a ".repeat(140_000) }] }),
+        json!({ "bots": [{ "name": "Ann", "instructions": "pin: a ".repeat(30_000) }] }),
     ] {
         let found = read_text(text.to_string());
         let size = json!(found).to_string().len();
@@ -391,20 +394,16 @@ fn no_file_takes_long_or_comes_to_much() {
                 .all(|bot| bot.left_out.len() <= MAX_LINES + 1 && bot.to_do.len() <= MAX_LINES + 1)
         );
     }
-
-    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
 }
 
 #[test]
 fn thousands_of_files_are_counted() {
     let files: Vec<_> = (0..60_000).map(|number| file(&format!("{number}.json"), "x")).collect();
-    let started = Instant::now();
     assert_eq!(try_read(&files).err(), Some(NOTHING));
 
     let whole = file("ann.json", export(json!([{ "name": "Ann" }])));
     let found = try_read(&files.into_iter().chain([whole]).collect::<Vec<_>>()).expect("an import");
     assert_eq!((found.skipped.len(), &*found.skipped[50].name), (51, "59950 more"));
-    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }
 
 #[test]
@@ -500,12 +499,10 @@ fn many_unknown_fields_take_little_room() {
     }
 
     let text = json!({ "bots": [{ "name": "Ann" }], "groups": [group] }).to_string();
-    let started = Instant::now();
     assert!(read_text(text).skipped.iter().all(|file| file.name.len() < 1_000));
 
     let fences = "{\"bots\":\n```".repeat(300_000);
     assert!(try_read(&[file("a.md", fences)]).is_err());
-    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }
 
 /// Memory goes by how many values there are, not by how much text.
@@ -619,4 +616,51 @@ fn files_it_does_not_read_are_named() {
     // It helps nobody to hear about each when there's nothing to import...
     let none = crate::services::zip::tests::zip(&[("run.py", b"x")]);
     assert_eq!(try_read(&[file("a.zip", none)]).err(), Some(NOTHING));
+}
+
+#[test]
+fn words_about_when_a_routine_runs_are_never_lost() {
+    let to_do = |routine: Value| {
+        let mut routine = routine;
+        routine["name"] = json!("Look");
+        routine["instruction"] = json!("Go");
+        let mut found = read_text(export(json!([{ "name": "Ann", "routines": [routine] }])));
+
+        found.bots[0].routines.remove(0)
+    };
+    let says = |routine: &NewRoutine, words: &str| routine.to_do.iter().filter(|task| task.contains(words)).count();
+    let night = "every night at 3";
+
+    for trigger in ["webhook", "github", "manual", "email", "schedule"] {
+        let routine = to_do(json!({ "trigger": trigger, "schedule_text": night, "trigger_details": "from Ann" }));
+
+        assert_eq!(says(&routine, night), 1, "{trigger}: {:?}", routine.to_do);
+    }
+
+    let beside =
+        to_do(json!({ "starts": [{ "on": "webhook" }], "schedule_cron": "*/5 * * * *", "timezone": "Asia/Tokyo" }));
+    assert!(beside.webhook && beside.when.len() == 1);
+    assert_eq!(says(&beside, "more than one way"), 1);
+    assert_eq!(says(&beside, "Asia/Tokyo"), 1);
+
+    let words = to_do(json!({ "starts": [{ "on": "webhook", "words": night }], "schedule_text": "at noon" }));
+    assert_eq!((says(&words, night), says(&words, "at noon")), (1, 1));
+
+    let same = to_do(json!({ "starts": [{ "on": "webhook" }], "trigger": "webhook" }));
+    assert_eq!(same.to_do.len(), 1);
+}
+
+/// No time is measured, because that depends on what else the computer does.
+#[test]
+fn stops_when_it_goes_through_too_much() {
+    let mut cleaner = Cleaner::new(Instant::now() + MAX_TIME * 1_000);
+    let text = " ".repeat(MAX_BYTES);
+
+    for _ in 0..3 {
+        cleaner.clean(&text, "here");
+    }
+
+    assert!(!cleaner.is_late);
+    cleaner.clean("one more", "here");
+    assert!(cleaner.is_late);
 }
