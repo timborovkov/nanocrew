@@ -8,7 +8,8 @@ use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, McpServer, Memory, ModelConnection, Nano, Page,
     PagePicture, PageRevision, Passkey, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run,
-    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload, User,
+    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, TelegramAccount, Trigger, Upload,
+    User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -50,6 +51,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /login", Anyone),
     ("POST /login/passkey/challenge", Anyone),
     ("POST /login/passkey", Anyone),
+    ("POST /login/sso", Anyone),
+    ("GET /login/sso/callback", Anyone),
     ("GET /register", Anyone),
     ("POST /register", Anyone),
     ("POST /invite/account", Anyone),
@@ -184,6 +187,15 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/login/confirm/passkey/challenge", SignedIn),
     ("PUT /settings/login/password", SignedIn),
     ("DELETE /settings/login/devices", SignedIn),
+    ("POST /settings/login/confirm/sso", SignedIn),
+    ("POST /settings/login/sso", SignedIn),
+    ("DELETE /settings/login/sso", SignedIn),
+    ("GET /settings/sso", Installer),
+    ("PUT /settings/sso", Installer),
+    ("DELETE /settings/sso", Installer),
+    ("DELETE /settings/sso/accounts/{sso_account}", Installer),
+    ("POST /settings/sso/required", Installer),
+    ("DELETE /settings/sso/required", Installer),
     ("POST /settings/passkeys", SignedIn),
     ("POST /settings/passkeys/challenge", SignedIn),
     ("PATCH /settings/passkeys/{passkey}", Theirs),
@@ -451,6 +463,22 @@ impl World {
             can_be_synced: false,
         })
         .await?;
+        create!(SsoSetting {
+            name: "Example",
+            issuer: NOWHERE,
+            client_id: "private client",
+            encrypted_secret: None,
+            domains: Json(vec!["private.example.com".to_owned()]),
+        })
+        .await?;
+        let sso_account = create!(SsoAccount {
+            user_id: holder.id,
+            issuer: NOWHERE,
+            subject: format!("private subject {}", holder.id),
+            email: None,
+            last_used_at: laravel::now(),
+        })
+        .await?;
         create!(TelegramAccount {
             user_id: holder.id,
             telegram_id: i64::try_from(holder.id)?,
@@ -498,6 +526,7 @@ impl World {
                 ("{approval_rule}", rule.id),
                 ("{push_subscription}", device.id),
                 ("{passkey}", passkey.id),
+                ("{sso_account}", sso_account.id),
                 ("{space_invite}", invite.id),
                 ("{space_member}", held.id),
                 ("{space}", space.id),

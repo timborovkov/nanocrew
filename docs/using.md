@@ -51,6 +51,7 @@ In Settings, under Login, you can:
 
 - change your password
 - add a passkey, to log in with your fingerprint, face, PIN or security key. Your password keeps working
+- connect your account at your install's [single sign-on](single-sign-on.md), if it has one
 - see where you're logged in, and log out everywhere else
 
 If you lose a device, log out everywhere else, which also ends its notifications, and remove its passkey.

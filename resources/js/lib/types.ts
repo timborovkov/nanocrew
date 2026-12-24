@@ -19,6 +19,22 @@ export interface SharedProps {
     runsInstall: boolean;
 }
 
+/** Someone's own login at the provider this install uses. */
+export interface SsoCard {
+    name: string;
+    /** Whether it's the only way in. */
+    required: boolean;
+    connected: boolean;
+    /** What the provider calls them. */
+    email: string | null;
+}
+
+/** What pages for guests know about single sign-on. */
+export interface SsoOffer {
+    name: string;
+    required: boolean;
+}
+
 export type Place = 'local' | 'railway' | 'e2b' | 'daytona';
 
 /** Everything the backups page shows. */

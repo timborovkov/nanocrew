@@ -9,6 +9,7 @@ use crate::actions::confirmations::{Confirmation, Purpose};
 use crate::actions::devices;
 use crate::actions::passkeys::{self, MAX, New, NotAdded};
 use crate::http::handlers::passkey_logins::here;
+use crate::http::handlers::sso_accounts;
 use crate::models::{Passkey, PasskeyPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::passkeys::Site;
@@ -22,6 +23,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
             passkeys => passkeys::cards(&user).await?,
             devices => devices::cards(&user).await?,
             currentDevice => devices::current(&session),
+            hasPassword => user.has_password,
+            sso => sso_accounts::card(&user).await?,
         },
     ))
 }

@@ -49,6 +49,12 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - What a device sends is a stranger's until `services::passkeys` has checked all of it. Every refusal says the same, so nobody learns who has an account, also when its count went back, which only warns its owner.
 - A passkey's challenge is for one reason, one session and five minutes, and `challenges::use_up` lets it count once. It isn't kept in the session, because requests at the same time overwrite each other there.
 - The password stays a way in, so nothing may leave someone with only a passkey, which stops working when the address changes.
+- Single sign-on goes through `actions::sso`, and `services::oidc` is the one place that checks what a provider says. A login there belongs to an account only through its `SsoAccount`, by issuer and subject, never by email.
+- Someone connects a provider while logged in, or with their password on the way to it. Only the first of these replaces what they connected before (`Shown`), or a stolen password would shut its owner out. `connect` checks that the login or password still counts when they come back.
+- `sso::join` is the one way single sign-on makes an account, and only with an invite, an allowed domain the provider vouches for, or open sign-up.
+- A sign-in at the provider is for one `Purpose` and one session, for ten minutes, and `sso::finish` lets it count once. Its return address comes from `APP_URL` alone.
+- Whether single sign-on is required is read from the database each time (`sso::required`), so `stop-requiring-sso` works beside a running server. While it is, `know_device` ends every login whose `Device::sso_at` is missing or older than `SSO_DAYS`, so a new way to log in needs no check of its own. What notifies someone in a browser asks `devices::that_hear`.
+- While single sign-on is required, nothing may change the provider, or nobody could get in. Whoever came with it may have no password (`User::has_password`), so nothing may leave them without the provider, unless whoever runs the install turns it off. `reset-password` on the server is the way back for anyone.
 
 ### Whose work it is
 

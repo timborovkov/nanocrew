@@ -1,5 +1,8 @@
 //! Where someone is logged in.
 
+use std::collections::BTreeSet;
+use std::time::Duration;
+
 use laravel::cache;
 use laravel::cookie::Cookie;
 use laravel::db;
@@ -10,9 +13,11 @@ use laravel::session::Session;
 use laravel::time::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
+use tokio::time::timeout;
 
 use crate::actions::confirmations::Confirmation;
 use crate::actions::invites::hash;
+use crate::actions::sso;
 use crate::models::{Device, Person, PushSubscription, TelegramCode, User};
 use crate::services::feed::{Audience, Feed, FeedEvent};
 
@@ -21,6 +26,11 @@ const HELD: &str = "device";
 /// Keeps a browser one device, also when its session has expired. It isn't encrypted, because it says
 /// nothing and `keep_new_cookies` reads it before anything else does.
 pub const COOKIE: &str = "device";
+/// When a session showed who it is with single sign-on, until that's saved with its device.
+const PROVED: &str = "sso_at";
+/// How long a login with single sign-on counts, when that's required. Someone who can't log in at the
+/// provider any more is out after that.
+pub const SSO_DAYS: i64 = 7;
 /// The framework's own, which logs someone in again without a session.
 const REMEMBER_COOKIE: &str = "remember_web";
 /// Where the framework says in a session whose it is.
@@ -414,6 +424,7 @@ pub async fn end_others(
 ) -> laravel::Result<User> {
     let (user_id, session_id) = (user.id, session.id());
     let now = laravel::now().timestamp();
+    let proved_at = proved_at(session).await?;
 
     // Before it counts, so no answer to these cookies can say otherwise after that...
     let cookie = match current(session) {
@@ -426,40 +437,7 @@ pub async fn end_others(
     }
 
     let ended = confirmation
-        .transaction(async || {
-            if let Some(password) = password {
-                let mut user = User::find_or_fail(user_id).await?;
-                update!(user { password: password }).await?;
-            }
-
-            Device::query().filter(Device::user_id.eq(user_id)).delete().await?;
-            // One from before there were devices would only be found when it's used next...
-            db::query!("DELETE FROM sessions WHERE user_id = {user_id} AND id != {session_id}")
-                .delete()
-                .await?;
-
-            // Whoever has a lost phone would still read what nanos say...
-            PushSubscription::query()
-                .filter(PushSubscription::user_id.eq(user_id))
-                .filter(PushSubscription::id.ne(kept_push.unwrap_or_default()))
-                .delete()
-                .await?;
-
-            // With one of these, someone's Telegram account would be linked after all...
-            TelegramCode::query()
-                .filter(TelegramCode::user_id.eq(user_id))
-                .delete()
-                .await?;
-
-            let remember_token = laravel::str::random(60);
-            db::query!(
-            "UPDATE users SET remember_token = {remember_token}, logged_out_elsewhere_at = {now} WHERE id = {user_id}"
-        )
-        .update()
-        .await?;
-
-            User::find_or_fail(user_id).await
-        })
+        .transaction(async || end_logins(user_id, &session_id, password, kept_push).await)
         .await;
 
     // Unless someone else ended this one just now, which still counts...
@@ -473,17 +451,200 @@ pub async fn end_others(
     let user = ended?;
     tell(&user).await?;
     session.forget(HELD);
+    session.put(PROVED, proved_at);
 
     Ok(user)
 }
 
-async fn tell(user: &User) -> laravel::Result<()> {
+/// End every login of this person, for a command that no browser asked for.
+pub async fn end_all(user: &User, password: PasswordHash) -> laravel::Result<()> {
+    let user = db::transaction(async |_tx| end_logins(user.id, "", Some(password), None).await).await?;
+
+    tell(&user).await
+}
+
+/// Do it in a transaction, and `tell` them after.
+pub async fn end_logins(
+    user_id: u64,
+    kept_session: &str,
+    password: Option<PasswordHash>,
+    kept_push: Option<u64>,
+) -> laravel::Result<User> {
+    if let Some(password) = password {
+        let mut user = User::find_or_fail(user_id).await?;
+        update!(user {
+            password: password,
+            has_password: true,
+        })
+        .await?;
+    }
+
+    let now = laravel::now().timestamp();
+    Device::query().filter(Device::user_id.eq(user_id)).delete().await?;
+    // One from before there were devices would only be found when it's used next...
+    db::query!("DELETE FROM sessions WHERE user_id = {user_id} AND id != {kept_session}")
+        .delete()
+        .await?;
+
+    // Whoever has a lost phone would still read what nanos say...
+    PushSubscription::query()
+        .filter(PushSubscription::user_id.eq(user_id))
+        .filter(PushSubscription::id.ne(kept_push.unwrap_or_default()))
+        .delete()
+        .await?;
+
+    // With one of these, someone's Telegram account would be linked after all...
+    TelegramCode::query()
+        .filter(TelegramCode::user_id.eq(user_id))
+        .delete()
+        .await?;
+
+    let remember_token = laravel::str::random(60);
+    db::query!(
+        "UPDATE users SET remember_token = {remember_token}, logged_out_elsewhere_at = {now} WHERE id = {user_id}"
+    )
+    .update()
+    .await?;
+
+    User::find_or_fail(user_id).await
+}
+
+/// This session just came from single sign-on.
+pub fn prove(session: &Session) {
+    session.put(PROVED, Some(laravel::now().timestamp()));
+}
+
+/// Save that with the device, so it still counts once the session is over.
+pub async fn save_proof(session: &Session) -> laravel::Result<()> {
+    let Some(proved_at) = session.get::<Option<Timestamp>>(PROVED) else {
+        return Ok(());
+    };
+    let Some(id) = current(session) else {
+        return Ok(());
+    };
+
+    Device::query()
+        .filter(Device::id.eq(id))
+        .update()
+        .sso_at(proved_at)
+        .await?;
+    session.forget(PROVED);
+
+    Ok(())
+}
+
+async fn proved_at(session: &Session) -> laravel::Result<Option<Timestamp>> {
+    let device = match current(session) {
+        Some(id) => Device::find(id).await?,
+        None => None,
+    };
+
+    Ok(device.and_then(|device| device.sso_at))
+}
+
+/// Whether someone logged in here with single sign-on, not too long ago.
+pub async fn is_proved(session: &Session) -> laravel::Result<bool> {
+    Ok(proved_at(session).await?.is_some_and(|at| at > oldest_proof()))
+}
+
+/// The end of the time a login with single sign-on counts.
+fn oldest_proof() -> Timestamp {
+    laravel::now().timestamp() - (SSO_DAYS * 24).hours()
+}
+
+/// The devices of someone that hear about their nanos: where they're logged in, and lately at the
+/// provider if they have to.
+pub async fn that_hear(user_id: u64) -> laravel::Result<Hearing> {
+    let is_required = sso::required().await?.is_some();
+    let oldest = oldest_proof();
+    let devices = Device::query().filter(Device::user_id.eq(user_id)).get().await?;
+
+    Ok(Hearing {
+        is_required,
+        devices: devices
+            .iter()
+            .filter(|device| !is_required || device.sso_at.is_some_and(|at| at > oldest))
+            .map(|device| device.id)
+            .collect(),
+    })
+}
+
+pub struct Hearing {
+    is_required: bool,
+    devices: BTreeSet<u64>,
+}
+
+impl Hearing {
+    /// Nobody knows which device one from before there were any is on.
+    pub fn has(&self, device_id: Option<u64>) -> bool {
+        device_id.map_or(!self.is_required, |id| self.devices.contains(&id))
+    }
+}
+
+/// The notifications this browser gets belong to the device it is now.
+pub async fn move_push(session: &Session, user: &User, push: u64) -> laravel::Result<()> {
+    PushSubscription::query()
+        .filter(PushSubscription::id.eq(push))
+        .filter(PushSubscription::user_id.eq(user.id))
+        .update()
+        .device_id(current(session))
+        .await?;
+
+    Ok(())
+}
+
+/// What this person showed with the provider was with another account there. It goes on counting for `kept`.
+pub async fn forget_sso_of(user: &User, kept: Option<u64>) -> laravel::Result<()> {
+    Device::query()
+        .filter(Device::user_id.eq(user.id))
+        .filter(Device::id.ne(kept.unwrap_or_default()))
+        .update()
+        .sso_at(None::<Timestamp>)
+        .await?;
+
+    Ok(())
+}
+
+/// What anyone showed with the provider doesn't count for the next one.
+pub async fn forget_sso() -> laravel::Result<()> {
+    Device::query().update().sso_at(None::<Timestamp>).await?;
+
+    Ok(())
+}
+
+/// Log out everyone who didn't come with single sign-on.
+pub async fn end_without_sso() -> laravel::Result<()> {
+    let oldest = oldest_proof();
+    let ended = Device::query()
+        .get()
+        .await?
+        .into_iter()
+        .filter(|device| device.sso_at.is_none_or(|at| at <= oldest));
+    let mut people = BTreeSet::new();
+
+    for device in ended {
+        people.insert(device.user_id);
+        device.delete().await?;
+    }
+
+    for user in User::query().filter(User::id.is_in(people)).get().await? {
+        tell(&user).await?;
+    }
+
+    Ok(())
+}
+
+pub async fn tell(user: &User) -> laravel::Result<()> {
     laravel::resolve::<Feed>()
         .await?
         .publish(Audience::Person(user.into()), FeedEvent::LoggedOut);
 
     Ok(())
 }
+
+/// How long something stays open at most for someone whom a command on the server logged out. That runs
+/// beside this process, which hears nothing of it.
+const LOOK_EVERY: Duration = Duration::from_secs(10);
 
 /// Wait until someone isn't logged in on a device any more, for what stays open. Without a device,
 /// there's nothing to wait for.
@@ -495,15 +656,23 @@ pub async fn until_logged_out(person: impl Into<Person>, device_id: Option<u64>)
     let mut events = laravel::resolve::<Feed>().await?.subscribe();
 
     // After subscribing, in case it was just before...
-    while Device::find(id).await?.is_some() {
-        loop {
-            match events.recv().await {
-                Ok(heard) if heard.audience == audience && matches!(heard.event, FeedEvent::LoggedOut) => break,
-                Ok(_) => {}
-                Err(RecvError::Lagged(_)) => break,
-                Err(RecvError::Closed) => return std::future::pending().await,
+    while let Some(device) = Device::find(id).await? {
+        let heard = async {
+            loop {
+                match events.recv().await {
+                    Ok(heard) if heard.audience == audience && matches!(heard.event, FeedEvent::LoggedOut) => break,
+                    Ok(_) => {}
+                    Err(RecvError::Lagged(_)) => break,
+                    Err(RecvError::Closed) => std::future::pending().await,
+                }
             }
+        };
+
+        if sso::required().await?.is_some() && device.sso_at.is_none_or(|at| at <= oldest_proof()) {
+            break;
         }
+
+        let _ = timeout(LOOK_EVERY, heard).await;
     }
 
     Ok(())

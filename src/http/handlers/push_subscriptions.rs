@@ -33,6 +33,7 @@ pub async fn store(
         key: &input.key,
         auth: &input.auth,
         device: &input.device,
+        device_id: Login::of(&session).device_id(),
     };
 
     match push::subscribe(&user, &Login::of(&session), &subscriber).await? {

@@ -280,6 +280,8 @@ const LIVE_PROPS = [
     'passkeys',
     'devices',
     'currentDevice',
+    'hasPassword',
+    'sso',
     'connections',
     'nanoUsage',
     'plans',

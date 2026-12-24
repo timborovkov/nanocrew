@@ -53,6 +53,7 @@ pub mod skill_imports;
 pub mod skills;
 pub mod skipped_events;
 pub mod spaces;
+pub mod sso;
 pub mod starter_skills;
 pub mod steering;
 pub mod telegram;
