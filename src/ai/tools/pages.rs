@@ -34,9 +34,8 @@ pub struct BlockEdit {
 /// Make a page: a report, a dashboard, a status board or anything else with figures, tables, pictures or
 /// lists that your owner will want to look at again. For something to read or use as it is, such as a
 /// letter, an article, code or a drawing, use make_artifact. They see a card in the chat, and open it
-/// beside that. Prefer changing a page you
-/// already have to making another one about the same thing. Only people who use you see it, and only they
-/// can share it.
+/// beside that. Prefer changing a page you already have to making another one about the same thing. Only
+/// people who use you see it, and only they can share it.
 #[ai::tool(sequential)]
 pub async fn make_page(
     agent: &NanoAgent,
