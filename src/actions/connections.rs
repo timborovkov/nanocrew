@@ -715,18 +715,19 @@ pub async fn rename(server: &McpServer, name: &str) -> laravel::Result<bool> {
 }
 
 /// Choose which nanos may use a server.
-pub async fn share(server: &McpServer, all_nanos: bool, nano_ids: &[u64]) -> laravel::Result<()> {
+pub async fn share(server: &McpServer, login: &Login, all_nanos: bool, nano_ids: &[u64]) -> laravel::Result<()> {
     let nano_ids = own_nanos(server, nano_ids).await?;
 
-    db::transaction(async |_tx| {
-        McpServer::query()
-            .filter(McpServer::id.eq(server.id))
-            .update()
-            .all_nanos(all_nanos)
-            .await?;
-        server.nanos().sync(&nano_ids).await
-    })
-    .await?;
+    login
+        .transaction(async || {
+            McpServer::query()
+                .filter(McpServer::id.eq(server.id))
+                .update()
+                .all_nanos(all_nanos)
+                .await?;
+            server.nanos().sync(&nano_ids).await
+        })
+        .await?;
 
     tell(server).await
 }

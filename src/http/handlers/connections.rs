@@ -152,7 +152,11 @@ pub async fn show(
 }
 
 /// Rename a server, or choose who may use it. Only what changed is sent.
-pub async fn update(mcp_server: McpServer, Valid(input): Valid<EditConnection>) -> laravel::Result<Redirect> {
+pub async fn update(
+    mcp_server: McpServer,
+    session: Session,
+    Valid(input): Valid<EditConnection>,
+) -> laravel::Result<Redirect> {
     if let Some(name) = input.name.present()
         && !connections::rename(&mcp_server, name).await?
     {
@@ -161,7 +165,7 @@ pub async fn update(mcp_server: McpServer, Valid(input): Valid<EditConnection>) 
 
     if let Some(all_nanos) = input.all_nanos.present() {
         let nano_ids = input.nano_ids.present().map(Vec::as_slice).unwrap_or_default();
-        connections::share(&mcp_server, *all_nanos, nano_ids).await?;
+        connections::share(&mcp_server, &Login::of(&session), *all_nanos, nano_ids).await?;
     }
 
     Ok(redirect!(show, &mcp_server))

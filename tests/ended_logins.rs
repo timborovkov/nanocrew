@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use app::actions::challenges::{self, Reason};
+use app::actions::confirmations::{self, Purpose};
 use app::actions::devices::{self, Browser as Seen, Came};
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, groups, runs};
@@ -92,7 +93,8 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
     app.scope(async || {
         let user = User::factory().create().await?;
         let nano = Nano::factory().of(&user).create().await?;
-        let server = McpServer::factory().for_(McpServer::user, &user).create().await?;
+        let mut server = McpServer::factory().for_(McpServer::user, &user).create().await?;
+        update!(server { all_nanos: false }).await?;
         let tool = McpTool::factory().for_(McpTool::mcp_server, &server).create().await?;
         let rule = create!(ApprovalRule {
             user_id: user.id,
@@ -132,6 +134,11 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
                 json!({ "tools": [{ "id": tool.id, "fingerprint": tool.fingerprint }], "rule": "allow" }),
             ),
             (
+                "PATCH",
+                format!("/settings/connections/{}", server.id),
+                json!({ "all_nanos": true, "nano_ids": [] }),
+            ),
+            (
                 "POST",
                 "/settings/notifications/devices".to_owned(),
                 json!({
@@ -163,6 +170,7 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
         assert_ne!(User::find_or_fail(user.id).await?.approval_mode, ApprovalMode::Never);
         assert_eq!(NanoChoice::query().count().await?, 0);
         assert_ne!(McpTool::find_or_fail(tool.id).await?.rule, ToolRule::Allow);
+        assert!(!McpServer::find_or_fail(server.id).await?.all_nanos);
         assert_eq!(PushSubscription::query().count().await?, 0);
         assert_eq!(TelegramCode::query().count().await?, 0);
 
@@ -221,6 +229,47 @@ async fn a_card_is_not_answered_by_someone_who_is_logged_out_meanwhile() -> lara
         assert!(here.begin("POST", &url, &body).await.finish().await < 400);
         until(&nano, RunStatus::Completed).await?;
         assert_eq!(ApprovalRule::query().count().await?, 1);
+
+        Ok(())
+    })
+    .await
+}
+
+/// Two tabs of the same browser log out everywhere else at once. Only one of them can, and the browser
+/// still has to get past what it had under way.
+#[tokio::test]
+async fn two_at_once_leave_the_browser_logged_in() -> laravel::Result<()> {
+    let disk = OnDisk::new();
+    let app = disk.app();
+    app.command("migrate --force").await.assert_successful();
+    let app = &app;
+
+    app.scope(async || {
+        let user = User::factory().create().await?;
+        let mut browser = Browser::new(app);
+        browser.log_in(&user).await;
+        browser
+            .post("/settings/login/confirm", json!({ "password": "password" }))
+            .await
+            .assert_redirect();
+        let first = browser.begin("DELETE", OTHERS, &json!({})).await;
+        let second = browser.begin("DELETE", OTHERS, &json!({})).await;
+        let answers = db::transaction(async |_tx| {
+            let answers = [tokio::spawn(first.finish()), tokio::spawn(second.finish())];
+            // Until both wait...
+            tokio::time::sleep(Duration::from_millis(300)).await;
+
+            Ok(answers)
+        })
+        .await?;
+        let mut refused = 0;
+
+        for answer in answers {
+            refused += u32::from(answer.await? >= 400);
+        }
+
+        assert_eq!(refused, 1);
+        browser.look("/settings/login").await.assert_status(307);
 
         Ok(())
     })
@@ -366,6 +415,16 @@ async fn mix_up(session: Session) -> laravel::Result<Json<Value>> {
     Ok(Json(json!(wrong)))
 }
 
+/// Checking a password takes a moment, and their login can end meanwhile.
+async fn confirm_late(session: Session) -> laravel::Result<Json<Value>> {
+    let user = User::query().first_or_fail().await?;
+    let in_time = confirmations::give(&user, &session, Purpose::Login).await;
+    session.put("device", 0);
+    let late = confirmations::give(&user, &session, Purpose::Login).await;
+
+    Ok(Json(json!([in_time.is_ok(), late.is_ok()])))
+}
+
 /// Someone gets new cookies while this one is answered.
 async fn log_out_late(request: Request) -> laravel::Result<Redirect> {
     let cookie = devices::cookie_of(&request).expect("a device");
@@ -381,6 +440,7 @@ fn with_more_routes() -> Application {
             routing.web(|route| {
                 route.get("/test/meet-late", meet_late);
                 route.get("/test/mix-up", mix_up);
+                route.get("/test/confirm-late", confirm_late);
                 route.get("/test/log-out-late", log_out_late);
             });
         })
@@ -392,6 +452,15 @@ async fn a_login_from_before_a_logout_gets_no_device(app: Application) -> larave
     User::factory().create().await?;
     let answer = app.get("/test/meet-late").await;
     assert_eq!(answer.assert_ok().json(), json!([false, true]));
+
+    Ok(())
+}
+
+#[laravel::test(app = with_more_routes)]
+async fn an_ended_login_confirms_nothing(app: Application) -> laravel::Result<()> {
+    User::factory().create().await?;
+    let answer = app.get("/test/confirm-late").await;
+    assert_eq!(answer.assert_ok().json(), json!([true, false]));
 
     Ok(())
 }
