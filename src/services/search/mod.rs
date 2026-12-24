@@ -3,6 +3,7 @@
 
 pub mod firecrawl;
 pub mod keenable;
+pub mod monid;
 pub mod searxng;
 pub mod treg;
 
@@ -26,6 +27,9 @@ const MAX_ADDRESS_CHARS: usize = 2000;
 const MAX_ANSWER_BYTES: usize = 2 * 1024 * 1024;
 /// Reading a page takes a service longer than finding some.
 const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The most one request may cost at a marketplace, in dollars. Most take a tenth of a cent.
+const MAX_COST: f64 = 0.01;
 
 /// A page a search found, in the words of whoever wrote it.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -171,13 +175,80 @@ fn unreadable(service: &str) -> String {
     format!("{service} sent an answer Nanocrew can't read, so there are no results.")
 }
 
+fn too_expensive(service: &str) -> String {
+    format!("This would cost more than ${MAX_COST} at {service}, so it wasn't done.")
+}
+
+/// From millionths of a dollar, without zeros nobody needs.
+fn dollars(millionths: u64) -> Option<String> {
+    let amount = format!("{}.{:06}", millionths / 1_000_000, millionths % 1_000_000);
+    let short = amount.trim_end_matches('0');
+
+    (millionths > 0).then(|| format!("${short:0<4}"))
+}
+
+/// The first of these that has text in it, on its own or in a list.
+fn first(value: &Value, names: &[&str]) -> Option<String> {
+    names.iter().find_map(|name| {
+        let text = match &value[*name] {
+            Value::String(text) => text.clone(),
+            Value::Array(parts) => parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"),
+            _ => return None,
+        };
+
+        (!text.trim().is_empty()).then_some(text)
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use laravel::http::client;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+    use tracing::field::{Field, Visit};
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::{Event, Metadata, Subscriber};
 
     use super::*;
+
+    /// All that anything would log, at every level.
+    #[derive(Clone, Default)]
+    struct Logged(Arc<Mutex<String>>);
+
+    impl Visit for Logged {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            let mut logged = self.0.lock().expect("the log");
+            logged.push_str(&format!("{field}={value:?}\n"));
+        }
+    }
+
+    impl Subscriber for Logged {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+
+        fn new_span(&self, span: &Attributes<'_>) -> Id {
+            span.record(&mut self.clone());
+
+            Id::from_u64(1)
+        }
+
+        fn record(&self, _: &Id, values: &Record<'_>) {
+            values.record(&mut self.clone());
+        }
+
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+
+        fn event(&self, event: &Event<'_>) {
+            event.record(&mut self.clone());
+        }
+
+        fn enter(&self, _: &Id) {}
+
+        fn exit(&self, _: &Id) {}
+    }
 
     /// A server on this machine that answers everything the same, and what it heard.
     async fn server(answer: String) -> (String, tokio::sync::mpsc::UnboundedReceiver<String>) {
@@ -195,6 +266,19 @@ mod tests {
         });
 
         (address, hears)
+    }
+
+    #[test]
+    fn a_price_is_short() {
+        for (millionths, price) in [
+            (0, None),
+            (890, Some("$0.00089")),
+            (10_000, Some("$0.01")),
+            (100_000, Some("$0.10")),
+            (1_000_000, Some("$1.00")),
+        ] {
+            assert_eq!(dollars(millionths).as_deref(), price);
+        }
     }
 
     #[test]
@@ -231,5 +315,35 @@ mod tests {
             assert!(others.try_recv().is_err(), "{status}");
             assert!(answer.is_err_and(|reason| reason.contains("answered with error 30")));
         }
+    }
+
+    #[test]
+    fn a_key_is_never_logged() {
+        let app = crate::testing::create();
+        let logged = Logged::default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+
+        tracing::subscriber::with_default(logged.clone(), || {
+            runtime.block_on(app.scope(async || {
+                let refusal = "HTTP/1.1 401 Unauthorized\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+                let (service, mut heard) = server(refusal.to_owned()).await;
+                let request = client::post(&service)
+                    .configure_transport(client::reqwest::ClientBuilder::no_proxy)
+                    .header("authorization", "Bearer not-a-key")
+                    .json(serde_json::json!({ "q": "oats" }));
+
+                let answer = ask("Monid", request).await.and_then(Answer::paid);
+
+                assert!(answer.is_err_and(|reason| !reason.contains("not-a-key")));
+                assert!(heard.try_recv().is_ok_and(|heard| heard.contains("not-a-key")));
+                tracing::info!("the end");
+            }));
+        });
+
+        let logged = logged.0.lock().expect("the log");
+        assert!(logged.contains("the end") && !logged.contains("not-a-key"), "{logged}");
     }
 }

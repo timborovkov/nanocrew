@@ -1,4 +1,4 @@
-export type SearchService = 'keenable' | 'searxng' | 'firecrawl' | 'treg' | 'off';
+export type SearchService = 'keenable' | 'searxng' | 'firecrawl' | 'treg' | 'monid' | 'off';
 
 interface Service {
     id: SearchService;
@@ -34,6 +34,12 @@ export const SERVICES: [Service, ...Service[]] = [
         id: 'treg',
         label: 'Treg',
         about: 'You pay Treg for each search, usually around a tenth of a cent and never more than one cent. It hands the words of every search on to one of many services, and also the address of a page that only lets browsers in or needs scripts. Nanos can’t use anything else Treg offers this way.',
+        wants: 'key',
+    },
+    {
+        id: 'monid',
+        label: 'Monid',
+        about: 'You pay Monid for each search, usually a tenth of a cent and never more than one cent. It hands the words of every search on to Parallel, and also the address of a page that only lets browsers in or needs scripts. Monid keeps both, and what comes back, until you ask it to delete them. Nanos can’t use anything else Monid offers this way.',
         wants: 'key',
     },
     {

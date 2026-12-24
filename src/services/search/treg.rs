@@ -1,13 +1,10 @@
 use laravel::http::client;
 use serde_json::{Value, json};
 
-use super::{Found, Lookup, RESULTS, ServicePage, ask, found, unreadable};
+use super::{Found, Lookup, MAX_COST, RESULTS, ServicePage, ask, dollars, first, found, too_expensive, unreadable};
 
 const NAME: &str = "Treg";
 const ADDRESS: &str = "https://treg.to/call";
-
-/// The most one request may cost, in dollars. Most take a tenth of a cent, and its own limit is $1.
-const MAX_COST: &str = "0.01";
 
 /// Search with Treg, which hands the words on to one of many services.
 pub async fn search(key: &str, query: &str) -> Result<Lookup<Vec<Found>>, String> {
@@ -62,7 +59,8 @@ pub async fn read(key: &str, address: &str) -> Result<Lookup<ServicePage>, Strin
 async fn send(key: &str, tool: &str, body: Value) -> Result<(Value, Option<String>), String> {
     let request = client::post(format!("{ADDRESS}/{tool}"))
         .header("x-treg-token", key)
-        .header("x-treg-route-max-cost", MAX_COST)
+        // Its own limit is $1...
+        .header("x-treg-route-max-cost", MAX_COST.to_string())
         // If something on the way sends it twice, it still only costs once...
         .header("idempotency-key", laravel::str::random(32))
         .json(body);
@@ -70,52 +68,11 @@ async fn send(key: &str, tool: &str, body: Value) -> Result<(Value, Option<Strin
 
     // It says so when a search would cost more than we let it...
     if answer.status == 402 && answer.body.to_string().contains("route_max_cost") {
-        return Err(format!(
-            "This would cost more than ${MAX_COST} at {NAME}, so it wasn't done."
-        ));
+        return Err(too_expensive(NAME));
     }
 
     let cost = answer.headers.get("x-treg-cost-micro");
     let cost = cost.and_then(|cost| cost.to_str().ok()?.parse().ok()).and_then(dollars);
 
     Ok((answer.paid()?, cost))
-}
-
-/// From millionths of a dollar, without zeros nobody needs.
-fn dollars(millionths: u64) -> Option<String> {
-    let amount = format!("{}.{:06}", millionths / 1_000_000, millionths % 1_000_000);
-    let short = amount.trim_end_matches('0');
-
-    (millionths > 0).then(|| format!("${short:0<4}"))
-}
-
-/// The first of these that has text in it, on its own or in a list.
-fn first(value: &Value, names: &[&str]) -> Option<String> {
-    names.iter().find_map(|name| {
-        let text = match &value[*name] {
-            Value::String(text) => text.clone(),
-            Value::Array(parts) => parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"),
-            _ => return None,
-        };
-
-        (!text.trim().is_empty()).then_some(text)
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_price_is_short() {
-        for (millionths, price) in [
-            (0, None),
-            (890, Some("$0.00089")),
-            (10_000, Some("$0.01")),
-            (100_000, Some("$0.10")),
-            (1_000_000, Some("$1.00")),
-        ] {
-            assert_eq!(dollars(millionths).as_deref(), price);
-        }
-    }
 }

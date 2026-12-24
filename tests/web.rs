@@ -755,6 +755,7 @@ async fn a_key_can_be_removed(app: Application) -> laravel::Result<()> {
     for (service, label) in [
         (SearchService::Firecrawl, "Firecrawl"),
         (SearchService::Treg, "Treg needs a key"),
+        (SearchService::Monid, "Monid needs a key"),
     ] {
         app.put("/settings/search")
             .acting_as(&owner)
@@ -781,7 +782,7 @@ async fn a_key_can_be_removed(app: Application) -> laravel::Result<()> {
     }
 
     // Without a key, one that needs it gets nothing, and nobody else's searches stop...
-    http.assert_not_sent(|request| request.url().contains("treg.to"));
+    http.assert_not_sent(|request| request.url().contains("treg.to") || request.url().contains("monid.ai"));
     http.assert_not_sent(|request| request.header("authorization").is_some());
     let _fake = NanoAgent::fake().script([search("oats"), Reply::text("OK.")]);
     runs::enqueue(&nano, &member, Trigger::Message, "Go").await?;
@@ -1270,6 +1271,199 @@ async fn treg_searches_and_reads_and_says_what_it_cost(app: Application) -> lara
                 && request.has_header("x-treg-route-max-cost", "0.01")
                 && request.header("idempotency-key").is_some())
     });
+
+    Ok(())
+}
+
+const MONID_KEY: &str = "monid_live_not-a-real-key";
+const MONID_RUN: &str = "api.monid.ai/v1/run";
+
+/// A finished run, as Monid describes it.
+fn monid_run(status: u16, output: Value) -> Value {
+    json!({
+        "runId": "01JGXYZABCDEFGHJKMNPQRSTVW",
+        "provider": "parallel",
+        "status": "COMPLETED",
+        "output": output,
+        "providerResponse": { "httpStatus": status },
+        "cost": { "value": 0.001, "currency": "USD" },
+    })
+}
+
+#[laravel::test]
+async fn monid_searches_and_reads_through_one_service(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (owner, nano) = nano(ApprovalMode::Never).await?;
+    let choose = async |input: Value| app.put("/settings/search").acting_as(&owner).json(input).await;
+    choose(json!({ "service": "monid" })).await.assert_invalid(&["key"]);
+    choose(json!({ "service": "monid", "key": MONID_KEY }))
+        .await
+        .assert_redirect();
+    let long = "oats and barley ".repeat(20).trim().to_owned();
+    let going = |status: &str| json!({ "runId": "01JGXYZABCDEFGHJKMNPQRSTVW", "status": status });
+    let http = client::fake()
+        .with(
+            MONID_RUN,
+            client::sequence()
+                .push(monid_run(200, json!({ "results": [
+                    { "url": "https://oats.test/a", "title": "Oats", "publish_date": "2026-01-02", "excerpts": ["One.", "Two."] },
+                    { "url": "https://oats.test/b", "title": null, "publish_date": null, "excerpts": [] },
+                    { "title": "Nowhere" },
+                ] })))
+                .push(monid_run(200, json!({ "results": [] })))
+                .push(client::response().status(202).json(going("READY"))),
+        )
+        .with(
+            "api.monid.ai/v1/runs/01JGXYZABCDEFGHJKMNPQRSTVW",
+            client::sequence()
+                .push(going("RUNNING"))
+                .push(client::response().status(503))
+                .push(monid_run(200, json!({
+                    "results": [{ "url": "https://shy.test/a", "title": "Closed", "excerpts": ["They."], "full_content": "They keep." }],
+                    "errors": [],
+                }))),
+        )
+        .with("shy.test/*", 403)
+        .prevent_stray_requests();
+
+    let chat = work(&nano, vec![search("oats"), search(&long), fetch("https://shy.test/a")]).await?;
+    let answers = answers(&chat);
+
+    assert_eq!(
+        (&answers[0]["service"], &answers[0]["cost"]),
+        (&json!("Monid"), &json!("$0.001"))
+    );
+    assert_eq!(
+        answers[0]["results"],
+        json!([
+            { "title": "Oats", "address": "https://oats.test/a", "text": "One.\nTwo.", "date": "2026-01-02" },
+            { "title": "", "address": "https://oats.test/b", "text": "" },
+        ])
+    );
+    assert_eq!(
+        answers[2]["page"],
+        json!({
+            "address": "https://shy.test/a", "title": "Closed", "text": "They keep.", "service": "Monid",
+            "cost": "$0.001",
+        })
+    );
+    assert_eq!(Run::query().first_or_fail().await?.paid_lookups, 3);
+
+    // Paid for once each, with a limit, and with nothing that makes it cost more...
+    let paid: Vec<Value> = http
+        .recorded()
+        .iter()
+        .filter(|(request, _)| request.method() == "POST")
+        .map(|(request, _)| request.json())
+        .collect::<Result<_, _>>()?;
+    let run = |endpoint: &str, body: Value| json!({ "provider": "parallel", "endpoint": endpoint, "maxCost": 0.01, "input": { "body": body } });
+    let settings = json!({ "max_results": 8 });
+    assert_eq!(
+        paid,
+        [
+            run(
+                "/search",
+                json!({ "search_queries": ["oats"], "mode": "fast", "advanced_settings": settings })
+            ),
+            run(
+                "/search",
+                json!({
+                    "search_queries": [long[..200]], "objective": long, "mode": "fast", "advanced_settings": settings,
+                })
+            ),
+            run(
+                "/extract",
+                json!({
+                    "urls": ["https://shy.test/a"], "mode": "fast",
+                    "advanced_settings": { "full_content": { "max_chars_per_result": 400_000 } },
+                })
+            ),
+        ]
+    );
+    http.assert_not_sent(|request| {
+        request.url().contains("monid.ai") && !request.has_header("authorization", &format!("Bearer {MONID_KEY}"))
+    });
+    http.assert_not_sent(|request| request.method() == "POST" && request.header("idempotency-key").is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn monid_says_why_it_brought_nothing(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (owner, nano) = nano(ApprovalMode::Never).await?;
+    app.put("/settings/search")
+        .acting_as(&owner)
+        .json(json!({ "service": "monid", "key": MONID_KEY }))
+        .await
+        .assert_redirect();
+    // What it says itself may be more than a nano should know...
+    let said = format!("Words of theirs about {MONID_KEY}");
+    let refused = |status: u16, code: &str| {
+        client::response()
+            .status(status)
+            .json(json!({ "code": status, "message": said, "errorCode": code }))
+    };
+    let failed = |status: u16| {
+        let mut run = monid_run(status, Value::Null);
+        run["providerResponse"]["error"] = json!({ "message": said });
+        run
+    };
+    let cases = [
+        (
+            client::response().json(json!({ "runId": "01J", "status": "BLOCKED", "reason": said })),
+            "a budget set there is used up",
+        ),
+        (refused(400, "MAX_COST_EXCEEDED"), "more than $0.01 at Monid"),
+        (refused(402, "WALLET_INSUFFICIENT_FUNDS"), "no credit left at Monid"),
+        (refused(401, "UNAUTHENTICATED"), "Its key may be wrong"),
+        // The service behind it has a key and a limit of its own...
+        (
+            client::response().status(401).json(failed(401)),
+            "Parallel, which Monid asked, answered with error 401",
+        ),
+        (client::response().json(failed(503)), "answered with error 503"),
+        (
+            client::response()
+                .status(408)
+                .json(json!({ "runId": "01J", "status": "TIMED_OUT" })),
+            "couldn't finish this",
+        ),
+        (client::response().body("<h1>Hello</h1>"), "can't read"),
+        (client::response().json(monid_run(200, json!("Hello"))), "can't read"),
+        (
+            client::response()
+                .status(202)
+                .json(json!({ "runId": "../wallet/balance", "status": "RUNNING" })),
+            "can't read",
+        ),
+    ];
+    let mut answered = client::sequence();
+    let mut expected = Vec::new();
+
+    for (response, reason) in cases {
+        answered = answered.push(response);
+        expected.push(reason);
+    }
+
+    let http = client::fake().with(MONID_RUN, answered).prevent_stray_requests();
+    let chat = work(
+        &nano,
+        (0..expected.len()).map(|n| search(&format!("oats {n}"))).collect(),
+    )
+    .await?;
+
+    for (answer, reason) in answers(&chat).iter().zip(&expected) {
+        assert!(answer.to_string().contains(reason), "{reason}: {answer}");
+    }
+
+    http.assert_sent_count(expected.len());
+    assert!(!chat.to_string().contains(MONID_KEY) && !chat.to_string().contains("Words of theirs"));
+    app.get("/settings/search")
+        .acting_as(&owner)
+        .await
+        .assert_see("monid")
+        .assert_dont_see(MONID_KEY);
 
     Ok(())
 }

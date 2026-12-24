@@ -408,6 +408,25 @@ pub static APPS: &[App] = &[
     ])
     .also(&["web search", "scrape", "enrichment", "ads"]),
     App::new(
+        "monid",
+        "Monid",
+        Category::Knowledge,
+        "Search, company data, calls, texts and more from many services. You pay for each use.",
+        "https://mcp.monid.ai/v1",
+    )
+    // The ones its own guide for agents calls free, and that change nothing...
+    .costs_except(&[
+        "monid_balance",
+        "monid_discover",
+        "monid_get_run",
+        "monid_inspect",
+        "monid_list_resource_events",
+        "monid_list_resources",
+        "monid_list_runs",
+        "monid_list_workspaces",
+    ])
+    .also(&["web search", "scrape", "enrichment", "phone calls", "sms"]),
+    App::new(
         "context7",
         "Context7",
         Category::Knowledge,
@@ -520,6 +539,25 @@ mod tests {
 
         assert!(!PAID.is_costly("https://paid.test/mcp", "call"));
         assert!(!PLAIN.is_costly("https://mcp.plain.test/mcp", "call"));
+    }
+
+    #[test]
+    fn whatever_monid_can_do_for_money_costs_money() {
+        let address = named("monid")[0].address;
+
+        for tool in [
+            "monid_run",
+            "monid_topup",
+            "monid_redeem_promo_code",
+            "monid_release_resource",
+            "monid_get_resource_external",
+            "monid_dispute",
+            "a_new_one",
+        ] {
+            assert!(is_costly(address, tool), "{tool}");
+        }
+
+        assert!(!is_costly(address, "monid_balance"));
     }
 
     #[test]
