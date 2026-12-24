@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test';
 
-import { endingOf, screenAddress, wantsTakeover } from '@/lib/screen';
+import {
+    countLoss,
+    endingOf,
+    fitsClipboard,
+    pauseAfter,
+    screenAddress,
+    wantsTakeover,
+} from '@/lib/screen';
 import type { Question } from '@/lib/types';
 
 const asks = (tool: string) => ({ id: tool, tool, arguments: {} }) as Question;
@@ -8,13 +15,16 @@ const asks = (tool: string) => ({ id: tool, tool, arguments: {} }) as Question;
 test('a screen is on the same server as the page, over the same kind of connection', () => {
     expect(
         screenAddress(
-            { nanoId: 7, control: true, exposed: true },
+            { nanoId: 7, screen: 'desktop', control: true, exposed: true },
             'https://nano.example/nanos/7?folder=a',
         ),
-    ).toBe('wss://nano.example/nanos/7/screen?control=true&exposed=true');
-    expect(screenAddress({ nanoId: 7, control: false }, 'http://localhost:8000/nanos/7')).toBe(
-        'ws://localhost:8000/nanos/7/screen?control=false&exposed=false',
-    );
+    ).toBe('wss://nano.example/nanos/7/screen?screen=desktop&control=true&exposed=true');
+    expect(
+        screenAddress(
+            { nanoId: 7, screen: 'browser', control: false },
+            'http://localhost:8000/nanos/7',
+        ),
+    ).toBe('ws://localhost:8000/nanos/7/screen?screen=browser&control=false&exposed=false');
 });
 
 test('the page says why a screen went away', () => {
@@ -24,7 +34,38 @@ test('the page says why a screen went away', () => {
     });
     expect(endingOf({ code: 4001, reason: '' }).paused).toBe(true);
     expect(endingOf({ code: 4002, reason: '' }).exposed).toBe(true);
+    expect(endingOf({ code: 4003, reason: '' }).closed).toBe(true);
     expect(endingOf({ code: 1006, reason: '' }).reason).toBe('The connection was lost.');
+});
+
+test('only a connection that was lost is made again', () => {
+    expect([1006, 4004].map((code) => endingOf({ code, reason: '' }).lost)).toEqual([true, true]);
+    expect([1000, 4000, 4001, 4002, 4003].some((code) => endingOf({ code, reason: '' }).lost)).toBe(
+        false,
+    );
+});
+
+test('each connection that is lost soon makes the page wait longer', () => {
+    let losses = 0;
+    const pauses = Array.from({ length: 8 }, () => {
+        losses = countLoss(losses, 500);
+
+        return pauseAfter(losses) / 1000;
+    });
+
+    expect(pauses).toEqual([1, 2, 4, 8, 16, 32, 60, 60]);
+    expect(pauseAfter(countLoss(losses, 90_000))).toBe(1000);
+});
+
+test('a screen takes no more text than its clipboard holds', () => {
+    const most = 256 * 1024 - 1;
+
+    expect(fitsClipboard('a'.repeat(most))).toBe(true);
+    expect(fitsClipboard('a'.repeat(most + 1))).toBe(false);
+    // Lines and letters can take up more there...
+    expect(fitsClipboard('\n'.repeat(most / 2))).toBe(true);
+    expect(fitsClipboard('\n'.repeat(most / 2 + 1))).toBe(false);
+    expect(fitsClipboard('ü'.repeat(most / 2 + 1))).toBe(false);
 });
 
 test('only a step that asks for nothing else is a request to take over', () => {

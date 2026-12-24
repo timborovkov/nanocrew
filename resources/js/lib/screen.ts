@@ -1,5 +1,5 @@
 import type RFB from '@novnc/novnc';
-import { useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { Question } from '@/lib/types';
 
@@ -9,23 +9,33 @@ export interface Ending {
     paused: boolean;
     /** Programs on the computer could see what someone does here, so they have to say yes to that first. */
     exposed?: boolean;
+    /** There’s a desktop, and nobody has opened it since the computer started. */
+    closed?: boolean;
+    /** The computer may well be on, so it's worth trying again. */
+    lost?: boolean;
     reason: string;
 }
 
+/** Which of a computer’s two screens. */
+export type ScreenKind = 'browser' | 'desktop';
+
 export interface ScreenOptions {
     nanoId: number;
+    screen: ScreenKind;
     /** Whether to use the screen, rather than only watch it. */
     control: boolean;
     /** Whether they said yes to that. */
     exposed?: boolean;
     onOpen: (screen: OpenScreen) => void;
     onEnd: (ending: Ending) => void;
+    /** Whether what they pasted was short enough. */
+    onPaste?: (fits: boolean) => void;
 }
 
 /** What a page can do with a screen that's open. */
 export interface OpenScreen {
     /** Put text in the field that has the focus there. */
-    paste: (text: string) => void;
+    paste: (text: string) => boolean;
     save: (name: string) => void;
     focus: () => void;
 }
@@ -40,16 +50,28 @@ export function isTakeover({ tool }: Pick<Question, 'tool'>): boolean {
 }
 
 export function screenAddress(
-    { nanoId, control, exposed = false }: Pick<ScreenOptions, 'nanoId' | 'control' | 'exposed'>,
+    {
+        nanoId,
+        screen,
+        control,
+        exposed = false,
+    }: Pick<ScreenOptions, 'nanoId' | 'screen' | 'control' | 'exposed'>,
     page: string,
 ): string {
     const address = new URL(`/nanos/${nanoId}/screen`, page);
     address.protocol = address.protocol.replace('http', 'ws');
+    address.searchParams.set('screen', screen);
     address.searchParams.set('control', String(control));
     address.searchParams.set('exposed', String(exposed));
 
     return address.href;
 }
+
+export const DESKTOP_CLOSED: Ending = {
+    paused: false,
+    closed: true,
+    reason: 'The desktop isn’t open.',
+};
 
 /** What `src/http/handlers/screens.rs` closes a connection with. */
 export function endingOf({ code, reason }: Pick<CloseEvent, 'code' | 'reason'>): Ending {
@@ -64,16 +86,65 @@ export function endingOf({ code, reason }: Pick<CloseEvent, 'code' | 'reason'>):
                 exposed: true,
                 reason: 'Programs on this computer can see what you type. A nano’s commands could read a password, and use the browser while you do. A newer computer image prevents that.',
             };
+        case 4003:
+            return DESKTOP_CLOSED;
         case 1000:
-            return { paused: false, reason: 'The computer was turned off.' };
+            return { paused: false, reason: 'The computer isn’t on any more.' };
         default:
-            return { paused: false, reason: 'The connection was lost.' };
+            return { paused: false, lost: true, reason: 'The connection was lost.' };
     }
+}
+
+const LONGEST_PAUSE = 60_000;
+
+/** How long to wait before a page connects again, after it lost this many connections in a row. */
+export function pauseAfter(losses: number): number {
+    return Math.min(1000 * 2 ** Math.max(losses - 1, 0), LONGEST_PAUSE);
+}
+
+/** How many that is now. One that held for a while starts over. */
+export function countLoss(losses: number, heldFor: number): number {
+    return heldFor >= LONGEST_PAUSE ? 1 : losses + 1;
+}
+
+/**
+ * How a connection to a screen ended, or nothing while it holds. One that was lost is made again by itself
+ * while `wanted`, after a pause that grows.
+ */
+export function useEnding(wanted: boolean) {
+    const [ending, setEnding] = useState<Ending | null>(null);
+    const losses = useRef(0);
+    const openedAt = useRef(Infinity);
+    const isLost = wanted && ending?.lost === true;
+
+    useEffect(() => {
+        if (!isLost) {
+            return undefined;
+        }
+
+        const again = setTimeout(() => setEnding(null), pauseAfter(losses.current));
+
+        return () => clearTimeout(again);
+    }, [isLost]);
+
+    return {
+        ending,
+        retry: () => setEnding(null),
+        opened: () => {
+            openedAt.current = Date.now();
+        },
+        ended: (next: Ending) => {
+            losses.current = countLoss(losses.current, Date.now() - openedAt.current);
+            openedAt.current = Infinity;
+            setEnding(next);
+        },
+    };
 }
 
 /** Show a nano's screen in an element, until the returned function is called. */
 export function openScreen(target: HTMLElement, options: ScreenOptions): () => void {
     let left = false;
+    let closed = false;
     let close = () => {};
 
     const connect = ({ default: Client }: { default: typeof RFB }) => {
@@ -86,23 +157,39 @@ export function openScreen(target: HTMLElement, options: ScreenOptions): () => v
         const client = new Client(target, socket);
         client.viewOnly = !options.control;
         client.scaleViewport = true;
+        // The desktop's pointer is part of the picture, which comes a moment late. This one is where the hand is...
+        client.showDotCursor = options.control && options.screen === 'desktop';
         client.background = 'transparent';
+
+        const pasteThere = (text: string) => {
+            const fits = fitsClipboard(text);
+
+            if (fits) {
+                paste(client, text);
+            }
+
+            options.onPaste?.(fits);
+
+            return fits;
+        };
 
         const pasted = (event: ClipboardEvent) => {
             // A field on the page itself takes its own...
             if (!(event.target instanceof HTMLInputElement)) {
-                paste(client, event.clipboardData?.getData('text') ?? '');
+                pasteThere(event.clipboardData?.getData('text') ?? '');
             }
         };
 
         client.addEventListener('connect', () =>
             options.onOpen({
-                paste: (text) => paste(client, text),
+                paste: pasteThere,
                 save: (name) => save(client, name),
                 focus: () => client.focus(),
             }),
         );
         socket.addEventListener('close', (event) => {
+            closed = true;
+
             if (!left) {
                 options.onEnd(endingOf(event));
             }
@@ -116,7 +203,10 @@ export function openScreen(target: HTMLElement, options: ScreenOptions): () => v
         close = () => {
             target.removeEventListener('keydown', leavePasting, { capture: true });
             document.removeEventListener('paste', pasted);
-            client.disconnect();
+
+            if (!closed) {
+                client.disconnect();
+            }
         };
     };
 
@@ -141,6 +231,17 @@ function leavePasting(event: KeyboardEvent): void {
 
 const CONTROL = 0xffe3;
 const HELD_ON_A_MAC = [0xffe7, 0xffe9, 0xffeb];
+
+/** The most a screen takes, as `MaxCutText` of Xtigervnc. */
+const MAX_CLIPBOARD_BYTES = 256 * 1024;
+
+/** Whether a screen takes this. It leaves out what's longer without a word, and keeps what it had. */
+export function fitsClipboard(text: string): boolean {
+    // Each line ends with two characters there, and the text with one more...
+    const sent = text.replaceAll(/\r\n|\r|\n/g, '\r\n');
+
+    return new TextEncoder().encode(sent).length < MAX_CLIPBOARD_BYTES;
+}
 
 function paste(client: RFB, text: string): void {
     if (!text) {

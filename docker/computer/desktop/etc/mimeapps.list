@@ -1,0 +1,10 @@
+[Default Applications]
+x-scheme-handler/http=link.desktop
+x-scheme-handler/https=link.desktop
+inode/directory=thunar.desktop
+text/plain=org.xfce.mousepad.desktop
+text/html=org.xfce.mousepad.desktop
+text/markdown=org.xfce.mousepad.desktop
+text/csv=libreoffice-calc.desktop
+application/json=org.xfce.mousepad.desktop
+application/pdf=libreoffice-draw.desktop

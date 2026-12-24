@@ -7,19 +7,22 @@ use axum::http::HeaderMap;
 use laravel::prelude::*;
 use laravel::{task, url};
 use tokio::sync::oneshot;
-use tokio::time::{Instant, interval, sleep_until, timeout};
+use tokio::time::{Instant, interval, sleep, sleep_until, timeout};
 
 use crate::actions::{approvals, places, routine_runs, spaces, waiting};
 use crate::models::{Nano, NanoPolicy, User};
 use crate::services::controls::Controls;
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
-use crate::services::sandbox::{Sandbox, ViewOnly};
+use crate::services::sandbox::{Desktop, FromPage, Sandbox, ScreenOf};
 
 /// How long someone can watch in one go. A machine on Railway can't sleep meanwhile.
 const WATCH_FOR: Duration = Duration::from_mins(10);
 /// How long someone keeps control without doing anything. Their nano waits meanwhile.
 const IDLE_FOR: Duration = Duration::from_mins(15);
+const GOES_OFF_WITHIN: Duration = Duration::from_secs(1);
+/// The nano waits for whoever had control as long as that's asked.
+const SAYS_WHETHER_ON_WITHIN: Duration = Duration::from_secs(5);
 const PING_EVERY: Duration = Duration::from_secs(20);
 /// How long to wait for someone who doesn't answer, like a laptop that was closed.
 const GONE_AFTER: Duration = Duration::from_mins(1);
@@ -29,6 +32,10 @@ const ENDED: u16 = 1000;
 const REFUSED: u16 = 4000;
 const PAUSED: u16 = 4001;
 const EXPOSED: u16 = 4002;
+const NOT_OPEN: u16 = 4003;
+/// The connection ended, and the computer is still on, as far as anyone can tell. A program on the desktop
+/// can do that to everyone there.
+const LOST: u16 = 4004;
 
 /// Browsers take no more than this in the reason for closing.
 const MAX_REASON_BYTES: usize = 123;
@@ -38,6 +45,9 @@ const MAX_WATCHERS_MESSAGE_BYTES: usize = 16 * 1024;
 
 #[laravel::query]
 pub struct Purpose {
+    /// Which of its screens.
+    #[default]
+    pub screen: ScreenOf,
     /// Whether to use the screen, rather than only watch it.
     #[default]
     pub control: bool,
@@ -46,7 +56,7 @@ pub struct Purpose {
     pub exposed: bool,
 }
 
-/// Connect a page to the screen of a nano's computer. While someone uses it, the nano waits.
+/// Connect a page to a screen of a nano's computer. While someone uses it, the nano waits.
 #[expect(clippy::too_many_arguments, reason = "each is something the framework hands over")]
 pub async fn show(
     Authenticated(user): Authenticated<User>,
@@ -139,16 +149,21 @@ pub async fn attend(
             return Err(laravel::abort_with(409, "The computer is asleep."));
         }
 
-        return pass_on(socket, user, nano, sandbox, false).await;
+        // Only using it opens it...
+        if purpose.screen == ScreenOf::Desktop && !sandbox.is_desktop_open(&nano.sandbox).await? {
+            return Ok(NOT_OPEN);
+        }
+
+        return pass_on(socket, user, nano, sandbox, purpose).await;
     }
 
     let Some(worker) = runner.reserve(nano.id) else {
         return Err(laravel::abort_with(
             409,
-            "It’s busy, or someone is using its browser already. Try again when that’s done.",
+            "It’s busy, or someone is using its computer already. Try again when that’s done.",
         ));
     };
-    let ended = use_screen(socket, user, nano, sandbox, purpose.exposed).await;
+    let ended = use_screen(socket, user, nano, sandbox, purpose).await;
     // Before anything can expire. They may still have to say that they're done...
     let kept = routine_runs::wait_again(nano).await;
 
@@ -165,7 +180,7 @@ async fn use_screen(
     user: &User,
     nano: &Nano,
     sandbox: &Sandbox,
-    exposed: bool,
+    purpose: &Purpose,
 ) -> laravel::Result<u16> {
     if Nano::find_or_fail(nano.id).await?.archived_at.is_some() {
         return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
@@ -178,12 +193,27 @@ async fn use_screen(
     sandbox.block_hosts(&nano.sandbox, approvals::blocked_hosts(nano, user).await?);
     sandbox.start(&nano.sandbox).await?;
 
-    if !exposed && !sandbox.keeps_browser_apart(&nano.sandbox).await? {
-        return Ok(EXPOSED);
+    match purpose.screen {
+        ScreenOf::Browser => {
+            if !purpose.exposed && !sandbox.keeps_browser_apart(&nano.sandbox).await? {
+                return Ok(EXPOSED);
+            }
+
+            waiting::browser_taken(nano).await?;
+        }
+        ScreenOf::Desktop => match sandbox.desktop(&nano.sandbox, true).await? {
+            Desktop::Ready => {}
+            Desktop::Small => {
+                return Err(laravel::abort_with(
+                    422,
+                    "The desktop needs a computer with at least 1.5 GB of memory.",
+                ));
+            }
+            Desktop::Missing => return Err(laravel::abort_with(422, "This computer’s image has no desktop.")),
+        },
     }
 
-    waiting::browser_taken(nano).await?;
-    pass_on(socket, user, nano, sandbox, true).await
+    pass_on(socket, user, nano, sandbox, purpose).await
 }
 
 /// Connect someone to the screen for as long as they may use the nano. Watching ends when someone else
@@ -193,35 +223,47 @@ async fn pass_on(
     user: &User,
     nano: &Nano,
     sandbox: &Sandbox,
-    control: bool,
+    purpose: &Purpose,
 ) -> laravel::Result<u16> {
     let controls = laravel::resolve::<Controls>().await?;
 
     tokio::select! {
         // First, so nothing more is shown once someone has control, or they have left...
         biased;
-        name = controls.until_taken(user, nano), if !control => {
-            Err(laravel::abort_with(409, format!("{name} is using the browser.")))
+        name = controls.until_taken(user, nano), if !purpose.control => {
+            Err(laravel::abort_with(409, format!("{name} is using the computer.")))
         }
         left = spaces::until_they_leave(user, nano.space_id) => {
             left?;
 
             Err(laravel::abort_with(404, "You can’t use this nano any more."))
         }
-        ended = relay(socket, nano, sandbox, control) => ended,
+        ended = relay(socket, nano, sandbox, purpose) => ended,
     }
 }
 
 /// Pass on what the screen shows and what the person does, until either is gone or time is up.
-async fn relay(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, control: bool) -> laravel::Result<u16> {
+async fn relay(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, purpose: &Purpose) -> laravel::Result<u16> {
+    let control = purpose.control;
     let mut moves = sandbox.moves();
-    let mut screen = sandbox.screen(&nano.sandbox, control).await?;
+    let mut screen = match purpose.screen {
+        ScreenOf::Browser => sandbox.screen(&nano.sandbox, control).await?,
+        ScreenOf::Desktop => sandbox.desktop_screen(&nano.sandbox, control).await?,
+    };
     let input = screen.input();
     let mut until = Instant::now() + if control { IDLE_FOR } else { WATCH_FOR };
     // Proxies cut off a connection that says nothing, and a screen may not change for minutes...
     let mut ping = interval(PING_EVERY);
     let mut heard = Instant::now();
-    let mut viewer = ViewOnly::default();
+    let mut page = if control {
+        FromPage::who_uses()
+    } else {
+        FromPage::who_watches()
+    };
+
+    if purpose.screen == ScreenOf::Desktop {
+        page = page.with_drawn_pointer();
+    }
 
     loop {
         tokio::select! {
@@ -231,26 +273,30 @@ async fn relay(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, control: 
                         return Ok(ENDED);
                     }
                 }
-                None => return Ok(ENDED),
+                None => {
+                    // A computer that's going off ends its screen first, and still counts as on then...
+                    sleep(GOES_OFF_WITHIN).await;
+
+                    return Ok(match timeout(SAYS_WHETHER_ON_WITHIN, sandbox.is_running(&nano.sandbox)).await {
+                        Ok(Ok(false)) => ENDED,
+                        _ => LOST,
+                    });
+                }
             },
             received = socket.recv() => {
                 heard = Instant::now();
 
                 match received {
                     Some(Ok(Message::Binary(bytes))) => {
-                        if control {
-                            if is_input(&bytes) {
-                                until = heard + IDLE_FOR;
-                            }
+                        if control && is_input(&bytes) {
+                            until = heard + IDLE_FOR;
+                        }
 
+                        // A page leaves out what it may not do too, but anyone can write to this address...
+                        let Some(bytes) = page.pass(&bytes) else { return Ok(ENDED) };
+
+                        if !bytes.is_empty() {
                             input.send(&bytes).await?;
-                        } else {
-                            // The page leaves these out too, but anyone can write to this address...
-                            let Some(bytes) = viewer.pass(&bytes) else { return Ok(ENDED) };
-
-                            if !bytes.is_empty() {
-                                input.send(&bytes).await?;
-                            }
                         }
                     }
                     Some(Ok(Message::Close(_)) | Err(_)) | None => return Ok(ENDED),
