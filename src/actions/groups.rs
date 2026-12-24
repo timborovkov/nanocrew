@@ -11,9 +11,9 @@ use crate::actions::marks::{self, Mark};
 use crate::actions::mentions::{self, Addressed};
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::runs::{self, Place};
-use crate::actions::{delegation, people, previews, waiting};
+use crate::actions::{delegation, people, previews, shared_files, uploads, waiting};
 use crate::ai::skills;
-use crate::models::{Color, Group, GroupMessage, Nano, Person, Run, RunStatus, Seat, Trigger, User};
+use crate::models::{Color, Group, GroupMessage, Nano, Person, Run, RunStatus, Seat, SharedFile, Trigger, User};
 
 /// What a nano answers with when it leaves a message to the others.
 pub const PASS: &str = "NO_RESPONSE";
@@ -325,7 +325,7 @@ pub async fn change(
 }
 
 pub async fn disband(group: Group, person: impl Into<Person>) -> laravel::Result<Result<(), Refusal>> {
-    let person = person.into();
+    let (group_id, person) = (group.id, person.into());
 
     let disbanded = db::transaction(async |_tx| {
         let members = members(&group).await?;
@@ -351,7 +351,13 @@ pub async fn disband(group: Group, person: impl Into<Person>) -> laravel::Result
     })
     .await?;
 
-    finish(disbanded).await
+    let disbanded = finish(disbanded).await?;
+
+    if disbanded.is_ok() {
+        uploads::remove_group(group_id).await?;
+    }
+
+    Ok(disbanded)
 }
 
 async fn finish(changed: Result<Aftermath, Refusal>) -> laravel::Result<Result<(), Refusal>> {
@@ -590,8 +596,20 @@ async fn missed(run: &Run, nano: &Nano) -> laravel::Result<Vec<GroupMessage>> {
     Ok(missed)
 }
 
-/// What a nano reads when the owner writes in a group: what it missed, then the owner's message.
-pub async fn told(run: &Run, nano: &Nano) -> laravel::Result<String> {
+/// The files that others gave the group since the nano's last turn, if a message there is what it's on.
+pub async fn files_for(run: &Run, nano: &Nano) -> laravel::Result<Vec<SharedFile>> {
+    if run.trigger != Trigger::Group {
+        return Ok(Vec::new());
+    }
+
+    let missed = missed(run, nano).await?;
+
+    shared_files::of_messages(missed.into_iter().map(|message| message.id).collect()).await
+}
+
+/// What a nano reads when the owner writes in a group: what it missed, then the owner's message. `files` says
+/// where the files of each message are on its computer.
+pub async fn told(run: &Run, nano: &Nano, files: &HashMap<u64, Vec<String>>) -> laravel::Result<String> {
     let missed = missed(run, nano).await?;
 
     let turn = if run.may_pass {
@@ -611,7 +629,18 @@ pub async fn told(run: &Run, nano: &Nano) -> laravel::Result<String> {
     let missed: String = missed
         .iter()
         .map(|message| match &message.author {
-            Some(author) => delegation::quoted("nano", author, &message.text, MAX_MISSED_CHARS),
+            Some(author) => {
+                let text = match files.get(&message.id) {
+                    Some(lines) => format!(
+                        "{}\n\nFiles it gave the group, copied to your computer:\n{}",
+                        delegation::shortened(&message.text, MAX_MISSED_CHARS),
+                        lines.join("\n")
+                    ),
+                    None => delegation::shortened(&message.text, MAX_MISSED_CHARS),
+                };
+
+                delegation::quoted("nano", author, &text, usize::MAX)
+            }
             None if message.is_theirs(run.into()) => format!(
                 "{FROM_OWNER}\n{}\n</message>\n",
                 delegation::shortened(&message.text, MAX_MISSED_CHARS).replace('<', "&lt;")

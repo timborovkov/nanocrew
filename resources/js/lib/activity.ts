@@ -239,6 +239,15 @@ function nanoOf(entry: Entry): number | null | undefined {
 /** Work that others do. What comes of it is still open when the call itself is done. */
 const HANDS_OVER = new Set(['ask_nano', 'split_off']);
 
+/** Whether files went to another nano. A group shows them in a message of their own. */
+function gaveAnotherNano({ tool, output }: ToolUse): boolean {
+    return (
+        tool === 'give_files' &&
+        output?.kind === 'json' &&
+        typeof (output.value as { to?: unknown } | null)?.to === 'string'
+    );
+}
+
 /** Whether a call simply went well. Everything else is something its owner should see. */
 function isPlain(use: ToolUse): boolean {
     if (
@@ -246,6 +255,7 @@ function isPlain(use: ToolUse): boolean {
         use.failed ||
         use.denied ||
         HANDS_OVER.has(use.tool) ||
+        gaveAnotherNano(use) ||
         savedPage(use) !== undefined ||
         offeredApp(use) !== undefined ||
         use.offered

@@ -29,7 +29,7 @@ docker compose exec nanocrew nanocrew backup
 This saves one file and prints where it is. Nanocrew can keep running. In the file are:
 
 - the database, as it was at one moment, with your chats and your nanos' pages, their versions and pictures
-- the files you sent to nanos
+- the files you sent to nanos, and those nanos gave each other
 - the key that saved API keys are encrypted with
 - each nano's own files, from `/workspace`, when nanos have their computers on the same machine. If they're in another place, the command makes you say `--without-workspaces`.
 

@@ -39,7 +39,7 @@ pub use bring::Bringing;
 pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
 pub use desktop::Desktop;
 pub use docker::UNAVAILABLE;
-pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
+pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES, plain_path};
 pub use from_page::FromPage;
 pub use places::{Build, Key};
 pub use screen::{Screen, ScreenInput, ScreenOf};

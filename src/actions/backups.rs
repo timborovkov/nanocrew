@@ -1478,7 +1478,12 @@ impl Contents {
         if has("uploads") {
             contents
                 .uploads
-                .extend(names(database, "SELECT path FROM uploads").await?);
+                .extend(names(database, "SELECT path FROM uploads WHERE path <> ''").await?);
+        }
+        if has("shared_files") {
+            contents
+                .uploads
+                .extend(names(database, "SELECT path FROM shared_files WHERE path <> ''").await?);
         }
         if has("migrations") {
             contents.migrations = names(database, "SELECT migration FROM migrations").await?;

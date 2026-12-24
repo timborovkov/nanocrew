@@ -35,6 +35,17 @@ test('says when a call waits for the computer', () => {
 });
 
 describe('describeTool', () => {
+    test('files name who got them, and hide nothing in their names', () => {
+        const give = (value: unknown) =>
+            describeTool(use('give_files', { files: ['a\u202Eb.md', 5] }, value));
+
+        expect(give({ given: ['a.md'], to: 'Pip', note: '' }).title).toBe('Gave Pip a.md');
+        expect(give({ given: ['a.md', 'b.md'], to: null, note: '' }).title).toBe('Gave 2 files');
+        expect(give({ given: ['a\u202Eb.md'], to: null }).title).not.toContain('\u202E');
+        expect(give({ given: [], to: null, note: 'Already there.' }).output).toBe('Already there.');
+        expect(give(undefined).input).not.toContain('\u202E');
+    });
+
     test('what was for someone else only has a name', () => {
         const title = (tool: string) => describeTool({ ...use(tool, {}), private: true }).title;
 

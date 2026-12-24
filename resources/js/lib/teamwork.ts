@@ -1,4 +1,4 @@
-import type { Entry, Errand, Exchange, Helper, Teamwork, ToolUse } from '@/lib/types';
+import type { Entry, Errand, Exchange, Helper, SentFile, Teamwork, ToolUse } from '@/lib/types';
 
 /** One side of what two nanos said to each other, as it shows up in a chat. */
 export interface ExchangePart {
@@ -7,6 +7,8 @@ export interface ExchangePart {
     name: string;
     nanoId: number | null;
     text: string;
+    /** The files that went along with it. */
+    files: SentFile[];
     /** What became of it, in a word. */
     status: string;
     /** Why there's no answer, if something went wrong. */
@@ -28,6 +30,7 @@ export function exchangeIn(entry: Entry, exchanges: Exchange[]): ExchangePart | 
                 name: sent.asked_name,
                 nanoId: sent.asked_id,
                 text: sent.request,
+                files: sent.files,
                 status: BECAME[sent.status],
             }
         );
@@ -42,6 +45,7 @@ export function exchangeIn(entry: Entry, exchanges: Exchange[]): ExchangePart | 
 
     const { asker_name, asker_id, asked_name, asked_id, request, answer, status, problem } =
         received;
+    const { files, answer_files: answerFiles } = received;
     const isAnswer = entry.trigger === 'answer';
 
     return {
@@ -49,6 +53,7 @@ export function exchangeIn(entry: Entry, exchanges: Exchange[]): ExchangePart | 
         name: isAnswer ? asked_name : asker_name,
         nanoId: isAnswer ? asked_id : asker_id,
         text: isAnswer ? (answer ?? `${asked_name} couldn’t answer.`) : request,
+        files: isAnswer ? answerFiles : files,
         status: BECAME[status],
         problem: isAnswer ? problem : null,
     };

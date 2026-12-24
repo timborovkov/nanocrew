@@ -10,6 +10,7 @@ import {
     HandIcon,
     ImageIcon,
     ListIcon,
+    PaperclipIcon,
     PlugIcon,
     SearchIcon,
     SquareTerminalIcon,
@@ -38,6 +39,7 @@ import type { Question, Service, ToolUse } from '@/lib/types';
 
 const ICONS: Record<string, LucideIcon> = {
     run_command: SquareTerminalIcon,
+    give_files: PaperclipIcon,
     list_files: FolderIcon,
     read_file: FileTextIcon,
     write_file: FileTextIcon,
