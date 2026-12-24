@@ -25,8 +25,12 @@ New versions can change `compose.yaml` too. Their release notes say so.
 
 ## What changes for your nanos
 
-- **Web search.** After this update nanos search the web without anyone turning it on. The words of a search go to [Keenable](https://keenable.ai), along with your server's address. Keenable keeps them without a fixed limit and may use them to improve its service. To use something else or to turn search off, open Settings, then Web search. Do that before you give a nano new work.
-- **Reading pages.** Nanos read pages without opening their browser, also when their computer has no internet access. The rules you have for opening pages and for sites count for that too. A nano without internet access asks you before it reads a page, or on Auto has a model check it, and on Never ask it can't read pages at all. A rule that always allows opening pages doesn't count for a nano without internet access, because until now it couldn't go anywhere.
+These count once, for an install from before that change:
+
+- **Web search.** Nanos search the web without anyone turning it on. The words of a search go to Keenable, along with your server's address. [Web search](web-search.md) says what it does with them. To use something else or to turn search off, open Settings, then Web search. Do that before you give a nano new work.
+- **Reading pages.** Nanos read pages without opening their browser, also when their computer has no internet access. [When a nano may read a page](web-search.md#when-a-nano-may-read-a-page) depends on your mode and your rules for opening pages and for sites. A rule that always allows opening pages doesn't count for a nano without internet access, because until now it couldn't go anywhere.
+- **Memory.** Memories saved before Nanocrew marked them aren't marked as unchecked, even if a nano saved them after reading something from outside. Look through shared memory once, because all your nanos read it.
+- **Computers.** They're [replaced once](computers.md#when-a-computer-is-replaced). With an older image, also read [what changes with a newer one](computers.md#if-you-have-an-older-image).
 
 ## If it fails
 

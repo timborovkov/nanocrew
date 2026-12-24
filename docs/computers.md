@@ -1,0 +1,91 @@
+# Give nanos more tools
+
+Each nano has a computer: a Docker container of its own, with a folder called `/workspace` for its files. It starts out plain: Debian without extra tools, internet access or a browser. The steps here are for whoever runs the install. All settings go in [`.env`](configure.md).
+
+| What you want                                                                                                     | Image               | Memory | Internet access |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------- | ------ | --------------- |
+| [Python, Node.js, Git, and libraries for Excel, Word, PowerPoint and PDF files, and charts](#an-image-with-tools) | `nanocrew-computer` | `512m` | not needed      |
+| [A web browser](#a-web-browser)                                                                                   | `nanocrew-computer` | `1g`   | needed          |
+| [A desktop for you to use](#a-desktop)                                                                            | `nanocrew-desktop`  | `2g`   | not needed      |
+
+## An image with tools
+
+Build it in your copy of this repository:
+
+```sh
+docker build --tag nanocrew-computer docker/computer
+```
+
+Then put this in `.env` and run `docker compose up --detach --wait`:
+
+```sh
+SANDBOX_IMAGE=nanocrew-computer
+```
+
+Build it again now and then with `--pull --no-cache` added, to get security updates. Nanos move to the new image the next time they use their computer.
+
+When computers run [at a provider](places.md), name the published one instead: `ghcr.io/timborovkov/nanocrew-computer`.
+
+## Internet access
+
+A computer starts out offline, so a nano can't install anything on it. Nanos can still [search the web and read pages](web-search.md), because Nanocrew does that for them.
+
+`SANDBOX_NETWORK=bridge` gives every command a nano runs internet access, not only the browser.
+
+> [!WARNING]
+> With `bridge`, nanos can also reach the machine they run on, everything on its private network and, on a cloud server, the metadata address `169.254.169.254`, which can hand out the server's credentials. [Block those first](server.md#nanos-with-internet-access) on a server, or anywhere else that matters, and use that network instead of `bridge`.
+
+## A web browser
+
+Build `nanocrew-computer` as above, then set these and restart:
+
+```sh
+SANDBOX_IMAGE=nanocrew-computer
+SANDBOX_NETWORK=bridge
+SANDBOX_MEMORY=1g
+```
+
+While the browser is open, you can watch it live in a nano's Computer panel. Take control to use it yourself, and hand it back when you're done. The nano waits meanwhile. It can also ask you to step in, for example to sign in or to solve a CAPTCHA. Its model doesn't see your part, but it does see what's on the page afterwards.
+
+The browser stays signed in, also after the computer slept or stopped. Resetting the computer signs it out everywhere. Before you sign in to anything, read [what a nano can do with that](security.md#the-browser).
+
+Commands can't get to this browser. A script that needs one, with Playwright or `agent-browser` for example, has to start its own, which isn't signed in to anything. For two browsers to run at once, set `SANDBOX_PROCESSES=512`.
+
+## A desktop
+
+The desktop is for you: a nano's files, a terminal, a text editor, and LibreOffice for documents, tables and slides. Nanos don't use it themselves yet. The image has everything `nanocrew-computer` has and is about 0.7 GB larger:
+
+```sh
+docker build --target desktop --tag nanocrew-desktop docker/computer
+```
+
+Then set these and restart:
+
+```sh
+SANDBOX_IMAGE=nanocrew-desktop
+SANDBOX_MEMORY=2g
+SANDBOX_PROCESSES=512
+```
+
+Computers with less than 1.5 GB of memory have no desktop. At a provider, use `ghcr.io/timborovkov/nanocrew-desktop`. The Desktop tab shows up there once the computer has been started.
+
+In a nano's Computer panel, choose Desktop, then Open desktop. The nano waits until you hand it back. Everyone in the space can watch while nobody has control. What you left open stays open until the computer turns off, which also happens when someone stops the nano. Save your work, or it's lost then.
+
+> [!WARNING]
+> **Never sign in to anything on the desktop.** Everything a nano runs can see it, and what you type there. That's also why it has no web browser. The nano's own browser stays apart: nothing on the desktop can get to it.
+
+## When a computer is replaced
+
+A nano gets a new container when its image or one of the settings above changes, and once after some updates. Files in `/workspace` are kept. Anything a nano installed elsewhere is lost.
+
+Resetting a computer, in its panel, also deletes its files.
+
+## If you have an older image
+
+An image of `nanocrew-computer` from before commands and browser were kept apart lets programs on the computer see and use the browser, also while you type. Nanocrew tells you so before you take control. Build the image again to move, or on Railway [name the newer one](railway.md#a-newer-image).
+
+After that, commands no longer run as root, `pip` and `npm` install into the nano's own home folder, and every nano's browser is signed out once.
+
+Going back to a Nanocrew from before that with the new image leaves nanos unable to change their files. So go back to the older image first.
+
+`nanocrew-computer` replaces the old `nanocrew-browser` image, which is no longer updated.

@@ -1,0 +1,67 @@
+# Security and known limits
+
+Nanos run commands a model wrote, so treat this as software for you and people you trust. If you found a hole, [tell us privately](../SECURITY.md).
+
+## The machine
+
+- Nanocrew controls Docker, which is effectively root on the machine it runs on. Don't expose it to the internet without HTTPS in front.
+- Nanos' computers start with no network, no Linux capabilities, and memory, CPU and process limits.
+- With [internet access](computers.md#internet-access), a nano can also reach your machine and private network, until you [block those](server.md#nanos-with-internet-access).
+- Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine, which nanos get [at a provider](places.md).
+
+## When nanos ask you
+
+You choose the mode in Settings, under Approvals. There you can also always allow, always ask about or block a tool or a site.
+
+- **Ask:** nanos ask before they run a command, change a file or use the web.
+- **Auto:** a model decides, and it can be wrong. It asks you when it isn't sure, fails or takes too long.
+- **Never ask:** nothing asks you first, except where this page says so. What you blocked stays blocked.
+
+What's read once can come back later. So once a nano has read something from outside, such as a web page or a file, what it saves to memory, and the routines and skills it writes, are checked first.
+
+On Never ask, they aren't. A page could then plant something for later chats and, through shared memory and skills, for your other nanos. Such memories are marked on the Memory page, such routines in their panel, and such skills in Settings, until you keep, edit or delete them.
+
+## The web
+
+- Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee. So think twice before letting a nano work without asking.
+- A web address and the words of a search can carry something out. [Web search and reading pages](web-search.md) says who gets them, and when a nano asks first.
+- Blocking a site covers the sites under it too. Nanos can't read it, and searches leave it out. Their browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page, and can sign it out of some sites.
+- A command can still reach a blocked site when the computer has internet access.
+
+## The browser
+
+- A nano can use every site its browser is signed in to, with its browser tools. On Never ask, nothing asks you first. Sign in only where you'd let it work, with an account made for it if you can.
+- Its commands can't use the browser, because they run as another user, unless [the image is an older one](computers.md#if-you-have-an-older-image).
+- Whatever you type on a page, its nano may be able to read.
+- Never sign in to Nanocrew itself in a nano's browser, because the nano could act as you. Nanocrew refuses that browser, but with an older image a command can interfere with it, so there that isn't a guarantee.
+- **Known limit:** a page can lay an invisible frame from another site over its own button, so a click you approve on one site could land on the other.
+- Sites can see that it's a nano's browser, and some may turn it away.
+- It runs without Chromium's own sandbox, which needs privileges the containers never get. It runs as its own user, and the container is what holds it.
+
+[The desktop](computers.md#a-desktop) isn't kept from what a nano runs, as its browser is. Never type a password there.
+
+## Skills and connected services
+
+- A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.
+- Connected services can read what a nano sends them. What they send back is written by others, and marked as untrusted, like web pages.
+- What tools say about themselves is written by others too, so read it on the connection's page. A tool that's new or that changed asks you again, whatever you allowed before. Until you've looked at it as it is now, a nano that has it also asks before it saves to memory or writes a routine or skill on Ask, and the checking model looks at that on Auto.
+- A nano that can't use a service can ask one that can. You're asked then, in every mode, unless the tool is set to Always allow. So Always allow also counts when other nanos ask through that one.
+- Connections only go to addresses on the internet, unless you set [`CONNECTIONS_ON_OWN_NETWORK`](configure.md#every-setting).
+- Signing in to a service sends you back to `APP_URL`, so set that to the address you open Nanocrew at.
+
+## Lists
+
+- What others in the space write in a list, and what comes from a file, reaches a nano marked as untrusted, like web pages.
+- On Ask and Auto, a nano's request gets a check before it changes or deletes more than 50 records. You can say yes once, or for the rest of that request, for that list and that kind of change.
+- If there's something from outside in the chat, a yes for the rest only covers deleting. What's deleted can come back for 30 days, but a changed record can't go back to what it said.
+- The count starts anew with each message and each run of a routine. A message you send while the nano is still at work joins that work, so it doesn't start a new count. It does end your yes, and so does a no.
+
+## Other people
+
+- [What people in your space can see](sharing.md#what-others-can-see), and [what a page's link shows](sharing.md#pages).
+- [What Telegram can see](telegram.md#good-to-know).
+
+## Keys and sign-ins
+
+- Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again and turn on notifications again, and the owner has to enter the key for the place computers run.
+- A [backup](backups.md) holds that key and everything else, so guard it like a password.

@@ -1,0 +1,113 @@
+# How it works inside
+
+For whoever changes Nanocrew. [AGENTS.md](../AGENTS.md) has the rules to keep. Here is how the parts work and why the rules are there, in the same order.
+
+## The parts
+
+| Where                | What it does                                                                                              |
+| -------------------- | --------------------------------------------------------------------------------------------------------- |
+| `src/actions/`       | What Nanocrew can do: hire a nano, start a run, answer a card, save a page. Handlers and tools call these |
+| `src/ai/`            | The nano agent, its tools, and the model a run uses                                                       |
+| `src/services/`      | What reaches outside or lives in memory: containers, the runner, the feed, providers, connected servers   |
+| `src/http/handlers/` | One small handler for each resource                                                                       |
+| `resources/js/`      | The pages, in React. They get their data as props, and never fetch it themselves                          |
+
+Everything saved is in one SQLite database and in files under `storage/`. The runner and the feed live in memory, which is why only one server process can use a database.
+
+## A run, step by step
+
+A run is one piece of work for one nano and one person. A message starts one, and so does a routine, a webhook or another nano.
+
+- **Two chats at once.** A nano has a conversation of its own and one per group (`Seat`). A run with a `group_id` belongs to that group's chat, and `groups::present` loads the nano for it.
+- **A call that needs an answer.** Blocked calls are refused, the checking model answers on Auto, and the rest make the run `waiting`. It doesn't hold up the others: `actions::waiting` sets its open step aside while the nano does something else in that chat, and brings it back once it's answered.
+- **Messages meanwhile.** Between steps, `actions::steering` adds what the owner sent. Those messages' runs become `steered`, and go back to `queued` if the run ends before it says something to the owner.
+- **The last step.** A run gets `MAX_STEPS` steps. On the last one no calls run, so the nano can say how far it got, and the run has `reached_limit`.
+- **Work for others.** `actions::delegation` carries requests and answers between nanos, as runs of their own, so nobody waits inside a run. Every run remembers its `chain`: all that one message from the owner, or one run of a routine, set off.
+- **After a crash.** The `recover-runs` tick queues whatever was cut off. `services::server_lock` keeps a second server out when `serve` starts, and any server while `restore` runs.
+
+A provider refuses a whole chat when a call in it has no result. Anthropic also refuses thinking that comes back after something before it changed. Both would leave a chat broken for good, so the rules about unfinished steps and `Thinking::keep_valid` have no exceptions.
+
+## Whose work it is
+
+Several people can write to the same nano. Each run spends one person's money, opens that person's accounts and follows their rules. So everything it uses comes from the run's `Person`.
+
+What others can't see on the page, the model doesn't get either when it works for them. Otherwise they could just ask the nano.
+
+## Routines
+
+Nobody may be watching what a routine started. That's why its questions expire, and why nanos can't plan work for each other without end.
+
+GitHub sends an event once, so it waits while the routine is busy. Whoever calls a webhook can try again, so that is refused with a 409.
+
+## Approvals
+
+The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. `Standing::decide` puts them together.
+
+- Every tool checks again when it starts, because the rules may have changed since its step began.
+- A click is bound to what the owner saw. A page can change between the question and the answer, and then the same button may do something else.
+- While a nano waits for its owner to take over the browser, the page stays as it is, so they never type a password on a page they didn't expect.
+- Work for another nano follows the strictest mode of everyone who asked. Otherwise a nano that must ask first could get around that by asking a trusted one.
+
+## Content from outside
+
+A stranger can write words that read like orders: on a web page, in a file, in what a connected service sends back. The model can't be relied on to tell them apart. So Nanocrew remembers when such words were in sight, and checks whatever would last longer than the chat: memory, routines, skills, instructions.
+
+The mark goes along when a nano tells another what it read. A copy keeps the time of the first reading. If a repeat renewed it, two nanos would keep each other marked forever.
+
+## Skills
+
+A skill is the longest-lasting way to steer a nano, and its files can hold scripts. That's why its owner reads all of one from GitHub first, and why what's saved has to match exactly what they read.
+
+## Pages and lists
+
+A page is data, so nothing in it can run or load something in the browser of whoever opens it. Pages can be public. A list never is.
+
+Several people work in a list at once. A version on each record keeps one from overwriting what another just wrote. Deleting can be undone and changing can't, so the rules are stricter for changes.
+
+## The web and connected services
+
+A connected server can change its tools at any time, and can call a tool anything. So an owner's rule belongs to a tool as it was when they looked (`fingerprint`), and nothing a server says about a tool makes it safer. For a service that costs money, every tool that isn't known to be free asks, because a new or renamed one could spend too.
+
+An address can point anywhere, also at your own network. That's why every address goes through `Address` or `services::public_web`, and why redirects are checked again.
+
+## Telegram and notices
+
+Telegram may send an update twice, so what it did and that it was handled are saved together. A file can take minutes to arrive, and someone who writes "stop" can't wait for that, so files come in a tick of their own.
+
+## Backups
+
+A backup has to be whole or not there, and a restore has to leave the old data or the new. So both prepare everything under other names first, and one rename makes it count. What's in `.restoring` and `.unfinished-…` afterwards says how far it got.
+
+Files in a volume can be lost without anyone deleting a nano, for example with `docker volume prune -a`. The next backups would then only have an empty folder, and the schedule would delete the good ones over time. That's why the ones from before a loss stay.
+
+A run is saved before its file gets a name, so a crash in between doesn't lead to a second backup. Writing is synced as it goes. Otherwise every save in the app would wait for all of it at the end.
+
+## Computers
+
+A nano's container is the wall between what a model wrote and everything else. Files on it are in a volume, `/workspace`, so the container itself can be replaced.
+
+- Without a umask of our own, everyone in a container could change each other's files.
+- Switching places keeps all computers from starting. One that started meanwhile could stay on in an account nobody has a key for any more.
+- After a reset, files from an old computer don't come back. Otherwise anyone could undo it.
+- A provider charges while a machine is awake, so looking at one never wakes it or keeps it on.
+
+### The browser
+
+Its owner signs in there, and types there while they have control. If a nano's own programs could reach it, what they leave there would still be at work in that moment. So the browser runs as another user, and:
+
+- it opens no port, because any user in the container can connect to one,
+- its screen gets a random number, because a nano's programs could take the first ones and wait there,
+- everyone else's picture ends while someone has control, because codes and messages can be read while they're typed,
+- only our own pages can open the live screen, because a browser lets any site open a WebSocket.
+
+### The desktop
+
+Here it's the other way around: whatever a nano runs can see it all. So nobody signs in there, and it's kept apart from the browser.
+
+- Chromium hands every link and file it doesn't open itself to `xdg-open`. If that opened LibreOffice, a stranger's document would be open next to the nano's sign-ins.
+- The screen has a user, a size and settings of its own. Otherwise a program on it could end it, make it huge or pass it on.
+- A program can still end the connections to it, and chooses the pointer's shape and size. So the page connects again by itself, and the pointer is drawn into the picture.
+
+## The frontend
+
+Many people open Nanocrew on a plain `http` address at home. Browsers have no clipboard, no `crypto.subtle` and no `randomUUID` there. It's also why going back after someone else logged in is kept apart twice: by `encrypt_history` where the browser can encrypt, and by `lib/goingBack.ts` everywhere else.
