@@ -10,7 +10,7 @@
         "name": "no text relaxed/relaxed",
         "selector": "big",
         "key": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
-        "expect": "verified",
+        "expect": "no date",
         "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.com;\r\n i=@example.com; q=dns/txt; s=big; t=1798055203; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=;\r\n b=UndqOHXjP51lQQ1toglv2zBt4DvrmxenpT1qRxtBVPRbsZXhrr7eJ46YRzufi+Qta4569\r\n v0WMX+4d9rhPJb+GiIjZtIo1M4O1bMy7b7rMhCL9zkRrCayayM8cev/inAB0XexvH/tLuo/\r\n j01VajeBi1pQQcqHjbcvYn4a7TzeDO9rGnLwe7LNIdIVKJt9cz/zXBngFCmBrM+Y292z83p\r\n 8YHOMkUTPt/Yc2m8Ift1eY64PffrhZ2/ugmu9naXrA0BSgaMlCz7Hzv4aeDjgUfO2uYRtog\r\n hCOjed0qXwCkQBQ8lYdRlJlpVsKkDFsfaSRzWSJDNuf8QvF8cAiMCxXk9zrQ==\r\nFrom: ada@example.com\r\nTo: box@example.net\r\nSubject: Nothing\r\n\r\n"
     },
     {
@@ -24,7 +24,7 @@
         "name": "no text relaxed/simple",
         "selector": "big",
         "key": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
-        "expect": "verified",
+        "expect": "no date",
         "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/simple; d=example.com;\r\n i=@example.com; q=dns/txt; s=big; t=1798055203; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY=;\r\n b=frxNCaytXq6vfwv0O8lwwZAA0d+U/jNoBbq1Hyr6A62+NiG7PYydzRY5YtpR8xWGTfe/t\r\n 1g23SnnzEYutNgqxK4ZN8lZ3/YrFe24k+K+6PY0AEt8IboI1vbFx62hQXe26RBTzu3a4eOU\r\n Qyg3Y3FevwqWD7ew+6yT+oiA4/NR2Qe8NOrMaqPFJqauivH+Nga2HvzzMm+qGxan1W1t8/i\r\n 04rFIVo2omsRL6GLNeM23AQcBu/i82erT/FFzAiWRNwRA7Hr0OxZhEZ0SYEvFp4VJH4OqZd\r\n t97trlsOdzp/ithYfS+otOk4Md86LOtkR0DBfKBCPIxBWszFWR/R/5BOStPw==\r\nFrom: ada@example.com\r\nTo: box@example.net\r\nSubject: Nothing\r\n\r\n"
     },
     {
@@ -38,7 +38,7 @@
         "name": "no text simple/relaxed",
         "selector": "big",
         "key": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
-        "expect": "verified",
+        "expect": "no date",
         "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=simple/relaxed; d=example.com;\r\n i=@example.com; q=dns/txt; s=big; t=1798055203; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=;\r\n b=V2kkJMwD3laywgNUeqbXeQsWseVLl1kDNYs86oih4+4NmalZrQ8QtNlIZJRDNEIMCgK6w\r\n vGxY75hZZoCZYN+s7wCkYY9qBfbU0LCgEul4JZy6WtXShgV/GMhLCuwBEqhwlSLc/Sz+tYR\r\n GDlHDQ+nehMyh8FPsZ4ILBUSITTYqoZO6Z5Wb0NKhIQmXCvLhqwfHSk5TKy4W39DZeYrhXl\r\n 5treoHovImTgqjj+w6LQLt34Jvcxm3rwE2uLhZlXzRjm8vWT5HaR80nWRaVwVIeODZ9d0O6\r\n W3W9nCc+2NNHkF+o9+WhuwIi2as+7MeSM3/OTQvJB31BFxo2O2L26LDdjb7A==\r\nFrom: ada@example.com\r\nTo: box@example.net\r\nSubject: Nothing\r\n\r\n"
     },
     {
@@ -52,7 +52,7 @@
         "name": "no text simple/simple",
         "selector": "big",
         "key": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0jTAuV+Uswa1HUAn4+P3dIjKlsdGkuchqqvPDQXxW0CuzRb63ayolBdYBeJDa5hZxHiz7mv5rMhTR96TsEHu3w07JyaP8Qyld6uP5PXDvKfKXVh6w3QqtHjJx91xWr4gWJFHfmtU9fVB5YgVwgpl+3wKFBkmmsnQ+PodVZprb5R6+sY7kf5hZCdqd3MbjWWNZ+Sk3VzuvVnHpr+BXE+vlim5BBk06GWPOBvbYhNCO5KoyrOTMSKePXSjCUVqtWEo2QyfPu4jM7At0ps4sYu9VfqNI3pu4cpHUV/UE3Y+6/U+Kmi6Xp1ARrdBFS2YuMXerUduCdVp/7j6Im9/y6AiMwIDAQAB",
-        "expect": "verified",
+        "expect": "no date",
         "mail": "DKIM-Signature: v=1; a=rsa-sha256; c=simple/simple; d=example.com;\r\n i=@example.com; q=dns/txt; s=big; t=1798055203; h=from : to : cc :\r\n subject : date : message-id;\r\n bh=frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY=;\r\n b=sqdKIVXZwdhL4CnO23swx7R1FRCa07NPcIuuh3sdESoTtofjRE90MigpKEG29F04G2T9v\r\n J5G5UggV1EEws5zskav4+UCxycsY97Hg+PQxcy4jmi3B7BebeaMD24VcCoySQ47gyO4W0rQ\r\n If+6/2lb7DlTYbRyFP3WWmL2f06WmX3S1CYbB+PItL12Vc8Vm4kpSs9CeCk6OaWxb+VPEM1\r\n aEgKylfdCWBRW3R4HEaiR3pZGClBdYSu0/oYVMpMnaELgl/QH86sNYfxEjy+LRNBS+vrOwQ\r\n YhEhlQPCHGcHj4hKJzuPt0BIaF3lnpek9bTSiw49Ptzqrb/c1k1NKGUYSC3g==\r\nFrom: ada@example.com\r\nTo: box@example.net\r\nSubject: Nothing\r\n\r\n"
     },
     {

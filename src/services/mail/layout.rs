@@ -232,7 +232,7 @@ fn have_same_words(plain: &MessagePart, html: &MessagePart) -> bool {
     // One that was cut isn't known to its end...
     plain.len().max(html.len()) <= MAX_READ - 4
         && page_text::read_plainly(&html, Instant::now() + READ_HTML_FOR)
-            .is_some_and(|html| text_versions::say_the_same(&plain, &html))
+            .is_some_and(|text| text_versions::say_the_same(&plain, &text, &html))
 }
 
 /// Whether it's read exactly as this, and nothing in it looks like parts, HTML or a file.

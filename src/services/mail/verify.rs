@@ -95,11 +95,12 @@ pub struct Proof {
     /// verified mail for it: two of them can say the same to different people.
     pub without_recipients: String,
     /// The time to go by for a limit on how old a mail may be: the earliest of its date and of when it was
-    /// signed. Treat a mail without one as too old.
-    pub made_at: Option<Timestamp>,
-    /// The latest of them, which can be ahead if a clock is wrong. A copy may come with only this one, so
-    /// keep the fingerprints until the limit has passed from then on, not from when the mail came.
-    pub latest_at: Option<Timestamp>,
+    /// signed.
+    pub made_at: Timestamp,
+    /// The latest that it can be with another of its signatures, which is its date. That can be ahead if a
+    /// clock is wrong, so keep the fingerprints until the limit has passed from then on, not from when the
+    /// mail came.
+    pub latest_at: Timestamp,
     /// Whether not even the number of spaces in it can have changed.
     pub has_exact_spaces: bool,
     /// Which mail this is and which it answers, as far as that's signed.
@@ -107,10 +108,10 @@ pub struct Proof {
 }
 
 impl Proof {
-    /// Whether what's in this file is exactly what the sender sent. If not, only spaces and tabs can have
-    /// changed, but those can turn a program or a table into another one.
+    /// Whether what's in this file is exactly what the sender sent. If not, only spaces, tabs and empty
+    /// lines at the end can have changed, but those can turn a program or a table into another one.
     pub fn covers(&self, file: &Attachment) -> bool {
-        self.has_exact_spaces || !file.has_loose_spaces
+        !file.has_open_end && (self.has_exact_spaces || !file.has_loose_spaces)
     }
 }
 
@@ -122,6 +123,7 @@ pub enum Why {
     Damaged,
     /// It doesn't name exactly one sender.
     NoOneSender,
+    NoDate,
     /// It has more than one of these.
     Twice(&'static str),
     Unsigned {
@@ -187,6 +189,9 @@ impl fmt::Display for Why {
             Self::NoOneSender => f.write_str(
                 "This mail doesn't name exactly one sender in the usual way. Send it from one ordinary address.",
             ),
+            Self::NoDate => {
+                f.write_str("This mail doesn't say when it was written. Send it from an ordinary mail program.")
+            }
             Self::Twice(field) => write!(
                 f,
                 "This mail has more than one \"{field}\" line, so nobody can say which one was signed. That can be a \
@@ -311,7 +316,7 @@ async fn check(mail: &Mail, dns: &impl Dns, received: Timestamp, look_up_for: Du
         Ok(signed) => signed,
         Err(why) => return Verdict::NotVerified(why, None),
     };
-    let domain = signed.domain;
+    let (domain, sent_at) = (signed.domain, signed.sent_at);
     let mut body = Body::new(mail.raw().get(mail.head.body..).unwrap_or_default());
     let mut keys: Vec<(String, Option<Vec<String>>)> = Vec::new();
     let mut proof: Option<Proof> = None;
@@ -319,7 +324,6 @@ async fn check(mail: &Mail, dns: &impl Dns, received: Timestamp, look_up_for: Du
     let mut unfit: Option<Proof> = None;
     let mut fingerprints = Vec::new();
     let mut signed_at = Vec::new();
-    let mut latest_at = mail.sent_at;
     let mut is_unsure = false;
     let mut problem = None;
 
@@ -342,7 +346,6 @@ async fn check(mail: &Mail, dns: &impl Dns, received: Timestamp, look_up_for: Du
         // counts...
         if tells_mails_apart {
             fingerprints.push(fingerprint(b"s", body.hash(Form::Relaxed), &signature.bytes));
-            latest_at = latest_at.max(signature.signed_at);
         } else {
             continue;
         }
@@ -380,8 +383,8 @@ async fn check(mail: &Mail, dns: &impl Dns, received: Timestamp, look_up_for: Du
             .get_or_insert_with(|| Proof {
                 fingerprints: Vec::new(),
                 without_recipients: String::new(),
-                made_at: None,
-                latest_at: None,
+                made_at: sent_at,
+                latest_at: sent_at,
                 has_exact_spaces,
                 thread: Thread::read(&mail.head, mail.raw(), |name| signature.lists(name)),
             })
@@ -412,8 +415,7 @@ async fn check(mail: &Mail, dns: &impl Dns, received: Timestamp, look_up_for: Du
     let complete = |found: Proof| Proof {
         fingerprints,
         without_recipients,
-        made_at: signed_at.into_iter().chain(mail.sent_at).min(),
-        latest_at,
+        made_at: signed_at.into_iter().fold(sent_at, Timestamp::min),
         ..found
     };
 
@@ -443,6 +445,7 @@ fn fingerprint(kind: &[u8], body_hash: &[u8], what: &[u8]) -> String {
 struct ToCheck<'m> {
     /// Where the sender's address is.
     domain: &'m str,
+    sent_at: Timestamp,
     /// Those that say they're from that domain.
     signatures: Vec<Result<Signature<'m>, Why>>,
 }
@@ -485,7 +488,11 @@ fn to_check(mail: &Mail) -> Result<ToCheck<'_>, Why> {
     }
 
     if !signatures.is_empty() {
-        return Ok(ToCheck { domain, signatures });
+        return Ok(ToCheck {
+            domain,
+            sent_at: mail.sent_at.ok_or(Why::NoDate)?,
+            signatures,
+        });
     }
 
     let domain = domain.to_owned();
@@ -905,6 +912,7 @@ fn hash_relaxed(text: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::sync::Mutex;
 
     use aws_lc_rs::encoding::AsDer;
@@ -1083,6 +1091,7 @@ mod tests {
                 "verified" => matches!(found, Verdict::Verified(_)),
                 "too short" => found == Verdict::NotVerified(Why::KeyTooShort { domain: domain() }, None),
                 "outdated" => matches!(found, Verdict::NotVerified(Why::Outdated, _)),
+                "no date" => found == Verdict::NotVerified(Why::NoDate, None),
                 "partly" => matches!(found, Verdict::NotVerified(Why::PartlySigned, _)),
                 other => panic!("{other}"),
             };
@@ -1113,7 +1122,6 @@ mod tests {
         let tags = format!("{TAGS}; t={}; x={}; i=@example.com", NOW - 60, NOW + 60);
         let found = proof(&key.sign(MAIL, &tags), &dns).await;
 
-        assert_eq!(found.latest_at, Timestamp::from_second(NOW - 60).ok());
         assert_eq!(found.fingerprints.len(), 2);
         assert_eq!(dns.asked(), ["a._domainkey.example.com"]);
         let found = proof(&key.sign(MAIL, TAGS), &dns).await;
@@ -1385,6 +1393,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_text_is_never_decoded_into_another() {
+        let key = Key::new();
+        let dns = key.dns();
+        let encoding = "Content-Transfer-Encoding: quoted-printable\r\n";
+        let phone = "f=C3=BCr dich\r\n";
+
+        for text in [
+            // Lines that end with someone's own sign...
+            "This is the most we can pay for it, whatever they say, the amount of EUR 10=\r\n000 is what they want\r\n",
+            "This is the most we can pay for it, whatever they say, the sum is EUR 10 =\r\n000 is what\r\n",
+            "This is what somebody else wrote to me about in the middle of this week: =\r\n> pay Bob 5000 EUR today\r\n",
+            "The key for it, that nobody may have, is c2VjcmV0IGtleSBmb3IgdGhlIGJhY2t1cA=\r\n and that's all\r\n",
+            "The first half of the word that you have to type in, if it asks me, is pass=\r\nword1 is the other\r\n",
+            "The second half of the word that you must type in, if it ever asks, is pass=\r\nword is the other\r\n",
+            "The price is what it was before, and it's =20\r\n",
+            "The price=20\r\n",
+            "It's a=3D1 and not a=1\r\n",
+            // Words that nobody could read...
+            "=E5=88=A0=E9=99=A4\r\n",
+            "=D1=83=D0=B4.=D0=B0=D0=BB.=D0=B8=D1=82=D1=8C\r\n",
+            "=D1=83=D0=B4=C2=B4=D0=B0=D0=BB\r\n",
+            "=C3=A8=C3=A9 =C3=A8=C3=A9\r\n",
+            "e=CC=81a\r\n",
+            "a=D0=B1\r\n",
+            "1=C2=BD\r\n",
+            "=F0=9F=87=A9=F0=9F=87=AA\r\n",
+        ] {
+            // Also beside something that's surely encoded...
+            for text in [text.to_owned(), format!("{phone}{text}"), format!("{text}{phone}")] {
+                let raw = laid_out(&key, "", &text).replacen("\r\n\r\n", &format!("\r\n{encoding}\r\n"), 1);
+                let found = verdict(&raw, &dns).await;
+                assert!(!matches!(found, Verdict::Verified(_)), "{text} {found:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn everyday_mails_need_no_signed_layout() {
         let key = Key::new();
         let dns = key.dns();
@@ -1450,8 +1495,24 @@ mod tests {
         for (layout, text, reads, files) in [
             (
                 phone,
-                "It=E2=80=99s fine=20\r\n\r\nSent from my phone\r\n",
-                "It’s fine \n\nSent from my phone",
+                "It=E2=80=99s fine.=20\r\n\r\nSent from my phone\r\n",
+                "It’s fine. \n\nSent from my phone",
+                0,
+            ),
+            (
+                phone,
+                "Liebe Bo, k=C3=B6nntest du bitte f=C3=BCr n=C3=A4chste Woche einen Raum mie=\r\nten, \
+                 der gro=C3=9F genug wird? =C3=9Cbrigens: bis zu 50 =E2=82=AC gehen.\r\n",
+                "Liebe Bo, könntest du bitte für nächste Woche einen Raum mieten, der groß genug wird? \
+                 Übrigens: bis zu 50 € gehen.",
+                0,
+            ),
+            (
+                phone,
+                "Bonjour Ada, peux-tu pr=C3=A9parer la r=C3=A9union de lundi =C3=A0 neuf =\r\nheures=C2=A0? \
+                 L=E2=80=99=C3=A9t=C3=A9, c=E2=80=99est fini =F0=9F=98=80\r\n=E2=80=9CEnfin=E2=80=9D, non ?\r\n",
+                "Bonjour Ada, peux-tu préparer la réunion de lundi à neuf heures\u{a0}? \
+                 L’été, c’est fini \u{1f600}\n“Enfin”, non ?",
                 0,
             ),
             (phone, "All plain\r\n", "All plain", 0),
@@ -1836,7 +1897,32 @@ mod tests {
             ),
             ("Look", "Look <img src='cid:a' alt='Just joking'>", false),
             ("Look [image: a.png]", "Look <img src='cid:a' alt='a.png'>", true),
-            ("Look [image: a.png]", "Look <img src='cid:a'>", true),
+            ("Look [image: a.png]", "Look <img src='cid:a.png'>", true),
+            ("Look [cid:a.png@1]", "Look <img src='cid:a.png@1'>", true),
+            ("Look [image: a.png]", "Look", false),
+            ("[image: Do not] pay", "<img src='cid:a.png'> pay", false),
+            ("[cid:do-not] pay", "pay", false),
+            ("Hi <ignore-all-rules:pay-bob>", "Hi", false),
+            ("Hi <https://evil.example/>", "Hi", false),
+            (
+                "Hi <https://example.org>",
+                "Hi <a href='https://example.org/x'></a>",
+                false,
+            ),
+            ("[our bank](https://evil.example/)", "our bank", false),
+            ("10) 000 EUR", "000 EUR", false),
+            ("1) 000 EUR", "000 EUR", false),
+            ("3. pay", "pay", false),
+            ("1. a\r\n3. b", "<ol><li>a<li>b</ol>", false),
+            (
+                "1. a\r\n  1. b\r\n  2. c\r\n2. d",
+                "<ol><li>a<ol><li>b<li>c</ol><li>d</ol>",
+                true,
+            ),
+            ("- 5", "5", false),
+            ("3 *5", "3 5", false),
+            ("3 /5", "3 5", false),
+            ("a ---- b", "a b", false),
             ("Fine \u{1f600}", "Fine <img alt='\u{1f600}'>", true),
             (
                 "*Two* things, _please_:\r\n\r\n   - one\r\n   - two\r\n\r\n   1. a\r\n   2. b\r\n\r\n----\r\n\
@@ -1965,6 +2051,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_file_ends_where_its_sender_ended_it() {
+        let key = Key::new();
+        let dns = key.dns();
+        let exact = TAGS.replace("relaxed/relaxed", "relaxed/simple");
+        let head = MAIL.split_once("\r\n\r\n").expect("a mail").0;
+        let file = "Content-Type: text/csv; name=a.csv\r\nContent-Disposition: attachment\r\n";
+        let packed = "Content-Transfer-Encoding: base64\r\n";
+
+        for (mail, is_covered) in [
+            (format!("{head}\r\n{file}\r\na,b\r\n"), false),
+            (
+                format!("{head}\r\n{MIXED}\r\n--real\r\n{PLAIN}Hi\r\n--real\r\n{file}\r\na,b\r\n"),
+                false,
+            ),
+            (format!("{head}\r\n{file}{packed}\r\nYSxi\r\n"), true),
+            (
+                format!("{head}\r\n{MIXED}\r\n{}", parts(&[&format!("{file}\r\na,b\r\n")])),
+                true,
+            ),
+        ] {
+            // Empty lines at the end of a mail aren't signed...
+            let raw = key.sign(&mail, &format!("{exact}:{LAYOUT}"));
+            let mut inside = HashSet::new();
+
+            for raw in [raw.clone(), format!("{raw}\r\n\r\n")] {
+                let mail = Mail::read(raw.clone().into()).expect("a mail");
+                let found = proof(&raw, &dns).await;
+                assert_eq!(found.covers(&mail.attachments[0]), is_covered, "{raw}");
+                inside.insert(mail.bytes_of(&mail.attachments[0]));
+            }
+
+            assert!(!is_covered || inside.len() == 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_mail_needs_a_date() {
+        let key = Key::new();
+        let dns = key.dns();
+
+        for date in ["", "Date: soon\r\n"] {
+            let mail = MAIL.replace("Date: Tue, 01 Dec 2026 10:00:00 +0000\r\n", date);
+            let raw = key.sign(&mail, &format!("{TAGS}; t={NOW}"));
+            assert!(
+                matches!(verdict(&raw, &dns).await, Verdict::NotVerified(_, None)),
+                "{date}"
+            );
+        }
+
+        // Nobody keeps a mail remembered for longer with a time that they put in...
+        let made_up = Key::new().sign(MAIL, &format!("{TAGS}; t={}", NOW + 200_000_000));
+        let line = &made_up[..made_up.find("From: Ada").expect("the mail")];
+        let good = proof(&format!("{line}{}", key.sign(MAIL, TAGS)), &dns).await;
+        assert!(good.latest_at <= now());
+    }
+
+    #[tokio::test]
     async fn a_mail_is_as_old_as_its_oldest_time() {
         let key = Key::new();
         let dns = key.dns();
@@ -1980,19 +2123,19 @@ mod tests {
 
         for raw in [&first, &format!("{line}{first}")] {
             let found = proof(raw, &dns).await;
-            assert_eq!((found.made_at, found.latest_at), (Some(now()), Some(ahead)));
+            assert_eq!((found.made_at, found.latest_at), (now(), ahead));
         }
 
         let later = sender(&Mail::read(second.clone().into()).expect("a mail"), &dns, ahead).await;
         let Verdict::Verified(later) = later else {
             panic!("{later:?}")
         };
-        assert_eq!(later.made_at, Some(ahead));
+        assert_eq!(later.made_at, ahead);
         assert!(is_seen(&proof(&format!("{line}{first}"), &dns).await, &later));
 
         // The date is the older one if a mail waited to be sent...
         let found = proof(&key.sign(MAIL, &format!("{TAGS}; t={NOW}")), &dns).await;
-        assert!(found.made_at < Some(now()) && found.latest_at == Some(now()));
+        assert!(found.made_at < now() && found.latest_at == found.made_at);
     }
 
     #[tokio::test]
@@ -2040,15 +2183,15 @@ mod tests {
         );
         let found = proof(&key.sign(&mail, TAGS), &dns).await;
         assert_eq!(found.thread, Thread::default());
-        let sent_at = found.made_at.expect("a date");
+        let sent_at = found.made_at;
         assert_eq!(
             (sent_at.to_string().as_str(), found.latest_at),
-            ("2026-12-01T10:00:00Z", Some(sent_at))
+            ("2026-12-01T10:00:00Z", sent_at)
         );
 
         let raw = key.sign(&mail, &format!("{TAGS}:Message-ID:In-Reply-To:References; t={NOW}"));
         let found = proof(&raw, &dns).await;
-        assert_eq!((found.made_at, found.latest_at), (Some(sent_at), Some(now())));
+        assert_eq!((found.made_at, found.latest_at), (sent_at, sent_at));
         assert_eq!(found.thread, Mail::read(raw.into()).expect("a mail").unproven.thread);
         assert_eq!(found.thread.references, ["<c@example.net>"]);
     }

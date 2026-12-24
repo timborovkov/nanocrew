@@ -1,67 +1,84 @@
 //! Text in quoted-printable whose own line in the head isn't signed.
 //!
-//! Phones send any text with a curly apostrophe or an emoji like that. Someone could also write `=C3=A9`
-//! as it is, and then claiming that it's encoded shows other words than theirs. So it only counts if it's
-//! written as programs do it, and if every word could be read before too: only what can't be written
-//! plainly may be encoded, and never whole words. Base64 has no such difference, because nobody can read
-//! any of it, so there it's never certain.
+//! Phones send any text with a curly apostrophe or an umlaut like that, as one line of the head says.
+//! Whoever passes a mail on can add that line to a text that was meant as it is. So a text only counts if
+//! it makes no difference which of both it was: decoded, it has the same words, numbers and signs in the
+//! same order, and only some letters are written properly.
+//!
+//! That's why so little may be encoded: letters with accents in a word whose other letters can be read
+//! anyway, and signs and faces that say nothing by themselves. Everything else is refused, however common
+//! it is, because decoding would show what nobody could read before (other scripts, fractions), or take
+//! something away that was there (`=20` after a price, `=3D`, a line break next to a number).
 
 use crate::services::hidden::has_hidden;
 
-/// The longest a line can be, and what it at least has before a program breaks it.
+/// How long programs make a line at most, with the `=` at its end that says it goes on. Some rather break
+/// it between two words, and then it's shorter.
 const MAX_LINE: usize = 76;
-const MIN_BROKEN: usize = 60;
+const MIN_LINE: usize = 70;
 
-/// How many encoded letters may be next to each other. Two are enough for `ß` after `ö` or a flag. More
-/// could be a word that whoever wrote it couldn't read.
+/// How many encoded letters may be next to each other, such as in `größer` or `créée`.
 const MAX_LETTERS: usize = 2;
 
-/// What it says, if it can't be anything but quoted-printable.
+/// What it says, if that's the same whether it's encoded or not.
 pub(super) fn certain_text(body: &[u8]) -> Option<String> {
+    let body = std::str::from_utf8(body).ok().filter(|body| body.is_ascii())?;
+    let body = body.strip_suffix("\r\n").unwrap_or(body);
+    let mut lines = body.split("\r\n").peekable();
     let mut text = Vec::with_capacity(body.len());
-    let mut is_certain = false;
-    let body = body.strip_suffix(b"\r\n").unwrap_or(body);
+    // Where the line began that goes on, before any breaks...
+    let mut start_of_line = 0;
+    let mut is_broken = false;
 
-    for line in body.split(|byte| *byte == b'\n') {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let goes_on = line.ends_with(b"=");
-
-        if line.len() > MAX_LINE || goes_on && line.len() < MIN_BROKEN || line.ends_with(b" ") || line.ends_with(b"\t")
-        {
+    while let Some(line) = lines.next() {
+        if line.len() > MAX_LINE || line.ends_with([' ', '\t']) {
             return None;
         }
 
-        is_certain |= decode(line.strip_suffix(b"=").unwrap_or(line), &mut text)? || goes_on;
+        match line.strip_suffix('=') {
+            Some(start) => {
+                if !goes_on(start, lines.peek()?) {
+                    return None;
+                }
 
-        if !goes_on {
-            text.extend_from_slice(b"\r\n");
+                decode(start, &mut text)?;
+                is_broken = true;
+            }
+            None => {
+                // After the end of a sentence nobody means a number by it...
+                let is_space = line
+                    .strip_suffix("=20")
+                    .filter(|line| line.ends_with(['.', ',', '!', '?']));
+                decode(is_space.unwrap_or(line), &mut text)?;
+                text.extend_from_slice(if is_space.is_some() { b" \r\n" } else { b"\r\n" });
+
+                // Only what's encoded in it shows that its breaks aren't someone's own signs...
+                if is_broken && text[start_of_line..].is_ascii() {
+                    return None;
+                }
+
+                (start_of_line, is_broken) = (text.len(), false);
+            }
         }
     }
 
     let text = String::from_utf8(text).ok()?;
 
-    (is_certain && !has_hidden(&text.replace("\r\n", "\n")) && has_no_encoded_words(&text)).then_some(text)
+    (!text.is_ascii() && !has_hidden(&text.replace("\r\n", "\n")) && reads_the_same(&text)).then_some(text)
 }
 
-/// Returns whether it has a letter or sign that has to be encoded. None if something is encoded that no
-/// program would.
-fn decode(line: &[u8], text: &mut Vec<u8>) -> Option<bool> {
-    let start = text.len();
-    let mut has_needed = false;
-    let mut at = 0;
+/// Only what isn't ASCII may be encoded. Nothing is lost if anything else isn't.
+fn decode(line: &str, text: &mut Vec<u8>) -> Option<()> {
+    let mut rest = line.as_bytes();
 
-    while let Some(&byte) = line.get(at) {
+    while let Some((&byte, after)) = rest.split_first() {
         if byte != b'=' {
-            if !byte.is_ascii() {
-                return None;
-            }
-
             text.push(byte);
-            at += 1;
+            rest = after;
             continue;
         }
 
-        let digits = line.get(at + 1..at + 3)?;
+        let (digits, after) = after.split_at_checked(2)?;
 
         // Programs write them in capitals...
         if digits.iter().any(u8::is_ascii_lowercase) {
@@ -69,38 +86,104 @@ fn decode(line: &[u8], text: &mut Vec<u8>) -> Option<bool> {
         }
 
         let byte = u8::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()?;
-        at += 3;
 
-        let is_first = text.len() == start;
-        let is_usual = match byte {
-            b'=' => true,
-            b' ' | b'\t' => at == line.len(),
-            // Old servers change a line that begins with these...
-            b'.' | b'F' => is_first,
-            _ => !byte.is_ascii(),
-        };
-
-        if !is_usual {
+        if byte.is_ascii() {
             return None;
         }
 
-        has_needed |= !byte.is_ascii();
         text.push(byte);
+        rest = after;
     }
 
-    Some(has_needed)
+    Some(())
 }
 
-fn has_no_encoded_words(text: &str) -> bool {
-    // Flags are made of letters too...
-    let is_letter =
-        |char: char| !char.is_ascii() && (char.is_alphanumeric() || matches!(char, '\u{1f1e6}'..='\u{1f1ff}'));
-    let mut in_row = 0;
+/// Whether a line that ends with `=` goes on in the next one, in a way that only a program breaks it, and
+/// that joins nothing but words.
+fn goes_on(start: &str, next: &str) -> bool {
+    let next = next.strip_suffix('=').unwrap_or(next);
+    let first = next.split(' ').next().unwrap_or_default();
+    let length = start.len() + 1;
 
-    text.chars().all(|char| {
-        in_row = if is_letter(char) { in_row + 1 } else { 0 };
-        in_row <= MAX_LETTERS
-    })
+    // Between two words...
+    if let Some(start) = start.strip_suffix(' ') {
+        return length + first.len() >= MIN_LINE && is_words(last_word(start)) && is_words(first);
+    }
+
+    // Or because there's no room for another letter, which takes more of it if it's encoded...
+    let has_no_room = length == MAX_LINE || next.starts_with('=') && length > MAX_LINE - 6;
+
+    has_no_room && is_words(last_word(start)) && (first.is_empty() && next.starts_with(' ') || is_words(first))
+}
+
+fn last_word(text: &str) -> &str {
+    text.rsplit(' ').next().unwrap_or_default()
+}
+
+/// Whether it's one or more words with nothing else than common signs around them. Neither a number, a key,
+/// a link nor a mark at the start of a line counts.
+fn is_words(text: &str) -> bool {
+    let mut has_letter = false;
+    let mut was_small = false;
+    let mut chars = text.chars();
+
+    while let Some(char) = chars.next() {
+        match char {
+            '=' => {
+                // What it stands for is checked later...
+                chars.nth(1);
+                has_letter = true;
+                was_small = false;
+            }
+            'a'..='z' => (has_letter, was_small) = (true, true),
+            // As in most keys...
+            'A'..='Z' if was_small => return false,
+            'A'..='Z' => has_letter = true,
+            '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' | '(' | ')' => was_small = false,
+            _ => return false,
+        }
+    }
+
+    has_letter
+}
+
+/// Whether everything that was encoded could be read before, or says nothing by itself.
+fn reads_the_same(text: &str) -> bool {
+    let is_known = |char: char| char.is_ascii() || is_accented(char) || is_common_sign(char);
+
+    text.chars().all(is_known)
+        && text
+            .split(|char: char| !char.is_ascii_alphabetic() && !is_accented(char))
+            .all(is_readable)
+}
+
+/// Whether a word can be read although some of its letters are encoded.
+fn is_readable(word: &str) -> bool {
+    // These are words, and can't be a part of any others...
+    if ["à", "À", "è", "È", "é", "É"].contains(&word) {
+        return true;
+    }
+
+    word.is_empty()
+        || word.contains(|char: char| char.is_ascii())
+            && word
+                .split(|char: char| char.is_ascii())
+                .all(|encoded| encoded.chars().count() <= MAX_LETTERS)
+}
+
+/// A Latin letter with an accent, or one like `ß` and `œ`.
+fn is_accented(char: char) -> bool {
+    matches!(char, 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ſ' | 'Ș'..='ț' | 'ẞ')
+}
+
+fn is_common_sign(char: char) -> bool {
+    // Spaces that keep a line together, quotes, dashes and a few more...
+    matches!(
+        char,
+        '\u{a0}' | '\u{202f}' | '«' | '»' | '‹' | '›' | '‘'..='‟' | '–' | '—' | '…' | '•' | '€' | '£' | '§' | '°'
+    )
+    // And the most common faces and hands...
+        || matches!(char, '\u{1f600}'..='\u{1f64f}' | '\u{1f440}'..='\u{1f450}' | '\u{2764}' | '\u{fe0f}')
 }
 
 #[cfg(test)]
@@ -108,47 +191,66 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_what_programs_write_is_certain() {
-        let long = "a word ".repeat(9);
-
+    fn only_letters_are_written_another_way() {
         for (body, expected) in [
-            (
-                "It=E2=80=99s fine =F0=9F=98=80\r\n",
-                "It’s fine \u{1f600}\r\n".to_owned(),
-            ),
-            (
-                "Gr=C3=B6=C3=9Fe, 1 =3D 1=20\r\nAda",
-                "Größe, 1 = 1 \r\nAda\r\n".to_owned(),
-            ),
-            (
-                &format!("{long}and=\r\n one more\r\n"),
-                format!("{long}and one more\r\n"),
-            ),
+            ("It=E2=80=99s fine =F0=9F=98=80\r\n", "It’s fine \u{1f600}\r\n"),
+            ("Gr=C3=B6=C3=9Fe,=20\r\nAda", "Größe, \r\nAda\r\n"),
+            ("=C3=9Cber 5=E2=80=9310=C2=A0=E2=82=AC\r\n", "Über 5–10\u{a0}€\r\n"),
         ] {
-            assert_eq!(certain_text(body.as_bytes()), Some(expected), "{body}");
+            assert_eq!(certain_text(body.as_bytes()).as_deref(), Some(expected), "{body}");
         }
 
         for body in [
-            // Someone's own signs...
-            "a =3D b\r\n",
-            "if a =\r\nb\r\n",
-            "a=b, =E2=80=99\r\n",
+            // Nothing is encoded...
+            "",
+            "Hi\r\n",
+            "a = b\r\n",
+            // No program writes it like that...
             "=e2=80=99\r\n",
-            // Letters that need no sign, or a line break...
-            "=E2=80=99 =44=65=6C=65=74=65\r\n",
-            "=E2=80=99=0D=0A> \r\n",
-            // Whole words, in any letters, and what can't be seen...
-            "What is =D0=A3=D0=B4=D0=B0=D0=BB=D0=B8?\r\n",
-            "=EF=BD=84=EF=BD=85=EF=BD=8C\r\n",
-            "=F0=9F=87=A9=F0=9F=87=AA=F0=9F=87=AB\r\n",
-            "Hi=E2=80=AE there\r\n",
-            // Another encoding...
             "Gr=FC=DFe\r\n",
             "Grüße =E2=80=99\r\n",
             "It=E2=80=99s \r\nfine\r\n",
-            "",
+            "It=E2=80=99s=\r\n",
+            "It=E2=80=99s =4\r\n",
+            // Letters and line breaks that need no sign...
+            "=E2=80=99 =44=65=6C=65=74=65\r\n",
+            "=E2=80=99=0D=0A> \r\n",
+            // What can't be seen...
+            "Hi=E2=80=AE there\r\n",
         ] {
             assert_eq!(certain_text(body.as_bytes()), None, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_long_line_only_goes_on_between_words() {
+        let line = |end: &str| format!("{}{end}", &"a ab".repeat(20)[..MAX_LINE - end.len()]);
+
+        for (end, next, goes_on) in [
+            (" mie=", "ten, bitte", true),
+            (" mieten=", " und", true),
+            (" gro=", "=C3=9F", true),
+            (" und =", "dann", true),
+            (" (und =", "\"dann\"", true),
+            (" EUR 10=", "000", false),
+            (" EUR 10 =", "000", false),
+            (" EUR =", "10", false),
+            (" und =", "> dann", false),
+            (" und =", "- 5", false),
+            (" und  =", "dann", false),
+            (" und =", " dann", false),
+            (" aGVsbG=", " und", false),
+            (" a/b=", "c", false),
+            (" =", "", false),
+        ] {
+            let text = format!("{}\r\n{next} =C3=BCb\r\n", line(end));
+            assert_eq!(certain_text(text.as_bytes()).is_some(), goes_on, "{text}");
+        }
+
+        // Someone's own line is shorter, or happens to be as long...
+        for length in [30, 60, 74] {
+            let text = format!("{}mie=\r\nten f=C3=BCr\r\n", &" a".repeat(40)[..length - 4]);
+            assert_eq!(certain_text(text.as_bytes()), None, "{text}");
         }
     }
 }

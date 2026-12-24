@@ -2,20 +2,26 @@
 //!
 //! Mail programs write both from the same words, but mark a few things in the plain one that HTML has
 //! other ways for: `*bold*`, `> ` before a quote, `- ` or `1. ` before what's in a list, and a link's
-//! target after its words, as in `[words](target)` too. Only those may be there in addition. It never goes the other way: nothing in
-//! the HTML may be missing in the plain text, because nobody would see it.
+//! target after its words, as in `[words](target)` too. Only those may be there in addition, and only where
+//! they say nothing new: a link or a picture has to be somewhere in the HTML, and a number has to count.
+//! It never goes the other way: nothing in the HTML may be missing in the plain text, because nobody would
+//! see it.
 
 use laravel::http::client::reqwest::Url;
 
 /// The longest link or description of a picture that counts as one.
 const MAX_LONG: usize = 2_100;
 
-/// `html` is what `page_text::read_plainly` makes of it.
-pub(super) fn say_the_same(plain: &str, html: &str) -> bool {
+/// `html` is what `page_text::read_plainly` makes of `source`.
+pub(super) fn say_the_same(plain: &str, html: &str, source: &str) -> bool {
+    // Links are written with it there...
+    let source = source.replace("&amp;", "&");
     let mut wanted = pieces(html).peekable();
 
     for piece in pieces(plain) {
-        if wanted.next_if(|wanted| wanted.what == piece.what).is_none() && !piece.is_added {
+        if wanted.next_if(|wanted| wanted.what == piece.what).is_none()
+            && !(piece.is_added && piece.what.is_known_to(&source))
+        {
             return false;
         }
     }
@@ -40,11 +46,39 @@ enum What {
     Picture(String),
 }
 
+impl What {
+    /// Whether HTML has this link or picture as a whole. Marks aren't there, and say nothing.
+    fn is_known_to(&self, source: &str) -> bool {
+        let whole = match self {
+            Self::Word(_) | Self::Sign(_) => return true,
+            Self::Link(to) if !is_link(to) => return false,
+            Self::Link(to) => to.strip_suffix('/').unwrap_or(to),
+            Self::Picture(says) => says,
+        };
+
+        !whole.is_empty()
+            && source.match_indices(whole).any(|(at, _)| {
+                let is_end = |char: char| char.is_whitespace() || matches!(char, '"' | '\'' | '<' | '>');
+                let after = &source[at + whole.len()..];
+                let after = after.strip_prefix('/').unwrap_or(after);
+
+                (after.is_empty() || after.starts_with(is_end))
+                    && source[..at].ends_with(|char: char| is_end(char) || matches!(char, '=' | ':'))
+            })
+    }
+}
+
+fn is_link(to: &str) -> bool {
+    to.starts_with("https://") || to.starts_with("http://") || to.contains('@') && !to.contains(':')
+}
+
 fn pieces(text: &str) -> impl Iterator<Item = Piece> {
     let mut at = 0;
     // Whether nothing but spaces and marks came before it in its line...
     let mut is_first = true;
     let mut is_after_number = false;
+    // The last numbers of the lists it's in...
+    let mut numbers: Vec<u32> = Vec::new();
     // Where the words of a link with brackets end, and where its target does...
     let mut link: Option<(usize, usize)> = None;
 
@@ -88,20 +122,21 @@ fn pieces(text: &str) -> impl Iterator<Item = Piece> {
             let is_added = match &what {
                 What::Link(_) | What::Picture(_) => true,
                 What::Word(word) => {
-                    is_number = is_first && word.len() <= 3 && word.bytes().all(|byte| byte.is_ascii_digit());
+                    is_number = is_first
+                        && after
+                            .strip_prefix(['.', ')'])
+                            .is_some_and(|after| is_before_words(after) && counts(&mut numbers, word));
                     is_number
-                        && after.starts_with(['.', ')'])
-                        && after[1..].chars().next().is_none_or(char::is_whitespace)
                 }
                 What::Sign('.' | ')') if is_after_number => is_before_space,
                 What::Sign('>') if is_first => {
                     is_mark = true;
                     true
                 }
-                What::Sign('-' | '*' | '•' | '·') if is_first && is_before_space => true,
+                What::Sign('-' | '*' | '•' | '·') if is_first && is_before_space => is_before_words(after),
                 // A line made of them...
-                What::Sign(char @ ('-' | '=' | '_' | '*')) if is_in_row(&text[..at], after, *char) => true,
-                What::Sign('*' | '_' | '/') => {
+                What::Sign('-' | '=' | '_' | '*') if is_ruler(&text[..at], rest) => true,
+                What::Sign(char @ ('*' | '_' | '/')) if has_another(&text[..at], after, *char) => {
                     let is_word = |char: Option<char>| char.is_some_and(char::is_alphanumeric);
                     let is_gap = |char: Option<char>| char.is_none_or(char::is_whitespace);
                     let next = after.chars().next();
@@ -168,11 +203,8 @@ fn bracketed_link(rest: &str) -> Option<(usize, usize)> {
     let words = 1 + rest[1..rest.floor_char_boundary(MAX_LONG)].find(is_other)?;
     let to = rest[words..].strip_prefix("](")?;
     let end = to[..to.floor_char_boundary(MAX_LONG)].find(|char: char| char == ')' || char.is_whitespace())?;
-    let is_link = ["https://", "http://", "mailto:"]
-        .iter()
-        .any(|scheme| to.starts_with(scheme));
 
-    (is_link && to[end..].starts_with(')')).then_some((words, words + 2 + end))
+    (is_link(&target(&to[..end])) && to[end..].starts_with(')')).then_some((words, words + 2 + end))
 }
 
 fn target(to: &str) -> String {
@@ -181,15 +213,54 @@ fn target(to: &str) -> String {
     Url::parse(to).map_or_else(|_| to.to_owned(), String::from)
 }
 
-/// Whether it's one of at least three that are next to each other.
-fn is_in_row(before: &str, after: &str, sign: char) -> bool {
-    let is = |char: Option<char>| char == Some(sign);
-    let mut back = before.chars().rev();
-    let mut ahead = after.chars();
-    let (last, one_before) = (is(back.next()), is(back.next()));
-    let (next, one_after) = (is(ahead.next()), is(ahead.next()));
+/// Whether something else than a number comes next in its line. Before one, a mark could be a part of it.
+fn is_before_words(after: &str) -> bool {
+    let line = after.split('\n').next().unwrap_or_default();
 
-    last && (one_before || next) || next && one_after
+    after.chars().next().is_none_or(char::is_whitespace)
+        && !line.trim_start().starts_with(|char: char| char.is_numeric())
+}
+
+/// Whether a list goes on with this number, or a new one begins.
+fn counts(numbers: &mut Vec<u32>, word: &str) -> bool {
+    let Some(number) = word.parse::<u32>().ok().filter(|number| *number < 1_000) else {
+        return false;
+    };
+
+    if number == 1 {
+        numbers.push(1);
+        return true;
+    }
+
+    // Lists within that one are over then...
+    match numbers.iter().rposition(|last| last + 1 == number) {
+        Some(at) => {
+            numbers.truncate(at);
+            numbers.push(number);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Whether its line has nothing else than at least three of the same sign.
+fn is_ruler(before: &str, rest: &str) -> bool {
+    let start = before.rsplit('\n').next().unwrap_or_default();
+    let start = start.trim_start_matches(|char: char| char == '>' || char.is_whitespace());
+    let end = rest.split('\n').next().unwrap_or_default().trim_end();
+    let sign = rest.chars().next();
+
+    start.len() + end.len() >= 3 && start.chars().chain(end.chars()).all(|char| Some(char) == sign)
+}
+
+/// Whether the same sign is in its line once more. Both together are around words.
+fn has_another(before: &str, after: &str, sign: char) -> bool {
+    before
+        .chars()
+        .rev()
+        .take_while(|char| *char != '\n')
+        .any(|char| char == sign)
+        || after.chars().take_while(|char| *char != '\n').any(|char| char == sign)
 }
 
 fn is_invisible(char: char) -> bool {

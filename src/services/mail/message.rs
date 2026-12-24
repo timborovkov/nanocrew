@@ -103,6 +103,8 @@ pub struct Attachment {
     /// Whether it's written down in a way that lets spaces in it change without anyone noticing, see
     /// `Proof::covers`.
     pub(super) has_loose_spaces: bool,
+    /// Whether empty lines could be added to it, because nothing says where it ends.
+    pub(super) has_open_end: bool,
     part: PartId,
 }
 
@@ -750,6 +752,7 @@ fn attachments(message: &Message) -> Vec<Attachment> {
                     None => part.content_id().is_some(),
                 },
                 has_loose_spaces: has_loose_spaces(&part),
+                has_open_end: has_open_end(message, &part),
                 part: part.id(),
             }
         })
@@ -765,6 +768,15 @@ fn has_loose_spaces(part: &MessagePart) -> bool {
         Encoding::QuotedPrintable => part.raw_body().iter().any(|byte| matches!(byte, b' ' | b'\t')),
         Encoding::None => true,
     }
+}
+
+/// Empty lines at the end of a mail aren't signed. Only a line between parts can end a file before them,
+/// unless they mean nothing in it.
+fn has_open_end(message: &Message, part: &MessagePart) -> bool {
+    let end = part.raw_body().as_ptr_range().end as usize - message.raw().as_ptr() as usize;
+    let after = message.raw().get(end..).unwrap_or_default().trim_ascii_start();
+
+    part.encoding() != Encoding::Base64 && !after.starts_with(b"--")
 }
 
 fn content<'m>(part: &MessagePart<'m>) -> std::borrow::Cow<'m, [u8]> {
