@@ -1,29 +1,31 @@
 import { useHttp, usePage } from '@inertiajs/react';
-import { FileUpIcon } from 'lucide-react';
+import { FileUpIcon, FolderUpIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { ChangeEvent, FormEvent, ReactNode } from 'react';
 
 import Field from '@/components/Field';
 import CopyPrompt from '@/components/imports/CopyPrompt';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { refuseFiles } from '@/lib/imports';
-import type { ImportPreview } from '@/lib/imports';
+import { pack, pickFiles, refuseFolder } from '@/lib/folders';
+import { explainUnread, refuseFiles } from '@/lib/imports';
+import type { ImportPreview, Source } from '@/lib/imports';
 import type { SharedProps } from '@/lib/types';
 
 interface Props {
+    source: Source;
     prompt: string;
     onRead: (files: File[], preview: ImportPreview) => void;
 }
 
 /** How to get the setup out of another app, and where it goes in. */
-export default function ImportSource({ prompt, onRead }: Props) {
+export default function ImportSource({ source, prompt, onRead }: Props) {
     const { space } = usePage<SharedProps>().props;
-    const [pasting, setPasting] = useState(false);
     const [problem, setProblem] = useState<string>();
-    const form = useHttp<{ space_id: number; files: File[] }, ImportPreview>({
+    const form = useHttp<{ space_id: number; from: Source; files: File[] }, ImportPreview>({
         space_id: space.id,
+        from: source,
         files: [],
     });
     const errors: Partial<Record<string, string>> = form.errors;
@@ -36,55 +38,205 @@ export default function ImportSource({ prompt, onRead }: Props) {
             return;
         }
 
-        form.transform(() => ({ space_id: space.id, files }));
+        form.transform(() => ({ space_id: space.id, from: source, files }));
         form.post('/import/preview', {
             onSuccess: (preview) => onRead(files, preview),
-        }).catch(() => setProblem('That didn’t work. Check your connection and try again.'));
+        }).catch((error: unknown) => setProblem(explainUnread(error)));
     }
+
+    const ways = { processing: form.processing, onRead: read, onProblem: setProblem };
 
     return (
         <ol className="space-y-8">
-            <li className="space-y-3">
-                <h2 className="text-body-lg font-medium">1. Ask one of your bots</h2>
-                <p className="text-body text-muted-foreground">
-                    Copy this prompt and send it to any of your Grok Bots. It asks the others and
-                    writes everything into one .zip, without passwords or keys.
-                </p>
-                <CopyPrompt prompt={prompt} />
-            </li>
-            <li className="space-y-3">
-                <h2 className="text-body-lg font-medium">2. Bring what it made</h2>
-                <p className="text-body text-muted-foreground">
-                    You see everything that’s in it first. Nothing is made before you say so.
-                </p>
-                {pasting ? (
-                    <Paste processing={form.processing} onRead={read} />
-                ) : (
-                    <ChooseFiles processing={form.processing} onRead={read} />
-                )}
+            {source === 'grok_bot' && (
+                <>
+                    <Step title="1. Ask one of your bots">
+                        <Note>
+                            Copy this prompt and send it to any of your Grok Bots. It asks the
+                            others and writes everything into one .zip, without passwords or keys.
+                        </Note>
+                        <CopyPrompt prompt={prompt} />
+                    </Step>
+                    <Step title="2. Bring what it made">
+                        <Note>{NOTHING_YET}</Note>
+                        <FilesOrText {...ways} />
+                    </Step>
+                </>
+            )}
+            {(source === 'openclaw' || source === 'hermes') && (
+                <Homes key={source} source={source} {...ways} />
+            )}
+            <li className="list-none empty:hidden">
                 <Problem text={problem ?? Object.values(errors)[0]} />
-                <div>
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        className="-ml-2.5"
-                        onClick={() => setPasting(!pasting)}
-                    >
-                        {pasting ? 'Choose files instead' : 'Paste its reply instead'}
-                    </Button>
-                </div>
             </li>
         </ol>
     );
 }
 
-interface ReadProps {
+const NOTHING_YET = 'You see everything that’s in it first. Nothing is made before you say so.';
+
+function Step({ title, children }: { title: string; children: ReactNode }) {
+    return (
+        <li className="space-y-3">
+            <h2 className="text-body-lg font-medium">{title}</h2>
+            {children}
+        </li>
+    );
+}
+
+function Note({ children }: { children: ReactNode }) {
+    return <p className="text-body text-muted-foreground">{children}</p>;
+}
+
+interface WayProps {
     processing: boolean;
     onRead: (files: File[]) => void;
 }
 
-function ChooseFiles({ processing, onRead }: ReadProps) {
+interface HomesProps extends WayProps {
+    source: 'openclaw' | 'hermes';
+    onProblem: (problem: string | undefined) => void;
+}
+
+const HOMES = {
+    openclaw: { name: 'OpenClaw', folder: '.openclaw' },
+    hermes: { name: 'Hermes', folder: '.hermes' },
+};
+
+function Homes({ source, processing, onRead, onProblem }: HomesProps) {
+    const { name, folder } = HOMES[source];
+    const [packing, setPacking] = useState(false);
+    const isBusy = processing || packing;
+
+    async function choose(files: File[]) {
+        if (files.length === 0) {
+            return;
+        }
+
+        const picked = pickFiles(
+            files.map((file) => ({ path: file.webkitRelativePath || file.name, file })),
+        );
+        const refused = refuseFolder(picked, source);
+        onProblem(refused);
+
+        if (refused) {
+            return;
+        }
+
+        setPacking(true);
+
+        try {
+            onRead([await pack(picked)]);
+        } catch {
+            onProblem('Your browser couldn’t read that folder. Try again.');
+        } finally {
+            setPacking(false);
+        }
+    }
+
+    return (
+        <>
+            {source === 'openclaw' && (
+                <Step title="1. Save its routines">
+                    <Note>
+                        OpenClaw keeps them where Nanocrew can’t read them. If you have any, run
+                        this first. It writes them into the folder.
+                    </Note>
+                    <pre
+                        tabIndex={0}
+                        aria-label="Command"
+                        className="overflow-x-auto rounded-lg border p-4 font-mono text-body-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                    >
+                        {'openclaw automations list --all --json > ~/.openclaw/automations.json'}
+                    </pre>
+                </Step>
+            )}
+            <Step title={source === 'openclaw' ? '2. Choose its folder' : 'Choose its folder'}>
+                <Note>
+                    It’s {folder} in your home folder. On a Mac, press Cmd, Shift and the full stop
+                    to see it. Only instructions, memory, skills and routines are sent. Files with
+                    keys and your chats stay on your computer.
+                </Note>
+                <Note>{NOTHING_YET}</Note>
+                <div className="flex flex-wrap items-center gap-2">
+                    <Pick
+                        folder
+                        label={`The ${name} folder`}
+                        processing={isBusy}
+                        onPick={(files) => void choose(files)}
+                    >
+                        <FolderUpIcon />
+                        {isBusy ? 'Reading' : 'Choose the folder'}
+                    </Pick>
+                    <Pick
+                        isSecond
+                        accept=".zip,.gz,.tgz,.md"
+                        label={`A backup of ${name}`}
+                        processing={isBusy}
+                        onPick={onRead}
+                    >
+                        Use a backup instead
+                    </Pick>
+                </div>
+                <p className="text-body-sm text-muted-foreground">
+                    A backup can be a .zip or .tar.gz of up to 10 MB. If yours is larger, unpack it
+                    and choose the folder.
+                </p>
+            </Step>
+        </>
+    );
+}
+
+function FilesOrText({ processing, onRead }: WayProps) {
+    const [pasting, setPasting] = useState(false);
+
+    return (
+        <>
+            {pasting ? (
+                <Paste processing={processing} onRead={onRead} />
+            ) : (
+                <Pick
+                    accept=".zip,.json,.md,.txt"
+                    label="Files to import"
+                    processing={processing}
+                    onPick={onRead}
+                >
+                    <FileUpIcon />
+                    {processing ? 'Reading' : 'Choose the .zip or the files'}
+                </Pick>
+            )}
+            <div>
+                <Button
+                    type="button"
+                    variant="ghost"
+                    className="-ml-2.5"
+                    onClick={() => setPasting(!pasting)}
+                >
+                    {pasting ? 'Choose files instead' : 'Paste its reply instead'}
+                </Button>
+            </div>
+        </>
+    );
+}
+
+interface PickProps {
+    label: string;
+    processing: boolean;
+    folder?: boolean;
+    isSecond?: boolean;
+    accept?: string;
+    children: ReactNode;
+    onPick: (files: File[]) => void;
+}
+
+function Pick({ label, processing, folder, isSecond, accept, children, onPick }: PickProps) {
     const input = useRef<HTMLInputElement>(null);
+
+    function pick(event: ChangeEvent<HTMLInputElement>) {
+        onPick([...(event.target.files ?? [])]);
+        // Choosing the same file again should count as a change...
+        event.target.value = '';
+    }
 
     return (
         <>
@@ -92,24 +244,25 @@ function ChooseFiles({ processing, onRead }: ReadProps) {
                 ref={input}
                 type="file"
                 multiple
-                accept=".zip,.json,.md,.txt"
-                aria-label="Files to import"
+                webkitdirectory={folder ? '' : undefined}
+                accept={accept}
+                aria-label={label}
                 className="hidden"
-                onChange={(event) => {
-                    onRead([...(event.target.files ?? [])]);
-                    // Choosing the same file again should count as a change...
-                    event.target.value = '';
-                }}
+                onChange={pick}
             />
-            <Button size="lg" disabled={processing} onClick={() => input.current?.click()}>
-                <FileUpIcon />
-                {processing ? 'Reading' : 'Choose the .zip or the files'}
+            <Button
+                size="lg"
+                variant={isSecond ? 'ghost' : 'default'}
+                disabled={processing}
+                onClick={() => input.current?.click()}
+            >
+                {children}
             </Button>
         </>
     );
 }
 
-function Paste({ processing, onRead }: ReadProps) {
+function Paste({ processing, onRead }: WayProps) {
     const [text, setText] = useState('');
 
     function read(event: FormEvent) {
@@ -119,7 +272,10 @@ function Paste({ processing, onRead }: ReadProps) {
 
     return (
         <form onSubmit={read} className="space-y-3">
-            <Field label="The bot’s reply" hint="All of it. Text around it doesn’t matter.">
+            <Field
+                label="Its reply"
+                hint="All of it. Text around it doesn’t matter, and several replies can follow each other."
+            >
                 {(control) => (
                     <Textarea
                         {...control}

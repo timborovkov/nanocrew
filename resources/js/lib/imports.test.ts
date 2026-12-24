@@ -5,6 +5,7 @@ import {
     choose,
     chooseAll,
     explainFailure,
+    explainUnread,
     listChosen,
     memorySize,
     refuseFiles,
@@ -98,6 +99,9 @@ describe('failures', () => {
         expect(explainFailure(answer(500))).toContain('on the server');
         expect(explainFailure(answer(404))).toContain('space');
         expect(explainFailure(answer(422))).toBeUndefined();
+        expect(explainUnread(answer(422))).toBeUndefined();
+        expect(explainUnread(answer(429))).toContain('a minute');
+        expect(explainUnread(new TypeError('offline'))).toContain('connection');
     });
 });
 

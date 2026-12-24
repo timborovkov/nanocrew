@@ -4,6 +4,7 @@
 
 mod documents;
 pub mod grok_bot;
+mod homes;
 mod raw;
 mod schedules;
 mod secrets;
@@ -12,9 +13,10 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::time::{Duration, Instant};
 
+use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub use self::documents::MAX_BYTES;
@@ -43,13 +45,36 @@ const MAX_INSTRUCTION: usize = 10_000;
 /// How much a text about what's left to do quotes.
 const MAX_QUOTE: usize = 300;
 
-const NOTHING: &str =
-    "There are no bots in this. Send the prompt to one of your bots, then use the file or reply you get back.";
 const TOO_SLOW: &str = "This import takes too long to read. Import it in parts.";
 const TOO_MANY: &str = "An import can have up to 100 bots and 100 groups. Import them in parts.";
 
 /// How long reading one may take. It's far more than any real one needs.
 const MAX_TIME: Duration = Duration::from_secs(30);
+
+/// The app an import is from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    GrokBot,
+    Openclaw,
+    Hermes,
+}
+
+impl Source {
+    /// What's said about an import with nobody in it.
+    fn nothing(self) -> &'static str {
+        match self {
+            Self::GrokBot => {
+                "There are no bots in this. Send the prompt to one of your bots, then use the file or reply you get back."
+            }
+            Self::Openclaw => {
+                "There’s no OpenClaw agent in this. Choose the .openclaw folder, or an agent’s workspace, which has a \
+                 SOUL.md."
+            }
+            Self::Hermes => "There’s no Hermes agent in this. Choose the .hermes folder, which has a SOUL.md.",
+        }
+    }
+}
 
 /// A file as someone sent it.
 pub struct File {
@@ -143,8 +168,68 @@ impl Found {
 }
 
 /// Read everything someone sent, or say what's wrong with it. Times are in their timezone.
-pub fn read(files: &[File], zone: &TimeZone, now: Timestamp) -> Result<Found, &'static str> {
+pub fn read(files: &[File], from: Source, zone: &TimeZone, now: Timestamp) -> Result<Found, &'static str> {
     let until = Instant::now() + MAX_TIME;
+    let all = match from {
+        Source::GrokBot => exported(files, until)?,
+        Source::Openclaw | Source::Hermes => {
+            let (bots, skipped) = homes::read(files, from, until)?;
+
+            Everything {
+                bots,
+                skipped,
+                ..Everything::default()
+            }
+        }
+    };
+
+    if all.bots.is_empty() {
+        let why = all.skipped.iter().map(|file| file.reason);
+
+        return Err(why
+            .into_iter()
+            .find(|reason| *reason != documents::NOTHING)
+            .unwrap_or(from.nothing()));
+    }
+
+    let mut cleaner = Cleaner::new(until);
+    let groups = place(&all.groups, &all.bots, &mut cleaner);
+    let long = std::mem::take(&mut cleaner.cut).into_iter().map(|name| Skipped {
+        name,
+        reason: "It’s too long, so its end is missing.",
+    });
+    let skipped = skipped(all.skipped.into_iter().chain(long).collect(), &mut cleaner);
+    let secrets = std::mem::take(&mut cleaner.secrets);
+    let bots = all
+        .bots
+        .into_iter()
+        .enumerate()
+        .map(|(index, bot)| tidy(format!("b{index}"), bot, &mut cleaner, zone, now))
+        .collect();
+
+    if cleaner.is_late {
+        return Err(TOO_SLOW);
+    }
+
+    Ok(Found {
+        bots,
+        groups,
+        skipped,
+        had_hidden: cleaner.had_hidden,
+        secrets,
+    })
+}
+
+/// What an import says, before any of it is checked.
+#[derive(Default)]
+struct Everything {
+    bots: Vec<raw::Bot>,
+    groups: Vec<raw::Group>,
+    skipped: Vec<Skipped>,
+}
+
+/// Put together what's in the files that bots wrote.
+fn exported(files: &[File], until: Instant) -> Result<Everything, &'static str> {
     let documents = documents::read(files, until)?;
     let mut parts: HashMap<(String, String), usize> = HashMap::new();
     let mut others = Vec::new();
@@ -185,46 +270,15 @@ pub fn read(files: &[File], zone: &TimeZone, now: Timestamp) -> Result<Found, &'
         }
     }
 
-    if bots.is_empty() {
-        let why = documents.skipped.iter().map(|file| file.reason);
-
-        return Err(why
-            .into_iter()
-            .find(|reason| *reason != documents::NOTHING)
-            .unwrap_or(NOTHING));
-    }
-
-    let mut cleaner = Cleaner::new(until);
-    let groups = place(&groups, &bots, &mut cleaner);
-    let long = std::mem::take(&mut cleaner.cut).into_iter().map(|name| Skipped {
-        name,
-        reason: "It’s too long, so its end is missing.",
-    });
     let others = others.into_iter().map(|name| Skipped {
         name,
         reason: "Nanocrew doesn’t know what this is.",
     });
-    let skipped = skipped(
-        documents.skipped.into_iter().chain(long).chain(others).collect(),
-        &mut cleaner,
-    );
-    let secrets = std::mem::take(&mut cleaner.secrets);
-    let bots = bots
-        .into_iter()
-        .enumerate()
-        .map(|(index, bot)| tidy(format!("b{index}"), bot, &mut cleaner, zone, now))
-        .collect();
 
-    if cleaner.is_late {
-        return Err(TOO_SLOW);
-    }
-
-    Ok(Found {
+    Ok(Everything {
         bots,
         groups,
-        skipped,
-        had_hidden: cleaner.had_hidden,
-        secrets,
+        skipped: documents.skipped.into_iter().chain(others).collect(),
     })
 }
 
@@ -311,8 +365,8 @@ fn note(places: &mut Vec<String>, place: &str) {
 }
 
 fn tidy(id: String, bot: raw::Bot, cleaner: &mut Cleaner, zone: &TimeZone, now: Timestamp) -> NewBot {
-    let mut left_out = Vec::new();
-    let mut to_do = Vec::new();
+    let mut left_out = bot.left_out;
+    let mut to_do = bot.to_do;
 
     let name = cleaner.line(&bot.name, "its name", MAX_NAME);
     let title = cleaner.line(&bot.title, "its role", MAX_ROLE);
@@ -593,6 +647,7 @@ fn routines(
             said: cleaner.line(&routine.said, &about, MAX_QUOTE),
             timezone: cleaner.line(&routine.timezone, &about, MAX_NAME),
             details: cleaner.line(&routine.details, &about, MAX_QUOTE),
+            minutes: routine.minutes,
             trigger: cleaner.line(&routine.trigger, &about, MAX_NAME),
             ..raw::Routine::default()
         };

@@ -93,7 +93,7 @@ fn is_ours(path: &str) -> bool {
     !is_elsewhere && ending.is_some_and(|ending| ["json", "md", "txt"].contains(&ending.as_str()))
 }
 
-fn decode(bytes: &[u8]) -> Option<String> {
+pub fn decode(bytes: &[u8]) -> Option<String> {
     let (encoding, mark) = encoding_rs::Encoding::for_bom(bytes).unwrap_or((encoding_rs::UTF_8, 0));
     let text = encoding.decode_without_bom_handling_and_without_replacement(&bytes[mark..])?;
 

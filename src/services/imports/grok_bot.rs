@@ -212,6 +212,7 @@ fn bot(name: Option<&str>, value: &Value) -> Bot {
             .collect(),
         files: named(bot, FILES, &["path", "name", "archive_path"]),
         unknown: unknown(bot, &BOT_FIELDS),
+        ..Bot::default()
     }
 }
 
@@ -267,6 +268,7 @@ fn routine(mut routine: Fields) -> Routine {
         skills: named(&routine, SKILLS, &["name"]),
         details: first(&routine, DETAILS),
         unknown: unknown(&routine, &ROUTINE_FIELDS),
+        ..Routine::default()
     }
 }
 

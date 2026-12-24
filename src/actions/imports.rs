@@ -14,7 +14,7 @@ use crate::actions::skills::{self, Contents};
 use crate::actions::{groups, memories, nanos, spaces};
 use crate::models::{Color, Group, Nano, User};
 use crate::services::feed::Feed;
-use crate::services::imports::{self, File, Found, NewBot, NewGroup, NewRoutine, NewSkill, free_name};
+use crate::services::imports::{self, File, Found, NewBot, NewGroup, NewRoutine, NewSkill, Source, free_name};
 
 /// What was said about a nano when it was made, in case the answer got lost.
 #[derive(Deserialize, Serialize)]
@@ -73,7 +73,7 @@ pub struct Made {
 }
 
 /// Read what someone sent. Nothing is saved.
-pub async fn read(user: &User, files: Vec<File>) -> laravel::Result<Result<Found, &'static str>> {
+pub async fn read(user: &User, files: Vec<File>, from: Source) -> laravel::Result<Result<Found, &'static str>> {
     let room = READING.acquire().await?;
     let (zone, now) = (user.zone(), laravel::now().timestamp());
 
@@ -81,7 +81,7 @@ pub async fn read(user: &User, files: Vec<File>) -> laravel::Result<Result<Found
     Ok(task::spawn_blocking(move || {
         let _room = room;
 
-        imports::read(&files, &zone, now)
+        imports::read(&files, from, &zone, now)
     })
     .await?)
 }

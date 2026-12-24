@@ -10,9 +10,13 @@ fn file(name: &str, bytes: impl Into<Vec<u8>>) -> File {
 }
 
 fn try_read(files: &[File]) -> Result<Found, &'static str> {
+    read_from(Source::GrokBot, files)
+}
+
+fn read_from(from: Source, files: &[File]) -> Result<Found, &'static str> {
     let now = "2030-01-01T00:00:00Z".parse().expect("a time");
 
-    read(files, &TimeZone::UTC, now)
+    read(files, from, &TimeZone::UTC, now)
 }
 
 fn read_text(text: impl Into<String>) -> Found {
@@ -214,7 +218,7 @@ fn refuses_too_much() {
 
     assert_eq!(try_read(&[file("a.json", export(json!(bots)))]).err(), Some(TOO_MANY));
     assert!(try_read(&[file("a.json", vec![b' '; MAX_BYTES + 1])]).is_err());
-    assert_eq!(try_read(&[]).err(), Some(NOTHING));
+    assert_eq!(try_read(&[]).err(), Some(Source::GrokBot.nothing()));
 }
 
 #[test]
@@ -377,7 +381,7 @@ fn no_file_takes_long_or_comes_to_much() {
 fn thousands_of_files_are_counted() {
     let files: Vec<_> = (0..60_000).map(|number| file(&format!("{number}.json"), "x")).collect();
     let started = Instant::now();
-    assert_eq!(try_read(&files).err(), Some(NOTHING));
+    assert_eq!(try_read(&files).err(), Some(Source::GrokBot.nothing()));
 
     let whole = file("ann.json", export(json!([{ "name": "Ann" }])));
     let found = try_read(&files.into_iter().chain([whole]).collect::<Vec<_>>()).expect("an import");
@@ -400,7 +404,7 @@ fn names_what_it_has_no_use_for() {
         .collect();
 
     assert_eq!(found.bots[0].left_out, ["What Nanocrew doesn’t know: role."]);
-    assert_eq!(skipped, ["the name of a g", "shared_memories", "The group “GGGG"]);
+    assert_eq!(skipped, ["shared_memories", "The group “GGGG", "the name of a g"]);
 }
 
 #[test]
@@ -441,7 +445,7 @@ fn parts_of_a_broken_export_are_no_bots() {
     let group = json!({ "export_id": "g1", "name": "Paper", "members": ["Ann"] });
     assert_eq!(
         try_read(&[file("a.json", json!([routine, group]).to_string())]).err(),
-        Some(NOTHING)
+        Some(Source::GrokBot.nothing())
     );
 }
 
@@ -483,5 +487,254 @@ fn many_unknown_fields_take_little_room() {
 
     let fences = "{\"bots\":\n```".repeat(300_000);
     assert!(try_read(&[file("a.md", fences)]).is_err());
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}
+
+/// A folder as the page packs it.
+fn folder(files: &[(&str, &str)]) -> File {
+    use flate2::write::GzEncoder;
+
+    let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+
+    for (path, text) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(text.len() as u64);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, path, text.as_bytes()).expect("to pack it");
+    }
+
+    File {
+        name: "backup.tar.gz".to_owned(),
+        bytes: tar.into_inner().expect("an archive").finish().expect("an archive"),
+    }
+}
+
+const FIRST_IDENTITY: &str =
+    "# IDENTITY.md - Who Am I?\n\n- **Name:**\n- **Creature:**\n- **Vibe:**\n- **Emoji:**\n- **Avatar:**\n";
+const FIRST_USER: &str = "# USER.md - User Model\n\nStable preferences and profile facts, one directive per line, each \
+    starting with `Always`, `Never`, or `Prefer`. Keep only current directives. Replace outdated ones in place. This \
+    file loads every session with a 4,000-character budget.\n\n## Directives\n";
+
+fn names(found: &Found) -> Vec<&str> {
+    found.bots.iter().map(|bot| bot.name.as_str()).collect()
+}
+
+#[test]
+fn reads_a_backup_of_openclaw() {
+    let jobs = json!({ "jobs": [
+        { "name": "Morning", "schedule": { "kind": "cron", "expr": "0 8 * * *", "tz": "Europe/Berlin" },
+          "payload": { "kind": "agentTurn", "message": "Say hello" }, "delivery": { "mode": "announce" } },
+        { "agentId": "Ops", "name": "Check", "schedule": { "kind": "every", "everyMs": 1_800_000 },
+          "payload": { "kind": "systemEvent", "text": "Check it" } },
+        { "agentId": "ops", "name": "Later", "schedule": { "kind": "at", "at": "2031-01-01T08:00:00Z" },
+          "payload": { "message": "Once" } },
+        { "agentId": "ops", "name": "Run", "schedule": { "kind": "cron", "expr": "0 8 * * *" },
+          "payload": { "kind": "command", "argv": ["ls"] } },
+        { "agentId": "gone", "name": "Lost", "payload": { "message": "Go" } },
+    ] });
+    let skill = "---\nname: Weekly report\ndescription: For reports.\n---\n\n1. Look.\n";
+    let found = read_from(
+        Source::Openclaw,
+        &[folder(&[
+            (
+                "b/payload/posix/home/ann/.openclaw/openclaw.json",
+                "{ botToken: 'abc123def456' }",
+            ),
+            ("b/payload/posix/home/ann/.openclaw/cron/jobs.json", &jobs.to_string()),
+            (
+                "b/payload/posix/home/ann/.openclaw/skills/shared/SKILL.md",
+                "Just steps.",
+            ),
+            (
+                "b/payload/posix/home/ann/.openclaw/workspace/SOUL.md",
+                "---\ntitle: x\n---\nBe kind.",
+            ),
+            (
+                "b/payload/posix/home/ann/.openclaw/workspace/AGENTS.md",
+                "See HEARTBEAT.md.",
+            ),
+            (
+                "b/payload/posix/home/ann/.openclaw/workspace/IDENTITY.md",
+                "- **Name:** Pip\n- **Creature:** (a robot?)\n- **Vibe:** _calm_\n",
+            ),
+            ("b/payload/posix/home/ann/.openclaw/workspace/USER.md", FIRST_USER),
+            ("b/payload/posix/home/ann/.openclaw/workspace/MEMORY.md", "Likes tea."),
+            ("b/payload/posix/home/ann/.openclaw/workspace/HEARTBEAT.md", "# Empty\n"),
+            (
+                "b/payload/posix/home/ann/.openclaw/workspace/TOOLS.md",
+                "The camera is at home.",
+            ),
+            (
+                "b/payload/posix/home/ann/.openclaw/workspace/memory/2029-12-30.md",
+                "Old.",
+            ),
+            (
+                "b/payload/posix/home/ann/.openclaw/workspace/memory/2029-12-31.md",
+                "New.",
+            ),
+            (
+                "b/payload/posix/home/ann/.openclaw/workspace/skills/report/SKILL.md",
+                skill,
+            ),
+            (
+                "b/payload/posix/home/ann/.openclaw/workspace/skills/report/run.sh",
+                "ls",
+            ),
+            (
+                "b/payload/posix/home/ann/.openclaw/workspace/project/SOUL.md",
+                "Someone else.",
+            ),
+            (
+                "b/payload/posix/home/ann/.openclaw/workspace-ops/IDENTITY.md",
+                FIRST_IDENTITY,
+            ),
+        ])],
+    )
+    .expect("an import");
+    let [pip, ops] = &found.bots[..] else {
+        panic!("{:?}", names(&found));
+    };
+
+    assert_eq!((&*pip.name, &*pip.role, &*ops.name), ("Pip", "calm", "ops"));
+    assert!(pip.job.contains("Be kind.\n\nSee HEARTBEAT.md."), "{}", pip.job);
+    assert_eq!(
+        texts(&pip.memories),
+        ["Likes tea.", "2029-12-31\nNew.", "2029-12-30\nOld."]
+    );
+    assert_eq!(ops.job, "");
+
+    let skills: Vec<_> = pip.skills.iter().map(|skill| (&*skill.name, &*skill.steps)).collect();
+    assert_eq!(skills, [("weekly-report", "1. Look."), ("shared", "Just steps.")]);
+    assert_eq!(ops.skills.len(), 1);
+
+    let left_out = pip.left_out.join("\n");
+    assert!(left_out.contains("TOOLS.md, report/run.sh."), "{left_out}");
+    assert!(left_out.contains("Where its routines sent"), "{left_out}");
+    assert!(pip.to_do[0].contains("HEARTBEAT.md"), "{:?}", pip.to_do);
+
+    assert_eq!(pip.routines[0].when[0].time.as_deref(), Some("08:00"));
+    assert_eq!(
+        (&*ops.routines[0].name, ops.routines[0].when[0].minutes),
+        ("Check", Some(30))
+    );
+    assert!(
+        ops.routines[1].to_do[0].contains("once, at 2031"),
+        "{:?}",
+        ops.routines[1].to_do
+    );
+    assert!(
+        ops.left_out.iter().any(|line| line.contains("“Run”")),
+        "{:?}",
+        ops.left_out
+    );
+    assert_eq!(found.skipped[0].name, "The routine “Lost”");
+    assert!(!json!(found).to_string().contains("abc123def456"));
+}
+
+#[test]
+fn reads_hermes_and_its_profiles() {
+    let jobs = json!({ "jobs": [
+        { "name": "News", "prompt": "Read it", "skills": ["digest"], "deliver": "telegram",
+          "schedule": { "kind": "interval", "minutes": 120 }, "schedule_display": "every 120m" },
+    ] });
+    let found = read_from(
+        Source::Hermes,
+        &[folder(&[
+            (".hermes/.env", "OPENAI_API_KEY=abc123def456"),
+            (".hermes/config.yaml", "token: abc123def456"),
+            (
+                ".hermes/SOUL.md",
+                "# Hermes Agent Persona\n\n<!--\nThis file defines the agent's personality and tone.\nDelete the \
+                 contents (or this file) to use the default personality.\n-->",
+            ),
+            (".hermes/memories/MEMORY.md", "Likes tea.\n§\nLives in\nBerlin.\n§\n"),
+            (".hermes/skills/.bundled_manifest", "arxiv:1f\n"),
+            (
+                ".hermes/skills/research/arxiv/SKILL.md",
+                "---\nname: arxiv\n---\nSearch.",
+            ),
+            (
+                ".hermes/skills/news/digest/SKILL.md",
+                "---\nname: digest\ndescription: News.\n---\nSum up.",
+            ),
+            (".hermes/skills/.archive/old/SKILL.md", "---\nname: old\n---\nOld."),
+            (".hermes/cron/jobs.json", &jobs.to_string()),
+            (".hermes/profiles/coder/SOUL.md", "You write code."),
+        ])],
+    )
+    .expect("an import");
+    let hermes = &found.bots[0];
+
+    assert_eq!(names(&found), ["Hermes", "coder"]);
+    assert_eq!(
+        (&*hermes.job, texts(&hermes.memories)),
+        ("", vec!["Likes tea.", "Lives in\nBerlin."])
+    );
+    assert_eq!(
+        hermes.skills.iter().map(|skill| &*skill.name).collect::<Vec<_>>(),
+        ["digest"]
+    );
+    assert_eq!(hermes.routines[0].when[0].minutes, Some(120));
+    assert_eq!(hermes.routines[0].skills, ["digest"]);
+    assert!(
+        hermes.left_out.iter().any(|line| line.starts_with("1 skill that")),
+        "{:?}",
+        hermes.left_out
+    );
+    assert_eq!(found.bots[1].job, "You write code.");
+    assert!(!json!(found).to_string().contains("abc123def456"));
+}
+
+#[test]
+fn reads_only_the_files_it_knows() {
+    let found = read_from(
+        Source::Openclaw,
+        &[
+            file("SOUL.md", "Be kind."),
+            file("auth.json", r#"{"token":"abc123def456"}"#),
+        ],
+    )
+    .expect("an import");
+
+    assert_eq!(names(&found), ["OpenClaw"]);
+    assert_eq!(found.skipped[0].name, "auth.json");
+
+    for from in [Source::Openclaw, Source::Hermes] {
+        let none = read_from(
+            from,
+            &[folder(&[("notes/a.md", "x"), ("app/node_modules/x/SOUL.md", "x")])],
+        );
+        assert_eq!(none.err(), Some(from.nothing()));
+    }
+
+    let days: Vec<_> = (0..40)
+        .map(|day| (format!("w/memory/2029-{day}.md"), format!("Day {day}")))
+        .collect();
+    let mut files: Vec<_> = days.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
+    files.push(("w/SOUL.md", "x"));
+    let found = read_from(Source::Openclaw, &[folder(&files)]).expect("an import");
+    assert_eq!(found.bots[0].memories.len(), 30);
+    assert!(
+        found.bots[0]
+            .left_out
+            .iter()
+            .any(|line| line.starts_with("10 of its daily notes"))
+    );
+
+    let large = "x ".repeat(2_500_000);
+    assert!(read_from(Source::Hermes, &[folder(&[("SOUL.md", &large)])]).is_err());
+}
+
+#[test]
+fn many_agents_and_skills_do_not_take_long() {
+    let started = Instant::now();
+    let mut files: Vec<(String, &str)> = (0..100)
+        .map(|number| (format!("h/workspace-{number}/SOUL.md"), "x"))
+        .collect();
+    files.extend((0..9_000).map(|number| (format!("h/skills/s{number}/SKILL.md"), "x")));
+    let files: Vec<_> = files.iter().map(|(path, text)| (path.as_str(), *text)).collect();
+    let found = read_from(Source::Openclaw, &[folder(&files)]).expect("an import");
+
+    assert_eq!(found.bots.len(), 100);
     assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }

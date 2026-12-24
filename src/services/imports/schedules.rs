@@ -90,9 +90,16 @@ fn was(details: &str) -> String {
 }
 
 fn scheduled(routine: &Routine, zone: &TimeZone, now: Timestamp) -> Starts {
-    let when = when(&routine.cron);
+    let when = match routine.minutes {
+        Some(minutes) => When {
+            kind: Kind::Interval,
+            minutes: Some(minutes),
+            ..When::default()
+        },
+        None => when(&routine.cron),
+    };
 
-    if routine.cron.is_empty() || when.read(zone, now).is_err() {
+    if routine.cron.is_empty() && routine.minutes.is_none() || when.read(zone, now).is_err() {
         let said = [&routine.said, &routine.cron].into_iter().find(|said| !said.is_empty());
 
         return Starts {

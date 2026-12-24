@@ -15,6 +15,15 @@ export const MAX_MEMORY = 16_000;
 const MIN_MEMBERS = 2;
 const MAX_MEMBERS = 10;
 
+/** The app an import is from. */
+export type Source = 'grok_bot' | 'openclaw' | 'hermes';
+
+export const SOURCES: { value: Source; label: string }[] = [
+    { value: 'grok_bot', label: 'Grok Bot' },
+    { value: 'openclaw', label: 'OpenClaw' },
+    { value: 'hermes', label: 'Hermes' },
+];
+
 export interface NewMemory {
     id: string;
     text: string;
@@ -104,6 +113,22 @@ export function refuseFiles(files: { size: number }[]): string | undefined {
     return files.reduce((sum, { size }) => sum + size, 0) > MAX_REQUEST_BYTES
         ? 'All files together can be up to 20 MB.'
         : undefined;
+}
+
+/** Why files couldn't be read. A refusal says so itself. */
+export function explainUnread(error: unknown): string | undefined {
+    if (!(error instanceof HttpResponseError)) {
+        return 'The connection broke. Try again.';
+    }
+
+    switch (error.response.status) {
+        case 422:
+            return undefined;
+        case 429:
+            return 'That was a lot at once. Wait a minute and try again.';
+        default:
+            return 'Something went wrong on the server. Try again.';
+    }
 }
 
 /** Why nothing came back from an import. A refusal says so itself. */

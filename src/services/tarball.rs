@@ -1,0 +1,264 @@
+//! Reads .tar.gz files that anyone may have made. Nothing is unpacked to a disk: whoever asks gets the files
+//! it wants in memory, up to a limit.
+
+use std::collections::HashSet;
+use std::io::{Read, Take};
+use std::time::Instant;
+
+use flate2::read::GzDecoder;
+use tar::{Archive, EntryType};
+
+use super::zip::Refusal;
+
+/// How much is unpacked to look for files, whatever is in between.
+const MAX_UNPACKED: u64 = 300_000_000;
+const MAX_ENTRIES: usize = 100_000;
+/// Room for a long path, and whatever else is said beside it.
+const MAX_NOTE: u64 = 64 * 1024;
+
+const BROKEN: Refusal = "This .tar.gz is broken or isn’t complete.";
+const TOO_LARGE: Refusal = "This .tar.gz has too much in it.";
+const UNSAFE: Refusal = "This .tar.gz has files with addresses outside of it, so it isn’t safe to open.";
+const TWICE: Refusal = "This .tar.gz has two files with the same name.";
+const TOO_SLOW: Refusal = "This .tar.gz takes too long to read.";
+
+/// Paths, and what's in each file.
+pub type Contents = Vec<(String, Vec<u8>)>;
+
+/// Whether some bytes say they're packed with gzip.
+pub fn is_gzip(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x1f, 0x8b])
+}
+
+/// The paths of all files, with `/` between the folders. Links and anything else that's no file are left out.
+pub fn paths(bytes: &[u8], until: Instant) -> Result<Vec<String>, Refusal> {
+    let mut paths = Vec::new();
+    let mut known = HashSet::new();
+
+    walk(bytes, until, |path, _| {
+        if !known.insert(path.clone()) {
+            return Err(TWICE);
+        }
+
+        paths.push(path);
+
+        Ok(())
+    })?;
+
+    Ok(paths)
+}
+
+/// Some of its files, taking what they need off the room there is. None if there isn't enough.
+pub fn read(
+    bytes: &[u8],
+    wanted: &HashSet<String>,
+    room: &mut usize,
+    until: Instant,
+) -> Result<Option<Contents>, Refusal> {
+    let mut found = Vec::new();
+    let mut is_full = false;
+
+    walk(bytes, until, |path, file| {
+        if is_full || !wanted.contains(&path) {
+            return Ok(());
+        }
+
+        let mut contents = Vec::new();
+        file.take(*room as u64 + 1)
+            .read_to_end(&mut contents)
+            .map_err(|_| BROKEN)?;
+        is_full = contents.len() > *room;
+        *room = room.saturating_sub(contents.len());
+        found.push((path, contents));
+
+        Ok(())
+    })?;
+
+    Ok((!is_full).then_some(found))
+}
+
+fn walk(
+    bytes: &[u8],
+    until: Instant,
+    mut each: impl FnMut(String, &mut dyn Read) -> Result<(), Refusal>,
+) -> Result<(), Refusal> {
+    let mut archive = Archive::new(GzDecoder::new(bytes).take(MAX_UNPACKED));
+    // Said by an entry of its own, right before the file it's for...
+    let mut long_path = None;
+
+    // The library would read those entries whole, however long they are...
+    for (index, entry) in archive.entries().map_err(|_| BROKEN)?.raw(true).enumerate() {
+        if index == MAX_ENTRIES {
+            return Err(TOO_LARGE);
+        }
+
+        if Instant::now() > until {
+            return Err(TOO_SLOW);
+        }
+
+        let mut entry = entry.map_err(|_| BROKEN)?;
+        let kind = entry.header().entry_type();
+
+        match kind {
+            EntryType::GNULongName => {
+                let note = note(&mut entry)?;
+                let end = note.iter().position(|byte| *byte == 0).unwrap_or(note.len());
+                long_path = Some(note[..end].to_vec());
+            }
+            EntryType::XHeader => long_path = path_in(&note(&mut entry)?).or(long_path),
+            EntryType::Regular | EntryType::Continuous => {
+                let path = long_path.take().unwrap_or_else(|| entry.path_bytes().into_owned());
+                let path = String::from_utf8_lossy(&path).into_owned();
+                let path = path.strip_prefix("./").unwrap_or(&path);
+
+                if path.contains('\0') || path.split('/').any(|part| part.is_empty() || part == "..") {
+                    return Err(UNSAFE);
+                }
+
+                each(path.to_owned(), &mut entry)?;
+            }
+            _ => long_path = None,
+        }
+    }
+
+    // The library takes the limit for the end of the archive...
+    if archive.into_inner().limit() == 0 {
+        return Err(TOO_LARGE);
+    }
+
+    Ok(())
+}
+
+fn note(entry: &mut impl Read) -> Result<Vec<u8>, Refusal> {
+    let mut note = Vec::new();
+    let mut entry: Take<_> = entry.take(MAX_NOTE + 1);
+    entry.read_to_end(&mut note).map_err(|_| BROKEN)?;
+
+    if note.len() as u64 > MAX_NOTE {
+        return Err(BROKEN);
+    }
+
+    Ok(note)
+}
+
+/// The path in lines such as `30 path=a/long/one`, which begin with their own length.
+fn path_in(note: &[u8]) -> Option<Vec<u8>> {
+    let mut rest = note;
+    let mut path = None;
+
+    while !rest.is_empty() {
+        let space = rest.iter().position(|byte| *byte == b' ')?;
+        let length: usize = std::str::from_utf8(&rest[..space]).ok()?.parse().ok()?;
+        let line = rest.get(space + 1..length)?;
+
+        if let Some(value) = line.strip_prefix(b"path=") {
+            path = Some(value.strip_suffix(b"\n").unwrap_or(value).to_vec());
+        }
+
+        rest = &rest[length..];
+    }
+
+    path
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::time::Duration;
+
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use tar::{Builder, Header};
+
+    use super::*;
+
+    fn soon() -> Instant {
+        Instant::now() + Duration::from_secs(20)
+    }
+
+    fn pack(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut tar = Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+
+        for (path, contents) in files {
+            let mut header = Header::new_gnu();
+            header.set_size(contents.len() as u64);
+            header.set_mode(0o644);
+
+            if path.len() < 100 {
+                // As they are, because the library refuses some of them...
+                header.as_mut_bytes()[..path.len()].copy_from_slice(path.as_bytes());
+                header.set_cksum();
+                tar.append(&header, *contents).expect("to pack it");
+            } else {
+                tar.append_data(&mut header, path, *contents).expect("to pack it");
+            }
+        }
+
+        tar.into_inner().expect("an archive").finish().expect("an archive")
+    }
+
+    #[test]
+    fn reads_what_is_asked_for() {
+        let long = format!("{}/SOUL.md", "folder/".repeat(30).trim_end_matches('/'));
+        let archive = pack(&[("./a.md", b"hello"), (&long, b"soul"), ("b.md", b"no")]);
+        let all = paths(&archive, soon()).expect("paths");
+        let wanted: HashSet<_> = all[..2].iter().cloned().collect();
+        let read = |mut room| read(&archive, &wanted, &mut room, soon());
+
+        assert_eq!(all, ["a.md", &long, "b.md"]);
+        assert_eq!(
+            read(9),
+            Ok(Some(vec![
+                ("a.md".to_owned(), b"hello".to_vec()),
+                (long, b"soul".to_vec())
+            ]))
+        );
+        assert_eq!(read(8), Ok(None));
+    }
+
+    #[test]
+    fn reads_long_paths_said_in_another_way() {
+        assert_eq!(path_in(b"11 a=bcdef\n14 path=x/y.z\n"), Some(b"x/y.z".to_vec()));
+        assert_eq!(path_in(b"99 path=x"), None);
+        assert_eq!(path_in(b"0 path=x"), None);
+        assert_eq!(path_in(b" "), None);
+    }
+
+    #[test]
+    fn refuses_what_is_not_safe() {
+        for path in ["../a", "a/../b", "/etc/passwd", "a//b"] {
+            assert_eq!(paths(&pack(&[(path, b"")]), soon()), Err(UNSAFE), "{path}");
+        }
+
+        assert_eq!(paths(&pack(&[("a", b"1"), ("./a", b"2")]), soon()), Err(TWICE));
+    }
+
+    #[test]
+    fn a_bomb_stops_at_the_limit() {
+        let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+        let mut header = Header::new_gnu();
+        header.set_path("a.md").expect("a path");
+        header.set_size(MAX_UNPACKED * 2);
+        header.set_cksum();
+        packed.write_all(header.as_bytes()).expect("to pack it");
+
+        for _ in 0..MAX_UNPACKED / 1_000_000 + 1 {
+            packed.write_all(&[0; 1_000_000]).expect("to pack it");
+        }
+
+        let archive = packed.finish().expect("an archive");
+        assert!(paths(&archive, soon()).is_err());
+    }
+
+    #[test]
+    fn never_panics_on_a_broken_one() {
+        let archive = pack(&[("a.md", b"hello hello"), ("b.md", b"{}")]);
+
+        for at in 0..archive.len() {
+            let _ = paths(&archive[..at], soon());
+            let mut wrong = archive.clone();
+            wrong[at] ^= 0xff;
+            let _ = paths(&wrong, soon());
+        }
+    }
+}
