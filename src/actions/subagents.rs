@@ -156,11 +156,10 @@ pub async fn message(nano: &Nano, run_id: u64, id: u64, text: &str) -> laravel::
         }
 
         // What the nano hasn't read yet comes along with what's next...
-        if subagent.reported_in.is_some() {
+        if is_read(&subagent).await? {
             update!(subagent {
                 result: None::<String>,
                 mark: None::<Json<Mark>>,
-                reported_in: None::<u64>,
             })
             .await?;
         }
@@ -170,6 +169,7 @@ pub async fn message(nano: &Nano, run_id: u64, id: u64, text: &str) -> laravel::
             outcome: None::<Outcome>,
             error: None::<String>,
             quiet: false,
+            reported_in: None::<u64>,
             ended_at: None::<Timestamp>,
         })
         .await?;
@@ -203,6 +203,16 @@ async fn give_work(nano: &Nano, run: &Run, subagent: &Subagent, text: &str) -> l
     let mut work = runs::add(nano, run, Trigger::Subagent, text, place).await?;
 
     marks::give(&mut work, &mark).await
+}
+
+/// Whether its nano read how it ended. A run that took that may have been cut off before it did, and then
+/// another one can come first.
+async fn is_read(subagent: &Subagent) -> laravel::Result<bool> {
+    let Some(id) = subagent.reported_in else {
+        return Ok(false);
+    };
+
+    Ok(Run::find(id).await?.is_none_or(|run| run.prompt_saved))
 }
 
 async fn has_steps(subagent: &Subagent) -> laravel::Result<bool> {

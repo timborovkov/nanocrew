@@ -1593,6 +1593,8 @@ async fn what_is_said_to_one_as_it_finishes_is_not_lost(_app: Application) -> la
             }
             .to_owned()
         });
+        // What its nano's own run does keeps a report waiting...
+        let hold = hold_nano(&nano).await?;
         let mut run = at_work(&nano, &format!("chain-{wait}")).await?;
         let subagent = subagents::start(&nano, run.id, "call", "Research", SubagentKind::General, "Look").await?;
         tokio::time::sleep(Duration::from_millis(wait * 3)).await;
@@ -1601,6 +1603,8 @@ async fn what_is_said_to_one_as_it_finishes_is_not_lost(_app: Application) -> la
             status: RunStatus::Completed
         })
         .await?;
+        drop(hold);
+        runs::start(&nano).await?;
         settle(&nano).await?;
 
         assert_eq!(Subagent::find_or_fail(subagent.id).await?.outcome, Some(Outcome::Done));
@@ -3118,6 +3122,29 @@ async fn settle_all(nanos: &[&Nano]) -> laravel::Result<()> {
 
     for nano in nanos {
         settle(nano).await?;
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_result_that_was_taken_but_not_read_is_not_lost(_app: Application) -> laravel::Result<()> {
+    for was_read in [false, true] {
+        let (_, nano) = nano().await?;
+        let _hold = hold_all(&nano).await?;
+        let run = at_work(&nano, "chain").await?;
+        let one = started(&nano, &run, "One").await?;
+        is_done(one.id, "First.").await?;
+
+        // The server stopped right after the report took it, and an older run goes on first...
+        let mut cut_off = report(&nano, "chain").await?;
+        assert!(subagents::take(&mut cut_off).await?);
+        update!(cut_off { prompt_saved: was_read }).await?;
+        subagents::message(&nano, run.id, one.id, "One more").await?;
+
+        let one = Subagent::find_or_fail(one.id).await?;
+        assert_eq!((one.outcome, one.reported_in), (None, None));
+        assert_eq!(one.result.as_deref(), (!was_read).then_some("First."));
     }
 
     Ok(())
