@@ -129,6 +129,8 @@ Build for 1280 px and 390 px, and look at both. Nothing may scroll sideways but 
 | `SettingsLayout` | The list of settings beside one column of at most 576 px                           | The list becomes tabs in a row, above the column     |
 | `PageLayout`     | One thing over the whole screen, like a page, maybe with its nano's chat beside it | Only that one thing, with a way back                 |
 
+The app also runs in a window of its own, up to the edges of a phone. What reaches an edge uses `app-bar`, `app-cover` or the `--safe-*` values, which keep clear of a notch and the bar at the bottom. What fills the screen uses `--visible`, which leaves out the keyboard. A line about the app itself goes in `AppNotice`, above everything, and never covers a page.
+
 On a touch screen, everything to press is at least 40 px high (`pointer-coarse:`). What only shows under a mouse pointer has to be there without one, too.
 
 ## How texts sound
