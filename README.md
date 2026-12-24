@@ -15,6 +15,7 @@ Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust). It's
 - Once a nano has read something from outside, such as a web page or a file, what it saves to memory, and the routines and skills it writes, are checked first
 - Nanos remember facts between chats, on their own or shared by the whole crew, and you can edit what they remember
 - Put up to ten nanos in a group chat, and mention the ones you want an answer from
+- Move your bots over from Grok Bot, with their instructions, memory, skills, routines and groups: [send one of them a prompt](docs/import.md), and choose what comes along
 - Nanos ask each other for help, and split off short-lived helpers for work that can go side by side
 - Archive a nano you don't need now, and restore it later with everything it had
 - A nano keeps working if you close the tab, and picks up again if the server restarts

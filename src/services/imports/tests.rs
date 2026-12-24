@@ -1,0 +1,241 @@
+use serde_json::{Value, json};
+
+use super::*;
+
+fn file(name: &str, bytes: impl Into<Vec<u8>>) -> File {
+    File {
+        name: name.to_owned(),
+        bytes: bytes.into(),
+    }
+}
+
+fn try_read(files: &[File]) -> Result<Found, &'static str> {
+    let now = "2030-01-01T00:00:00Z".parse().expect("a time");
+
+    read(files, &TimeZone::UTC, now)
+}
+
+fn read_text(text: impl Into<String>) -> Found {
+    try_read(&[file("pasted.txt", text.into())]).expect("an import")
+}
+
+fn export(bots: Value) -> String {
+    json!({ "format": "grok-bot-export", "version": 1, "bots": bots }).to_string()
+}
+
+fn texts(memories: &[NewMemory]) -> Vec<&str> {
+    memories.iter().map(|memory| memory.text.as_str()).collect()
+}
+
+#[test]
+fn reads_the_form_that_its_own_prompt_asks_for() {
+    let found = read_text(grok_bot::PROMPT);
+    let [bot] = &found.bots[..] else {
+        panic!("one bot");
+    };
+
+    assert_eq!(bot.name, "its name");
+    assert_eq!(
+        bot.job,
+        "what it's for in one sentence, or empty\n\nall its instructions and standing rules"
+    );
+    assert_eq!(
+        texts(&bot.memories),
+        ["one thing it remembers", "one thing it knows about me"]
+    );
+    assert_eq!((bot.skills.len(), bot.routines.len(), found.groups.len()), (1, 1, 1));
+}
+
+#[test]
+fn reads_a_reply_with_text_and_several_documents_in_it() {
+    let reply = format!(
+        "Here you go {{as asked}} [1]:\n```json\n{}\n```\nand\n```json\n{}\n```\nCheers",
+        export(json!([{ "name": "Ann", "instructions": "a" }])),
+        json!({ "name": "Ben", "memories": ["Likes tea"] }),
+    );
+    let names: Vec<_> = read_text(reply).bots.into_iter().map(|bot| bot.name).collect();
+
+    assert_eq!(names, ["Ann", "Ben"]);
+}
+
+#[test]
+fn reads_nice_quotes_and_other_encodings() {
+    let text = export(json!([{ "name": "Zoë" }]));
+    let nice = text.replace("\"bots\"", "“bots”");
+    let mut wide = vec![0xff, 0xfe];
+    wide.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    let marked = format!("\u{feff}{text}");
+
+    for bytes in [nice.into_bytes(), wide, marked.into_bytes()] {
+        assert_eq!(
+            try_read(&[file("a.json", bytes)]).expect("an import").bots[0].name,
+            "Zoë"
+        );
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_read_does_not_stop_the_others() {
+    let whole = export(json!([{ "name": "Ann" }]));
+    let found = try_read(&[
+        file("ann.json", whole.clone()),
+        file("cut.json", &whole.as_bytes()[..whole.len() - 3]),
+        file("latin.json", b"{\"name\": \"Zo\xeb\"}".to_vec()),
+        file("newer.json", whole.replace("\"version\":1", "\"version\":2")),
+        file("notes.txt", "hello"),
+    ])
+    .expect("an import");
+    let skipped: Vec<_> = found.skipped.iter().map(|file| file.name.as_str()).collect();
+
+    assert_eq!(found.bots.len(), 1);
+    assert_eq!(skipped, ["cut.json", "latin.json", "newer.json", "notes.txt"]);
+}
+
+#[test]
+fn never_reads_part_of_a_broken_export_as_all_of_it() {
+    let two = export(json!([{ "name": "Ann", "memories": ["a"] }, { "name": "Ben", "memories": ["b"] }]));
+
+    assert!(try_read(&[file("a.json", &two.as_bytes()[..two.len() - 8])]).is_err());
+}
+
+#[test]
+fn nothing_that_is_nested_too_deeply_is_read() {
+    for text in [
+        "[{\"a\":".repeat(100_000),
+        format!("{{\"bots\":{}", "[".repeat(1_000_000)),
+        "{\"".repeat(1_000_000),
+        "{".repeat(1_000_000),
+    ] {
+        assert!(try_read(&[file("a.json", text)]).is_err());
+    }
+}
+
+#[test]
+fn joins_the_parts_of_a_bot() {
+    let part = |instructions: &str, memory: &str| {
+        export(json!([{
+            "export_id": "1", "name": "Ann", "instructions": instructions, "memories": ["same", memory],
+            "skills": [{ "name": "Tea", "instructions": "Boil water." }],
+        }]))
+    };
+    let other = export(json!([{ "export_id": "1", "name": "Ben" }]));
+    let found = try_read(&[
+        file("1.json", part("First.", "a")),
+        file("2.json", part("Second.", "b")),
+        file("3.json", other),
+    ])
+    .expect("an import");
+    let ann = &found.bots[0];
+
+    // Two with the same ID and another name aren't parts of one...
+    assert_eq!(found.bots.len(), 2);
+    assert_eq!(ann.job, "First.\n\nSecond.");
+    assert_eq!(texts(&ann.memories), ["same", "a", "b"]);
+    assert_eq!(ann.skills.len(), 1);
+}
+
+#[test]
+fn leaves_out_keys_and_says_where_without_showing_them() {
+    let key = format!("ghp_{}", "aB3dE5gH7jK9mN1pQ3sT5vW7");
+    let found = read_text(export(json!([{
+        "name": "Ann",
+        "instructions": format!("Use {key}."),
+        "memories": [format!("The password is hunter2, {key}"), "Tea"],
+        "skills": [{ "name": "Mail", "description": key, "instructions": key }],
+        "routines": [{ "name": "Daily", "instruction": key, "trigger": "webhook", "trigger_details": key }],
+        "apps": [{ "name": "Notes", "mcp_url": format!("https://notes.example.com/mcp?x={key}") }],
+        "token": key,
+    }])));
+    let shown = json!(found).to_string();
+
+    assert!(!shown.contains(&key) && !shown.contains("hunter2"), "{shown}");
+    assert_eq!(
+        found.bots[0].secrets,
+        [
+            "its instructions",
+            "its memory",
+            "the skill “Mail”",
+            "the routine “Daily”"
+        ]
+    );
+    assert_eq!(
+        found.bots[0].to_do,
+        ["Connect Notes (notes.example.com), if you still want it."]
+    );
+}
+
+#[test]
+fn takes_out_characters_nobody_can_see() {
+    let found = read_text(export(json!([{
+        "name": "A\u{200b}nn", "instructions": "One\r\ntwo\u{202e}\0 g\u{200b}hp_aB3dE5gH7jK9mN1pQ3sT5vW7",
+    }])));
+
+    assert!(found.had_hidden);
+    assert_eq!(found.bots[0].name, "Ann");
+    assert_eq!(found.bots[0].job, "One\ntwo [left out]");
+    assert!(!read_text(export(json!([{ "name": "Ann", "instructions": "One\r\ntwo 👩‍💻" }]))).had_hidden);
+}
+
+#[test]
+fn cuts_everything_to_size() {
+    let found = read_text(export(json!([{
+        "name": "a\nb ".repeat(100),
+        "title": "t".repeat(500),
+        "instructions": "é".repeat(30_000),
+        "memories": [format!("{} {}", "word ".repeat(300), "x".repeat(2_000))],
+        "skills": [
+            { "name": "Too long", "instructions": "s".repeat(50_001) },
+            { "name": "No steps" },
+            "Only a name",
+            { "name": "Q&A: replies!", "instructions": "a" },
+            { "name": "q a replies", "instructions": "b" },
+            { "name": "🫖", "instructions": "c" },
+        ],
+        "routines": (0..30).map(|number| json!({ "name": number, "instruction": "Go" })).collect::<Vec<_>>(),
+        "workspace_files": [{ "path": "notes/a.md" }],
+    }])));
+    let bot = &found.bots[0];
+    let names: Vec<_> = bot.skills.iter().map(|skill| skill.name.as_str()).collect();
+
+    assert!(bot.name.chars().count() <= 60 && !bot.name.contains('\n'));
+    assert_eq!((bot.role.len(), bot.job.chars().count()), (80, 20_000));
+    assert!(bot.memories.len() >= 4 && bot.memories.iter().all(|memory| memory.text.chars().count() <= 1_000));
+    assert_eq!(names, ["q-a-replies", "q-a-replies-2", "imported-skill"]);
+    assert_eq!(bot.routines.len(), 25);
+    // The end of the instructions, three skills, five routines and the file...
+    assert_eq!(bot.left_out.len(), 10, "{:?}", bot.left_out);
+}
+
+#[test]
+fn refuses_too_much() {
+    let bots: Vec<_> = (0..=MAX_BOTS).map(|number| json!({ "name": number })).collect();
+
+    assert_eq!(try_read(&[file("a.json", export(json!(bots)))]).err(), Some(TOO_MANY));
+    assert!(try_read(&[file("a.json", vec![b' '; MAX_BYTES + 1])]).is_err());
+    assert_eq!(try_read(&[]).err(), Some(NOTHING));
+}
+
+#[test]
+fn finds_the_members_of_a_group() {
+    let found = read_text(
+        json!({
+            "bots": [{ "export_id": "1", "name": "Ann" }, { "export_id": "2", "name": "Ben" }],
+            "groups": [{ "name": "Launch", "members": ["2", { "name": "ann" }, "2", "9"] }],
+        })
+        .to_string(),
+    );
+    let group = &found.groups[0];
+
+    assert_eq!(
+        (group.members.as_slice(), group.missing),
+        (&["b1".to_owned(), "b0".to_owned()][..], 1)
+    );
+}
+
+#[test]
+fn the_fingerprint_stands_for_all_of_it() {
+    let one = |text: &str| read_text(export(json!([{ "name": "Ann", "memories": [text] }]))).fingerprint();
+
+    assert_eq!(one("Tea"), one("Tea"));
+    assert_ne!(one("Tea"), one("Coffee"));
+}

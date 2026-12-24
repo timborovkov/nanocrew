@@ -236,6 +236,17 @@ pub async fn start(
     .await
 }
 
+/// Why a group can't have so many members, if it can't.
+pub fn refuse_size(size: usize) -> Option<Refusal> {
+    if size < MIN_MEMBERS {
+        Some(format!("Pick at least {MIN_MEMBERS} nanos."))
+    } else if size > MAX_MEMBERS {
+        Some(format!("Pick at most {MAX_MEMBERS} nanos."))
+    } else {
+        None
+    }
+}
+
 /// Rename a group, let nanos in and take others out, all of it or nothing. One that leaves takes
 /// its own notes on the chat with it, and what it said stays.
 pub async fn change(
@@ -256,14 +267,10 @@ pub async fn change(
         let size = seated.len() - leave.len() + join.len();
 
         // One that lost its nanos can have fewer, as long as nobody picks them...
-        if !(leave.is_empty() && join.is_empty()) {
-            if size < MIN_MEMBERS {
-                return Ok(Err(format!("Pick at least {MIN_MEMBERS} nanos.")));
-            }
-
-            if size > MAX_MEMBERS {
-                return Ok(Err(format!("Pick at most {MAX_MEMBERS} nanos.")));
-            }
+        if !(leave.is_empty() && join.is_empty())
+            && let Some(refusal) = refuse_size(size)
+        {
+            return Ok(Err(refusal));
         }
 
         for (_, nano) in members.iter().filter(|(_, nano)| leave.contains(&nano.id)) {
