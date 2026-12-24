@@ -1,7 +1,9 @@
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 
-import { FILES_GONE, readDraft, changeDraft } from '@/lib/drafts';
+import { FILES_GONE, readDraft, changeDraft, forgetDrafts } from '@/lib/drafts';
 import { claim, fill, forgetShared, readShared, receive, takeShared } from '@/lib/share';
+
+afterEach(forgetDrafts);
 
 const file = (name: string, bytes = 1) => new File([new Uint8Array(bytes)], name);
 const names = (chat: string) => readDraft(chat).picks.map((picked) => picked.file.name);
