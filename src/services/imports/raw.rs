@@ -30,16 +30,22 @@ pub struct Skill {
 pub struct Routine {
     pub name: String,
     pub instruction: String,
-    /// What starts it, in one word.
+    /// Everything that starts it.
+    pub starts: Vec<Start>,
+    pub skills: Vec<String>,
+    pub unknown: Vec<String>,
+}
+
+#[derive(Clone, Default, Eq, Hash, PartialEq)]
+pub struct Start {
+    /// In one word.
     pub trigger: String,
     pub cron: String,
     /// When it runs, in words.
     pub said: String,
     pub timezone: String,
-    pub skills: Vec<String>,
-    /// What else there is to know about what starts it.
+    /// What else there is to know about it.
     pub details: String,
-    pub unknown: Vec<String>,
 }
 
 #[derive(Default)]

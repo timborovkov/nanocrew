@@ -44,6 +44,8 @@ struct Page<'a> {
     app: &'a Application,
     user: &'a User,
     space_id: u64,
+    /// The bots whose long instructions they opened.
+    read: &'static str,
     bytes: Vec<u8>,
 }
 
@@ -53,6 +55,7 @@ impl<'a> Page<'a> {
             app,
             user,
             space_id: space_of(user),
+            read: "",
             bytes: bytes.into(),
         }
     }
@@ -76,6 +79,7 @@ impl<'a> Page<'a> {
             .form([
                 ("space_id", self.space_id.to_string()),
                 ("chosen", chosen.join(",")),
+                ("read", self.read.to_owned()),
                 ("seen", preview["seen"].as_str().expect("a fingerprint").to_owned()),
                 ("key", preview["key"].as_str().expect("a key").to_owned()),
             ])
@@ -197,6 +201,7 @@ async fn everything_is_marked_until_its_owner_has_read_it(app: Application) -> l
     assert!(routines[1].webhook_id.is_some() && routines[1].encrypted_webhook_key.is_none());
     assert!(routines[2].github_id.is_some() && routines[2].encrypted_github_secret.is_none());
     assert!(!routines[3].takes_events());
+    assert!(routines[2].events_after_outside && !routines[2].github_events.0.is_empty());
 
     // Once it's turned on, it runs at its time...
     app.patch(format!("/routines/{}", routines[0].id))
@@ -206,6 +211,32 @@ async fn everything_is_marked_until_its_owner_has_read_it(app: Application) -> l
         .assert_redirect();
     let first = Routine::find_or_fail(routines[0].id).await?;
     assert!(first.active && first.next_run_at.is_some() && first.is_marked());
+
+    Ok(())
+}
+
+/// Instructions count as the words of whoever imports them, so they have to have seen the end.
+#[laravel::test]
+async fn long_instructions_have_to_be_opened_first(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for job in ["Be kind. ".repeat(100), "Be kind.\nx".repeat(20)] {
+        let bots = json!({ "bots": [{ "name": "Long", "instructions": job }, { "name": "Short" }] });
+        let mut page = Page::open(&app, &user, bots.to_string());
+        let preview = page.preview().await;
+        let there = nanos_of(&user).await?.len();
+
+        page.store(&preview, &all_of(&preview)).await.assert_invalid(&["files"]);
+        page.read = "b1";
+        page.store(&preview, &all_of(&preview)).await.assert_invalid(&["files"]);
+        assert_eq!(nanos_of(&user).await?.len(), there);
+
+        // The other one can go ahead...
+        page.store(&preview, &["b1".to_owned()]).await.assert_ok();
+        page.read = "b0,b1";
+        page.store(&preview, &all_of(&preview)).await.assert_ok();
+        assert_eq!(nanos_of(&user).await?.len(), there + 2);
+    }
 
     Ok(())
 }

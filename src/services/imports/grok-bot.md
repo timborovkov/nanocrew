@@ -1,53 +1,60 @@
-I'm setting up another app and need a complete copy of how every bot here is set up, not only you. Only read. Don't change, pause, send or delete anything, and don't run any routine.
+Please pack up yourself and my other Grok Bots, so I can set you all up again in Nanocrew. I need one JSON file about every bot, inside a .zip that I can download.
 
-1. List all my bots, with you among them, and my group chats. Include every one, unless I tell you otherwise.
-2. For each bot, read its profile, instructions, skills and routines from where they are saved. Copy them word for word, and don't write from memory what you can read.
-3. Go through your own memory with many different searches: about me, people, projects, tools, decisions, and each of the last months. Then message every other bot, and ask it to do the same and to send you everything it remembers, word for word. If one doesn't answer after a while, go on without it and tell me which.
-4. Write one JSON file for each bot, called grok-bot-export-<name>.json, in the form below, with only that bot in "bots". Put the groups in the first file. Put all files in one .zip and attach it to your reply. If you can't attach files, reply with each file in a code block of its own.
+**First, collect.** Send each of my other bots the part of this message from "The file" on, and have it answer for itself, because each one knows its own setup best. If a bot doesn't answer, add it with its name only and tell me. This is a copy: every bot, routine and connection stays exactly as it is.
 
-{
-"format": "grok-bot-export",
-"version": 1,
-"bots": [
-{
-"export_id": "the bot's ID, or another text that no other bot has",
-"name": "its name",
-"title": "its role in a few words, or empty",
-"description": "what it's for in one sentence, or empty",
-"instructions": "all its instructions and standing rules",
-"memories": ["one thing it remembers"],
-"user_facts": ["one thing it knows about me"],
-"skills": [
-{
-"name": "the skill's name",
-"description": "when to use it",
-"instructions": "all of the skill's text"
-}
-],
-"routines": [
-{
-"name": "the routine's name",
-"instruction": "all of what it does",
-"trigger": "schedule, webhook, github, email, slack, linear, sentry, pagerduty or other",
-"schedule_cron": "five fields, such as 0 8 * * 1-5, or empty without a schedule",
-"schedule_text": "when it runs, in words",
-"timezone": "such as Europe/Berlin",
-"skills": ["names of the skills it uses"],
-"trigger_details": "for anything but a schedule: which repository, channel, sender or words"
-}
-],
-"apps": [{ "name": "a connected app", "mcp_url": "its MCP address, or empty" }]
-}
-],
-"groups": [
-{ "export_id": "the group's ID", "name": "its name", "members": ["the export_id of each bot in it"] }
-]
-}
+**The file**
 
-Rules:
+```json
+{
+    "nanocrew": 1,
+    "crew": [
+        {
+            "key": "scout",
+            "name": "Scout",
+            "role": "Research",
+            "job": "Finds out what others missed.",
+            "how_it_works": "Every rule and instruction this bot follows.",
+            "remembers": ["The team meets on Mondays."],
+            "about_owner": ["Prefers short answers."],
+            "skills": [
+                {
+                    "name": "Weekly summary",
+                    "use_when": "On Fridays.",
+                    "how": "1. Read the notes.\n2. Sum them up."
+                }
+            ],
+            "routines": [
+                {
+                    "name": "Morning news",
+                    "does": "Read the news and send me the three that matter.",
+                    "uses": ["Weekly summary"],
+                    "starts": [
+                        {
+                            "on": "schedule",
+                            "cron": "0 8 * * 1-5",
+                            "words": "weekdays at 8",
+                            "timezone": "Europe/Berlin"
+                        },
+                        { "on": "webhook", "from": "Sentry", "about": "new errors in the shop" }
+                    ]
+                }
+            ],
+            "connected": [{ "name": "Notion", "url": "https://mcp.notion.com/mcp" }],
+            "own_files": ["notes/plan.md"]
+        }
+    ],
+    "teams": [{ "name": "Newsroom", "who": ["scout"] }]
+}
+```
 
-- Never include passwords, keys, tokens, cookies, webhook secrets or card numbers. Write [left out] where one was.
-- Include every skill and every routine of a bot, paused ones too, with their full text and never a summary. Leave out skills that are built in.
-- If you can't read something, leave it out and tell me. Don't guess.
-- Write valid JSON, without comments.
-- If a bot is too long for one file, use several with the same export_id and name, ending in -part-1, -part-2 and so on. Never split a skill or routine.
+Scout is made up. Put my real bots there, and leave out whatever a bot doesn't have.
+
+**What matters most**
+
+- `how_it_works` becomes the bot's instructions, so it needs the original wording, not a summary. The same goes for `how` and `does`.
+- `key` is any short word that no other bot has. `teams` are the groups my bots are in, with the keys of their members.
+- `starts` lists everything that sets a routine off. `on` is `schedule`, `webhook`, `github`, `email`, `slack` or `manual`. For anything but a schedule, say in `about` what has to happen, such as the repository and the event.
+- `own_files` is only a list of names. I'll move the files myself.
+- Secrets stay behind. Wherever a password, key, token or card number would appear, put `[left out]` in its place.
+
+**Then, hand it over.** Check that the JSON is valid, zip it and send me the .zip. If a bot won't fit in one file, spread it over several, each complete JSON with the bot's `key` and `name` in it and whole skills and routines. If you can't make files, reply with the JSON in a code block instead.

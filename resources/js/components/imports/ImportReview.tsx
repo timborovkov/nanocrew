@@ -6,7 +6,15 @@ import Tick from '@/components/imports/Tick';
 import Problem from '@/components/Problem';
 import LeftOut from '@/components/skills/LeftOut';
 import { Button } from '@/components/ui/button';
-import { choose, chooseAll, count, explainFailure, listChosen, whyNoGroup } from '@/lib/imports';
+import {
+    choose,
+    chooseAll,
+    count,
+    explainFailure,
+    listChosen,
+    readAlready,
+    whyNoGroup,
+} from '@/lib/imports';
 import type { Chosen, ImportPreview, NewGroup, Outcome } from '@/lib/imports';
 import { reveal } from '@/lib/reveal';
 import type { SharedProps } from '@/lib/types';
@@ -23,6 +31,7 @@ interface NewImport {
     space_id: number;
     files: File[];
     chosen: string;
+    read: string;
     seen: string;
     key: string;
 }
@@ -34,11 +43,13 @@ export default function ImportReview({ files, preview, onDone, onStartOver }: Pr
     // Someone may open another space elsewhere in the meantime...
     const [into] = useState(space);
     const [chosen, setChosen] = useState<Chosen>(() => chooseAll(preview));
+    const [read, setRead] = useState<Chosen>(() => readAlready(preview));
     const [problem, setProblem] = useState<string>();
     const form = useHttp<NewImport, Outcome>({
         space_id: into.id,
         files,
         chosen: '',
+        read: '',
         seen,
         key,
     });
@@ -48,7 +59,11 @@ export default function ImportReview({ files, preview, onDone, onStartOver }: Pr
 
     function make() {
         setProblem(undefined);
-        form.transform((data) => ({ ...data, chosen: listChosen(preview, chosen) }));
+        form.transform((data) => ({
+            ...data,
+            chosen: listChosen(preview, chosen),
+            read: [...read].join(','),
+        }));
         form.post('/import', { onSuccess: onDone }).catch((error: unknown) =>
             setProblem(explainFailure(error)),
         );
@@ -62,7 +77,8 @@ export default function ImportReview({ files, preview, onDone, onStartOver }: Pr
                 </h2>
                 <p className="text-body text-muted-foreground">
                     Each one you tick becomes a nano{spaces.length > 1 && ` in ${into.name}`}. Look
-                    at what’s in it first, because it will follow its instructions.
+                    at what’s in it first, because it will follow its instructions as if you wrote
+                    them.
                 </p>
                 {preview.had_hidden && (
                     <p className="text-body-sm text-warning">
@@ -82,7 +98,9 @@ export default function ImportReview({ files, preview, onDone, onStartOver }: Pr
                         key={bot.id}
                         bot={bot}
                         isHere={isHere.has(bot.id)}
+                        isRead={read.has(bot.id)}
                         chosen={chosen}
+                        onRead={() => setRead(choose(read, [bot.id], true))}
                         onChange={setChosen}
                     />
                 ))}

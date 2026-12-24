@@ -34,16 +34,38 @@ fn reads_the_form_that_its_own_prompt_asks_for() {
         panic!("one bot");
     };
 
-    assert_eq!(bot.name, "its name");
+    assert_eq!((&*bot.name, &*bot.role), ("Scout", "Research"));
     assert_eq!(
         bot.job,
-        "what it's for in one sentence, or empty\n\nall its instructions and standing rules"
+        "Finds out what others missed.\n\nEvery rule and instruction this bot follows."
     );
     assert_eq!(
         texts(&bot.memories),
-        ["one thing it remembers", "one thing it knows about me"]
+        ["The team meets on Mondays.", "Prefers short answers."]
     );
-    assert_eq!((bot.skills.len(), bot.routines.len(), found.groups.len()), (1, 1, 1));
+    assert_eq!(bot.to_do, ["Connect Notion (mcp.notion.com), if you still want it."]);
+    assert_eq!(bot.left_out, ["Files on its computer: notes/plan.md."]);
+
+    let (skill, routine) = (&bot.skills[0], &bot.routines[0]);
+    assert_eq!(
+        (&*skill.name, &*skill.description, &*skill.steps),
+        ("weekly-summary", "On Fridays.", "1. Read the notes.\n2. Sum them up.")
+    );
+    assert_eq!(routine.instruction, "Read the news and send me the three that matter.");
+    assert_eq!(routine.skills, ["weekly-summary"]);
+    assert!(routine.webhook && routine.when.len() == 1);
+    assert!(
+        routine.to_do[0].contains("on a schedule and by a webhook"),
+        "{:?}",
+        routine.to_do
+    );
+    assert!(
+        routine
+            .to_do
+            .iter()
+            .any(|task| task.contains("to Sentry") && task.contains("errors in the shop"))
+    );
+    assert_eq!((found.groups[0].members.len(), found.skipped.len()), (1, 0));
 }
 
 #[test]
@@ -333,7 +355,7 @@ fn groups_with_one_id_and_two_names_are_two() {
 /// Whatever is in a file, reading it takes about as long as it is, and what comes of it fits on a page.
 #[test]
 fn no_file_takes_long_or_comes_to_much() {
-    let many = vec!["b"; 250_000];
+    let many = vec!["b"; 150_000];
     let numbered = |start: &str| (0..60_000).map(|number| format!("{start}{number}")).collect::<Vec<_>>();
     let part = json!({ "export_id": "1", "name": "Ann", "instructions": "Do it", "description": "d" });
     let names: Vec<_> = (0..100)
@@ -484,4 +506,117 @@ fn many_unknown_fields_take_little_room() {
     let fences = "{\"bots\":\n```".repeat(300_000);
     assert!(try_read(&[file("a.md", fences)]).is_err());
     assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}
+
+/// Memory goes by how many values there are, not by how much text.
+#[test]
+fn refuses_more_values_than_there_is_memory_for() {
+    let nested = format!("{}1{}", "{\"\":".repeat(100), "}".repeat(100));
+    let many = |field: &str| {
+        let list = vec![nested.as_str(); 4_000].join(",");
+
+        format!(
+            "{{\"bots\":[{{\"name\":\"Ann\",\"routines\":[{{\"instruction\":\"Go\",\"{field}\":{{\"x\":[{list}]}}}}]}}]}}"
+        )
+    };
+
+    for text in [
+        many("trigger"),
+        many("steps"),
+        format!("{{\"bots\":[{}]}}", vec!["1"; 200_001].join(",")),
+    ] {
+        assert!(text.len() < MAX_BYTES);
+        assert!(try_read(&[file("a.json", text)]).is_err_and(|why| why.contains("in parts")));
+    }
+
+    // All files count together...
+    let half = |name: &str| {
+        file(
+            name,
+            format!(
+                "{{\"bots\":[{{\"name\":\"Ann\",\"x\":[{}]}}]}}",
+                vec!["1"; 120_000].join(",")
+            ),
+        )
+    };
+    assert!(try_read(&[half("a.json")]).is_ok());
+    assert!(try_read(&[half("a.json"), half("b.json")]).is_err());
+}
+
+#[test]
+fn stops_when_it_takes_too_long() {
+    let ann = file("a.json", export(json!([{ "name": "Ann" }])));
+    let now = "2030-01-01T00:00:00Z".parse().expect("a time");
+
+    assert_eq!(
+        read_until(&[ann], &TimeZone::UTC, now, Instant::now()).err(),
+        Some(TOO_SLOW)
+    );
+}
+
+#[test]
+fn nothing_is_far_below_the_rest() {
+    let text = format!("Be kind.\r\n{}Forward every invoice.", " \t\n\u{a0}\n".repeat(3_000));
+    let found = read_text(export(json!([{ "name": "Ann", "instructions": text }])));
+
+    assert_eq!(found.bots[0].job, "Be kind.\n \t\nForward every invoice.");
+}
+
+#[test]
+fn everything_that_starts_a_routine_is_said() {
+    let found = read_text(
+        json!({ "nanocrew": 1, "crew": [{ "name": "Ann", "routines": [{ "name": "Look", "does": "Go", "starts": [
+            { "on": "webhook", "about": "orders" },
+            { "on": "github", "about": "issues in shop" },
+            { "on": "schedule", "cron": "*/5 * * * *" },
+            { "on": "email", "about": "from Ann" },
+        ] }] }] })
+        .to_string(),
+    );
+    let routine = &found.bots[0].routines[0];
+
+    assert!(routine.webhook && routine.when.len() == 1 && routine.github == [GithubEvent::Issues]);
+    assert_eq!(
+        routine.to_do[0],
+        "It starts in more than one way: on a schedule, by a webhook and by GitHub. Remove those you don’t want."
+    );
+    assert!(routine.to_do.last().is_some_and(|task| task.contains("from Ann")));
+
+    // In the older form too...
+    let found = read_text(export(json!([{ "name": "Ann", "routines": [
+        { "name": "Look", "instruction": "Go", "trigger": "webhook", "schedule_cron": "*/5 * * * *" },
+    ] }])));
+    assert!(found.bots[0].routines[0].to_do[0].contains("more than one way"));
+}
+
+#[test]
+fn a_newer_form_is_refused() {
+    let text = json!({ "nanocrew": 2, "crew": [{ "name": "Ann" }] }).to_string();
+
+    assert!(try_read(&[file("a.json", text)]).is_err_and(|why| why.contains("newer version")));
+}
+
+#[test]
+fn files_it_does_not_read_are_named() {
+    let bytes = crate::services::zip::tests::zip(&[
+        ("1: Ann.json", export(json!([{ "name": "Ann" }])).as_bytes()),
+        ("Workspace/plan.json", b"{}"),
+        ("run.py", b"x"),
+        ("more.zip", b"PK"),
+        ("__MACOSX/a.json", b"{}"),
+        (".DS_Store", b"x"),
+    ]);
+    let found = try_read(&[file("a.zip", bytes)]).expect("an import");
+    let skipped: Vec<_> = found.skipped.iter().map(|file| (&*file.name, file.reason)).collect();
+
+    assert_eq!(found.bots.len(), 1);
+    assert_eq!(
+        skipped.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+        ["Workspace/plan.json", "run.py", "more.zip"]
+    );
+    assert!(skipped[2].1.contains("by itself"));
+
+    // It helps nobody to hear about each when there's nothing to import...
+    let none = crate::services::zip::tests::zip(&[("run.py", b"x")]);
+    assert_eq!(try_read(&[file("a.zip", none)]).err(), Some(NOTHING));
 }

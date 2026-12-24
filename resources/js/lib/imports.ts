@@ -12,6 +12,10 @@ const MAX_REQUEST_BYTES = 20 * 1024 * 1024;
 /** How much one nano can remember. */
 export const MAX_MEMORY = 16_000;
 
+/** How much of a bot's instructions shows by itself. The server counts the same way. */
+const SHOWN_CHARS = 600;
+const SHOWN_LINES = 12;
+
 const MIN_MEMBERS = 2;
 const MAX_MEMBERS = 10;
 
@@ -109,7 +113,7 @@ export function refuseFiles(files: { size: number }[]): string | undefined {
 /** Why nothing came back from an import. A refusal says so itself. */
 export function explainFailure(error: unknown): string | undefined {
     if (!(error instanceof HttpResponseError)) {
-        return 'The connection broke, so some of this may be there already. Import again to finish. Nothing is made twice.';
+        return 'The connection broke, so some of this may be there already. Import again to finish, which makes nothing twice. If that doesn’t work, start over and choose the file again.';
     }
 
     switch (error.response.status) {
@@ -128,12 +132,31 @@ export function partsOf({ memories, skills, routines }: NewBot): string[] {
     return [...memories, ...skills, ...routines].map(({ id }) => id);
 }
 
-/** What's ticked to begin with: everything but bots that are here already. */
-export function chooseAll({ bots, groups, already }: ImportPreview): Chosen {
+/** The start of some instructions, if all of them would be too long to show without being asked. */
+export function startOf(job: string): string | undefined {
+    const characters = [...job];
+    const lines = job.split('\n');
+
+    if (characters.length <= SHOWN_CHARS && lines.length <= SHOWN_LINES) {
+        return undefined;
+    }
+
+    return [...lines.slice(0, SHOWN_LINES).join('\n')].slice(0, SHOWN_CHARS).join('').trimEnd();
+}
+
+/** The bots whose instructions show in full by themselves. Only a bot whose owner saw them can come over. */
+export function readAlready({ bots }: ImportPreview): Chosen {
+    return new Set(bots.filter(({ job }) => startOf(job) === undefined).map(({ id }) => id));
+}
+
+/** What's ticked to begin with: everything but bots that are here already, or still have to be read. */
+export function chooseAll(preview: ImportPreview): Chosen {
+    const { bots, groups, already } = preview;
     const isHere = new Set(already);
+    const isRead = readAlready(preview);
 
     return new Set([
-        ...bots.filter(({ id }) => !isHere.has(id)).map(({ id }) => id),
+        ...bots.filter(({ id }) => !isHere.has(id) && isRead.has(id)).map(({ id }) => id),
         ...bots.flatMap(partsOf),
         ...groups.map(({ id }) => id),
     ]);
@@ -198,19 +221,15 @@ export function whatItHas({ memories, skills, routines }: NewBot): string {
     return parts.length > 0 ? parts.join(', ') : 'Only its instructions';
 }
 
-/** What will start a routine once it's on. */
+/** Everything that will start a routine once it's on. */
 export function startedBy({ when, webhook, github }: NewRoutine): string {
-    if (webhook) {
-        return 'Started by a webhook';
-    }
+    const starts = [
+        when.length > 0 && describeSchedules(when).replaceAll('\n', '; '),
+        webhook && 'Started by a webhook',
+        github.length > 0 && `Started by GitHub: ${listEvents(github)}`,
+    ].filter(Boolean);
 
-    if (github.length > 0) {
-        return `Started by GitHub: ${listEvents(github)}`;
-    }
-
-    return when.length > 0
-        ? describeSchedules(when).replaceAll('\n', '; ')
-        : 'Nothing starts it by itself yet';
+    return starts.length > 0 ? starts.join('; ') : 'Nothing starts it by itself yet';
 }
 
 /** Everything that's left to do, to paste somewhere else. */

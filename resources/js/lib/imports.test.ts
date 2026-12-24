@@ -7,7 +7,9 @@ import {
     explainFailure,
     listChosen,
     memorySize,
+    readAlready,
     refuseFiles,
+    startOf,
     startedBy,
     toDoText,
     whatItHas,
@@ -43,6 +45,19 @@ const preview: ImportPreview = {
 };
 
 describe('what comes over', () => {
+    test('a bot with long instructions waits until they were opened', () => {
+        const long = {
+            ...preview,
+            bots: [bot('b0', { job: 'Be kind.' }), bot('b1', { job: 'a\n'.repeat(30) })],
+        };
+
+        expect([...readAlready(long)]).toEqual(['b0']);
+        expect(chooseAll(long).has('b1')).toBe(false);
+        expect(startOf('a'.repeat(600))).toBeUndefined();
+        expect(startOf('é'.repeat(601))).toBe('é'.repeat(600));
+        expect(startOf('a\n'.repeat(12))).toBe(Array(12).fill('a').join('\n'));
+    });
+
     test('everything is ticked, except bots that are here already', () => {
         expect(listChosen(preview, chooseAll(preview))).toBe('b0,b0.m0,b1,b1.m0,g0');
 
@@ -112,6 +127,18 @@ describe('in words', () => {
         skills: [],
         to_do: [],
     };
+
+    test('says everything that starts a routine', () => {
+        const both: NewRoutine = {
+            ...routine,
+            webhook: true,
+            github: ['push'],
+            when: [{ kind: 'interval', minutes: 5 }] as NewRoutine['when'],
+        };
+
+        expect(startedBy(both)).toMatch(/5 minutes.*webhook.*GitHub/);
+        expect(startedBy(routine)).toContain('Nothing');
+    });
 
     test('says what a bot has', () => {
         expect(whatItHas(bot('b0'))).toBe('1 memory');

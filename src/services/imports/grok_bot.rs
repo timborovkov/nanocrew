@@ -1,15 +1,22 @@
 //! The format Grok Bot's bots write their setup in, as our prompt asks for it. A model wrote it, so fields can
 //! have other names or kinds than they should.
 
+use std::borrow::Cow;
+
 use serde_json::{Map, Value};
 
-use super::raw::{Bot, Group, Routine, Skill};
+use super::raw::{Bot, Group, Routine, Skill, Start};
 
 /// What to send to a bot there, so that it writes all of this down.
 pub const PROMPT: &str = include_str!("grok-bot.md");
 
+/// The field that says it's ours, with the version of the form.
+const MARK: &str = "nanocrew";
+/// The name of a form that other apps read too, with fields of its own.
 const FORMAT: &str = "grok-bot-export";
 const VERSION: f64 = 1.0;
+const BOTS: [&str; 2] = ["crew", "bots"];
+const GROUPS: [&str; 2] = ["teams", "groups"];
 
 type Fields = Map<String, Value>;
 
@@ -41,7 +48,7 @@ const SKILL_FIELDS: Known = Known {
 };
 const ROUTINE_FIELDS: Known = Known {
     one_of: &[NAME, TRIGGER, CRON, SAID, TIMEZONE, DETAILS],
-    all_of: &[ID, TASK, SKILLS, STATE],
+    all_of: &[ID, TASK, USES, STARTS, STATE],
 };
 const GROUP_FIELDS: Known = Known {
     one_of: &[NAME],
@@ -49,15 +56,16 @@ const GROUP_FIELDS: Known = Known {
 };
 const EXPORT_FIELDS: Known = Known {
     one_of: &[],
-    all_of: &[&["format", "version", "bots", "groups"]],
+    all_of: &[&["format", "version", MARK], &BOTS, &GROUPS],
 };
 
-const ID: &[&str] = &["export_id", "exportId", "id"];
+const ID: &[&str] = &["key", "export_id", "exportId", "id"];
 const NAME: &[&str] = &["name", "title"];
-const MEMBERS: &[&str] = &["members", "member_ids", "memberIds", "bot_ids", "botIds", "bots"];
+const MEMBERS: &[&str] = &["who", "members", "member_ids", "memberIds", "bot_ids", "botIds", "bots"];
 const TITLE: &[&str] = &["title", "role"];
-const DESCRIPTION: &[&str] = &["description", "summary", "purpose"];
+const DESCRIPTION: &[&str] = &["job", "description", "summary", "purpose"];
 const INSTRUCTIONS: &[&str] = &[
+    "how_it_works",
     "instructions",
     "soul",
     "systemPrompt",
@@ -69,14 +77,23 @@ const INSTRUCTIONS: &[&str] = &[
     "standingRules",
     "guidelines",
 ];
-const MEMORIES: &[&str] = &["memories", "memory", "user_facts", "userFacts"];
+const MEMORIES: &[&str] = &[
+    "remembers",
+    "about_owner",
+    "memories",
+    "memory",
+    "user_facts",
+    "userFacts",
+];
 const SKILLS: &[&str] = &["skills"];
 const ROUTINES: &[&str] = &["routines"];
-const APPS: &[&str] = &["apps", "plugins", "integrations"];
-const FILES: &[&str] = &["workspace_files", "workspaceFiles", "files"];
-const SUMMARY: &[&str] = &["description", "summary"];
-const STEPS: &[&str] = &["instructions", "steps", "body", "content", "text"];
-const TASK: &[&str] = &["instruction", "prompt", "instructions", "task"];
+const APPS: &[&str] = &["connected", "apps", "plugins", "integrations"];
+const FILES: &[&str] = &["own_files", "workspace_files", "workspaceFiles", "files"];
+const SUMMARY: &[&str] = &["use_when", "description", "summary"];
+const STEPS: &[&str] = &["how", "instructions", "steps", "body", "content", "text"];
+const TASK: &[&str] = &["does", "instruction", "prompt", "instructions", "task"];
+const USES: &[&str] = &["uses", "skills"];
+const STARTS: &[&str] = &["starts"];
 const TRIGGER: &[&str] = &["trigger"];
 const CRON: &[&str] = &["schedule_cron", "cron", "cronExpression", "expression"];
 const SAID: &[&str] = &["schedule_text", "schedule", "when"];
@@ -95,6 +112,11 @@ pub fn looks_like_one(text: &str) -> bool {
         .filter(|char| !char.is_whitespace())
         .collect();
     let own = [
+        MARK,
+        "crew",
+        "how_it_works",
+        "remembers",
+        "about_owner",
         "export_id",
         "bots",
         "instructions",
@@ -108,28 +130,48 @@ pub fn looks_like_one(text: &str) -> bool {
 }
 
 pub fn is_newer(value: &Value) -> bool {
-    value.get("format").and_then(Value::as_str) == Some(FORMAT)
-        && value
-            .get("version")
-            .and_then(Value::as_f64)
-            .is_some_and(|version| version > VERSION)
+    let version = if value.get("format").and_then(Value::as_str) == Some(FORMAT) {
+        value.get("version")
+    } else {
+        value.get(MARK)
+    };
+
+    version.and_then(Value::as_f64).is_some_and(|version| version > VERSION)
 }
 
 pub fn is_export(value: &Value) -> bool {
     let is_ours = value.get("format").is_none_or(|format| format == FORMAT);
 
     is_ours
-        && ["bots", "groups"]
+        && BOTS
             .iter()
+            .chain(&GROUPS)
             .any(|list| value.get(list).is_some_and(|list| list.is_array() || list.is_object()))
 }
 
 /// One bot without anything around it. A skill has a name and instructions as well, so that isn't enough, and
 /// routines and groups have some fields of a bot too.
 pub fn is_bot(value: &Value) -> bool {
-    let own = ["export_id", "memories", "user_facts", "skills", "routines"];
-
-    let others = ["members", "trigger", "schedule_cron", "schedule", "instruction"];
+    let own = [
+        "how_it_works",
+        "remembers",
+        "about_owner",
+        "export_id",
+        "memories",
+        "user_facts",
+        "skills",
+        "routines",
+    ];
+    let others = [
+        "who",
+        "does",
+        "starts",
+        "members",
+        "trigger",
+        "schedule_cron",
+        "schedule",
+        "instruction",
+    ];
     let has = |fields: &[&str]| fields.iter().any(|field| value.get(field).is_some());
 
     has(&["name"]) && has(&own) && !has(&others)
@@ -144,13 +186,15 @@ pub fn others(export: &Value) -> Vec<String> {
 }
 
 pub fn bots(export: &Value) -> impl Iterator<Item = Bot> {
-    items(export.get("bots"))
-        .into_iter()
+    BOTS.iter()
+        .flat_map(|list| items(export.get(list)))
         .map(|(name, value)| bot(name, value))
 }
 
 pub fn groups(export: &Value) -> impl Iterator<Item = Group> {
-    items(export.get("groups")).into_iter().map(|(name, value)| {
+    let groups = GROUPS.iter().flat_map(|list| items(export.get(list)));
+
+    groups.map(|(name, value)| {
         let group = fields(name, value);
 
         Group {
@@ -160,7 +204,7 @@ pub fn groups(export: &Value) -> impl Iterator<Item = Group> {
             members: named(
                 &group,
                 MEMBERS,
-                &["export_id", "exportId", "bot_id", "botId", "id", "name"],
+                &["key", "export_id", "exportId", "bot_id", "botId", "id", "name"],
             ),
         }
     })
@@ -215,14 +259,33 @@ fn bot(name: Option<&str>, value: &Value) -> Bot {
     }
 }
 
-fn routine(mut routine: Fields) -> Routine {
+fn routine(routine: Cow<Fields>) -> Routine {
+    let starts: Vec<Start> = items(routine.get("starts"))
+        .into_iter()
+        .map(|(name, value)| start(name, value))
+        .collect();
+    let mut routine = routine;
+
+    if !starts.is_empty() {
+        return Routine {
+            name: first(&routine, NAME),
+            instruction: every(&routine, TASK).join("\n\n"),
+            starts,
+            skills: uses(&routine),
+            unknown: unknown(&routine, &ROUTINE_FIELDS),
+        };
+    }
+
     // Some say it all in one place...
     for part in ["trigger", "schedule"] {
-        let Some(Value::Object(inside)) = routine.get(part).cloned() else {
+        if !routine.get(part).is_some_and(Value::is_object) {
+            continue;
+        }
+
+        let routine = routine.to_mut();
+        let Some(Value::Object(inside)) = routine.remove(part) else {
             continue;
         };
-
-        routine.remove(part);
 
         let mut rest = Fields::new();
 
@@ -245,13 +308,13 @@ fn routine(mut routine: Fields) -> Routine {
 
         // What it says in its own way is at least there to read...
         if let Some(rest) = words(&Value::Object(rest)) {
-            let is_schedule = part == "schedule" || first(&routine, TRIGGER).to_lowercase().contains("schedule");
+            let is_schedule = part == "schedule" || first(routine, TRIGGER).to_lowercase().contains("schedule");
             let (field, names) = if is_schedule {
                 (SAID[0], SAID)
             } else {
                 (DETAILS[0], DETAILS)
             };
-            let said = [first(&routine, names), rest];
+            let said = [first(routine, names), rest];
 
             routine.insert(field.to_owned(), said.join("\n").trim().into());
         }
@@ -260,13 +323,66 @@ fn routine(mut routine: Fields) -> Routine {
     Routine {
         name: first(&routine, NAME),
         instruction: every(&routine, TASK).join("\n\n"),
-        trigger: first(&routine, TRIGGER).to_lowercase(),
-        cron: first(&routine, CRON),
-        said: first(&routine, SAID),
-        timezone: first(&routine, TIMEZONE),
-        skills: named(&routine, SKILLS, &["name"]),
-        details: first(&routine, DETAILS),
+        starts: vec![Start {
+            trigger: first(&routine, TRIGGER).to_lowercase(),
+            cron: first(&routine, CRON),
+            said: first(&routine, SAID),
+            timezone: first(&routine, TIMEZONE),
+            details: first(&routine, DETAILS),
+        }],
+        skills: uses(&routine),
         unknown: unknown(&routine, &ROUTINE_FIELDS),
+    }
+}
+
+fn uses(routine: &Fields) -> Vec<String> {
+    named(routine, USES, &["name"])
+}
+
+/// One of the things that start a routine.
+fn start(name: Option<&str>, value: &Value) -> Start {
+    let Some(start) = value.as_object() else {
+        return Start {
+            trigger: name.unwrap_or("schedule").to_lowercase(),
+            said: words(value).unwrap_or_default(),
+            ..Start::default()
+        };
+    };
+    let kinds = ["on", "trigger", "type", "kind"];
+    let said = ["words", "schedule_text", "schedule", "when"];
+    let from = first(start, &["from"]);
+    let known = [&kinds[..], CRON, &said, TIMEZONE];
+    // What it says in its own way is at least there to read...
+    let details: Vec<String> = start
+        .iter()
+        .filter(|(field, _)| !known.iter().any(|names| names.contains(&field.as_str())))
+        .filter_map(|(field, value)| {
+            let text = words(value)?;
+
+            Some(if ["from", "about"].contains(&field.as_str()) {
+                text
+            } else {
+                format!("{field}: {text}")
+            })
+        })
+        .collect();
+    let trigger = Some(first(start, &kinds))
+        .filter(|kind| !kind.is_empty())
+        .unwrap_or_else(|| name.unwrap_or_default().to_owned())
+        .to_lowercase();
+    let from = from.to_lowercase();
+
+    Start {
+        // Some services have a name of their own here...
+        trigger: if trigger == "webhook" && ["linear", "sentry", "pagerduty"].contains(&from.as_str()) {
+            from
+        } else {
+            trigger
+        },
+        cron: first(start, CRON),
+        said: first(start, &said),
+        timezone: first(start, TIMEZONE),
+        details: details.join(", "),
     }
 }
 
@@ -327,19 +443,23 @@ fn items(value: Option<&Value>) -> Vec<(Option<&str>, &Value)> {
 }
 
 /// The fields of one thing. If there's only a text, that's its name, or what it says if it has one already.
-fn fields(name: Option<&str>, value: &Value) -> Fields {
-    let mut fields = value.as_object().cloned().unwrap_or_default();
+fn fields<'a>(name: Option<&str>, value: &'a Value) -> Cow<'a, Fields> {
+    let mut fields = value
+        .as_object()
+        .map_or_else(|| Cow::Owned(Fields::new()), Cow::Borrowed);
 
     match (name, words(value).filter(|_| !value.is_object())) {
         (Some(name), text) => {
-            fields.entry("name").or_insert_with(|| name.into());
+            if !fields.contains_key("name") {
+                fields.to_mut().insert("name".to_owned(), name.into());
+            }
 
             if let Some(text) = text {
-                fields.insert("instructions".to_owned(), text.into());
+                fields.to_mut().insert("instructions".to_owned(), text.into());
             }
         }
         (None, Some(text)) => {
-            fields.insert("name".to_owned(), text.into());
+            fields.to_mut().insert("name".to_owned(), text.into());
         }
         (None, None) => {}
     }
