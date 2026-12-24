@@ -61,17 +61,19 @@ pub async fn update(skill: Skill, session: Session, Valid(input): Valid<NewVersi
     }
 
     // GitHub can take a while, and they may have been logged out meanwhile...
-    Login::of(&session).ensure().await?;
-
     saved(
-        skills::change(
-            &skill,
-            &input.replaces,
-            &version.contents,
-            Author::Owner,
-            Some(&version.source),
-        )
-        .await?,
+        Login::of(&session)
+            .transaction(async || {
+                skills::change(
+                    &skill,
+                    &input.replaces,
+                    &version.contents,
+                    Author::Owner,
+                    Some(&version.source),
+                )
+                .await
+            })
+            .await?,
     )?;
 
     Ok(Redirect::to(format!("/settings/skills/{}", skill.id)))

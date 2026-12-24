@@ -176,18 +176,26 @@ pub async fn update(
         seen: input.seen.unwrap_or_default(),
     };
 
-    if !actions::nanos::edit(&nano, &user, &edit).await? {
+    let saved = actions::devices::Login::of(&session)
+        .transaction(async || {
+            if !actions::nanos::edit(&nano, &user, &edit).await? {
+                return Ok(false);
+            }
+
+            if let Some(mode) = input.approval_mode.present() {
+                actions::nano_choices::set_mode(&nano, &user, *mode).await?;
+            }
+
+            if let Some(notify) = input.notify.present() {
+                actions::nano_choices::set_notify(&nano, &user, *notify).await?;
+            }
+
+            Ok(true)
+        })
+        .await?;
+
+    if !saved {
         invalid!(field.to_owned() => "This changed while you were editing.");
-    }
-
-    if let Some(mode) = input.approval_mode.present() {
-        actions::devices::Login::of(&session)
-            .transaction(async || actions::nano_choices::set_mode(&nano, &user, *mode).await)
-            .await?;
-    }
-
-    if let Some(notify) = input.notify.present() {
-        actions::nano_choices::set_notify(&nano, &user, *notify).await?;
     }
 
     feed.changed(&nano);

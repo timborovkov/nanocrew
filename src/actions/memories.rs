@@ -211,12 +211,15 @@ fn chars(memories: &[Memory]) -> usize {
 }
 
 async fn announce(space_id: u64, nano_id: Option<u64>) -> laravel::Result<()> {
-    let feed = laravel::resolve::<Feed>().await?;
+    db::after_commit(async move || {
+        let feed = laravel::resolve::<Feed>().await?;
 
-    match nano_id {
-        Some(nano_id) => feed.publish(Audience::Space(space_id), FeedEvent::Changed { nano_id }),
-        None => feed.space_changed(space_id),
-    }
+        match nano_id {
+            Some(nano_id) => feed.publish(Audience::Space(space_id), FeedEvent::Changed { nano_id }),
+            None => feed.space_changed(space_id),
+        }
 
-    Ok(())
+        Ok(())
+    })
+    .await
 }

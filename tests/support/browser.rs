@@ -190,6 +190,21 @@ impl<'a> Browser<'a> {
         request
     }
 
+    /// For what reads no body, so all of it comes when it's finished.
+    pub async fn ready(&self, method: &str, url: &str) -> Unfinished {
+        let body = format!(
+            "{method} {url} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAccept: application/json\r\n\
+             Sec-Fetch-Site: same-origin\r\nUser-Agent: {}\r\nCookie: {}\r\n\r\n",
+            self.agent,
+            self.raw_cookies(),
+        );
+
+        Unfinished {
+            server: self.connect().await,
+            body,
+        }
+    }
+
     async fn begin_with(&self, method: &str, url: &str, length: &str, body: String) -> Unfinished {
         let mut server = self.connect().await;
         let head = format!(

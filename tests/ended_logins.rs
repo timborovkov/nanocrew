@@ -10,15 +10,17 @@ use app::actions::challenges::{self, Reason};
 use app::actions::confirmations::{self, Purpose};
 use app::actions::devices::{self, Browser as Seen, Came};
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, groups, runs};
+use app::actions::skills::Contents;
+use app::actions::{chats, groups, invites, members, memories, runs, spaces, starter_skills};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, Nano, NanoChoice, PushSubscription, RuleKind, Run,
-    RunStatus, TelegramBot, TelegramCode, ToolRule, Trigger, User,
+    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, Nano, NanoChoice, PushSubscription, Routine,
+    RuleKind, Run, RunStatus, Skill, Space, TelegramAccount, TelegramBot, TelegramCode, ToolRule, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use browser::Browser;
+use app::testing::login;
+use browser::{Browser, Unfinished};
 use laravel::ai::{Agent, Reply};
 use laravel::auth::RememberToken;
 use laravel::cache;
@@ -68,8 +70,16 @@ impl Drop for OnDisk {
 
 /// Send something that's all there while its sender is still logged in, and log them out before it can be
 /// saved.
+async fn begin(browser: &Browser<'_>, method: &str, url: &str, body: &Value) -> Unfinished {
+    if body.is_null() {
+        browser.ready(method, url).await
+    } else {
+        browser.begin(method, url, body).await
+    }
+}
+
 async fn send_and_log_out(browser: &Browser<'_>, method: &str, url: &str, body: &Value) -> laravel::Result<u16> {
-    let request = browser.begin(method, url, body).await;
+    let request = begin(browser, method, url, body).await;
     let answer = db::transaction(async |_tx| {
         Device::query().delete().await?;
         let answer = tokio::spawn(request.finish());
@@ -155,15 +165,7 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
             ),
         ];
 
-        for (method, url, body) in &all {
-            let mut there = Browser::new(app);
-            there.log_in(&user).await;
-            assert_eq!(
-                send_and_log_out(&there, method, url, body).await?,
-                401,
-                "{method} {url}"
-            );
-        }
+        nobody_logged_out(app, &user, &all).await?;
 
         assert_eq!(ApprovalRule::query().count().await?, 1);
         assert_eq!(ApprovalRule::find_or_fail(rule.id).await?.effect, Effect::Ask);
@@ -174,16 +176,7 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
         assert_eq!(PushSubscription::query().count().await?, 0);
         assert_eq!(TelegramCode::query().count().await?, 0);
 
-        // All of them work for someone who's still here...
-        let mut here = Browser::new(app);
-        here.log_in(&user).await;
-
-        for (method, url, body) in &all {
-            let status = here.begin(method, url, body).await.finish().await;
-            assert!(status < 400, "{method} {url} {status}");
-        }
-
-        Ok(())
+        someone_here(app, &user, &all).await
     })
     .await
 }
@@ -274,6 +267,198 @@ async fn two_at_once_leave_the_browser_logged_in() -> laravel::Result<()> {
         Ok(())
     })
     .await
+}
+
+/// The same for what stays and steers nanos from then on.
+#[tokio::test]
+async fn nothing_that_lasts_is_saved_for_someone_who_is_logged_out_meanwhile() -> laravel::Result<()> {
+    let disk = OnDisk::new();
+    let app = disk.app();
+    app.command("migrate --force").await.assert_successful();
+    let app = &app;
+
+    app.scope(async || {
+        let user = User::factory().create().await?;
+        let nano = Nano::factory().of(&user).create().await?;
+        let friend = User::factory().create().await?;
+        members::add(&friend, nano.space_id).await?;
+        let theirs = Routine::factory()
+            .for_(Routine::user, &friend)
+            .for_(Routine::nano, &nano)
+            .create()
+            .await?;
+        let mine = Routine::factory()
+            .for_(Routine::user, &user)
+            .for_(Routine::nano, &nano)
+            .create()
+            .await?;
+        let skill = Skill::factory().for_(Skill::user, &user).create().await?;
+        let seen = Contents::of(&skill).await?.fingerprint();
+        memories::save(nano.space_id, Some(nano.id), &user, "They like tea").await?;
+        let memory = memories::own(&nano).await?.remove(0);
+        create!(TelegramAccount {
+            user_id: user.id,
+            telegram_id: 7,
+            name: "@ada_l",
+            nano_id: None::<u64>,
+            notices: true,
+        })
+        .await?;
+        create!(TelegramBot {
+            telegram_id: 123_456,
+            username: "crew_bot",
+            encrypted_token: encrypt_string("token")?,
+            encrypted_secret: None,
+        })
+        .await?;
+        let starter = "plan-check";
+        let steps = starter_skills::find(starter).expect("a starter").fingerprint();
+
+        let all = [
+            (
+                "PATCH",
+                format!("/nanos/{}", nano.id),
+                json!({ "job": "Something else", "seen": nano.job }),
+            ),
+            (
+                "POST",
+                format!("/nanos/{}/memories", nano.id),
+                json!({ "text": "They like coffee" }),
+            ),
+            (
+                "PATCH",
+                format!("/memories/{}", memory.id),
+                json!({ "text": "They like water", "seen": memory.text }),
+            ),
+            (
+                "POST",
+                format!("/spaces/{}/memories", nano.space_id),
+                json!({ "text": "We like milk" }),
+            ),
+            (
+                "POST",
+                format!("/nanos/{}/routines", nano.id),
+                json!({
+                    "name": "News",
+                    "instruction": "Read the news",
+                    "when": { "kind": "daily", "time": "08:00" },
+                }),
+            ),
+            (
+                "POST",
+                format!("/routines/{}/vouch", mine.id),
+                json!({ "name": mine.name, "instruction": mine.instruction }),
+            ),
+            (
+                "PATCH",
+                format!("/routines/{}", mine.id),
+                json!({ "instruction": "Do more" }),
+            ),
+            ("POST", format!("/routines/{}/owner", theirs.id), Value::Null),
+            (
+                "POST",
+                "/settings/skills".to_owned(),
+                json!({ "name": "tidy-up", "description": "When it is messy", "steps": "Tidy up." }),
+            ),
+            (
+                "POST",
+                format!("/settings/skills/starters/{starter}"),
+                json!({ "seen": steps }),
+            ),
+            (
+                "PATCH",
+                format!("/settings/skills/{}", skill.id),
+                json!({ "all_nanos": false, "nano_ids": [nano.id] }),
+            ),
+            (
+                "POST",
+                format!("/settings/skills/{}/vouch", skill.id),
+                json!({ "seen": seen }),
+            ),
+            (
+                "PUT",
+                format!("/settings/skills/{}", skill.id),
+                json!({ "name": "other", "description": "When", "steps": "Do it.", "seen": seen }),
+            ),
+            (
+                "PATCH",
+                "/settings/messaging/account".to_owned(),
+                json!({ "nano_id": nano.id }),
+            ),
+        ];
+
+        nobody_logged_out(app, &user, &all).await?;
+        someone_here(app, &user, &all).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn nobody_joins_a_space_after_they_are_logged_out() -> laravel::Result<()> {
+    let disk = OnDisk::new();
+    let app = disk.app();
+    app.command("migrate --force").await.assert_successful();
+    let app = &app;
+
+    app.scope(async || {
+        let owner = User::factory().create().await?;
+        let nano = Nano::factory().of(&owner).create().await?;
+        let space = Space::find_or_fail(nano.space_id).await?;
+        let (_, token) = invites::invite(&space, &login(), &owner, None)
+            .await?
+            .expect("an invite");
+        let user = User::factory().create().await?;
+        let open = json!({ "token": token });
+
+        let mut there = Browser::new(app);
+        there.log_in(&user).await;
+        there.post("/invite", open.clone()).await.assert_redirect();
+        assert_eq!(
+            send_and_log_out(&there, "POST", "/invite/join", &Value::Null).await?,
+            401
+        );
+        assert!(spaces::role(&user, space.id).await?.is_none());
+
+        // The invite is still there for them...
+        let mut here = Browser::new(app);
+        here.log_in(&user).await;
+        here.post("/invite", open).await.assert_redirect();
+        here.post("/invite/join", json!({})).await.assert_redirect();
+        assert!(spaces::role(&user, space.id).await?.is_some());
+
+        Ok(())
+    })
+    .await
+}
+
+type Asked = (&'static str, String, Value);
+
+/// None of them does anything for someone who's logged out meanwhile.
+async fn nobody_logged_out(app: &Application, user: &User, all: &[Asked]) -> laravel::Result<()> {
+    for (method, url, body) in all {
+        let mut there = Browser::new(app);
+        there.log_in(user).await;
+        assert_eq!(
+            send_and_log_out(&there, method, url, body).await?,
+            401,
+            "{method} {url}"
+        );
+    }
+
+    Ok(())
+}
+
+/// All of them work for someone who's still here.
+async fn someone_here(app: &Application, user: &User, all: &[Asked]) -> laravel::Result<()> {
+    let mut here = Browser::new(app);
+    here.log_in(user).await;
+
+    for (method, url, body) in all {
+        let status = begin(&here, method, url, body).await.finish().await;
+        assert!(status < 400, "{method} {url} {status}");
+    }
+
+    Ok(())
 }
 
 async fn until(nano: &Nano, status: RunStatus) -> laravel::Result<()> {
