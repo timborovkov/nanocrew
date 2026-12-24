@@ -50,6 +50,10 @@ Give a nano work to do by itself, on up to five schedules each, or [when another
 
 Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, under Connections. Pick one from a list, search the public list of MCP servers, or enter an address. An API with an OpenAPI description works too. Choose which nanos may use them, and when they ask you first.
 
+## Bots from another app
+
+[Bring your bots over from Grok Bot](import.md), with their instructions, memory, skills, routines and groups. Send one of them a prompt, look at everything it wrote down, and choose what comes along.
+
 ## What they may do without asking
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/approval-dark.webp"><img src="images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Use “Send email” on Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>

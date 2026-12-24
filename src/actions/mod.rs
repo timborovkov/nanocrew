@@ -16,6 +16,7 @@ pub mod github_deliveries;
 pub mod group_chats;
 pub mod groups;
 pub mod history;
+pub mod imports;
 pub mod invites;
 pub mod list_changes;
 pub mod list_files;

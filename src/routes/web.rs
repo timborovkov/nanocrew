@@ -7,8 +7,8 @@ use crate::actions::sign_ins;
 use crate::http::handlers::{
     apis, approval_rules, approval_settings, approvals, archives, backup_downloads, backups, chatgpt_sign_ins,
     computer_places, computers, connection_checks, connection_sign_ins, connection_tests, connection_tools,
-    connections, feed, files, group_files, group_messages, group_stops, groups, images, invited_accounts, invites,
-    joins, list_exports, list_imports, lists, memories, messages, model_choices, model_connections, nanos,
+    connections, feed, files, group_files, group_messages, group_stops, groups, images, imports, invited_accounts,
+    invites, joins, list_exports, list_imports, lists, memories, messages, model_choices, model_connections, nanos,
     notifications, old_files, open_spaces, page_links, page_records, page_versions, pages, place_computers,
     place_files, place_keys, place_tests, push_subscriptions, registrations, restored_records, routine_github,
     routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings, sessions,
@@ -42,6 +42,15 @@ pub fn routes(route: &mut Router) {
         route.get("/", nanos::index);
         route.get("/nanos/new", nanos::create);
         route.post("/nanos", nanos::store);
+        route.get("/import", imports::create);
+        route
+            .middleware(Timeout::after(2.minutes()))
+            .middleware(LimitUploads::megabytes(imports::MAX_REQUEST_MEGABYTES))
+            .middleware(Throttle::per_minute(20).bucket("nano-imports"))
+            .group(|route| {
+                route.post("/import/preview", imports::preview);
+                route.post("/import", imports::store);
+            });
         route.get("/nanos/{nano}", nanos::show);
         route.patch("/nanos/{nano}", nanos::update);
         // Removing a container and its files can be slow...
