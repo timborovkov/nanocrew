@@ -22,7 +22,8 @@ async function show(data) {
         body,
         tag,
         renotify: true,
-        icon: '/favicon.ico',
+        icon: '/icons/192.png',
+        badge: '/icons/badge.png',
         data: url,
     });
 }

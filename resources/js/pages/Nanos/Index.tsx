@@ -1,5 +1,6 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 
+import { Mark } from '@/components/Logo';
 import ModelHint from '@/components/models/ModelHint';
 import { buttonVariants } from '@/components/ui/button-variants';
 import type { SharedProps } from '@/lib/types';
@@ -10,6 +11,7 @@ export default function Index() {
     return (
         <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
             <Head title="Your crew" />
+            {crew.length === 0 && <Mark className="mb-2 size-12" />}
             <h1 className="text-heading2 font-semibold">
                 {crew.length === 0 ? 'Start your crew' : 'Pick a nano to talk to'}
             </h1>

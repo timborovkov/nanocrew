@@ -144,6 +144,7 @@ The `runs` table is the source of truth. After a crash or restart, the `recover-
 - `src/events/` & `src/listeners/` — Application events and listeners.
 - `database/migrations/` — Database migrations.
 - `resources/js/pages/` — Inertia React page components.
+- `resources/brand/` — The logo, and the script that makes every icon file from it. Never edit those by hand: change the drawing and run `bun run brand`.
 - `docs/` — Guides for people who run Nanocrew.
 - `tests/` — Feature and direct component tests (`#[laravel::test]`).
 
