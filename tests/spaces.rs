@@ -285,7 +285,7 @@ async fn work_goes_on_after_nanos_move_into_spaces(app: Application) -> laravel:
         "page_revisions",
         "page_pictures",
         "telegram_accounts",
-        "telegram_requests",
+        "message_requests",
         "telegram_cards",
         "telegram_outgoing",
         "push_subscriptions",

@@ -11,6 +11,7 @@ pub mod list_block;
 pub mod mcp_server;
 pub mod mcp_tool;
 pub mod memory;
+pub mod message_request;
 pub mod model_connection;
 pub mod nano;
 pub mod nano_choice;
@@ -44,6 +45,7 @@ pub use list_block::{BreakdownPart, Can, Measure, Period, RecordsPart, RecordsVi
 pub use mcp_server::{McpServer, McpServerPolicy, ServerKind, SignIn};
 pub use mcp_tool::{McpTool, Review, ToolRule};
 pub use memory::{Memory, MemoryPolicy};
+pub use message_request::MessageRequest;
 pub use model_connection::{ListedModel, ModelConnection, ModelConnectionPolicy, Provider};
 pub use nano::{Color, Nano, NanoPolicy, Notify};
 pub use nano_choice::NanoChoice;
@@ -57,9 +59,7 @@ pub use screenshot::Screenshot;
 pub use search_setting::{SearchService, SearchSetting};
 pub use skill::{Skill, SkillFile, SkillPolicy};
 pub use space::{Role, Space, SpaceInvite, SpaceInvitePolicy, SpaceMember, SpaceMemberPolicy, SpacePolicy};
-pub use telegram::{
-    TelegramAccount, TelegramBot, TelegramBotPolicy, TelegramCard, TelegramCode, TelegramOutgoing, TelegramRequest,
-};
+pub use telegram::{TelegramAccount, TelegramBot, TelegramBotPolicy, TelegramCard, TelegramCode, TelegramOutgoing};
 pub use timer::{MAX_TIMERS, Timer, Timers, Whens};
 pub use upload::Upload;
 pub use usage_record::{Purpose, UsageRecord};

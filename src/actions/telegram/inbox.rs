@@ -12,7 +12,7 @@ use super::cards::{self, Pressed};
 use super::commands::{self, Command, HELP};
 use super::{bots, replies};
 use crate::actions::{delegation, runs, uploads};
-use crate::models::{self, RunStatus, TelegramAccount, TelegramBot, TelegramRequest, Trigger};
+use crate::models::{self, MessageRequest, RunStatus, TelegramAccount, TelegramBot, Trigger};
 use crate::services::hidden::reveal;
 use crate::services::telegram::updates::{Attached, Message, Person, Press, Update};
 use crate::services::telegram::{Api, Refusal};
@@ -709,9 +709,9 @@ async fn deliver(
         };
         let run = runs::save(&nano, &work, &kept).await?;
 
-        create!(TelegramRequest {
+        create!(MessageRequest {
             run_id: run.id,
-            telegram_account_id: account.id,
+            telegram_account_id: Some(account.id),
         })
         .await?;
 
