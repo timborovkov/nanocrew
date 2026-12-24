@@ -8,10 +8,11 @@ import CopyPrompt from '@/components/imports/CopyPrompt';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { areBackups, pack, pickFiles, refuseFolder } from '@/lib/folders';
+import { Refused, areBackups, isZip, packUp } from '@/lib/folders';
 import { explainUnread, refuseFiles } from '@/lib/imports';
 import type { ImportPreview, Source } from '@/lib/imports';
 import type { SharedProps } from '@/lib/types';
+import { unzip } from '@/lib/unzip';
 
 interface Props {
     source: Source;
@@ -131,28 +132,36 @@ function Homes({ source, processing, onRead, onProblem }: HomesProps) {
 
         // Phones and some browsers have no way to choose a folder, only files...
         if (areBackups(files)) {
-            onRead(files);
+            await bring(files);
 
             return;
         }
 
+        await send('Your browser couldn’t read that folder. Try again.', async () => [
+            await packUp(
+                files.map((file) => ({ path: file.webkitRelativePath || file.name, file })),
+                source,
+            ),
+        ]);
+    }
+
+    /** A .zip is opened here, so its keys and chats stay here too. Anything else goes as it is. */
+    async function bring(files: File[]) {
+        await send('Your browser couldn’t open that .zip. Unpack it and choose the folder.', () =>
+            Promise.all(
+                files.map(async (file) => (isZip(file) ? packUp(await unzip(file), source) : file)),
+            ),
+        );
+    }
+
+    async function send(problem: string, pack: () => Promise<File[]>) {
         setPacking(true);
 
         try {
-            const picked = pickFiles(
-                files.map((file) => ({ path: file.webkitRelativePath || file.name, file })),
-                source,
-            );
-            const refused = refuseFolder(picked, source);
-            onProblem(refused);
-
-            if (refused) {
-                return;
-            }
-
-            onRead([await pack(picked)]);
-        } catch {
-            onProblem('Your browser couldn’t read that folder. Try again.');
+            onProblem(undefined);
+            onRead(await pack());
+        } catch (error) {
+            onProblem(error instanceof Refused ? error.message : problem);
         } finally {
             setPacking(false);
         }
@@ -178,8 +187,12 @@ function Homes({ source, processing, onRead, onProblem }: HomesProps) {
             <Step title={source === 'openclaw' ? '2. Choose its folder' : 'Choose its folder'}>
                 <Note>
                     It’s {folder} in your home folder. On a Mac, press Cmd, Shift and the full stop
-                    to see it. Only instructions, memory, skills and routines are sent. Files with
-                    keys and your chats stay on your computer.
+                    to see it. Only instructions, memory, skills and routines are sent. Settings,
+                    files with keys and your chats stay on your computer.
+                </Note>
+                <Note>
+                    Its notes are sent as they are. What looks like a key or a password in them is
+                    taken out on the server.
                 </Note>
                 <Note>{NOTHING_YET}</Note>
                 <div className="flex flex-wrap items-center gap-2">
@@ -197,14 +210,15 @@ function Homes({ source, processing, onRead, onProblem }: HomesProps) {
                         accept=".zip,.gz,.tgz,.md"
                         label={`A backup of ${name}`}
                         processing={isBusy}
-                        onPick={onRead}
+                        onPick={(files) => void bring(files)}
                     >
                         Use a backup instead
                     </Pick>
                 </div>
                 <p className="text-body-sm text-muted-foreground">
-                    A backup can be a .zip or .tar.gz of up to 10 MB. If yours is larger, unpack it
-                    and choose the folder.
+                    From a .zip, only the same files are sent. A .tar.gz is sent whole, with the
+                    keys and chats in it, and can have up to 10 MB. Nanocrew doesn’t open those. To
+                    keep them here, unpack it and choose the folder.
                 </p>
             </Step>
         </>

@@ -86,6 +86,10 @@ impl Source {
     }
 }
 
+/// How much text may be looked through for keys. It's more than all agents of a folder can have together, with
+/// what they share, so only a mistake here could take more.
+const MAX_CLEANED: usize = MAX_BYTES * 5;
+
 /// How much of a bot's instructions the page shows by itself.
 const SHOWN_CHARS: usize = 600;
 const SHOWN_LINES: usize = 12;
@@ -111,7 +115,7 @@ pub struct Found {
     pub skipped: Vec<Skipped>,
     /// Whether there were characters nobody can see.
     pub had_hidden: bool,
-    /// Where something looked like a key or a password, outside of the bots.
+    /// What looked like a key or a password, and where, outside of the bots.
     pub secrets: Vec<String>,
 }
 
@@ -128,7 +132,7 @@ pub struct NewBot {
     pub to_do: Vec<String>,
     /// What doesn't come over, and why.
     pub left_out: Vec<String>,
-    /// Where something looked like a key or a password.
+    /// What looked like a key or a password, and where.
     pub secrets: Vec<String>,
 }
 
@@ -341,6 +345,8 @@ struct Cleaner {
     cut: Vec<String>,
     /// When to stop, whatever is left.
     until: Instant,
+    /// How much more it may go through.
+    room: usize,
     is_late: bool,
 }
 
@@ -351,25 +357,28 @@ impl Cleaner {
             secrets: Vec::new(),
             cut: Vec::new(),
             until,
+            room: MAX_CLEANED,
             is_late: false,
         }
     }
 
     fn clean(&mut self, text: &str, place: &str) -> String {
-        self.is_late |= Instant::now() > self.until;
+        self.is_late |= Instant::now() > self.until || text.len() > self.room;
 
         // Nothing of it will be used...
         if self.is_late {
             return String::new();
         }
 
+        self.room -= text.len();
+
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         // First, because they could hide a key from what looks for it...
         let mut clean = hidden::strip(&text);
         self.had_hidden |= clean != text;
 
-        if secrets::leave_out(&mut clean) > 0 {
-            note(&mut self.secrets, place);
+        for kind in distinct(secrets::leave_out(&mut clean)) {
+            note(&mut self.secrets, &format!("{kind} in {place}"));
         }
 
         without_gaps(clean.trim())

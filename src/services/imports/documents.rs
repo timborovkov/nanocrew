@@ -13,7 +13,7 @@ use crate::services::zip::{Zip, is_zip};
 pub const MAX_BYTES: usize = 4_000_000;
 
 /// How many texts, numbers, lists and so on one import can have. Each takes far more memory than it has text.
-const MAX_VALUES: usize = 200_000;
+pub const MAX_VALUES: usize = 200_000;
 
 /// How many places in a text are tried that turn out to hold something else.
 const MAX_TRIES: usize = 50;
@@ -40,7 +40,7 @@ pub struct Documents {
 }
 
 /// How many values some JSON has, found out without keeping any.
-struct Count(usize);
+pub struct Count(pub usize);
 
 impl<'de> Deserialize<'de> for Count {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

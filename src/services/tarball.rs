@@ -13,6 +13,9 @@ use super::zip::Refusal;
 /// How much is unpacked to look for files, whatever is in between.
 const MAX_UNPACKED: u64 = 300_000_000;
 const MAX_ENTRIES: usize = 100_000;
+/// Paths that are longer than any real one are left out, and all others together can't come to more than this.
+pub const MAX_PATH: usize = 1_000;
+const MAX_NAMES: usize = 20_000_000;
 /// Room for a long path, and whatever else is said beside it.
 const MAX_NOTE: u64 = 64 * 1024;
 
@@ -25,25 +28,39 @@ const TOO_SLOW: Refusal = "This .tar.gz takes too long to read.";
 /// Paths, and what's in each file.
 pub type Contents = Vec<(String, Vec<u8>)>;
 
+#[derive(Debug, Default, PartialEq)]
+pub struct Paths {
+    pub files: Vec<String>,
+    /// Where something is a link to somewhere else. They're never followed.
+    pub links: Vec<String>,
+}
+
 /// Whether some bytes say they're packed with gzip.
 pub fn is_gzip(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0x1f, 0x8b])
 }
 
-/// The paths of all files, with `/` between the folders. Links and anything else that's no file are left out.
-pub fn paths(bytes: &[u8], until: Instant) -> Result<Vec<String>, Refusal> {
-    let mut paths = Vec::new();
-    let mut known = HashSet::new();
+/// The paths of everything in it, with `/` between the folders.
+pub fn paths(bytes: &[u8], until: Instant) -> Result<Paths, Refusal> {
+    let mut paths = Paths::default();
+    let mut room = MAX_NAMES;
 
-    walk(bytes, until, |path, _| {
-        if !known.insert(path.clone()) {
-            return Err(TWICE);
+    walk(bytes, until, |path, file| {
+        room = room.checked_sub(path.len()).ok_or(TOO_LARGE)?;
+
+        match file {
+            Some(_) => paths.files.push(path),
+            None => paths.links.push(path),
         }
-
-        paths.push(path);
 
         Ok(())
     })?;
+
+    paths.files.sort_unstable();
+
+    if paths.files.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(TWICE);
+    }
 
     Ok(paths)
 }
@@ -59,9 +76,9 @@ pub fn read(
     let mut is_full = false;
 
     walk(bytes, until, |path, file| {
-        if is_full || !wanted.contains(&path) {
+        let Some(file) = file.filter(|_| !is_full && wanted.contains(&path)) else {
             return Ok(());
-        }
+        };
 
         let mut contents = Vec::new();
         file.take(*room as u64 + 1)
@@ -77,12 +94,28 @@ pub fn read(
     Ok((!is_full).then_some(found))
 }
 
+/// Go through everything in it. A link comes without a file.
 fn walk(
     bytes: &[u8],
     until: Instant,
-    mut each: impl FnMut(String, &mut dyn Read) -> Result<(), Refusal>,
+    each: impl FnMut(String, Option<&mut dyn Read>) -> Result<(), Refusal>,
 ) -> Result<(), Refusal> {
     let mut archive = Archive::new(GzDecoder::new(bytes).take(MAX_UNPACKED));
+    let result = walk_entries(&mut archive, until, each);
+
+    // The library takes the limit for the end of the archive...
+    if archive.into_inner().limit() == 0 {
+        return Err(TOO_LARGE);
+    }
+
+    result
+}
+
+fn walk_entries(
+    archive: &mut Archive<impl Read>,
+    until: Instant,
+    mut each: impl FnMut(String, Option<&mut dyn Read>) -> Result<(), Refusal>,
+) -> Result<(), Refusal> {
     // Said by an entry of its own, right before the file it's for...
     let mut long_path = None;
 
@@ -106,7 +139,7 @@ fn walk(
                 long_path = Some(note[..end].to_vec());
             }
             EntryType::XHeader => long_path = path_in(&note(&mut entry)?).or(long_path),
-            EntryType::Regular | EntryType::Continuous => {
+            EntryType::Regular | EntryType::Continuous | EntryType::Symlink | EntryType::Link => {
                 let path = long_path.take().unwrap_or_else(|| entry.path_bytes().into_owned());
                 let path = String::from_utf8_lossy(&path).into_owned();
                 let path = path.strip_prefix("./").unwrap_or(&path);
@@ -115,15 +148,15 @@ fn walk(
                     return Err(UNSAFE);
                 }
 
-                each(path.to_owned(), &mut entry)?;
+                if path.len() > MAX_PATH {
+                    continue;
+                }
+
+                let is_link = matches!(kind, EntryType::Symlink | EntryType::Link);
+                each(path.to_owned(), (!is_link).then_some(&mut entry as &mut dyn Read))?;
             }
             _ => long_path = None,
         }
-    }
-
-    // The library takes the limit for the end of the archive...
-    if archive.into_inner().limit() == 0 {
-        return Err(TOO_LARGE);
     }
 
     Ok(())
@@ -201,11 +234,11 @@ mod tests {
     fn reads_what_is_asked_for() {
         let long = format!("{}/SOUL.md", "folder/".repeat(30).trim_end_matches('/'));
         let archive = pack(&[("./a.md", b"hello"), (&long, b"soul"), ("b.md", b"no")]);
-        let all = paths(&archive, soon()).expect("paths");
-        let wanted: HashSet<_> = all[..2].iter().cloned().collect();
+        let all = paths(&archive, soon()).expect("paths").files;
+        let wanted: HashSet<_> = ["a.md".to_owned(), long.clone()].into();
         let read = |mut room| read(&archive, &wanted, &mut room, soon());
 
-        assert_eq!(all, ["a.md", &long, "b.md"]);
+        assert_eq!(all, ["a.md", "b.md", &long]);
         assert_eq!(
             read(9),
             Ok(Some(vec![
@@ -233,21 +266,67 @@ mod tests {
         assert_eq!(paths(&pack(&[("a", b"1"), ("./a", b"2")]), soon()), Err(TWICE));
     }
 
+    /// Whole, so nothing but the limit is in its way.
     #[test]
     fn a_bomb_stops_at_the_limit() {
         let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+        let megabytes = MAX_UNPACKED / 1_048_576 + 1;
         let mut header = Header::new_gnu();
         header.set_path("a.md").expect("a path");
-        header.set_size(MAX_UNPACKED * 2);
+        header.set_size(megabytes * 1_048_576);
         header.set_cksum();
         packed.write_all(header.as_bytes()).expect("to pack it");
 
-        for _ in 0..MAX_UNPACKED / 1_000_000 + 1 {
-            packed.write_all(&[0; 1_000_000]).expect("to pack it");
+        for _ in 0..megabytes {
+            packed.write_all(&[0; 1_048_576]).expect("to pack it");
         }
 
+        packed.write_all(&[0; 1_024]).expect("to pack it");
+
         let archive = packed.finish().expect("an archive");
-        assert!(paths(&archive, soon()).is_err());
+        assert_eq!(paths(&archive, soon()), Err(TOO_LARGE));
+    }
+
+    #[test]
+    fn has_a_limit_for_files_names_and_time() {
+        let many: Vec<String> = (0..=MAX_ENTRIES).map(|number| number.to_string()).collect();
+        let many: Vec<_> = many.iter().map(|path| (path.as_str(), &b""[..])).collect();
+        assert_eq!(paths(&pack(&many), soon()), Err(TOO_LARGE));
+        assert!(paths(&pack(&many[1..]), soon()).is_ok());
+
+        let names: Vec<String> = (0..=MAX_NAMES / 900).map(|number| format!("{number:0900}")).collect();
+        let names: Vec<_> = names.iter().map(|path| (path.as_str(), &b""[..])).collect();
+        assert_eq!(paths(&pack(&names), soon()), Err(TOO_LARGE));
+
+        assert_eq!(paths(&pack(&many[..1]), Instant::now()), Err(TOO_SLOW));
+    }
+
+    /// Thousands of them would take up far more room than the archive.
+    #[test]
+    fn leaves_out_names_no_real_file_has() {
+        let archive = pack(&[(&"a".repeat(MAX_PATH + 1), b""), (&"b".repeat(MAX_PATH), b"")]);
+
+        assert_eq!(paths(&archive, soon()).expect("paths").files, ["b".repeat(MAX_PATH)]);
+        assert_eq!(note(&mut &vec![0; MAX_NOTE as usize + 1][..]), Err(BROKEN));
+        assert!(note(&mut &vec![0; MAX_NOTE as usize][..]).is_ok());
+    }
+
+    #[test]
+    fn names_links_and_never_follows_them() {
+        let mut tar = Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+
+        for (path, kind) in [("a.md", EntryType::Symlink), ("b.md", EntryType::Link)] {
+            let mut header = Header::new_gnu();
+            header.set_entry_type(kind);
+            header.set_size(0);
+            tar.append_link(&mut header, path, "/etc/passwd").expect("to pack it");
+        }
+
+        let archive = tar.into_inner().expect("an archive").finish().expect("an archive");
+        let wanted = ["a.md".to_owned(), "b.md".to_owned()].into();
+
+        assert_eq!(paths(&archive, soon()).expect("paths").links, ["a.md", "b.md"]);
+        assert_eq!(read(&archive, &wanted, &mut 100, soon()), Ok(Some(Vec::new())));
     }
 
     #[test]

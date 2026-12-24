@@ -66,6 +66,23 @@ describe('what leaves the computer', () => {
         ).toContain('too many');
     });
 
+    test('is found once for agents that share it, however much there is', () => {
+        const agents = Array.from({ length: 90 }, (_, at) => `h/workspace-${at}/SOUL.md`);
+        const skills = Array.from({ length: 50 }, (_, at) => `h/skills/s${at}/SKILL.md`);
+        let looked = 0;
+        const files = [...agents, ...skills, ...skills.map((path) => `x/${path}`)].map((path) => ({
+            file: new Blob(),
+            get path() {
+                looked++;
+
+                return path;
+            },
+        }));
+
+        expect(pickFiles(files, 'openclaw')).toHaveLength(140);
+        expect(looked).toBeLessThan(files.length * 10);
+    });
+
     test('is a backup as it is', () => {
         expect(areBackups([new File([''], 'old.tar.gz')])).toBe(true);
         expect(areBackups([new File([''], 'SOUL.md')])).toBe(false);

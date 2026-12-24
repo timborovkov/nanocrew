@@ -1,0 +1,57 @@
+# Work on Nanocrew
+
+You need [Rust](https://rustup.rs), [Bun 1.5](https://bun.com) and Docker.
+
+## Run it from source
+
+```sh
+git clone https://github.com/timborovkov/nanocrew && cd nanocrew
+bun install && bun run build
+cp .env.example .env
+cargo run -- key:generate
+cargo run -- migrate
+cargo run -- serve
+```
+
+Open <http://localhost:8000> and sign up. For a model, put a key in `.env` as `ANTHROPIC_API_KEY`, or [connect one](models.md) in the app.
+
+To see your changes as you make them, use this instead of the last line:
+
+```sh
+bun run dev
+```
+
+Only one server can use a database at a time.
+
+## Check it
+
+Install the git hooks once with `bun run hooks`. They check the format before a commit, and lint and test the frontend before a push.
+
+| Check                              | Command                                                          |
+| ---------------------------------- | ---------------------------------------------------------------- |
+| Rust format and lint               | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` |
+| Rust tests                         | `cargo test`                                                     |
+| Everything in the frontend         | `bun run verify`                                                 |
+| Dependency licences and advisories | `cargo deny check`, `bun audit`                                  |
+| Spelling                           | [`typos`](https://github.com/crate-ci/typos)                     |
+
+The frontend checks include [React Doctor](https://react.doctor), which has to report nothing at all. CI runs all of these, and `main` only takes pull requests that pass.
+
+## Test with real containers
+
+Tests that start containers are left out unless you ask for them. Build both images first:
+
+```sh
+docker build --tag nanocrew-computer docker/computer
+docker build --target desktop --tag nanocrew-desktop docker/computer
+cargo test -- --include-ignored
+TEST_COMPUTER_IMAGE=nanocrew-desktop cargo test --test sandbox -- --include-ignored
+```
+
+The last line tests the desktop's image as an ordinary computer too.
+
+## Find your way
+
+[AGENTS.md](../AGENTS.md) has the rules every change keeps to, for people and for coding agents. [How it works inside](architecture.md) explains them, and [DESIGN.md](../DESIGN.md) how screens look. [CONTRIBUTING.md](../CONTRIBUTING.md) says how to send a change.
+
+Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust), and its docs for the version we use come with the source of the `laravel-rust` crate.

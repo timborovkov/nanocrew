@@ -37,6 +37,9 @@
     --code-attribute: oklch(0.45 0.09 300);
     --code-removed: var(--destructive);
 
+    /* The same two as in resources/brand. */
+    --logo: #d4532a;
+
     --link: oklch(0.5 0.15 38);
     --destructive: oklch(0.465 0.185 18);
     --warning: oklch(0.495 0.105 75);
@@ -96,6 +99,8 @@
     --code-name: oklch(0.79 0.085 255);
     --code-type: oklch(0.81 0.07 200);
     --code-attribute: oklch(0.8 0.075 300);
+
+    --logo: #ee7549;
 
     --link: oklch(0.77 0.125 45);
     --destructive: oklch(0.755 0.135 18);

@@ -82,8 +82,10 @@ fn read_one(routine: &Start, zone: &TimeZone, now: Timestamp) -> Starts {
 
     let mut starts = on_event(routine);
 
-    // It can have both...
-    if !routine.cron.is_empty() {
+    // It can have both. An event may only say here what it was...
+    let is_said = !routine.said.is_empty() && !starts.to_do.iter().any(|task| task.contains(&was(&routine.said)));
+
+    if !routine.cron.is_empty() || is_said {
         let scheduled = scheduled(routine, zone, now);
         starts.when = scheduled.when;
         starts.to_do.extend(scheduled.to_do);
@@ -119,7 +121,11 @@ fn on_event(routine: &Start) -> Starts {
             )],
             ..Starts::default()
         },
-        "manual" => Starts::default(),
+        "manual" if routine.details.is_empty() => Starts::default(),
+        "manual" => Starts {
+            to_do: vec![format!("It was started by hand.{}", was(&routine.details))],
+            ..Starts::default()
+        },
         other => {
             let started = match other {
                 "email" => "An email",

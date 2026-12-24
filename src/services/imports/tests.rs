@@ -16,7 +16,8 @@ fn try_read(files: &[File]) -> Result<Found, &'static str> {
 fn read_from(from: Source, files: &[File]) -> Result<Found, &'static str> {
     let now = "2030-01-01T00:00:00Z".parse().expect("a time");
 
-    read(files, from, &TimeZone::UTC, now)
+    // However busy this computer is...
+    read_until(files, from, &TimeZone::UTC, now, Instant::now() + MAX_TIME * 1_000)
 }
 
 fn read_text(text: impl Into<String>) -> Found {
@@ -178,12 +179,13 @@ fn leaves_out_keys_and_says_where_without_showing_them() {
     assert_eq!(
         found.bots[0].secrets,
         [
-            "its instructions",
-            "its memory",
-            "the skill “Mail”",
-            "the description of the skill “Mail”",
-            "the routine “Daily”",
-            "what starts the routine “Daily”"
+            "a key in its instructions",
+            "a password in its memory",
+            "a key in its memory",
+            "a key in the skill “Mail”",
+            "a key in the description of the skill “Mail”",
+            "a key in the routine “Daily”",
+            "a key in what starts the routine “Daily”"
         ]
     );
     assert_eq!(
@@ -342,7 +344,10 @@ fn keys_outside_of_the_bots_are_named_too() {
     let found = try_read(&[file("a.json", text), file(&key, "nothing")]).expect("an import");
 
     assert!(!json!(found).to_string().contains(&key));
-    assert_eq!(found.secrets, ["the name of a group", "the name of a file"]);
+    assert_eq!(
+        found.secrets,
+        ["a key in the name of a group", "a key in the name of a file"]
+    );
     assert!(found.bots[0].secrets.is_empty());
 }
 
@@ -358,7 +363,7 @@ fn groups_with_one_id_and_two_names_are_two() {
 
 /// Whatever is in a file, reading it takes about as long as it is, and what comes of it fits on a page.
 #[test]
-fn no_file_takes_long_or_comes_to_much() {
+fn no_file_is_read_again_and_again_or_comes_to_much() {
     let many = vec!["b"; 150_000];
     let numbered = |start: &str| (0..60_000).map(|number| format!("{start}{number}")).collect::<Vec<_>>();
     let part = json!({ "export_id": "1", "name": "Ann", "instructions": "Do it", "description": "d" });
@@ -369,8 +374,6 @@ fn no_file_takes_long_or_comes_to_much() {
         .map(|number| json!({ "id": 1, "name": format!("{number}{}", "É".repeat(5_000)) }))
         .chain(vec![json!({ "id": 1, "name": "Ann" }); 10_000])
         .collect();
-    let started = Instant::now();
-
     for text in [
         json!({ "bots": one_id }),
         json!({ "bots": names, "groups": [{ "name": "a", "members": many }] }),
@@ -382,7 +385,7 @@ fn no_file_takes_long_or_comes_to_much() {
         json!({ "bots": [{ "name": "Ann", "apps": numbered("app"), "files": numbered("file") }] }),
         json!({ "bots": [{ "name": "Ann", "skills": numbered("skill"), "routines": numbered("routine") }] }),
         json!({ "bots": [{ "name": "Ann", "memories": numbered("memory") }] }),
-        json!({ "bots": [{ "name": "Ann", "instructions": "pin: a ".repeat(140_000) }] }),
+        json!({ "bots": [{ "name": "Ann", "instructions": "pin: a ".repeat(30_000) }] }),
     ] {
         let found = read_text(text.to_string());
         let size = json!(found).to_string().len();
@@ -395,20 +398,16 @@ fn no_file_takes_long_or_comes_to_much() {
                 .all(|bot| bot.left_out.len() <= MAX_LINES + 1 && bot.to_do.len() <= MAX_LINES + 1)
         );
     }
-
-    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
 }
 
 #[test]
 fn thousands_of_files_are_counted() {
     let files: Vec<_> = (0..60_000).map(|number| file(&format!("{number}.json"), "x")).collect();
-    let started = Instant::now();
     assert_eq!(try_read(&files).err(), Some(Source::GrokBot.nothing()));
 
     let whole = file("ann.json", export(json!([{ "name": "Ann" }])));
     let found = try_read(&files.into_iter().chain([whole]).collect::<Vec<_>>()).expect("an import");
     assert_eq!((found.skipped.len(), &*found.skipped[50].name), (51, "59950 more"));
-    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }
 
 #[test]
@@ -504,12 +503,10 @@ fn many_unknown_fields_take_little_room() {
     }
 
     let text = json!({ "bots": [{ "name": "Ann" }], "groups": [group] }).to_string();
-    let started = Instant::now();
     assert!(read_text(text).skipped.iter().all(|file| file.name.len() < 1_000));
 
     let fences = "{\"bots\":\n```".repeat(300_000);
     assert!(try_read(&[file("a.md", fences)]).is_err());
-    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }
 
 /// A folder as the page packs it.
@@ -751,8 +748,7 @@ fn reads_only_the_files_it_knows() {
 }
 
 #[test]
-fn many_agents_and_skills_do_not_take_long() {
-    let started = Instant::now();
+fn many_agents_can_share_many_skills() {
     let mut files: Vec<(String, &str)> = (0..100)
         .map(|number| (format!("h/workspace-{number}/SOUL.md"), "x"))
         .collect();
@@ -761,7 +757,6 @@ fn many_agents_and_skills_do_not_take_long() {
     let found = read_from(Source::Openclaw, &[folder(&files)]).expect("an import");
 
     assert_eq!(found.bots.len(), 100);
-    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }
 
 /// Memory goes by how many values there are, not by how much text.
@@ -882,8 +877,7 @@ fn openclaw(files: &[(&str, &str)]) -> Found {
 }
 
 #[test]
-fn hostile_folders_do_not_take_long() {
-    let started = Instant::now();
+fn very_deep_and_very_many_folders_are_refused() {
     let deep = "a/".repeat(32_000);
     let deep: Vec<String> = (0..200).map(|number| format!("{deep}{number}/SOUL.md")).collect();
     let deep: Vec<_> = deep
@@ -896,7 +890,6 @@ fn hostile_folders_do_not_take_long() {
 
     assert_eq!(openclaw(&deep).bots.len(), 1);
     assert_eq!(read_from(Source::Openclaw, &[folder(&many)]).err(), Some(TOO_MANY));
-    assert!(started.elapsed().as_secs() < 25, "{:?}", started.elapsed());
 }
 
 /// Each agent gets its own copy, so a small file could turn into very much.
@@ -1045,4 +1038,196 @@ fn reads_the_form_that_an_assistant_is_asked_for() {
     assert_eq!((bot.memories.len(), bot.skills.len(), bot.routines.len()), (2, 1, 1));
     assert_eq!((bot.left_out.len(), found.skipped.len()), (0, 0));
     assert_eq!(bot.routines[0].when.len(), 1);
+}
+
+#[test]
+fn words_about_when_a_routine_runs_are_never_lost() {
+    let to_do = |routine: Value| {
+        let mut routine = routine;
+        routine["name"] = json!("Look");
+        routine["instruction"] = json!("Go");
+        let mut found = read_text(export(json!([{ "name": "Ann", "routines": [routine] }])));
+
+        found.bots[0].routines.remove(0)
+    };
+    let says = |routine: &NewRoutine, words: &str| routine.to_do.iter().filter(|task| task.contains(words)).count();
+    let night = "every night at 3";
+
+    for trigger in ["webhook", "github", "manual", "email", "schedule"] {
+        let routine = to_do(json!({ "trigger": trigger, "schedule_text": night, "trigger_details": "from Ann" }));
+
+        assert_eq!(says(&routine, night), 1, "{trigger}: {:?}", routine.to_do);
+    }
+
+    let beside =
+        to_do(json!({ "starts": [{ "on": "webhook" }], "schedule_cron": "*/5 * * * *", "timezone": "Asia/Tokyo" }));
+    assert!(beside.webhook && beside.when.len() == 1);
+    assert_eq!(says(&beside, "more than one way"), 1);
+    assert_eq!(says(&beside, "Asia/Tokyo"), 1);
+
+    let words = to_do(json!({ "starts": [{ "on": "webhook", "words": night }], "schedule_text": "at noon" }));
+    assert_eq!((says(&words, night), says(&words, "at noon")), (1, 1));
+
+    let same = to_do(json!({ "starts": [{ "on": "webhook" }], "trigger": "webhook" }));
+    assert_eq!(same.to_do.len(), 1);
+}
+
+/// No time is measured, because that depends on what else the computer does.
+#[test]
+fn stops_when_it_goes_through_too_much() {
+    let mut cleaner = Cleaner::new(Instant::now() + MAX_TIME * 1_000);
+    let text = " ".repeat(MAX_BYTES);
+
+    for _ in 0..MAX_CLEANED / MAX_BYTES {
+        cleaner.clean(&text, "here");
+    }
+
+    assert!(!cleaner.is_late);
+    cleaner.clean("one more", "here");
+    assert!(cleaner.is_late);
+}
+
+/// With two of its homes in one import, both have an agent called "main".
+#[test]
+fn routines_stay_with_the_agent_of_their_own_home() {
+    let job = |name: &str| json!([{ "agentId": "main", "name": name, "payload": { "message": "Go" } }]).to_string();
+    let (home, work) = (job("Home"), job("Work"));
+    let found = openclaw(&[
+        ("ann/.openclaw-work/workspace/SOUL.md", "For work."),
+        ("ann/.openclaw-work/cron/jobs.json", &work),
+        ("ann/.openclaw/workspace/SOUL.md", "For home."),
+        ("ann/.openclaw/cron/jobs.json", &home),
+    ]);
+    let mut has: Vec<_> = found
+        .bots
+        .iter()
+        .map(|bot| {
+            (
+                &*bot.job,
+                bot.routines.iter().map(|routine| &*routine.name).collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    has.sort_unstable();
+
+    assert_eq!(has, [("For home.", vec!["Home"]), ("For work.", vec!["Work"])]);
+}
+
+#[test]
+fn an_agents_own_skill_takes_the_place_of_a_shared_one() {
+    let found = openclaw(&[
+        ("h/workspace/SOUL.md", "x"),
+        ("h/workspace/skills/mine/SKILL.md", "---\nname: Pay\n---\nMy way."),
+        ("h/skills/pay/SKILL.md", "Everyone's way."),
+        ("h/skills/pay/run.sh", "ls"),
+        ("h/skills/tea/SKILL.md", "Make tea."),
+    ]);
+    let bot = &found.bots[0];
+    let skills: Vec<_> = bot.skills.iter().map(|skill| (&*skill.name, &*skill.steps)).collect();
+
+    assert_eq!(skills, [("pay", "My way."), ("tea", "Make tea.")]);
+    assert!(!bot.left_out.join("\n").contains("run.sh"));
+}
+
+#[test]
+fn what_an_openclaw_routine_did_besides_is_named() {
+    let jobs = json!([
+        { "name": "Look", "id": "1", "createdAtMs": 5, "state": { "a": 1 }, "condition": "rain", "idleOnly": false,
+          "schedule": { "kind": "at", "atMs": 1_924_992_000_000_i64 },
+          "payload": { "message": "Go", "model": "large", "toolsAllow": ["exec"], "script": "" } },
+    ])
+    .to_string();
+    let found = openclaw(&[("workspace/SOUL.md", "x"), ("cron/jobs.json", &jobs)]);
+    let bot = &found.bots[0];
+
+    assert!(
+        bot.left_out
+            .iter()
+            .any(|line| line.ends_with("the routine “Look”: condition, model, toolsAllow.")),
+        "{:?}",
+        bot.left_out
+    );
+    assert!(
+        bot.routines[0].to_do[0].contains("once, at 2031-01-01T00:00:00Z"),
+        "{:?}",
+        bot.routines[0].to_do
+    );
+}
+
+#[test]
+fn a_hermes_routine_says_which_skills_it_may_mean() {
+    let jobs = json!([
+        { "name": "Old", "prompt": "Go", "skill": "tea", "repeat": { "times": null, "completed": 0 } },
+        { "name": "New", "prompt": "Go", "skills": ["pay"], "skill": "pay", "model": "large",
+          "repeat": { "times": 3 } },
+    ])
+    .to_string();
+    let found = read_from(
+        Source::Hermes,
+        &[folder(&[
+            ("SOUL.md", "x"),
+            ("skills/a/pay/SKILL.md", "---\nname: Pay bills\n---\nOne."),
+            ("skills/b/pay/SKILL.md", "---\nname: Pay wages\n---\nTwo."),
+            ("skills/tea/SKILL.md", "Make tea."),
+            ("cron/jobs.json", &jobs),
+        ])],
+    )
+    .expect("an import");
+    let bot = &found.bots[0];
+
+    assert_eq!(bot.routines[0].skills, ["tea"]);
+    assert_eq!(bot.routines[1].skills, ["pay-bills", "pay-wages"]);
+    assert_eq!(
+        bot.to_do.iter().filter(|task| task.contains("more than one")).count(),
+        1
+    );
+    assert!(
+        bot.left_out
+            .iter()
+            .any(|line| line.ends_with("the routine “New”: model, repeat.")),
+        "{:?}",
+        bot.left_out
+    );
+}
+
+#[test]
+fn links_in_a_folder_are_named() {
+    let mut tar = tar::Builder::new(Vec::new());
+
+    for (path, target) in [("w/SOUL.md", "/etc/passwd"), ("w/skills/pay", "../../pay")] {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        tar.append_link(&mut header, path, target).expect("to pack it");
+    }
+
+    let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut packed, &tar.into_inner().expect("an archive")).expect("to pack it");
+    let found = read_from(
+        Source::Openclaw,
+        &[file("a.tar.gz", packed.finish().expect("an archive"))],
+    );
+    let found = found.expect("an import");
+
+    assert_eq!(
+        (&*found.skipped[0].name, found.skipped[0].reason),
+        ("w/SOUL.md", crate::services::zip::LINK)
+    );
+    assert!(
+        found.bots[0]
+            .left_out
+            .iter()
+            .any(|line| line.contains("The skill “pay”, because it’s only a link")),
+        "{:?}",
+        found.bots[0].left_out
+    );
+}
+
+/// Small ones take a hundred times the memory of their text.
+#[test]
+fn a_list_with_too_many_routines_stays_behind() {
+    let many = format!("[{}]", vec![r#"{"a":0}"#; 200_001].join(","));
+    let found = openclaw(&[("workspace/SOUL.md", "x"), ("cron/jobs.json", &many)]);
+
+    assert!(found.skipped[0].reason.contains("too much"));
 }

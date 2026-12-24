@@ -41,15 +41,23 @@ const ELSEWHERE = new Set([
 
 export type Home = keyof typeof HOMES;
 
+/** What can be read when it's needed: a file someone chose, or one inside a .zip. */
+interface Contents {
+    arrayBuffer: () => Promise<ArrayBuffer>;
+}
+
 export interface Packed {
     path: string;
     /** None if only its name goes along. */
-    file?: Blob;
+    file?: Contents;
+    /** A link inside a .zip. It goes along as one, so the server can say that it stays behind. */
+    isLink?: boolean;
 }
 
-interface Chosen {
+export interface Chosen {
     path: string;
-    file: Blob;
+    file: Contents;
+    isLink?: boolean;
 }
 
 /**
@@ -58,55 +66,94 @@ interface Chosen {
  */
 export function pickFiles(files: Chosen[], source: Home): Packed[] {
     const { own, shared } = HOMES[source];
+    const paths = files.map(({ path }) => path).toSorted(inOrder);
     const whole = new Set<string>();
-    const named = new Set<string>();
+    const notes = new Set<string>();
+    const others = new Set<string>();
+    const shelves = new Set<string>();
 
-    for (const { folder, home } of findAgents(
-        files.map(({ path }) => path),
-        source,
-    )) {
-        const skills = [`${folder}skills/`, ...(source === 'openclaw' ? [`${home}skills/`] : [])];
-        const notes: string[] = [];
-
+    for (const { folder, home } of findAgents(paths, source)) {
         own.forEach((name) => whole.add(folder + name));
         shared.forEach((name) => whole.add(home + name));
+        shelves.add(`${folder}skills/`);
 
-        for (const { path } of files) {
-            const note = source === 'openclaw' && after(path, `${folder}memory/`);
-            const inSkills = skills.map((start) => after(path, start)).find(Boolean);
-
-            if (note && note.endsWith('.md')) {
-                if (!note.includes('/')) {
-                    notes.push(path);
-                } else if (!note.startsWith('dreaming/')) {
-                    named.add(path);
-                }
-            } else if (inSkills && !inSkills.split('/').some((part) => part.startsWith('.'))) {
-                (inSkills.endsWith('/SKILL.md') ? whole : named).add(path);
-            } else if (source === 'openclaw' && RUNTIME.some((name) => path === folder + name)) {
-                named.add(path);
-            }
+        if (source !== 'openclaw') {
+            continue;
         }
 
+        shelves.add(`${home}skills/`);
+        RUNTIME.forEach((name) => notes.add(folder + name));
+
+        const start = `${folder}memory/`;
+        const all = under(paths, start).filter((path) => path.endsWith('.md'));
+        const isDeeper = (path: string) => path.includes('/', start.length);
+
         // Those that aren't about one day come first, like on the server...
-        notes.sort((a, b) => compareDays(nameOf(a), nameOf(b)));
-        notes.forEach((path, at) => (at < MAX_DAYS ? whole : named).add(path));
+        all.filter((path) => !isDeeper(path))
+            .toSorted((a, b) => compareDays(nameOf(a), nameOf(b)))
+            .forEach((path, at) => (at < MAX_DAYS ? whole : notes).add(path));
+        all.filter((path) => isDeeper(path) && !path.startsWith('dreaming/', start.length)).forEach(
+            (path) => notes.add(path),
+        );
+    }
+
+    // Agents can share a folder of skills, so each is only gone through once...
+    for (const start of shelves) {
+        for (const path of under(paths, start)) {
+            if (!path.includes('/.', start.length - 1)) {
+                (path.endsWith('/SKILL.md') ? whole : others).add(path);
+            }
+        }
     }
 
     // Notes before what's beside a skill, because there can be thousands of those...
-    const others = files.filter(({ path }) => named.has(path) && !whole.has(path));
-    const isNote = ({ path }: Chosen) => path.endsWith('.md') && !path.includes('/skills/');
+    const isNamed = ({ path }: Chosen, among: Set<string>) => among.has(path) && !whole.has(path);
+    const named = [
+        ...files.filter((file) => isNamed(file, notes)),
+        ...files.filter((file) => isNamed(file, others)),
+    ];
 
     return [
         ...files.filter(({ path }) => whole.has(path)),
-        ...[...others.filter(isNote), ...others.filter((file) => !isNote(file))]
+        ...named
             .slice(0, MAX_NAMED)
-            .map(({ path }) => ({ path })),
+            .map(({ path, isLink }) => (isLink ? { path, isLink } : { path })),
     ];
 }
 
-function after(path: string, start: string): string | undefined {
-    return path.startsWith(start) ? path.slice(start.length) : undefined;
+function inOrder(a: string, b: string): number {
+    if (a === b) {
+        return 0;
+    }
+
+    return a < b ? -1 : 1;
+}
+
+/** The paths in a folder, from a list that's in order. Going through all of them for each agent takes too long. */
+function under(paths: string[], folder: string): string[] {
+    const start = firstWhere(paths, 0, (path) => path >= folder);
+
+    return paths.slice(
+        start,
+        firstWhere(paths, start, (path) => !path.startsWith(folder)),
+    );
+}
+
+/** Where something begins to be true, in a list where it stays true from there on. */
+function firstWhere(paths: string[], from: number, isTrue: (path: string) => boolean): number {
+    let [low, high] = [from, paths.length];
+
+    while (low < high) {
+        const middle = (low + high) >> 1;
+
+        if (isTrue(paths[middle] ?? '')) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+
+    return low;
 }
 
 interface Agent {
@@ -184,6 +231,9 @@ function compareDays(a: string, b: string): number {
     return a < b ? 1 : -1;
 }
 
+/** How a .zip says that something is a link, in the upper half of its attributes. */
+const LINK = 0o120777 * 0x10000;
+
 /** Put files into one .zip as they are, because a server only gets their names without the folders. */
 export async function pack(files: Packed[]): Promise<File> {
     const parts: BlobPart[] = [];
@@ -192,13 +242,14 @@ export async function pack(files: Packed[]): Promise<File> {
     let listed = 0;
 
     const contents = await Promise.all(
-        files.map(async ({ path, file }) => ({
+        files.map(async ({ path, file, isLink = false }) => ({
             name: new TextEncoder().encode(path),
-            bytes: file ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array(),
+            isLink,
+            bytes: file && !isLink ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array(),
         })),
     );
 
-    for (const { name, bytes } of contents) {
+    for (const { name, bytes, isLink } of contents) {
         // Names in UTF-8, nothing packed, no time...
         const shared = [
             ...[20, 0x800, 0, 0, 0x21].flatMap(short),
@@ -214,7 +265,7 @@ export async function pack(files: Packed[]): Promise<File> {
             ...short(0),
             ...short(0),
             ...short(0),
-            ...long(0),
+            ...long(isLink ? LINK : 0),
             ...long(at),
         ]);
 
@@ -280,6 +331,25 @@ export function refuseFolder(files: Packed[], source: Home): string | undefined 
     return source === 'hermes'
         ? 'There’s no Hermes agent in this folder. It’s usually called .hermes.'
         : 'There’s no OpenClaw agent in this folder. It’s usually called .openclaw.';
+}
+
+/** Why nothing was sent, in words for whoever chose the files. */
+export class Refused extends Error {}
+
+/** One .zip with only what an import needs of these files. */
+export async function packUp(files: Chosen[], source: Home): Promise<File> {
+    const picked = pickFiles(files, source);
+    const refused = refuseFolder(picked, source);
+
+    if (refused) {
+        throw new Refused(refused);
+    }
+
+    return pack(picked);
+}
+
+export function isZip({ name }: { name: string }): boolean {
+    return /\.zip$/i.test(name);
 }
 
 /** Whether these are backups, which some browsers let people choose where a folder should be. */

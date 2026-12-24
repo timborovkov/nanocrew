@@ -3,7 +3,7 @@
 You need a server with [Docker](https://docs.docker.com/engine/install/), and a domain that points to it. Ports 80 and 443 must be open. `docker compose version` has to say 2.24 or newer. Do these steps before you start Nanocrew for the first time, so that nobody else can claim it.
 
 > [!WARNING]
-> Nanocrew uses the server's Docker, through its socket. The app doesn't run as root in its container, but its user can open that socket, and whoever can do that has root on the server. So someone who breaks into Nanocrew has the whole machine. Give it a server of its own, without anything else you care about.
+> Give Nanocrew a server of its own, without anything else you care about. It controls Docker there, so [whoever breaks into it has the whole server](security.md#the-machine).
 
 ## Set it up
 
@@ -16,15 +16,6 @@ echo "SIGN_UP_CODE=$(head -c 16 /dev/urandom | base64)" >> .env
 printf 'COMPOSE_FILE=compose.yaml:compose.build.yaml\nCOMPOSE_PATH_SEPARATOR=:\n' >> .env
 ```
 
-Once there's a release, you only need one file from it:
-
-```sh
-mkdir nanocrew && cd nanocrew
-curl -fsSLO https://raw.githubusercontent.com/timborovkov/nanocrew/main/compose.yaml
-touch .env && chmod 600 .env
-echo "SIGN_UP_CODE=$(head -c 16 /dev/urandom | base64)" >> .env
-```
-
 Look into `.env`: there has to be a long code after `SIGN_UP_CODE=`. Then add your domain to that file, without anything after it, not even a `/`:
 
 ```sh
@@ -32,7 +23,7 @@ APP_URL=https://nanos.example.com
 COMPOSE_PROFILES=https
 ```
 
-`COMPOSE_PROFILES=https` also starts [Caddy](https://caddyserver.com), which gets a certificate for that domain and renews it. Then start it. Leave out `--build` if you use a release:
+`COMPOSE_PROFILES=https` also starts [Caddy](https://caddyserver.com), which gets a certificate for that domain and renews it. Then start it:
 
 ```sh
 docker compose up --build --detach --wait
@@ -44,27 +35,9 @@ Open your domain and sign up with the code from `.env`. With an `https://` addre
 
 Nanocrew itself is only published on `127.0.0.1`. Keep it that way: Docker opens the ports it publishes past firewalls like `ufw`.
 
-## Settings
+All other settings are in [Settings in `.env`](configure.md).
 
-Put them in `.env`, and run `docker compose up --detach --wait` again.
-
-| Setting                                              | What it does                                                                                                            |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `APP_URL`                                            | The address people open. Webhook addresses start with it, and with `https://` the login cookie is only sent safely.     |
-| `SIGN_UP_CODE`                                       | What the first person has to enter to sign up. Needed when `APP_URL` starts with `https://`.                            |
-| `ALLOW_REGISTRATION`                                 | `true` lets anyone who finds the page sign up. You don't need it to [invite people](../README.md#share-it-with-others). |
-| `TRUSTED_PROXIES`                                    | The proxies in front, if you use your own instead of the Caddy that comes with it.                                      |
-| `NANOCREW_VERSION`                                   | The version to run, like `0.1.0`. Without it you get the newest one.                                                    |
-| `COMPOSE_PROFILES`                                   | What else to start: `https` for Caddy, `search` for [your own web search](#your-own-web-search), or `https,search`.     |
-| `NANOCREW_PORT`                                      | The port on `127.0.0.1`, if 8000 is taken.                                                                              |
-| `DOCKER_SOCKET`                                      | Where Docker's socket is, if not at `/var/run/docker.sock`. Rootless Docker has it elsewhere.                           |
-| `SANDBOX_IMAGE`, `SANDBOX_NETWORK`, `SANDBOX_MEMORY` | What nanos' computers are like. See [the README](../README.md#give-nanos-more-tools).                                   |
-| `ANTHROPIC_API_KEY`                                  | A model for the first account. You can also connect one in Settings, under Models.                                      |
-| `SHARE_SERVER_MODEL`                                 | `true` lets everyone on the install use that model, at your cost.                                                       |
-
-`APP_KEY` isn't in the list. Nanocrew makes one on its first start and keeps it with its data.
-
-### Your own proxy
+## Your own proxy
 
 Leave `https` out of `COMPOSE_PROFILES`, and let your proxy pass requests on to `127.0.0.1:8000`, WebSockets too. The live view of a nano's browser needs those. To Nanocrew they come from Docker's gateway, so set:
 
@@ -76,35 +49,9 @@ Without it, everyone seems to have the same address, and one person guessing web
 
 If something on your network already uses `10.213.47.0/24`, change the addresses at the end of `compose.yaml`, and Caddy's.
 
-## Your own web search
-
-Nanos search the web with [Keenable](https://keenable.ai), which is free and needs no key. It gets the words of every search and this server's address, keeps them without a fixed limit, and may use them to improve its service.
-
-To keep searches to yourself, run [SearXNG](https://docs.searxng.org) next to Nanocrew. It asks search engines without saying who wants to know, though they still see your server's address. Add `search` to the profiles in `.env`, and run `docker compose up --detach --wait` again:
-
-```sh
-COMPOSE_PROFILES=https,search
-```
-
-Then choose "Your own SearXNG" in Settings, under Web search, with the address `http://searxng:8080`. Only Nanocrew can reach it there. A SearXNG somewhere else works too, once `json` is in the `formats` under `search` in its `settings.yml`.
-
-If it fails, nanos hear that the search failed. Their words never go to another service instead.
-
-[Firecrawl](https://www.firecrawl.dev) is another choice there. With your own key it charges your account. Each request gets up to 10 paid searches and pages, together with everything it leads to, such as work for other nanos. It also reads pages that only let browsers in, and gets the address of those, unless they want someone to sign in or the address seems to have a key in it: a name such as `token`, `sig` or `code` in its query, or a long random part in its query or path. Without a key it's free, up to a limit a day that Firecrawl doesn't name. [Treg](https://treg.to) works the same with a key, and hands each request on to one of many services. Nanocrew never lets a single one cost more than one cent there.
-
-If others use your install, their searches don't cost you anything unless you say so in Settings. Until then they go to Keenable, also when you pay for Firecrawl or Treg yourself.
-
 ## Nanos with internet access
 
-A nano's computer starts out offline. It can still search the web and read pages, because Nanocrew does that itself, without going anywhere on your network. But the address of a page can carry anything along to whoever it leads to. So what happens then goes by the mode in Settings, under Approvals:
-
-- **Ask:** you're asked before it reads a page, unless you chose Always allow for reading pages or for that site.
-- **Auto:** a model checks the address first, and asks you if it isn't sure.
-- **Never ask:** it can't read pages, because nobody would look. It can still search, and the words of a search only go to the search service. To let it read, choose another mode or give nanos internet access.
-
-It can't save pictures from the web while it's offline, in any mode.
-
-With internet access, nanos also read pages on Never ask. If you connect their computers to the internet, they can also reach the server, everything on its private network, and on a cloud server addresses like `169.254.169.254`, which can hand out the server's credentials. So give them a network of their own first, and block those.
+A nano's computer starts out offline, and nanos can still [search the web and read pages](web-search.md). If you connect their computers to the internet, they can also reach the server, everything on its private network, and on a cloud server addresses like `169.254.169.254`, which can hand out the server's credentials. So give them a network of their own first, and block those.
 
 1. Make the network. Nanos on it can't reach each other:
 
@@ -165,8 +112,4 @@ This is for Docker's usual `iptables` rules and IPv4. If you turned on IPv6 for 
 
 ## Look after it
 
-- Install it once per server. A second folder with the same `compose.yaml` controls the same Nanocrew, not another one.
-- `docker compose logs --follow nanocrew` shows what it's doing.
-- `docker compose down` stops it and keeps everything. Adding `--volumes` deletes the database, the key and the backups.
-- Nanos' computers are containers and volumes of their own, called `nanocrew-` and an ID. `docker compose down` leaves them alone.
-- [Back it up](backups.md), and [update it](updates.md).
+Like [on your own computer](install.md#look-after-it): see its log, stop it, [back it up](backups.md) and [update it](updates.md). Install it once per server.

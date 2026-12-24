@@ -1,19 +1,21 @@
 //! Reads the folders OpenClaw and Hermes keep their agents in, or a backup of one. Only files we know are
 //! opened. Those with settings and keys never are.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::Instant;
 
+use laravel::time::Timestamp;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::documents::{MAX_BYTES, decode};
+use super::documents::{Count, MAX_BYTES, MAX_VALUES, decode};
 use super::raw::{Bot, Routine, Skill, Start};
-use super::{File, MAX_BOTS, Skipped, Source, TOO_MANY};
+use super::{File, MAX_BOTS, Skipped, Source, TOO_MANY, TOO_SLOW};
 use crate::actions::skill_imports::read_manifest;
-use crate::services::tarball;
-use crate::services::zip::{Zip, is_zip};
+use crate::services::tarball::{self, MAX_PATH};
+use crate::services::zip::{LINK, Zip, is_zip};
 
 /// Notes of single days, of which an older one rarely matters. The page has the same limit.
 const MAX_DAYS: usize = 30;
@@ -21,7 +23,6 @@ const MAX_SKILLS: usize = 400;
 
 /// How much text all agents can have together. What they share counts for each of them.
 const MAX_TOTAL: usize = 12_000_000;
-const MAX_PATH: usize = 1_000;
 const MAX_DEPTH: usize = 40;
 
 const NO_ROOM: &str = "There’s more than 4 MB of text in this. Choose the folder of one agent at a time instead.";
@@ -31,6 +32,7 @@ const EMPTY: &str = "It’s empty, so the command didn’t work. OpenClaw has to
 const UNKNOWN: &str = "It isn’t a file Nanocrew looks for.";
 const NOT_TEXT: &str = "It isn’t text.";
 const NOT_JSON: &str = "It’s broken, so its routines stay behind.";
+const TOO_MANY_JOBS: &str = "There’s too much in it, so its routines stay behind.";
 const NO_BOT: &str = "The bot it’s for isn’t in this.";
 
 /// Files the app itself goes by, so nothing here does. They're never opened.
@@ -50,6 +52,69 @@ const HERMES_ENDS: [&str; 2] = [
     "to use the default personality. -->",
 ];
 
+/// The fields OpenClaw's own form for an identity has, in any of its versions.
+const IDENTITY_FIELDS: [&str; 6] = ["name", "theme", "creature", "vibe", "emoji", "avatar"];
+
+/// What a routine there has that's either read here or only for its own records. Anything else gets named, because
+/// the routine may do something else without it.
+const OPENCLAW_FIELDS: [&str; 28] = [
+    "id",
+    "agentId",
+    "sessionKey",
+    "name",
+    "displayName",
+    "enabled",
+    "deleteAfterRun",
+    "createdAtMs",
+    "updatedAtMs",
+    "schedule",
+    "sessionTarget",
+    "wakeMode",
+    "payload",
+    "delivery",
+    "state",
+    "declarationKey",
+    "payloadSource",
+    "owner",
+    "ownerProfileId",
+    "pendingOwnerProfileId",
+    "scheduledToolPolicy",
+    "createdActor",
+    "sourceConversation",
+    "status",
+    "nextRunAtMs",
+    "lastRunAtMs",
+    "nextRunAt",
+    "lastRunAt",
+];
+const OPENCLAW_PAYLOAD: [&str; 5] = ["kind", "message", "text", "externalContentSource", "deliver"];
+const HERMES_FIELDS: [&str; 24] = [
+    "id",
+    "name",
+    "prompt",
+    "skill",
+    "skills",
+    "schedule",
+    "schedule_display",
+    "repeat",
+    "enabled",
+    "state",
+    "paused_at",
+    "paused_reason",
+    "created_at",
+    "updated_at",
+    "next_run_at",
+    "last_run_at",
+    "last_status",
+    "last_error",
+    "last_delivery_error",
+    "deliver",
+    "origin",
+    "attach_to_session",
+    "provider_snapshot",
+    "model_snapshot",
+];
+
 /// Paths and what's in them, from one archive or from files chosen one by one.
 type Files = BTreeMap<String, String>;
 
@@ -63,7 +128,7 @@ pub fn read(files: &[File], from: Source, until: Instant) -> Result<(Vec<Bot>, V
         .partition(|file| is_zip(&file.bytes) || tarball::is_gzip(&file.bytes));
     let mut all = packed
         .into_iter()
-        .map(|file| Folder::open(&file.bytes, until))
+        .map(|file| Folder::open(&file.bytes))
         .collect::<Result<Vec<_>, _>>()?;
 
     if !loose.is_empty() {
@@ -73,18 +138,23 @@ pub fn read(files: &[File], from: Source, until: Instant) -> Result<(Vec<Bot>, V
     for folder in all {
         let paths = folder.paths(until)?;
         let homes = Homes::find(&paths, from)?;
+        let shelves = Shelves::find(&homes, &paths);
 
         if bots.len() + homes.agents.len() > MAX_BOTS {
             return Err(TOO_MANY);
         }
 
         // Which skills came with Hermes comes first, because those would take up all the room...
-        let lists = homes.agents.iter().map(Agent::built_in).collect();
-        let mut files = texts(folder.read(&lists, &mut room, &mut skipped, until)?, &mut skipped);
-        let mut wanted = homes.wanted(&paths, &files);
+        let lists = homes.agents.iter().filter(|_| from == Source::Hermes);
+        let lists = lists.map(Agent::built_in).collect();
+        let mut files = texts(
+            folder.read(&lists, &paths, &mut room, &mut skipped, until)?,
+            &mut skipped,
+        );
+        let mut wanted = homes.wanted(&paths, &shelves, &files, until)?;
         wanted.retain(|path| !files.contains_key(path));
         files.extend(texts(
-            folder.read(&wanted, &mut room, &mut skipped, until)?,
+            folder.read(&wanted, &paths, &mut room, &mut skipped, until)?,
             &mut skipped,
         ));
 
@@ -102,9 +172,13 @@ pub fn read(files: &[File], from: Source, until: Instant) -> Result<(Vec<Bot>, V
         let mut found = Vec::new();
 
         for agent in &homes.agents {
+            if Instant::now() > until {
+                return Err(TOO_SLOW);
+            }
+
             found.push(match from {
-                Source::Hermes => hermes(agent, &paths, &files, &mut left, &mut skipped)?,
-                _ => openclaw(agent, &paths, &files, &mut left)?,
+                Source::Hermes => hermes(agent, &shelves, &files, &mut left, &mut skipped)?,
+                _ => openclaw(agent, &paths, &shelves, &files, &mut left)?,
             });
         }
 
@@ -126,29 +200,44 @@ enum Folder<'a> {
 }
 
 impl<'a> Folder<'a> {
-    fn open(bytes: &'a [u8], until: Instant) -> Result<Self, &'static str> {
-        if is_zip(bytes) {
-            return Ok(Self::Zip(Zip::open(bytes)?));
-        }
-
-        tarball::paths(bytes, until).map(|_| Self::Tarball(bytes))
+    fn open(bytes: &'a [u8]) -> Result<Self, &'static str> {
+        Ok(if is_zip(bytes) {
+            Self::Zip(Zip::open(bytes)?)
+        } else {
+            Self::Tarball(bytes)
+        })
     }
 
     /// All paths that a real one could have. Going through very long ones would take too long.
-    fn paths(&self, until: Instant) -> Result<Vec<String>, &'static str> {
-        let mut paths = match self {
-            Self::Zip(zip) => zip.entries().iter().map(|entry| plain_path(&entry.path)).collect(),
-            Self::Tarball(bytes) => tarball::paths(bytes, until)?,
-            Self::Loose(files) => files.iter().map(|file| file.name.clone()).collect(),
-        };
-        paths.retain(|path| path.len() <= MAX_PATH && path.matches('/').count() <= MAX_DEPTH);
+    fn paths(&self, until: Instant) -> Result<Paths, &'static str> {
+        let (mut all, mut links) = match self {
+            Self::Zip(zip) => {
+                let named = |links: bool| {
+                    let entries = zip.entries().iter().filter(move |entry| entry.is_link == links);
 
-        Ok(paths)
+                    entries.map(|entry| plain_path(&entry.path)).collect()
+                };
+
+                (named(false), named(true))
+            }
+            Self::Tarball(bytes) => {
+                let paths = tarball::paths(bytes, until)?;
+
+                (paths.files, paths.links)
+            }
+            Self::Loose(files) => (files.iter().map(|file| file.name.clone()).collect(), Vec::new()),
+        };
+        let is_real = |path: &String| path.len() <= MAX_PATH && path.matches('/').count() <= MAX_DEPTH;
+        all.retain(is_real);
+        links.retain(is_real);
+
+        Ok(Paths::new(all, links))
     }
 
     fn read(
         &self,
         wanted: &HashSet<String>,
+        paths: &Paths,
         room: &mut usize,
         skipped: &mut Vec<Skipped>,
         until: Instant,
@@ -157,7 +246,15 @@ impl<'a> Folder<'a> {
 
         match self {
             _ if wanted.is_empty() => {}
-            Self::Tarball(bytes) => read = tarball::read(bytes, wanted, room, until)?.ok_or(NO_ROOM)?,
+            Self::Tarball(bytes) => {
+                let links = paths.links.iter().filter(|path| wanted.contains(*path));
+
+                skipped.extend(links.map(|path| Skipped {
+                    name: path.clone(),
+                    reason: LINK,
+                }));
+                read = tarball::read(bytes, wanted, room, until)?.ok_or(NO_ROOM)?;
+            }
             Self::Zip(zip) => {
                 for entry in zip.entries() {
                     let name = plain_path(&entry.path);
@@ -204,6 +301,117 @@ fn texts(read: Vec<(String, Vec<u8>)>, skipped: &mut Vec<Skipped>) -> Files {
     files
 }
 
+/// All paths in order, so what's in a folder is found without going through the others.
+struct Paths {
+    /// The links are in here too.
+    all: Vec<String>,
+    links: HashSet<String>,
+    /// How many were gone through, for the tests.
+    looked_at: Cell<usize>,
+}
+
+impl Paths {
+    fn new(mut all: Vec<String>, links: Vec<String>) -> Self {
+        all.extend(links.iter().cloned());
+        all.sort_unstable();
+        all.dedup();
+
+        Self {
+            all,
+            links: links.into_iter().collect(),
+            looked_at: Cell::new(0),
+        }
+    }
+
+    fn has(&self, path: &str) -> bool {
+        self.all.binary_search_by(|known| known.as_str().cmp(path)).is_ok()
+    }
+
+    /// Those in a folder, however deep. The folder ends with a `/`.
+    fn under(&self, folder: &str) -> &[String] {
+        let start = self.all.partition_point(|path| path.as_str() < folder);
+        let length = self.all[start..].partition_point(|path| path.starts_with(folder));
+        self.looked_at.set(self.looked_at.get() + length);
+
+        &self.all[start..start + length]
+    }
+}
+
+/// What's in a folder of skills.
+#[derive(Default)]
+struct Shelf<'a> {
+    /// The folder and the path of each skill.
+    skills: Vec<(&'a str, &'a str)>,
+    /// What else is in the folder of each. A skill may not work without its scripts, so they're named.
+    beside: HashMap<&'a str, Vec<&'a str>>,
+    /// Folders that are really somewhere else.
+    links: Vec<&'a str>,
+}
+
+/// All folders of skills. Agents can share one, and it can be very large, so each is only gone through once.
+struct Shelves<'a>(HashMap<String, Shelf<'a>>);
+
+impl<'a> Shelves<'a> {
+    fn find(homes: &Homes, paths: &'a Paths) -> Self {
+        let folders: HashSet<String> = homes
+            .agents
+            .iter()
+            .flat_map(|agent| agent.shelves(homes.from))
+            .collect();
+
+        Self(
+            folders
+                .into_iter()
+                .map(|folder| (Shelf::find(&folder, paths), folder))
+                .map(|(shelf, folder)| (folder, shelf))
+                .collect(),
+        )
+    }
+
+    fn of(&self, agent: &Agent, from: Source) -> Vec<&Shelf<'a>> {
+        let folders = agent.shelves(from);
+
+        folders.iter().filter_map(|folder| self.0.get(folder)).collect()
+    }
+}
+
+impl<'a> Shelf<'a> {
+    fn find(start: &str, paths: &'a Paths) -> Self {
+        let mut shelf = Self::default();
+        let mut others = Vec::new();
+
+        for path in paths.under(start) {
+            let inside = &path[start.len()..];
+
+            match inside.strip_suffix("/SKILL.md") {
+                Some(folder) if !is_hidden(folder) => {
+                    shelf.skills.push((&path[..path.len() - "SKILL.md".len()], path));
+                }
+                Some(_) => {}
+                None => others.push(path.as_str()),
+            }
+        }
+
+        let folders: HashSet<&str> = shelf.skills.iter().map(|(folder, _)| *folder).collect();
+
+        for path in others {
+            let inside = |above: &&str| above.len() > start.len();
+
+            if let Some(folder) = ancestors(path).take_while(inside).find(|above| folders.contains(above)) {
+                shelf.beside.entry(folder).or_default().push(path);
+            } else if paths.links.contains(path) && !is_hidden(&path[start.len()..]) {
+                shelf.links.push(path);
+            }
+        }
+
+        shelf
+    }
+}
+
+fn is_hidden(path: &str) -> bool {
+    path.split('/').any(|part| part.starts_with('.'))
+}
+
 /// One agent's folder, by the start of all paths in it.
 struct Agent {
     folder: String,
@@ -216,6 +424,17 @@ impl Agent {
     /// The list of skills that came with Hermes.
     fn built_in(&self) -> String {
         format!("{}skills/.bundled_manifest", self.folder)
+    }
+
+    /// The folders its skills are in, its own first.
+    fn shelves(&self, from: Source) -> Vec<String> {
+        let mut folders = vec![format!("{}skills/", self.folder)];
+
+        if from != Source::Hermes && self.home != self.folder {
+            folders.push(format!("{}skills/", self.home));
+        }
+
+        folders
     }
 
     /// Whether it's the one OpenClaw starts with.
@@ -231,13 +450,13 @@ struct Homes {
 
 impl Homes {
     /// The folders that have an agent's own files right in them.
-    fn find(paths: &[String], from: Source) -> Result<Self, &'static str> {
+    fn find(paths: &Paths, from: Source) -> Result<Self, &'static str> {
         let marks: &[&str] = match from {
             Source::Hermes => &["SOUL.md", "memories/MEMORY.md", "memories/USER.md"],
             _ => &["SOUL.md", "IDENTITY.md", "MEMORY.md", "USER.md"],
         };
-        let known: HashSet<&str> = paths.iter().map(String::as_str).collect();
         let mut folders: Vec<&str> = paths
+            .all
             .iter()
             .filter_map(|path| marks.iter().find_map(|mark| path.strip_suffix(mark)))
             .filter(|folder| folder.is_empty() || folder.ends_with('/'))
@@ -262,7 +481,7 @@ impl Homes {
                     !inside.contains('/')
                         && ["SOUL.md", "AGENTS.md"]
                             .iter()
-                            .all(|name| known.contains(format!("{folder}{name}").as_str()))
+                            .all(|name| paths.has(&format!("{folder}{name}")))
                 }
             };
 
@@ -300,10 +519,20 @@ impl Homes {
     }
 
     /// Everything that's opened.
-    fn wanted(&self, paths: &[String], files: &Files) -> HashSet<String> {
+    fn wanted(
+        &self,
+        paths: &Paths,
+        shelves: &Shelves,
+        files: &Files,
+        until: Instant,
+    ) -> Result<HashSet<String>, &'static str> {
         let mut wanted = HashSet::new();
 
         for agent in &self.agents {
+            if Instant::now() > until {
+                return Err(TOO_SLOW);
+            }
+
             let own = [
                 "SOUL.md",
                 "AGENTS.md",
@@ -319,12 +548,14 @@ impl Homes {
             wanted.extend(own.iter().map(|name| format!("{}{name}", agent.folder)));
 
             let built_in = built_in(agent, files);
-            let skills = skills(agent, self.from, paths).into_iter();
+            let shelves = shelves.of(agent, self.from);
             wanted.extend(
-                skills
+                shelves
+                    .iter()
+                    .flat_map(|shelf| &shelf.skills)
                     .filter(|(folder, _)| !built_in.contains(&last(folder).to_lowercase()))
                     .take(MAX_SKILLS)
-                    .map(|(_, path)| path.to_owned()),
+                    .map(|(_, path)| (*path).to_owned()),
             );
 
             // Hermes shares nothing between its profiles, and has no notes of days...
@@ -334,7 +565,7 @@ impl Homes {
             }
         }
 
-        wanted
+        Ok(wanted)
     }
 }
 
@@ -384,9 +615,10 @@ fn ancestors(folder: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The notes of single days, newest first, after those that aren't about one day.
-fn days<'a>(agent: &Agent, paths: &'a [String]) -> Vec<&'a String> {
+fn days<'a>(agent: &Agent, paths: &'a Paths) -> Vec<&'a String> {
     let start = format!("{}memory/", agent.folder);
     let mut days: Vec<(bool, &String)> = paths
+        .under(&start)
         .iter()
         .filter_map(|path| {
             let name = path.strip_prefix(&start)?;
@@ -400,39 +632,25 @@ fn days<'a>(agent: &Agent, paths: &'a [String]) -> Vec<&'a String> {
     days.into_iter().map(|(_, path)| path).collect()
 }
 
-/// The folder and the path of each skill an agent can use.
-fn skills<'a>(agent: &Agent, from: Source, paths: &'a [String]) -> Vec<(String, &'a str)> {
-    let mut starts = vec![format!("{}skills/", agent.folder)];
-
-    if from != Source::Hermes && agent.home != agent.folder {
-        starts.push(format!("{}skills/", agent.home));
-    }
-
-    starts
-        .iter()
-        .flat_map(|start| {
-            paths.iter().filter_map(move |path| {
-                let folder = path.strip_prefix(start)?.strip_suffix("/SKILL.md")?;
-
-                (!folder.split('/').any(|part| part.starts_with('.')))
-                    .then(|| (format!("{start}{folder}/"), path.as_str()))
-            })
-        })
-        .collect()
-}
-
 /// How many notes are in folders of their own, which stay behind. What OpenClaw dreams up itself doesn't count.
-fn deeper_notes(agent: &Agent, paths: &[String]) -> usize {
+fn deeper_notes(agent: &Agent, paths: &Paths) -> usize {
     let start = format!("{}memory/", agent.folder);
 
     paths
+        .under(&start)
         .iter()
         .filter_map(|path| path.strip_prefix(&start))
         .filter(|name| name.contains('/') && name.ends_with(".md") && !name.starts_with("dreaming/"))
         .count()
 }
 
-fn openclaw(agent: &Agent, paths: &[String], files: &Files, left: &mut usize) -> Result<Bot, &'static str> {
+fn openclaw(
+    agent: &Agent,
+    paths: &Paths,
+    shelves: &Shelves,
+    files: &Files,
+    left: &mut usize,
+) -> Result<Bot, &'static str> {
     let own = |name: &str| own(agent, files, name).filter(|text| !is_template(name, text));
     let (name, theme, rest) = own("IDENTITY.md").map(|text| identity(&text)).unwrap_or_default();
     let profile = last(&agent.home).strip_prefix(".openclaw-").unwrap_or_default();
@@ -464,11 +682,9 @@ fn openclaw(agent: &Agent, paths: &[String], files: &Files, left: &mut usize) ->
         ));
     }
 
-    let here = RUNTIME.iter().filter(|name| {
-        let path = format!("{}{name}", agent.folder);
-
-        paths.contains(&path)
-    });
+    let here = RUNTIME
+        .iter()
+        .filter(|name| paths.has(&format!("{}{name}", agent.folder)));
     bot.files.extend(here.map(|name| (*name).to_owned()));
 
     let all = days(agent, paths);
@@ -496,14 +712,14 @@ fn openclaw(agent: &Agent, paths: &[String], files: &Files, left: &mut usize) ->
             .push(format!("{many} notes in folders inside its memory folder.")),
     }
 
-    add_skills(&mut bot, agent, Source::Openclaw, paths, files, left)?;
+    add_skills(&mut bot, agent, &shelves.of(agent, Source::Openclaw), files, left)?;
 
     Ok(bot)
 }
 
 fn hermes(
     agent: &Agent,
-    paths: &[String],
+    shelves: &Shelves,
     files: &Files,
     left: &mut usize,
     skipped: &mut Vec<Skipped>,
@@ -525,7 +741,7 @@ fn hermes(
         .filter_map(|name| own(name))
         .flat_map(|text| entries(&text))
         .collect();
-    let known = add_skills(&mut bot, agent, Source::Hermes, paths, files, left)?;
+    let known = add_skills(&mut bot, agent, &shelves.of(agent, Source::Hermes), files, left)?;
 
     let path = format!("{}cron/jobs.json", agent.folder);
 
@@ -542,21 +758,41 @@ fn hermes(
             _ => {}
         }
 
-        let mut routine = Routine {
-            name: text(&job["name"]),
+        let name = text(&job["name"]);
+        let mut wanted = names(&job["skills"]);
+        // Older ones only have this...
+        wanted.extend(Some(text(&job["skill"])).filter(|skill| !skill.is_empty()));
+        let mut skills = Vec::new();
+
+        for skill in wanted {
+            // Hermes finds one by its folder as well...
+            let mut fitting = known.iter().filter(|(folder, name)| *folder == skill || *name == skill);
+
+            match (fitting.next(), fitting.next()) {
+                (None, _) => skills.push(skill),
+                (Some((_, one)), None) => skills.push(one.clone()),
+                (Some((_, one)), Some((_, other))) => {
+                    skills.extend([one.clone(), other.clone()]);
+                    bot.to_do.push(format!(
+                        "“{name}” uses the skill “{skill}”, and there’s more than one of them. Check which it means."
+                    ));
+                }
+            }
+        }
+
+        let mut unknown = unknown_fields(&job, &HERMES_FIELDS);
+
+        if !job["repeat"]["times"].is_null() {
+            unknown.push("repeat".to_owned());
+        }
+
+        let routine = Routine {
+            name,
             instruction: text(&job["prompt"]),
             starts: vec![start],
-            // Hermes finds one by its folder as well...
-            skills: names(&job["skills"])
-                .into_iter()
-                .map(|name| known.get(&name).cloned().unwrap_or(name))
-                .collect(),
-            ..Routine::default()
+            skills,
+            unknown,
         };
-
-        if !text(&job["script"]).is_empty() {
-            routine.unknown.push("script".to_owned());
-        }
 
         if !["", "local"].contains(&text(&job["deliver"]).as_str()) {
             tell_where(&mut bot);
@@ -635,106 +871,150 @@ fn is_template(name: &str, text: &str) -> bool {
     TEMPLATES.contains(format!("{name} {hash}").as_str())
 }
 
-/// Its name, what it's like, and whatever else it says, from lines such as `- **Name:** Pip`.
+/// Its name, what it's like, and everything else as it's written. The fields are lines such as `- **Name:** Pip` at
+/// the top. After any other text, a line like that can be part of what it says.
 fn identity(text: &str) -> (String, Option<String>, String) {
     let mut name = String::new();
     let mut themes = Vec::new();
     let mut rest = Vec::new();
+    let mut is_top = true;
     let mut lines = text.lines().peekable();
 
     while let Some(line) = lines.next() {
-        let Some((field, value)) = line.trim_start_matches(['-', '*', '_', '`', ' ']).split_once(':') else {
-            if !line.starts_with('#') && !line.trim_matches(['-', ' ']).is_empty() {
-                rest.push(line.to_owned());
-            }
+        let is_title = line.strip_prefix("# ").is_some_and(|title| {
+            ["identity", "who am i"]
+                .iter()
+                .any(|own| title.to_lowercase().contains(own))
+        });
+        let field = line
+            .trim_start_matches(['-', '*', '_', '`', ' '])
+            .split_once(':')
+            .map(|(field, value)| (plain(field).to_lowercase(), plain(value)))
+            .filter(|(field, _)| IDENTITY_FIELDS.contains(&field.as_str()));
+
+        if is_top && is_title {
+            continue;
+        }
+
+        let Some((field, mut value)) = field.filter(|_| is_top) else {
+            // What it says about how to fill it in is in italics...
+            is_top &= line.trim().is_empty() || line.starts_with('_') && line.trim_end().ends_with('_');
+            rest.push(line);
 
             continue;
         };
-        let (field, mut value) = (plain(field), plain(value));
 
         // Some versions have it on the line below...
-        if value.is_empty()
-            && let Some(next) = lines.next_if(|next| next.starts_with("  "))
-        {
-            value = plain(next);
-        }
+        let below = lines.next_if(|next| value.is_empty() && next.starts_with("  ") && !next.trim().is_empty());
+        value = below.map_or(value, plain);
 
-        // Hints about what to write are in brackets...
+        // Nobody filled it in, and hints about what to write are in brackets...
         if value.is_empty() || value.starts_with('(') {
             continue;
         }
 
-        match field.to_lowercase().as_str() {
+        match field.as_str() {
             "name" if name.is_empty() => value.clone_into(&mut name),
-            "theme" | "creature" | "vibe" => themes.push(value.to_owned()),
-            _ => rest.push(format!("{field}: {value}")),
+            "theme" | "creature" | "vibe" => themes.push(value),
+            _ => {
+                rest.push(line);
+                rest.extend(below);
+            }
         }
     }
 
     let theme = Some(themes.join(", ")).filter(|theme| !theme.is_empty());
+    let says_nothing = rest.iter().all(|line| line.trim_matches(['-', ' ']).is_empty());
+    let rest = if says_nothing { String::new() } else { rest.join("\n") };
 
-    (name, theme, rest.join("\n"))
+    (name, theme, rest.trim_matches('\n').to_owned())
 }
 
 fn plain(text: &str) -> &str {
     text.trim_matches(['*', '_', '`', ' ', '\t'])
 }
 
-/// Gives back what each skill is called, by its folder.
+/// Gives back the folder and the name of each skill.
 fn add_skills(
     bot: &mut Bot,
     agent: &Agent,
-    from: Source,
-    paths: &[String],
+    shelves: &[&Shelf],
     files: &Files,
     room: &mut usize,
-) -> Result<HashMap<String, String>, &'static str> {
+) -> Result<Vec<(String, String)>, &'static str> {
     let built_in = built_in(agent, files);
     let mut take = |text: &str| {
         *room = room.checked_sub(text.len()).ok_or(TOO_MUCH)?;
 
         Ok::<_, &'static str>(())
     };
-    let mut known = HashMap::new();
-    let mut folders = HashSet::new();
+    let mut known: Vec<(String, String)> = Vec::new();
+    let mut names = HashSet::new();
     let (mut left, mut more) = (0, 0);
 
-    for (folder, path) in skills(agent, from, paths) {
-        let last = last(&folder).to_owned();
+    for (at, shelf) in shelves.iter().enumerate() {
+        let of_its_own = if at == 0 { HashSet::new() } else { names.clone() };
 
-        if built_in.contains(&last.to_lowercase()) {
-            left += 1;
+        for (folder, path) in &shelf.skills {
+            let last = last(folder);
 
-            continue;
+            if known.len() == MAX_SKILLS {
+                if built_in.contains(&last.to_lowercase()) {
+                    left += 1;
+                } else {
+                    more += 1;
+                }
+
+                continue;
+            }
+
+            if built_in.contains(&last.to_lowercase()) {
+                left += 1;
+
+                continue;
+            }
+
+            let Some(text) = files.get(*path) else {
+                continue;
+            };
+            let (mut fields, steps) = read_manifest(text).unwrap_or((HashMap::new(), text));
+            let name = fields.remove("name").unwrap_or_else(|| last.to_owned());
+
+            if built_in.contains(&name.to_lowercase()) {
+                left += 1;
+
+                continue;
+            }
+
+            // An agent's own one takes the place of the one they share...
+            if of_its_own.contains(&name.to_lowercase()) {
+                continue;
+            }
+
+            take(text)?;
+            names.insert(name.to_lowercase());
+            known.push((last.to_owned(), name.clone()));
+            bot.skills.push(Skill {
+                name,
+                description: fields.remove("description").unwrap_or_default(),
+                steps: steps.to_owned(),
+                unknown: Vec::new(),
+            });
+
+            for path in shelf.beside.get(folder).into_iter().flatten() {
+                let name = &path[folder.len() - last.len() - 1..];
+                take(name)?;
+                bot.files.push(name.to_owned());
+            }
         }
 
-        if folders.len() == MAX_SKILLS {
-            more += 1;
-
-            continue;
+        for link in &shelf.links {
+            let name = last(link);
+            take(name)?;
+            bot.left_out.push(format!(
+                "The skill “{name}”, because it’s only a link to a folder somewhere else."
+            ));
         }
-
-        let Some(text) = files.get(path) else {
-            continue;
-        };
-        let (mut fields, steps) = read_manifest(text).unwrap_or((HashMap::new(), text));
-        let name = fields.remove("name").unwrap_or_else(|| last.clone());
-
-        if built_in.contains(&name.to_lowercase()) {
-            left += 1;
-
-            continue;
-        }
-
-        take(text)?;
-        known.insert(last, name.clone());
-        bot.skills.push(Skill {
-            name,
-            description: fields.remove("description").unwrap_or_default(),
-            steps: steps.to_owned(),
-            unknown: Vec::new(),
-        });
-        folders.insert(folder);
     }
 
     if more > 0 {
@@ -742,21 +1022,14 @@ fn add_skills(
             .push(format!("{more} more skills. The first {MAX_SKILLS} were read."));
     }
 
-    if left > 0 {
-        let skills = if left == 1 { "skill" } else { "skills" };
-        bot.left_out.push(format!(
-            "{left} {skills} that came with Hermes, also if you changed them."
-        ));
-    }
-
-    // Scripts and the like. A skill may not work without them, so they're named...
-    for path in paths.iter().filter(|path| !path.ends_with("/SKILL.md")) {
-        if let Some(folder) = ancestors(path).find(|above| folders.contains(*above)) {
-            let above = ancestors(folder).next().unwrap_or_default();
-            let name = &path[above.len()..];
-            take(name)?;
-            bot.files.push(name.to_owned());
-        }
+    match left {
+        0 => {}
+        1 => bot
+            .left_out
+            .push("1 skill that came with Hermes. If you changed it, your changes stay behind too.".to_owned()),
+        many => bot.left_out.push(format!(
+            "{many} skills that came with Hermes. If you changed any of them, your changes stay behind too."
+        )),
     }
 
     Ok(known)
@@ -836,7 +1109,7 @@ fn openclaw_job(job: &Value) -> Routine {
                 .then(|| (seconds / 60).try_into().ok())
                 .flatten();
         }
-        Some("at") => start.said = format!("once, at {}", text(&schedule["at"])),
+        Some("at") => start.said = once(schedule),
         Some(other) => start.said = other.to_owned(),
         None => {}
     }
@@ -849,8 +1122,48 @@ fn openclaw_job(job: &Value) -> Routine {
             .find(|text| !text.is_empty())
             .unwrap_or_default(),
         starts: vec![start],
+        unknown: [
+            unknown_fields(job, &OPENCLAW_FIELDS),
+            unknown_fields(payload, &OPENCLAW_PAYLOAD),
+        ]
+        .concat(),
         ..Routine::default()
     }
+}
+
+/// When something runs that only runs once. Older versions have a number of milliseconds.
+fn once(schedule: &Value) -> String {
+    let at = [&schedule["at"], &schedule["atMs"]]
+        .into_iter()
+        .find(|at| !at.is_null());
+    let time = at
+        .and_then(Value::as_i64)
+        .and_then(|at| Timestamp::from_millisecond(at).ok());
+
+    match (time, at) {
+        (Some(time), _) => format!("once, at {time}"),
+        (None, Some(at)) => format!("once, at {}", text(at)),
+        (None, None) => "once".to_owned(),
+    }
+}
+
+/// The names of the fields that say something and that nothing here reads.
+fn unknown_fields(value: &Value, known: &[&str]) -> Vec<String> {
+    let says_something = |value: &Value| match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::String(text) => !text.trim().is_empty(),
+        Value::Array(list) => !list.is_empty(),
+        Value::Object(fields) => !fields.is_empty(),
+        _ => true,
+    };
+
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, value)| !known.contains(&name.as_str()) && says_something(value))
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 
 fn tell_where(bot: &mut Bot) {
@@ -864,6 +1177,17 @@ fn tell_where(bot: &mut Bot) {
 /// The routines in a file, if it's there and can be read. If not, it's said.
 fn jobs(files: &Files, path: &str, skipped: &mut Vec<Skipped>) -> Option<Vec<Value>> {
     let text = files.get(path)?;
+
+    // They take far more memory than text...
+    if serde_json::from_str::<Count>(text).is_ok_and(|Count(values)| values > MAX_VALUES) {
+        skipped.push(Skipped {
+            name: path.to_owned(),
+            reason: TOO_MANY_JOBS,
+        });
+
+        return None;
+    }
+
     let list = match serde_json::from_str(text) {
         Ok(Value::Array(list)) => Some(list),
         Ok(Value::Object(mut all)) => match all.remove("jobs") {
@@ -915,6 +1239,10 @@ mod tests {
         closed: Vec<String>,
     }
 
+    fn later() -> Instant {
+        Instant::now() + std::time::Duration::from_secs(3_600)
+    }
+
     /// The page sends what's opened here, and goes by the same cases.
     #[test]
     fn opens_only_what_it_needs() {
@@ -922,11 +1250,12 @@ mod tests {
             serde_json::from_str(include_str!("../../../tests/fixtures/import-homes.json")).expect("cases");
 
         for case in cases {
-            let paths: Vec<String> = case.closed.iter().chain(&case.opened).cloned().collect();
+            let paths = Paths::new(case.closed.iter().chain(&case.opened).cloned().collect(), Vec::new());
             let homes = Homes::find(&paths, case.source).expect("agents");
-            let mut opened = homes.wanted(&paths, &Files::new());
+            let shelves = Shelves::find(&homes, &paths);
+            let mut opened = homes.wanted(&paths, &shelves, &Files::new(), later()).expect("paths");
             opened.extend(homes.agents.iter().map(Agent::built_in));
-            opened.retain(|path| paths.contains(path));
+            opened.retain(|path| paths.has(path));
 
             assert_eq!(opened, case.opened.into_iter().collect::<HashSet<_>>());
         }
@@ -934,16 +1263,54 @@ mod tests {
 
     #[test]
     fn keeps_all_that_an_identity_says() {
-        let text = "# Who am I?\n\n- **Name:** Pip\n- **Creature:** ghost\n- **Vibe:** sharp and dry\n- **Avatar:**\n  \
-                    _(a picture)_\n\nAlways sign as P.\n";
+        let text = "# Who am I?\n\n- **Name:** Pip\n- **Creature:** ghost\n- **Vibe:** sharp and dry\n- **Emoji:** 🦞\n\
+                    - **Avatar:**\n  _(a picture)_\n\n## Do not:\n\ntalk about it\n\nOnly if I say so:\n- Pay Bob\n\
+                    - Name: Bob\n- **Vibe:**\n";
+        let (name, theme, rest) = identity(text);
 
+        assert_eq!((&*name, theme.as_deref()), ("Pip", Some("ghost, sharp and dry")));
         assert_eq!(
-            identity(text),
-            (
-                "Pip".to_owned(),
-                Some("ghost, sharp and dry".to_owned()),
-                "Always sign as P.".to_owned()
-            )
+            rest,
+            "- **Emoji:** 🦞\n\n## Do not:\n\ntalk about it\n\nOnly if I say so:\n- Pay Bob\n- Name: Bob\n- **Vibe:**"
         );
+
+        let empty = "# IDENTITY.md - Who Am I?\n\n- **Name:**\n  _(pick one)_\n- **Vibe:**\n\n---\n";
+        assert_eq!(identity(empty), (String::new(), None, String::new()));
+    }
+
+    /// With every path looked at for each agent, one small file kept everyone waiting for minutes.
+    #[test]
+    fn many_agents_do_not_look_at_every_path() {
+        let deep = "a/".repeat(30);
+        let agents = (0..99).flat_map(|number| {
+            let agent = format!("h/workspace-{number}");
+
+            [format!("{agent}/SOUL.md"), format!("{agent}/memory/1.md")]
+        });
+        let paths: Vec<String> = agents
+            .chain((0..5_000).map(|number| format!("h/skills/{deep}{number}")))
+            .chain((0..5_000).map(|number| format!("h/skills/s{number}/SKILL.md")))
+            .collect();
+
+        for from in [Source::Openclaw, Source::Hermes] {
+            let paths = Paths::new(paths.clone(), Vec::new());
+            let homes = Homes::find(&paths, from).expect("agents");
+            let shelves = Shelves::find(&homes, &paths);
+            let read = |until| homes.wanted(&paths, &shelves, &Files::new(), until);
+            assert_eq!(homes.agents.len(), 99);
+            assert!(read(later()).is_ok());
+            assert_eq!(read(Instant::now()), Err(TOO_SLOW));
+
+            for agent in &homes.agents {
+                match from {
+                    Source::Hermes => hermes(agent, &shelves, &Files::new(), &mut 1_000, &mut Vec::new()),
+                    _ => openclaw(agent, &paths, &shelves, &Files::new(), &mut 1_000),
+                }
+                .expect("a bot");
+            }
+
+            let looked_at = paths.looked_at.get();
+            assert!(looked_at < paths.all.len() * 3, "{looked_at}");
+        }
     }
 }

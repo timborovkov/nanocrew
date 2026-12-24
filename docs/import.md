@@ -21,9 +21,9 @@ Choose the `.hermes` folder in your home folder. Every profile becomes a nano, w
 
 ## Folders and backups
 
-When you choose a folder, only the files with instructions, memory, skills and routines are sent. Your browser leaves everything else on your computer, such as settings, keys and chats. If a skill has other files, such as scripts, only their names are sent, so that you know what's missing.
+When you choose a folder, only the files with instructions, memory, skills and routines are sent. Your browser leaves everything else on your computer, such as settings, keys and chats. Notes go whole, whatever is in them, and the server takes out what looks like a key or a password. If a skill has other files, such as scripts, only their names are sent, so that you know what's missing.
 
-You can also use a backup, as a `.zip` or `.tar.gz` of up to 10 MB. All of it is sent then, but Nanocrew never opens the files with keys in it, and keeps nothing of it. If it's larger, unpack it and choose the folder.
+You can also use a backup. Your browser opens a `.zip` itself and sends the same files as from a folder. A `.tar.gz` of up to 10 MB is sent whole, with the keys and chats in it. Nanocrew doesn't open those, and keeps nothing of them. If you'd rather not send them, or it's larger, unpack it and choose the folder.
 
 ## From ChatGPT, Claude or another assistant
 
@@ -51,6 +51,6 @@ After the import you get a list of what's left to do. It's only shown then, so c
 - **It's someone else's text.** A bot may have picked up something harmful, and it could be in its instructions, memory, skills or routines. Memory, skills and routines stay marked as not checked until you say they look right, and until then your nanos ask before they do anything lasting because of them. A nano's instructions count as yours from the moment you import them. That's why a bot with long instructions can only be ticked once you've opened all of them.
 - **Nothing starts by itself.** Every routine is paused, no app is connected, and no rule or setting changes. Turn a routine off in the other app before you turn it on here, or it runs twice.
 - **Nothing goes missing without a word.** Under **Stays behind** you see what was too long, too much, or something Nanocrew doesn't know.
-- **Keys and passwords are left out.** Nanocrew finds them by how they look, tells you where one was, and never shows it. It can't know every kind, so look for yourself as well.
+- **Keys and passwords are left out.** Nanocrew finds them by how they look. It says what each looked like and where it was, such as “a password in its memory”, and never shows it. It can't know every kind, so look for yourself as well.
 - **If the connection breaks,** press Import again on the same page. If that doesn't work, because the file has changed since, start over and choose it again. Bots that didn't make it come over then. A nano that's there already stays as it is, also if you ticked something else since. If you choose the same file later, bots that are here already start out unticked.
 - **If one bot fails,** the others still come over, and you see why.

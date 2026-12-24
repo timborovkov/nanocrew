@@ -56,8 +56,7 @@ export default function BotPreview({ bot, isHere, isRead, chosen, onRead, onChan
                 )}
                 {secrets.length > 0 && (
                     <p className="text-body-sm wrap-anywhere text-warning">
-                        Something looked like a key or a password, and was left out of{' '}
-                        {reveal(secrets.join(', '))}.
+                        Left out what looked like {reveal(secrets.join(', '))}.
                     </p>
                 )}
                 <Instructions bot={bot} isRead={isRead} onRead={onRead} />

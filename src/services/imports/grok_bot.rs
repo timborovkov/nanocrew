@@ -261,21 +261,11 @@ fn bot(name: Option<&str>, value: &Value) -> Bot {
 }
 
 fn routine(routine: Cow<Fields>) -> Routine {
-    let starts: Vec<Start> = items(routine.get("starts"))
+    let mut starts: Vec<Start> = items(routine.get("starts"))
         .into_iter()
         .map(|(name, value)| start(name, value))
         .collect();
     let mut routine = routine;
-
-    if !starts.is_empty() {
-        return Routine {
-            name: first(&routine, NAME),
-            instruction: every(&routine, TASK).join("\n\n"),
-            starts,
-            skills: uses(&routine),
-            unknown: unknown(&routine, &ROUTINE_FIELDS),
-        };
-    }
 
     // Some say it all in one place...
     for part in ["trigger", "schedule"] {
@@ -321,17 +311,32 @@ fn routine(routine: Cow<Fields>) -> Routine {
         }
     }
 
+    let own = Start {
+        trigger: first(&routine, TRIGGER).to_lowercase(),
+        cron: first(&routine, CRON),
+        said: first(&routine, SAID),
+        timezone: first(&routine, TIMEZONE),
+        details: first(&routine, DETAILS),
+        ..Start::default()
+    };
+
+    for start in starts.iter_mut().filter(|start| start.timezone.is_empty()) {
+        start.timezone.clone_from(&own.timezone);
+    }
+
+    // It can have a list and still say something beside it...
+    let says_more = [&own.cron, &own.said, &own.details].iter().any(|part| !part.is_empty())
+        || !["", "schedule"].contains(&own.trigger.as_str())
+            && !starts.iter().any(|start| start.trigger == own.trigger);
+
+    if starts.is_empty() || says_more {
+        starts.push(own);
+    }
+
     Routine {
         name: first(&routine, NAME),
         instruction: every(&routine, TASK).join("\n\n"),
-        starts: vec![Start {
-            trigger: first(&routine, TRIGGER).to_lowercase(),
-            cron: first(&routine, CRON),
-            said: first(&routine, SAID),
-            timezone: first(&routine, TIMEZONE),
-            details: first(&routine, DETAILS),
-            ..Start::default()
-        }],
+        starts,
         skills: uses(&routine),
         unknown: unknown(&routine, &ROUTINE_FIELDS),
     }
