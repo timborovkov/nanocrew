@@ -113,6 +113,11 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
         return Ok(());
     }
 
+    // How a subagent ends is for its nano, which tells what came of it...
+    if run.subagent_id.is_some() {
+        return Ok(());
+    }
+
     if status == RunStatus::Stopped || run.exchange_id.is_some() || delegation::goes_on(&run.chain).await? {
         return Ok(());
     }

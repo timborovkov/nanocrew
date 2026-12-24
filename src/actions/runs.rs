@@ -474,7 +474,6 @@ pub async fn record_stop(nano: &Nano, person: Person) -> laravel::Result<Afterma
         let own = Run::query()
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::group_id.is_null())
-            .filter(Run::subagent_id.is_null())
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
             .get()
             .await?;
@@ -482,6 +481,8 @@ pub async fn record_stop(nano: &Nano, person: Person) -> laravel::Result<Afterma
         let chains = own
             .into_iter()
             .filter(|run| match run.status {
+                // Others' may go on, because they don't keep the nano busy...
+                _ if run.subagent_id.is_some() => Person::from(run) == person,
                 RunStatus::Running => true,
                 _ if Person::from(run) != person => false,
                 RunStatus::Waiting => asks_for_owner(run),
@@ -509,7 +510,7 @@ pub async fn stop_group(group: &Group, person: impl Into<Person>) -> laravel::Re
         let mut chains: Vec<_> = groups::unfinished(group)
             .await?
             .into_iter()
-            .filter(|run| run.status == RunStatus::Running || Person::from(run) == person)
+            .filter(|run| Person::from(run) == person || run.status == RunStatus::Running && run.subagent_id.is_none())
             .map(|run| run.chain)
             .collect();
 
@@ -673,7 +674,8 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
 }
 
 /// End what runs that are over were doing on the nano's computer. If nothing else of the nano is at
-/// work, `is_alone`, that's everything there. A Docker problem is only reported, so a run still ends.
+/// work, `is_alone`, that's everything there, and so it is if one run's commands can't be told apart or
+/// ended by themselves. A Docker problem is only reported, so a run still ends.
 pub async fn interrupt_commands(sandbox: &str, run_ids: &[u64], is_alone: bool, halt: Halt) {
     let interrupted = async {
         let computer = laravel::resolve::<Sandbox>().await?;
@@ -683,7 +685,12 @@ pub async fn interrupt_commands(sandbox: &str, run_ids: &[u64], is_alone: bool, 
         }
 
         for run_id in run_ids {
-            computer.interrupt_run(sandbox, *run_id, halt).await?;
+            if let Err(error) = computer.interrupt_run(sandbox, *run_id, halt).await {
+                laravel::report(error);
+
+                // The others lose a command, but none goes on that its owner stopped...
+                return computer.interrupt(sandbox).await;
+            }
         }
 
         Ok(())

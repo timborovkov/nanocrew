@@ -25,6 +25,7 @@ pub struct Fake {
     running: AtomicBool,
     interrupted: AtomicBool,
     interrupted_runs: Mutex<Vec<u64>>,
+    clings_to_runs: AtomicBool,
     finished: Notify,
     removals: Arc<tokio::sync::Mutex<()>>,
     starts: Arc<tokio::sync::Mutex<()>>,
@@ -158,8 +159,18 @@ impl Fake {
         self.interrupted.store(true, Ordering::Relaxed);
     }
 
-    pub fn interrupt_run(&self, run_id: u64) {
+    pub fn interrupt_run(&self, run_id: u64) -> laravel::Result<()> {
+        if self.clings_to_runs.load(Ordering::Relaxed) {
+            return Err(unavailable("nothing more can start there"));
+        }
+
         lock(&self.interrupted_runs).push(run_id);
+
+        Ok(())
+    }
+
+    pub fn cling_to_runs(&self) {
+        self.clings_to_runs.store(true, Ordering::Relaxed);
     }
 
     pub fn interrupted_runs(&self) -> Vec<u64> {

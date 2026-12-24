@@ -250,7 +250,7 @@ pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<Moved> {
         let moved =
             if run.browser_taken || hands_over || called_since(nano, message_id, &Declared::MOVE_THE_BROWSER).await? {
                 Moved::Yes
-            } else if called_since(nano, message_id, &Declared::RUN_COMMANDS).await? {
+            } else if called_since(nano, message_id, &Declared::RUN_COMMANDS).await? || subagents_work(nano).await? {
                 Moved::IfCommandsCan
             } else {
                 Moved::No
@@ -279,6 +279,16 @@ pub async fn browser_taken(nano: &Nano) -> laravel::Result<()> {
         .await?;
 
     Ok(())
+}
+
+/// Whether one of a nano's subagents is at work, whose command may have begun before a question.
+async fn subagents_work(nano: &Nano) -> laravel::Result<bool> {
+    Run::query()
+        .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::subagent_id.is_not_null())
+        .filter(Run::status.eq(RunStatus::Running))
+        .exists()
+        .await
 }
 
 async fn called_since(nano: &Nano, message_id: u64, tools: &[&str]) -> laravel::Result<bool> {

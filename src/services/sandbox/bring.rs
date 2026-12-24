@@ -99,6 +99,7 @@ impl Sandbox {
 
         let there = self.at(from)?;
         let was_running = self.is_running(name).await.unwrap_or_default();
+        let _on = self.keep_as_it_is(name);
         let here = self.turn_on(name).await?;
 
         let brought = match (&*there, &*here) {

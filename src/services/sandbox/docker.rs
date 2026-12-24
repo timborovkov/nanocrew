@@ -4,12 +4,15 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use base64::Engine;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use laravel::http::StatusCode;
 use laravel::time::Timestamp;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::mpsc;
@@ -49,21 +52,29 @@ const RUN: &str = "NANOCREW_RUN";
 
 /// End everything with the mark `$1`, and what belongs to that: whatever it started without the mark, as
 /// long as that's still in its session or has its parent. With `$2`, that file keeps commands from
-/// starting that were still on their way. It goes on until nothing is left, because a program can start
-/// others while it's being ended.
-const KILL_RUN: &str = r#"[ -z "$2" ] || : > "$2"
+/// starting that were still on their way. It goes on until nothing is left twice in a row, because a
+/// program can start others while it's being ended. It fails if it can't be sure.
+///
+/// A program chooses its own name, and only `status` keeps that on one line.
+const KILL_RUN: &str = r#"failed=0
+[ -z "$2" ] || true > "$2" || failed=1
 tries=0
-while marked=$(grep -lF -- "$1" /proc/[0-9]*/environ 2>/dev/null | cut -d / -f 3 | tr '\n' ' '); [ -n "$marked" ]; do
+clear=0
+while [ "$clear" -lt 2 ]; do
     tries=$((tries + 1))
     [ "$tries" -le 40 ] || exit 1
-    kill -KILL $(cat /proc/[0-9]*/stat 2>/dev/null | awk -v marked="$marked" '
+    marked=$(grep -lF -- "$1" /proc/[0-9]*/environ 2>/dev/null | cut -d / -f 3 | tr '\n' ' ') || exit 1
+    if [ -z "$marked" ]; then
+        clear=$((clear + 1))
+        [ "$clear" -ge 2 ] || sleep 0.1
+        continue
+    fi
+    clear=0
+    kill -KILL $(cat /proc/[0-9]*/status 2>/dev/null | awk -v marked="$marked" '
         BEGIN { count = split(marked, pids, " "); for (i = 1; i <= count; i++) ends[pids[i]] = 1 }
-        /^[0-9]+ \(.*\) / {
-            pid = $1
-            sub(/^.*\) /, "")
-            parent[pid] = $2
-            session[pid] = $4
-        }
+        $1 == "Pid:" { pid = $2 }
+        $1 == "PPid:" { parent[pid] = $2 }
+        $1 == "NSsid:" { session[pid] = $2 }
         END {
             for (pid in ends) if (session[pid] > 1) sessions[session[pid]] = 1
             do {
@@ -76,7 +87,8 @@ while marked=$(grep -lF -- "$1" /proc/[0-9]*/environ 2>/dev/null | cut -d / -f 3
             for (pid in ends) print pid
         }') 2>/dev/null
     sleep 0.1
-done"#;
+done
+exit "$failed""#;
 
 /// How long to keep waiting after `timeout` should have ended a command inside the container.
 const GRACE: Duration = Duration::from_secs(10);
@@ -876,9 +888,14 @@ fn run_mark(run_id: u64) -> String {
     format!("{RUN}=[{run_id}]")
 }
 
-/// Is there once a run is over for good, so a command that arrives later doesn't start.
+/// Is there once a run is over for good, so a command that arrives later doesn't start. Its name can't be
+/// guessed, or a program could keep every later run from doing anything.
 fn over_file(run_id: u64) -> String {
-    format!("/tmp/.nanocrew-over-{run_id}")
+    static SECRET: LazyLock<String> = LazyLock::new(|| laravel::str::random(40));
+
+    let name = Sha256::digest(format!("{}:{run_id}", *SECRET));
+
+    format!("/tmp/.nanocrew-over-{}", BASE64_URL_SAFE_NO_PAD.encode(name))
 }
 
 fn is_apart(made_with: &str) -> bool {

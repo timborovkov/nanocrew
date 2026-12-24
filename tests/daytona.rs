@@ -404,7 +404,7 @@ async fn a_command_says_which_run_it_belongs_to(_app: Application) -> laravel::R
     // Ending it leaves the computer on, and an answer is all it needs...
     daytona.docker_does("exit 0");
     sandbox.interrupt_run("nano-1", 7, Halt::ForGood).await?;
-    assert!(daytona.asked().contains("NANOCREW_RUN=[7] /tmp/.nanocrew-over-7"));
+    assert!(daytona.asked().contains("NANOCREW_RUN=[7] /tmp/.nanocrew-over-"));
     assert!(!daytona.asked().contains("kill nano-1"));
 
     daytona.docker_does("exit 1");

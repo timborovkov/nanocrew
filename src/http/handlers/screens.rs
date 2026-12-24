@@ -193,7 +193,7 @@ async fn use_screen(
 
     // Otherwise the browser would start again without them, and once more for the nano's next step...
     sandbox.block_hosts(&nano.sandbox, approvals::blocked_hosts(nano, user).await?);
-    sandbox.start(&nano.sandbox).await?;
+    let _on = sandbox.keep_on(&nano.sandbox).await?;
 
     match purpose.screen {
         ScreenOf::Browser => {

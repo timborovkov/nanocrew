@@ -76,7 +76,7 @@ pub struct Sandbox {
     trials: Mutex<HashSet<String>>,
     lifecycles: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Lifecycle>>>>,
     starts: Starts,
-    /// How many commands and screens are open on each computer.
+    /// How many commands, steps with files or the browser, and screens are under way on each computer.
     running: Mutex<HashMap<String, usize>>,
     /// The hosts each nano's browser may not reach.
     blocked: Mutex<HashMap<String, Vec<String>>>,
@@ -112,8 +112,9 @@ pub enum Halt {
     ForNow,
 }
 
-/// Counts a command for as long as it runs, or a screen for as long as someone sees it.
-struct Running<'a> {
+/// Counts a command or a step for as long as it runs, or a screen for as long as someone sees it.
+#[must_use]
+pub struct Running<'a> {
     all: &'a Mutex<HashMap<String, usize>>,
     name: String,
 }
@@ -208,7 +209,7 @@ impl Mode {
     async fn interrupt_run(&self, name: &str, run_id: u64, halt: Halt) -> laravel::Result<()> {
         match self {
             Self::Docker(docker) => docker.kill_run(name, run_id, halt).await?,
-            Self::Fake(fake) => fake.interrupt_run(run_id),
+            Self::Fake(fake) => fake.interrupt_run(run_id)?,
         }
 
         Ok(())
@@ -313,34 +314,36 @@ impl Sandbox {
         // Before it starts, so whoever turns the computer on for something else knows...
         let _running = Running::start(&self.running, name);
 
-        self.turn_on_for(name, 1).await?.run(name, command, run_id).await
+        self.turn_on(name).await?.run(name, command, run_id).await
     }
 
     /// Keep a computer that's on from being replaced by one with a newer image, for as long as the
     /// result is held.
-    pub fn keep_as_it_is(&self, name: &str) -> impl Drop + use<'_> {
+    pub fn keep_as_it_is(&self, name: &str) -> Running<'_> {
         Running::start(&self.running, name)
     }
 
     /// End what one run started on the computer, and leave the rest alone. That's also what went on in the
-    /// background, but not a program that got away from its command and dropped what marks it.
+    /// background, but not a program that outlived its command and dropped what marks it.
     pub async fn interrupt_run(&self, name: &str, run_id: u64, halt: Halt) -> laravel::Result<()> {
         self.here()?.interrupt_run(name, run_id, halt).await
     }
 
     /// Turn the computer on. What a nano does turns it on by itself, but looking at it never does.
     pub async fn start(&self, name: &str) -> laravel::Result<()> {
+        self.keep_on(name).await.map(drop)
+    }
+
+    /// `start`, and keep it as it is for as long as the result is held.
+    pub async fn keep_on(&self, name: &str) -> laravel::Result<Running<'_>> {
+        let running = Running::start(&self.running, name);
         self.turn_on(name).await?;
 
-        Ok(())
+        Ok(running)
     }
 
+    /// The caller is counted in `running` already, and holds that for as long as it uses the computer.
     async fn turn_on(&self, name: &str) -> laravel::Result<Arc<Mode>> {
-        self.turn_on_for(name, 0).await
-    }
-
-    /// `own` is how many of the commands counted in `running` are whoever's asking.
-    async fn turn_on_for(&self, name: &str, own: usize) -> laravel::Result<Arc<Mode>> {
         let lifecycle = self.lifecycle(name);
         let lifecycle = lifecycle.lock().await;
 
@@ -352,7 +355,7 @@ impl Sandbox {
         let place = self.place();
         let mode = self.at(place)?;
 
-        let in_use = lock(&self.running).get(name).is_some_and(|count| *count > own);
+        let in_use = lock(&self.running).get(name).is_some_and(|count| *count > 1);
 
         self.start_recorded(&mode, place, name, Some(moves), in_use).await?;
 
@@ -786,6 +789,11 @@ impl Sandbox {
     }
 
     /// Whether a fake sandbox was interrupted.
+    /// Fail to end one run's commands from now on, as if they kept others from starting.
+    pub fn cling_to_runs(&self) {
+        self.with_fake(Fake::cling_to_runs);
+    }
+
     pub fn was_interrupted(&self) -> bool {
         self.with_fake(Fake::was_interrupted).unwrap_or_default()
     }
