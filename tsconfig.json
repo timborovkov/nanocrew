@@ -20,6 +20,7 @@
         "resources/js/**/*.ts",
         "resources/js/**/*.tsx",
         "resources/brand/*.ts",
+        "docs/images/make/*.ts",
         "vite.config.ts"
     ]
 }
