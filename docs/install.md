@@ -8,7 +8,7 @@ You need:
 - A model for your nanos: an API key from a provider, a ChatGPT plan, or a server such as [Ollama](https://ollama.com).
 
 > [!WARNING]
-> Nanocrew controls Docker on your machine, to give each nano a container. Read [what that means](security.md#the-machine) first.
+> Nanocrew controls Docker on your machine, to give each nano a container. **That amounts to root on the machine.** Read [what that means](security.md#the-machine) first.
 
 ## Build it and start it
 

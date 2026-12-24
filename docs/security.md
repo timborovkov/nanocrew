@@ -50,6 +50,11 @@ On Never ask, they aren't. A page could then plant something for later chats and
 - Connections only go to addresses on the internet, unless you set [`CONNECTIONS_ON_OWN_NETWORK`](configure.md#every-setting).
 - Signing in to a service sends you back to `APP_URL`, so set that to the address you open Nanocrew at.
 
+## Bots from another app
+
+- An [import](import.md) is someone else's text. Its memory, skills and routines stay marked until you've checked them, and every routine starts paused. Its instructions count as yours once you import them, so read them first.
+- Keys and passwords in it are found by how they look, so some can be missed. An import never connects anything or changes a setting.
+
 ## Lists
 
 - What others in the space write in a list, and what comes from a file, reaches a nano marked as untrusted, like web pages.

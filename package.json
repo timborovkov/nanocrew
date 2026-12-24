@@ -8,6 +8,7 @@
         "dev:vite": "vite dev",
         "build": "vite build",
         "brand": "bun resources/brand/build.ts",
+        "pictures": "bun docs/images/make/pictures.ts",
         "doctor": "react-doctor . --yes --no-telemetry --no-supply-chain --no-respect-inline-disables --blocking warning",
         "verify": "bun fmt --check && bun lint && bun check && bun test && bun run doctor",
         "hooks": "lefthook install"
