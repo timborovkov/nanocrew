@@ -274,7 +274,8 @@ impl Agent for NanoAgent {
                  Nanocrew's settings file, with SANDBOX_NETWORK."
             }
             Browser::Missing => {
-                "Your computer has no web browser. Your owner can add one by following Nanocrew's README."
+                "Your computer has no web browser. Your owner can add one. docs/computers.md in Nanocrew's repository \
+                 says how."
             }
         };
 

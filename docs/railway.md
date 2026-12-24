@@ -1,0 +1,50 @@
+# Run Nanocrew on Railway
+
+[Railway](https://railway.com) services can't run Docker, so there each nano gets a [Railway Sandbox](https://docs.railway.com/sandboxes): a virtual machine of its own, with its usual container inside. It sleeps after 5 idle minutes, which costs nothing, and wakes when the nano needs it. This needs the Hobby or Pro plan, because on others Railway deletes idle sandboxes.
+
+Give Nanocrew a project of its own. The token it needs can change everything in its environment. Nanos never get the token, and their sandboxes are kept off the project's private network.
+
+## Set it up
+
+1. Create a service from this repository. It builds the `Dockerfile` and starts right away. That first start doesn't matter, because nothing it saves is kept.
+2. In the service's settings, under Networking, generate a domain. The variables below use it.
+3. Attach a volume at `/app/storage`. The database, uploads and the key that protects saved provider keys are there, so without it every deploy starts from nothing.
+4. Set these variables on the service. `openssl rand -hex 16` makes a good `SIGN_UP_CODE`:
+
+    ```sh
+    APP_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
+    TRUSTED_PROXIES=*
+    # Something long and random that only you know. Without it, nobody can sign up.
+    SIGN_UP_CODE=
+
+    # Optional: more tools, and a browser. The browser needs internet access.
+    # SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
+    # SANDBOX_NETWORK=bridge
+    # SANDBOX_MEMORY=1g
+
+    # Optional, instead of the image and memory above: all of that and a desktop.
+    # SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-desktop
+    # SANDBOX_MEMORY=2g
+    # SANDBOX_PROCESSES=512
+
+    # Optional: a key of your own for what's saved, instead of the one on the volume.
+    # APP_KEY=
+    ```
+
+5. In the project's settings, under Tokens, create a token for the service's environment, and add it to the service as `RAILWAY_SANDBOX_TOKEN`. You can also enter it later in Nanocrew's Settings, under Computers. Nanos can chat without it, but have no computer.
+6. Deploy the changes.
+7. Open your domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
+8. [Connect a model](models.md) in Settings, under Models, and hire your first nano.
+
+[Computers](computers.md) says what each image has, and what internet access and a desktop mean for you.
+
+## Look after it
+
+- Keep it at one replica, and don't turn on app sleeping: nanos work in the background.
+- [Back it up](backups.md#on-railway) before you deploy a new version.
+- A nano's files only exist in its sandbox. Deleting the sandbox in Railway deletes them.
+- Programs a nano left running stop when its sandbox sleeps.
+
+## A newer image
+
+A nano keeps the version of `SANDBOX_IMAGE` its sandbox first downloaded. For a newer one, name it by its digest, like `ghcr.io/timborovkov/nanocrew-computer@sha256:…`. Every nano moves to it the next time its computer turns on, and files in `/workspace` are kept. Resetting a computer also gets a newer image, but deletes its files.

@@ -171,4 +171,4 @@ On a new, empty volume, leave `--replace` out. Nanos then start with empty compu
 
 ## Without Docker Compose
 
-When you run Nanocrew [from source](../README.md#develop), the commands are `cargo run --release -- backup` and `cargo run --release -- restore FILE`. Set `APP_KEY` in `.env` to the backup's before you restore.
+When you run Nanocrew [from source](development.md), the commands are `cargo run --release -- backup` and `cargo run --release -- restore FILE`. Set `APP_KEY` in `.env` to the backup's before you restore.

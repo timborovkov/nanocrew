@@ -8,6 +8,7 @@ use laravel::http::client::{self, ConnectionError};
 use super::caching::Caching;
 use crate::actions::usage::Meter;
 use crate::actions::{chatgpt, nano_choices};
+use crate::config::ai::has_key;
 use crate::config::services::Registration;
 use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, User};
 use crate::services::addresses::Address;
@@ -283,11 +284,11 @@ fn usable<'a>(ai: &'a Ai, name: &str) -> Option<&'a ProviderConfig> {
     let config = ai.provider(name)?;
 
     let has_key = match config {
-        ProviderConfig::Anthropic(config) => config.api_key.is_some(),
-        ProviderConfig::OpenAi(config) => config.api_key.is_some(),
-        ProviderConfig::Gemini(config) => config.api_key.is_some(),
-        ProviderConfig::LaravelCloud(config) => config.api_key.is_some(),
-        ProviderConfig::Xai(config) => config.api_key.is_some(),
+        ProviderConfig::Anthropic(_)
+        | ProviderConfig::OpenAi(_)
+        | ProviderConfig::Gemini(_)
+        | ProviderConfig::LaravelCloud(_)
+        | ProviderConfig::Xai(_) => has_key(config),
         ProviderConfig::Failover(failover) => {
             return failover.providers.iter().find_map(|name| usable(ai, name));
         }

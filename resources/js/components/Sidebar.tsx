@@ -14,6 +14,7 @@ import type { ReactNode } from 'react';
 
 import Glyph from '@/components/Glyph';
 import GroupFace from '@/components/groups/GroupFace';
+import { Mark } from '@/components/Logo';
 import SpaceMenu from '@/components/spaces/SpaceMenu';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
@@ -46,9 +47,10 @@ export default function Sidebar({ className }: { className?: string }) {
             <header className="flex items-center gap-1 px-3 pt-3 pb-2">
                 <Link
                     href="/"
-                    className="flex-1 truncate px-2 py-1 text-heading3 pointer-coarse:py-2.5 font-semibold"
+                    className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1 text-heading3 pointer-coarse:py-2.5 font-semibold"
                 >
-                    {props.appName}
+                    <Mark />
+                    <span className="truncate">{props.appName}</span>
                 </Link>
                 <DropdownMenu>
                     <DropdownMenuTrigger aria-label="Create" className={iconLink}>

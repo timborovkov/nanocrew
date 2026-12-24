@@ -1,0 +1,30 @@
+# Help build Nanocrew
+
+Bug reports, ideas and changes are welcome. Nanocrew is early, so please open an issue before you start on something large. Then nobody builds what won't fit. Be kind to each other. We close or remove what isn't.
+
+## Report a bug
+
+[Open an issue](https://github.com/timborovkov/nanocrew/issues/new/choose). Say what you did, what you expected and what happened, and where Nanocrew runs. Take keys, names and addresses out of logs and pictures first.
+
+If it's a hole that could hurt someone, don't open an issue. [SECURITY.md](SECURITY.md) says how to tell us.
+
+## Change something
+
+1. Fork the repository, and [set it up](docs/development.md).
+2. Run `bun run hooks` once.
+3. Read [AGENTS.md](AGENTS.md). Its rules count for people and for coding agents. For a screen, read [DESIGN.md](DESIGN.md) too.
+4. Make the change on a branch, and [check it](docs/development.md#check-it).
+5. Open a pull request against `main`.
+
+## What a good pull request looks like
+
+- **One thing.** Two fixes are two pull requests.
+- **A test that fails without the change.** Take the change out once and see it fail.
+- **Pictures of a screen** that changed, at 1280 and 390 px, in light and dark, with realistic content.
+- **The guides say the same as the code.** If a setting, a limit or a text changed, so does its guide in `docs/`.
+- **Every check passes.** Don't turn a rule off to get there.
+- **A few plain sentences** on what's different for whoever uses it, and why. Say what you couldn't test.
+
+You can use a coding agent. You answer for what it wrote, so read it before you send it.
+
+By sending a change you agree that it's under the [Apache 2.0](LICENSE) licence. If it has code from another project, add that to [NOTICE](NOTICE) with its licence.

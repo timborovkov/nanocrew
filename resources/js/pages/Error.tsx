@@ -1,5 +1,6 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 
+import { Mark } from '@/components/Logo';
 import { buttonVariants } from '@/components/ui/button-variants';
 
 export default function ErrorPage({ error }: { error: { status: number; message: string } }) {
@@ -11,6 +12,7 @@ export default function ErrorPage({ error }: { error: { status: number; message:
     return (
         <main className="flex min-h-dvh flex-col items-center justify-center gap-5 px-6 text-center">
             <Head title={error.message} />
+            <Mark label="Nanocrew" className="mb-1 size-12" />
             <h1 className="text-heading2 font-semibold">{error.message}</h1>
             <p className="text-body text-muted-foreground">Error {error.status}</p>
             <Link href="/" className={buttonVariants({ variant: 'secondary' })}>
@@ -26,6 +28,7 @@ function SharedPageError({ status }: { status: number }) {
     return (
         <main className="flex min-h-dvh flex-col items-center justify-center gap-2 px-6 text-center">
             <Head title={title} />
+            <Mark label="Nanocrew" className="mb-4 size-12" />
             <h1 className="text-heading2 font-semibold">{title}</h1>
             <p className="text-body text-muted-foreground">{advice}</p>
         </main>

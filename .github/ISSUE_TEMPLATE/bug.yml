@@ -1,0 +1,29 @@
+name: Something's broken
+description: Tell us what went wrong.
+labels: [bug]
+body:
+    - type: textarea
+      id: what
+      attributes:
+          label: What happened?
+          description: What did you do, what did you expect, and what happened instead? A picture helps.
+      validations:
+          required: true
+    - type: input
+      id: where
+      attributes:
+          label: Where does Nanocrew run?
+          placeholder: Docker Compose on Ubuntu 24.04, Railway, from source on a Mac
+      validations:
+          required: true
+    - type: input
+      id: version
+      attributes:
+          label: Which commit?
+          description: '`git rev-parse HEAD` says it.'
+    - type: textarea
+      id: log
+      attributes:
+          label: What does the log say?
+          description: '`docker compose logs nanocrew`. Take out keys, names and addresses first.'
+          render: text

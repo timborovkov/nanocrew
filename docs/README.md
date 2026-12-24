@@ -1,0 +1,38 @@
+# Guides
+
+## Start
+
+- [Install Nanocrew on your computer](install.md)
+- [Run it on a server](server.md), with HTTPS
+- [Run it on Railway](railway.md)
+- [Settings in `.env`](configure.md)
+- [Connect a model](models.md), and [see what it costs](costs.md)
+
+## Use it
+
+- [What you can do with your nanos](using.md)
+- [Telegram](telegram.md)
+- [Notifications](notifications.md)
+- [Share a space with others](sharing.md)
+- [Start routines from other apps](routines.md)
+- [Bring bots over from another app](import.md)
+
+## Give nanos more
+
+- [Computers: more tools, internet, a browser and a desktop](computers.md)
+- [Where computers run: Docker, E2B or Daytona](places.md)
+- [Web search and reading pages](web-search.md)
+
+## Keep it safe
+
+- [Security and known limits](security.md)
+- [Back up and restore](backups.md)
+- [Update](updates.md)
+
+## Work on Nanocrew
+
+- [Set up, run and test it](development.md)
+- [How it works inside](architecture.md)
+- [How it looks, and why](../DESIGN.md)
+- [Send a change](../CONTRIBUTING.md)
+- [The Railway template](railway-template.md)
