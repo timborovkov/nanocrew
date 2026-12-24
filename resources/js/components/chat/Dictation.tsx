@@ -58,20 +58,23 @@ export function MicButton({ step, onStart }: MicButtonProps) {
 
 /** What happens to what they say, above the text it ends up in. */
 export function DictationLine({ dictation }: { dictation: Dictation }) {
-    const { step, levels, seconds, problem, canRetry, inSettings } = dictation;
+    const { step, listener, levels, seconds, problem, canRetry, inSettings } = dictation;
 
     if (step === 'notice') {
-        return <Notice listener={dictation.listener} />;
+        return <Notice listener={listener} />;
     }
+
+    // The first level takes a moment, and a browser that listens by itself never says...
+    const isMeasured = levels.length > 0 || (listener !== undefined && seconds === 0);
 
     return (
         <div className="flex min-h-8 items-center gap-2 px-1.5 pt-1 pb-1.5 text-body-sm text-muted-foreground">
             {step === 'recording' && (
                 <>
-                    <span className="sr-only" role="status">
+                    <span className={isMeasured ? 'sr-only' : undefined} role="status">
                         Listening
                     </span>
-                    <Levels levels={levels} />
+                    {isMeasured && <Levels levels={levels} />}
                     <time className="ml-auto tabular-nums">{clock(seconds)}</time>
                 </>
             )}
