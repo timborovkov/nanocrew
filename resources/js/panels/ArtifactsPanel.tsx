@@ -160,14 +160,14 @@ function Row({ page, mayManage, onError }: RowProps) {
                 >
                     {reveal(page.title)}
                 </ArtifactLink>
-                <p className="flex items-center gap-1 text-label text-muted-foreground">
+                <p className="flex items-center gap-1 text-label whitespace-nowrap text-muted-foreground">
                     {KINDS[page.kind]}
                     <span aria-hidden="true">·</span>
                     {shortTime(page.saved_at)}
                     {page.shared && (
                         <>
                             <span aria-hidden="true">·</span>
-                            <GlobeIcon aria-hidden="true" className="size-3" /> Anyone with the link
+                            <GlobeIcon aria-hidden="true" className="size-3" /> Public link
                         </>
                     )}
                 </p>
