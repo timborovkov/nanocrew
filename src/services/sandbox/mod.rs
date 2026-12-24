@@ -81,6 +81,8 @@ pub struct Sandbox {
     starts: Starts,
     /// What's under way on each computer: commands, steps with files or the browser, and someone in control.
     running: Mutex<HashMap<String, UnderWay>>,
+    /// Locked while a nano or a subagent of it changes a file there.
+    edits: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The hosts each nano's browser may not reach.
     blocked: Mutex<HashMap<String, Vec<String>>>,
 }
@@ -338,6 +340,7 @@ impl Sandbox {
             lifecycles: Mutex::default(),
             starts: Starts::default(),
             running: Mutex::default(),
+            edits: Mutex::default(),
             blocked: Mutex::default(),
         }
     }
@@ -561,6 +564,20 @@ impl Sandbox {
         let this = Computer::sandbox.eq(name) & Computer::place.eq(place);
 
         Computer::query().filter(this).exists().await
+    }
+
+    /// Hold off other changes to files on a computer, so none is lost between reading a file and saving it. Goes
+    /// for all of them, because one file can have many paths. Commands don't wait for it.
+    pub async fn hold_edits(&self, name: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let edits = Arc::clone(
+            self.edits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(name.to_owned())
+                .or_default(),
+        );
+
+        edits.lock_owned().await
     }
 
     fn lifecycle(&self, name: &str) -> Arc<tokio::sync::Mutex<Lifecycle>> {

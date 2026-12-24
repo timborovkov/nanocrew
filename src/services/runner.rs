@@ -463,6 +463,7 @@ impl Progress {
     pub fn publish_draft(&self, draft: Draft) {
         let draft = Draft {
             person: Some(self.person),
+            is_subagents: self.lane != Lane::Nano,
             ..draft
         };
 
@@ -488,6 +489,7 @@ impl Progress {
             if let Some(worker) = lanes.busy.get_mut(&self.lane) {
                 worker.draft = Draft {
                     person: Some(self.person),
+                    is_subagents: self.lane != Lane::Nano,
                     ..draft
                 };
             }

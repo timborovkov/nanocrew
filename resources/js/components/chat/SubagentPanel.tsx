@@ -15,7 +15,7 @@ import type { Line } from '@/lib/activity';
 import { currentEntries } from '@/lib/chat';
 import { useElapsed } from '@/lib/elapsed';
 import { useSubagentDraft } from '@/lib/feed';
-import { isAtWork, stateOf, stepsOf, workedFor } from '@/lib/subagents';
+import { isAtWork, stateOf, stepsOf, whyWithoutSteps, workedFor } from '@/lib/subagents';
 import type { Face, Nano, OpenedSubagent, Service } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -152,10 +152,8 @@ function ignore() {}
 
 /** What's left of it for others, and once its steps are gone. */
 function Result({ subagent }: { subagent: OpenedSubagent }) {
-    const { id, result, is_own: isOwn, is_past: isPast } = subagent;
-    const why = isOwn
-        ? 'Its steps were deleted after 30 days.'
-        : 'Only the person it works for sees its steps.';
+    const { id, result } = subagent;
+    const why = whyWithoutSteps(subagent);
 
     return (
         <>
@@ -164,7 +162,7 @@ function Result({ subagent }: { subagent: OpenedSubagent }) {
                     <Markdown inBubbles text={result} />
                 </Message>
             )}
-            {(isPast || !isOwn) && <p className="chat-note">{why}</p>}
+            {why && <p className="chat-note">{why}</p>}
         </>
     );
 }

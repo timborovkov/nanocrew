@@ -520,6 +520,27 @@ async fn a_subagent_that_fails_is_no_answer(app: Application) -> laravel::Result
     Ok(())
 }
 
+#[laravel::test]
+async fn nothing_to_say_is_no_message(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let start = Reply::call("start_subagent", json!({ "name": "one", "task": "Look" }));
+    let _model = NanoAgent::fake()
+        .script([start, Reply::text("On it.")])
+        .reply("Nothing new.")
+        .reply("NO_RESPONSE")
+        .prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Is there news?")).await?;
+    send_all(&app).await?;
+    let texts = telegram.texts();
+    assert!(texts.iter().all(|text| !text.contains("NO_RESPONSE")), "{texts:?}");
+    assert_eq!(texts[0], "On it.");
+
+    Ok(())
+}
+
 async fn all_failed(nano: &Nano) -> laravel::Result<usize> {
     let runs = runs_of(nano).await?;
 

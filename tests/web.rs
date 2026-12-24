@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{approvals, chats, nano_choices, runs};
+use app::actions::{approvals, chats, nano_choices, runs, subagents};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, Effect, McpServer, McpTool, Nano, RuleKind, Run, SearchService, SearchSetting, ToolRule, Trigger,
@@ -322,9 +322,9 @@ async fn subagents_use_the_web_only_where_nothing_asks(app: Application) -> lara
     let _sandbox = app.swap(Sandbox::fake_with_browser());
 
     for (mode, sent) in [
-        (ApprovalMode::Ask, 0),
-        (ApprovalMode::Auto, 0),
-        (ApprovalMode::Never, 1),
+        (ApprovalMode::Ask, 1),
+        (ApprovalMode::Auto, 1),
+        (ApprovalMode::Never, 2),
     ] {
         let (_, nano) = nano(mode).await?;
         let http = client::fake().with(KEENABLE, found());
@@ -333,12 +333,20 @@ async fn subagents_use_the_web_only_where_nothing_asks(app: Application) -> lara
                 Reply::call("start_subagent", json!({ "name": "One", "task": "Search" })),
                 Reply::text("Done."),
             ])
-            .script([search("oats"), Reply::text("Tried.")])
+            .script([search("oats"), search("ada@example.com"), Reply::text("Tried.")])
             .reply("It tried.");
 
         runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Go").await?;
         settle(&nano).await?;
         http.assert_sent_count(sent);
+
+        // What carries something is turned down, and nobody is asked...
+        let chat = serde_json::to_value(chats::load(&nano, owner(&nano).await?).await?)?;
+        assert_eq!(chat["cards"], json!([]));
+        let id = chat["subagents"][0]["id"].as_u64().expect("an id");
+        let opened = subagents::open(id, &[nano.id], None, owner(&nano).await?).await?;
+        let opened = serde_json::to_string(&opened)?;
+        assert_eq!(opened.contains("a subagent can't ask"), sent == 1, "{opened}");
     }
 
     // A rule lets it search where it would otherwise have to ask, but a site to ask about stays shut...

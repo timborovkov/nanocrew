@@ -17,7 +17,7 @@
 
 - Put up to ten in a group chat, and mention the ones you want an answer from.
 - They ask each other for help.
-- A nano can hand work to subagents, which go on in the background while you keep chatting. Up to four of a nano's work at once, and more wait in line. Open one to see what it does, or stop it. They can't ask you anything, so they only get tools that work without your OK. On Auto that leaves out whatever would be checked first.
+- A nano can hand work to subagents, which go on in the background while you keep chatting. Up to four of a nano's work at once, and more wait in line. Open one to see what it does, or stop it. They can't ask you anything, so they only get tools that work without your OK. On Ask and Auto they can search the web and read files on the nano's computer. They also get to run commands, change files or read web pages if you always allow that tool, or on Never ask.
 - They give each other files, with a request, with an answer or in a group. Each gets a copy on its own computer, and you can open them from the chat.
     - A nano can give up to 10 files with one request or answer, or to one group for each request: 25 MB each, 100 MB together.
     - Nanocrew keeps the latest 500 MB for each nano and group, and never more than 1 GB. The names of older ones stay in the chat, and nanos keep their copies.

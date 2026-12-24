@@ -62,9 +62,9 @@ impl Team {
         self.run.group_id.is_some() || self.run.exchange_id.is_some()
     }
 
-    /// What the system prompt says about working together.
-    pub fn guide(&self) -> String {
-        let mut guide = GUIDE.to_owned();
+    /// What the system prompt says about working together, with what a subagent can do.
+    pub fn guide(&self, subagents: &str) -> String {
+        let mut guide = format!("{GUIDE} {subagents}");
 
         if !self.peers.is_empty() {
             guide.push_str(
@@ -182,7 +182,10 @@ pub async fn start_subagent(
 
     Ok(json!({
         "id": subagent.id,
-        "note": "It's on its own now. Its report will arrive as a new message, so don't wait for it in this turn.",
+        "note": format!(
+            "It's on its own now. Its report will arrive as a new message, so don't wait for it in this turn. {}",
+            agent.what_subagents_can()
+        ),
     }))
 }
 

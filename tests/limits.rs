@@ -5,12 +5,13 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{
-    chats, group_chats, groups, memories, nano_choices, routine_cards, routine_runs, routines, runs, subagents,
+    approvals, chats, group_chats, groups, memories, nano_choices, routine_cards, routine_runs, routines, runs,
+    subagents,
 };
 use app::ai::{MAX_STEPS, NanoAgent};
 use app::models::{
-    Exchange, ExchangeStatus, GroupMessage, MessageRequest, ModelConnection, Nano, Provider, PushMessage, Run,
-    RunStatus, Subagent, TelegramAccount, TelegramOutgoing, Trigger, UsageRecord, User,
+    ApprovalMode, Effect, Exchange, ExchangeStatus, GroupMessage, MessageRequest, ModelConnection, Nano, Provider,
+    PushMessage, RuleKind, Run, RunStatus, Subagent, TelegramAccount, TelegramOutgoing, Trigger, UsageRecord, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -1217,6 +1218,88 @@ async fn the_note_for_the_owner_never_goes_to_the_asker(app: Application) -> lar
         );
         let exchange = Exchange::query().order_by(Exchange::id.desc()).first_or_fail().await?;
         assert_eq!(exchange.status, status);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_subagent_is_only_told_about_tools_it_has(app: Application) -> laravel::Result<()> {
+    let rule = |tool| (RuleKind::Tool, tool, Effect::Allow);
+
+    for (rules, has, says_so) in [
+        (
+            vec![],
+            vec!["list_files", "read_file", "web_search"],
+            "You can't open pages",
+        ),
+        (
+            vec![rule("run_command"), rule("fetch_page")],
+            vec!["list_files", "read_file", "run_command", "web_search", "fetch_page"],
+            "fetch_page to read a page",
+        ),
+        (
+            vec![(RuleKind::Tool, "web_search", Effect::Ask)],
+            vec!["list_files", "read_file"],
+            "You can't look anything up",
+        ),
+    ] {
+        let (user, nano) = nano(false).await?;
+        nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Ask)).await?;
+        for (kind, value, effect) in rules {
+            approvals::set_rule(&user, kind, value, effect).await?;
+        }
+        connect(&user, &nano).await?;
+        app.swap(Sandbox::fake_with_browser());
+        let start = json!({ "name": "One", "task": "Look" });
+        let (_provider, requests) = provider(vec![
+            calls(1, "start_subagent", &start),
+            says("On it."),
+            says("Nothing."),
+            says("Nothing found."),
+        ]);
+        runs::enqueue(&nano, &user, Trigger::Message, "Go").await?;
+        settle(&nano).await?;
+
+        let requests = requests.lock().expect("lock").clone();
+        let of_subagent = |request: &&Value| request["system"].to_string().contains("You are a subagent of");
+        let own = requests.iter().find(of_subagent).expect("its request");
+        let mut names: Vec<_> = own["tools"]
+            .as_array()
+            .expect("tools")
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        let mut has = has.clone();
+        names.sort_unstable();
+        has.sort_unstable();
+        assert_eq!(names, has);
+        let system = own["system"].to_string();
+        assert!(system.contains(says_so), "{system}");
+        assert!(
+            has.contains(&"fetch_page") || !system.contains("fetch_page"),
+            "{system}"
+        );
+
+        // So the nano doesn't hand out what can't be done, and hears it again once it did...
+        let said = requests
+            .iter()
+            .filter(|request| !of_subagent(request))
+            .map(|request| (request["system"].to_string(), request["messages"].to_string()))
+            .collect::<Vec<_>>();
+        assert!(
+            said[0].0.contains("A subagent's tools now: list_files, read_file"),
+            "{}",
+            said[0].0
+        );
+        assert!(
+            said.iter()
+                .any(|(_, messages)| messages.contains("A subagent's tools now"))
+        );
+        assert_eq!(
+            said[0].0.contains("It can't use run_command"),
+            !has.contains(&"run_command")
+        );
     }
 
     Ok(())

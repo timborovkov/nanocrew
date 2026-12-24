@@ -89,7 +89,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.
 - A step's calls are answered together: a no covers all of them, and calls with an empty or repeated ID never run. Calls that need no check have already run by then.
 - One yes to a page covers its whole site, not only that address, until the next card or the end of the run.
-- Subagents can't ask, so they only get tools that `Standing::decide` allows right away.
+- Subagents can't ask, so they only get tools that `Standing::decide` allows right away. What they and their nano are told about that comes from the same list (`NanoAgent::subagent_tools`).
 - On Auto, a routine's own instruction tells the checking model what its run is for. The owner's text counts as their words. A nano's counts for less, and only while it's unmarked: written before anything from outside was in sight, or with the owner's yes to exactly that text.
 - The checking model's own yes doesn't clear the mark (`Author`). Only the owner clears it, by rewriting the marked text, or with "Looks right" (`routines::vouch`), which only counts for the text they saw. Whatever a marked one asks for goes to the owner.
 - A yes to a click or to typing only counts for what the owner saw (`PageMark`, for the tools in `Declared::uses_page`): the same control, with the same text in the fields. The rest of a page may change by itself.
@@ -145,15 +145,15 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 - They never start subagents, ask other nanos, save anything lasting or use the browser.
 - A subagent's result is saved in the transaction that ends its run. That also queues a `Trigger::Report` run, unless one waits already for the same person, chat and chain.
-- A report's run takes every result that's ready when it starts (`subagents::take`), and gives them back if it's cut off before it said anything. So a crash neither loses nor repeats one, and several that end together cost one turn.
+- A report's run takes every result that's ready when it starts (`subagents::take`), and gives them back if it's cut off before it said anything. So a crash neither loses nor repeats one, and several that end together cost one turn. One that ends right after that still counts as to come (`subagents::to_come`), because the next report brings it.
 - Neither `Trigger::Subagent` nor `Trigger::Report` is the owner's words. `subagents::told` quotes results as data.
 - All work of subagents and all reports of one `chain` draw from the same `MAX_PER_REQUEST`, or two could keep each other going for good. How many of a nano's work at once is `SUBAGENTS_AT_ONCE`.
 - A nano only finds a subagent through `subagents::find`, which looks in the chat it was started in and for the same person.
-- Everyone in the space may read a subagent's task and result, and only its person its steps (`subagents::open`, and `PERSONAL_TOOLS` for what the nano looked at).
+- Everyone in the space may read a subagent's task and result, and only its person its steps (`subagents::open`, and `PERSONAL_TOOLS` for what the nano looked at). What it writes meanwhile is a step too (`Draft::is_subagents`).
 - A request isn't done while its subagents work. Whatever asks whether something is still busy, such as a routine or another nano that waits for an answer, looks at the whole chain (`delegation::goes_on`).
-- A report may be answered with `groups::PASS` (`Run::may_pass`), which no page, message or list of chats shows. Anything new that shows what a nano said must leave it out too.
+- A report may be answered with `groups::PASS` (`Run::may_pass`), which no page, message or list of chats shows. Anything new that shows what a nano said must leave it out too. Only what broke off may be the beginning of one (`groups::may_be_a_pass`), since "NO" can be a whole answer.
 - If the last subagent is stopped after such a pass, nothing else would bring the nano back, so it gets one more turn (`subagents::go_on`).
-- Whoever may delete or archive a nano, or take it out of a group, can do that while its subagents work for others, whom they can't stop in the chat. `subagents::make_way` ends those first, and `subagents::hold` also keeps the nano then.
+- Whoever may delete or archive a nano, or take it out of a group, can do that while its subagents work for others, whom they can't stop in the chat. `subagents::make_way` ends those first, once nothing else can refuse it, and `subagents::hold` also keeps the nano then.
 - Their steps go 30 days after their last work (`subagents::forget_old_steps`). The task and the result stay.
 
 ### Pages
@@ -250,6 +250,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
 - All lanes of a nano share its computer, so only `Progress::end_commands` and the runner's recovery decide how a run's commands end. While another lane is at work, only what carries the run's `NANOCREW_RUN` ends (`Sandbox::interrupt_run`). Otherwise the whole computer stops, as it does when that fails.
+- Whatever reads a file on a computer to change it holds `Sandbox::hold_edits` until it's saved, and so does whatever replaces one for a nano. Commands don't wait for that.
 - Run a command that belongs to a run with `run_for`, or it can't be found. If the whole computer stops while it runs, it says so in what the nano reads.
 - A computer isn't replaced because of its image, memory or another setting while a command or a step is under way there, or someone controls it (`Sandbox::keep_on`). Who only watches holds back nothing, and a different network always replaces it, so one that's turned off is off.
 - Known limit: a program that hides from that goes on until the computer stops. What a program that one run left there does later for another counts as the first one's, so stopping the other leaves it. A step of the browser or with a file that was under way may go on until its own time is up.

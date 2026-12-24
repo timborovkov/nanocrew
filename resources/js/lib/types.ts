@@ -425,8 +425,8 @@ export interface OpenedSubagent extends Subagent {
     entries: Entry[];
     runs: Record<string, Work>;
     draft: Draft;
-    /** Whether its steps were deleted, because they're too old. */
-    is_past: boolean;
+    /** Why its steps aren't there: they were too old, or it's from before they were kept. */
+    gone: 'deleted' | 'never_saved' | null;
 }
 
 export interface Teamwork {

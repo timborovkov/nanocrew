@@ -14,7 +14,7 @@ use crate::actions::people::Writer;
 use crate::actions::replies::{self, Quote};
 use crate::actions::uploads::Sent;
 use crate::ai::skills::sent_with;
-use crate::models::{ChatId, Nano, Person, Trigger};
+use crate::models::{ChatId, Nano, Person, Run, Trigger};
 use crate::services::approvals::{Declared, is_connected};
 use crate::services::mcp::schemas::SEPARATOR;
 
@@ -123,6 +123,9 @@ pub struct Draft {
     /// Who the nano is working for.
     #[serde(skip)]
     pub person: Option<Person>,
+    /// Whether one of its subagents writes it.
+    #[serde(skip)]
+    pub is_subagents: bool,
 }
 
 #[derive(db::FromRow)]
@@ -181,12 +184,17 @@ struct Saved {
 impl Saved {
     /// Whether a page leaves it out: what the nano read about its subagents, which have lines of their own,
     /// and a reply that says there's nothing to say yet.
-    fn is_quiet_report(&self) -> bool {
+    fn is_quiet_report(&self, may_pass: &HashSet<u64>) -> bool {
         self.trigger == Trigger::Report
             && match self.message.role {
                 Role::User => true,
                 Role::Assistant => {
-                    self.message.tool_calls().next().is_none() && groups::may_be_a_pass(&self.message.text())
+                    let text = self.message.text();
+                    // Only one that broke off can be the beginning of a pass. "NO" may be all there is to say...
+                    let broke_off = self.cut_short && self.run_id.is_some_and(|id| may_pass.contains(&id));
+
+                    self.message.tool_calls().next().is_none()
+                        && (groups::is_pass(&text) || broke_off && groups::may_be_a_pass(&text))
                 }
                 _ => false,
             }
@@ -353,6 +361,8 @@ pub struct Transcript {
     /// Whose conversation it is.
     chat: ChatId,
     awaiting_approval: bool,
+    /// The reports here that broke off and might have had nothing to say.
+    may_pass: HashSet<u64>,
 }
 
 static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
@@ -467,6 +477,11 @@ impl Draft {
     /// The part of it that this person may see.
     pub fn seen_by(mut self, person: Person) -> Self {
         if self.person != Some(person) {
+            if self.is_subagents {
+                // It's a step like any other until it's the result...
+                self.text.clear();
+            }
+
             self.tools = self.tools.into_iter().map(|used| used.for_others(None)).collect();
         }
 
@@ -602,7 +617,23 @@ impl Transcript {
     }
 
     async fn of(nano: &Nano, messages: Vec<Saved>) -> laravel::Result<Self> {
+        let broke_off: Vec<u64> = messages
+            .iter()
+            .filter(|saved| saved.cut_short && saved.trigger == Trigger::Report)
+            .filter_map(|saved| saved.run_id)
+            .collect();
+        let may_pass = if broke_off.is_empty() {
+            Vec::new()
+        } else {
+            Run::query()
+                .filter(Run::id.is_in(broke_off))
+                .filter(Run::may_pass.eq(true))
+                .get()
+                .await?
+        };
+
         Ok(Self {
+            may_pass: may_pass.into_iter().map(|run| run.id).collect(),
             chat: groups::chat_of(nano).await?,
             awaiting_approval: messages
                 .iter()
@@ -790,7 +821,7 @@ impl Transcript {
         for saved in self
             .messages
             .iter()
-            .filter(|saved| !saved.set_aside && !saved.is_quiet_report())
+            .filter(|saved| !saved.set_aside && !saved.is_quiet_report(&self.may_pass))
         {
             while let Some(runs) = hidden.next_if(|runs| saved.asked_by().is_some_and(|run_id| run_id > runs.newest)) {
                 entries.push(runs.entry());

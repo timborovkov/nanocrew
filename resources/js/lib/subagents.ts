@@ -1,6 +1,6 @@
 import { duration } from '@/lib/activity';
 import { outputOf } from '@/lib/teamwork';
-import type { Entry, Subagent, ToolUse } from '@/lib/types';
+import type { Entry, OpenedSubagent, Subagent, ToolUse } from '@/lib/types';
 
 /** Where the lines of a chat's subagents go. */
 export interface Places {
@@ -77,6 +77,22 @@ export function stepsOf(entries: Entry[], task: string): Entry[] {
     const [first, ...others] = entries;
 
     return first?.kind === 'said' && first.by === 'user' && first.text === task ? others : entries;
+}
+
+/** Why its steps don't show, if they don't. */
+export function whyWithoutSteps({
+    gone,
+    is_own: isOwn,
+}: Pick<OpenedSubagent, 'gone' | 'is_own'>): string | undefined {
+    if (gone === 'never_saved') {
+        return 'It’s from before Nanocrew kept the steps of a subagent.';
+    }
+
+    if (!isOwn) {
+        return 'Only the person it works for sees its steps.';
+    }
+
+    return gone === 'deleted' ? 'Its steps were deleted after 30 days.' : undefined;
 }
 
 /** Whether there's more to come from it. */

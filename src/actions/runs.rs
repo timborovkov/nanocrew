@@ -847,10 +847,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let asked_about = asked_about.filter_map(|item| Some((item.tool.clone(), item.version.clone()?)));
     let connections = Connections::of(&nano, &gate, &asked_about.collect()).await?;
 
-    // A subagent knows its task, and not the chat...
-    if !is_subagents {
-        groups::hear(run, &nano).await?;
-    }
+    // Nothing for a subagent, whose work isn't about a message there...
+    groups::hear(run, &nano).await?;
 
     history::note_outside(&nano, run).await?;
 

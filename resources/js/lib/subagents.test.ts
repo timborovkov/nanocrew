@@ -6,6 +6,7 @@ import {
     stepsOf,
     subagentAddress,
     subagentStatus,
+    whyWithoutSteps,
     workedFor,
 } from '@/lib/subagents';
 import type { Entry, Subagent, ToolUse } from '@/lib/types';
@@ -102,6 +103,15 @@ test('time only shows for work that was measured', () => {
     expect(workedFor(subagent(1), 65_000)).toBe('1m 5s');
     expect(workedFor(subagent(1, { state: 'done' }), 0)).toBeUndefined();
     expect(workedFor(subagent(1, { state: 'in_line' }), 5000)).toBeUndefined();
+});
+
+test('it says why there are no steps', () => {
+    expect(whyWithoutSteps({ gone: null, is_own: true })).toBeUndefined();
+    expect(whyWithoutSteps({ gone: 'deleted', is_own: true })).toContain('30 days');
+    expect(whyWithoutSteps({ gone: 'deleted', is_own: false })).toContain('Only the person');
+    // Nobody ever saw those...
+    expect(whyWithoutSteps({ gone: 'never_saved', is_own: true })).not.toContain('deleted');
+    expect(whyWithoutSteps({ gone: 'never_saved', is_own: false })).not.toContain('Only');
 });
 
 test('its address is the one of the chat it is in', () => {

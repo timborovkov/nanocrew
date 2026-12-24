@@ -19,6 +19,7 @@ use crate::models::{
 
 /// What a nano answers with when it leaves a message to the others.
 pub const PASS: &str = "NO_RESPONSE";
+const STOP_FIRST: &str = "Stop the group before you delete it.";
 
 const PREVIEW_CHARS: usize = 120;
 
@@ -264,6 +265,61 @@ pub async fn start(
     .await
 }
 
+/// Whether others' subagents still have to make way for a change, or did already.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    Clears,
+    IsClear,
+}
+
+/// Who comes into a group and who goes, once it's known that they may.
+struct Joining {
+    members: Vec<(Seat, Nano)>,
+    leave: HashSet<u64>,
+    new: Vec<Nano>,
+}
+
+async fn may_change(
+    group: &Group,
+    person: Person,
+    join: &[u64],
+    leave: &[u64],
+    way: Way,
+) -> laravel::Result<Result<Joining, Refusal>> {
+    let members = members(group).await?;
+    let seated: HashSet<u64> = members.iter().map(|(_, nano)| nano.id).collect();
+    // Some of this may be done already...
+    let leave: HashSet<u64> = leave.iter().copied().filter(|id| seated.contains(id)).collect();
+    let join: HashSet<u64> = join.iter().copied().filter(|id| !seated.contains(id)).collect();
+    let size = seated.len() - leave.len() + join.len();
+
+    // One that lost its nanos can have fewer, as long as nobody picks them...
+    if !(leave.is_empty() && join.is_empty()) {
+        if size < MIN_MEMBERS {
+            return Ok(Err(format!("Pick at least {MIN_MEMBERS} nanos.")));
+        }
+
+        if size > MAX_MEMBERS {
+            return Ok(Err(format!("Pick at most {MAX_MEMBERS} nanos.")));
+        }
+    }
+
+    for (_, nano) in members.iter().filter(|(_, nano)| leave.contains(&nano.id)) {
+        if is_busy(group, nano, person, way).await? {
+            return Ok(Err(format!(
+                "{} is still working here. Stop the group first.",
+                nano.name
+            )));
+        }
+    }
+
+    let join: Vec<u64> = join.into_iter().collect();
+
+    Ok(joining(group.space_id, &join)
+        .await?
+        .map(|new| Joining { members, leave, new }))
+}
+
 /// Rename a group, let nanos in and take others out, all of it or nothing. One that leaves takes
 /// its own notes on the chat with it, and what it said stays.
 pub async fn change(
@@ -275,6 +331,11 @@ pub async fn change(
 ) -> laravel::Result<Result<(), Refusal>> {
     let person = person.into();
 
+    // Before anything of someone else's ends for it...
+    if let Err(refusal) = may_change(group, person, join, leave, Way::Clears).await? {
+        return Ok(Err(refusal));
+    }
+
     for (_, nano) in members(group)
         .await?
         .iter()
@@ -284,36 +345,9 @@ pub async fn change(
     }
 
     let changed = db::transaction(async |_tx| {
-        let members = members(group).await?;
-        let seated: HashSet<u64> = members.iter().map(|(_, nano)| nano.id).collect();
-        // It may have changed since the page was loaded, so some of this may be done already...
-        let leave: HashSet<u64> = leave.iter().copied().filter(|id| seated.contains(id)).collect();
-        let join: HashSet<u64> = join.iter().copied().filter(|id| !seated.contains(id)).collect();
-        let size = seated.len() - leave.len() + join.len();
-
-        // One that lost its nanos can have fewer, as long as nobody picks them...
-        if !(leave.is_empty() && join.is_empty()) {
-            if size < MIN_MEMBERS {
-                return Ok(Err(format!("Pick at least {MIN_MEMBERS} nanos.")));
-            }
-
-            if size > MAX_MEMBERS {
-                return Ok(Err(format!("Pick at most {MAX_MEMBERS} nanos.")));
-            }
-        }
-
-        for (_, nano) in members.iter().filter(|(_, nano)| leave.contains(&nano.id)) {
-            if is_busy(group, nano, person).await? {
-                return Ok(Err(format!(
-                    "{} is still working here. Stop the group first.",
-                    nano.name
-                )));
-            }
-        }
-
-        let join: Vec<u64> = join.into_iter().collect();
-        let new = match joining(group.space_id, &join).await? {
-            Ok(nanos) => nanos,
+        // It may have changed since the page was loaded, or since that first look...
+        let Joining { members, leave, new } = match may_change(group, person, join, leave, Way::IsClear).await? {
+            Ok(joining) => joining,
             Err(refusal) => return Ok(Err(refusal)),
         };
 
@@ -364,7 +398,14 @@ pub async fn change(
 pub async fn disband(group: Group, person: impl Into<Person>) -> laravel::Result<Result<(), Refusal>> {
     let (group_id, person) = (group.id, person.into());
 
-    for (_, nano) in &members(&group).await? {
+    let here = members(&group).await?;
+
+    // Before anything of someone else's ends for it...
+    if any_busy(&group, &here, person, Way::Clears).await? {
+        return Ok(Err(STOP_FIRST.to_owned()));
+    }
+
+    for (_, nano) in &here {
         subagents::make_way(nano, Some(group_id), person).await?;
     }
 
@@ -372,10 +413,8 @@ pub async fn disband(group: Group, person: impl Into<Person>) -> laravel::Result
         let members = members(&group).await?;
 
         // Everyone first, because a refusal keeps what was changed before it...
-        for (_, nano) in &members {
-            if is_busy(&group, nano, person).await? {
-                return Ok(Err("Stop the group before you delete it.".to_owned()));
-            }
+        if any_busy(&group, &members, person, Way::IsClear).await? {
+            return Ok(Err(STOP_FIRST.to_owned()));
         }
 
         let mut aftermath = Aftermath::default();
@@ -860,13 +899,25 @@ async fn seat(group: &Group, nano: &Nano) -> laravel::Result<()> {
 }
 
 /// Whether a nano is at work in a group, or has something left to do there that this person can stop.
-async fn is_busy(group: &Group, nano: &Nano, person: Person) -> laravel::Result<bool> {
-    let has_runs = unfinished(group)
-        .await?
-        .iter()
-        .any(|run| run.nano_id == nano.id && (run.status == RunStatus::Running || Person::from(run) == person));
+async fn is_busy(group: &Group, nano: &Nano, person: Person, way: Way) -> laravel::Result<bool> {
+    let has_runs = unfinished(group).await?.iter().any(|run| {
+        let is_own = Person::from(run) == person;
+        let makes_way = way == Way::Clears && run.subagent_id.is_some() && !is_own;
+
+        run.nano_id == nano.id && !makes_way && (run.status == RunStatus::Running || is_own)
+    });
 
     Ok(has_runs || !delegation::open_for(nano, Some(group.id), person).await?.is_empty())
+}
+
+async fn any_busy(group: &Group, members: &[(Seat, Nano)], person: Person, way: Way) -> laravel::Result<bool> {
+    for (_, nano) in members {
+        if is_busy(group, nano, person, way).await? {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
 }
 
 /// End what a nano that leaves still does in a group, and what it asked others for there. The rest of

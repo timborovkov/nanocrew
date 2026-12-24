@@ -34,6 +34,9 @@ pub const MAX_PER_REQUEST: u64 = 24;
 /// How long what they did stays, after their last work. The task and the result stay for good.
 const KEPT_STEPS: SignedDuration = SignedDuration::from_hours(30 * 24);
 
+/// What the conversation of one begins with that was moved here from before there were subagents.
+const OLD_HELPER: &str = "helper-";
+
 const MAX_RESULT_CHARS: usize = 8_000;
 const MAX_LISTED: u64 = 20;
 const STEPS_SHOWN: usize = 12;
@@ -462,7 +465,7 @@ pub async fn take(run: &mut Run) -> laravel::Result<bool> {
             return Ok(true);
         }
 
-        let goes_on = !at_work(run).await?.is_empty();
+        let goes_on = !to_come(run).await?.is_empty();
         update!(run { may_pass: goes_on }).await?;
 
         // Another nano may still wait for the answer...
@@ -502,14 +505,14 @@ pub async fn give_back(run: &Run) -> laravel::Result<()> {
 pub async fn told(run: &Run) -> laravel::Result<String> {
     let reported = ended_for(run).await?;
     let reports: String = reported.iter().map(as_report).collect();
-    let going: Vec<_> = at_work(run).await?.iter().map(called).collect();
-    let after = if going.is_empty() {
+    let coming: Vec<_> = to_come(run).await?.iter().map(called).collect();
+    let after = if coming.is_empty() {
         "None of them is at work any more, so finish what you were asked for.".to_owned()
     } else {
         format!(
-            "Still at work: {}. You'll hear from them too. If there's nothing worth saying before that, reply with \
+            "Still to come: {}. You'll hear from them too. If there's nothing worth saying before that, reply with \
              exactly {PASS} and nothing else.",
-            going.join(", ")
+            coming.join(", ")
         )
     };
 
@@ -557,6 +560,17 @@ pub fn task_told(nano: &Nano, run: &Run) -> String {
         quoted("nano", &nano.name, &run.prompt, usize::MAX),
         plain(&nano.name)
     )
+}
+
+/// The ones of a report's own request that its nano will still hear from. One that ended after the report took
+/// what was ready is among them, because it comes with the next. So this stays the same while a report begins.
+async fn to_come(run: &Run) -> laravel::Result<Vec<Subagent>> {
+    beside(run)
+        .filter(Subagent::chain.eq(run.chain.as_str()))
+        .filter(Subagent::outcome.is_null() | Subagent::reported_in.is_null())
+        .order_by(Subagent::id.asc())
+        .get()
+        .await
 }
 
 /// The ones that a run's nano still has at work here, or in line.
@@ -958,8 +972,30 @@ pub struct Opened {
     /// How the runs behind them went, by their ID.
     runs: HashMap<u64, Work>,
     draft: Draft,
-    /// Whether its steps were deleted because they were too old.
-    is_past: bool,
+    /// Why its steps aren't there, if they aren't.
+    gone: Option<Gone>,
+}
+
+/// Why a subagent has no steps to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gone {
+    /// They were too old.
+    Deleted,
+    /// It's from before there were subagents, and nobody kept them then.
+    NeverSaved,
+}
+
+impl Gone {
+    async fn of(subagent: &Subagent) -> laravel::Result<Option<Self>> {
+        Ok(if subagent.conversation_id.starts_with(OLD_HELPER) {
+            Some(Self::NeverSaved)
+        } else if has_steps(subagent).await? {
+            None
+        } else {
+            Some(Self::Deleted)
+        })
+    }
 }
 
 /// Open one of a chat's subagents. There's none if it isn't one of these nanos', or in another chat.
@@ -976,7 +1012,7 @@ pub async fn open(
     let Some(subagent) = subagent else {
         return Ok(None);
     };
-    let is_past = !has_steps(&subagent).await?;
+    let gone = Gone::of(&subagent).await?;
     let nano = Nano::find_or_fail(subagent.nano_id).await?;
     let here = groups::present(&nano, ChatId::Subagent(id)).await?;
     let (mut entries, mut runs, mut draft) = (Vec::new(), HashMap::new(), Draft::default().advance());
@@ -998,7 +1034,7 @@ pub async fn open(
         entries,
         runs,
         draft,
-        is_past,
+        gone,
     }))
 }
 
