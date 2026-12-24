@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use laravel::db::{self, Json};
 use laravel::model::{create, update};
+use laravel::time::SignedDuration;
 
 use crate::actions::marks::Mark;
 use crate::actions::places;
@@ -18,7 +19,7 @@ use crate::services::feed::Feed;
 use crate::services::hidden;
 use crate::services::sandbox::{Sandbox, plain_path};
 
-/// How many files go along with one request, answer or message.
+/// How many files go along with one request or answer, and how many one run gives a group.
 pub const MAX_FILES: usize = 10;
 
 /// How large they may be together. One can be as large as whatever a nano can save.
@@ -27,8 +28,11 @@ const MAX_TOGETHER: u64 = 100 * 1024 * 1024;
 /// How much others may have given one nano or group and is still kept here.
 const MAX_KEPT: u64 = 1024 * 1024 * 1024;
 
-/// How much of that stays for good. Older files go, but not those that nobody has read yet.
+/// How much of that stays for good. Older files go, but not while a nano still has to read them.
 const STAYS: u64 = 500 * 1024 * 1024;
+
+/// How many days a group's file waits for nanos that haven't had a turn there since it was given.
+const WAITS_FOR_DAYS: i64 = 7;
 
 const MAX_SENDER_CHARS: usize = 40;
 
@@ -63,8 +67,8 @@ struct Shelf {
     folder: String,
     /// What this nano or group already has from others, in bytes.
     kept: u64,
-    /// Whose it is, for when there's no room.
-    owner: String,
+    /// What to say when there's no room.
+    full: String,
 }
 
 impl Shelf {
@@ -80,7 +84,10 @@ impl Shelf {
         Ok(Self {
             kept: read.iter().sum::<u64>() + given_to(&folder).await?,
             folder,
-            owner: nano.name.clone(),
+            full: format!(
+                "{} has no room for more files now. Older ones are cleared every hour. Write what matters instead.",
+                nano.name
+            ),
         })
     }
 
@@ -90,7 +97,12 @@ impl Shelf {
         Ok(Self {
             kept: given_to(&folder).await?,
             folder,
-            owner: "This group".to_owned(),
+            full: format!(
+                "This group has no room for more files now: it keeps up to {} GB. Older ones are cleared every hour, \
+                 once every nano here has had a turn since, or after {WAITS_FOR_DAYS} days. A message from your owner \
+                 to the whole group gives everyone a turn. Until then, write what matters instead.",
+                MAX_KEPT >> 30
+            ),
         })
     }
 }
@@ -152,13 +164,7 @@ async fn copy(giver: &Nano, paths: &[String], shelf: &Shelf) -> laravel::Result<
             }
 
             if shelf.kept + size > MAX_KEPT {
-                return Err(laravel::abort_with(
-                    422,
-                    format!(
-                        "{} has no room for more files now. Older ones are cleared every hour. Write what matters instead.",
-                        shelf.owner
-                    ),
-                ));
+                return Err(laravel::abort_with(422, shelf.full.clone()));
             }
 
             uploads::keep_in(&shelf.folder, &safe_name(&source), bytes).await
@@ -282,7 +288,7 @@ async fn give_with_answer(
             .map_or_else(|| new_folder(&nano.name), |file| file.folder.clone());
         let mut names = Names(before.into_iter().map(|file| file.name).collect());
 
-        save(&copies, &folder, &mut names, Some(exchange.id), None).await
+        save(&copies, &folder, &mut names, run_id, Some(exchange.id), None).await
     })
     .await;
 
@@ -305,7 +311,7 @@ async fn give_to_group(
     message: Option<&str>,
 ) -> laravel::Result<Given> {
     let mut copies = copy(nano, paths, &Shelf::of_group(group_id).await?).await?;
-    let again = given_before(nano, run_id, group_id, &copies).await?;
+    let again = given_before(run_id, &copies).await?;
 
     // After a restart it may not know that it did...
     for copy in copies.0.extract_if(.., |copy| again.contains(&copy.source)) {
@@ -325,6 +331,23 @@ async fn give_to_group(
 
         if groups::present(nano, Some(group_id)).await?.is_none() {
             return Err(laravel::abort_with(410, "You aren't in this group any more."));
+        }
+
+        // Counted here, where no other call can come in between...
+        let before = given_in(run_id).await?;
+        let bytes: u64 = before.iter().map(|file| file.size).sum();
+
+        if before.len() + copies.0.len() > MAX_FILES || bytes + copies.bytes() > MAX_TOGETHER {
+            return Err(laravel::abort_with(
+                422,
+                format!(
+                    "In one turn, you can give a group at most {MAX_FILES} files and {} MB together. You gave {} so \
+                     far, with {} MB. Pack the rest into one file if it fits, or leave it for your next turn.",
+                    MAX_TOGETHER >> 20,
+                    before.len(),
+                    bytes.div_ceil(1 << 20)
+                ),
+            ));
         }
 
         let mut names = Names::default();
@@ -350,7 +373,7 @@ async fn give_to_group(
         })
         .await?;
 
-        save(&copies, &folder, &mut names, None, Some(message.id)).await
+        save(&copies, &folder, &mut names, run_id, None, Some(message.id)).await
     })
     .await;
 
@@ -373,18 +396,31 @@ pub fn listed<'a>(names: impl Iterator<Item = &'a str>) -> String {
     names.collect::<Vec<_>>().join(", ")
 }
 
+/// What a run gave its group so far.
+async fn given_in(run_id: u64) -> laravel::Result<Vec<SharedFile>> {
+    SharedFile::query()
+        .filter(SharedFile::run_id.eq(run_id))
+        .filter(SharedFile::group_message_id.is_not_null())
+        .order_by(SharedFile::id.asc())
+        .get()
+        .await
+}
+
+/// Which run gave the files of these messages in a group, by message.
+pub async fn runs_of(messages: Vec<u64>) -> laravel::Result<HashMap<u64, u64>> {
+    let files = of_messages(messages).await?;
+
+    Ok(files
+        .into_iter()
+        .filter_map(|file| Some((file.group_message_id?, file.run_id?)))
+        .collect())
+}
+
 /// Which of these a run already gave the group as they are.
-async fn given_before(nano: &Nano, run_id: u64, group_id: u64, copies: &Copies) -> laravel::Result<HashSet<String>> {
-    let since = Run::find_or_fail(run_id).await?.created_at;
-    let messages: Vec<u64> = GroupMessage::query()
-        .filter(GroupMessage::group_id.eq(group_id))
-        .filter(GroupMessage::nano_id.eq(nano.id))
-        .filter(GroupMessage::created_at.ge(since))
-        .pluck(GroupMessage::id)
-        .await?;
+async fn given_before(run_id: u64, copies: &Copies) -> laravel::Result<HashSet<String>> {
     let mut latest: HashMap<String, SharedFile> = HashMap::new();
 
-    for file in of_messages(messages).await? {
+    for file in given_in(run_id).await? {
         latest.insert(file.source.clone(), file);
     }
 
@@ -410,6 +446,7 @@ async fn save(
     copies: &Copies,
     folder: &str,
     names: &mut Names,
+    run_id: u64,
     exchange_id: Option<u64>,
     group_message_id: Option<u64>,
 ) -> laravel::Result<Vec<String>> {
@@ -421,6 +458,7 @@ async fn save(
         create!(SharedFile {
             exchange_id: exchange_id,
             group_message_id: group_message_id,
+            run_id: Some(run_id),
             source: source,
             folder: folder,
             name: &name,
@@ -588,11 +626,7 @@ pub async fn forget_old() -> laravel::Result<()> {
             .into_iter()
             .collect();
 
-        for mut file in past(files, STAYS, |file| file.size) {
-            if unread.contains(&file.run_id) {
-                continue;
-            }
-
+        for mut file in past(files, STAYS, |file| file.size, |file| unread.contains(&file.run_id)) {
             db::transaction(async |_tx| {
                 deliveries::forget_image(&file.path).await?;
                 update!(file { path: "" }).await
@@ -607,15 +641,31 @@ pub async fn forget_old() -> laravel::Result<()> {
         .order_by(SharedFile::id.desc())
         .get()
         .await?;
-    let mut groups: HashMap<String, Vec<SharedFile>> = HashMap::new();
+    let ids: Vec<u64> = given.iter().filter_map(|file| file.group_message_id).collect();
+    let messages = GroupMessage::query().filter(GroupMessage::id.is_in(ids)).get().await?;
+    let messages: HashMap<u64, GroupMessage> = messages.into_iter().map(|message| (message.id, message)).collect();
+    let mut groups: HashMap<u64, Vec<(SharedFile, &GroupMessage)>> = HashMap::new();
 
     for file in given {
-        let folder = file.path.rsplit_once('/').map_or("", |(folder, _)| folder).to_owned();
-        groups.entry(folder).or_default().push(file);
+        if let Some(message) = file.group_message_id.and_then(|id| messages.get(&id)) {
+            groups.entry(message.group_id).or_default().push((file, message));
+        }
     }
 
-    for files in groups.into_values() {
-        for mut file in past(files, STAYS, |file| file.size) {
+    for (group_id, files) in groups {
+        let readers = groups::readers(group_id).await?;
+        let waits_since = laravel::now().timestamp() - SignedDuration::from_hours(WAITS_FOR_DAYS * 24);
+        // Whoever came later may still read it, but nothing waits for them...
+        let is_unread = |(file, message): &(SharedFile, &GroupMessage)| {
+            file.created_at > waits_since
+                && readers.iter().any(|reader| {
+                    message.nano_id != Some(reader.nano_id)
+                        && reader.since <= file.created_at
+                        && reader.read < message.id
+                })
+        };
+
+        for (mut file, _) in past(files, STAYS, |(file, _)| file.size, is_unread) {
             db::transaction(async |_tx| {
                 deliveries::forget_image(&file.path).await?;
                 update!(file { path: "" }).await
@@ -627,12 +677,12 @@ pub async fn forget_old() -> laravel::Result<()> {
     Ok(())
 }
 
-/// The files that no longer fit, when the first ones stay.
-fn past<T>(files: Vec<T>, room: u64, size: impl Fn(&T) -> u64) -> Vec<T> {
-    let mut used = 0;
+/// The files that no longer fit, when the first ones stay. Unread ones always do, and take their room first.
+fn past<T>(files: Vec<T>, room: u64, size: impl Fn(&T) -> u64, is_unread: impl Fn(&T) -> bool) -> Vec<T> {
+    let (unread, read): (Vec<T>, Vec<T>) = files.into_iter().partition(is_unread);
+    let mut used: u64 = unread.iter().map(&size).sum();
 
-    files
-        .into_iter()
+    read.into_iter()
         .filter(|file| {
             used += size(file);
             used > room
@@ -732,7 +782,8 @@ mod tests {
 
     #[test]
     fn the_first_files_stay_while_they_fit() {
-        assert_eq!(past(vec![3, 4, 5, 1], 7, |size| *size), [5, 1]);
-        assert_eq!(past(vec![3, 4], 7, |size| *size), Vec::<u64>::new());
+        assert_eq!(past(vec![3, 4, 5, 1], 7, |size| *size, |_| false), [5, 1]);
+        assert_eq!(past(vec![3, 4], 7, |size| *size, |_| false), Vec::<u64>::new());
+        assert_eq!(past(vec![3, 4, 5, 1], 7, |size| *size, |size| *size == 5), [3, 4, 1]);
     }
 }

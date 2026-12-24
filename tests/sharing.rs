@@ -7,8 +7,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{approvals, chats, delegation, group_chats, groups, nano_choices, runs, shared_files};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, Exchange, ExchangeStatus, Group, GroupMessage, ModelConnection, Nano, Run, RunStatus, SharedFile,
-    Trigger, Upload, User,
+    ApprovalMode, Exchange, ExchangeStatus, Group, GroupMessage, ModelConnection, Nano, Run, RunStatus, Seat,
+    SharedFile, Trigger, Upload, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::{MAX_WRITE_BYTES, Sandbox};
@@ -19,6 +19,7 @@ use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
 use laravel::storage;
 use laravel::testing::prelude::*;
+use laravel::time::SignedDuration;
 use serde_json::Value;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot much of a picture";
@@ -96,7 +97,8 @@ fn gives(files: &[&str]) -> Reply {
 
 /// Where a message to a nano says that a file is.
 fn place_of(told: &str, name: &str) -> String {
-    let end = told.find(name).unwrap_or_else(|| panic!("{name} isn't in {told}")) + name.len();
+    let name = format!("/{name}");
+    let end = told.find(&name).unwrap_or_else(|| panic!("{name} isn't in {told}")) + name.len();
     let start = told[..end].rfind("/workspace/").expect("a path");
 
     told[start..end].to_owned()
@@ -417,13 +419,199 @@ async fn only_a_nano_that_is_still_there_gives_a_group_files(app: Application) -
     assert_eq!(give(&member, &run, &["a.txt"]).await?, ["a.txt"]);
     assert_eq!(on_disk().await?.len(), 2);
 
-    app::models::Seat::query()
-        .filter(app::models::Seat::nano_id.eq(pip.id))
-        .delete()
-        .await?;
+    Seat::query().filter(Seat::nano_id.eq(pip.id)).delete().await?;
     sandbox.write_file(&pip.sandbox, "a.txt", b"c").await?;
     assert!(give(&member, &run, &["a.txt"]).await.is_err());
     assert_eq!(on_disk().await?.len(), 2);
+
+    Ok(())
+}
+
+/// A nano in the middle of a turn in a group, as it is there.
+async fn at_work_in(group: &Group, nano: &Nano) -> laravel::Result<(Nano, Run)> {
+    let mut run = running(nano, Trigger::Group).await?;
+    update!(run {
+        group_id: Some(group.id)
+    })
+    .await?;
+
+    Ok((groups::present(nano, Some(group.id)).await?.expect("a member"), run))
+}
+
+#[laravel::test]
+async fn nobody_buries_what_others_gave_a_group(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, pip, scout) = pair().await?;
+    let rex = named(&user, "Rex").await?;
+    let group = group_of(&user, &[&pip, &scout, &rex]).await?;
+    sandbox.write_file(&rex.sandbox, "map.csv", b"rex").await?;
+    let (member, run) = at_work_in(&group, &rex).await?;
+    give(&member, &run, &["map.csv"]).await?;
+    groups::reply(&run, &rex, "The hat is in the attic.").await?;
+
+    // Three turns, each with as many messages as it gets out of it...
+    for turn in 0..3 {
+        let (member, run) = at_work_in(&group, &pip).await?;
+
+        for number in 0..10 {
+            let name = format!("{turn}-{number}.txt");
+            sandbox.write_file(&pip.sandbox, &name, name.as_bytes()).await?;
+            give(&member, &run, &[&name]).await?;
+        }
+
+        sandbox.write_file(&pip.sandbox, "more.txt", b"more").await?;
+        let error = give(&member, &run, &["more.txt"])
+            .await
+            .expect_err("too many")
+            .to_string();
+        assert!(error.contains("at most 10 files and 100 MB"), "{error}");
+    }
+
+    let fake = NanoAgent::fake().reply("Thanks.").prevent_stray_prompts();
+    say_in(&group, &user, "@Scout where is the hat?").await?;
+
+    let told = fake.recorded()[0].text.clone();
+    assert!(told.contains("The hat is in the attic."), "{told}");
+    let path = place_of(&told, "map.csv");
+    assert_eq!(sandbox.view_file(&scout.sandbox, &path, 100).await?, b"rex");
+    assert!(told.contains("0-0.txt") && told.contains("2-9.txt"), "{told}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn calls_at_the_same_moment_share_one_limit(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, pip, scout) = pair().await?;
+    let group = group_of(&user, &[&pip, &scout]).await?;
+    let (member, run) = at_work_in(&group, &pip).await?;
+    let names: Vec<String> = (0..12).map(|number| format!("{number}.txt")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+
+    for name in &names {
+        sandbox.write_file(&pip.sandbox, name, name.as_bytes()).await?;
+    }
+
+    let (one, other) = tokio::join!(give(&member, &run, &names[..6]), give(&member, &run, &names[6..]));
+    assert_eq!([one.is_ok(), other.is_ok()].iter().filter(|ok| **ok).count(), 1);
+    assert_eq!(SharedFile::query().count().await?, 6);
+    assert_eq!(on_disk().await?.len(), 6);
+
+    // The same goes for how large they are, over all of its calls...
+    let (member, run) = at_work_in(&group, &pip).await?;
+    let large = vec![0; 20 << 20];
+    let names = ["a", "b", "c", "d", "e", "f"];
+
+    for name in names {
+        sandbox.write_file(&pip.sandbox, name, &large).await?;
+    }
+
+    give(&member, &run, &names[..3]).await?;
+    let error = give(&member, &run, &names[3..])
+        .await
+        .expect_err("too much")
+        .to_string();
+    assert!(error.contains("You gave 3 so far, with 60 MB"), "{error}");
+    give(&member, &run, &names[3..5]).await?;
+
+    Ok(())
+}
+
+/// Whether a file is still kept after a sweep.
+async fn is_kept(app: &Application, file: &mut SharedFile) -> laravel::Result<bool> {
+    app.tick("sweep-uploads").await?;
+    *file = SharedFile::find_or_fail(file.id).await?;
+
+    Ok(!file.path.is_empty())
+}
+
+/// Give a group a file, and make it look far larger than it is.
+async fn give_a_huge_one(sandbox: &Sandbox, group: &Group, nano: &Nano, name: &str) -> laravel::Result<SharedFile> {
+    sandbox.write_file(&nano.sandbox, name, name.as_bytes()).await?;
+    let (member, run) = at_work_in(group, nano).await?;
+    give(&member, &run, &[name]).await?;
+    let mut file = SharedFile::query()
+        .order_by(SharedFile::id.desc())
+        .first_or_fail()
+        .await?;
+    update!(file { size: 600_u64 << 20 }).await?;
+
+    Ok(file)
+}
+
+#[laravel::test]
+async fn a_group_keeps_a_file_until_everyone_who_was_there_has_read_it(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, pip, scout) = pair().await?;
+    let mut rex = named(&user, "Rex").await?;
+    let group = group_of(&user, &[&pip, &scout, &rex]).await?;
+    let _fake = NanoAgent::fake().reply_with(|_| "Fine.".to_owned());
+
+    let mut file = give_a_huge_one(&sandbox, &group, &pip, "a.txt").await?;
+    assert!(is_kept(&app, &mut file).await?, "nobody read it");
+    say_in(&group, &user, "@Scout look").await?;
+    assert!(is_kept(&app, &mut file).await?, "Rex hasn't read it");
+    say_in(&group, &user, "@Rex look").await?;
+    assert!(!is_kept(&app, &mut file).await?, "everyone read it");
+
+    // Nothing waits for a nano that sits out or was removed...
+    let mut file = give_a_huge_one(&sandbox, &group, &pip, "b.txt").await?;
+    say_in(&group, &user, "@Scout look").await?;
+    assert!(is_kept(&app, &mut file).await?, "Rex hasn't read it");
+    update!(rex {
+        archived_at: laravel::now()
+    })
+    .await?;
+    assert!(!is_kept(&app, &mut file).await?, "Rex is archived");
+    update!(rex { archived_at: None }).await?;
+
+    let mut file = give_a_huge_one(&sandbox, &group, &pip, "c.txt").await?;
+    say_in(&group, &user, "@Scout look").await?;
+    assert!(is_kept(&app, &mut file).await?, "Rex hasn't read it");
+    Seat::query().filter(Seat::nano_id.eq(rex.id)).delete().await?;
+    // ...or for one that came later...
+    let late = named(&user, "Late").await?;
+    create!(Seat {
+        group_id: group.id,
+        nano_id: late.id,
+        conversation_id: "late",
+    })
+    .await?;
+    assert!(!is_kept(&app, &mut file).await?, "Rex was removed, and Late came later");
+
+    // ...and not forever for anyone.
+    let mut file = give_a_huge_one(&sandbox, &group, &pip, "d.txt").await?;
+    let days_ago = |days: i64| laravel::now().timestamp() - SignedDuration::from_hours(days * 24);
+    for seat in Seat::query().get().await? {
+        let mut seat = seat;
+        update!(seat {
+            created_at: days_ago(30)
+        })
+        .await?;
+    }
+    update!(file {
+        created_at: days_ago(6)
+    })
+    .await?;
+    assert!(is_kept(&app, &mut file).await?, "it can still wait");
+    update!(file {
+        created_at: days_ago(8)
+    })
+    .await?;
+    assert!(!is_kept(&app, &mut file).await?, "it waited long enough");
+
+    // A full group says what helps...
+    let mut file = give_a_huge_one(&sandbox, &group, &pip, "e.txt").await?;
+    update!(file { size: 1_u64 << 30 }).await?;
+    let error = give_a_huge_one(&sandbox, &group, &pip, "f.txt")
+        .await
+        .err()
+        .expect("no room")
+        .to_string();
+    assert!(error.contains("gives everyone a turn"), "{error}");
 
     Ok(())
 }
@@ -530,6 +718,7 @@ async fn the_sweep_clears_what_nobody_gets_and_old_files(app: Application) -> la
     let member = groups::present(&pip, Some(group.id)).await?.expect("a member");
     give(&member, &run, &["a.png"]).await?;
     assert_eq!(on_disk().await?.len(), 4);
+    say_in(&group, &user, "@Scout look").await?;
 
     app.tick("sweep-uploads").await?;
     let waiting = SharedFile::query().filter(SharedFile::exchange_id.is_not_null());

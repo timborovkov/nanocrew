@@ -136,14 +136,14 @@ pub async fn ask_nano(
 
 /// Give copies of your files to whoever you work with here. In a group, everyone there gets them right away as a
 /// message from you: people can download them, and the other nanos find them on their computers. If another nano
-/// asked you for something, it gets them along with your answer once you're done. Giving the same file again
-/// replaces it there.
+/// asked you for something, it gets them along with your answer once you're done, and
+/// giving the same file again replaces it there.
 #[ai::tool(sequential)]
 pub async fn give_files(
     agent: &NanoAgent,
     call: ToolContext,
-    /// The paths of the files in /workspace, up to 10 of 25 MB each and 100 MB together. Pack a folder into one file
-    /// first.
+    /// The paths of the files in /workspace. In one turn, you can give up to 10 of 25 MB each and 100 MB together.
+    /// Pack a folder into one file first.
     files: Vec<String>,
     /// In a group, a short message to go with them, such as what they are.
     #[validate(max_length = 2_000)]

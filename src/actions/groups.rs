@@ -570,30 +570,81 @@ async fn missed(run: &Run, nano: &Nano) -> laravel::Result<Vec<GroupMessage>> {
         return Ok(Vec::new());
     };
 
-    let read = Run::query()
-        .filter(Run::group_id.eq(group_id))
-        .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::id.ne(run.id))
-        .filter(Run::prompt_saved.eq(true))
-        .filter(Run::group_message_id.lt(message_id))
-        .order_by(Run::group_message_id.desc())
-        .first()
-        .await?
-        .and_then(|run| run.group_message_id)
-        .unwrap_or(0);
-    let mut missed = GroupMessage::query()
+    let read = read_before(group_id, nano.id, message_id).await?;
+    let latest = GroupMessage::query()
         .filter(GroupMessage::group_id.eq(group_id))
         .filter(GroupMessage::id.gt(read))
         .filter(GroupMessage::id.lt(message_id))
         .order_by(GroupMessage::id.desc())
-        .limit(MAX_MISSED)
+        .limit(MAX_MISSED * (shared_files::MAX_FILES as u64 + 1))
         .get()
         .await?;
+    let given_in = shared_files::runs_of(latest.iter().map(|message| message.id).collect()).await?;
+    let mut counted = HashSet::new();
+    let mut left = MAX_MISSED;
+    let mut missed = Vec::new();
+
+    for message in latest {
+        // All that one run gave counts once, or it could push out what the others said...
+        let is_more = given_in.get(&message.id).is_some_and(|run_id| !counted.insert(*run_id));
+
+        if !is_more {
+            if left == 0 {
+                break;
+            }
+
+            left -= 1;
+        }
+
+        missed.push(message);
+    }
 
     missed.retain(|message| message.nano_id != Some(nano.id));
     missed.reverse();
 
     Ok(missed)
+}
+
+/// The last message before this one that a nano had a turn for. It has read everything up to there.
+async fn read_before(group_id: u64, nano_id: u64, message_id: u64) -> laravel::Result<u64> {
+    let run = Run::query()
+        .filter(Run::group_id.eq(group_id))
+        .filter(Run::nano_id.eq(nano_id))
+        .filter(Run::prompt_saved.eq(true))
+        .filter(Run::group_message_id.lt(message_id))
+        .order_by(Run::group_message_id.desc())
+        .first()
+        .await?;
+
+    Ok(run.and_then(|run| run.group_message_id).unwrap_or(0))
+}
+
+/// How far a nano in a group has read.
+pub struct Reader {
+    pub nano_id: u64,
+    /// When it joined.
+    pub since: Timestamp,
+    pub read: u64,
+}
+
+/// Everyone who may still read what's in a group. Archived nanos sit out.
+pub async fn readers(group_id: u64) -> laravel::Result<Vec<Reader>> {
+    let seats = Seat::query().filter(Seat::group_id.eq(group_id)).get().await?;
+    let mut readers = Vec::with_capacity(seats.len());
+
+    for seat in seats {
+        let nano = Nano::find(seat.nano_id).await?;
+
+        if nano.is_some_and(|nano| nano.archived_at.is_none()) {
+            readers.push(Reader {
+                nano_id: seat.nano_id,
+                since: seat.created_at,
+                read: read_before(group_id, seat.nano_id, i64::MAX.unsigned_abs()).await?,
+            });
+        }
+    }
+
+    Ok(readers)
 }
 
 /// The files that others gave the group since the nano's last turn, if a message there is what it's on.

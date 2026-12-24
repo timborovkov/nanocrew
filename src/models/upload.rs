@@ -50,6 +50,8 @@ pub struct SharedFile {
     pub id: u64,
     pub exchange_id: Option<u64>,
     pub group_message_id: Option<u64>,
+    /// The run it was given in.
+    pub run_id: Option<u64>,
     /// Where it was on the computer of the nano that gave it.
     pub source: String,
     /// The folder in the others' workspaces for all files that were given at once.

@@ -16,6 +16,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .nullable()
                 .constrained()
                 .cascade_on_delete();
+            table.foreign_id("run_id").nullable().constrained().null_on_delete();
             table.string("source");
             table.string("folder");
             table.string("name");
@@ -25,6 +26,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.timestamps();
             table.index(["exchange_id"]);
             table.index(["group_message_id"]);
+            table.index(["run_id"]);
         })
         .await
 }
