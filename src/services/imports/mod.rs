@@ -396,7 +396,13 @@ impl Cleaner {
         let mut clean = hidden::strip(&text);
         self.had_hidden |= clean != text;
 
-        for kind in distinct(secrets::leave_out(&mut clean)) {
+        let Some(found) = secrets::leave_out(&mut clean, self.until) else {
+            self.is_late = true;
+
+            return String::new();
+        };
+
+        for kind in distinct(found) {
             note(&mut self.secrets, &format!("{kind} in {place}"));
         }
 
