@@ -763,6 +763,13 @@ fn hermes(
         // Older ones only have this...
         wanted.extend(Some(text(&job["skill"])).filter(|skill| !skill.is_empty()));
         let mut skills = Vec::new();
+        // These are copied for each routine, and there can be thousands with the same one...
+        let mut copy = |parts: &[&String]| {
+            let size = parts.iter().map(|part| part.len() + size_of::<String>()).sum();
+            *left = left.checked_sub(size).ok_or(TOO_MUCH)?;
+
+            Ok::<_, &'static str>(())
+        };
 
         for skill in wanted {
             // Hermes finds one by its folder as well...
@@ -770,8 +777,12 @@ fn hermes(
 
             match (fitting.next(), fitting.next()) {
                 (None, _) => skills.push(skill),
-                (Some((_, one)), None) => skills.push(one.clone()),
+                (Some((_, one)), None) => {
+                    copy(&[one])?;
+                    skills.push(one.clone());
+                }
                 (Some((_, one)), Some((_, other))) => {
+                    copy(&[one, other, &name, &skill])?;
                     skills.extend([one.clone(), other.clone()]);
                     bot.to_do.push(format!(
                         "“{name}” uses the skill “{skill}”, and there’s more than one of them. Check which it means."

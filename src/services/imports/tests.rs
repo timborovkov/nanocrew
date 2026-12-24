@@ -1231,3 +1231,27 @@ fn a_list_with_too_many_routines_stays_behind() {
 
     assert!(found.skipped[0].reason.contains("too much"));
 }
+
+/// A skill's name is said once, and copied for each routine that uses it.
+#[test]
+fn long_names_are_not_repeated_without_end() {
+    let long = "a".repeat(50_000);
+    let skill = |name: &str| format!("---\nname: {name}\n---\nGo.");
+    let read = |name: &str, jobs: Value| {
+        read_from(
+            Source::Hermes,
+            &[folder(&[
+                ("SOUL.md", "x"),
+                ("skills/a/pay/SKILL.md", &skill(&format!("{name}1"))),
+                ("skills/b/pay/SKILL.md", &skill(&format!("{name}2"))),
+                ("cron/jobs.json", &jobs.to_string()),
+            ])],
+        )
+    };
+    let job = json!({ "name": "News", "prompt": "Go", "skill": "pay" });
+    assert!(read(&long, json!(vec![job.clone(); 1_000])).is_err());
+    assert!(read("tea", json!(vec![job; 1_000])).is_ok());
+
+    let used = json!([{ "name": long, "prompt": "Go", "skills": vec!["pay"; 1_000] }]);
+    assert!(read("tea", used).is_err());
+}
