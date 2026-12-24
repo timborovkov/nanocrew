@@ -18,6 +18,7 @@ pub mod devices;
 pub mod feed;
 pub mod files;
 pub mod github_deliveries;
+pub mod group_files;
 pub mod group_messages;
 pub mod group_stops;
 pub mod groups;

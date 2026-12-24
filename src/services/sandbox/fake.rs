@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -28,6 +28,7 @@ pub struct Fake {
     removals: Arc<tokio::sync::Mutex<()>>,
     starts: Arc<tokio::sync::Mutex<()>>,
     broken: AtomicBool,
+    attempts: AtomicUsize,
     hangs: AtomicBool,
     uninstalled: AtomicBool,
     lost: AtomicBool,
@@ -100,6 +101,8 @@ impl Fake {
 
     /// Like Docker, there's nothing to do when it's on.
     pub async fn start(&self, start: &Start<'_>) -> laravel::Result<()> {
+        self.attempts.fetch_add(1, Ordering::Relaxed);
+
         if self.is_running() {
             return self.check();
         }
@@ -125,6 +128,10 @@ impl Fake {
 
     pub fn break_down(&self, broken: bool) {
         self.broken.store(broken, Ordering::Relaxed);
+    }
+
+    pub fn attempts(&self) -> usize {
+        self.attempts.load(Ordering::Relaxed)
     }
 
     pub fn uninstall(&self) {

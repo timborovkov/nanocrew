@@ -39,7 +39,7 @@ pub use bring::Bringing;
 pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
 pub use desktop::Desktop;
 pub use docker::UNAVAILABLE;
-pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
+pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES, plain_path};
 pub use from_page::FromPage;
 pub use places::{Build, Key};
 pub use screen::{Screen, ScreenInput, ScreenOf};
@@ -685,6 +685,11 @@ impl Sandbox {
         let starts = self.with_fake(Fake::starts)?;
 
         Some(starts.lock_owned().await)
+    }
+
+    /// How often a fake sandbox was asked to start, also while it was on.
+    pub fn start_attempts(&self) -> usize {
+        self.with_fake(Fake::attempts).unwrap_or_default()
     }
 
     /// Keep a fake sandbox from being removed until this is dropped.

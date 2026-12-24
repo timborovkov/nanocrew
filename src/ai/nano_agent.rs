@@ -218,6 +218,10 @@ impl NanoAgent {
             if !team.peers.is_empty() {
                 tools.push(team::ask_nano::tool());
             }
+
+            if team.gets_files() {
+                tools.push(team::give_files::tool());
+            }
         }
 
         for tool in self.connections.tools() {

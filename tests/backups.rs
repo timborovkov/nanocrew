@@ -12,7 +12,7 @@ use app::actions::{group_chats, groups, invites, page_links, pages};
 use app::ai::NanoAgent;
 use app::models::{
     Block, Exchange, ExchangeStatus, FieldKind, Group, Nano, Page, PagePicture, PageRevision, Routine, Run, RunStatus,
-    Space, Trigger, Upload, User,
+    SharedFile, Space, Trigger, Upload, User,
 };
 use app::services::archive::{self, About, Writer};
 use app::services::runner::Runner;
@@ -255,6 +255,45 @@ async fn a_backup_comes_back_on_an_empty_machine() -> laravel::Result<()> {
 }
 
 #[tokio::test]
+async fn files_that_nanos_gave_each_other_come_back() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    fill(&old).await?;
+    old.app
+        .scope(async || {
+            laravel::storage::disk("local")?
+                .put("uploads/groups/1/0194-cd", "given")
+                .await?;
+
+            // One is still there, and one is only a name by now...
+            for path in ["uploads/groups/1/0194-cd", ""] {
+                create!(SharedFile {
+                    source: "/workspace/a.txt",
+                    folder: "shared/Pip-1",
+                    name: "a.txt",
+                    media_type: "text/plain",
+                    size: 5_u64,
+                    path: path,
+                })
+                .await?;
+            }
+
+            Ok::<_, laravel::Error>(())
+        })
+        .await?;
+
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let new = Install::new().await?;
+    new.app
+        .command_args(["restore", &old.only_backup().to_string_lossy()])
+        .await
+        .assert_successful();
+
+    assert_eq!(fs::read(new.at("app/private/uploads/groups/1/0194-cd"))?, b"given");
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn pages_come_back_with_their_versions_and_pictures() -> laravel::Result<()> {
     let old = Install::new().await?;
     let nano = fill(&old).await?;
@@ -331,7 +370,7 @@ async fn pages_come_back_with_their_versions_and_pictures() -> laravel::Result<(
             assert!(found.image == image);
             assert_eq!(page_links::open(&link).await?.revision.number, 1);
 
-            laravel::Result::Ok(())
+            Ok::<_, laravel::Error>(())
         })
         .await
 }
@@ -2068,7 +2107,7 @@ async fn a_group_goes_on_where_it_was() -> laravel::Result<()> {
         let knew = |message: &Message| message.text() == "I'll ask.";
         assert!(model.recorded()[1].messages.iter().any(knew));
 
-        laravel::Result::Ok(())
+        Ok::<_, laravel::Error>(())
     })
     .await
 }

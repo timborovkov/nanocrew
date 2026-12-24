@@ -11,7 +11,7 @@ export LC_ALL=C
 action=$1 folder=$2 name=./$3 limit=$4
 temporary=./.nanocrew-$5
 
-NOT_FOUND=40 OUTSIDE=41 IN_THE_WAY=42 TOO_BIG=43 INCOMPLETE=44
+NOT_FOUND=40 OUTSIDE=41 IN_THE_WAY=42 TOO_BIG=43 INCOMPLETE=44 CHANGED=45
 
 check_inside() {
     case $1/ in
@@ -47,6 +47,18 @@ case $action in
         [ "$size" -le "$limit" ] || exit $TOO_BIG
         echo "$size"
         exec head -c "$size" <&3
+        ;;
+    copy)
+        # Like `read`, for a copy that has to be whole.
+        [ -f "$name" ] || exit $NOT_FOUND
+        exec 3<"$name"
+        check_inside "$(readlink /proc/self/fd/3)"
+        before=$(stat -L -c '%s %y' /proc/self/fd/3)
+        size=${before%% *}
+        [ "$size" -le "$limit" ] || exit $TOO_BIG
+        echo "$size"
+        head -c "$size" <&3
+        [ "$(stat -L -c '%s %y' /proc/self/fd/3)" = "$before" ] || exit $CHANGED
         ;;
     write | program | add)
         trap 'rm -f "$temporary"' EXIT

@@ -65,7 +65,7 @@ pub use skill::{Skill, SkillFile, SkillPolicy};
 pub use space::{Role, Space, SpaceInvite, SpaceInvitePolicy, SpaceMember, SpaceMemberPolicy, SpacePolicy};
 pub use telegram::{TelegramAccount, TelegramBot, TelegramBotPolicy, TelegramCard, TelegramCode, TelegramOutgoing};
 pub use timer::{MAX_TIMERS, Timer, Timers, Whens};
-pub use upload::Upload;
+pub use upload::{SharedFile, Upload};
 pub use usage_record::{Purpose, UsageRecord};
 pub use user::{InstallPolicy, User};
 pub use words::Words;
