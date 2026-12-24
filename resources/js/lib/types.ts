@@ -308,6 +308,8 @@ export interface SentFile {
     name: string;
     size: number;
     image: boolean;
+    /** Where to get it. Null once the server no longer keeps it. */
+    href: string | null;
 }
 
 /** A message that was answered, as it shows above the answer. */
@@ -391,6 +393,9 @@ export interface Exchange {
     answer: string | null;
     /** Why it failed, which the nano that asked isn't told. */
     problem: string | null;
+    /** What went along with the request, and what came back. */
+    files: SentFile[];
+    answer_files: SentFile[];
 }
 
 /** A short-lived copy of a nano that does one part of a job. */

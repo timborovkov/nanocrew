@@ -5,28 +5,43 @@
   </picture>
 </h1>
 
-Self-hosted AI teammates. Each one is a **nano**: it has a job, a memory and its own computer, and you work with it in a chat, on your own server, with the model you choose.
+Nanocrew gives you AI teammates that do real work for you, on a computer or server of your own.
 
-<picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/page-dark.webp">
-    <img src="docs/images/page-light.webp" alt="A page about a coffee roaster's costs in November, with a chart. Beside it is the chat with Ledger, the nano that made it." width="1280">
-</picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp"><img src="docs/images/chat-light.webp" alt="Mara asks what November cost. Ledger, one of three nanos in the list on the left, answers with a page that has a chart, and says in two points what went up." width="980"></picture>
 
-It's early, so expect rough edges. There's no release yet, so for now you build it yourself.
+Each teammate is a **nano**. You give it a job, and write to it as you would to a colleague. It has a memory and a computer of its own, and thinks with the AI model you choose.
 
 ## What nanos can do
 
-- **Work on a computer of their own:** run commands, make files such as spreadsheets and slides, and use a browser that you can watch and take over
-- **Search the web** and read pages, without a key. Searches go to Keenable, or to [a service you choose](docs/web-search.md)
-- **Ask you first** before they do something that matters. You decide what that is
-- **Remember** what they learn, and follow skills: steps for a kind of task that you or they wrote
-- **Work together:** in group chats, by asking each other, and by splitting work up
-- **Work by themselves** in routines: on a schedule, or when another app or GitHub calls
-- **Make pages:** reports and dashboards, or a small CRM or expense tracker you work in
-- **Use your other services,** such as Google Calendar, Slack, GitHub and Notion
-- **Reach you** in Telegram or with a notification
+**They ask you first.** Before a nano sends, buys or changes something, you see exactly what, and say yes or no. You decide what needs your OK.
 
-Use a model from Anthropic, OpenAI, OpenRouter, Gemini or xAI, one of your own with Ollama, or your ChatGPT plan. Share a space with others, who keep their own keys.
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/approval-dark.webp"><img src="docs/images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Use “Send email” on Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>
+
+**They use the web like you do.** Watch a nano work in its browser, and take over whenever you like.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/browser-dark.webp"><img src="docs/images/browser-light.webp" alt="The nano’s browser, live, on a supplier’s shop with two sacks of coffee filled in. A button below says Take control." width="700"></picture>
+
+| They turn work into pages you can share                                                                                                                                                                                                                  | They work together, with you and your team                                                                                                                                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/page-dark.webp"><img src="docs/images/page-light.webp" alt="The page Costs in November, with a chart by month, what was spent and what’s still to pay." width="480"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/group-dark.webp"><img src="docs/images/group-light.webp" alt="A group chat about a gift box. Scout finds the cheapest box, Ledger works out the cost, and Pip writes a line for the shop when Jonas asks." width="480"></picture> |
+
+| They start the day before you do                                                                                                                                                                                                                                | And you can say yes from your phone                                                                                                                                                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-chat-dark.webp"><img src="docs/images/phone-chat-light.webp" alt="A chat on a phone. Pip sums up the morning’s mail and writes an answer to a customer." width="390"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-approval-dark.webp"><img src="docs/images/phone-approval-light.webp" alt="A chat on a phone. Scout says what two sacks of coffee cost and waits for an OK to place the order." width="390"></picture> |
+
+They also:
+
+- run commands, and make files such as spreadsheets and slides
+- remember what they learn, and follow steps you wrote down for them
+- work by themselves, on a schedule or when another app calls
+- keep lists you work in, such as a small CRM or an expense tracker
+- use your other services, such as Google Calendar, Slack, GitHub and Notion
+- search the web without a key, through Keenable or [a service you choose](docs/web-search.md)
+- reach you in Telegram or with a notification
+
+Use a model from Anthropic, OpenAI, OpenRouter, Gemini or xAI, one of your own with Ollama, or your ChatGPT plan.
+
+It's early, so expect rough edges. There's no release yet, so for now you build it yourself.
 
 ## Try it
 

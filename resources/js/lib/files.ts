@@ -46,6 +46,10 @@ export function release({ preview }: Picked): void {
     }
 }
 
+export function countFiles(count: number): string {
+    return count === 1 ? '1 file' : `${count} files`;
+}
+
 export function fileSize(bytes: number): string {
     const units = ['B', 'KB', 'MB', 'GB'];
     let size = bytes;

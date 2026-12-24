@@ -6,7 +6,7 @@ const message = (by: 'user' | 'assistant', text: string, names: string[] = []) =
     key: '4-0',
     by,
     text,
-    files: names.map((name, id) => ({ id, name, size: 1, image: false })),
+    files: names.map((name, id) => ({ id, name, size: 1, image: false, href: null })),
 });
 
 test('an answered message becomes one plain line', () => {

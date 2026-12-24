@@ -24,45 +24,51 @@ fn ai(env: &Env) -> Ai {
     ai
 }
 
-/// Say in the log that someone has to choose, when nothing says which of several keys to use.
-pub fn warn_if_undecided() {
-    let providers = undecided();
-
-    if !providers.is_empty() {
-        tracing::warn!(
-            "there are keys for several AI providers: {}. Set AI_PROVIDER to the one for the server's own model.",
-            providers.join(", ")
-        );
+/// Say in the log why the server has no model, although there's a key for one.
+pub fn warn_without_model() {
+    if let Some(reason) = reason_without_model() {
+        tracing::warn!("{reason}");
     }
 }
 
-/// The providers that have a key, if there are several and `AI_PROVIDER` doesn't choose one.
-pub fn undecided() -> Vec<String> {
+/// Nothing if there's no key either, because a model can also be connected in the app.
+pub fn reason_without_model() -> Option<String> {
     let config = laravel::config();
-    let provider = &config.section::<ServerModel>().provider;
-    let providers = with_keys(config.section::<Ai>());
+    let ai = config.section::<Ai>();
+    let chosen = config.section::<ServerModel>().provider.as_deref();
+    let providers = with_keys(ai);
+    let names = providers.join(", ");
 
-    if providers.len() < 2 || provider.as_ref().is_some_and(|provider| !provider.is_empty()) {
-        return Vec::new();
+    match chosen.filter(|provider| !provider.is_empty()) {
+        None if providers.len() > 1 => Some(format!(
+            "there are keys for several AI providers: {names}. Set AI_PROVIDER to the one for the server's own model."
+        )),
+        Some(chosen) if !providers.is_empty() && ai.provider(chosen).and_then(has_key) == Some(false) => Some(format!(
+            "AI_PROVIDER is {chosen}, which has no key, so the server has no model of its own. There's a key for: {names}."
+        )),
+        _ => None,
     }
-
-    providers.into_iter().map(str::to_owned).collect()
 }
 
 fn with_keys(ai: &Ai) -> Vec<&str> {
-    let with_keys = ai.providers.iter().filter(|(_, provider)| has_key(provider));
+    let with_keys = ai
+        .providers
+        .iter()
+        .filter(|(_, provider)| has_key(provider) == Some(true));
 
     with_keys.map(|(name, _)| name.as_str()).collect()
 }
 
-/// Whether a provider that nanos can think with has a key.
-pub fn has_key(provider: &ProviderConfig) -> bool {
-    match provider {
-        ProviderConfig::Anthropic(config) => config.api_key.is_some(),
-        ProviderConfig::OpenAi(config) => config.api_key.is_some(),
-        ProviderConfig::Gemini(config) => config.api_key.is_some(),
-        ProviderConfig::LaravelCloud(config) => config.api_key.is_some(),
-        ProviderConfig::Xai(config) => config.api_key.is_some(),
-        _ => false,
-    }
+/// Whether a provider that nanos can think with has its key. Nothing for one that may not need any.
+pub fn has_key(provider: &ProviderConfig) -> Option<bool> {
+    let key = match provider {
+        ProviderConfig::Anthropic(config) => &config.api_key,
+        ProviderConfig::OpenAi(config) => &config.api_key,
+        ProviderConfig::Gemini(config) => &config.api_key,
+        ProviderConfig::LaravelCloud(config) => &config.api_key,
+        ProviderConfig::Xai(config) => &config.api_key,
+        _ => return None,
+    };
+
+    Some(key.is_some())
 }
