@@ -222,7 +222,7 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 - Notifications in a browser go through its maker's push service, encrypted so only your browser can read them.
 - On Railway, the project token can change everything in its environment, so give Nanocrew a project of its own. Nanos never get the token, and their sandboxes are kept off the project's private network.
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine.
-- Adding or removing a passkey and logging out everywhere else ask for your password or a passkey again. A passkey stops working if its device seems to have a copy. If you lose a device, log out everywhere else, which also ends its notifications, and remove its passkey, both in Settings, under Login.
+- Adding or removing a passkey and logging out everywhere else ask for your password or a passkey again. If a passkey seems to have a copy, that login is refused and the list warns you. If you lose a device, log out everywhere else, which also ends its notifications, and remove its passkey, both in Settings, under Login.
 - Saved API keys and sign-ins are encrypted with `APP_KEY`. If you change it, everyone has to enter theirs again and turn on notifications again, and the owner has to enter the key for the place computers run. A [backup](docs/backups.md) holds that key and everything else, so guard it like a password.
 - A ChatGPT sign-in is saved the same way, and only ever used for its owner's nanos. Remove it in Settings, under Models, or disconnect Nanocrew in ChatGPT's settings.
 - Only the first account can connect a model server on Nanocrew's own network, such as Ollama on localhost. Others need a public `https://` address.

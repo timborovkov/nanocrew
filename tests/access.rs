@@ -428,6 +428,7 @@ impl World {
             user_handle: "handle",
             public_key: "key",
             transports: Json(vec![]),
+            can_be_synced: false,
         })
         .await?;
         create!(TelegramAccount {

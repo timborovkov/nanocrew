@@ -236,8 +236,19 @@ async fn copied_cookies_stop_working(app: &Application) -> laravel::Result<()> {
     here.delete(OTHERS).await.assert_redirect();
 
     here.get("/").await.assert_ok();
+    // For a moment they can't be told from what this browser still had on its way, and only hear that
+    // they should ask again...
+    for copy in [&mut remembered, &mut session_only] {
+        copy.get(PAGE).await.assert_status(307).assert_redirect_to(PAGE);
+        copy.post("/nanos", json!({ "name": "Not theirs" }))
+            .await
+            .assert_status(401);
+    }
+
+    app.travel(6.seconds());
     remembered.get("/").await.assert_redirect_to("/login");
     session_only.get("/").await.assert_redirect_to("/login");
+    here.get("/").await.assert_ok();
     // Not even what was confirmed a moment ago...
     here.delete(OTHERS).await.assert_invalid(&["confirm"]);
 
@@ -312,23 +323,156 @@ async fn notifications_only_go_on_here(app: Application) -> laravel::Result<()> 
     Ok(())
 }
 
-/// A script may log in again each time.
+/// What was on its way with the old cookies is answered after the new ones came. The browser keeps
+/// whatever comes last.
+async fn late_answers_change_nothing(app: &Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(app);
+    here.log_in(&user).await;
+    confirm(&mut here).await;
+    let before = here.clone();
+    let cookie = before.cookie("device").expect("a device").clone();
+    let began_at = laravel::now().timestamp();
+    let nano = json!({ "name": "Late" });
+    here.delete(OTHERS).await.assert_redirect();
+    let new = here.cookie("remember_web").cloned();
+
+    for url in ["/", PAGE, "/feed", "/settings/login?a=1&b=2"] {
+        let answer = before.look(url).await;
+        assert!(answer.headers().get("set-cookie").is_none(), "{url}");
+        answer.assert_status(307).assert_redirect_to(url);
+        here.keep(&answer);
+    }
+
+    let answer = before.send("/nanos", &nano).await;
+    assert!(answer.headers().get("set-cookie").is_none());
+    here.keep(&answer);
+    assert!(here.cookie("remember_web") == new.as_ref() && new.is_some());
+    here.get(PAGE).await.assert_ok();
+
+    // Also one that took a long time...
+    app.travel(20.minutes());
+    let cookie = app::actions::invites::hash(&cookie);
+    assert!(devices::is_late(&cookie, began_at).await?);
+    assert!(!devices::is_late(&cookie, laravel::now().timestamp()).await?);
+
+    // Whoever only has the old ones, because the answer never came, can log in again...
+    let mut before = before;
+    before.get("/").await.assert_redirect_to("/login");
+    before.log_in(&user).await;
+    before.get("/").await.assert_ok();
+
+    Ok(())
+}
+
 #[laravel::test]
-async fn devices_do_not_pile_up(app: Application) -> laravel::Result<()> {
+async fn late_answers_do_not_log_out(app: Application) -> laravel::Result<()> {
+    late_answers_change_nothing(&app).await
+}
+
+#[laravel::test(app = with_saved_sessions)]
+async fn late_answers_do_not_log_out_with_saved_sessions(app: Application) -> laravel::Result<()> {
+    late_answers_change_nothing(&app).await
+}
+
+#[laravel::test(app = with_sessions_in_cookies)]
+async fn late_answers_do_not_log_out_with_sessions_in_cookies(app: Application) -> laravel::Result<()> {
+    late_answers_change_nothing(&app).await
+}
+
+/// Or a thief could keep someone from logging them out.
+#[laravel::test]
+async fn a_copied_cookie_pushes_nobody_out(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let mut here = Browser::new(&app);
     here.log_in(&user).await;
-    here.lose_session();
-    here.forget("device");
+    let mut thief = here.clone();
+    thief.lose_session();
+    thief.forget("device");
+    app.travel(1.minute());
 
-    for _ in 0..105 {
-        here.clone().get("/").await.assert_ok();
+    for at in 0..99 {
+        thief.agent = format!("Script {at}");
+        thief.clone().get("/").await.assert_ok();
     }
 
+    // Then it's full...
+    thief.agent = "One more".into();
+    thief.clone().get("/").await.assert_redirect_to("/login");
     assert_eq!(Device::query().count().await?, 100);
+
+    confirm(&mut here).await;
+    here.delete(OTHERS).await.assert_redirect();
+    here.get("/").await.assert_ok();
+    thief.get("/").await.assert_redirect_to("/login");
+    assert_eq!(Device::query().count().await?, 1);
+
+    Ok(())
+}
+
+/// Whoever knows the password gets in, and what the other one had open ends.
+#[laravel::test]
+async fn logging_in_makes_room(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut oldest = Browser::new(&app);
+    oldest.log_in(&user).await;
+    let id = Device::query().first_or_fail().await?.id;
+    app.travel(1.minute());
+
+    for at in 0..99 {
+        create!(Device {
+            user_id: user.id,
+            token_hash: format!("hash-{at}"),
+            user_agent: "Another",
+            remember_hash: None,
+            last_seen_at: laravel::now().timestamp(),
+        })
+        .await?;
+    }
+
+    let ends = laravel::task::spawn({
+        let user = user.clone();
+        async move { devices::until_logged_out(&user, Some(id)).await }
+    });
+    tokio::task::yield_now().await;
+    Browser::new(&app).log_in(&user).await;
+    timeout(Duration::from_secs(5), ends).await???;
+    assert_eq!(Device::query().count().await?, 100);
+    oldest.get("/").await.assert_redirect_to("/login");
+
     app.travel(500.days());
     Browser::new(&app).log_in(&user).await;
     assert_eq!(Device::query().count().await?, 1);
+
+    Ok(())
+}
+
+/// A browser from before there were devices opens a page, which asks for several things at once.
+#[laravel::test]
+async fn requests_at_once_are_one_device(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut old = Browser::new(&app);
+    old.log_in(&user).await;
+    Device::query().delete().await?;
+    old.forget("device");
+    old.lose_session();
+
+    let (a, b, c, d) = tokio::join!(old.look("/"), old.look(PAGE), old.look("/"), old.look(PAGE));
+
+    for answer in [a, b, c, d] {
+        answer.assert_ok();
+        old.keep(&answer);
+    }
+
+    assert_eq!(listed(&mut old).await.len(), 1);
+
+    // Another browser that was made to look the same later is one of its own...
+    app.travel(1.minute());
+    let mut copy = old.clone();
+    copy.lose_session();
+    copy.forget("device");
+    copy.get("/").await.assert_ok();
+    assert_eq!(listed(&mut old).await.len(), 2);
 
     Ok(())
 }

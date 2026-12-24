@@ -350,7 +350,7 @@ async fn a_host_header_changes_nothing(app: Application) -> laravel::Result<()> 
 }
 
 #[laravel::test]
-async fn a_copy_ends_the_passkey(app: Application) -> laravel::Result<()> {
+async fn a_count_that_went_back_is_refused(app: Application) -> laravel::Result<()> {
     let mut counting = phone();
     counting.uses = 5;
     let (user, mut device) = with_passkey(&app, counting).await?;
@@ -361,31 +361,47 @@ async fn a_copy_ends_the_passkey(app: Application) -> laravel::Result<()> {
         .assert_redirect_to("/");
     let passkey = Passkey::query().first_or_fail().await?;
     assert_eq!(passkey.uses, 6);
-    assert!(passkey.last_used_at.is_some());
+    assert!(passkey.last_used_at.is_some() && passkey.copied_at.is_none());
 
-    // The copy is behind. Then the real one is refused too, because nobody can tell them apart...
-    device.uses = 5;
-    Browser::new(&app)
-        .use_passkey(LOGIN, &mut device)
-        .await
-        .assert_invalid(&["passkey"]);
-    device.uses = 50;
-    Browser::new(&app)
-        .use_passkey(LOGIN, &mut device)
-        .await
-        .assert_invalid(&["passkey"]);
+    // The copy is behind, or says that it doesn't count...
+    for uses in [5, 0] {
+        device.uses = uses;
+        Browser::new(&app)
+            .use_passkey(LOGIN, &mut device)
+            .await
+            .assert_invalid(&["passkey"]);
+    }
 
     let mut browser = Browser::new(&app);
     browser.log_in(&user).await;
-    browser
-        .get("/settings/login")
+    let page = browser.get("/settings/login").await;
+    page.assert_inertia().equals("passkeys.0.copied", true);
+
+    // Two honest answers may come in the wrong order too, so the next one counts...
+    device.uses = 6;
+    browser.use_passkey(CONFIRM, &mut device).await.assert_redirect();
+    assert_eq!(Passkey::query().first_or_fail().await?.uses, 7);
+
+    Ok(())
+}
+
+/// Whether a passkey can be synced is settled when it's made.
+#[laravel::test]
+async fn one_that_says_something_else_about_itself_is_refused(app: Application) -> laravel::Result<()> {
+    let (_, mut device) = with_passkey(&app, phone()).await?;
+    let was = Passkey::query().first_or_fail().await?.can_be_synced;
+    device.flags ^= 1 << 3;
+    Browser::new(&app)
+        .use_passkey(LOGIN, &mut device)
         .await
-        .assert_inertia()
-        .equals("passkeys.0.copied", true);
-    browser
-        .use_passkey(CONFIRM, &mut device)
+        .assert_invalid(&["passkey"])
+        .assert_guest();
+    device.flags ^= 1 << 3;
+    Browser::new(&app)
+        .use_passkey(LOGIN, &mut device)
         .await
-        .assert_invalid(&["passkey"]);
+        .assert_redirect_to("/");
+    assert_eq!(Passkey::query().first_or_fail().await?.can_be_synced, was);
 
     Ok(())
 }

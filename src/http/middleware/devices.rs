@@ -1,8 +1,66 @@
 use laravel::auth::Auth;
-use laravel::http::{Next, Request, Response, middleware};
+use std::time::Duration;
 
-use crate::actions::devices::{self, Browser};
+use laravel::http::header::{CACHE_CONTROL, LOCATION, SET_COOKIE};
+use laravel::http::{IntoResponse, Next, Request, Response, StatusCode, middleware};
+
+use crate::actions::devices::{self, Browser, Came};
 use crate::models::User;
+
+/// How long a browser waits before it asks again. It gives up after 20 times, which has to be longer
+/// than a request counts as late.
+const PATIENCE: Duration = Duration::from_millis(300);
+
+/// Someone logged out everywhere else, and their own browser gets new cookies. Whatever it had asked for
+/// with the old ones may be answered after that, and must not touch the new ones. It asks again for a
+/// page. This says nothing about the login, so a copy of the old cookies gets nothing either.
+#[middleware]
+pub async fn keep_new_cookies(request: Request, next: Next) -> laravel::Result<Response> {
+    let Some(cookie) = devices::cookie_of(&request) else {
+        return Ok(next.run(request).await);
+    };
+    let began_at = laravel::now().timestamp();
+    // Two slashes at the start would be another site...
+    let page = (request.method().is_safe() && !request.path().starts_with("//"))
+        .then(|| request.uri().path_and_query().map(ToString::to_string))
+        .flatten();
+
+    if let Some(page) = &page
+        && devices::is_late(&cookie, began_at).await?
+    {
+        return Ok(ask_again(page).await);
+    }
+
+    let mut response = next.run(request).await;
+    let is_new = response
+        .headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .any(|header| header.to_str().is_ok_and(devices::is_new_cookie));
+
+    if is_new || !devices::is_late(&cookie, began_at).await? {
+        return Ok(response);
+    }
+
+    match &page {
+        Some(page) => Ok(ask_again(page).await),
+        None => {
+            response.headers_mut().remove(SET_COOKIE);
+
+            Ok(response)
+        }
+    }
+}
+
+async fn ask_again(page: &str) -> Response {
+    tokio::time::sleep(PATIENCE).await;
+
+    (
+        StatusCode::TEMPORARY_REDIRECT,
+        [(LOCATION, page), (CACHE_CONTROL, "no-store")],
+    )
+        .into_response()
+}
 
 /// Know which device each login is on, and end the ones that someone logged out from elsewhere.
 #[middleware]
@@ -27,7 +85,7 @@ pub async fn know_device(auth: Auth<User>, request: Request, next: Next) -> lara
         if is_ended {
             auth.logout_current_device().await?;
         } else if devices::current(&session).is_none() {
-            match devices::meet(&user, &session, &browser).await? {
+            match devices::meet(&user, &session, &browser, Came::Remembered).await? {
                 Some(new) => cookie = new,
                 None => auth.logout_current_device().await?,
             }
@@ -42,7 +100,7 @@ pub async fn know_device(auth: Auth<User>, request: Request, next: Next) -> lara
         && devices::current(&session).is_none()
         && let Some(user) = auth.user().await?
     {
-        match devices::meet(&user, &session, &browser.remembers(&user)).await? {
+        match devices::meet(&user, &session, &browser.remembers(&user), Came::LoggingIn).await? {
             Some(new) => cookie = new,
             None => auth.logout_current_device().await?,
         }

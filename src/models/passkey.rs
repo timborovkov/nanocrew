@@ -29,7 +29,10 @@ pub struct Passkey {
     #[default]
     #[serde(skip)]
     pub uses: i64,
-    /// When that number didn't go up, so there are two of it. It doesn't count from then on.
+    /// Whether its device can copy it to others by itself. That never changes.
+    #[serde(skip)]
+    pub can_be_synced: bool,
+    /// When that number last didn't go up. Its owner is told, because there may be two of it.
     pub copied_at: Option<Timestamp>,
     pub last_used_at: Option<Timestamp>,
     pub created_at: Timestamp,

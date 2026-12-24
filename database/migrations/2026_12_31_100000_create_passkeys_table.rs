@@ -12,6 +12,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.text("public_key");
             table.json("transports");
             table.big_integer("uses").default(0);
+            table.boolean("can_be_synced");
             table.timestamp("copied_at").nullable();
             table.timestamp("last_used_at").nullable();
             table.timestamps();

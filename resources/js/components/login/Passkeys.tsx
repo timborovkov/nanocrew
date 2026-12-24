@@ -110,7 +110,8 @@ function State({ passkey }: { passkey: SavedPasskey }) {
     if (passkey.copied) {
         return (
             <p className="text-body-sm text-destructive">
-                There may be a copy of it, so it stopped working. Remove it and add a new one.
+                It was refused once because there may be a copy of it. If that happens again, remove
+                it and add a new one.
             </p>
         );
     }

@@ -59,6 +59,7 @@ export default function Devices({ devices, current, confirm }: Props) {
                 onConfirm={endOthers}
             >
                 You stay logged in here. Every other browser needs your password or a passkey again.
+                A linked Telegram account stays linked. Unlink it in Settings, under Messaging.
             </ConfirmButton>
             <Problem text={failure} className="mt-2" />
         </section>

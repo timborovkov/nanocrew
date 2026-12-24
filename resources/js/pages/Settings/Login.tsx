@@ -39,7 +39,7 @@ export default function Login({ passkeyOrigin, passkeys, devices, currentDevice 
                 open={asking}
                 hasPasskey={
                     passkeySupport(passkeyOrigin) === 'ready' &&
-                    passkeys.some(({ copied, elsewhere }) => !copied && !elsewhere)
+                    passkeys.some(({ elsewhere }) => !elsewhere)
                 }
                 onClose={close}
                 onConfirmed={() => {

@@ -26,7 +26,7 @@ pub struct Card {
     name: String,
     /// The host it's for, if that isn't this one. It does nothing here.
     elsewhere: Option<String>,
-    /// Whether there may be two of it, so it no longer counts.
+    /// Whether there may be two of it.
     copied: bool,
     last_used_at: Option<Timestamp>,
     created_at: Timestamp,
@@ -96,7 +96,7 @@ pub async fn to_use(user: Option<&User>, site: &Site, session: &Session) -> lara
     };
     let allowed: Vec<_> = theirs
         .iter()
-        .filter(|passkey| counts(passkey, site))
+        .filter(|passkey| passkey.site == site.host)
         .map(descriptor)
         .collect();
 
@@ -115,10 +115,6 @@ fn timeout() -> i64 {
 
 fn descriptor(passkey: &Passkey) -> Value {
     json!({ "type": "public-key", "id": passkey.credential_id, "transports": passkey.transports.0 })
-}
-
-fn counts(passkey: &Passkey, site: &Site) -> bool {
-    passkey.site == site.host && passkey.copied_at.is_none()
 }
 
 /// What a device calls this person. Always the same, so making a second one there replaces the first
@@ -191,6 +187,7 @@ pub async fn add(
             public_key: BASE64.encode(&made.public_key),
             transports: Json(transports),
             uses: i64::from(made.uses),
+            can_be_synced: made.can_be_synced,
         })
         .await?;
 
@@ -227,7 +224,7 @@ pub async fn owner(
         .filter(Passkey::credential_id.eq(answer.credential_id.trim_end_matches('=')))
         .first()
         .await?
-        .filter(|passkey| counts(passkey, site));
+        .filter(|passkey| passkey.site == site.host);
     let Some(passkey) = passkey else {
         return Ok(None);
     };
@@ -270,7 +267,7 @@ fn read_answer(answer: &Answer<'_>, passkey: &Passkey, reason: Reason, site: &Si
         None => return Err(Refused::Unreadable),
     }
 
-    let uses = passkeys::verify(
+    let used = passkeys::verify(
         &bytes(&passkey.public_key)?,
         &bytes(answer.authenticator_data)?,
         &client_data,
@@ -278,17 +275,22 @@ fn read_answer(answer: &Answer<'_>, passkey: &Passkey, reason: Reason, site: &Si
         site,
     )?;
 
-    Ok((text(&challenge)?, uses))
+    if used.can_be_synced != passkey.can_be_synced {
+        return Err(Refused::Changed);
+    }
+
+    Ok((text(&challenge)?, used.uses))
 }
 
-/// Remember how often it was used. If that didn't go up, there are two of it, and nobody can tell which
-/// one this is. So neither counts from now on.
+/// Remember how often it was used. If that didn't go up, there may be two of it, so this answer doesn't
+/// count and its owner is warned. It can go on, because two honest answers may also come in the wrong
+/// order, and that shouldn't end a passkey for good.
 async fn count(passkey: &Passkey, uses: u32) -> laravel::Result<bool> {
     let (id, uses, now) = (passkey.id, i64::from(uses), laravel::now().timestamp());
     // One update, so two answers at once can't both be the next...
     let counted = db::query!(
         "UPDATE passkeys SET uses = {uses}, last_used_at = {now}
-        WHERE id = {id} AND copied_at IS NULL AND (uses < {uses} OR (uses = 0 AND {uses} = 0))"
+        WHERE id = {id} AND (uses < {uses} OR (uses = 0 AND {uses} = 0))"
     )
     .update()
     .await?;
@@ -297,13 +299,10 @@ async fn count(passkey: &Passkey, uses: u32) -> laravel::Result<bool> {
         return Ok(true);
     }
 
-    db::query!("UPDATE passkeys SET copied_at = {now} WHERE id = {id} AND copied_at IS NULL")
+    db::query!("UPDATE passkeys SET copied_at = {now} WHERE id = {id}")
         .update()
         .await?;
-    tracing::warn!(
-        passkey = id,
-        "a passkey was used that may be a copy, so it no longer counts"
-    );
+    tracing::warn!(passkey = id, "refused a passkey that may be a copy");
 
     Ok(false)
 }

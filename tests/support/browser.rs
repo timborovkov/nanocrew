@@ -39,7 +39,7 @@ impl<'a> Browser<'a> {
         request.header("user-agent", &self.agent)
     }
 
-    fn keep(&mut self, answer: &TestResponse) {
+    pub fn keep(&mut self, answer: &TestResponse) {
         for header in answer.headers().get_all("set-cookie") {
             let header = header.to_str().expect("a cookie");
             let name = header.split('=').next().expect("a name");
@@ -75,7 +75,12 @@ impl<'a> Browser<'a> {
         answer
     }
 
-    /// Without keeping what comes back, so two can go at once.
+    /// Without keeping what comes back, so others can go at once.
+    pub async fn look(&self, url: &str) -> TestResponse {
+        self.with(self.app.get(url)).await
+    }
+
+    /// The same for a form.
     pub async fn send(&self, url: &str, body: &Value) -> TestResponse {
         self.with(self.app.post(url)).json(body.clone()).await
     }
