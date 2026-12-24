@@ -299,7 +299,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `database/migrations/` — Database migrations.
 - `resources/js/pages/` — Inertia React page components.
 - `resources/brand/` — The logo, and the script that makes every icon file from it. Never edit those by hand: change the drawing and run `bun run brand`.
-- `docs/` — Guides for people who run Nanocrew, `architecture.md` for whoever changes it, and pictures in `images/`.
+- `docs/` — Guides for people who run Nanocrew, `architecture.md` for whoever changes it, and pictures in `images/`. Never edit those by hand: `bun run pictures` takes them from the running app.
 - `tests/` — Feature and direct component tests (`#[laravel::test]`).
 
 ## Commands
