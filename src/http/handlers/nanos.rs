@@ -7,7 +7,6 @@ use crate::actions::nanos::{Edit, Profile};
 use crate::actions::{self, spaces};
 use crate::models::{ApprovalMode, Color, Nano, NanoPolicy, Notify, User};
 use crate::services::feed::Feed;
-use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
 
 #[laravel::input]
@@ -207,14 +206,11 @@ pub async fn update(
 pub async fn destroy(
     Authenticated(user): Authenticated<User>,
     nano: Nano,
-    runner: Inject<Runner>,
     sandbox: Inject<Sandbox>,
     feed: Inject<Feed>,
     Valid(input): Valid<DeleteNano>,
 ) -> laravel::Result<Redirect> {
-    actions::subagents::make_way(&nano, None, &user).await?;
-
-    let Some(worker) = runner.reserve(nano.id) else {
+    let Some(worker) = actions::subagents::hold(&nano, &user).await? else {
         return Err(laravel::abort_with(409, "Stop this nano before you delete it."));
     };
     let gone = nano.clone();

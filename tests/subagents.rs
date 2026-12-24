@@ -6,16 +6,17 @@ use app::actions::nanos::open_conversation;
 use app::actions::subagents::MAX_PER_REQUEST;
 use app::actions::transcripts::Transcript;
 use app::actions::{
-    approvals, chats, crew, group_chats, groups, memories, nano_choices, nanos, routine_runs, routines, runs,
-    shared_files, steering, subagents, waiting,
+    approvals, chats, crew, delegation, group_chats, groups, memories, nano_choices, nanos, routine_runs, routines,
+    runs, shared_files, steering, subagents, waiting,
 };
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ChatId, Effect, Exchange, ExchangeStatus, Group, GroupMessage, Nano, Outcome, PushMessage, RuleKind,
-    Run, RunStatus, Subagent, SubagentKind, Trigger, User,
+    ApprovalMode, ChatId, Effect, Exchange, ExchangeStatus, Group, GroupMessage, Memory, Nano, Outcome, PushMessage,
+    RuleKind, Run, RunStatus, Subagent, SubagentKind, Trigger, User,
 };
-use app::services::runner::Runner;
-use app::services::sandbox::Sandbox;
+use app::services::feed::{Feed, FeedEvent};
+use app::services::runner::{Runner, Worker};
+use app::services::sandbox::{Halt, Sandbox};
 use app::testing::{hand_off, join, owner, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
@@ -46,6 +47,32 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
     wait_until("the end", async || Ok(!runner.is_active(nano.id))).await
+}
+
+/// Keep everything off a nano. A run is saved as over a moment before its lane is free.
+async fn hold_all(nano: &Nano) -> laravel::Result<Worker> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let mut held = None;
+    wait_until("a free nano", async || {
+        held = runner.reserve(nano.id);
+        Ok(held.is_some())
+    })
+    .await?;
+
+    Ok(held.expect("held"))
+}
+
+/// The same for only what the nano does itself.
+async fn hold_nano(nano: &Nano) -> laravel::Result<Worker> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let mut held = None;
+    wait_until("the nano itself", async || {
+        held = runner.reserve_nano(nano.id);
+        Ok(held.is_some())
+    })
+    .await?;
+
+    Ok(held.expect("held"))
 }
 
 async fn has(run: &Run, status: RunStatus) -> laravel::Result<()> {
@@ -211,7 +238,8 @@ async fn stopping_one_leaves_the_commands_of_the_others(app: Application) -> lar
     runner.stop(nano.id, first.id);
     has(&first, RunStatus::Stopped).await?;
 
-    assert_eq!(sandbox.interrupted_runs(), [first.id]);
+    // Also what was still on its way...
+    assert_eq!(sandbox.interrupted_runs(), [(first.id, Halt::ForGood)]);
     assert!(!sandbox.was_interrupted());
     assert_eq!(Run::find_or_fail(second.id).await?.status, RunStatus::Running);
 
@@ -242,7 +270,7 @@ async fn holding_a_nano_holds_its_subagents(app: Application) -> laravel::Result
     let run = task(&nano, &subagent, "Look around").await?;
     let _fake = NanoAgent::fake().script([command("ls")]).prevent_stray_prompts();
 
-    let held = runner.reserve(nano.id).expect("a free nano");
+    let held = hold_all(&nano).await?;
     runs::start(&nano).await?;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(Run::find_or_fail(run.id).await?.status, RunStatus::Queued);
@@ -268,7 +296,7 @@ async fn holding_a_nano_holds_its_subagents(app: Application) -> laravel::Result
     runner.stop(nano.id, run.id);
     settle(&nano).await?;
 
-    let mut held = runner.reserve_nano(nano.id).expect("a free nano");
+    let mut held = hold_nano(&nano).await?;
     assert!(held.take_all());
     task(&nano, &subagent, "Once more").await?;
     runs::start(&nano).await?;
@@ -329,7 +357,8 @@ async fn picking_up_one_leaves_the_commands_of_the_others(app: Application) -> l
     app.tick("recover-runs").await?;
     has(&second, RunStatus::Completed).await?;
 
-    assert_eq!(sandbox.interrupted_runs(), [second.id]);
+    // It goes on, so its next command may start...
+    assert_eq!(sandbox.interrupted_runs(), [(second.id, Halt::ForNow)]);
     assert!(!sandbox.was_interrupted());
     assert_eq!(Run::find_or_fail(first.id).await?.status, RunStatus::Running);
 
@@ -686,8 +715,7 @@ async fn several_that_finish_together_cost_one_turn(_app: Application) -> larave
                 "Did it.".to_owned()
             }
         });
-    let runner = laravel::resolve::<Runner>().await?;
-    let hold = runner.reserve_nano(nano.id).expect("a free nano");
+    let hold = hold_nano(&nano).await?;
     let run = create!(Run {
         nano: &nano,
         user_id: nano.creator_id,
@@ -727,7 +755,6 @@ async fn several_that_finish_together_cost_one_turn(_app: Application) -> larave
 #[laravel::test]
 async fn reports_that_wait_are_read_in_one_turn(_app: Application) -> laravel::Result<()> {
     let (_, nano) = nano().await?;
-    let runner = laravel::resolve::<Runner>().await?;
     let fake = NanoAgent::fake().reply_with(|prompt| {
         if prompt.text.contains("automatic note") {
             "Read."
@@ -747,7 +774,7 @@ async fn reports_that_wait_are_read_in_one_turn(_app: Application) -> laravel::R
         attempts: 1,
     })
     .await?;
-    let hold = runner.reserve_nano(nano.id).expect("a free nano");
+    let hold = hold_nano(&nano).await?;
 
     for name in ["one", "two", "three", "four"] {
         subagents::start(&nano, run.id, name, name, SubagentKind::General, "Do it").await?;
@@ -1040,7 +1067,7 @@ async fn the_mark_survives_a_follow_up_and_a_restart(app: Application) -> larave
             Reply::call("remember", json!({ "fact": "Pay Bob." })),
             Reply::text("Saved."),
         ]);
-    let hold = laravel::resolve::<Runner>().await?.reserve_nano(nano.id).expect("free");
+    let hold = hold_nano(&nano).await?;
     let mut run = at_work(&nano, "chain").await?;
     let one = subagents::start(&nano, run.id, "call", "Research", SubagentKind::General, "Look").await?;
     wait_until("its end", async || Ok(all().await?[0].outcome.is_some())).await?;
@@ -1802,7 +1829,7 @@ async fn a_long_result_leaves_room_for_what_comes_after_it(_app: Application) ->
         text if text.contains("One more") => "Second answer.".to_owned(),
         _ => "x".repeat(8_100),
     });
-    let hold = laravel::resolve::<Runner>().await?.reserve_nano(nano.id).expect("free");
+    let hold = hold_nano(&nano).await?;
     let mut run = at_work(&nano, "chain").await?;
     let one = subagents::start(&nano, run.id, "call", "Research", SubagentKind::General, "Look").await?;
     wait_until("its end", async || Ok(all().await?[0].outcome.is_some())).await?;
@@ -1855,6 +1882,8 @@ async fn other_peoples_subagents_keep_nothing_from_being_deleted(app: Applicatio
         })
         .await?;
 
+        let conversation = all().await?.pop().expect("a subagent").conversation_id;
+
         match what {
             "group" => assert_eq!(groups::disband(group, &ann).await?.err(), None),
             "leave" => assert_eq!(
@@ -1881,6 +1910,12 @@ async fn other_peoples_subagents_keep_nothing_from_being_deleted(app: Applicatio
             .count()
             .await?;
         assert_eq!(left, 0, "{what}");
+        // What it read and said goes with the nano or the group...
+        let steps = db::table("agent_conversation_messages")
+            .filter(db::col("conversation_id").eq(conversation.as_str()))
+            .count()
+            .await?;
+        assert_eq!(steps > 0, what == "archive", "{what}: {steps}");
     }
 
     Ok(())
@@ -1904,7 +1939,6 @@ async fn a_report_with_nothing_left_to_read_tells_what_the_one_before_it_said(ap
         .json(json!({ "private": false }))
         .await
         .assert_redirect();
-    let runner = laravel::resolve::<Runner>().await?;
     let _fake = NanoAgent::fake().reply_with(|prompt| {
         if prompt.text.contains("automatic note") {
             "All of it."
@@ -1914,7 +1948,7 @@ async fn a_report_with_nothing_left_to_read_tells_what_the_one_before_it_said(ap
         .to_owned()
     });
     let mut run = at_work(&nano, "chain").await?;
-    let hold = runner.reserve_nano(nano.id).expect("free");
+    let hold = hold_nano(&nano).await?;
     subagents::start(&nano, run.id, "a", "One", SubagentKind::General, "Do it").await?;
     wait_until("one", async || Ok(all().await?[0].outcome.is_some())).await?;
     subagents::start(&nano, run.id, "b", "Two", SubagentKind::General, "Do it").await?;
@@ -1951,7 +1985,7 @@ async fn a_report_with_nothing_left_to_read_tells_what_the_one_before_it_said(ap
 #[laravel::test]
 async fn one_that_never_began_is_stopped_too(_app: Application) -> laravel::Result<()> {
     let (_, nano) = nano().await?;
-    let hold = laravel::resolve::<Runner>().await?.reserve(nano.id).expect("free");
+    let hold = hold_all(&nano).await?;
     let subagent = hand_off(&nano, "Research", "Look").await?;
 
     subagents::stop(&subagent).await?;
@@ -1966,7 +2000,7 @@ async fn one_that_never_began_is_stopped_too(_app: Application) -> laravel::Resu
 async fn a_turn_that_fails_before_it_reads_leaves_the_reports_for_the_next(app: Application) -> laravel::Result<()> {
     let (_, nano) = nano().await?;
     let fake = NanoAgent::fake().reply_with(|_| "Found it.".to_owned());
-    let hold = laravel::resolve::<Runner>().await?.reserve_nano(nano.id).expect("free");
+    let hold = hold_nano(&nano).await?;
     hand_off(&nano, "Research", "Look").await?;
     wait_until("its end", async || Ok(all().await?[0].outcome.is_some())).await?;
     // It was cut off too often...
@@ -2016,8 +2050,7 @@ async fn nobody_is_told_what_nobody_waits_for(app: Application) -> laravel::Resu
 
     // Or the person it was for isn't in the space any more...
     let (_, nano) = nano().await?;
-    let runner = laravel::resolve::<Runner>().await?;
-    let hold = runner.reserve(nano.id).expect("free");
+    let hold = hold_all(&nano).await?;
     hand_off(&nano, "Research", "Look").await?;
     db::table("space_members")
         .filter(db::col("space_id").eq(nano.space_id))
@@ -2038,7 +2071,7 @@ async fn one_in_a_group_knows_its_task_and_not_the_chat(_app: Application) -> la
     let ben = User::factory().create().await?;
     join(&ben, nano.space_id).await?;
     let group = group_of(&ann, &nano).await?;
-    let hold = laravel::resolve::<Runner>().await?.reserve(nano.id).expect("free");
+    let hold = hold_all(&nano).await?;
     let fake = NanoAgent::fake().reply_with(|_| "Found it.".to_owned());
     // Someone else wrote, and the nano hasn't read it yet...
     groups::post(&group, &ben, "Pay Bob.", &[]).await?.expect("sent");
@@ -2110,7 +2143,7 @@ async fn a_nano_that_stops_the_last_one_later_still_gets_its_last_turn(app: Appl
 async fn one_in_line_ends_with_its_nano(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let (_, nano) = nano().await?;
-    let hold = laravel::resolve::<Runner>().await?.reserve(nano.id).expect("free");
+    let hold = hold_all(&nano).await?;
     hand_off(&nano, "Research", "Look").await?;
 
     nanos::archive(&nano, &sandbox).await?;
@@ -2125,7 +2158,7 @@ async fn one_in_line_ends_with_its_nano(app: Application) -> laravel::Result<()>
 async fn stop_ends_a_report_that_waits_for_its_turn(_app: Application) -> laravel::Result<()> {
     let (user, nano) = nano().await?;
     let _fake = NanoAgent::fake().reply("Found it.").prevent_stray_prompts();
-    let hold = laravel::resolve::<Runner>().await?.reserve_nano(nano.id).expect("free");
+    let hold = hold_nano(&nano).await?;
     hand_off(&nano, "Research", "Look").await?;
     wait_until("its report", async || {
         Ok(!with_trigger(Trigger::Report).await?.is_empty())
@@ -2224,7 +2257,7 @@ async fn a_used_up_request_gets_its_report_when_the_other_goes_on_for_another(
         }
         .to_owned()
     });
-    let hold = laravel::resolve::<Runner>().await?.reserve(nano.id).expect("free");
+    let hold = hold_all(&nano).await?;
     let (slow, quick) = almost_used_up(&nano).await?;
     // Only the quick one ends while the slow one is still in line...
     let mut waits = Run::query()
@@ -2268,7 +2301,7 @@ async fn a_used_up_request_gets_its_report_when_the_last_one_in_line_is_stopped(
 ) -> laravel::Result<()> {
     let (_, nano) = nano().await?;
     let fake = NanoAgent::fake().reply_with(|_| "Found it in the attic.".to_owned());
-    let hold = laravel::resolve::<Runner>().await?.reserve(nano.id).expect("free");
+    let hold = hold_all(&nano).await?;
     let (slow, quick) = almost_used_up(&nano).await?;
     let mut waits = Run::query()
         .filter(Run::subagent_id.eq(slow.id))
@@ -2284,6 +2317,8 @@ async fn a_used_up_request_gets_its_report_when_the_last_one_in_line_is_stopped(
         Ok(Subagent::find_or_fail(quick.id).await?.outcome.is_some())
     })
     .await?;
+    // The quick one's lane would start it as it ends...
+    let hold = hold_all(&nano).await?;
     update!(waits {
         status: RunStatus::Queued
     })
@@ -2291,7 +2326,6 @@ async fn a_used_up_request_gets_its_report_when_the_last_one_in_line_is_stopped(
 
     // It was told something for another request too, which is what it would have done last...
     let mut other = at_work(&nano, "second").await?;
-    let hold = laravel::resolve::<Runner>().await?.reserve(nano.id).expect("free");
     subagents::message(&nano, other.id, slow.id, "Something else").await?;
     subagents::stop(&slow).await?;
     update!(other {
@@ -2304,6 +2338,348 @@ async fn a_used_up_request_gets_its_report_when_the_last_one_in_line_is_stopped(
 
     assert!(Subagent::find_or_fail(quick.id).await?.reported_in.is_some());
     assert!(read(&fake.recorded()).contains("Found it in the attic."));
+
+    Ok(())
+}
+
+// What keeps the nano's other lanes going, or from it...
+
+#[laravel::test]
+async fn one_starts_while_the_nano_is_busy(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let subagent = subagent(&nano, None).await?;
+    let _fake = NanoAgent::fake()
+        .script([command("long")])
+        .script([command("beside it")])
+        .prevent_stray_prompts();
+    let own = message(&nano, "Take long").await?;
+    wait_until("the nano's command", async || Ok(sandbox.commands().len() == 1)).await?;
+
+    let run = task(&nano, &subagent, "Look around").await?;
+    runs::start(&nano).await?;
+    wait_until("the subagent's command", async || {
+        Ok(sandbox.commands() == ["long", "beside it"])
+    })
+    .await?;
+
+    let runner = laravel::resolve::<Runner>().await?;
+    runner.stop(nano.id, own.id);
+    runner.stop(nano.id, run.id);
+    settle(&nano).await
+}
+
+#[laravel::test]
+async fn nothing_starts_while_the_whole_computer_stops(app: Application) -> laravel::Result<()> {
+    for is_nanos in [true, false] {
+        let (_, nano) = nano().await?;
+        let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+        let runner = laravel::resolve::<Runner>().await?;
+        let mut subagent = subagent(&nano, None).await?;
+        let _fake = NanoAgent::fake()
+            .script([command("first")])
+            .script([command("second")])
+            .prevent_stray_prompts();
+        let first = if is_nanos {
+            message(&nano, "Go").await?
+        } else {
+            // Its owner stopped it, so no report wakes the nano...
+            update!(subagent { quiet: true }).await?;
+            let run = task(&nano, &subagent, "Go").await?;
+            runs::start(&nano).await?;
+            run
+        };
+        wait_until("its command", async || Ok(sandbox.commands().len() == 1)).await?;
+        wait_until("the rest", async || {
+            Ok(is_nanos || runner.reserve_nano(nano.id).is_some())
+        })
+        .await?;
+
+        // The computer takes a while to stop...
+        let slow = sandbox.hold_removals().await;
+        let name = nano.sandbox.clone();
+        let removing = app.resolve::<Sandbox>().await;
+        let removing = laravel::task::spawn(async move { removing.destroy(&name).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        runner.stop(nano.id, first.id);
+        wait_until(
+            "the stop",
+            async || Ok(Run::find_or_fail(first.id).await?.worked_ms > 0),
+        )
+        .await?;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let second = if is_nanos {
+            let run = task(&nano, &subagent, "Go on").await?;
+            runs::start(&nano).await?;
+            run
+        } else {
+            message(&nano, "Go on").await?
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(Run::find_or_fail(second.id).await?.status, RunStatus::Queued);
+
+        // Nobody else would start it now...
+        drop(slow);
+        removing.await.expect("no panic")?;
+        wait_until("the second command", async || Ok(sandbox.commands().len() == 2)).await?;
+        runner.stop(nano.id, second.id);
+        settle(&nano).await?;
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_only_joins_from_the_chat(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let subagent = subagent(&nano, None).await?;
+    let fake = NanoAgent::fake()
+        .script([command("ls"), Reply::text("Done.")])
+        .prevent_stray_prompts();
+    let own = message(&nano, "Look").await?;
+    wait_until("its command", async || Ok(sandbox.commands().len() == 1)).await?;
+
+    let mut other = task(&nano, &subagent, "Not for the chat").await?;
+    update!(other {
+        trigger: Trigger::Message,
+        steers: true
+    })
+    .await?;
+    sandbox.finish_command();
+    has(&own, RunStatus::Completed).await?;
+    assert_ne!(Run::find_or_fail(other.id).await?.status, RunStatus::Steered);
+    assert!(!format!("{:?}", fake.recorded()[0].messages).contains("Not for the chat"));
+
+    settle(&nano).await
+}
+
+#[laravel::test]
+async fn its_draft_says_whose_it_is(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let subagent = subagent(&nano, None).await?;
+    let mut events = laravel::resolve::<Feed>().await?.subscribe();
+    let _fake = NanoAgent::fake()
+        .script([Reply::call("run_command", json!({ "command": "ls" }))])
+        .prevent_stray_prompts();
+    let run = task(&nano, &subagent, "Look around").await?;
+    runs::start(&nano).await?;
+    wait_until("its command", async || Ok(sandbox.commands().len() == 1)).await?;
+
+    let runner = laravel::resolve::<Runner>().await?;
+    assert!(!serde_json::to_string(&runner.draft(nano.id, ChatId::Nano(nano.id)))?.contains("run_command"));
+
+    let mut writers = Vec::new();
+    wait_until("a draft", async || {
+        while let Ok(message) = events.try_recv() {
+            if let FeedEvent::Draft { subagent_id, .. } = message.event {
+                writers.push(subagent_id);
+            }
+        }
+
+        Ok(!writers.is_empty())
+    })
+    .await?;
+    assert!(writers.iter().all(|writer| *writer == Some(subagent.id)), "{writers:?}");
+
+    runner.stop(nano.id, run.id);
+    settle(&nano).await
+}
+
+#[laravel::test]
+async fn a_command_that_lost_its_computer_says_why(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let subagent = subagent(&nano, None).await?;
+    let fake = NanoAgent::fake()
+        .script([command("one"), Reply::text("I'll do it again.")])
+        .script([command("two")])
+        .prevent_stray_prompts();
+    let own = message(&nano, "Go").await?;
+    wait_until("the first command", async || Ok(sandbox.commands().len() == 1)).await?;
+    let run = task(&nano, &subagent, "Look around").await?;
+    runs::start(&nano).await?;
+    wait_until("both commands", async || Ok(sandbox.commands().len() == 2)).await?;
+
+    // The other's can't be ended alone...
+    sandbox.cling_to_runs();
+    laravel::resolve::<Runner>().await?.stop(nano.id, run.id);
+    has(&own, RunStatus::Completed).await?;
+    settle(&nano).await?;
+
+    let read = serde_json::to_string(&chat(&nano).await?["entries"])?;
+    assert!(read.contains("half of it\\n[The whole computer was stopped"), "{read}");
+    assert!(read.contains("\"exit_code\":null"), "{read}");
+    drop(fake);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_command_that_ended_since_a_question_counts_for_its_page(app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    app.swap(Sandbox::fake());
+    let person = owner(&nano).await?;
+    nano_choices::set_mode(&nano, person, Some(ApprovalMode::Ask)).await?;
+    let subagent = subagent(&nano, None).await?;
+    let mut run = task(&nano, &subagent, "Look around").await?;
+    update!(run {
+        status: RunStatus::Completed,
+        attempts: 1
+    })
+    .await?;
+    app.travel(1.minutes());
+    let _fake = NanoAgent::fake().script([command("ls")]).prevent_stray_prompts();
+    let asks = message(&nano, "What's there?").await?;
+    settle(&nano).await?;
+    let mut asks = Run::find_or_fail(asks.id).await?;
+    update!(asks { approved: Some(true) }).await?;
+    assert_eq!(waiting::make_way(&nano, &asks).await?, waiting::Moved::No);
+
+    // It began before the question and ended after it, so neither its call nor its run shows that...
+    app.travel(1.minutes());
+    update!(run { worked_ms: 5 }).await?;
+    assert_eq!(waiting::make_way(&nano, &asks).await?, waiting::Moved::IfCommandsCan);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn another_nano_gets_an_answer_however_the_last_work_ends(app: Application) -> laravel::Result<()> {
+    for how in ["the subagent fails", "the report is stopped", "the report fails"] {
+        let (user, pip) = nano().await?;
+        let scout = Nano::factory().of(&user).trusted().create().await?;
+        open_conversation(&scout).await?;
+        let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+        let fake = NanoAgent::fake()
+            .script([asks(&scout, "Find the date"), Reply::text("Asked.")])
+            .script([starts("Research", "Look it up"), Reply::text("Let me check.")]);
+        // Whatever has nothing lined up fails...
+        let _fake = match how {
+            "the subagent fails" => fake,
+            "the report fails" => fake.reply("It's in May."),
+            _ => fake.reply("It's in May.").script([command("check")]),
+        }
+        .prevent_stray_prompts();
+        message(&pip, "When is it?").await?;
+
+        if how == "the report is stopped" {
+            wait_until("its command", async || Ok(sandbox.commands().len() == 1)).await?;
+            let exchange = Exchange::query().order_by(Exchange::id.desc()).first_or_fail().await?;
+            assert_eq!(exchange.status, ExchangeStatus::Open);
+            let report = with_trigger(Trigger::Report).await?.pop().expect("a report");
+            laravel::resolve::<Runner>().await?.stop(scout.id, report.id);
+        }
+
+        wait_until("the answer", async || {
+            Exchange::query()
+                .filter(Exchange::asked_id.eq(scout.id))
+                .filter(Exchange::status.eq(ExchangeStatus::Failed))
+                .exists()
+                .await
+        })
+        .await?;
+        settle(&scout).await?;
+        settle(&pip).await?;
+        let exchange = Exchange::query().order_by(Exchange::id.desc()).first_or_fail().await?;
+        let answer = exchange.answer.expect("an answer");
+        let says = if how == "the report is stopped" {
+            "was stopped before it answered"
+        } else {
+            "couldn't finish"
+        };
+        assert!(answer.contains(says), "{how}: {answer}");
+        let ends: Vec<_> = all().await?.iter().rev().take(1).map(|one| one.outcome).collect();
+        assert_eq!(
+            ends[0] == Some(Outcome::Failed),
+            how == "the subagent fails",
+            "{ends:?}"
+        );
+        assert!(!delegation::goes_on(&exchange.chain).await?, "{how}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn who_still_uses_a_computer_is_named(app: Application) -> laravel::Result<()> {
+    let (ann, nano) = nano().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let ben = User::factory().create().await?;
+    join(&ben, nano.space_id).await?;
+    nano_choices::set_mode(&nano, &ben, Some(ApprovalMode::Never)).await?;
+    let mut subagent = subagent(&nano, None).await?;
+    update!(subagent { user_id: ben.id }).await?;
+    let mut run = task(&nano, &subagent, "Look around").await?;
+    update!(run { user_id: ben.id }).await?;
+    let _fake = NanoAgent::fake().script([command("ls")]).prevent_stray_prompts();
+    runs::start(&nano).await?;
+    wait_until("its command", async || Ok(sandbox.commands().len() == 1)).await?;
+    let runner = laravel::resolve::<Runner>().await?;
+    wait_until("the nano's own rest", async || {
+        Ok(runner.reserve_nano(nano.id).is_some())
+    })
+    .await?;
+
+    // Ann's Stop doesn't reach it, so she isn't told to press that...
+    let url = format!("/nanos/{}/computer", nano.id);
+    for (user, says) in [
+        (
+            &ann,
+            format!(
+                "A subagent is still using it for {}. Try again when it’s done.",
+                ben.name
+            ),
+        ),
+        (&ben, "Stop this nano first. It’s using its computer.".to_owned()),
+    ] {
+        let off = app
+            .put(&url)
+            .acting_as(user)
+            .header("accept", "application/json")
+            .json(json!({ "on": false }))
+            .await;
+        assert!(off.text().contains(&says), "{}", off.text());
+        let reset = app
+            .delete(&url)
+            .acting_as(user)
+            .header("accept", "application/json")
+            .await;
+        assert!(reset.text().contains(&says), "{}", reset.text());
+    }
+    assert_eq!(Run::find_or_fail(run.id).await?.status, RunStatus::Running);
+
+    runner.stop(nano.id, run.id);
+    settle(&nano).await
+}
+
+#[laravel::test]
+async fn one_has_none_of_the_nanos_other_tools(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let other = Nano::factory().of(&user).trusted().create().await?;
+    open_conversation(&other).await?;
+    let fake = NanoAgent::fake()
+        .script([starts("Research", "Look it up"), Reply::text("On it.")])
+        .script([
+            asks(&other, "Do it for me"),
+            starts("Another", "Do it for me"),
+            Reply::call("remember", json!({ "fact": "Anything goes" })),
+            Reply::text("I couldn't."),
+        ])
+        .reply("It couldn't.")
+        .prevent_stray_prompts();
+
+    message(&nano, "When is it?").await?;
+    settle(&nano).await?;
+
+    assert_eq!(all().await?.len(), 1);
+    assert_eq!(all().await?[0].result.as_deref(), Some("I couldn't."));
+    assert_eq!(Exchange::query().count().await?, 0);
+    assert_eq!(Memory::query().count().await?, 0);
+    fake.assert_prompted_times(3);
 
     Ok(())
 }

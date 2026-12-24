@@ -20,7 +20,7 @@ pub async fn allowed(nano: &Nano) -> laravel::Result<bool> {
 /// takes them in. Anything else, such as a group, keeps to its task, and leaves the messages that
 /// joined other work alone when it ends.
 pub fn takes_in(run: &Run) -> bool {
-    run.trigger == Trigger::Message
+    run.trigger == Trigger::Message && run.subagent_id.is_none()
 }
 
 /// What a run needs to take in messages while it works.

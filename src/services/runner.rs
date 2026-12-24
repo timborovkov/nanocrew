@@ -502,13 +502,8 @@ impl Progress {
         runs::interrupt_commands(&self.nano.sandbox, &[self.run_id], closed.is_some(), Halt::ForGood).await;
         drop(closed);
 
-        // Something for another lane may have come in meanwhile...
-        let woken = async {
-            self.runner.wake(self.nano.id)?;
-            self.runner.wake_subagents(self.nano.id).await
-        };
-
-        if let Err(error) = woken.await {
+        // A message may have come in meanwhile. What came in for a subagent starts once this lane is done...
+        if let Err(error) = self.runner.wake(self.nano.id) {
             laravel::report(error);
         }
     }

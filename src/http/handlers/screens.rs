@@ -258,7 +258,6 @@ async fn pass_on(
 async fn relay(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, purpose: &Purpose) -> laravel::Result<u16> {
     let control = purpose.control;
     let mut moves = sandbox.moves();
-    let _in_use = sandbox.keep_as_it_is(&nano.sandbox);
     let mut screen = match purpose.screen {
         ScreenOf::Browser => sandbox.screen(&nano.sandbox, control).await?,
         ScreenOf::Desktop => sandbox.desktop_screen(&nano.sandbox, control).await?,

@@ -20,7 +20,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use super::remote::Remote;
 use super::starting::{Stage, Start, Starts};
-use super::{CommandOutput, Halt, STOP_LIMIT};
+use super::{CommandOutput, Halt, InUse, STOP_LIMIT};
 use crate::config::services::SandboxConfig;
 
 /// Starts what Docker itself said when it refused to do something.
@@ -260,7 +260,12 @@ impl Docker {
     /// A container keeps what it was made with, so turning the network off, or rebuilding the image,
     /// has to replace it. Its workspace is a volume, which carries over. One that's `in_use` is replaced
     /// another time, because that would end the commands on it.
-    pub async fn ensure_running(&self, name: &str, start: &Start<'_>, in_use: bool) -> laravel::Result<()> {
+    pub async fn ensure_running(
+        &self,
+        name: &str,
+        start: &Start<'_>,
+        in_use: Option<&InUse<'_>>,
+    ) -> laravel::Result<()> {
         if let Host::Remote(remote) = &self.host
             && !remote.is_awake(name, true).await?
         {
@@ -296,7 +301,13 @@ impl Docker {
             }
 
             match found.split_once(' ') {
-                Some(("true", made_with)) if in_use || made_with == settings => return Ok(()),
+                Some(("true", made_with)) if made_with == settings => return Ok(()),
+                // Whatever is under way there can finish first. But a network that was turned off is off...
+                Some(("true", made_with))
+                    if in_use.is_some() && made_with.split(' ').nth(1) == Some(config.network.as_str()) =>
+                {
+                    return Ok(());
+                }
                 Some((_, made_with)) if made_with == settings => {
                     start.is(Stage::Starting);
                     self.docker(name, &["start", name]).await?;
@@ -304,6 +315,11 @@ impl Docker {
                 }
                 _ => {
                     start.is(Stage::Starting);
+
+                    if let Some(in_use) = in_use {
+                        in_use.cut_off();
+                    }
+
                     self.docker(name, &["rm", "--force", name]).await?;
                 }
             }
@@ -1168,7 +1184,7 @@ mod tests {
         };
         let starts = Starts::default();
         let start = starts.begin("nano-1");
-        let started = timeout(Duration::from_secs(20), docker.ensure_running("nano-1", &start, false)).await;
+        let started = timeout(Duration::from_secs(20), docker.ensure_running("nano-1", &start, None)).await;
         let asked = std::fs::read_to_string(&asked).expect("what it was asked");
         let has_browser = docker.has_browser().await;
         std::fs::remove_dir_all(&folder).expect("it goes");

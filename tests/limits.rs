@@ -10,7 +10,7 @@ use app::actions::{
 use app::ai::{MAX_STEPS, NanoAgent};
 use app::models::{
     Exchange, ExchangeStatus, GroupMessage, MessageRequest, ModelConnection, Nano, Provider, PushMessage, Run,
-    RunStatus, TelegramAccount, TelegramOutgoing, Trigger, UsageRecord, User,
+    RunStatus, Subagent, TelegramAccount, TelegramOutgoing, Trigger, UsageRecord, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -946,6 +946,57 @@ async fn a_member_of_a_group_answers_at_its_limit(app: Application) -> laravel::
         .await?;
     assert_eq!(said.len(), 1);
     assert_eq!(said[0].text, SUMMARY);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_subagents_limit_is_not_the_nanos_in_a_group(app: Application) -> laravel::Result<()> {
+    let (mut user, ada) = nano(true).await?;
+    let scout = scout(&user).await?;
+    notify(&app, &mut user).await?;
+    let group = groups::start(space_of(&user), &user, "Launch", &[ada.id, scout.id])
+        .await?
+        .expect("a group");
+    let runner = laravel::resolve::<Runner>().await?;
+    let _fake = NanoAgent::fake().reply("All sorted.").prevent_stray_prompts();
+
+    let held = runner.reserve(ada.id);
+    groups::post(&group, &user, "@Ada sort my files", &[ada.id])
+        .await?
+        .expect("sent");
+    let asked = Run::query().order_by(Run::id.desc()).first_or_fail().await?;
+    let subagent = create!(Subagent {
+        nano_id: ada.id,
+        user_id: user.id,
+        group_id: group.id,
+        conversation_id: "its own",
+        name: "Research",
+    })
+    .await?;
+    create!(Run {
+        nano: &ada,
+        user_id: user.id,
+        group_id: group.id,
+        subagent_id: subagent.id,
+        trigger: Trigger::Subagent,
+        status: RunStatus::Completed,
+        prompt: "Look",
+        prompt_saved: true,
+        attempts: 1_u32,
+        chain: asked.chain,
+        reached_limit: true,
+    })
+    .await?;
+    app.travel(2.minutes());
+    drop(held);
+    runs::start(&ada).await?;
+    settle(&ada).await?;
+
+    assert_eq!(
+        notices().await?.last().expect("a notice")["title"],
+        json!("Ada in Launch: done")
+    );
 
     Ok(())
 }

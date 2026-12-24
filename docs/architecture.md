@@ -90,7 +90,7 @@ A nano's container is the wall between what a model wrote and everything else. F
 - Without a umask of our own, everyone in a container could change each other's files.
 - Switching places keeps all computers from starting. One that started meanwhile could stay on in an account nobody has a key for any more.
 - After a reset, files from an old computer don't come back. Otherwise anyone could undo it.
-- A nano and its subagents share one computer. What one run started is found by `NANOCREW_RUN` in its environment, so stopping that run leaves the others' commands alone. A program that clears or overwrites its environment, as some servers do, and outlives its command goes on until the computer stops. So does one that keeps replacing itself faster than it can be found.
+- A nano and its subagents share one computer. What one run started is found by `NANOCREW_RUN` in its environment, so stopping that run leaves the others' commands alone. A program that clears or overwrites its environment, as some servers do, and outlives its command goes on until the computer stops. So does one that keeps replacing itself faster than it can be found. And a program that one run left there, such as a server or a queue, keeps that run's mark. What it does later for another run isn't found when that other one is stopped.
 - A provider charges while a machine is awake, so looking at one never wakes it or keeps it on.
 
 ### The browser

@@ -838,3 +838,36 @@ async fn how_a_subagent_ends_is_not_told_as_the_nanos_answer(app: Application) -
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_routine_is_done_when_its_last_subagent_is(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(true).await?;
+    let user = show_words(user).await?;
+    subscribe(&app, &user).await?;
+    app.post(format!("/nanos/{}/routines", nano.id))
+        .acting_as(&user)
+        .json(json!({ "name": "Orders", "instruction": "Look at the orders.", "when": { "kind": "manual" } }))
+        .await
+        .assert_redirect();
+    let routine = routines::of(nano.id).await?.remove(0);
+    let start = Reply::call("start_subagent", json!({ "name": "Research", "task": "Look" }));
+    let _model = NanoAgent::fake()
+        .script([start, Reply::text("On it.")])
+        .reply("Two are late.")
+        .reply("Two orders are late.")
+        .prevent_stray_prompts();
+
+    let held = laravel::resolve::<Runner>().await?.reserve(nano.id);
+    routine_runs::start(&routine).await?;
+    app.travel(2.minutes());
+    drop(held);
+    runs::start(&nano).await?;
+    settle(&nano).await?;
+
+    // Once, and with what came of it...
+    let told = queued().await?;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["body"], json!("Two orders are late."));
+
+    Ok(())
+}

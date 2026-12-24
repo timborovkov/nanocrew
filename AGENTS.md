@@ -153,7 +153,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A request isn't done while its subagents work. Whatever asks whether something is still busy, such as a routine or another nano that waits for an answer, looks at the whole chain (`delegation::goes_on`).
 - A report may be answered with `groups::PASS` (`Run::may_pass`), which no page, message or list of chats shows. Anything new that shows what a nano said must leave it out too.
 - If the last subagent is stopped after such a pass, nothing else would bring the nano back, so it gets one more turn (`subagents::go_on`).
-- Whoever may delete or archive a nano, or take it out of a group, can do that while its subagents work for others, whom they can't stop in the chat. `subagents::make_way` ends those first.
+- Whoever may delete or archive a nano, or take it out of a group, can do that while its subagents work for others, whom they can't stop in the chat. `subagents::make_way` ends those first, and `subagents::hold` also keeps the nano then.
 - Their steps go 30 days after their last work (`subagents::forget_old_steps`). The task and the result stay.
 
 ### Pages
@@ -250,9 +250,9 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
 - All lanes of a nano share its computer, so only `Progress::end_commands` and the runner's recovery decide how a run's commands end. While another lane is at work, only what carries the run's `NANOCREW_RUN` ends (`Sandbox::interrupt_run`). Otherwise the whole computer stops, as it does when that fails.
-- Run a command that belongs to a run with `run_for`, or it can't be found.
-- A computer isn't replaced by one with a newer image while a command, a step or a screen is under way there (`Sandbox::keep_on`).
-- Known limit: a program that hides from that goes on until the computer stops. A step of the browser or with a file that was under way may go on until its own time is up.
+- Run a command that belongs to a run with `run_for`, or it can't be found. If the whole computer stops while it runs, it says so in what the nano reads.
+- A computer isn't replaced because of its image, memory or another setting while a command or a step is under way there, or someone controls it (`Sandbox::keep_on`). Who only watches holds back nothing, and a different network always replaces it, so one that's turned off is off.
+- Known limit: a program that hides from that goes on until the computer stops. What a program that one run left there does later for another counts as the first one's, so stopping the other leaves it. A step of the browser or with a file that was under way may go on until its own time is up.
 - `docker exec` leaves out the umask that a container with an init has, so `Docker` puts one before every script and command (`with_umask`). Otherwise all users there could change each other's files.
 - `Host` in `services::sandbox::docker` is one place a nano's container can be: on this machine, or in a machine of its own at a provider. Everything else about a computer is the same for all, so keep it that way.
 - Looking at a computer must never wake its machine, and goes through `Docker::for_looking`, so it isn't what keeps one on either. Where a provider takes every command for use, `Looks` end after a while, so whatever decides something asks `Docker::is_running` instead. A screen counts as use there, because watching ends by itself.

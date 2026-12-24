@@ -24,8 +24,8 @@ use crate::actions::runs::{self, Ending, Place};
 use crate::actions::transcripts::{Draft, Entry, SubagentCalls, ToolUse, Transcript};
 use crate::actions::{groups, people, shared_files, spaces};
 use crate::ai::NanoAgent;
-use crate::models::{ChatId, Nano, Outcome, Person, Run, RunStatus, Subagent, SubagentKind, Trigger};
-use crate::services::runner::Runner;
+use crate::models::{ChatId, Nano, Outcome, Person, Run, RunStatus, Subagent, SubagentKind, Trigger, User};
+use crate::services::runner::{Runner, Worker};
 
 /// How many pieces of work one request can use up, with what they're told later and the turns in which
 /// the nano reads about them.
@@ -354,7 +354,8 @@ async fn has_passed(turn: Option<&Run>) -> laravel::Result<bool> {
 
 /// The run whose words count when a report has nothing left to read, because that one read it all.
 pub async fn speaker(run: &Run) -> laravel::Result<Option<Run>> {
-    if run.trigger != Trigger::Report || run.prompt_saved {
+    // What the caller has may be from before its message was saved...
+    if run.trigger != Trigger::Report || Run::find_or_fail(run.id).await?.prompt_saved {
         return Ok(None);
     }
 
@@ -1015,9 +1016,30 @@ pub async fn close_all(nano: &Nano) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Whoever a nano's subagents work for, if that's someone else and nothing but them is at work.
+pub async fn only_works_for(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Option<String>> {
+    let person = person.into();
+    let mut runs = runs::unfinished(vec![nano.id]).await?;
+    runs.retain(|run| run.status == RunStatus::Running);
+
+    if runs
+        .iter()
+        .any(|run| run.subagent_id.is_none() || Person::from(run) == person)
+    {
+        return Ok(None);
+    }
+
+    let Some(run) = runs.first() else {
+        return Ok(None);
+    };
+
+    Ok(User::find(run.user_id).await?.map(|user| user.name))
+}
+
 /// End what a nano's subagents do for others, in one group or everywhere, so that this person can take the nano
 /// or the group away. They can't stop those in the chat. Nothing ends while anything else keeps the nano there.
-pub async fn make_way(nano: &Nano, group_id: Option<u64>, person: impl Into<Person>) -> laravel::Result<()> {
+/// Returns whether any did.
+pub async fn make_way(nano: &Nano, group_id: Option<u64>, person: impl Into<Person>) -> laravel::Result<bool> {
     let person = person.into();
     let mut runs = runs::unfinished(vec![nano.id]).await?;
     runs.retain(|run| group_id.is_none() || run.group_id == group_id);
@@ -1026,7 +1048,7 @@ pub async fn make_way(nano: &Nano, group_id: Option<u64>, person: impl Into<Pers
         .partition(|run| run.subagent_id.is_some() && Person::from(run) != person);
 
     if others.is_empty() || rest.iter().any(|run| run.status == RunStatus::Running) {
-        return Ok(());
+        return Ok(false);
     }
 
     let ids: Vec<u64> = others.iter().filter_map(|run| run.subagent_id).collect();
@@ -1049,7 +1071,25 @@ pub async fn make_way(nano: &Nano, group_id: Option<u64>, person: impl Into<Pers
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    Ok(())
+    Ok(true)
+}
+
+/// Keep everything off a nano that this person sets aside, after `make_way`. None if it's busy.
+pub async fn hold(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Option<Worker>> {
+    let made_way = make_way(nano, None, person).await?;
+    let runner = laravel::resolve::<Runner>().await?;
+    let until = tokio::time::Instant::now() + ENDS_WITHIN;
+
+    loop {
+        let worker = runner.reserve(nano.id);
+
+        // Once they have ended, the nano looks for a moment whether anything came in for it...
+        if worker.is_some() || !made_way || tokio::time::Instant::now() >= until {
+            return Ok(worker);
+        }
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 /// Delete a nano's subagents, or only those of one group. Their runs go with them.

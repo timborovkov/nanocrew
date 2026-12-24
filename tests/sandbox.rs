@@ -291,6 +291,45 @@ async fn a_newer_image_waits_until_nothing_runs() -> laravel::Result<()> {
 
 #[tokio::test]
 #[ignore = "needs Docker"]
+async fn another_network_never_waits_and_a_stop_says_so() -> laravel::Result<()> {
+    let name = new_name();
+    let open = Sandbox::docker(SandboxConfig {
+        network: "bridge".to_owned(),
+        ..config("debian:trixie-slim", "128m", 20)
+    });
+    let interfaces = "ls /sys/class/net | tr '\\n' ' '";
+    let before = open.run(&name, interfaces).await?;
+
+    // Whatever is under way there, turned off is off...
+    let closed = Sandbox::docker(config("debian:trixie-slim", "128m", 20));
+    let used = closed.keep_as_it_is(&name);
+    let after = closed.run(&name, interfaces).await?;
+    drop(used);
+
+    // One that ends because of something else says so...
+    let (cut_off, stopped) = tokio::join!(closed.run(&name, "echo begun; sleep 30"), async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        closed.interrupt(&name).await
+    });
+    let failed = closed.run(&name, "echo no; exit 3").await?;
+    closed.destroy(&name).await?;
+    stopped?;
+
+    assert!(before.output.contains("eth0"), "{before:?}");
+    assert!(!after.output.contains("eth0"), "{after:?}");
+    let cut_off = cut_off?;
+    assert_eq!(cut_off.exit_code, None);
+    assert!(
+        cut_off.output.starts_with("begun\n[The whole computer was stopped"),
+        "{cut_off:?}"
+    );
+    assert_eq!((failed.exit_code, failed.output.as_str()), (Some(3), "no\n"));
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
 async fn files_come_and_go() -> laravel::Result<()> {
     let (sandbox, name) = sandbox(20);
     let odd = "-odd 'name'\n$(id).bin";

@@ -25,9 +25,10 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         })
         .await?;
 
-    tx.schema()
-        .alter("runs", |table| {
-            table.index(["subagent_id"]);
-        })
-        .await
+    // Most runs have none, and an index of those would only draw queries away from better ones...
+    tx.query("CREATE INDEX runs_of_subagents ON runs (subagent_id) WHERE subagent_id IS NOT NULL")
+        .statement()
+        .await?;
+
+    Ok(())
 }

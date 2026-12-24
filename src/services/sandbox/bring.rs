@@ -348,7 +348,7 @@ mod tests {
     }
 
     async fn start(docker: &Docker, name: &str) -> laravel::Result<()> {
-        docker.ensure_running(name, &Starts::default().begin(name), false).await
+        docker.ensure_running(name, &Starts::default().begin(name), None).await
     }
 
     /// Two computers, after a command on each.

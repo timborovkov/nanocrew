@@ -250,7 +250,9 @@ pub async fn make_way(nano: &Nano, run: &Run) -> laravel::Result<Moved> {
         let moved =
             if run.browser_taken || hands_over || called_since(nano, message_id, &Declared::MOVE_THE_BROWSER).await? {
                 Moved::Yes
-            } else if called_since(nano, message_id, &Declared::RUN_COMMANDS).await? || subagents_work(nano).await? {
+            } else if called_since(nano, message_id, &Declared::RUN_COMMANDS).await?
+                || subagents_worked_since(nano, message_id).await?
+            {
                 Moved::IfCommandsCan
             } else {
                 Moved::No
@@ -281,14 +283,21 @@ pub async fn browser_taken(nano: &Nano) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Whether one of a nano's subagents is at work, whose command may have begun before a question.
-async fn subagents_work(nano: &Nano) -> laravel::Result<bool> {
-    Run::query()
-        .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::subagent_id.is_not_null())
-        .filter(Run::status.eq(RunStatus::Running))
-        .exists()
-        .await
+/// Whether one of a nano's subagents is at work, or was since a question. A command of it may have begun
+/// before that, and then its call comes before the question too.
+async fn subagents_worked_since(nano: &Nano, message_id: u64) -> laravel::Result<bool> {
+    let nano_id = nano.id;
+    let found = db::query!(
+        "SELECT COUNT(*) FROM runs WHERE nano_id = {nano_id} AND subagent_id IS NOT NULL AND (
+            status = 'running' OR attempts > 0 AND unixepoch(updated_at) >= (
+                SELECT unixepoch(created_at) FROM agent_conversation_messages WHERE id = {message_id}
+            )
+        )"
+    )
+    .scalar::<i64>()
+    .await?;
+
+    Ok(found.unwrap_or_default() > 0)
 }
 
 async fn called_since(nano: &Nano, message_id: u64, tools: &[&str]) -> laravel::Result<bool> {

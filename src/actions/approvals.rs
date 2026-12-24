@@ -794,9 +794,16 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhe
 /// from before. For work that a routine or another nano started, also what else there is to know about
 /// where it comes from.
 async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
-    let is_here = |other: &Run| other.nano_id == run.nano_id && other.conversation() == run.conversation();
+    let here = match run.conversation() {
+        ChatId::Nano(_) => Run::group_id.is_null() & Run::subagent_id.is_null(),
+        ChatId::Group(id) => Run::group_id.eq(id) & Run::subagent_id.is_null(),
+        ChatId::Subagent(id) => Run::subagent_id.eq(id),
+    };
+    // Only what they may have written, so whatever else goes on there doesn't push it out...
     let recent = Run::query()
         .filter(Run::nano_id.eq(run.nano_id))
+        .filter(here)
+        .filter(Run::trigger.is_in([Trigger::Message, Trigger::Group]))
         // What anyone else wrote is no reason to do something for this person...
         .filter(Run::user_id.eq(run.user_id))
         .filter(Run::prompt_saved.eq(true))
@@ -855,7 +862,7 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
 
     let others = recent
         .into_iter()
-        .filter(|other| other.is_owners_words() && is_here(other) && !started.contains(&other.id));
+        .filter(|other| other.is_owners_words() && !started.contains(&other.id));
     let (mut later, earlier): (Vec<_>, Vec<_>) = others.partition(|other| other.id > run.id);
 
     // It may have waited while they wrote more. A routine keeps to its own task...
