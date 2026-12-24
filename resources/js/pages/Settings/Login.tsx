@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import ConfirmDialog from '@/components/login/ConfirmDialog';
 import Devices from '@/components/login/Devices';
 import Passkeys from '@/components/login/Passkeys';
+import PasswordForm from '@/components/login/PasswordForm';
 import { passkeySupport } from '@/lib/passkeys';
 import type { LoggedInDevice, SavedPasskey } from '@/lib/types';
 
@@ -34,6 +35,7 @@ export default function Login({ passkeyOrigin, passkeys, devices, currentDevice 
         <div className="space-y-8">
             <Head title="Login" />
             <Passkeys origin={passkeyOrigin} passkeys={passkeys} confirm={confirm} />
+            <PasswordForm confirm={confirm} />
             <Devices devices={devices} current={currentDevice} confirm={confirm} />
             <ConfirmDialog
                 open={asking}

@@ -10,11 +10,11 @@ use crate::http::handlers::{
     connection_tools, connections, devices, feed, files, group_messages, group_stops, groups, images, invited_accounts,
     invites, joins, list_exports, list_imports, lists, memories, messages, model_choices, model_connections, nanos,
     notifications, old_files, open_spaces, page_links, page_records, page_versions, pages, passkey_logins, passkeys,
-    place_computers, place_files, place_keys, place_tests, push_subscriptions, registrations, restored_records,
-    routine_github, routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings,
-    sessions, settings, shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
-    space_invites, space_members, spaces, starter_skills, stops, telegram_accounts, telegram_bots, telegram_codes,
-    timezones, uploads, usage, vouches, watches,
+    passwords, place_computers, place_files, place_keys, place_tests, push_subscriptions, registrations,
+    restored_records, routine_github, routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots,
+    search_settings, sessions, settings, shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches,
+    skills, space_invites, space_members, spaces, starter_skills, stops, telegram_accounts, telegram_bots,
+    telegram_codes, timezones, uploads, usage, vouches, watches,
 };
 use crate::http::middleware::{limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser};
 use crate::services::chatgpt::CALLBACK_PATH;
@@ -221,6 +221,7 @@ pub fn routes(route: &mut Router) {
             });
         route.patch("/settings/passkeys/{passkey}", passkeys::update);
         route.delete("/settings/passkeys/{passkey}", passkeys::destroy);
+        route.put("/settings/login/password", passwords::update);
         route.delete("/settings/login/devices", devices::destroy);
         route.get("/settings/timezone", timezones::show);
         route.put("/settings/timezone", timezones::update);

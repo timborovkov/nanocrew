@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 
 const PAGE: &str = "/settings/login";
+const PASSWORD: &str = "/settings/login/password";
 const OTHERS: &str = "/settings/login/devices";
 
 async fn confirm(browser: &mut Browser<'_>) {
@@ -473,6 +474,52 @@ async fn requests_at_once_are_one_device(app: Application) -> laravel::Result<()
     copy.forget("device");
     copy.get("/").await.assert_ok();
     assert_eq!(listed(&mut old).await.len(), 2);
+
+    Ok(())
+}
+
+/// Whoever knows the old password may be logged in already.
+#[laravel::test]
+async fn changing_the_password_logs_out_elsewhere(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let mut here = Browser::new(&app);
+    let mut there = Browser::new(&app);
+    let mut theirs = Browser::new(&app);
+    here.log_in(&user).await;
+    there.log_in(&user).await;
+    theirs.log_in(&other).await;
+    let copy = here.clone();
+    let new = json!({ "password": "a long new password", "password_confirmation": "a long new password" });
+
+    here.put(PASSWORD, new.clone()).await.assert_invalid(&["confirm"]);
+    confirm(&mut here).await;
+    for (one, two) in [
+        ("short", "short"),
+        ("a long new password", "another long one"),
+        ("", ""),
+    ] {
+        here.put(PASSWORD, json!({ "password": one, "password_confirmation": two }))
+            .await
+            .assert_invalid(&["password"]);
+    }
+    there.get("/").await.assert_ok();
+    here.put(PASSWORD, new.clone()).await.assert_redirect();
+
+    here.get("/").await.assert_ok();
+    here.lose_session();
+    assert_eq!(listed(&mut here).await.len(), 1);
+    there.get("/").await.assert_redirect_to("/login");
+    app.travel(6.seconds());
+    copy.look("/").await.assert_redirect_to("/login");
+    theirs.get("/").await.assert_ok();
+    // What was confirmed with the old one is over...
+    here.put(PASSWORD, new).await.assert_invalid(&["confirm"]);
+
+    let old = json!({ "email": user.email, "password": "password" });
+    there.post("/login", old).await.assert_invalid(&["email"]);
+    let form = json!({ "email": user.email, "password": "a long new password" });
+    there.post("/login", form).await.assert_redirect_to("/");
 
     Ok(())
 }

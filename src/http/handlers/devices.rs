@@ -14,12 +14,20 @@ pub async fn destroy(
     request: Request,
 ) -> laravel::Result<Redirect> {
     confirmations::ensure(&user, &session).await?;
+    log_out_elsewhere(&user, &auth, &session, &request).await?;
 
-    let user = devices::end_others(&user, &session).await?;
+    Ok(Redirect::back())
+}
+
+pub async fn log_out_elsewhere(
+    user: &User,
+    auth: &Auth<User>,
+    session: &Session,
+    request: &Request,
+) -> laravel::Result<()> {
+    let user = devices::end_others(user, session).await?;
     // This browser remembers them with what just stopped working...
     auth.login(&user).remember(true).await?;
     // Whoever has a lost phone would still read what nanos say...
-    push::end_others(&user, push_subscriptions::this_device(&request)).await?;
-
-    Ok(Redirect::back())
+    push::end_others(&user, push_subscriptions::this_device(request)).await
 }

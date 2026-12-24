@@ -63,6 +63,12 @@ impl<'a> Browser<'a> {
         answer
     }
 
+    pub async fn put(&mut self, url: &str, body: Value) -> TestResponse {
+        let answer = self.with(self.app.put(url)).json(body).await;
+        self.keep(&answer);
+        answer
+    }
+
     pub async fn patch(&mut self, url: &str, body: Value) -> TestResponse {
         let answer = self.with(self.app.patch(url)).json(body).await;
         self.keep(&answer);

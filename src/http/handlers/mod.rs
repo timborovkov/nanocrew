@@ -42,6 +42,7 @@ pub mod page_versions;
 pub mod pages;
 pub mod passkey_logins;
 pub mod passkeys;
+pub mod passwords;
 pub mod place_computers;
 pub mod place_files;
 pub mod place_keys;
