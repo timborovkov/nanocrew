@@ -16,8 +16,8 @@ const MAX_ENTRIES: usize = 100_000;
 /// Paths that are longer than any real one are left out, and all others together can't come to more than this.
 pub const MAX_PATH: usize = 1_000;
 const MAX_NAMES: usize = 20_000_000;
-/// Room for a long path, and whatever else is said beside it.
-const MAX_NOTE: u64 = 64 * 1024;
+/// How much is read of what's said beside a file, such as a long path. Some programs keep whole texts in there.
+const MAX_NOTE: u64 = 1024 * 1024;
 
 const BROKEN: Refusal = "This .tar.gz is broken or isn’t complete.";
 const TOO_LARGE: Refusal = "This .tar.gz has too much in it.";
@@ -164,12 +164,8 @@ fn walk_entries(
 
 fn note(entry: &mut impl Read) -> Result<Vec<u8>, Refusal> {
     let mut note = Vec::new();
-    let mut entry: Take<_> = entry.take(MAX_NOTE + 1);
+    let mut entry: Take<_> = entry.take(MAX_NOTE);
     entry.read_to_end(&mut note).map_err(|_| BROKEN)?;
-
-    if note.len() as u64 > MAX_NOTE {
-        return Err(BROKEN);
-    }
 
     Ok(note)
 }
@@ -180,9 +176,16 @@ fn path_in(note: &[u8]) -> Option<Vec<u8>> {
     let mut path = None;
 
     while !rest.is_empty() {
-        let space = rest.iter().position(|byte| *byte == b' ')?;
-        let length: usize = std::str::from_utf8(&rest[..space]).ok()?.parse().ok()?;
-        let line = rest.get(space + 1..length)?;
+        let line = rest.iter().position(|byte| *byte == b' ').and_then(|space| {
+            let length: usize = std::str::from_utf8(&rest[..space]).ok()?.parse().ok()?;
+
+            Some((length, rest.get(space + 1..length)?))
+        });
+
+        // It's cut off here if it was too long...
+        let Some((length, line)) = line else {
+            break;
+        };
 
         if let Some(value) = line.strip_prefix(b"path=") {
             path = Some(value.strip_suffix(b"\n").unwrap_or(value).to_vec());
@@ -335,8 +338,29 @@ mod tests {
         let archive = pack(&[(&"a".repeat(MAX_PATH + 1), b""), (&"b".repeat(MAX_PATH), b"")]);
 
         assert_eq!(paths(&archive, soon()).expect("paths").files, ["b".repeat(MAX_PATH)]);
-        assert_eq!(note(&mut &vec![0; MAX_NOTE as usize + 1][..]), Err(BROKEN));
-        assert!(note(&mut &vec![0; MAX_NOTE as usize][..]).is_ok());
+        let note = note(&mut &vec![0; MAX_NOTE as usize * 2][..]).expect("a note");
+        assert_eq!(note.len() as u64, MAX_NOTE);
+    }
+
+    /// Some programs keep whole texts beside a file, before or after its path.
+    #[test]
+    fn goes_on_after_a_very_long_note() {
+        assert_eq!(path_in(b"12 path=a/b\n999 comment=cut o"), Some(b"a/b".to_vec()));
+
+        let mut tar = Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+
+        for (kind, name, contents) in [
+            (EntryType::XHeader, "note", vec![b'x'; MAX_NOTE as usize * 2]),
+            (EntryType::Regular, "SOUL.md", b"Be kind.".to_vec()),
+        ] {
+            let mut header = tar::Header::new_ustar();
+            header.set_entry_type(kind);
+            header.set_size(contents.len() as u64);
+            tar.append_data(&mut header, name, &contents[..]).expect("a file");
+        }
+
+        let archive = tar.into_inner().and_then(GzEncoder::finish).expect("an archive");
+        assert_eq!(paths(&archive, soon()).expect("paths").files, ["SOUL.md"]);
     }
 
     #[test]

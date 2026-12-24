@@ -93,6 +93,9 @@ const MAX_CLEANED: usize = MAX_BYTES * 5;
 /// short things.
 const MAX_READ: usize = MAX_CLEANED + documents::MAX_VALUES * 100;
 
+/// Shorter texts are cleaned faster than they're looked up.
+const MIN_KNOWN: usize = 1_000;
+
 /// How much of a bot's instructions the page shows by itself.
 const SHOWN_CHARS: usize = 600;
 const SHOWN_LINES: usize = 12;
@@ -367,6 +370,15 @@ struct Cleaner {
     /// How much more it may go through.
     room: usize,
     is_late: bool,
+    /// Long texts it went through already. A hundred agents can share one.
+    known: HashMap<[u8; 32], Cleaned>,
+}
+
+#[derive(Clone)]
+struct Cleaned {
+    text: String,
+    found: Vec<&'static str>,
+    had_hidden: bool,
 }
 
 impl Cleaner {
@@ -378,6 +390,7 @@ impl Cleaner {
             until,
             room: MAX_CLEANED,
             is_late: false,
+            known: HashMap::new(),
         }
     }
 
@@ -391,22 +404,26 @@ impl Cleaner {
 
         self.room -= text.len();
 
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        // First, because they could hide a key from what looks for it...
-        let mut clean = hidden::strip(&text);
-        self.had_hidden |= clean != text;
+        let key = (text.len() > MIN_KNOWN).then(|| Sha256::digest(text.as_bytes()).into());
+        let known = key.and_then(|key: [u8; 32]| self.known.get(&key)).cloned();
 
-        let Some(found) = secrets::leave_out(&mut clean, self.until) else {
+        let Some(clean) = known.or_else(|| Cleaned::of(text, self.until)) else {
             self.is_late = true;
 
             return String::new();
         };
 
-        for kind in distinct(found) {
+        if let Some(key) = key {
+            self.known.entry(key).or_insert_with(|| clean.clone());
+        }
+
+        self.had_hidden |= clean.had_hidden;
+
+        for kind in clean.found {
             note(&mut self.secrets, &format!("{kind} in {place}"));
         }
 
-        without_gaps(clean.trim())
+        clean.text
     }
 
     /// A text on one line. If its end has to go, that gets said.
@@ -419,6 +436,23 @@ impl Cleaner {
         }
 
         short
+    }
+}
+
+impl Cleaned {
+    /// None if there isn't enough time.
+    fn of(text: &str, until: Instant) -> Option<Self> {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        // First, because they could hide a key from what looks for it...
+        let mut clean = hidden::strip(&text);
+        let had_hidden = clean != text;
+        let found = distinct(secrets::leave_out(&mut clean, until)?);
+
+        Some(Self {
+            text: without_gaps(clean.trim()),
+            found,
+            had_hidden,
+        })
     }
 }
 

@@ -15,8 +15,9 @@ const HOMES = {
     openclaw: {
         /** A folder with one of these is an agent's. */
         marks: ['SOUL.md', 'IDENTITY.md', 'MEMORY.md', 'USER.md'],
-        own: ['SOUL.md', 'AGENTS.md', 'IDENTITY.md', 'USER.md', 'MEMORY.md'],
+        own: ['SOUL.md', 'AGENTS.md', 'IDENTITY.md', 'USER.md', 'MEMORY.md', 'memory.md'],
         shared: ['automations.json', 'cron/jobs.json'],
+        memory: 'memory/',
     },
     hermes: {
         marks: ['SOUL.md', 'memories/MEMORY.md', 'memories/USER.md'],
@@ -31,6 +32,7 @@ const HOMES = {
             'cron/jobs.json',
         ],
         shared: [],
+        memory: 'memories/',
     },
 };
 /** Files OpenClaw goes by itself. Only their names go along. */
@@ -70,7 +72,7 @@ export interface Chosen {
  * `homes.rs` opens, and both go by the cases in `tests/fixtures/import-homes.json`.
  */
 export function pickFiles(files: Chosen[], source: Home): Packed[] {
-    const { own, shared } = HOMES[source];
+    const { own, shared, memory } = HOMES[source];
     const paths = files
         .map(({ path }) => path)
         .filter(isReal)
@@ -80,9 +82,17 @@ export function pickFiles(files: Chosen[], source: Home): Packed[] {
     const others = new Set<string>();
     const shelves = new Set<string>();
 
-    const agents = findAgents(paths, source);
+    const states = source === 'openclaw' ? findStates(paths) : [];
+    const agents = settle(findAgents(paths, source), states, new Set(paths));
     const links = files.filter(({ path, isLink }) => isLink && isPart(path, agents, source));
     links.forEach(({ path }) => notes.add(path));
+
+    // The server says when it isn't clear whose routines these are, and what else nobody reads...
+    states.forEach((state) => shared.forEach((name) => notes.add(state + name)));
+    const looseIn = new Set(agents.flatMap(({ folder }) => [folder, folder + memory]));
+    paths
+        .filter((path) => isNote(path) && looseIn.has(path.slice(0, -nameOf(path).length)))
+        .forEach((path) => notes.add(path));
 
     for (const { folder, home } of agents) {
         own.forEach((name) => whole.add(folder + name));
@@ -113,12 +123,12 @@ export function pickFiles(files: Chosen[], source: Home): Packed[] {
     }
 
     // Agents can share a folder of skills, so each is only gone through once...
+    const known = new Set(paths);
+
     for (const start of shelves) {
         for (const path of under(paths, start)) {
             if (!isHidden(path, start)) {
-                (path.endsWith('/SKILL.md') && path.length > start.length + 8 ? whole : others).add(
-                    path,
-                );
+                (isSkill(path, start, known) ? whole : others).add(path);
             }
         }
     }
@@ -143,6 +153,25 @@ function isReal(path: string): boolean {
         path.length <= MAX_PATH &&
         new TextEncoder().encode(path).length <= MAX_PATH &&
         path.split('/').length <= MAX_DEPTH + 1
+    );
+}
+
+/** Whether it could be something someone wrote. */
+function isNote(path: string): boolean {
+    return /\.(md|txt)$/.test(path) && !nameOf(path).startsWith('.');
+}
+
+/** Whether it's a skill of its own, and not an example inside another one. */
+function isSkill(path: string, shelf: string, known: Set<string>): boolean {
+    const isInside = (folder: string) =>
+        folder.length > shelf.length &&
+        /\/(references|templates|assets|scripts)\/$/.test(folder) &&
+        known.has(folder.replace(/[^/]+\/$/, 'SKILL.md'));
+
+    return (
+        path.endsWith('/SKILL.md') &&
+        path.length > shelf.length + 'SKILL.md'.length &&
+        !foldersAbove(`${path}/`).some(isInside)
     );
 }
 
@@ -253,6 +282,48 @@ function findAgents(paths: string[], source: Home): Agent[] {
     }
 
     return [...agents.values()];
+}
+
+/** OpenClaw's own folders that have routines for its agents, or those with skills if none has. */
+function findStates(paths: string[]): string[] {
+    const lists = new Set(HOMES.openclaw.shared);
+    const withLists = new Set<string>();
+    const withSkills = new Set<string>();
+
+    for (const path of paths) {
+        const parts = path.split('/');
+        const at = parts.findIndex((part) => part === '.openclaw' || part.startsWith('.openclaw-'));
+
+        if (at < 0 || !parts.slice(0, at).every(mayHaveAgents)) {
+            continue;
+        }
+
+        const rest = parts.slice(at + 1).join('/');
+        const folder = path.slice(0, path.length - rest.length);
+
+        if (lists.has(rest)) {
+            withLists.add(folder);
+        } else if (rest.startsWith('skills/')) {
+            withSkills.add(folder);
+        }
+    }
+
+    return [...(withLists.size > 0 ? withLists : withSkills)];
+}
+
+/** An agent can work anywhere, such as in `clawd` beside `.openclaw`. What it shares is still in there. */
+function settle(agents: Agent[], states: string[], known: Set<string>): Agent[] {
+    const [state] = states;
+
+    if (state === undefined || states.length > 1) {
+        return agents;
+    }
+
+    return agents.map((agent) => {
+        const hasList = HOMES.openclaw.shared.some((name) => known.has(agent.home + name));
+
+        return hasList || agent.folder.startsWith(state) ? agent : { ...agent, home: state };
+    });
 }
 
 function mayHaveAgents(part: string): boolean {

@@ -35,7 +35,20 @@ describe('what leaves the computer', () => {
         expect(picked.filter(({ file }) => !file).map(({ path }) => path)).toEqual([
             'w/TOOLS.md',
             'w/memory/people/ann.md',
+            'w/plan.md',
             'w/skills/a/run.sh',
+        ]);
+    });
+
+    test('says where routines are that may be for nobody here', () => {
+        const picked = pickFiles(
+            folder('clawd/SOUL.md', '.openclaw/automations.json', '.openclaw-work/cron/jobs.json'),
+            'openclaw',
+        );
+
+        expect(picked.filter(({ file }) => !file).map(({ path }) => path)).toEqual([
+            '.openclaw/automations.json',
+            '.openclaw-work/cron/jobs.json',
         ]);
     });
 

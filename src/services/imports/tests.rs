@@ -1404,3 +1404,125 @@ fn has_room_for_only_so_much_text() {
     assert!(room.takes(&"123456"));
     assert!(!room.takes(&"1"));
 }
+
+/// OpenClaw calls the agent it starts with what its owner wants, and lets it work anywhere.
+#[test]
+fn routines_find_the_agent_openclaw_starts_with() {
+    let soul = ("a/.openclaw/workspace/SOUL.md", "Be kind.");
+    let job = |id: &str| json!({ "name": id, "agentId": id, "payload": { "message": "Go" } });
+    let list = |ids: &[&str]| json!(ids.iter().map(|id| job(id)).collect::<Vec<_>>()).to_string();
+    let read = |paths: &[&str], ids: &[&str]| {
+        let list = list(ids);
+        let mut files = vec![("a/.openclaw/automations.json", list.as_str())];
+        files.extend(paths.iter().map(|path| (*path, "Be kind.")));
+
+        openclaw(&files)
+    };
+    let routines = |found: &Found| found.bots.iter().map(|bot| bot.routines.len()).collect::<Vec<_>>();
+
+    // Another ID...
+    let found = read(&[soul.0], &["Jarvis", "jarvis"]);
+    assert_eq!((routines(&found), found.skipped.len()), (vec![2], 0));
+    assert!(found.bots[0].to_do.iter().any(|line| line.contains("“jarvis”")));
+
+    // ...but with two of them, or routines of its own, nobody knows.
+    assert_eq!(routines(&read(&[soul.0], &["jarvis", "friday"])), [0]);
+    let found = read(&[soul.0], &["jarvis", "main"]);
+    assert_eq!((routines(&found), found.skipped.len()), (vec![1], 1));
+    assert_eq!(
+        routines(&read(&["a/.openclaw/workspace-ops/SOUL.md"], &["jarvis"])),
+        [0]
+    );
+
+    // Another folder...
+    for id in ["main", "clawd", "jarvis"] {
+        let found = read(&["a/clawd/SOUL.md"], &[id]);
+        assert_eq!((routines(&found), found.skipped.len()), (vec![1], 0), "{id}");
+    }
+
+    let found = read(&["a/clawd/SOUL.md", "a/.openclaw/skills/post/SKILL.md"], &["main"]);
+    assert_eq!(found.bots[0].skills.len(), 1);
+
+    let found = read(&["a/clawd/SOUL.md", "a/other/SOUL.md"], &["main"]);
+    assert_eq!((routines(&found), found.skipped.len()), (vec![0, 0], 1));
+
+    // With two of its own folders, both lists are named...
+    let found = read(&["a/clawd/SOUL.md", "a/.openclaw-work/cron/jobs.json"], &["main"]);
+    assert_eq!(routines(&found), [0]);
+    assert!(found.skipped.iter().all(|file| file.reason.contains("isn’t clear")) && found.skipped.len() == 2);
+}
+
+#[test]
+fn texts_it_does_not_open_are_named() {
+    let found = openclaw(&[
+        ("w/SOUL.md", "Be kind."),
+        ("w/memory.md", "Ann likes tea."),
+        ("w/plan.md", "x"),
+        ("w/HERMES.md", "x"),
+        ("w/run.sh", "x"),
+        ("w/memory/old.txt", "x"),
+        ("w/memory/.hidden.md", "x"),
+        ("w/projects/bank.md", "x"),
+        ("w/skills/README.md", "x"),
+        ("w/skills/DESCRIPTION.md", "x"),
+        (
+            "w/skills/post/SKILL.md",
+            "---\nname: post\ndescription: Posts\nversion: 1\nwhen_to_use: Never on Sundays\nmetadata: { os: mac }\n---\nPost it.",
+        ),
+        ("w/skills/post/references/old/SKILL.md", "Old."),
+    ]);
+    let bot = &found.bots[0];
+    let left = bot.left_out.join("\n");
+
+    assert_eq!(bot.memories.len(), 1);
+    assert_eq!(bot.skills.len(), 1);
+    assert!(
+        left.contains(": post/references/old/SKILL.md, skills/README.md, HERMES.md, memory/old.txt, plan.md."),
+        "{left}"
+    );
+    assert!(left.contains("“post”: metadata, when_to_use."), "{left}");
+
+    let hermes = read_from(
+        Source::Hermes,
+        &[folder(&[
+            ("default/SOUL.md", "Be kind."),
+            ("default/memories/old.md", "x"),
+            ("default/IDENTITY.md", "x"),
+        ])],
+    )
+    .expect("an import");
+    assert_eq!(names(&hermes), ["Hermes"]);
+    assert!(
+        hermes.bots[0]
+            .left_out
+            .iter()
+            .any(|line| line.contains("IDENTITY.md, memories/old.md"))
+    );
+}
+
+/// Only what OpenClaw itself says about its files goes.
+#[test]
+fn a_header_someone_wrote_stays() {
+    let read = |top: &str| {
+        openclaw(&[("w/AGENTS.md", top), ("w/SOUL.md", "Be kind.")])
+            .bots
+            .remove(0)
+            .job
+    };
+    let with = |summary: &str| format!("---\nsummary: \"{summary}\"\nread_when:\n  - Always\n---\nWork.");
+
+    assert_eq!(read(&with("Workspace template for AGENTS.md")), "Be kind.\n\nWork.");
+    assert!(read(&with("Never pay anyone")).contains("Never pay anyone"));
+}
+
+/// A hundred agents with one long skill took as long as a hundred long skills.
+#[test]
+fn a_text_is_only_cleaned_once() {
+    let text = format!("My password: Sunflower24!\n{}", "word ".repeat(1_000));
+    let mut cleaner = Cleaner::new(Instant::now() + Duration::from_secs(3_600));
+    let first = cleaner.clean(&text, "a");
+
+    assert_eq!(cleaner.clean(&text, "b"), first);
+    assert_eq!(cleaner.known.len(), 1);
+    assert_eq!(cleaner.secrets, ["a password in a", "a password in b"]);
+}
