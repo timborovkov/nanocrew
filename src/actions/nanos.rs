@@ -36,7 +36,11 @@ pub struct Edit {
 
 /// Hire a nano into a space. The caller makes sure it's one of theirs.
 pub async fn hire(user: &User, space_id: u64, profile: Profile) -> laravel::Result<Nano> {
-    let conversation_id = laravel::str::uuid7().to_string();
+    hire_into(user, space_id, profile, &laravel::str::uuid7().to_string()).await
+}
+
+/// The same, with the ID of its conversation. No two nanos can have the same one.
+pub async fn hire_into(user: &User, space_id: u64, profile: Profile, conversation_id: &str) -> laravel::Result<Nano> {
     let sandbox = new_sandbox();
 
     db::transaction(async |_tx| {
@@ -51,7 +55,7 @@ pub async fn hire(user: &User, space_id: u64, profile: Profile) -> laravel::Resu
             job: &profile.job,
             color: profile.color,
             glyph: profile.glyph,
-            conversation_id: &conversation_id,
+            conversation_id: conversation_id,
             sandbox: &sandbox,
         })
         .await?;
