@@ -15,12 +15,12 @@ import type { SharedProps } from '@/lib/types';
 
 interface Props {
     source: Source;
-    prompt: string;
+    prompts: { grok_bot: string; assistant: string };
     onRead: (files: File[], preview: ImportPreview) => void;
 }
 
 /** How to get the setup out of another app, and where it goes in. */
-export default function ImportSource({ source, prompt, onRead }: Props) {
+export default function ImportSource({ source, prompts, onRead }: Props) {
     const { space } = usePage<SharedProps>().props;
     const [problem, setProblem] = useState<string>();
     const form = useHttp<{ space_id: number; from: Source; files: File[] }, ImportPreview>({
@@ -55,11 +55,26 @@ export default function ImportSource({ source, prompt, onRead }: Props) {
                             Copy this prompt and send it to any of your Grok Bots. It asks the
                             others and writes everything into one .zip, without passwords or keys.
                         </Note>
-                        <CopyPrompt prompt={prompt} />
+                        <CopyPrompt prompt={prompts.grok_bot} />
                     </Step>
                     <Step title="2. Bring what it made">
                         <Note>{NOTHING_YET}</Note>
                         <FilesOrText {...ways} />
+                    </Step>
+                </>
+            )}
+            {source === 'assistant' && (
+                <>
+                    <Step title="1. Ask your assistant">
+                        <Note>
+                            Copy this prompt and send it to ChatGPT, Claude or any other assistant.
+                            It writes down how it’s set up and what it knows about you.
+                        </Note>
+                        <CopyPrompt prompt={prompts.assistant} />
+                    </Step>
+                    <Step title="2. Bring its reply">
+                        <Note>{NOTHING_YET}</Note>
+                        <FilesOrText {...ways} pasteFirst />
                     </Step>
                 </>
             )}
@@ -187,8 +202,12 @@ function Homes({ source, processing, onRead, onProblem }: HomesProps) {
     );
 }
 
-function FilesOrText({ processing, onRead }: WayProps) {
-    const [pasting, setPasting] = useState(false);
+function FilesOrText({
+    processing,
+    pasteFirst = false,
+    onRead,
+}: WayProps & { pasteFirst?: boolean }) {
+    const [pasting, setPasting] = useState(pasteFirst);
 
     return (
         <>

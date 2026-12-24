@@ -45,6 +45,9 @@ const MAX_INSTRUCTION: usize = 10_000;
 /// How much a text about what's left to do quotes.
 const MAX_QUOTE: usize = 300;
 
+/// What to send to any other assistant, so that it writes down what it knows in the same form.
+pub const ASSISTANT_PROMPT: &str = include_str!("assistant.md");
+
 const TOO_SLOW: &str = "This import takes too long to read. Import it in parts.";
 const TOO_MANY: &str = "An import can have up to 100 bots and 100 groups. Import them in parts.";
 
@@ -58,6 +61,8 @@ pub enum Source {
     GrokBot,
     Openclaw,
     Hermes,
+    /// Any other assistant that can answer a prompt.
+    Assistant,
 }
 
 impl Source {
@@ -72,6 +77,9 @@ impl Source {
                  SOUL.md."
             }
             Self::Hermes => "There’s no Hermes agent in this. Choose the .hermes folder, which has a SOUL.md.",
+            Self::Assistant => {
+                "There’s no assistant in this. Send it the prompt, then use the whole reply you get back."
+            }
         }
     }
 }
@@ -171,7 +179,7 @@ impl Found {
 pub fn read(files: &[File], from: Source, zone: &TimeZone, now: Timestamp) -> Result<Found, &'static str> {
     let until = Instant::now() + MAX_TIME;
     let all = match from {
-        Source::GrokBot => exported(files, until)?,
+        Source::GrokBot | Source::Assistant => exported(files, until)?,
         Source::Openclaw | Source::Hermes => {
             let (bots, skipped) = homes::read(files, from, until)?;
 

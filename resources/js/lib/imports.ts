@@ -16,12 +16,13 @@ const MIN_MEMBERS = 2;
 const MAX_MEMBERS = 10;
 
 /** The app an import is from. */
-export type Source = 'grok_bot' | 'openclaw' | 'hermes';
+export type Source = 'grok_bot' | 'openclaw' | 'hermes' | 'assistant';
 
 export const SOURCES: { value: Source; label: string }[] = [
     { value: 'grok_bot', label: 'Grok Bot' },
     { value: 'openclaw', label: 'OpenClaw' },
     { value: 'hermes', label: 'Hermes' },
+    { value: 'assistant', label: 'ChatGPT, Claude or another assistant' },
 ];
 
 export interface NewMemory {

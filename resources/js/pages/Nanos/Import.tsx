@@ -17,10 +17,10 @@ interface Found {
 
 interface Props {
     /** What to send to a bot there, so that it writes everything down. */
-    prompt: string;
+    prompts: { grok_bot: string; assistant: string };
 }
 
-export default function Import({ prompt }: Props) {
+export default function Import({ prompts }: Props) {
     const [source, setSource] = useState<Source>('grok_bot');
     const [found, setFound] = useState<Found>();
     const [outcome, setOutcome] = useState<Outcome>();
@@ -54,7 +54,7 @@ export default function Import({ prompt }: Props) {
                             <ImportSource
                                 key={source}
                                 source={source}
-                                prompt={prompt}
+                                prompts={prompts}
                                 onRead={(files, preview) => setFound({ files, preview })}
                             />
                         </div>

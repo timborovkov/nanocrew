@@ -182,6 +182,41 @@ async fn an_agent_from_openclaw_comes_over(app: Application) -> laravel::Result<
     let crew = nanos_of(&user).await?;
     assert_eq!((&*crew[0].name, &*crew[0].job), ("OpenClaw", "Be kind."));
 
+    // The same file means something else for another app...
+    let page = Page {
+        from: "assistant",
+        ..Page::open(&app, &user, zip("SOUL.md", b"Be kind."))
+    };
+    page.store(&preview, &all_of(&preview)).await.assert_invalid(&["files"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_pasted_reply_comes_over(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let part = |fact: &str| {
+        let bot = json!({ "export_id": "a", "name": "Helper", "user_facts": [fact] });
+
+        format!("Sure!\n```json\n{}\n```\n", json!({ "bots": [bot] }))
+    };
+    let page = Page {
+        from: "assistant",
+        ..Page::open(&app, &user, part("Likes tea.") + "go on\n" + &part("Lives in Berlin."))
+    };
+    let preview = page.preview().await;
+    page.store(&preview, &all_of(&preview)).await.assert_ok();
+
+    let crew = nanos_of(&user).await?;
+    assert_eq!(crew.len(), 1);
+    assert_eq!(Memory::query().filter(Memory::nano_id.eq(crew[0].id)).count().await?, 2);
+
+    app.get("/import")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_see("Never include passwords");
+
     Ok(())
 }
 

@@ -6,7 +6,7 @@ use laravel::validation::invalid;
 use crate::actions::imports::{self, Outcome, Preview};
 use crate::actions::spaces;
 use crate::models::User;
-use crate::services::imports::{File, Found, Source, grok_bot};
+use crate::services::imports::{ASSISTANT_PROMPT, File, Found, Source, grok_bot};
 
 /// Room for the largest files, and what comes with them.
 pub const MAX_REQUEST_MEGABYTES: usize = 21;
@@ -48,7 +48,12 @@ pub struct NewImport {
 }
 
 pub async fn create() -> laravel::Result<Page> {
-    Ok(inertia::render("Nanos/Import", props! { prompt => grok_bot::PROMPT }))
+    Ok(inertia::render(
+        "Nanos/Import",
+        props! {
+            prompts => serde_json::json!({ "grok_bot": grok_bot::PROMPT, "assistant": ASSISTANT_PROMPT }),
+        },
+    ))
 }
 
 /// Show what's in some files. Nothing is saved.

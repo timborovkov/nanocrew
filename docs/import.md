@@ -1,6 +1,6 @@
 # Import from another app
 
-Bring your bots over from Grok Bot, OpenClaw or Hermes. Choose **Import** beside **New nano**, and then where they are now. You see every text that was found, and nothing is made before you press **Import**.
+Bring your bots over from Grok Bot, OpenClaw, Hermes, or an assistant such as ChatGPT or Claude. Choose **Import** beside **New nano**, and then where they are now. You see every text that was found, and nothing is made before you press **Import**.
 
 ## From Grok Bot
 
@@ -24,6 +24,10 @@ Choose the `.hermes` folder in your home folder. Every profile becomes a nano, w
 When you choose a folder, only the files with instructions, memory, skills and routines are sent. Your browser leaves everything else on your computer, such as settings, keys and chats. If a skill has other files, such as scripts, only their names are sent, so that you know what's missing.
 
 You can also use a backup, as a `.zip` or `.tar.gz` of up to 10 MB. All of it is sent then, but Nanocrew never opens the files with keys in it, and keeps nothing of it. If it's larger, unpack it and choose the folder.
+
+## From ChatGPT, Claude or another assistant
+
+Copy the prompt, send it to the assistant, and paste its whole reply. It writes down your instructions, what it remembers about you, and what it often does for you. An assistant can only tell what it can see, so check that nothing important is missing. If it had to stop in the middle, write "go on", and paste both replies one after the other.
 
 ## What becomes of it
 
