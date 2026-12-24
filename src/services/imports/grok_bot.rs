@@ -15,23 +15,46 @@ type Fields = Map<String, Value>;
 
 /// Everything we know of a bot, a skill and a routine. Whatever else there is gets named, so nobody thinks
 /// it came along.
-const BOT_FIELDS: &[&[&str]] = &[
-    ID,
-    &["name"],
-    TITLE,
-    DESCRIPTION,
-    INSTRUCTIONS,
-    MEMORIES,
-    SKILLS,
-    ROUTINES,
-    APPS,
-    FILES,
-];
-const SKILL_FIELDS: &[&[&str]] = &[ID, NAME, SUMMARY, STEPS];
-const ROUTINE_FIELDS: &[&[&str]] = &[ID, NAME, TASK, TRIGGER, CRON, SAID, TIMEZONE, SKILLS, DETAILS, STATE];
+struct Known {
+    /// Only the first of these that says anything is used.
+    one_of: &'static [&'static [&'static str]],
+    all_of: &'static [&'static [&'static str]],
+}
+
+const BOT_FIELDS: Known = Known {
+    one_of: &[TITLE],
+    all_of: &[
+        ID,
+        &["name"],
+        DESCRIPTION,
+        INSTRUCTIONS,
+        MEMORIES,
+        SKILLS,
+        ROUTINES,
+        APPS,
+        FILES,
+    ],
+};
+const SKILL_FIELDS: Known = Known {
+    one_of: &[NAME, SUMMARY],
+    all_of: &[ID, STEPS],
+};
+const ROUTINE_FIELDS: Known = Known {
+    one_of: &[NAME, TRIGGER, CRON, SAID, TIMEZONE, DETAILS],
+    all_of: &[ID, TASK, SKILLS, STATE],
+};
+const GROUP_FIELDS: Known = Known {
+    one_of: &[NAME],
+    all_of: &[ID, MEMBERS],
+};
+const EXPORT_FIELDS: Known = Known {
+    one_of: &[],
+    all_of: &[&["format", "version", "bots", "groups"]],
+};
 
 const ID: &[&str] = &["export_id", "exportId", "id"];
 const NAME: &[&str] = &["name", "title"];
+const MEMBERS: &[&str] = &["members", "member_ids", "memberIds", "bot_ids", "botIds", "bots"];
 const TITLE: &[&str] = &["title", "role"];
 const DESCRIPTION: &[&str] = &["description", "summary", "purpose"];
 const INSTRUCTIONS: &[&str] = &[
@@ -55,7 +78,7 @@ const SUMMARY: &[&str] = &["description", "summary"];
 const STEPS: &[&str] = &["instructions", "steps", "body", "content", "text"];
 const TASK: &[&str] = &["instruction", "prompt", "instructions", "task"];
 const TRIGGER: &[&str] = &["trigger"];
-const CRON: &[&str] = &["schedule_cron", "cron", "cronExpression"];
+const CRON: &[&str] = &["schedule_cron", "cron", "cronExpression", "expression"];
 const SAID: &[&str] = &["schedule_text", "schedule", "when"];
 const TIMEZONE: &[&str] = &["timezone", "timeZone", "tz"];
 const DETAILS: &[&str] = &["trigger_details", "triggerDetails", "details"];
@@ -64,7 +87,13 @@ const STATE: &[&str] = &["enabled", "active", "paused", "status"];
 
 /// Whether a text begins like an export or a bot, even when the rest of it is broken.
 pub fn looks_like_one(text: &str) -> bool {
-    let start: String = text.chars().take(2_000).filter(|char| !char.is_whitespace()).collect();
+    // Only this one, and not the next...
+    let end = ["\n{", "\n```"].iter().filter_map(|next| text.find(next)).min();
+    let start: String = text[..end.unwrap_or(text.len())]
+        .chars()
+        .take(2_000)
+        .filter(|char| !char.is_whitespace())
+        .collect();
     let own = [
         "export_id",
         "bots",
@@ -102,6 +131,14 @@ pub fn is_bot(value: &Value) -> bool {
     value.get("name").is_some() && own.iter().any(|field| value.get(field).is_some())
 }
 
+/// What else is in an export, by name.
+pub fn others(export: &Value) -> Vec<String> {
+    export
+        .as_object()
+        .map(|export| unknown(export, &EXPORT_FIELDS))
+        .unwrap_or_default()
+}
+
 pub fn bots(export: &Value) -> impl Iterator<Item = Bot> {
     items(export.get("bots"))
         .into_iter()
@@ -115,9 +152,10 @@ pub fn groups(export: &Value) -> impl Iterator<Item = Group> {
         Group {
             id: first(&group, ID),
             name: first(&group, NAME),
+            unknown: unknown(&group, &GROUP_FIELDS),
             members: named(
                 &group,
-                &["members", "member_ids", "memberIds", "bot_ids", "botIds", "bots"],
+                MEMBERS,
                 &["export_id", "exportId", "bot_id", "botId", "id", "name"],
             ),
         }
@@ -148,13 +186,13 @@ fn bot(name: Option<&str>, value: &Value) -> Bot {
                     name: first(skill, NAME),
                     description: first(skill, SUMMARY),
                     steps: every(skill, STEPS).join("\n\n"),
-                    unknown: unknown(skill, SKILL_FIELDS),
+                    unknown: unknown(skill, &SKILL_FIELDS),
                 }
             })
             .collect(),
         routines: items(bot.get("routines"))
             .into_iter()
-            .map(|(name, value)| routine(&fields(name, value)))
+            .map(|(name, value)| routine(fields(name, value)))
             .collect(),
         apps: APPS
             .iter()
@@ -169,21 +207,39 @@ fn bot(name: Option<&str>, value: &Value) -> Bot {
             })
             .collect(),
         files: named(bot, FILES, &["path", "name", "archive_path"]),
-        unknown: unknown(bot, BOT_FIELDS),
+        unknown: unknown(bot, &BOT_FIELDS),
     }
 }
 
-fn routine(routine: &Fields) -> Routine {
+fn routine(mut routine: Fields) -> Routine {
+    // Some say it all in one place...
+    for part in ["trigger", "schedule"] {
+        let Some(Value::Object(inside)) = routine.get(part).cloned() else {
+            continue;
+        };
+
+        routine.remove(part);
+
+        for (name, value) in inside {
+            let name = if name == "type" || name == "kind" {
+                "trigger".to_owned()
+            } else {
+                name
+            };
+            routine.entry(name).or_insert(value);
+        }
+    }
+
     Routine {
-        name: first(routine, NAME),
-        instruction: every(routine, TASK).join("\n\n"),
-        trigger: first(routine, TRIGGER).to_lowercase(),
-        cron: first(routine, CRON),
-        said: first(routine, SAID),
-        timezone: first(routine, TIMEZONE),
-        skills: named(routine, SKILLS, &["name"]),
-        details: first(routine, DETAILS),
-        unknown: unknown(routine, ROUTINE_FIELDS),
+        name: first(&routine, NAME),
+        instruction: every(&routine, TASK).join("\n\n"),
+        trigger: first(&routine, TRIGGER).to_lowercase(),
+        cron: first(&routine, CRON),
+        said: first(&routine, SAID),
+        timezone: first(&routine, TIMEZONE),
+        skills: named(&routine, SKILLS, &["name"]),
+        details: first(&routine, DETAILS),
+        unknown: unknown(&routine, &ROUTINE_FIELDS),
     }
 }
 
@@ -291,11 +347,23 @@ fn every(fields: &Fields, names: &[&str]) -> Vec<String> {
     names.iter().filter_map(|name| words(fields.get(*name)?)).collect()
 }
 
-/// The names of the fields that say something and that nothing here reads.
-fn unknown(fields: &Fields, known: &[&[&str]]) -> Vec<String> {
+/// The names of the fields that say something and that nothing here uses.
+fn unknown(fields: &Fields, known: &Known) -> Vec<String> {
+    let used = known.one_of.iter().filter_map(|names| {
+        let first = names.iter().find(|name| fields.get(**name).and_then(words).is_some())?;
+
+        Some((names, first))
+    });
+    let is_repeated = |name: &str| {
+        used.clone()
+            .any(|(names, first)| name == *first || names.contains(&name) && fields.get(name) == fields.get(*first))
+    };
+
     fields
         .iter()
-        .filter(|(name, value)| !is_empty(value) && !known.iter().any(|names| names.contains(&name.as_str())))
+        .filter(|(name, value)| {
+            !is_empty(value) && !is_repeated(name) && !known.all_of.iter().any(|names| names.contains(&name.as_str()))
+        })
         .map(|(name, _)| name.clone())
         .collect()
 }

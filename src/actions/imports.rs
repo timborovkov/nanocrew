@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
+use laravel::cache;
 use laravel::db;
+use laravel::prelude::*;
 use laravel::task;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, Semaphore};
 
@@ -14,10 +16,19 @@ use crate::models::{Color, Group, Nano, User};
 use crate::services::feed::Feed;
 use crate::services::imports::{self, File, Found, NewBot, NewGroup, NewRoutine, NewSkill, free_name};
 
+/// What was said about a nano when it was made, in case the answer got lost.
+#[derive(Deserialize, Serialize)]
+struct Earlier {
+    ticked: Vec<String>,
+    to_do: Vec<String>,
+}
+
 const NOT_THERE: &str = "You’re not in this space any more.";
 
 /// How many characters a routine's instruction can have, with the skills it uses.
 const MAX_INSTRUCTION: usize = 10_000;
+
+const ALREADY: &str = "It was here already, so nothing was added or taken away this time.";
 
 const READ_ROUTINES: &str =
     "Read its routines and turn on those you want. Turn them off in the other app first, or they run twice.";
@@ -94,8 +105,8 @@ pub async fn preview(space_id: u64, found: Found) -> laravel::Result<Preview> {
 
 /// Make nanos of what someone chose, by the IDs in `chosen`. One that fails doesn't stop the others.
 ///
-/// Every routine is paused, and nothing is connected. With the same `key`, whatever is there already stays
-/// as it is, and only what's missing is added.
+/// Every routine is paused, and nothing is connected. With the same `key`, a nano that's there already stays
+/// as it is, and the answer is the one from the first time.
 pub async fn make(
     user: &User,
     space_id: u64,
@@ -201,28 +212,34 @@ async fn make_one(
             return Ok(Err(NOT_THERE));
         }
 
-        let mut to_do = bot.to_do.clone();
+        let ticked = ticked(bot, chosen);
+        let answer = format!("import-{conversation_id}");
         let made_before = Nano::query()
             .filter(Nano::conversation_id.eq(conversation_id))
             .first()
             .await?;
 
-        let nano = match made_before {
-            // The answer to an earlier try got lost, or they want more of it...
-            Some(nano) => nano,
-            None => {
-                let (color, glyph) = look(index);
-                let profile = Profile {
-                    name: bot.name.clone(),
-                    role: bot.role.clone(),
-                    job: bot.job.clone(),
-                    color,
-                    glyph,
-                };
+        // Its owner may have changed it since, so nothing is added to it...
+        if let Some(nano) = made_before {
+            let to_do = match cache::get::<Earlier>(&answer).await? {
+                Some(earlier) if earlier.ticked == ticked => earlier.to_do,
+                Some(earlier) => [vec![ALREADY.to_owned()], earlier.to_do].concat(),
+                None => vec![ALREADY.to_owned()],
+            };
 
-                nanos::hire_into(user, space_id, profile, conversation_id).await?
-            }
+            return Ok(Ok((nano, to_do)));
+        }
+
+        let (color, glyph) = look(index);
+        let profile = Profile {
+            name: bot.name.clone(),
+            role: bot.role.clone(),
+            job: bot.job.clone(),
+            color,
+            glyph,
         };
+        let nano = nanos::hire_into(user, space_id, profile, conversation_id).await?;
+        let mut to_do = bot.to_do.clone();
         let texts: Vec<&str> = bot
             .memories
             .iter()
@@ -270,9 +287,26 @@ async fn make_one(
         let mut said = HashSet::new();
         to_do.retain(|task| said.insert(task.clone()));
 
-        Ok(Ok((nano, to_do)))
+        let earlier = Earlier { ticked, to_do };
+        cache::put(&answer, &earlier, 1.day()).await?;
+
+        Ok(Ok((nano, earlier.to_do)))
     })
     .await
+}
+
+/// The parts of a bot that come over.
+fn ticked(bot: &NewBot, chosen: &HashSet<String>) -> Vec<String> {
+    let memories = bot.memories.iter().map(|memory| &memory.id);
+    let skills = bot.skills.iter().map(|skill| &skill.id);
+    let routines = bot.routines.iter().map(|routine| &routine.id);
+
+    memories
+        .chain(skills)
+        .chain(routines)
+        .filter(|id| chosen.contains(*id))
+        .cloned()
+        .collect()
 }
 
 /// Add a skill for this nano alone, and return what it's called. One that's there already with the same
@@ -313,8 +347,7 @@ async fn bring_skill(user: &User, nano: &Nano, skill: &NewSkill) -> laravel::Res
     )
 }
 
-/// Add a routine, paused, unless it's there from an earlier try. Returns what's left to do for it, or why it
-/// couldn't be added.
+/// Add a routine, paused. Returns what's left to do for it, or why it couldn't be added.
 async fn bring_routine(
     user: &User,
     nano: &Nano,
@@ -351,15 +384,6 @@ async fn bring_routine(
     if !missing.is_empty() {
         let missing: Vec<&str> = missing.into_iter().map(String::as_str).collect();
         to_do.push(format!("It used skills that didn’t come over: {}.", missing.join(", ")));
-    }
-
-    let there = routines::of(nano.id).await?;
-
-    if there
-        .iter()
-        .any(|known| known.name == routine.name && known.instruction == *instruction)
-    {
-        return Ok(Ok(to_do));
     }
 
     Ok(

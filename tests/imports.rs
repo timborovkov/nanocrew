@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use app::actions::{groups, nanos, routines, skills};
+use app::actions::{groups, memories, nanos, routines, skills};
 use app::models::{Group, Memory, Nano, Routine, Run, Skill, User};
 use app::testing::{join, space_of};
 use flate2::Compression;
@@ -234,11 +234,6 @@ async fn trying_again_makes_nothing_twice(app: Application) -> laravel::Result<(
     let page = Page::open(&app, &user, two_bots().to_string());
     let preview = page.preview().await;
 
-    let memories = (0..2)
-        .filter_map(|bot| preview["bots"][bot]["memories"].as_array())
-        .map(|list| list.len() as u64)
-        .sum::<u64>();
-
     // As if the connection got lost after the first one...
     page.store(&preview, &["b0", "b0.s0"].map(str::to_owned))
         .await
@@ -253,11 +248,13 @@ async fn trying_again_makes_nothing_twice(app: Application) -> laravel::Result<(
     assert_eq!(nanos_of(&user).await?.len(), 2);
     assert_eq!(Skill::query().count().await?, 1);
     assert_eq!(Group::query().count().await?, 1);
-    // What wasn't ticked the first time came along later...
+    // Only what was ticked the first time is there, and it says so...
+    let last: Value = page.store(&preview, &all_of(&preview)).await.assert_ok().json();
     assert_eq!(
-        (Memory::query().count().await?, Routine::query().count().await?),
-        (memories, 4)
+        last["nanos"][0]["to_do"][0],
+        "It was here already, so nothing was added or taken away this time."
     );
+    assert_eq!(Routine::query().count().await?, 0);
 
     // The same file later says what's there, and makes new ones only if they're picked...
     assert_eq!(page.preview().await["already"], json!(["b0", "b1"]));
@@ -365,6 +362,36 @@ async fn only_people_of_a_space_import_into_it(app: Application) -> laravel::Res
     mine.store(&preview, &["b1".to_owned()]).await.assert_ok();
     let creators: Vec<_> = nanos_of(&user).await?.iter().map(|nano| nano.creator_id).collect();
     assert_eq!(creators, [stranger.id, user.id]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn trying_again_leaves_what_its_owner_changed(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let routine = |cron: &str| json!({ "name": "Check mail", "instruction": "Go", "schedule_cron": cron });
+    let bots = json!({ "bots": [{
+        "name": "Ann",
+        "memories": ["Likes tea."],
+        "routines": [routine("0 8 * * *"), routine("0 17 * * *")],
+    }] });
+    let page = Page::open(&app, &user, bots.to_string());
+    let preview = page.preview().await;
+    let first: Value = page.store(&preview, &all_of(&preview)).await.assert_ok().json();
+
+    // Two that only start at other times are two...
+    assert_eq!(Routine::query().count().await?, 2);
+
+    let memory = Memory::query().first_or_fail().await?;
+    memories::correct(&memory, &user, None, "Likes coffee.").await?;
+    let again: Value = page.store(&preview, &all_of(&preview)).await.assert_ok().json();
+
+    assert_eq!(first, again);
+    assert_eq!(Memory::query().first_or_fail().await?.text, "Likes coffee.");
+    assert_eq!(
+        (Memory::query().count().await?, Routine::query().count().await?),
+        (1, 2)
+    );
 
     Ok(())
 }

@@ -47,12 +47,13 @@ pub struct Group {
     pub id: String,
     pub name: String,
     pub members: Vec<String>,
+    pub unknown: Vec<String>,
 }
 
 impl Bot {
-    /// Whether two of them are parts of one, because it was too long for one file.
-    pub fn is_part_of(&self, other: &Self) -> bool {
-        !self.id.is_empty() && self.id == other.id && self.name.to_lowercase() == other.name.to_lowercase()
+    /// The same for all parts of one, because it was too long for one file.
+    pub fn whole(&self) -> Option<(String, String)> {
+        (!self.id.is_empty()).then(|| (self.id.clone(), self.name.to_lowercase()))
     }
 
     pub fn add(&mut self, part: Self) {

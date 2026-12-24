@@ -137,21 +137,15 @@ pub async fn save(
     Ok(saved)
 }
 
-/// Give a nano memories from another app, for its owner to read. Returns how many had no room. Those it has
-/// already stay as they are.
+/// Give a new nano memories from another app, for its owner to read. Returns how many had no room.
 pub async fn bring(nano: &Nano, person: impl Into<Person>, texts: &[&str]) -> laravel::Result<usize> {
     let person = person.into();
 
     let left_out = db::transaction(async |_tx| {
-        let there = own(nano).await?;
-        let mut room = MAX_CHARS.saturating_sub(chars(&there));
+        let mut room = MAX_CHARS.saturating_sub(chars(&own(nano).await?));
         let mut left_out = 0;
 
         for text in texts {
-            if there.iter().any(|memory| memory.text == *text) {
-                continue;
-            }
-
             let Some(rest) = room.checked_sub(text.chars().count()) else {
                 left_out += 1;
 

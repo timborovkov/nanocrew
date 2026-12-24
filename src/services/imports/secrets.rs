@@ -50,7 +50,7 @@ static IN_ADDRESSES: LazyLock<Regex> = LazyLock::new(|| {
 static SAID: LazyLock<Regex> = LazyLock::new(|| {
     let pattern = r"(?xi)
         (?:
-            (?<open>\b[\w-]*(?:password|passwort|kennwort|passwd|passphrase|passcode|pwd)|\bpass|\bpin(?:[\ ]code)?)
+            (?<open>\b[\w-]*(?:password|passwort|kennwort|passwd|passphrase|passcode|pwd)|(?<short>\bpass|\bpin(?:[\ ]code)?))
             | \b[\w-]*(?:password|secret|token|(?:api|access|auth|private|secret|signing|encryption|service)[\ _-]?key
                 | credential|cookie|authorization)s?
         )
@@ -59,7 +59,7 @@ static SAID: LazyLock<Regex> = LazyLock::new(|| {
         (?<sign>
             (?<set>[^\S\n]*(?:=>|->|[:=：＝])[^\S\n]*)
             | [^\S\n]+is[:\s]+
-            | (?<beside>[^\S\n]*(?:[:=：＝][*_]*[^\S\n]*)?(?:\n[\s*_>-]{0,40}|\|[^\S\n]+))
+            | (?<beside>[^\S\n]*(?:[:=：＝][*_]*[^\S\n]*)?(?:\n(?:[^\S\n]|[*_>-]){0,40}|\|[^\S\n]+))
             | (?<space>[^\S\n]+)
         )
         [*_]*
@@ -111,6 +111,8 @@ pub fn leave_out(text: &mut String) -> usize {
             ["password", "value", "user"]
                 .iter()
                 .filter_map(|name| address.name(name))
+                // The user and group a program runs as...
+                .filter(|value| address.name("user").is_none() || has_letters(value.as_str()))
                 .filter(|value| !is_placeholder(value.as_str()))
                 .map(|value| value.range()),
         );
@@ -172,13 +174,15 @@ fn said(text: &str) -> Vec<Range<usize>> {
 
     while let Some(one) = SAID.captures_at(text, at) {
         let is_password = one.name("open").is_some();
+        // These are ordinary words too...
+        let is_short = one.name("short").is_some();
         let is_set = one.name("set").is_some();
-        let is_beside = one.name("beside").is_some();
+        let is_equal = one.name("set").is_some_and(|sign| sign.as_str().contains(['=', '＝']));
         let quoted = ["double", "single", "tick"].iter().find_map(|name| one.name(name));
         let sign = one.name("sign").map_or(one.get_match().end(), |sign| sign.end());
 
         let value = if let Some(quoted) = quoted {
-            let is_one = is_password && (is_set || is_beside) || is_mixed(quoted.as_str());
+            let is_one = is_password && is_set && !is_short || is_mixed(quoted.as_str());
 
             is_one.then(|| quoted.range())
         } else {
@@ -189,16 +193,16 @@ fn said(text: &str) -> Vec<Range<usize>> {
                 let whole = bare.start()..bare.start() + word.len();
                 let rest = rest_of_line(&text[bare.end()..]);
                 let is_alone = rest.trim_matches([' ', '\t', '|', '*', '_', '.']).is_empty();
-                let is_next_cell = is_beside && rest.trim_start().starts_with('|');
                 let has_number = word.chars().any(|char| char.is_ascii_digit());
 
                 if word.is_empty() {
                     None
                 } else if one.name("space").is_some() {
-                    let long_enough = is_password || word.len() >= 12;
+                    // The names of models and versions have dashes...
+                    let long_enough = is_password || word.len() >= 12 && !word.contains('-');
 
                     (has_number && long_enough && is_mixed(word)).then_some(whole)
-                } else if is_password && is_set {
+                } else if is_password && is_set && !is_short {
                     if is_mixed(word) || is_alone {
                         Some(whole)
                     } else {
@@ -207,12 +211,8 @@ fn said(text: &str) -> Vec<Range<usize>> {
                     }
                 } else if is_password && word.chars().all(|char| char.is_ascii_digit()) {
                     (word.len() >= 4).then_some(whole)
-                } else if is_beside {
-                    let is_one = is_mixed(word) || is_password && has_letters(word) && (is_alone || is_next_cell);
-
-                    is_one.then_some(whole)
                 } else {
-                    let is_one = is_mixed(word) || is_set && is_alone && has_letters(word) && word.len() >= 8;
+                    let is_one = is_mixed(word) || is_equal && is_alone && has_letters(word) && word.len() >= 8;
 
                     is_one.then_some(whole)
                 }
@@ -420,7 +420,7 @@ mod tests {
             ("- **Password**\n  hunter2", "- **Password**\n  [left out]"),
             ("| Password | hunter2 |", "| Password | [left out] |"),
             ("Kennwort: Sonne", "Kennwort: [left out]"),
-            ("pass: hunter", "pass: [left out]"),
+            ("pass: hunter2", "pass: [left out]"),
             ("password token: abcdef12", "password token: [left out]"),
             ("credentials: ann:Hunter22x", "credentials: [left out]"),
             (
@@ -465,6 +465,16 @@ mod tests {
             "password: your password here",
             "Ask for a password, then go on.",
             "Tokens\n\nCount them first.",
+            "First pass: check spelling and grammar.",
+            "Second pass: tighten it",
+            "- Username\n- Password\n- Email\n- Phone",
+            "| Name | Password | Email |",
+            "Never share your password\n\nTone\nBe brief",
+            "Never share your password\n\nTeam2 decides",
+            "Max tokens: unlimited",
+            "Authorization: required",
+            "Use the token gpt-4-turbo-128k for it",
+            "docker run -u 1000:1000",
             "Projects/Shop2024/Reports/Quarter3/Final/Old",
             "Call +49 30 1234567 or order 4111 1111 1111 1112.",
         ] {

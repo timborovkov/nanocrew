@@ -1,8 +1,10 @@
 //! Gets the JSON out of whatever someone sent: files, a .zip of them, or a bot's reply with text around it.
 
+use std::time::Instant;
+
 use serde_json::Value;
 
-use super::{File, Skipped, grok_bot};
+use super::{File, Skipped, TOO_SLOW, grok_bot};
 use crate::services::zip::{Zip, is_zip};
 
 /// How much text one import can have, so reading it never takes long.
@@ -26,7 +28,7 @@ pub struct Documents {
     pub skipped: Vec<Skipped>,
 }
 
-pub fn read(files: &[File]) -> Result<Documents, &'static str> {
+pub fn read(files: &[File], until: Instant) -> Result<Documents, &'static str> {
     let mut documents = Documents::default();
     let mut room = MAX_BYTES;
 
@@ -41,6 +43,10 @@ pub fn read(files: &[File]) -> Result<Documents, &'static str> {
         let zip = Zip::open(&file.bytes)?;
 
         for entry in zip.entries().iter().filter(|entry| is_ours(&entry.path)) {
+            if Instant::now() > until {
+                return Err(TOO_SLOW);
+            }
+
             match zip.read(entry, &mut room) {
                 Ok(bytes) => documents.add(&entry.path, &bytes),
                 Err(_) if room == 0 => return Err(NO_ROOM),
@@ -68,16 +74,10 @@ impl Documents {
     }
 
     fn skip(&mut self, name: &str, reason: &'static str) {
-        if !self
-            .skipped
-            .iter()
-            .any(|file| file.name == name && file.reason == reason)
-        {
-            self.skipped.push(Skipped {
-                name: name.to_owned(),
-                reason,
-            });
-        }
+        self.skipped.push(Skipped {
+            name: name.to_owned(),
+            reason,
+        });
     }
 }
 
@@ -101,7 +101,7 @@ fn decode(bytes: &[u8]) -> Option<String> {
 }
 
 /// The exports in a text, whatever is around them, and what's wrong with the rest of it. After a broken one
-/// nothing else is read, because its parts could be mistaken for all there is.
+/// only what's in another block of code is read, because its parts could be mistaken for all there is.
 fn find(text: &str) -> (Vec<Value>, Option<&'static str>) {
     let found = scan(text);
 
@@ -121,6 +121,7 @@ fn scan(text: &str) -> (Vec<Value>, Option<&'static str>) {
     let mut found = Vec::new();
     let mut tries = 0;
     let mut at = 0;
+    let mut problem = None;
 
     while let Some(start) = text[at..].find(['{', '[']).map(|next| at + next) {
         at = start + 1;
@@ -130,7 +131,7 @@ fn scan(text: &str) -> (Vec<Value>, Option<&'static str>) {
         }
 
         if tries == MAX_TRIES {
-            return (found, Some(CLUTTERED));
+            return (found, problem.or(Some(CLUTTERED)));
         }
 
         let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
@@ -144,12 +145,19 @@ fn scan(text: &str) -> (Vec<Value>, Option<&'static str>) {
                     Err(reason) => return (found, Some(reason)),
                 }
             }
-            _ if grok_bot::looks_like_one(&text[start..]) => return (found, Some(CUT_OFF)),
+            _ if grok_bot::looks_like_one(&text[start..]) => {
+                problem = Some(CUT_OFF);
+
+                match text[start..].find("\n```") {
+                    Some(end) => at = start + end,
+                    None => break,
+                }
+            }
             _ => tries += 1,
         }
     }
 
-    (found, None)
+    (found, problem)
 }
 
 /// Whether what starts here can be an object or a list of them, and not just a bracket in a sentence.

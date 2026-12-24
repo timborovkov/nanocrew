@@ -29,5 +29,5 @@ After the import you get a list of what's left to do. It's only shown then, so c
 - **Nothing starts by itself.** Every routine is paused, no app is connected, and no rule or setting changes. Turn a routine off in the other app before you turn it on here, or it runs twice.
 - **Nothing goes missing without a word.** Under **Stays behind** you see what was too long, too much, or something Nanocrew doesn't know.
 - **Keys and passwords are left out.** Nanocrew finds them by how they look, tells you where one was, and never shows it. It can't know every kind, so look for yourself as well.
-- **If the connection breaks,** press Import again on the same page. What's there already isn't made twice, and only what's missing is added. If you choose the same file later, bots that are here already start out unticked.
+- **If the connection breaks,** press Import again on the same page. Bots that didn't make it come over then. A nano that's there already stays as it is, also if you ticked something else since. If you choose the same file later, bots that are here already start out unticked.
 - **If one bot fails,** the others still come over, and you see why.

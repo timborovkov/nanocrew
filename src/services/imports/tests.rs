@@ -316,7 +316,7 @@ fn keys_outside_of_the_bots_are_named_too() {
     let found = try_read(&[file("a.json", text), file(&key, "nothing")]).expect("an import");
 
     assert!(!json!(found).to_string().contains(&key));
-    assert_eq!(found.secrets, ["the name of a file", "the name of a group"]);
+    assert_eq!(found.secrets, ["the name of a group", "the name of a file"]);
     assert!(found.bots[0].secrets.is_empty());
 }
 
@@ -339,9 +339,14 @@ fn no_file_takes_long_or_comes_to_much() {
     let names: Vec<_> = (0..100)
         .map(|number| json!({ "name": format!("{number}{}", "É".repeat(5_000)) }))
         .collect();
+    let one_id: Vec<_> = (0..99)
+        .map(|number| json!({ "id": 1, "name": format!("{number}{}", "É".repeat(5_000)) }))
+        .chain(vec![json!({ "id": 1, "name": "Ann" }); 10_000])
+        .collect();
     let started = Instant::now();
 
     for text in [
+        json!({ "bots": one_id }),
         json!({ "bots": names, "groups": [{ "name": "a", "members": many }] }),
         json!({ "bots": [part], "groups": vec![json!({ "name": "a", "members": ["Ann"] }); 100] }),
         json!({ "bots": vec![part; 10_000] }),
@@ -366,4 +371,56 @@ fn no_file_takes_long_or_comes_to_much() {
     }
 
     assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+}
+
+#[test]
+fn thousands_of_files_are_counted() {
+    let files: Vec<_> = (0..60_000).map(|number| file(&format!("{number}.json"), "x")).collect();
+    let started = Instant::now();
+    assert_eq!(try_read(&files).err(), Some(NOTHING));
+
+    let whole = file("ann.json", export(json!([{ "name": "Ann" }])));
+    let found = try_read(&files.into_iter().chain([whole]).collect::<Vec<_>>()).expect("an import");
+    assert_eq!((found.skipped.len(), &*found.skipped[50].name), (51, "59950 more"));
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}
+
+#[test]
+fn names_what_it_has_no_use_for() {
+    let text = json!({
+        "bots": [{ "name": "Ann", "title": "Cook", "role": "Host" }],
+        "groups": [{ "name": "G".repeat(61), "topic": "Food" }],
+        "shared_memories": ["Tea"],
+    });
+    let found = read_text(text.to_string());
+    let skipped: Vec<_> = found
+        .skipped
+        .iter()
+        .map(|file| file.name.chars().take(15).collect::<String>())
+        .collect();
+
+    assert_eq!(found.bots[0].left_out, ["What Nanocrew doesn’t know: role."]);
+    assert_eq!(skipped, ["the name of a g", "shared_memories", "topic of the gr"]);
+}
+
+#[test]
+fn reads_a_trigger_with_everything_inside() {
+    let found = read_text(export(json!([{ "name": "Ann", "routines": [
+        { "name": "Daily", "instruction": "Go", "trigger": { "type": "schedule", "cron": "0 8 * * *" } },
+    ] }])));
+    let routine = &found.bots[0].routines[0];
+
+    assert_eq!((routine.when.len(), routine.to_do.len()), (1, 0));
+}
+
+#[test]
+fn text_before_an_export_does_not_break_it() {
+    let ann = export(json!([{ "name": "Ann" }]));
+    let example = format!("I used this form: {{\"name\": ...}}\n{ann}");
+    let blocks = format!("```json\n{}\n```\n\n```json\n{ann}\n```", &ann[..ann.len() - 4]);
+
+    assert!(read_text(example).skipped.is_empty());
+
+    let found = read_text(blocks);
+    assert_eq!((found.bots.len(), found.skipped.len()), (1, 1));
 }

@@ -57,7 +57,7 @@ pub struct File {
     pub bytes: Vec<u8>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Eq, Hash, PartialEq, Serialize)]
 pub struct Skipped {
     pub name: String,
     pub reason: &'static str,
@@ -144,20 +144,37 @@ impl Found {
 
 /// Read everything someone sent, or say what's wrong with it. Times are in their timezone.
 pub fn read(files: &[File], zone: &TimeZone, now: Timestamp) -> Result<Found, &'static str> {
-    let documents = documents::read(files)?;
+    let until = Instant::now() + MAX_TIME;
+    let documents = documents::read(files, until)?;
+    let mut parts: HashMap<(String, String), usize> = HashMap::new();
+    let mut others = Vec::new();
     let mut bots: Vec<raw::Bot> = Vec::new();
     let mut groups: Vec<raw::Group> = Vec::new();
 
     for export in &documents.exports {
         for bot in grok_bot::bots(export) {
-            match bots.iter().position(|known| bot.is_part_of(known)) {
-                Some(known) => bots[known].add(bot),
+            let whole = bot.whole();
+
+            match whole.as_ref().and_then(|whole| parts.get(whole)) {
+                Some(known) => bots[*known].add(bot),
                 None if bots.len() == MAX_BOTS => return Err(TOO_MANY),
-                None => bots.push(bot),
+                None => {
+                    parts.extend(whole.map(|whole| (whole, bots.len())));
+                    bots.push(bot);
+                }
             }
         }
 
+        others.extend(grok_bot::others(export));
+
         for group in grok_bot::groups(export) {
+            others.extend(
+                group
+                    .unknown
+                    .iter()
+                    .map(|field| format!("{field} of the group “{}”", group.name)),
+            );
+
             // Each part of an export may list them all again...
             match groups
                 .iter()
@@ -179,9 +196,20 @@ pub fn read(files: &[File], zone: &TimeZone, now: Timestamp) -> Result<Found, &'
             .unwrap_or(NOTHING));
     }
 
-    let mut cleaner = Cleaner::new();
-    let skipped = skipped(documents.skipped, &mut cleaner);
+    let mut cleaner = Cleaner::new(until);
     let groups = place(&groups, &bots, &mut cleaner);
+    let long = std::mem::take(&mut cleaner.cut).into_iter().map(|name| Skipped {
+        name,
+        reason: "It’s too long, so its end is missing.",
+    });
+    let others = others.into_iter().map(|name| Skipped {
+        name,
+        reason: "Nanocrew doesn’t know what this is.",
+    });
+    let skipped = skipped(
+        documents.skipped.into_iter().chain(long).chain(others).collect(),
+        &mut cleaner,
+    );
     let secrets = std::mem::take(&mut cleaner.secrets);
     let bots = bots
         .into_iter()
@@ -202,8 +230,9 @@ pub fn read(files: &[File], zone: &TimeZone, now: Timestamp) -> Result<Found, &'
     })
 }
 
-/// The files that couldn't be read, with a count of those there's no room for.
-fn skipped(mut files: Vec<Skipped>, cleaner: &mut Cleaner) -> Vec<Skipped> {
+/// The files and other things that couldn't be read, with a count of those there's no room for.
+fn skipped(files: Vec<Skipped>, cleaner: &mut Cleaner) -> Vec<Skipped> {
+    let mut files = distinct(files);
     let more = files.len().saturating_sub(MAX_SKIPPED);
     files.truncate(MAX_SKIPPED);
 
@@ -213,8 +242,8 @@ fn skipped(mut files: Vec<Skipped>, cleaner: &mut Cleaner) -> Vec<Skipped> {
 
     if more > 0 {
         files.push(Skipped {
-            name: format!("{more} more files"),
-            reason: "They couldn’t be read either.",
+            name: format!("{more} more"),
+            reason: "They were left out too.",
         });
     }
 
@@ -233,12 +262,12 @@ struct Cleaner {
 }
 
 impl Cleaner {
-    fn new() -> Self {
+    fn new(until: Instant) -> Self {
         Self {
             had_hidden: false,
             secrets: Vec::new(),
             cut: Vec::new(),
-            until: Instant::now() + MAX_TIME,
+            until,
             is_late: false,
         }
     }
@@ -637,7 +666,7 @@ fn place(groups: &[raw::Group], bots: &[raw::Bot], cleaner: &mut Cleaner) -> Vec
                 }
             }
 
-            let name = line(&cleaner.clean(&group.name, "the name of a group"), MAX_NAME);
+            let name = cleaner.line(&group.name, "the name of a group", MAX_NAME);
 
             NewGroup {
                 id: format!("g{index}"),
