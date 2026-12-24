@@ -282,6 +282,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Put logic in `lib/` with a `bun test` beside it.
 - Many people open Nanocrew on a plain http address, where browsers have no `crypto.subtle`, `randomUUID` or clipboard. Try anything new there too, not only on localhost. Going back after someone else logged in is kept apart by `encrypt_history` where browsers can encrypt, and by `lib/goingBack.ts` everywhere else.
 - `public/sw.js` caches nothing, so nobody sees an old version or someone else's things. It must work with pages of any version, because it takes over at once. Pages for people with only a link (`/p`) don't get it, nor the manifest.
+- What a phone shares stays with `public/sw.js` until `lib/share.ts` says that it's in a chat or not wanted, because any visit after a deploy loads the whole page. It's only for whoever was signed in when it came (`sharesAreFor`), and it adds to what waits, up to a limit.
 - A page that follows the feed gets nothing any more after a deploy. `lib/updates.ts` loads a chat again when nothing is going on in it, and only says so on other pages, so never reload one yourself.
 - What covers a page on a phone has a `BackCloses`, so Android's Back closes that first. [DESIGN.md](DESIGN.md#layouts) says how to stay clear of a notch and the keyboard.
 - A refused save goes to its visit's `onError` or its form's `errors`, never to the page's `errors` prop. Saves that happen by themselves use `inBackground` and `inTurn` from `lib/saves.ts`.

@@ -2,7 +2,7 @@ import { router } from '@inertiajs/react';
 
 import { forgetDrafts } from '@/lib/drafts';
 import { keep, kept } from '@/lib/kept';
-import { forgetShared } from '@/lib/share';
+import { sharesAreFor } from '@/lib/share';
 
 /**
  * In the browser: whoever the server last answered, in any tab. Empty for a guest.
@@ -59,9 +59,7 @@ export function guardGoingBack(): boolean {
     if (first !== undefined) {
         shown = first;
 
-        if (mayBeAnother(first, theirs())) {
-            forgetShared();
-        }
+        sharesAreFor(first);
 
         if (!wentBack && isNewHere(first, theirs())) {
             router.clearHistory();
@@ -89,9 +87,7 @@ export function guardGoingBack(): boolean {
             return;
         }
 
-        if (mayBeAnother(person, theirs())) {
-            forgetShared();
-        }
+        sharesAreFor(person);
 
         if (isNewHere(person, theirs())) {
             page.clearHistory = true;
@@ -102,11 +98,6 @@ export function guardGoingBack(): boolean {
     });
     router.on('navigate', ({ detail: { page } }) => {
         shown = personOf(page);
-
-        if (shown === '') {
-            // Something may have been shared while they were signing out...
-            forgetShared();
-        }
     });
 
     // Another tab heard about someone else. Only the server knows if that's still so, and asking it
@@ -150,11 +141,6 @@ export function isNewHere(person: string, theirs: string | null): boolean {
     return person !== '' && Boolean(theirs) && person !== theirs;
 }
 
-/** Whether what was shared may be for someone else by now. Who shared it isn't known once they're out. */
-export function mayBeAnother(person: string, theirs: string | null): boolean {
-    return person === '' || isNewHere(person, theirs);
-}
-
 /** Nobody in particular, for a page that's the same for everyone. */
 function personOf(page: unknown): string | undefined {
     const id = (page as { props?: { userId?: number | null } } | undefined)?.props?.userId;
@@ -173,11 +159,6 @@ function isOldCopy(first: string | undefined): boolean {
     const hasEntry = Boolean((window.history.state as { page?: unknown } | null)?.page);
 
     return !hasEntry && Boolean(first) && first !== lastPerson();
-}
-
-/** Whether the page on screen is someone's, and not one for a guest. */
-export function isSignedIn(): boolean {
-    return Boolean(shown);
 }
 
 function askAgain(): void {

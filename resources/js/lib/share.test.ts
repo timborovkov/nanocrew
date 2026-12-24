@@ -1,64 +1,269 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 
-import { FILES_GONE, readDraft, changeDraft, forgetDrafts } from '@/lib/drafts';
-import { claim, fill, forgetShared, readShared, receive, takeShared } from '@/lib/share';
+import { fakeBrowser } from '@/lib/browser.fake';
+import { mayReload } from '@/lib/busy';
+import { changeDraft, FILES_GONE, forgetDrafts, readDraft } from '@/lib/drafts';
+import { fill, leave } from '@/lib/message';
+import {
+    chooseAgain,
+    chooseChat,
+    drop,
+    handOver,
+    isSharing,
+    lookForShares,
+    readSharing,
+    receive,
+    resumeSharing,
+    sharesAreFor,
+    takeFor,
+    taker,
+} from '@/lib/share';
 
-afterEach(forgetDrafts);
+let browser: ReturnType<typeof fakeBrowser>;
+
+beforeEach(() => {
+    browser = fakeBrowser();
+    sharesAreFor('1');
+});
+
+afterEach(() => {
+    sharesAreFor('');
+    forgetDrafts();
+    browser.close();
+});
 
 const file = (name: string, bytes = 1) => new File([new Uint8Array(bytes)], name);
 const names = (chat: string) => readDraft(chat).picks.map((picked) => picked.file.name);
+const share = (id: string, text = id, files: File[] = []) => ({ id, text, files });
 
-test('what was shared goes after what was typed, and waits there', () => {
-    fill('/nanos/1', { text: 'Look at this', files: [] });
-    fill('/nanos/1', { text: 'https://example.com', files: [file('a.txt')] });
+/** Give it to a chat that's open, and wait for its files. */
+async function put(chat: string, text: string, files: File[] = []) {
+    receive([share(crypto.randomUUID(), text, files)]);
+    chooseChat(chat);
+    fill(chat, () => true);
+    await Bun.sleep(5);
+}
 
-    const { text, sending } = readDraft('/nanos/1');
+/** A photo that takes a while to be made smaller. */
+function slowPhoto() {
+    let finish: () => void = () => undefined;
+    const waits = new Promise<void>((resolve) => {
+        finish = resolve;
+    });
+    const photo = new File(['photo'], 'photo.png', { type: 'image/png' });
+    spyOn(photo, 'slice').mockImplementation(() => {
+        const start = new Blob(['acTL']);
+        spyOn(start, 'arrayBuffer').mockImplementation(async () => {
+            await waits;
 
-    expect(text).toBe('Look at this\nhttps://example.com');
-    expect(names('/nanos/1')).toEqual(['a.txt']);
-    expect(sending).toBeUndefined();
-});
+            return new ArrayBuffer(8);
+        });
 
-test('the limits for files hold here too', () => {
-    fill('/nanos/2', {
-        text: '',
-        files: [file('big', 10 * 1024 * 1024 + 1), ...'abcde'.split('').map((name) => file(name))],
+        return start;
     });
 
-    expect(names('/nanos/2')).toEqual(['a', 'b', 'c', 'd']);
-    expect(readDraft('/nanos/2').problem).toBeDefined();
+    return {
+        photo,
+        finish: async () => {
+            finish();
+            await Bun.sleep(5);
+        },
+    };
+}
+
+describe('a chat', () => {
+    test('gets it after what was typed, and nothing is sent', async () => {
+        await put('/nanos/1', 'Look at this');
+        await put('/nanos/1', 'https://example.com', [file('a.txt')]);
+
+        const { text, sending, preparing } = readDraft('/nanos/1');
+
+        expect(text).toBe('Look at this\nhttps://example.com');
+        expect(names('/nanos/1')).toEqual(['a.txt']);
+        expect([sending, preparing]).toEqual([undefined, 0]);
+    });
+
+    test('takes no more files than fit, with those it has', async () => {
+        await put('/nanos/2', '', [
+            file('big', 10 * 1024 * 1024 + 1),
+            ...['a', 'b', 'c'].map((name) => file(name)),
+        ]);
+        expect(readDraft('/nanos/2').problem).toBeDefined();
+        await put('/nanos/2', '', [file('d'), file('e')]);
+
+        expect(names('/nanos/2')).toEqual(['a', 'b', 'c', 'd']);
+    });
+
+    test('still says that other files are gone', async () => {
+        changeDraft('/nanos/4', () => ({ problem: FILES_GONE }));
+        await put('/nanos/4', '', [file('b')]);
+
+        expect(readDraft('/nanos/4').problem).toBe(FILES_GONE);
+    });
+
+    test('gets it once, and no other chat does', () => {
+        receive([share('Once')]);
+
+        expect(chooseChat('/nanos/1')).toBe(true);
+        expect(chooseChat('/nanos/2')).toBe(false);
+        expect(takeFor('/nanos/2')).toBeUndefined();
+        expect(takeFor('/nanos/1')?.text).toBe('Once');
+        expect(takeFor('/nanos/1')).toBeUndefined();
+    });
+
+    test('keeps the files picked in it only while something shared waits', async () => {
+        await put('/nanos/1', '', [file('mine.txt')]);
+        receive([share('a')]);
+        leave('/nanos/1');
+        expect(names('/nanos/1')).toEqual(['mine.txt']);
+
+        drop();
+        leave('/nanos/1');
+        expect(names('/nanos/1')).toEqual([]);
+    });
+
+    test('that did not open gives it back', () => {
+        receive([share('a')]);
+        chooseChat('/nanos/1');
+        expect(readSharing().isOpening).toBe(true);
+        expect(readSharing().shared).toBeUndefined();
+
+        chooseAgain();
+        expect(readSharing()).toMatchObject({ isOpening: false, shared: { text: 'a' } });
+    });
 });
 
-test('files that are in the message already count', () => {
-    fill('/nanos/3', { text: '', files: ['a', 'b', 'c'].map((name) => file(name)) });
-    fill('/nanos/3', { text: '', files: ['d', 'e'].map((name) => file(name)) });
+describe('what waits', () => {
+    test('grows, in order, also when a photo takes long', async () => {
+        const { photo, finish } = slowPhoto();
+        receive([share('one', 'one', [photo])]);
+        expect(readSharing().shared?.files).toEqual([photo]);
 
-    expect(names('/nanos/3')).toEqual(['a', 'b', 'c', 'd']);
-    expect(readDraft('/nanos/3').problem).toBeDefined();
+        receive([share('two', 'two', [file('b.txt')])]);
+        await finish();
+
+        const { shared } = readSharing();
+        expect(shared?.text).toBe('one\ntwo');
+        expect(shared?.files.map(({ name }) => name)).toEqual(['photo.png', 'b.txt']);
+    });
+
+    test('is there once, however often the worker gives it', () => {
+        receive([share('one')]);
+        receive([share('one'), share('two')]);
+
+        expect(readSharing().shared?.text).toBe('one\ntwo');
+    });
+
+    test('keeps the page from loading again by itself', () => {
+        const work = { path: '/nanos/1', dialog: false, panel: false, running: 0 };
+        expect(mayReload(work)).toBe(true);
+        receive([share('one')]);
+        expect(mayReload(work)).toBe(false);
+    });
 });
 
-test('it still says that other files are gone', () => {
-    changeDraft('/nanos/4', () => ({ problem: FILES_GONE }));
-    fill('/nanos/4', { text: '', files: [file('b')] });
+describe('the next person', () => {
+    test.each(['', '2'])('gets nothing (%p)', (next) => {
+        receive([share('My payslip', 'My payslip', [file('payslip.txt')])]);
+        sharesAreFor(next);
 
-    expect(readDraft('/nanos/4').problem).toBe(FILES_GONE);
+        expect(isSharing()).toBe(false);
+        expect(browser.told.at(-1)).toEqual({ person: next });
+    });
+
+    test('gets nothing that was still being made smaller', async () => {
+        const { photo, finish } = slowPhoto();
+        receive([share('one', 'one', [photo])]);
+        sharesAreFor('');
+        sharesAreFor('2');
+        await finish();
+
+        expect(isSharing()).toBe(false);
+    });
+
+    test('nor finds it in a chat they both have', async () => {
+        const { photo, finish } = slowPhoto();
+        await put('/nanos/1', '', [photo]);
+        forgetDrafts();
+        await finish();
+
+        expect(readDraft('/nanos/1')).toMatchObject({ picks: [], preparing: 0 });
+    });
+
+    test('nor what the worker answers the one before', async () => {
+        browser.controller.answer = [share('one')];
+        const looking = lookForShares();
+        sharesAreFor('2');
+        await looking;
+
+        expect(isSharing()).toBe(false);
+    });
+
+    test('a guest takes nothing', async () => {
+        expect(taker()).toMatchObject({ person: '1' });
+        sharesAreFor('');
+        browser.controller.answer = [share('one')];
+        await lookForShares();
+
+        expect(taker()).toBe(false);
+        expect(isSharing()).toBe(false);
+    });
 });
 
-test('only one chat gets it, however often someone taps', async () => {
-    await receive({ text: 'Once', files: [] });
+describe('a load of the page', () => {
+    test('finds what the worker still has, and says whose page it is', async () => {
+        browser.controller.answer = [share('one', 'one', [file('a.txt')])];
+        await lookForShares();
 
-    expect(claim()?.text).toBe('Once');
-    expect(claim()).toBeUndefined();
-});
+        expect(browser.told.at(-1)).toEqual({ person: '1' });
+        expect(readSharing().shared?.files).toHaveLength(1);
+    });
 
-test('nothing is left for whoever comes next', async () => {
-    await receive({ text: 'My payslip', files: [file('payslip.txt')] });
-    forgetShared();
+    test('puts it in the chat that was chosen, or lets them choose again', async () => {
+        browser.controller.answer = [
+            { ...share('one'), chat: '/nanos/1' },
+            { ...share('two'), chat: '/nanos/2' },
+        ];
+        await lookForShares();
 
-    expect(readShared()).toBeUndefined();
-});
+        expect(takeFor('/nanos/1')?.text).toBe('one');
+        expect(readSharing().shared?.text).toBe('two');
+    });
 
-test('a worker that says nothing does not keep anyone waiting', async () => {
-    expect(await takeShared({ postMessage: () => undefined }, 1)).toBeUndefined();
-    expect(await takeShared(null)).toBeUndefined();
+    test('only asks by itself in a tab where something waited', async () => {
+        browser.controller.answer = [share('one')];
+        resumeSharing();
+        await Bun.sleep(5);
+        expect(isSharing()).toBe(false);
+
+        browser.sessionStorage.setItem('sharing', 'yes');
+        resumeSharing();
+        await Bun.sleep(5);
+        expect(isSharing()).toBe(true);
+    });
+
+    test('the worker keeps it until it is in a chat or dropped', () => {
+        receive([share('one')]);
+        chooseChat('/nanos/1');
+        handOver();
+        expect(browser.told.at(-1)).toMatchObject({
+            keep: [{ id: 'one', person: '1', chat: '/nanos/1' }],
+        });
+        expect(browser.told).not.toContainEqual({ done: ['one'] });
+
+        takeFor('/nanos/1');
+        expect(browser.told.at(-1)).toEqual({ done: ['one'] });
+
+        receive([share('two')]);
+        drop();
+        expect(browser.told.at(-1)).toEqual({ done: ['two'] });
+    });
+
+    test('reaches a worker that is not in charge of the page', async () => {
+        browser.serviceWorker.controller = null;
+        sharesAreFor('2');
+        await Bun.sleep(5);
+
+        expect(browser.told.at(-1)).toEqual({ person: '2' });
+    });
 });

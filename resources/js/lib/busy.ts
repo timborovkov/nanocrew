@@ -2,6 +2,7 @@ import { router } from '@inertiajs/react';
 
 import { holdsFiles, readDraft } from '@/lib/drafts';
 import { MESSAGE_BOX } from '@/lib/message';
+import { isSharing } from '@/lib/share';
 
 /** What someone is in the middle of, next to the messages they're writing. */
 export interface Work {
@@ -63,13 +64,13 @@ export function currentWork(): Work {
 }
 
 /** Whether they can be taken to another page. A chat keeps its words then, but lets go of its files. */
-export function mayLeave(work: Work, keepsFiles = false): boolean {
-    return (
-        work.touched !== work.path &&
-        !work.dialog &&
-        work.running === 0 &&
-        (keepsFiles || !holdsFiles())
-    );
+export function mayLeave(work: Work): boolean {
+    return work.touched !== work.path && !work.dialog && work.running === 0 && !holdsFiles();
+}
+
+/** Whether they aren't in the middle of anything, not even of reading something or writing a message. */
+export function isIdle(work: Work): boolean {
+    return mayLeave(work) && !work.panel && readDraft(work.path).text === '';
 }
 
 /**
@@ -79,8 +80,8 @@ export function mayLeave(work: Work, keepsFiles = false): boolean {
 export function mayReload(work: Work): boolean {
     return (
         /^\/(nanos|groups)\/\d+$/.test(work.path) &&
-        mayLeave(work) &&
-        !work.panel &&
-        readDraft(work.path).text === ''
+        isIdle(work) &&
+        // What's shared may only be here by now...
+        !isSharing()
     );
 }

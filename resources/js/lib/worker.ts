@@ -1,14 +1,13 @@
 import { router } from '@inertiajs/react';
 import { useSyncExternalStore } from 'react';
 
-import { currentWork, mayLeave } from '@/lib/busy';
-import { isSignedIn } from '@/lib/goingBack';
+import { currentWork, isIdle, mayLeave } from '@/lib/busy';
 import { isInstalled } from '@/lib/install';
-import { forgetShared, receive } from '@/lib/share';
-import type { Shared } from '@/lib/share';
+import { handOver, receive, taker } from '@/lib/share';
+import type { Share } from '@/lib/share';
 
 /** What `public/sw.js` asks a page. */
-type Question = 'where' | { open: string } | { share: Shared };
+type Question = 'where' | 'takes' | { open: string } | { share: Share };
 
 /** The page of a notification someone chose, while they're in the middle of something here. */
 let held: string | undefined;
@@ -39,6 +38,12 @@ export function startWorker(): void {
         ports[0]?.postMessage(answer(data));
     });
     router.on('navigate', () => hold(undefined));
+    // After a deploy, any visit may load the whole page...
+    router.on('before', ({ detail: { visit } }) => {
+        if (!visit.async) {
+            handOver();
+        }
+    });
 
     // Once the page itself is there, because that's what someone waits for...
     window.addEventListener('load', () => {
@@ -51,32 +56,32 @@ function answer(question: Question): unknown {
         return { href: window.location.href, isFree: mayLeave(currentWork()) };
     }
 
+    if (question === 'takes') {
+        return takesShares() && taker();
+    }
+
     if ('open' in question) {
         openHere(question.open);
 
         return 'going';
     }
 
-    // Only Android shares into the window that's open. Elsewhere it's a new one, that needs a page. And
-    // whoever signs in next may be someone else...
-    if (!isSignedIn() || !isInstalled() || !navigator.userAgent.includes('Android')) {
+    if (!takesShares() || !taker()) {
         return 'no';
     }
 
-    void receive(question.share).then(() => {
-        if (!isSignedIn()) {
-            forgetShared();
+    receive([question.share]);
 
-            return;
-        }
-
-        // The files picked in a chat stay there meanwhile...
-        if (window.location.pathname !== '/share' && mayLeave(currentWork(), true)) {
-            router.visit('/share');
-        }
-    });
+    if (window.location.pathname !== '/share' && isIdle(currentWork())) {
+        router.visit('/share');
+    }
 
     return 'taken';
+}
+
+/** Only Android shares into the window that's open. Elsewhere it's a new one, that needs a page. */
+function takesShares(): boolean {
+    return isInstalled() && navigator.userAgent.includes('Android');
 }
 
 function openHere(url: string): void {

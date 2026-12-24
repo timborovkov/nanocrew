@@ -56,9 +56,8 @@ describe('going to another page', () => {
         expect(mayLeave(work({ running: 1 }))).toBe(false);
     });
 
-    test('waits for picked files, unless those stay', () => {
+    test('waits for picked files', () => {
         changeDraft('/nanos/1', () => ({ picks: [pick(new File(['x'], 'a.txt'))] }));
         expect(mayLeave(work())).toBe(false);
-        expect(mayLeave(work(), true)).toBe(true);
     });
 });

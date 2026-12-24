@@ -1,4 +1,4 @@
-import { release } from '@/lib/files';
+import { choose, pick, release, shrink } from '@/lib/files';
 import type { Picked } from '@/lib/files';
 import type { Mention } from '@/lib/mentions';
 import type { Answered } from '@/lib/replies';
@@ -33,6 +33,9 @@ const PREFIX = 'draft-';
 const drafts = new Map<string, MessageDraft>();
 const listeners = new Set<() => void>();
 
+/** Goes up when all drafts are forgotten, so nothing that was still getting ready ends up in a new one. */
+let round = 0;
+
 export function subscribe(listener: () => void): () => void {
     listeners.add(listener);
 
@@ -57,6 +60,40 @@ export function changeDraft(
     drafts.set(chat, changed);
     remember(chat, changed);
     listeners.forEach((listener) => listener());
+}
+
+/**
+ * Add files once they're small enough. `isWanted` says whether they still go there by then.
+ * Someone else may be here by then too, and they never get them.
+ */
+export async function addFiles(
+    chat: string,
+    files: Promise<File[]>,
+    isWanted: () => boolean,
+): Promise<void> {
+    const started = round;
+    changeDraft(chat, ({ preparing }) => ({ preparing: preparing + 1 }));
+
+    const ready = await files;
+
+    if (started !== round) {
+        return;
+    }
+
+    changeDraft(chat, ({ picks, preparing, problem }) => {
+        const chosen = choose(isWanted() ? ready : [], picks.length);
+
+        return {
+            preparing: preparing - 1,
+            picks: [...picks, ...chosen.files.map(pick)],
+            problem: chosen.problem ?? problem,
+        };
+    });
+}
+
+/** Make them small first, because a photo over the limit may fit afterwards. */
+export function shrinkAll(files: File[]): Promise<File[]> {
+    return Promise.all(files.map((file) => shrink(file).catch(() => file)));
 }
 
 /** Move the draft out of the way of the next one while it's being sent. */
@@ -152,6 +189,7 @@ export function forgetDrafts(): void {
     }
 
     drafts.clear();
+    round += 1;
 
     try {
         // Also of chats nobody opened since the page was loaded...

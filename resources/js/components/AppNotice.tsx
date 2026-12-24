@@ -2,7 +2,7 @@ import { router, usePage } from '@inertiajs/react';
 
 import { Button } from '@/components/ui/button';
 import { useReachable } from '@/lib/online';
-import { useShared } from '@/lib/share';
+import { useSharing } from '@/lib/share';
 import { useIsOld } from '@/lib/updates';
 import { useHeld } from '@/lib/worker';
 
@@ -37,7 +37,7 @@ function useNotice(): Notice | undefined {
     const isSharePage = usePage().url.split('?')[0] === '/share';
     const isReachable = useReachable();
     const held = useHeld();
-    const shared = useShared();
+    const { shared } = useSharing();
     const isOld = useIsOld();
 
     if (!isReachable) {

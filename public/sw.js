@@ -12,11 +12,25 @@
 /** Files, which a browser downloads by itself, and pages for people without an account. */
 const NOT_OURS = /^\/p\/|\/(uploads|files|screenshots|pictures|export|download)(\/|$)/;
 
-/** What was shared a moment ago, until the page that asks where it goes takes it. Never saved. */
-let shared;
+/**
+ * What was shared, in order, until a page says that it's in a chat or not wanted. The pages show it, but
+ * they may be loaded again at any moment. Never saved.
+ */
+let waiting = [];
 
-/** How long it waits for that, so it isn't there for whoever comes next. */
+/** Whoever the pages last said is signed in. Empty for nobody, and missing while they haven't said. */
+let person;
+
+/** How long it waits without hearing of it, so it isn't there for whoever comes next. */
 const SHARED_FOR = 2 * 60_000;
+
+/** How much waits at most, because any site can send something here. What came first stays. */
+const MOST = 10;
+const ROOM = 100 * 1024 * 1024;
+
+/** How long a page may take to say something, and one that's in front of someone and busy. */
+const PATIENCE = 1000;
+const BUSY = 10_000;
 
 /** What a proxy says when Nanocrew isn't there, such as while it restarts. */
 const NOT_THERE = [502, 503, 504];
@@ -40,15 +54,16 @@ self.addEventListener('fetch', (event) => {
     }
 });
 
-self.addEventListener('message', (event) => {
-    if (event.data === 'take-shared') {
-        const isFresh = shared && Date.now() - shared.at < SHARED_FOR;
-
-        event.ports[0].postMessage(isFresh ? shared.content : undefined);
-        shared = undefined;
-    } else if (event.data === 'forget-shared') {
-        shared = undefined;
+self.addEventListener('message', ({ data, ports }) => {
+    if (data.person !== undefined) {
+        nowHere(data.person);
     }
+
+    const done = new Set(data.done);
+
+    keep(data.keep ?? []);
+    waiting = waiting.filter(({ id }) => !done.has(id));
+    ports[0]?.postMessage(waiting);
 });
 
 self.addEventListener('push', (event) => {
@@ -74,7 +89,10 @@ async function takeIn(request) {
     const form = await request.formData();
     const words = ['title', 'text', 'url'].map((name) => String(form.get(name) ?? '').trim());
 
-    const content = {
+    const share = {
+        id: crypto.randomUUID(),
+        person,
+        at: Date.now(),
         // Most apps put the address in the text too...
         text: words
             .filter(
@@ -86,16 +104,86 @@ async function takeIn(request) {
         files: form.getAll('files').filter((file) => file instanceof File && file.size > 0),
     };
 
+    keep([]);
+    waiting.push(share);
+
     // An app that's open takes it right there. Loading another page would drop the files picked in it...
-    for (const page of await ownPages()) {
-        if ((await ask(page, { share: content })) === 'taken') {
+    const taker = await findTaker();
+
+    // Whoever shared it may be gone by now...
+    if (waiting.includes(share)) {
+        const isTheirs = taker && (share.person ?? taker.person) === taker.person;
+
+        if (isTheirs) {
+            share.person = taker.person;
+            keep(taker.shares);
+        }
+
+        makeRoom(share);
+
+        if (isTheirs && (await ask(taker.page, { share }, BUSY)) === 'taken') {
             return new Response(null, { status: 204 });
         }
     }
 
-    shared = { content, at: Date.now() };
-
     return Response.redirect('/share', 303);
+}
+
+/** What someone shared is only for them. Nobody can sign in without a page that said who was here. */
+function nowHere(next) {
+    person = next;
+    waiting = waiting.filter((share) => {
+        share.person ??= person;
+
+        return person !== '' && share.person === person;
+    });
+}
+
+/** Hold on to what a page has, before what came since, and let go of what's too old. */
+function keep(shares) {
+    const isNew = ({ id, at }) =>
+        Date.now() - at < SHARED_FOR && !shares.some((share) => share.id === id);
+
+    waiting = [...shares.map((share) => ({ ...share, at: Date.now() })), ...waiting.filter(isNew)];
+}
+
+/** Leave the last one out if it's too much, and only say that there was something. */
+function makeRoom(share) {
+    const size = waiting
+        .flatMap(({ text, files }) => [text.length, ...files.map((file) => file.size)])
+        .reduce((sum, bytes) => sum + bytes, 0);
+
+    if (waiting.length > MOST || size > ROOM) {
+        Object.assign(share, { text: '', files: [], isLeftOut: true });
+        waiting = waiting.filter((other) => other === share || !other.isLeftOut);
+    }
+}
+
+/** The window that takes what's shared, and what it has already. */
+async function findTaker() {
+    const silent = new Set();
+    const answers = (await ownPages()).map(async (page) => {
+        silent.add(page.id);
+        const answer = await ask(page, 'takes', BUSY);
+        silent.delete(page.id);
+
+        return answer ? { page, ...answer } : Promise.reject(new Error('It doesn’t.'));
+    });
+
+    // A window in the background may be asleep, but one that's in front only needs a moment...
+    const nobody = new Promise((resolve) => {
+        setTimeout(async () => {
+            const isBusy = (await ownPages()).some(
+                ({ id, visibilityState }) => silent.has(id) && visibilityState === 'visible',
+            );
+
+            if (!isBusy) {
+                resolve();
+            }
+        }, PATIENCE);
+    });
+
+    return Promise.race([Promise.any(answers).catch(() => undefined), nobody]);
 }
 
 /** The server doesn't send one about a chat that's in front of someone. */
@@ -139,7 +227,7 @@ async function open(url) {
 }
 
 /** Ask a page, because only it knows where it is by now and what's in it. `lib/worker.ts` answers. */
-function ask(page, question) {
+function ask(page, question, patience = PATIENCE) {
     return new Promise((resolve) => {
         const { port1, port2 } = new MessageChannel();
         const answer = (given) => {
@@ -149,7 +237,7 @@ function ask(page, question) {
 
         port1.onmessage = ({ data }) => answer(data);
         page.postMessage(question, [port2]);
-        setTimeout(answer, 1000);
+        setTimeout(answer, patience);
     });
 }
 

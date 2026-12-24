@@ -8,11 +8,16 @@ const CODE = readFileSync(`${import.meta.dir}/../../../public/sw.js`, 'utf8');
 
 type Answer = (question: unknown) => unknown;
 
+let windows = 0;
+
 /** A window of the app, and what it answers the worker. Without an answer, it's asleep. */
-function page(path: string, answer?: Answer) {
+function page(path: string, answer?: Answer, visibilityState = 'hidden') {
     const asked: unknown[] = [];
+    windows += 1;
 
     return {
+        id: String(windows),
+        visibilityState,
         url: ORIGIN + path,
         asked,
         focused: 0,
@@ -25,7 +30,7 @@ function page(path: string, answer?: Answer) {
             asked.push(question);
 
             if (answer) {
-                port.postMessage(answer(question));
+                void Promise.resolve(answer(question)).then((given) => port.postMessage(given));
             }
         },
     };
@@ -34,15 +39,29 @@ function page(path: string, answer?: Answer) {
 const at = (path: string, isFree = true) =>
     page(path, (question) => (question === 'where' ? { href: ORIGIN + path, isFree } : 'going'));
 
+/** The installed app, open for this person, with what it has already. */
+const app = (person: string, shares: object[] = []) =>
+    page('/nanos/1', (question) => (question === 'takes' ? { person, shares } : 'taken'));
+
+interface Share {
+    id: string;
+    text: string;
+    files: File[];
+    isLeftOut?: boolean;
+}
+
 /** `public/sw.js`, in a browser with these windows. */
 function start(pages: ReturnType<typeof page>[] = []) {
     const listeners = new Map<string, (event: unknown) => void>();
     const opened: string[] = [];
+    const calls: string[] = [];
     const scope = {
         location: { origin: ORIGIN },
+        skipWaiting: () => Promise.resolve(calls.push('skipWaiting')),
         addEventListener: (name: string, listener: (event: unknown) => void) =>
             listeners.set(name, listener),
         clients: {
+            claim: () => Promise.resolve(calls.push('claim')),
             matchAll: () => Promise.resolve(pages),
             openWindow: (url: string) => Promise.resolve(opened.push(url)),
         },
@@ -65,6 +84,8 @@ function start(pages: ReturnType<typeof page>[] = []) {
 
     return {
         opened,
+        calls,
+        fire,
         visit: (path: string, mode = 'navigate') =>
             fire('fetch', { request: { url: ORIGIN + path, method: 'GET', mode } }),
         share: (fields: Record<string, string | File>) => {
@@ -80,16 +101,16 @@ function start(pages: ReturnType<typeof page>[] = []) {
                 },
             });
         },
-        take: async () => {
+        /** What a page tells it, and what it has then. */
+        tell: async (data: object) => {
             const answers: unknown[] = [];
             await fire('message', {
-                data: 'take-shared',
+                data,
                 ports: [{ postMessage: (answer: unknown) => answers.push(answer) }],
             });
 
-            return answers[0] as { text: string; files: File[] } | undefined;
+            return answers[0] as Share[];
         },
-        forget: () => fire('message', { data: 'forget-shared' }),
         choose: (path: string) =>
             fire('notificationclick', { notification: { close: () => undefined, data: path } }),
     };
@@ -153,43 +174,145 @@ describe('loading a page', () => {
     });
 });
 
+test('a new one takes over at once', async () => {
+    const { fire, calls } = start();
+    await fire('install', {});
+    await fire('activate', {});
+
+    expect(calls).toEqual(['skipWaiting', 'claim']);
+});
+
 describe('sharing', () => {
     const shared = { title: 'A page', text: 'Read https://a.test', url: 'https://a.test' };
+    const texts = (shares: Share[]) => shares.map(({ text }) => text);
 
-    test('waits for the page that asks for it, once', async () => {
-        const { share, take } = start();
+    test('waits until it is in a chat, however often a page loads', async () => {
+        const { share, tell } = start();
         const answer = await share({ ...shared, files: new File(['x'], 'a.txt') });
 
         expect(answer?.status).toBe(303);
-        const taken = await take();
-        expect(taken?.text).toBe('A page\nRead https://a.test');
-        expect(taken?.files.map(({ name }) => name)).toEqual(['a.txt']);
-        expect(await take()).toBeUndefined();
+        await tell({ person: '1' });
+        const [found] = await tell({ person: '1' });
+        expect(found?.text).toBe('A page\nRead https://a.test');
+        expect(found?.files.map(({ name }) => name)).toEqual(['a.txt']);
+        expect(await tell({ done: [found?.id] })).toEqual([]);
     });
 
-    test('is gone after two minutes, and when someone signs out', async () => {
-        const { share, take, forget } = start();
+    test('adds to what waits, in order', async () => {
+        const { share, tell } = start();
+        await share({ text: 'one' });
+        await share({ text: 'two' });
 
-        await share(shared);
-        await forget();
-        expect(await take()).toBeUndefined();
+        expect(texts(await tell({ person: '1' }))).toEqual(['one', 'two']);
+    });
 
+    test('is gone after two minutes, unless a page still has it', async () => {
+        const { share, tell } = start();
         await share(shared);
+        const keep = await tell({ person: '1' });
+
+        setSystemTime(Date.now() + 90_000);
+        await tell({ keep });
+        setSystemTime(Date.now() + 90_000);
+        expect(await tell({ person: '1' })).toHaveLength(1);
         setSystemTime(Date.now() + 2 * 60_000);
-        expect(await take()).toBeUndefined();
+        expect(await tell({ person: '1' })).toEqual([]);
     });
 
-    test('goes to an open window without loading a page', async () => {
-        const open = page('/nanos/1', () => 'taken');
-        const { share, take } = start([page('/nanos/2', () => 'no'), open]);
+    test('is only for whoever was there', async () => {
+        const { share, tell } = start();
 
-        expect((await share(shared))?.status).toBe(204);
-        expect(open.asked).toHaveLength(1);
-        expect(await take()).toBeUndefined();
+        await share(shared);
+        expect(await tell({ person: '' })).toEqual([]);
+        expect(await tell({ person: '1' })).toEqual([]);
+    });
+
+    test('is only for whoever comes first, if nobody was there yet', async () => {
+        const { share, tell } = start();
+
+        // Nobody has said who it is yet, so it's whoever comes first...
+        await share(shared);
+        expect(await tell({ person: '1' })).toHaveLength(1);
+        expect(await tell({ person: '2' })).toEqual([]);
+        expect(await tell({ person: '1' })).toEqual([]);
+
+        await share(shared);
+        expect(await tell({ person: '' })).toEqual([]);
+        await share(shared);
+        expect(await tell({ person: '1' })).toEqual([]);
+
+        // An old page of someone else still had something...
+        await tell({ keep: [{ id: 'a', person: '2', text: 'Theirs', files: [] }] });
+        expect(await tell({ person: '1' })).toEqual([]);
+    });
+
+    test('goes to an open window without loading a page, and stays here too', async () => {
+        const open = app('1', [{ id: 'a', text: 'before', files: [], person: '1' }]);
+        const { share, tell } = start([page('/nanos/2', () => false), open]);
+
+        expect((await share({ text: 'now' }))?.status).toBe(204);
+        expect(open.asked).toMatchObject(['takes', { share: { text: 'now', person: '1' } }]);
+        expect(texts(await tell({ person: '1' }))).toEqual(['before', 'now']);
+    });
+
+    test('does not go to a window that still shows someone else', async () => {
+        const old = app('1');
+        const { share, tell } = start([old]);
+        await tell({ person: '2' });
+
+        expect((await share(shared))?.status).toBe(303);
+        expect(old.asked).toEqual(['takes']);
+    });
+
+    test('goes to nobody if they signed out before a window took it', async () => {
+        const { share, tell } = start([
+            page('/nanos/1', async (question) => {
+                await tell({ person: '' });
+
+                return question === 'takes' ? { person: '1', shares: [] } : 'taken';
+            }),
+        ]);
+        await tell({ person: '1' });
+
+        expect((await share(shared))?.status).toBe(303);
+        expect(await tell({ person: '1' })).toEqual([]);
+    });
+
+    test('waits for a busy window in front of someone, and not for one that is asleep', async () => {
+        const late = async (question: unknown) => {
+            await Bun.sleep(1300);
+
+            return question === 'takes' ? { person: '1', shares: [] } : 'taken';
+        };
+
+        expect((await start([page('/nanos/1', late, 'visible')]).share(shared))?.status).toBe(204);
+        expect((await start([page('/nanos/1', late)]).share(shared))?.status).toBe(303);
+    });
+
+    test('has a limit, and what came first stays', async () => {
+        const { share, tell } = start();
+        const big = new File([new Uint8Array(101 * 1024 * 1024)], 'film.mp4');
+
+        await share({ text: 'first' });
+        await share({ text: 'film', files: big });
+        expect(await tell({ person: '1' })).toMatchObject([
+            { text: 'first' },
+            { text: '', files: [], isLeftOut: true },
+        ]);
+
+        for (let i = 0; i < 20; i += 1) {
+            // oxlint-disable-next-line no-await-in-loop -- They come one after the other.
+            await share({ text: String(i) });
+        }
+
+        const found = await tell({ person: '1' });
+        expect(found.length).toBeLessThanOrEqual(11);
+        expect(found[0]?.text).toBe('first');
+        expect(found.filter(({ isLeftOut }) => isLeftOut)).toHaveLength(1);
     });
 
     test('never goes to a page for people without an account', async () => {
-        const link = page('/p/abc', () => 'taken');
+        const link = page('/p/abc', () => ({ person: '1', shares: [] }));
 
         expect((await start([link]).share(shared))?.status).toBe(303);
         expect(link.asked).toEqual([]);

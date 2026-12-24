@@ -10,46 +10,39 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { choose, fileSize } from '@/lib/files';
 import { reveal } from '@/lib/reveal';
-import { claim, fill, readShared, receive, takeShared, useShared } from '@/lib/share';
+import { chooseAgain, chooseChat, drop, lookForShares, useSharing } from '@/lib/share';
 import type { Shared } from '@/lib/share';
 import type { SharedProps } from '@/lib/types';
 
-/** The chat someone chose. */
-interface Chosen {
-    chat: string;
-    name: string;
-    isOpening: boolean;
-}
-
 /** Where someone lands who shared something with the installed app. It only fills in a message. */
 export default function Share() {
-    const shared = useShared();
-    const [isLooking, setLooking] = useState(() => !readShared());
-    const [chosen, setChosen] = useState<Chosen>();
+    const { shared, isOpening, isLooking } = useSharing();
+    const [name, setName] = useState('');
+    const [problem, setProblem] = useState<string>();
 
-    useEffect(() => {
-        if (!readShared()) {
-            void takeShared(navigator.serviceWorker?.controller)
-                .then((taken) => taken && receive(taken))
-                .finally(() => setLooking(false));
+    useEffect(() => void lookForShares(), []);
+
+    function open(chat: string, chosen: string) {
+        // A second tap finds nothing left to give...
+        if (!chooseChat(chat)) {
+            return;
         }
-    }, []);
 
-    function open(chat: string, name: string) {
-        setChosen({ chat, name, isOpening: true });
+        const failed = () => {
+            chooseAgain();
+            setProblem(`The chat with ${chosen} didn’t open. Choose one again.`);
+        };
+
+        setName(chosen);
+        setProblem(undefined);
         router.visit(chat, {
             replace: true,
-            onFinish: () => setChosen({ chat, name, isOpening: false }),
+            // Someone may end up elsewhere, such as when the nano is gone...
+            onSuccess: ({ url }) => url.split('?')[0] === chat || failed(),
+            onCancel: failed,
+            onHttpException: failed,
+            onNetworkError: failed,
         });
-    }
-
-    function pickChat(chat: string, name: string) {
-        const content = claim();
-
-        if (content) {
-            fill(chat, content);
-            open(chat, name);
-        }
     }
 
     return (
@@ -60,10 +53,13 @@ export default function Share() {
             </PageHeader>
             <div className="min-h-0 flex-1 overflow-y-auto p-5 md:p-8">
                 <div className="mx-auto max-w-lg space-y-5 text-body">
-                    {shared ? (
-                        <Chats shared={shared} onPick={pickChat} />
-                    ) : chosen ? (
-                        <Opening {...chosen} onOpen={() => open(chosen.chat, chosen.name)} />
+                    {problem && <p role="alert">{problem}</p>}
+                    {isOpening ? (
+                        <p role="status" className="flex items-center gap-2 text-muted-foreground">
+                            <Spinner aria-hidden /> Opening {name}…
+                        </p>
+                    ) : shared ? (
+                        <Chats shared={shared} isLeftOut={shared.isLeftOut} onPick={open} />
                     ) : isLooking ? (
                         <Spinner aria-label="Loading" />
                     ) : (
@@ -77,35 +73,41 @@ export default function Share() {
     );
 }
 
-function Opening({ name, isOpening, onOpen }: Chosen & { onOpen: () => void }) {
-    return isOpening ? (
-        <p role="status" className="flex items-center gap-2 text-muted-foreground">
-            <Spinner aria-hidden /> Opening {name}…
-        </p>
-    ) : (
-        <>
-            <p role="alert">It’s in your message to {name}, but the chat didn’t open.</p>
-            <Button variant="secondary" onClick={onOpen}>
-                Try again
-            </Button>
-        </>
-    );
-}
-
 interface ChatsProps {
     shared: Shared;
+    /** Something was too much, so it isn't here. */
+    isLeftOut: boolean;
     onPick: (chat: string, name: string) => void;
 }
 
-function Chats({ shared, onPick }: ChatsProps) {
+function Chats({ shared, isLeftOut, onPick }: ChatsProps) {
     const { crew, groups, space, spaces } = usePage<SharedProps>().props;
     const { problem } = choose(shared.files, 0);
     // A group takes no files...
     const open = shared.files.length === 0 ? groups : [];
 
+    if (shared.text === '' && shared.files.length === 0) {
+        return (
+            <>
+                <p role="alert">
+                    {isLeftOut
+                        ? 'That’s too much to share at once. Each file can be up to 10 MB.'
+                        : 'There was nothing in what you shared.'}
+                </p>
+                <Drop>Close</Drop>
+            </>
+        );
+    }
+
     return (
         <>
             <Content {...shared} />
+            {isLeftOut && (
+                <p role="alert">
+                    What you shared last was too much together with this, so it isn’t here. Choose a
+                    chat for this first, then share it again.
+                </p>
+            )}
             {problem && <p role="alert">{problem} The rest is left out.</p>}
             <p className="text-muted-foreground">
                 {crew.length + open.length === 0
@@ -132,16 +134,22 @@ function Chats({ shared, onPick }: ChatsProps) {
                     />
                 ))}
             </ul>
-            <Button
-                variant="ghost"
-                onClick={() => {
-                    claim();
-                    router.visit('/');
-                }}
-            >
-                Don’t share it
-            </Button>
+            <Drop>Don’t share it</Drop>
         </>
+    );
+}
+
+function Drop({ children }: { children: string }) {
+    return (
+        <Button
+            variant="ghost"
+            onClick={() => {
+                drop();
+                router.visit('/');
+            }}
+        >
+            {children}
+        </Button>
     );
 }
 

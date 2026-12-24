@@ -9,6 +9,7 @@ import { guardGoingBack } from '@/lib/goingBack';
 import { watchInstall } from '@/lib/install';
 import { watchConnection } from '@/lib/online';
 import { readRefusals } from '@/lib/refusals';
+import { resumeSharing } from '@/lib/share';
 import { watchVersion } from '@/lib/updates';
 import { isForMembers, startWorker } from '@/lib/worker';
 
@@ -23,6 +24,7 @@ if (isForMembers(window.location.pathname)) {
 }
 
 if (guardGoingBack()) {
+    resumeSharing();
     void createInertiaApp({
         serverHead: true,
         progress: { color: 'var(--primary)' },

@@ -10,7 +10,7 @@ Except on an iPhone or iPad, this needs HTTPS or `localhost`. [Run it on a serve
 
 ## Share something with a nano
 
-On Android, Nanocrew is in the share menu of other apps once it's installed. Share text, a link or files, then choose a chat. It only fills in your message, and you send it yourself. Share while you're logged in: nothing is kept for whoever logs in next.
+On Android, Nanocrew is in the share menu of other apps once it's installed. Share text, a link or files, then choose a chat. What you share before you choose goes there together. It only fills in your message, and you send it yourself. Share while you're logged in: nothing is kept for whoever logs in next.
 
 ## Without a connection
 
