@@ -168,12 +168,10 @@ pub fn read(files: &[File], zone: &TimeZone, now: Timestamp) -> Result<Found, &'
         others.extend(grok_bot::others(export));
 
         for group in grok_bot::groups(export) {
-            others.extend(
-                group
-                    .unknown
-                    .iter()
-                    .map(|field| format!("{field} of the group “{}”", group.name)),
-            );
+            if !group.unknown.is_empty() {
+                let name: String = group.name.chars().take(MAX_NAME).collect();
+                others.push(format!("The group “{name}”: {}", group.unknown.join(", ")));
+            }
 
             // Each part of an export may list them all again...
             match groups

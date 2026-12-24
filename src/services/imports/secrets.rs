@@ -41,7 +41,7 @@ static IN_ADDRESSES: LazyLock<Regex> = LazyLock::new(|| {
     let pattern = r"(?xi)
         [a-z][a-z0-9+.-]*://[^/\s:@]*:(?<password>[^@\s/]+)@
         | [?&\#](?:[a-z0-9_-]*(?:key|token|secret|password|signature)|sig|auth|code)=(?<value>[^&\s\#<>\x22')]{6,})
-        | \s(?:-u|--user)[=\ ]+[\x22']?[^\s:\x22']+:(?<user>[^\s\x22']+)";
+        | \s(?:-u|--user)[=\ ]+[\x22']?(?<who>[^\s:\x22']+):(?<user>[^\s\x22']+)";
 
     Regex::new(pattern).expect("the pattern is valid")
 });
@@ -107,12 +107,17 @@ pub fn leave_out(text: &mut String) -> usize {
     let mut found: Vec<Range<usize>> = KEYS.find_iter(text).map(|key| key.range()).collect();
 
     for address in IN_ADDRESSES.captures_iter(text) {
+        // The user and group a program runs as...
+        let is_account = ["who", "user"]
+            .iter()
+            .filter_map(|name| address.name(name))
+            .any(|part| has_letters(part.as_str()));
+
         found.extend(
             ["password", "value", "user"]
                 .iter()
                 .filter_map(|name| address.name(name))
-                // The user and group a program runs as...
-                .filter(|value| address.name("user").is_none() || has_letters(value.as_str()))
+                .filter(|_| address.name("user").is_none() || is_account)
                 .filter(|value| !is_placeholder(value.as_str()))
                 .map(|value| value.range()),
         );
@@ -177,12 +182,14 @@ fn said(text: &str) -> Vec<Range<usize>> {
         // These are ordinary words too...
         let is_short = one.name("short").is_some();
         let is_set = one.name("set").is_some();
+        // Unless it's a field...
+        let is_field = one.name("double").is_some() && text[..one.get_match().start()].ends_with('"');
         let is_equal = one.name("set").is_some_and(|sign| sign.as_str().contains(['=', '＝']));
         let quoted = ["double", "single", "tick"].iter().find_map(|name| one.name(name));
         let sign = one.name("sign").map_or(one.get_match().end(), |sign| sign.end());
 
         let value = if let Some(quoted) = quoted {
-            let is_one = is_password && is_set && !is_short || is_mixed(quoted.as_str());
+            let is_one = is_password && is_set && (!is_short || is_field) || is_mixed(quoted.as_str());
 
             is_one.then(|| quoted.range())
         } else {
@@ -199,7 +206,7 @@ fn said(text: &str) -> Vec<Range<usize>> {
                     None
                 } else if one.name("space").is_some() {
                     // The names of models and versions have dashes...
-                    let long_enough = is_password || word.len() >= 12 && !word.contains('-');
+                    let long_enough = is_password || word.len() >= 12 && (!word.contains('-') || has_key_part(word));
 
                     (has_number && long_enough && is_mixed(word)).then_some(whole)
                 } else if is_password && is_set && !is_short {
@@ -212,7 +219,8 @@ fn said(text: &str) -> Vec<Range<usize>> {
                 } else if is_password && word.chars().all(|char| char.is_ascii_digit()) {
                     (word.len() >= 4).then_some(whole)
                 } else {
-                    let is_one = is_mixed(word) || is_equal && is_alone && has_letters(word) && word.len() >= 8;
+                    let long_enough = is_equal && word.len() >= 8 || is_set && word.len() >= 16;
+                    let is_one = is_mixed(word) || long_enough && is_alone && has_letters(word);
 
                     is_one.then_some(whole)
                 }
@@ -245,6 +253,11 @@ fn rest_of_line(text: &str) -> &str {
         );
 
     &text[..end]
+}
+
+/// Whether something with dashes in it is more than words and versions, such as a UUID.
+fn has_key_part(word: &str) -> bool {
+    word.split('-').any(|part| part.len() >= 8 && is_mixed(part))
 }
 
 fn has_letters(word: &str) -> bool {
@@ -421,6 +434,11 @@ mod tests {
             ("| Password | hunter2 |", "| Password | [left out] |"),
             ("Kennwort: Sonne", "Kennwort: [left out]"),
             ("pass: hunter2", "pass: [left out]"),
+            (r#""pass": "sonnenblume""#, r#""pass": "[left out]""#),
+            ("API key: abcdefghijklmnop", "API key: [left out]"),
+            ("curl -u admin:123456 x", "curl -u admin:[left out] x"),
+            ("token abc-def123456789", "token [left out]"),
+            ("X-Api-Key 3f2504e0-4f89-41d3-9a0c-0305e82c3301", "X-Api-Key [left out]"),
             ("password token: abcdef12", "password token: [left out]"),
             ("credentials: ann:Hunter22x", "credentials: [left out]"),
             (

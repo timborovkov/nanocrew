@@ -87,11 +87,11 @@ const STATE: &[&str] = &["enabled", "active", "paused", "status"];
 
 /// Whether a text begins like an export or a bot, even when the rest of it is broken.
 pub fn looks_like_one(text: &str) -> bool {
+    let start: String = text.chars().take(2_000).collect();
     // Only this one, and not the next...
-    let end = ["\n{", "\n```"].iter().filter_map(|next| text.find(next)).min();
-    let start: String = text[..end.unwrap_or(text.len())]
+    let end = ["\n{", "\n```"].iter().filter_map(|next| start.find(next)).min();
+    let start: String = start[..end.unwrap_or(start.len())]
         .chars()
-        .take(2_000)
         .filter(|char| !char.is_whitespace())
         .collect();
     let own = [
@@ -124,11 +124,15 @@ pub fn is_export(value: &Value) -> bool {
             .any(|list| value.get(list).is_some_and(|list| list.is_array() || list.is_object()))
 }
 
-/// One bot without anything around it. A skill has a name and instructions as well, so that isn't enough.
+/// One bot without anything around it. A skill has a name and instructions as well, so that isn't enough, and
+/// routines and groups have some fields of a bot too.
 pub fn is_bot(value: &Value) -> bool {
     let own = ["export_id", "memories", "user_facts", "skills", "routines"];
 
-    value.get("name").is_some() && own.iter().any(|field| value.get(field).is_some())
+    let others = ["members", "trigger", "schedule_cron", "schedule", "instruction"];
+    let has = |fields: &[&str]| fields.iter().any(|field| value.get(field).is_some());
+
+    has(&["name"]) && has(&own) && !has(&others)
 }
 
 /// What else is in an export, by name.
@@ -220,13 +224,36 @@ fn routine(mut routine: Fields) -> Routine {
 
         routine.remove(part);
 
+        let mut rest = Fields::new();
+
         for (name, value) in inside {
             let name = if name == "type" || name == "kind" {
                 "trigger".to_owned()
             } else {
                 name
             };
-            routine.entry(name).or_insert(value);
+            let is_known = [TRIGGER, CRON, SAID, TIMEZONE, DETAILS]
+                .iter()
+                .any(|names| names.contains(&name.as_str()));
+
+            if is_known && routine.get(&name).is_none_or(is_empty) {
+                routine.insert(name, value);
+            } else {
+                rest.insert(name, value);
+            }
+        }
+
+        // What it says in its own way is at least there to read...
+        if let Some(rest) = words(&Value::Object(rest)) {
+            let is_schedule = part == "schedule" || first(&routine, TRIGGER).to_lowercase().contains("schedule");
+            let (field, names) = if is_schedule {
+                (SAID[0], SAID)
+            } else {
+                (DETAILS[0], DETAILS)
+            };
+            let said = [first(&routine, names), rest];
+
+            routine.insert(field.to_owned(), said.join("\n").trim().into());
         }
     }
 

@@ -101,7 +101,7 @@ fn decode(bytes: &[u8]) -> Option<String> {
 }
 
 /// The exports in a text, whatever is around them, and what's wrong with the rest of it. After a broken one
-/// only what's in another block of code is read, because its parts could be mistaken for all there is.
+/// nothing else is read, because its parts could be mistaken for bots.
 fn find(text: &str) -> (Vec<Value>, Option<&'static str>) {
     let found = scan(text);
 
@@ -121,7 +121,6 @@ fn scan(text: &str) -> (Vec<Value>, Option<&'static str>) {
     let mut found = Vec::new();
     let mut tries = 0;
     let mut at = 0;
-    let mut problem = None;
 
     while let Some(start) = text[at..].find(['{', '[']).map(|next| at + next) {
         at = start + 1;
@@ -131,7 +130,7 @@ fn scan(text: &str) -> (Vec<Value>, Option<&'static str>) {
         }
 
         if tries == MAX_TRIES {
-            return (found, problem.or(Some(CLUTTERED)));
+            return (found, Some(CLUTTERED));
         }
 
         let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
@@ -145,19 +144,12 @@ fn scan(text: &str) -> (Vec<Value>, Option<&'static str>) {
                     Err(reason) => return (found, Some(reason)),
                 }
             }
-            _ if grok_bot::looks_like_one(&text[start..]) => {
-                problem = Some(CUT_OFF);
-
-                match text[start..].find("\n```") {
-                    Some(end) => at = start + end,
-                    None => break,
-                }
-            }
+            _ if grok_bot::looks_like_one(&text[start..]) => return (found, Some(CUT_OFF)),
             _ => tries += 1,
         }
     }
 
-    (found, problem)
+    (found, None)
 }
 
 /// Whether what starts here can be an object or a list of them, and not just a bracket in a sentence.

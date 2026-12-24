@@ -400,7 +400,7 @@ fn names_what_it_has_no_use_for() {
         .collect();
 
     assert_eq!(found.bots[0].left_out, ["What Nanocrew doesn’t know: role."]);
-    assert_eq!(skipped, ["the name of a g", "shared_memories", "topic of the gr"]);
+    assert_eq!(skipped, ["the name of a g", "shared_memories", "The group “GGGG"]);
 }
 
 #[test]
@@ -416,11 +416,72 @@ fn reads_a_trigger_with_everything_inside() {
 #[test]
 fn text_before_an_export_does_not_break_it() {
     let ann = export(json!([{ "name": "Ann" }]));
-    let example = format!("I used this form: {{\"name\": ...}}\n{ann}");
-    let blocks = format!("```json\n{}\n```\n\n```json\n{ann}\n```", &ann[..ann.len() - 4]);
 
-    assert!(read_text(example).skipped.is_empty());
+    assert!(
+        read_text(format!("I used this form: {{\"name\": ...}}\n{ann}"))
+            .skipped
+            .is_empty()
+    );
+}
 
-    let found = read_text(blocks);
-    assert_eq!((found.bots.len(), found.skipped.len()), (1, 1));
+#[test]
+fn parts_of_a_broken_export_are_no_bots() {
+    let text = json!({
+        "bots": [{ "name": "Ann", "instructions": "Do\n```\nthis\n```", "routines": [
+            { "export_id": "r1", "name": "Daily mail", "skills": ["mail"], "instruction": "Go" },
+        ] }],
+        "groups": [{ "export_id": "g1", "name": "Paper", "members": ["Ann"] }],
+    })
+    .to_string()
+    .replace("\\n", "\n");
+
+    assert!(try_read(&[file("a.json", text)]).is_err());
+
+    let routine = json!({ "name": "Daily mail", "skills": ["mail"], "instruction": "Go" });
+    let group = json!({ "export_id": "g1", "name": "Paper", "members": ["Ann"] });
+    assert_eq!(
+        try_read(&[file("a.json", json!([routine, group]).to_string())]).err(),
+        Some(NOTHING)
+    );
+}
+
+#[test]
+fn quotes_a_trigger_it_cannot_read() {
+    for (trigger, said) in [
+        (json!({ "schedule": { "every": "weekday", "at": "08:00" } }), "08:00"),
+        (json!({ "trigger": { "type": "daily", "time": "08:00" } }), "08:00"),
+        (json!({ "trigger": { "type": "schedule", "time": "08:00" } }), "08:00"),
+        (json!({ "trigger": { "type": "email", "from": "ann" } }), "from: ann"),
+    ] {
+        let mut routine = json!({ "name": "Daily", "instruction": "Go" });
+        routine
+            .as_object_mut()
+            .expect("fields")
+            .extend(trigger.as_object().expect("fields").clone());
+        let found = read_text(export(json!([{ "name": "Ann", "routines": [routine] }])));
+        let to_do = found.bots[0].routines[0].to_do.join(" ");
+        assert!(to_do.contains(said), "{to_do}");
+    }
+
+    let found = read_text(export(json!([{ "name": "Ann", "routines": [
+        { "name": "Daily", "instruction": "Go", "cron": "", "schedule": { "cron": "0 8 * * *" } },
+    ] }])));
+    assert_eq!(found.bots[0].routines[0].when.len(), 1);
+}
+
+#[test]
+fn many_unknown_fields_take_little_room() {
+    let mut group = json!({ "name": "G".repeat(500_000) });
+
+    for number in 0..60_000 {
+        group[format!("f{number}")] = json!(1);
+    }
+
+    let text = json!({ "bots": [{ "name": "Ann" }], "groups": [group] }).to_string();
+    let started = Instant::now();
+    assert!(read_text(text).skipped.iter().all(|file| file.name.len() < 1_000));
+
+    let fences = "{\"bots\":\n```".repeat(300_000);
+    assert!(try_read(&[file("a.md", fences)]).is_err());
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }
