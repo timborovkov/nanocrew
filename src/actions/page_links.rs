@@ -3,7 +3,7 @@ use laravel::model::update;
 
 use super::pages::{self, announce};
 use crate::actions::spaces;
-use crate::models::{Block, Nano, Page, PagePicture, PageRevision};
+use crate::models::{Block, Nano, Page, PageKind, PagePicture, PageRevision};
 
 /// Where people with a link read a page. The key comes after it.
 pub const PATH: &str = "/p";
@@ -14,6 +14,8 @@ const KEY_CHARS: usize = 43;
 /// What someone with the link gets to see. There's never anything of a list in it.
 pub struct Shared {
     pub title: String,
+    pub kind: PageKind,
+    pub language: Option<String>,
     pub revision: PageRevision,
 }
 
@@ -97,6 +99,8 @@ pub async fn open(key: &str) -> laravel::Result<Shared> {
         .dedup_by(|one, other| *one == Block::Private && *other == Block::Private);
 
     Ok(Shared {
+        kind: page.kind,
+        language: page.language,
         title: page.shared_title.unwrap_or(page.title),
         revision,
     })

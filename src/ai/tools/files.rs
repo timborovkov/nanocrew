@@ -113,7 +113,7 @@ async fn read_text(sandbox: &Sandbox, agent: &NanoAgent, path: &str) -> laravel:
 }
 
 /// As much of a file as fits in one answer, with a note about the rest.
-fn excerpt(text: &str, skipped: usize) -> String {
+pub fn excerpt(text: &str, skipped: usize) -> String {
     let mut excerpt = String::new();
     let mut lines = text.lines().skip(skipped);
     let mut shown = 0;

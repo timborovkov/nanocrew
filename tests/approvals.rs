@@ -1341,6 +1341,8 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "split_off" => json!({ "parts": [{ "name": "Tea", "task": "Say tea." }] }),
             "make_page" => json!({ "title": "Tea", "blocks": [{ "kind": "text", "text": "Tea" }] }),
             "change_page" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
+            "make_artifact" => json!({ "title": "Tea", "kind": "document", "source": "Tea" }),
+            "change_artifact" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
             "look_at_page" => json!({ "id": 1 }),
             "save_picture" | "fetch_page" => json!({ "address": site }),
             "web_search" => json!({ "query": "oats" }),

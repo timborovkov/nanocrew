@@ -1,0 +1,127 @@
+import type { Block, OwnPage, Version } from '@/lib/pages';
+import type { ListView } from '@/lib/records';
+
+/** What a nano can make for someone to look at. Pages were there first, so the server calls all of them that. */
+export type Kind = 'page' | 'document' | 'code' | 'drawing';
+
+export const KINDS: Record<Kind, string> = {
+    page: 'Page',
+    document: 'Document',
+    code: 'Code',
+    drawing: 'Drawing',
+};
+
+/** One version of an artifact. A page has blocks, and everything else has its source. */
+export interface Shown {
+    number: number;
+    saved_at: string;
+    blocks: Block[];
+    source: string | null;
+}
+
+/** An artifact that's open, as whoever may use its nano sees it. */
+export interface Opened {
+    page: OwnPage;
+    /** The version on screen. */
+    shown: Shown;
+    versions: Version[];
+    /** Whether this person may share, rename, restore and delete it. */
+    mayManage: boolean;
+}
+
+/** Whether its source isn't what people came to see. */
+export function hasPreview(kind: Kind): boolean {
+    return kind === 'document' || kind === 'drawing';
+}
+
+/** The kinds there are among some, to choose one of. */
+export function kindsIn(pages: { kind: Kind }[]): { value: Kind; label: string }[] {
+    const known = new Set(pages.map(({ kind }) => kind));
+
+    return (Object.keys(KINDS) as Kind[])
+        .filter((kind) => known.has(kind))
+        .map((kind) => ({ value: kind, label: KINDS[kind] }));
+}
+
+/** Every list that's shown on a page, once. */
+export function listsOf(views: ListView[]): number[] {
+    return [...new Set(views.flatMap(({ reads }) => reads))];
+}
+
+/** Where an artifact opens: beside its nano's chat, or over the whole screen. */
+export function besideChat(nanoId: number, id: number, revision?: number): string {
+    return `/nanos/${nanoId}?artifact=${id}${revision ? `&revision=${revision}` : ''}`;
+}
+
+export function fullScreen(id: number, revision?: number): string {
+    return `/pages/${id}${revision ? `?revision=${revision}` : ''}`;
+}
+
+/**
+ * A drawing as the address of an image. Browsers run no code in one and load nothing for it, which is
+ * why nothing may ever put a drawing on the page itself.
+ */
+export function asImage(source: string): string {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(source.toWellFormed())}`;
+}
+
+const ENDINGS: Record<string, string> = {
+    bash: 'sh',
+    'c#': 'cs',
+    'c++': 'cpp',
+    csharp: 'cs',
+    elixir: 'ex',
+    go: 'go',
+    haskell: 'hs',
+    javascript: 'js',
+    kotlin: 'kt',
+    markdown: 'md',
+    'objective-c': 'm',
+    perl: 'pl',
+    powershell: 'ps1',
+    python: 'py',
+    ruby: 'rb',
+    rust: 'rs',
+    shell: 'sh',
+    text: 'txt',
+    typescript: 'ts',
+    yaml: 'yml',
+};
+
+/** The ending of a file with this in it. Most short names of languages are one already, like `css`. */
+function endingOf(kind: Kind, language: string | null): string {
+    if (kind !== 'code') {
+        return kind === 'drawing' ? 'svg' : 'md';
+    }
+
+    const name = language?.toLowerCase() ?? '';
+
+    return ENDINGS[name] ?? (/^[a-z0-9]{1,5}$/.test(name) ? name : 'txt');
+}
+
+/** A name that every system takes. A title that already is a file's name stays one. */
+export function fileName(title: string, kind: Kind, language: string | null): string {
+    const ending = `.${endingOf(kind, language)}`;
+    const name = title
+        // Slashes, what Windows refuses, and everything that can't be seen...
+        .replaceAll(/[\\/:*?"<>|\p{C}\p{Zl}\p{Zp}]+/gu, ' ')
+        .replaceAll(/\s+/g, ' ')
+        .replaceAll(/^[ .]+|[ .]+$/g, '');
+    const base = name.toLowerCase().endsWith(ending) ? name.slice(0, -ending.length) : name;
+
+    return `${[...base].slice(0, 80).join('').trim() || KINDS[kind]}${ending}`;
+}
+
+const TYPES: Partial<Record<Kind, string>> = { drawing: 'image/svg+xml' };
+
+/** Save the source as a file. It never leaves the browser, so nothing serves it as a page. */
+export function download(name: string, kind: Kind, source: string): void {
+    const file = new Blob([source], { type: TYPES[kind] ?? 'text/plain;charset=utf-8' });
+    const address = URL.createObjectURL(file);
+    const link = document.createElement('a');
+
+    link.href = address;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(address), 60_000);
+}

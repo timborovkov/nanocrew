@@ -58,9 +58,9 @@ The mark goes along when a nano tells another what it read. A copy keeps the tim
 
 A skill is the longest-lasting way to steer a nano, and its files can hold scripts. That's why its owner reads all of one from GitHub first, and why what's saved has to match exactly what they read.
 
-## Pages and lists
+## Artifacts and lists
 
-A page is data, so nothing in it can run or load something in the browser of whoever opens it. Pages can be public. A list never is.
+Everything a nano makes to look at is an artifact, and the code calls all of them pages, because those came first. Nothing in one can run or load something in the browser of whoever opens it: a page is data, a document is Markdown that we draw, code is text, and a drawing is only shown as an image. Artifacts can be public. A list never is.
 
 Several people work in a list at once. A version on each record keeps one from overwriting what another just wrote. Deleting can be undone and changing can't, so the rules are stricter for changes.
 

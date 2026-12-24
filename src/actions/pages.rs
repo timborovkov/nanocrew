@@ -8,7 +8,10 @@ use sha2::{Digest, Sha256};
 
 use super::page_lists;
 use super::pictures::{self, MAX_BYTES, Redrawn};
-use crate::models::{Block, Checked, Nano, NewBlock, Page, PagePicture, PageRevision, PictureSource, Screenshot};
+use super::sources::{self, Rewrite};
+use crate::models::{
+    Block, Checked, Nano, NewBlock, Page, PageKind, PagePicture, PageRevision, PictureSource, Screenshot,
+};
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
 
@@ -25,6 +28,9 @@ const KEPT_REVISIONS: usize = 50;
 
 /// How many pictures all the kept revisions of a page may use together.
 const KEPT_PICTURES: usize = 60;
+
+/// How long the sources of all its kept revisions may be together.
+const KEPT_BYTES: u64 = 5 * 1024 * 1024;
 
 /// What to do with one part of a page.
 pub enum Edit {
@@ -49,6 +55,12 @@ pub enum Content {
     Edits(Vec<Edit>),
 }
 
+/// What a new revision says.
+enum Body {
+    Blocks(Vec<Drawn>),
+    Source(String),
+}
+
 /// A block on its way to a page.
 enum Drawn {
     Ready(Block),
@@ -66,6 +78,8 @@ struct Kept {
     number: u32,
     #[db(json)]
     pictures: Vec<String>,
+    /// How long its source is.
+    bytes: u64,
 }
 
 /// A revision, as the list of versions shows it.
@@ -81,6 +95,8 @@ pub struct Version {
 #[derive(Serialize)]
 pub struct Listed {
     pub id: u64,
+    pub kind: PageKind,
+    pub language: Option<String>,
     pub title: String,
     pub pinned: bool,
     pub shared: bool,
@@ -121,9 +137,17 @@ pub async fn list_carded(nano_ids: Vec<u64>, carded: &HashSet<u64>) -> laravel::
 }
 
 fn listed(page: Page, carded: &HashSet<u64>) -> Listed {
+    let preview = carded.contains(&page.id).then(|| match page.kind {
+        PageKind::Page => Block::preview(&page.preview.0),
+        // A source was cut to size when it was saved...
+        PageKind::Document | PageKind::Code | PageKind::Drawing => page.preview.0,
+    });
+
     Listed {
-        preview: carded.contains(&page.id).then(|| Block::preview(&page.preview.0)),
+        preview,
         id: page.id,
+        kind: page.kind,
+        language: page.language,
         shared: page.share_key.is_some(),
         title: page.title,
         pinned: page.pinned,
@@ -162,22 +186,51 @@ pub async fn make(
     outside: bool,
 ) -> laravel::Result<Page> {
     let title = titled(title)?;
-    let title = title.as_str();
     let drawn = draw(nano, sandbox, None, blocks).await?;
     fit(&drawn)?;
 
+    add(nano, PageKind::Page, None, &title, Body::Blocks(drawn), outside).await
+}
+
+/// Make anything that isn't a page, from its source.
+pub async fn make_source(
+    nano: &Nano,
+    kind: PageKind,
+    language: Option<&str>,
+    title: &str,
+    source: String,
+    outside: bool,
+) -> laravel::Result<Page> {
+    let title = titled(title)?;
+    let language = sources::language(kind, language).map_err(refused)?;
+    sources::check(kind, &source).map_err(refused)?;
+
+    add(nano, kind, language, &title, Body::Source(source), outside).await
+}
+
+async fn add(
+    nano: &Nano,
+    kind: PageKind,
+    language: Option<String>,
+    title: &str,
+    body: Body,
+    outside: bool,
+) -> laravel::Result<Page> {
     let page = db::transaction(async |_tx| {
         // Its nano may have been deleted while the pictures were drawn...
         let nano = Nano::find_or_fail(nano.id).await?;
 
         if Page::query().filter(Page::nano_id.eq(nano.id)).count().await? >= MAX_PAGES {
             return Err(refused(format!(
-                "You have {MAX_PAGES} pages, which is the most. Change one of them, or ask your owner to delete some."
+                "You have {MAX_PAGES} pages and other artifacts, which is the most. Change one of them, or ask \
+                 your owner to delete some."
             )));
         }
 
         let mut page = create!(Page {
             nano: &nano,
+            kind: kind,
+            language: language,
             title: title,
             titled_after_outside: outside,
             revision: 0,
@@ -186,7 +239,7 @@ pub async fn make(
         })
         .await?;
 
-        save(&mut page, drawn, outside, None).await?;
+        save(&mut page, body, outside, None).await?;
 
         Ok(page)
     })
@@ -208,11 +261,7 @@ pub async fn change(
     content: Content,
     outside: bool,
 ) -> laravel::Result<Page> {
-    let title = title.map(titled).transpose()?;
-    let old = match revision(page, seen).await? {
-        Some(old) if seen == page.revision => old,
-        _ => return Err(changed_meanwhile()),
-    };
+    let old = seen_last(page, seen).await?;
 
     let (drawn, outside) = match content {
         Content::Same => (None, outside),
@@ -227,6 +276,54 @@ pub async fn change(
     if let Some(drawn) = &drawn {
         fit(drawn)?;
     }
+
+    amend(page, seen, title, drawn.map(Body::Blocks), outside).await
+}
+
+/// Change anything that isn't a page. `seen` means the same as for one.
+pub async fn change_source(
+    page: &Page,
+    seen: u32,
+    title: Option<&str>,
+    rewrite: Rewrite,
+    outside: bool,
+) -> laravel::Result<Page> {
+    let old = seen_last(page, seen).await?;
+
+    let (source, outside) = match rewrite {
+        Rewrite::Same => (None, outside),
+        Rewrite::Whole(source) => (Some(source), outside),
+        // What stays was written by whoever wrote it...
+        Rewrite::Edits(edits) => {
+            let source = sources::edit(old.source.unwrap_or_default(), &edits).map_err(refused)?;
+
+            (Some(source), outside || old.outside)
+        }
+    };
+
+    if let Some(source) = &source {
+        sources::check(page.kind, source).map_err(refused)?;
+    }
+
+    amend(page, seen, title, source.map(Body::Source), outside).await
+}
+
+/// The newest revision, if that's the one its nano read.
+async fn seen_last(page: &Page, seen: u32) -> laravel::Result<PageRevision> {
+    match revision(page, seen).await? {
+        Some(old) if seen == page.revision => Ok(old),
+        _ => Err(changed_meanwhile()),
+    }
+}
+
+async fn amend(
+    page: &Page,
+    seen: u32,
+    title: Option<&str>,
+    body: Option<Body>,
+    outside: bool,
+) -> laravel::Result<Page> {
+    let title = title.map(titled).transpose()?;
 
     let page = db::transaction(async |_tx| {
         let mut page = Page::find(page.id).await?.ok_or_else(|| laravel::abort(404))?;
@@ -243,8 +340,8 @@ pub async fn change(
             .await?;
         }
 
-        if let Some(drawn) = drawn {
-            save(&mut page, drawn, outside, None).await?;
+        if let Some(body) = body {
+            save(&mut page, body, outside, None).await?;
         }
 
         Ok(page)
@@ -266,9 +363,12 @@ pub async fn restore(page: &Page, number: u32) -> laravel::Result<()> {
             return Ok(());
         }
 
-        let drawn = old.blocks.0.into_iter().map(Drawn::Ready).collect();
+        let body = match old.source {
+            Some(source) => Body::Source(source),
+            None => Body::Blocks(old.blocks.0.into_iter().map(Drawn::Ready).collect()),
+        };
 
-        save(&mut page, drawn, old.outside, Some(number)).await
+        save(&mut page, body, old.outside, Some(number)).await
     })
     .await?;
 
@@ -309,7 +409,11 @@ pub async fn delete(page: Page) -> laravel::Result<()> {
 }
 
 /// Add a revision, in the caller's transaction.
-async fn save(page: &mut Page, drawn: Vec<Drawn>, outside: bool, restored_from: Option<u32>) -> laravel::Result<()> {
+async fn save(page: &mut Page, body: Body, outside: bool, restored_from: Option<u32>) -> laravel::Result<()> {
+    let (drawn, source) = match body {
+        Body::Blocks(drawn) => (drawn, None),
+        Body::Source(source) => (Vec::new(), Some(source)),
+    };
     let mut blocks = Vec::with_capacity(drawn.len());
 
     for part in drawn {
@@ -330,13 +434,17 @@ async fn save(page: &mut Page, drawn: Vec<Drawn>, outside: bool, restored_from: 
     }
 
     let number = page.revision + 1;
-    let preview = Block::preview(&blocks);
+    let preview = match &source {
+        Some(source) => sources::preview(page.kind, source),
+        None => Block::preview(&blocks),
+    };
     let used: Vec<String> = blocks.iter().filter_map(Block::picture).map(str::to_owned).collect();
 
     create!(PageRevision {
         page_id: page.id,
         number: number,
         blocks: Json(blocks),
+        source: source,
         pictures: Json(used),
         outside: outside,
         restored_from: restored_from,
@@ -387,6 +495,7 @@ async fn keep(page: &Page, picture: Redrawn) -> laravel::Result<PagePicture> {
 async fn prune(page: &Page) -> laravel::Result<()> {
     let revisions: Vec<Kept> = db::table("page_revisions")
         .select(["id", "number", "pictures"])
+        .add_select([db::raw!("coalesce(length(cast(source as blob)), 0)").alias("bytes")])
         .filter(col("page_id").eq(page.id))
         .order_by(col("number").desc())
         .get()
@@ -397,13 +506,21 @@ async fn prune(page: &Page) -> laravel::Result<()> {
     let (held, rest): (Vec<_>, Vec<_>) = revisions.into_iter().partition(|revision| is_held(revision.number));
     let mut used = HashSet::new();
     let mut count = 0;
+    let mut length = 0;
     let mut over = Vec::new();
     let mut is_full = false;
 
-    for Kept { id, number, pictures } in held.into_iter().chain(rest) {
+    for Kept {
+        id,
+        number,
+        pictures,
+        bytes,
+    } in held.into_iter().chain(rest)
+    {
         let with: HashSet<String> = used.iter().cloned().chain(pictures).collect();
 
-        is_full |= !is_held(number) && (count >= KEPT_REVISIONS || with.len() > KEPT_PICTURES);
+        length += bytes;
+        is_full |= !is_held(number) && (count >= KEPT_REVISIONS || with.len() > KEPT_PICTURES || length > KEPT_BYTES);
 
         if is_full {
             over.push(id);
@@ -622,7 +739,7 @@ fn too_many() -> laravel::Error {
 fn changed_meanwhile() -> laravel::Error {
     laravel::abort_with(
         409,
-        "This page changed since you looked at it. Look again with look_at_page, then change it.",
+        "It changed since you looked at it. Look again with look_at_page, then change it.",
     )
 }
 

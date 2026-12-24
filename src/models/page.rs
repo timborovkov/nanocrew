@@ -1,17 +1,38 @@
 use laravel::auth::{Access, policy};
 use laravel::db::Json;
 use laravel::model::{BelongsTo, model};
+use laravel::prelude::*;
 use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use super::nano::for_maker_or_owners;
 use super::{Block, Nano, NanoPolicy, User};
 
-/// Something a nano made for people to read, such as a report or a dashboard. It belongs to its nano's
-/// space.
+/// What a nano can make for people to look at. People know all of them as artifacts, and only the first
+/// as a page. An artifact never changes its kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum PageKind {
+    /// Blocks, which our own components draw. Only these can show lists.
+    #[default]
+    Page,
+    /// Markdown.
+    Document,
+    Code,
+    /// SVG, which is only ever shown as an image, so nothing in it runs or loads.
+    Drawing,
+}
+
+/// Something a nano made for people to look at, such as a report, a letter or a script. It belongs to its
+/// nano's space.
 #[model]
 pub struct Page {
     pub id: u64,
     pub nano_id: u64,
+    #[default]
+    pub kind: PageKind,
+    /// What code is written in, as its nano calls it.
+    pub language: Option<String>,
     pub title: String,
     /// The nano named it after it had read something from outside, so the title may be a stranger's
     /// words.
@@ -29,7 +50,8 @@ pub struct Page {
     pub shared_revision: Option<u32>,
     /// The title they see with that revision.
     pub shared_title: Option<String>,
-    /// The start of its newest revision, for a card in the chat.
+    /// The start of its newest revision, for a card in the chat. If it isn't a page, that's a single text:
+    /// how its source starts, or all of a small drawing.
     pub preview: Json<Vec<Block>>,
     /// When its newest revision was saved.
     pub saved_at: Timestamp,
@@ -46,7 +68,10 @@ pub struct PageRevision {
     pub page_id: u64,
     /// Counts up from 1 for each page.
     pub number: u32,
+    /// What's on a page. Empty for everything else.
     pub blocks: Json<Vec<Block>>,
+    /// What everything else is made of.
+    pub source: Option<String>,
     /// The keys of the pictures in those blocks.
     pub pictures: Json<Vec<String>>,
     /// Some of it was written after its nano had read something from outside.

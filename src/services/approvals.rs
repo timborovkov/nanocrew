@@ -51,7 +51,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 39] = [
+const TOOLS: [&str; 41] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -78,6 +78,8 @@ const TOOLS: [&str; 39] = [
     "split_off",
     "make_page",
     "change_page",
+    "make_artifact",
+    "change_artifact",
     "list_pages",
     "look_at_page",
     "save_picture",
@@ -148,9 +150,11 @@ impl Declared {
             "ask_nano" => Self::LOOKS,
             // Copies in a new folder, for whoever may read them anyway. They count as outside content there...
             "give_files" => Self::LOOKS,
-            // A page is only for its owner's eyes until they share it, which no tool can do. The ones
-            // that show a page tell the gate when a stranger may have written some of it...
-            "make_page" | "change_page" | "list_pages" | "look_at_page" => Self::LOOKS,
+            // An artifact is only for its owner's eyes until they share it, which no tool can do. The ones
+            // that show one tell the gate when a stranger may have written some of it...
+            "make_page" | "change_page" | "make_artifact" | "change_artifact" | "list_pages" | "look_at_page" => {
+                Self::LOOKS
+            }
             // The ones that show records tell the gate too, for each record...
             "list_lists" | "read_records" => Self::LOOKS,
             "make_list" | "change_list" | "save_records" | "delete_records" => Self::new(Reach::Keeps, false),

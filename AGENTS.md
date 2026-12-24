@@ -139,9 +139,12 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Copying takes a while, so check everything again in the transaction that saves the files: Stop, whoever gets them, the limits and the room.
 - What one run gives a group is limited over all its calls (`run_id`), and `groups::missed` counts it once, so nobody can push out what others said.
 
-### Pages
+### Artifacts
 
-- A page is data that our components draw (`models::Block`), never HTML. No part of one may hold markup, a style or an address that loads something. A new kind of block needs its limits in `NewBlock::check`.
+- What people know as artifacts are `Page`s of several kinds (`PageKind`), which share their versions, links and rules. A page has blocks, and any other kind has a `source`. The kind never changes. What's said about a page here goes for all of them.
+- Our own screens never draw a nano's markup. A document goes through `Markdown`, and a drawing is only ever shown as an image (`asImage`), also on a shared page. Nothing serves a source as a file, and nothing a nano wrote runs.
+- A chat doesn't get the sources, only how long they are (`ToolUse::new`). The artifact has them.
+- What's on a page is data that our components draw (`models::Block`), never HTML. No part of one may hold markup, a style or an address that loads something. A new kind of block needs its limits in `NewBlock::check`.
 - A page belongs to its nano's space, and everyone there may read and pin it (`PagePolicy::view`). Only whoever hired the nano and the space's owners may share, rename, restore or delete it (`PagePolicy::manage`), because the public may be reading it.
 - A page doesn't say who asked for what's on it. So once a space has had a second person, every page a nano looks at counts as outside content.
 - Showing a nano a page or a title that's marked `outside` brings in outside content, so its tool calls `Gate::saw_outside`.

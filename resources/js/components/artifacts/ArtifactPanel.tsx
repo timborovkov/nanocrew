@@ -1,0 +1,104 @@
+import { Link } from '@inertiajs/react';
+import { MaximizeIcon, XIcon } from 'lucide-react';
+import { useState } from 'react';
+
+import ArtifactBar from '@/components/artifacts/ArtifactBar';
+import ArtifactView from '@/components/artifacts/ArtifactView';
+import OldVersion from '@/components/artifacts/OldVersion';
+import Problem from '@/components/Problem';
+import SidePanel from '@/components/SidePanel';
+import { Button } from '@/components/ui/button';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { besideChat, fullScreen, listsOf } from '@/lib/artifacts';
+import type { Opened } from '@/lib/artifacts';
+import { useListProps } from '@/lib/feed';
+import { RECORD_PROPS } from '@/lib/records';
+import type { ListView } from '@/lib/records';
+import { reveal } from '@/lib/reveal';
+import type { Nano } from '@/lib/types';
+
+const OPENED = ['artifact'];
+const NO_LISTS: number[] = [];
+
+interface Props {
+    nano: Nano;
+    artifact: Opened;
+    /** What's in the lists on it, if it's a page. */
+    views: ListView[];
+    /** Whether it was open when the page loaded. */
+    wasOpen: boolean;
+    onClose: () => void;
+}
+
+/** What a nano made, beside the chat about it. */
+export default function ArtifactPanel({ nano, artifact, views, wasOpen, onClose }: Props) {
+    const { page, shown } = artifact;
+    const [asCode, setAsCode] = useState(false);
+    const [error, setError] = useState<string>();
+    const address = (revision?: number) => besideChat(nano.id, page.id, revision);
+
+    useListProps(OPENED, NO_LISTS, page.id);
+    useListProps(RECORD_PROPS, listsOf(views), page.id);
+
+    return (
+        <SidePanel
+            wide
+            wasOpen={wasOpen}
+            label={reveal(page.title)}
+            onClose={onClose}
+            bar={
+                <>
+                    <ArtifactBar
+                        artifact={artifact}
+                        nanoName={nano.name}
+                        hasLists={views.length > 0}
+                        heading="h2"
+                        asCode={asCode}
+                        onAsCode={setAsCode}
+                        address={address}
+                        onError={setError}
+                        more={
+                            <DropdownMenuItem
+                                render={
+                                    <Link
+                                        href={fullScreen(
+                                            page.id,
+                                            shown.number === page.revision
+                                                ? undefined
+                                                : shown.number,
+                                        )}
+                                    />
+                                }
+                            >
+                                <MaximizeIcon /> Full screen
+                            </DropdownMenuItem>
+                        }
+                    />
+                    <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
+                        <XIcon />
+                    </Button>
+                </>
+            }
+        >
+            <div className="flex h-full flex-col">
+                <Problem text={error} className="border-b px-5 py-3" />
+                <OldVersion artifact={artifact} beside newest={address()} onError={setError} />
+                <div
+                    key={`${shown.number} ${asCode}`}
+                    data-scroller
+                    className="min-h-0 flex-1 overflow-auto"
+                >
+                    <ArtifactView
+                        kind={page.kind}
+                        title={page.title}
+                        language={page.language}
+                        shown={shown}
+                        asCode={asCode}
+                        pictures={`/pages/${page.id}/pictures/`}
+                        lists={{ page: page.id, revision: shown.number, views }}
+                    />
+                </div>
+            </div>
+        </SidePanel>
+    );
+}

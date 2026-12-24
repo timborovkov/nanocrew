@@ -14,7 +14,7 @@ use super::memory::{self, Shown, correct_memory, forget_memory, recall_memory, r
 use super::skills as skill_list;
 use super::team::{self, Team};
 use super::thinking::Thinking;
-use super::tools::{apps, browser, files, lists, pages, routines, skills, web};
+use super::tools::{apps, artifacts, browser, files, lists, pages, routines, skills, web};
 use crate::actions::approvals::Gate;
 use crate::actions::history::{Slot, complete};
 use crate::actions::steering::{self, Steering};
@@ -182,6 +182,8 @@ impl NanoAgent {
             routines::delete_routine,
             pages::make_page,
             pages::change_page,
+            artifacts::make_artifact,
+            artifacts::change_artifact,
             pages::list_pages,
             pages::look_at_page,
             lists::make_list,

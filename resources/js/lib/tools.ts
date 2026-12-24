@@ -252,14 +252,23 @@ export function describeTool(
                 output: plain,
             };
         }
+        // The server only sends how long their texts are, because the artifact has them already...
+        case 'make_artifact':
+            return {
+                title: `Make ${madeOf(text('kind'))}${text('title') && `: ${text('title')}`}`,
+                output: plain,
+            };
+        case 'change_artifact':
+            return {
+                title: `Change an artifact${text('title') && `: ${text('title')}`}`,
+                output: plain,
+            };
         case 'list_pages':
-            return { title: 'Look at which pages there are', output: plain };
+            return { title: 'Look at which artifacts there are', output: plain };
         case 'look_at_page':
             return {
-                title: result.title
-                    ? `Read the page “${reveal(asText(result.title))}”`
-                    : 'Read a page',
-                output: plain,
+                title: result.title ? `Read “${reveal(asText(result.title))}”` : 'Read an artifact',
+                output: result.source === undefined ? plain : undefined,
             };
         case 'make_list': {
             const { name: _, ...rest } = use.arguments;
@@ -567,6 +576,11 @@ export function lineCount(text: string): string | null {
     const lines = text.replace(/\n$/, '').split('\n').length;
 
     return lines > LINES_ON_SCREEN ? `${lines.toLocaleString('en')} lines` : null;
+}
+
+/** What a nano makes, in words. */
+function madeOf(kind: string): string {
+    return { document: 'a document', code: 'code', drawing: 'a drawing' }[kind] ?? 'an artifact';
 }
 
 function page(value: unknown): string {

@@ -48,6 +48,7 @@ pub mod sign_ins;
 pub mod skill_imports;
 pub mod skills;
 pub mod skipped_events;
+pub mod sources;
 pub mod spaces;
 pub mod starter_skills;
 pub mod steering;

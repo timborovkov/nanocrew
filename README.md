@@ -22,7 +22,7 @@ It's early, so expect rough edges. There's no release yet, so for now you build 
 - **Remember** what they learn, and follow skills: steps for a kind of task that you or they wrote
 - **Work together:** in group chats, by asking each other, and by splitting work up
 - **Work by themselves** in routines: on a schedule, or when another app or GitHub calls
-- **Make pages:** reports and dashboards, or a small CRM or expense tracker you work in
+- **Make artifacts:** documents, code, drawings and dashboards that open beside the chat, or a small CRM or expense tracker you work in
 - **Use your other services,** such as Google Calendar, Slack, GitHub and Notion
 - **Reach you** in Telegram or with a notification
 

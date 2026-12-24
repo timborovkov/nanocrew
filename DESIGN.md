@@ -96,13 +96,15 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 
 ### A chat
 
-| Part       | What it's for                                               |
-| ---------- | ----------------------------------------------------------- |
-| `Message`  | One message, its bubbles and its copy button                |
-| `ToolLine` | One line for something done, which opens to show the rest   |
-| `ChatCard` | Something that waits for its owner, or a page that was made |
-| `Speaker`  | Whose words follow, where more than one nano talks          |
-| `Timeline` | The part that scrolls                                       |
+| Part       | What it's for                                             |
+| ---------- | --------------------------------------------------------- |
+| `Message`  | One message, its bubbles and its copy button              |
+| `ToolLine` | One line for something done, which opens to show the rest |
+| `ChatCard` | Something that waits for its owner, or an artifact        |
+| `Speaker`  | Whose words follow, where more than one nano talks        |
+| `Timeline` | The part that scrolls                                     |
+
+The card of an artifact shows how it starts. While that artifact is open beside the chat, it's only its title and a line, so nothing is there twice.
 
 The chat's column is 768 px wide at most, and a message 576 px, so lines stay readable. Your messages are dark and on the right, a nano's light and on the left. No shadows, and no colour beyond the faces, links, the main button, a status and code.
 
@@ -125,9 +127,11 @@ Build for 1280 px and 390 px, and look at both. Nothing may scroll sideways but 
 
 | Layout           | At 1280 px                                                                         | At 390 px                                            |
 | ---------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `AppLayout`      | The sidebar, 288 px, beside a chat, and maybe a panel of 384 px                    | One of them at a time. The start page is the sidebar |
+| `AppLayout`      | The sidebar, 288 px, beside a chat, and maybe a panel of 384 px, or a wide one     | One of them at a time. The start page is the sidebar |
 | `SettingsLayout` | The list of settings beside one column of at most 576 px                           | The list becomes tabs in a row, above the column     |
 | `PageLayout`     | One thing over the whole screen, like a page, maybe with its nano's chat beside it | Only that one thing, with a way back                 |
+
+A wide panel (`SidePanel` with `wide`) is for something to read or work on, like an artifact, and takes 55 % of the room beside the sidebar. Its bar has the title and one line under it, a few buttons, and a menu with the rest. On a phone the title comes first, so all but the menu and the way out goes in there.
 
 On a touch screen, everything to press is at least 40 px high (`pointer-coarse:`). What only shows under a mouse pointer has to be there without one, too.
 

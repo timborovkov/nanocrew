@@ -244,7 +244,14 @@ describe('describeTool', () => {
             'Change a page',
         );
         expect(describeTool(use('look_at_page', { id: 1 }, { title: 'Tea' })).title).toBe(
-            'Read the page “Tea”',
+            'Read “Tea”',
+        );
+        expect(
+            describeTool(use('make_artifact', { title: 'Tea\u202E', kind: 'drawing', source: 90 }))
+                .title,
+        ).toBe('Make a drawing: Tea⟨U+202E⟩');
+        expect(describeTool(use('change_artifact', { id: 1, revision: 2 })).title).toBe(
+            'Change an artifact',
         );
         expect(
             describeTool(

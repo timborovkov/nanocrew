@@ -2,7 +2,8 @@
  * Every raw value the interface uses. Components only see the names, which app.css hands to Tailwind.
  * Warm greys, led by the orange of the first nano. Text on any surface here keeps 4.5:1.
  */
-:root {
+:root,
+[data-theme='light'] {
     color-scheme: light;
 
     --background: oklch(0.993 0.003 75);

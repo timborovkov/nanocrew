@@ -4,7 +4,7 @@ use laravel::model::update;
 
 use crate::actions::app_offers::offered_app;
 use crate::actions::delegation;
-use crate::actions::transcripts::page_in;
+use crate::actions::transcripts::{self, page_in};
 use crate::models::{MessageRequest, Nano, Page, Run, RunStatus};
 use crate::services::apps::App;
 
@@ -74,7 +74,7 @@ pub async fn made(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Made>
     let results = returned(nano, run_id, after).await?;
     let ids: Vec<_> = results
         .iter()
-        .filter(|result| matches!(result.name.as_str(), "make_page" | "change_page"))
+        .filter(|result| transcripts::saves_page(&result.name))
         .filter_map(|result| page_in(&result.output))
         .collect();
     let pages = Page::query()

@@ -1,11 +1,12 @@
 use laravel::inertia::{self, Page as View, props};
 use laravel::prelude::*;
 use laravel::validation::Sometimes;
-use serde_json::json;
+use serde::Serialize;
+use serde_json::{Value, json};
 
 use super::images::inline;
 use crate::actions::{self, page_links, page_lists, pages, spaces};
-use crate::models::{Nano, Page, PagePicture, PagePolicy, User};
+use crate::models::{Nano, Page, PagePicture, PagePolicy, PageRevision, User};
 
 #[laravel::input]
 #[validate(authorize(PagePolicy::view, route))]
@@ -28,6 +29,52 @@ pub struct Version {
     pub touched: Option<String>,
 }
 
+/// An artifact that's open, as someone who may use its nano sees it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    page: Value,
+    shown: Value,
+    versions: Vec<pages::Version>,
+    may_manage: bool,
+}
+
+/// Get one ready to show, for someone who was let in already.
+pub async fn open(user: &User, page: &Page, shown: &PageRevision) -> laravel::Result<Opened> {
+    let may_manage = user.can(PagePolicy::manage, page).await?;
+    // Only for whoever could make another one...
+    let link = page.share_key.as_ref().filter(|_| may_manage).map(|key| {
+        json!({
+            "path": format!("{}/{key}", page_links::PATH),
+            "revision": page.shared_revision,
+        })
+    });
+
+    Ok(Opened {
+        page: json!({
+            "id": page.id,
+            "kind": page.kind,
+            "language": page.language,
+            "title": page.title,
+            "pinned": page.pinned,
+            "revision": page.revision,
+            "link": link,
+        }),
+        shown: json!({
+            "number": shown.number,
+            "saved_at": shown.created_at,
+            "blocks": shown.blocks.0,
+            "source": shown.source,
+        }),
+        versions: pages::versions(page).await?,
+        may_manage,
+    })
+}
+
+pub fn read_touched(ids: &str) -> Vec<u64> {
+    ids.split(',').filter_map(|id| id.parse().ok()).collect()
+}
+
 pub async fn show(
     Authenticated(user): Authenticated<User>,
     page: Page,
@@ -38,6 +85,12 @@ pub async fn show(
     let shown = pages::revision(&page, version.revision.unwrap_or(page.revision))
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    let Opened {
+        page: opened,
+        shown: with_content,
+        versions,
+        may_manage,
+    } = open(&user, &page, &shown).await?;
     let nano = Nano::find_or_fail(page.nano_id).await?;
     spaces::open(&user, nano.space_id).await?;
 
@@ -45,20 +98,9 @@ pub async fn show(
     let carded = chat.pages();
     let (scrolled, reader) = (nano.clone(), user.clone());
     let services = actions::connections::labels(&user).await?;
-    let may_manage = user.can(PagePolicy::manage, &page).await?;
-    // Only for whoever could make another one...
-    let link = page.share_key.as_ref().filter(|_| may_manage).map(|key| {
-        json!({
-            "path": format!("{}/{key}", page_links::PATH),
-            "revision": page.shared_revision,
-        })
-    });
 
     let looks = page_lists::read_looks(version.looks.as_deref());
-    let touched: Option<Vec<u64>> = version
-        .touched
-        .as_ref()
-        .map(|ids| ids.split(',').filter_map(|id| id.parse().ok()).collect());
+    let touched = version.touched.as_deref().map(read_touched);
     let is_part = touched.is_some();
     let (looked_at, revision, looker) = (page.clone(), shown.clone(), user.clone());
     let with_forms = page.clone();
@@ -66,25 +108,15 @@ pub async fn show(
     Ok(inertia::render(
         "Pages/Show",
         props! {
-            page => json!({
-                "id": page.id,
-                "title": page.title,
-                "pinned": page.pinned,
-                "revision": page.revision,
-                "link": link,
-            }),
-            shown => json!({
-                "number": shown.number,
-                "saved_at": shown.created_at,
-                "blocks": shown.blocks.0,
-            }),
+            page => opened,
+            shown => with_content,
             // Reading whole lists takes a while, so only when they're asked for...
             views => inertia::lazy(async move || {
                 page_lists::views(&looked_at, &revision, &looker, &looks, touched.as_deref()).await
             })
             .when(is_part, |views| views.merge().match_on("block")),
             options => inertia::optional(async move || page_lists::options(&with_forms).await),
-            versions => pages::versions(&page).await?,
+            versions => versions,
             nano => &nano,
             chat => chat,
             earlier => inertia::optional(async move || {

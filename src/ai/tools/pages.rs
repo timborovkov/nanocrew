@@ -7,8 +7,9 @@ use serde_json::{Value, json};
 use crate::actions::pages::{self, Content, Edit};
 use crate::actions::{pictures, spaces};
 use crate::ai::NanoAgent;
+use crate::ai::tools::files::excerpt;
 use crate::ai::tools::lists::saw_named;
-use crate::models::{Nano, NewBlock, Page};
+use crate::models::{Nano, NewBlock, Page, PageKind};
 use crate::services::sandbox::Sandbox;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
@@ -30,8 +31,10 @@ pub struct BlockEdit {
     pub blocks: Option<Vec<NewBlock>>,
 }
 
-/// Make a page: a report, a dashboard, a status board or anything else your owner will want to look at
-/// again. They see it as a card in the chat and can open it full screen. Prefer changing a page you
+/// Make a page: a report, a dashboard, a status board or anything else with figures, tables, pictures or
+/// lists that your owner will want to look at again. For something to read or use as it is, such as a
+/// letter, an article, code or a drawing, use make_artifact. They see a card in the chat, and open it
+/// beside that. Prefer changing a page you
 /// already have to making another one about the same thing. Only people who use you see it, and only they
 /// can share it.
 #[ai::tool(sequential)]
@@ -76,15 +79,15 @@ pub async fn change_page(
 ) -> laravel::Result<Value> {
     agent.check(&call, "change_page", json!({})).await?;
 
-    let page = find(agent, id)
-        .await?
-        .filter(|page| page.nano_id == agent.nano.id)
-        .ok_or_else(|| {
-            laravel::abort_with(
-                404,
-                "You have no page with that id. You can only change your own pages.",
-            )
-        })?;
+    let page = find_own(agent, id).await?;
+
+    if page.kind != PageKind::Page {
+        return Err(laravel::abort_with(
+            422,
+            "That isn't a page. Change it with change_artifact.",
+        ));
+    }
+
     let content = match (edits, blocks) {
         (Some(_), Some(_)) => return Err(laravel::abort_with(422, "Give either `edits` or `blocks`.")),
         (None, None) => Content::Same,
@@ -115,7 +118,7 @@ pub async fn change_page(
     Ok(saved(&page))
 }
 
-/// See which pages you and the other nanos in your space made.
+/// See which artifacts you and the other nanos in your space made: pages, documents, code and drawings.
 #[ai::tool]
 pub async fn list_pages(agent: &NanoAgent, call: ToolContext) -> laravel::Result<Value> {
     agent.check(&call, "list_pages", json!({})).await?;
@@ -144,6 +147,7 @@ pub async fn list_pages(agent: &NanoAgent, call: ToolContext) -> laravel::Result
             json!({
                 "id": page.id,
                 "title": page.title,
+                "kind": page.kind,
                 "made_by": if page.nano_id == agent.nano.id { "you" } else { page.nano.name.as_str() },
                 "changed": page.saved_at.to_string(),
             })
@@ -153,23 +157,39 @@ pub async fn list_pages(agent: &NanoAgent, call: ToolContext) -> laravel::Result
     Ok(json!({ "pages": listed }))
 }
 
-/// Read a page, with a number for each block. Do this before you change it.
+/// Read an artifact. A page comes with a number for each block, and anything else with its source. Do this
+/// before you change it.
 #[ai::tool]
 pub async fn look_at_page(
     agent: &NanoAgent,
     call: ToolContext,
-    /// The page's id, from make_page or list_pages.
+    /// Its id, from list_pages or from when it was made.
     id: u64,
+    /// Where to carry on in a long source, counting lines from 1. Leave it out to start at the top.
+    first_line: Option<u32>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "look_at_page", json!({})).await?;
 
     let page = find(agent, id)
         .await?
-        .ok_or_else(|| laravel::abort_with(404, "There's no page with that id. Look with list_pages."))?;
+        .ok_or_else(|| laravel::abort_with(404, "There's nothing with that id. Look with list_pages."))?;
     let latest = pages::latest(&page).await?;
 
     if latest.outside || page.titled_after_outside || others_may_have_shaped(agent).await? {
         agent.gate.saw_outside().await?;
+    }
+
+    if let Some(source) = latest.source {
+        let first = first_line.unwrap_or(1).max(1);
+
+        return Ok(json!({
+            "id": page.id,
+            "title": page.title,
+            "kind": page.kind,
+            "language": page.language,
+            "revision": page.revision,
+            "source": excerpt(&source, usize::try_from(first - 1)?),
+        }));
     }
 
     let blocks = latest.blocks.0.iter().enumerate();
@@ -177,6 +197,7 @@ pub async fn look_at_page(
     Ok(json!({
         "id": page.id,
         "title": page.title,
+        "kind": page.kind,
         "revision": page.revision,
         "blocks": blocks.map(|(index, block)| json!({ "number": index + 1, "block": block })).collect::<Vec<_>>(),
     }))
@@ -230,13 +251,26 @@ async fn find(agent: &NanoAgent, id: u64) -> laravel::Result<Option<Page>> {
     Ok((page.nano.space_id == agent.nano.space_id).then_some(page))
 }
 
+/// One it made itself, which are the only ones it may change.
+pub async fn find_own(agent: &NanoAgent, id: u64) -> laravel::Result<Page> {
+    find(agent, id)
+        .await?
+        .filter(|page| page.nano_id == agent.nano.id)
+        .ok_or_else(|| {
+            laravel::abort_with(
+                404,
+                "You made nothing with that id. You can only change what you made yourself.",
+            )
+        })
+}
+
 /// Whether someone else may have named a page or asked for what's on it. A page doesn't say, so this
 /// goes for all of them once a space has had a second person.
 async fn others_may_have_shaped(agent: &NanoAgent) -> laravel::Result<bool> {
     spaces::has_been_shared(agent.nano.space_id).await
 }
 
-/// `lib/pages.ts` reads the id, to show the page's card.
-fn saved(page: &Page) -> Value {
+/// `lib/pages.ts` reads the id, to show the card.
+pub fn saved(page: &Page) -> Value {
     json!({ "page": page.id, "title": page.title, "revision": page.revision })
 }
