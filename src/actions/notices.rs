@@ -4,7 +4,8 @@ use laravel::time::SignedDuration;
 
 use crate::actions::backup_schedules::PAGE as BACKUPS;
 use crate::actions::delegation::Errand;
-use crate::actions::telegram::{self, cards, replies};
+use crate::actions::messaging::{self, answers, asked};
+use crate::actions::telegram::{accounts, cards, replies};
 use crate::actions::{delegation, nano_choices, previews, push};
 use crate::models::{
     ChatId, Group, GroupMessage, Nano, Notify, Person, Routine, Run, RunStatus, TelegramAccount, Trigger, User,
@@ -25,11 +26,8 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
     let run = Run::find_or_fail(run_id).await?;
     let account = reachable(&run).await?;
 
-    // Whoever wrote in Telegram gets the question there, wherever else they're looking...
-    if let Some(account) = &account
-        && replies::said_so_far(&run, nano, account).await?
-    {
-        return cards::ask(account, &run, nano, false).await;
+    if ask_writers(&run, nano, account.as_ref()).await? {
+        return Ok(());
     }
 
     if notify(&run, nano).await? == Notify::Nothing || is_open(&run, run.chat()).await? {
@@ -45,8 +43,8 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
     let body = if is_private {
         "A nano needs your answer.".to_owned()
     } else {
-        let asked = cards::questions(&run, nano).await?;
-        let asked = asked.iter().map(cards::name).collect::<Vec<_>>().join(", ");
+        let asked = asked::questions(&run, nano).await?;
+        let asked = asked.iter().map(asked::name).collect::<Vec<_>>().join(", ");
 
         shorten(&match Errand::of(&run).await? {
             Some(errand) => format!("{asked}, for {}", errand.from),
@@ -67,6 +65,42 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
     .await
 }
 
+/// Ask whoever wrote from outside the app right there, wherever else they're looking. Returns whether
+/// anyone did.
+///
+/// One run can answer messages from several channels, and each only knows its own. So all of them get
+/// their turn before anything returns.
+async fn ask_writers(run: &Run, nano: &Nano, account: Option<&TelegramAccount>) -> laravel::Result<bool> {
+    let mut is_asked = false;
+
+    if let Some(account) = account
+        && replies::said_so_far(run, nano, account).await?
+    {
+        cards::ask(account, run, nano, false).await?;
+        is_asked = true;
+    }
+
+    Ok(is_asked)
+}
+
+/// Answer whoever wrote from outside the app, in every channel, as in `ask_writers`. Returns whether
+/// anyone did.
+async fn answer_writers(
+    run: &Run,
+    nano: &Nano,
+    account: Option<&TelegramAccount>,
+    status: RunStatus,
+    error: Option<&str>,
+) -> laravel::Result<bool> {
+    let mut is_answered = false;
+
+    if let Some(account) = account {
+        is_answered |= replies::answer(run, nano, account, status, error).await?;
+    }
+
+    Ok(is_answered)
+}
+
 /// A run is over. Call it last in the transaction that ends it, because by then it's clear which
 /// messages it answered.
 ///
@@ -75,9 +109,7 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
 pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str>) -> laravel::Result<()> {
     let account = reachable(run).await?;
 
-    if let Some(account) = &account
-        && replies::answer(run, nano, account, status, error).await?
-    {
+    if answer_writers(run, nano, account.as_ref(), status, error).await? {
         return Ok(());
     }
 
@@ -110,7 +142,7 @@ async fn nano_done(
 ) -> laravel::Result<()> {
     let came_to = match error {
         Some(error) => error.to_owned(),
-        None => replies::said(nano, run.id, 0)
+        None => answers::said(nano, run.id, 0)
             .await?
             .pop()
             .map(|said| said.content)
@@ -133,7 +165,7 @@ async fn nano_done(
                     text.push(&format!("\n\n{note}"));
                 }
                 replies::send(account, nano, run.chat(), &text).await?;
-                replies::send_cards(account, nano, run.id, 0).await?;
+                replies::send_cards(account, nano, &answers::made(nano, run.id, 0).await?).await?;
 
                 true
             }
@@ -265,11 +297,11 @@ pub async fn backup_misses_files(user: &User, problem: &str) -> laravel::Result<
 
 async fn about_backups(user: &User, title: &str, what: &str, problem: &str) -> laravel::Result<()> {
     let is_private = user.private_notifications;
-    let account = telegram::accounts::of(user.id).await?;
+    let account = accounts::of(user.id).await?;
 
     if let Some(account) = account.filter(|account| account.notices && !account.blocked) {
         let reason = if is_private { "" } else { problem };
-        let text = [what, reason, &telegram::backups_address()].join("\n");
+        let text = [what, reason, &messaging::backups_address()].join("\n");
         replies::tell(account.telegram_id, &text.replace("\n\n", "\n")).await?;
     }
 
@@ -317,7 +349,7 @@ async fn tell(person: Person, nano: &Nano, account: Option<TelegramAccount>, don
             text.push(&format!("\n{preview}"));
         }
 
-        text.push(&format!("\n{}", telegram::chat_address(done.chat)));
+        text.push(&format!("\n{}", messaging::chat_address(done.chat)));
         replies::send(&account, nano, done.chat, &text).await?;
     }
 
@@ -345,7 +377,7 @@ fn is_long(first: &Run) -> bool {
 
 /// Their Telegram account, unless they blocked the bot.
 async fn reachable(run: &Run) -> laravel::Result<Option<TelegramAccount>> {
-    let account = telegram::accounts::of(run.user_id).await?;
+    let account = accounts::of(run.user_id).await?;
 
     Ok(account.filter(|account| !account.blocked))
 }

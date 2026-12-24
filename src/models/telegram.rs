@@ -84,21 +84,6 @@ pub struct TelegramCode {
     pub updated_at: Timestamp,
 }
 
-/// A run whose reply goes to Telegram, because its message came from there.
-#[model]
-pub struct TelegramRequest {
-    pub id: u64,
-    pub run_id: u64,
-    pub telegram_account_id: u64,
-    /// The last message of the conversation that was sent on.
-    #[default]
-    pub sent_up_to: u64,
-    #[default]
-    pub answered: bool,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
 /// A question with buttons. An answer only counts for exactly these calls.
 #[model]
 pub struct TelegramCard {

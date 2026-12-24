@@ -1,19 +1,14 @@
-use std::collections::BTreeSet;
-
 use laravel::db;
 use laravel::db::Json;
 use laravel::model::{create, update};
 use serde_json::{Value, json};
 
-use super::{chat_address, replies};
+use super::replies;
 use crate::actions::approvals::{self, Question};
-use crate::actions::delegation::Errand;
-use crate::actions::groups;
-use crate::actions::list_changes;
+use crate::actions::messaging::asked::{self, Part};
+use crate::actions::messaging::chat_address;
 use crate::actions::runs::{self, Answer};
-use crate::actions::waiting::Step;
-use crate::models::{Group, Nano, Person, Review, Run, RunStatus, TelegramAccount, TelegramCard};
-use crate::services::hidden::reveal;
+use crate::models::{Nano, Person, Run, RunStatus, TelegramAccount, TelegramCard};
 use crate::services::telegram::format::{MOST_UNITS, Rich};
 
 /// What the buttons on a card send, before its token: allow, allow for the request, deny and show.
@@ -27,26 +22,13 @@ pub enum Pressed {
     Over,
 }
 
-/// What a run waits for its owner to say yes to.
-pub async fn questions(run: &Run, nano: &Nano) -> laravel::Result<Vec<Question>> {
-    let Some(nano) = groups::present(nano, run.group_id).await? else {
-        return Ok(Vec::new());
-    };
-    let step = match run.waits_in {
-        Some(message_id) => Step::load(&nano, message_id).await?,
-        None => None,
-    };
-
-    approvals::questions(&nano, run, step.map(|step| step.pending()).unwrap_or_default()).await
-}
-
 /// Ask someone in Telegram. A `covered` card says nothing until they press a button, so it gives
 /// nothing away on a locked screen.
 pub async fn ask(account: &TelegramAccount, run: &Run, nano: &Nano, covered: bool) -> laravel::Result<()> {
     let Some(message_id) = run.waits_in else {
         return Ok(());
     };
-    let asked = questions(run, nano).await?;
+    let asked = asked::questions(run, nano).await?;
 
     // Whatever this run asked before is settled...
     for older in open().filter(TelegramCard::run_id.eq(run.id)).get().await? {
@@ -68,7 +50,7 @@ pub async fn ask(account: &TelegramAccount, run: &Run, nano: &Nano, covered: boo
         body = replies::message(account.telegram_id, &Rich::plain("A nano needs your answer."));
         body["reply_markup"] = buttons(&[("Show", format!("s:{}", card.token))]);
     } else {
-        body = shown(account, nano, &card, run, &asked, reason(run).await?);
+        body = shown(account, nano, &card, run, &asked).await?;
     }
 
     replies::put(account.telegram_id, "sendMessage", &body, Some(nano.id), Some(&card)).await
@@ -76,30 +58,19 @@ pub async fn ask(account: &TelegramAccount, run: &Run, nano: &Nano, covered: boo
 
 /// A card with everything it asks about. If that's too much for one message there are no buttons,
 /// because nobody should say yes to something they can't see all of.
-fn shown(
+async fn shown(
     account: &TelegramAccount,
     nano: &Nano,
     card: &TelegramCard,
     run: &Run,
     asked: &[Question],
-    reason: Option<String>,
-) -> Value {
-    let mut text = describe(nano, asked, reason, &chat_address(run.chat()));
-    let held = run
-        .review
-        .as_ref()
-        .map_or(0, |reviewed| reviewed.len().saturating_sub(asked.len()));
-
-    if held > 0 {
-        text.push(&format!("\n\n{held} more in the same step also wait for your answer."));
-    }
-
+) -> laravel::Result<Value> {
+    let mut text = drawn(asked::describe(run, nano, asked).await?);
     // Nothing here can run any more, and saying so takes more room than a button has...
-    let is_lost = asked.iter().all(|question| question.outdated);
+    let is_lost = asked::is_lost(asked);
 
     if text.len() > MOST_UNITS || is_lost {
-        let mut short = Rich::default();
-        short.push_bold(&format!("{} needs your answer", reveal(&nano.name)));
+        let mut short = drawn(vec![asked::title(nano)]);
         short.push(&if is_lost {
             format!(
                 "\nThe tool it asked about changed or went away. Open the chat: {}",
@@ -112,13 +83,13 @@ fn shown(
             )
         });
 
-        return replies::message(account.telegram_id, &short);
+        return Ok(replies::message(account.telegram_id, &short));
     }
 
-    let takeover = wants_takeover(asked);
+    let takeover = asked::wants_takeover(asked);
     let done = if takeover { "I’m done" } else { "Allow once" };
 
-    if asked.iter().any(is_takeover) {
+    if asked.iter().any(asked::is_takeover) {
         text.push(&format!(
             "\n\nTake control in the app and do your part before you press “{done}”: {}",
             chat_address(run.chat())
@@ -139,199 +110,21 @@ fn shown(
         }
     }
 
-    body
+    Ok(body)
 }
 
-/// Whether all it waits for is that its owner uses its browser, as in `resources/js/lib/screen.ts`.
-fn wants_takeover(asked: &[Question]) -> bool {
-    !asked.is_empty() && asked.iter().all(is_takeover)
-}
-
-fn is_takeover(question: &Question) -> bool {
-    question.tool == "request_takeover"
-}
-
-/// Who a run works for and in which group, when that isn't plainly its owner in the nano's own chat.
-/// The card in the app says the same.
-pub async fn reason(run: &Run) -> laravel::Result<Option<String>> {
-    if let Some(Errand { from, through, group }) = Errand::of(run).await? {
-        let through = through
-            .map(|name| format!(", through {}", reveal(&name)))
-            .unwrap_or_default();
-        let place = group
-            .map(|group| format!(", in {}", reveal(&group)))
-            .unwrap_or_default();
-
-        return Ok(Some(format!("It needs this for {}{through}{place}.", reveal(&from))));
-    }
-
-    let group = match run.group_id {
-        Some(id) => Group::find(id).await?,
-        None => None,
-    };
-
-    Ok(group.map(|group| format!("It asks this in {}.", reveal(&group.name))))
-}
-
-fn describe(nano: &Nano, asked: &[Question], reason: Option<String>, chat: &str) -> Rich {
+fn drawn(parts: Vec<Part>) -> Rich {
     let mut text = Rich::default();
-    text.push_bold(&format!("{} needs your answer", reveal(&nano.name)));
 
-    if let Some(reason) = reason {
-        text.push(&format!("\n{reason}"));
-    }
-
-    for question in asked {
-        text.push("\n\n");
-        text.push(&name(question));
-        text.push(&who_else(question));
-
-        if let Some(entry) = &question.entry {
-            let place = if entry.shared { "Shared memory" } else { "Its memory" };
-            text.push(&format!("\n{place} says now:\n"));
-            text.push_block(&reveal(&entry.text));
-        }
-
-        if let Some(skill) = &question.skill {
-            let now = json!({ "description": skill.description, "steps": skill.steps });
-            text.push("\nThe skill says now:\n");
-            text.push_block(&readable(&now));
-            text.push("\nIt would change to:");
-        }
-
-        let (change, more) = match &question.list {
-            Some(change) if question.tool == "delete_records" => list_changes::first_few(change),
-            Some(change) => (change.what.clone(), None),
-            None => (String::new(), None),
-        };
-        let inputs = [
-            question.request.clone().unwrap_or_default(),
-            if change.is_empty() {
-                readable(&question.arguments)
-            } else {
-                reveal(&change)
-            },
-        ];
-        let inputs = inputs.join("\n").trim_start().to_owned();
-
-        if !inputs.is_empty() {
-            text.push("\n");
-            text.push_block(&inputs);
-        }
-
-        if let Some(more) = more {
-            text.push(&format!("\n{more} The app shows them all: {chat}"));
-        }
-
-        if question.outdated {
-            text.push("\nThis tool changed or went away, so it won’t be used.");
-        } else if question
-            .connected
-            .as_ref()
-            .is_some_and(|tool| tool.review != Review::Seen)
-        {
-            text.push("\nThis tool is new or changed, and you haven’t looked at it yet.");
-        }
-
-        if let Some(reason) = &question.reason {
-            text.push(&format!("\n{}", reveal(reason)));
-        }
-    }
-
-    if approvals::covers_request(asked) {
-        for covers in covers(asked) {
-            text.push(&format!("\n\n{}", reveal(covers)));
+    for part in parts {
+        match part {
+            Part::Bold(part) => text.push_bold(&part),
+            Part::Text(part) => text.push(&part),
+            Part::Block(part) => text.push_block(&part),
         }
     }
 
     text
-}
-
-/// What else a yes covers, once each.
-fn covers(asked: &[Question]) -> BTreeSet<&str> {
-    let changes = asked.iter().filter_map(|question| question.list.as_ref());
-
-    changes.filter_map(|change| change.covers.as_deref()).collect()
-}
-
-/// What a call does, in a few words. The exact inputs are always beside it.
-pub fn name(question: &Question) -> String {
-    if let Some(tool) = &question.connected {
-        return format!("Use {} ({})", reveal(&tool.server), reveal(&question.tool));
-    }
-
-    if let Some(change) = &question.list {
-        return reveal(&change.title);
-    }
-
-    match question.tool.as_str() {
-        "run_command" => "Run a command",
-        "write_file" => "Write a file",
-        "edit_file" => "Edit a file",
-        "web_search" => "Search the web",
-        "open_page" => "Open a web page",
-        "fetch_page" => "Read a web page",
-        "click" => "Click on a web page",
-        "type_text" => "Type on a web page",
-        "request_takeover" => "Needs you in its browser",
-        "remember" => "Save to memory",
-        "correct_memory" => "Correct memory",
-        "forget_memory" => "Delete from memory",
-        "create_routine" => "Set up a routine",
-        "change_routine" => "Change a routine",
-        "delete_routine" => "Delete a routine",
-        "make_list" => "Make a list",
-        "change_list" => "Change a list",
-        "save_records" => "Save to a list",
-        "delete_records" => "Delete from a list",
-        "offer_app" => "Offer to connect an app",
-        "use_skill" => "Load a skill",
-        "save_skill" if question.arguments["shared"] == true => "Save a skill for all your nanos",
-        "save_skill" => "Save a skill for itself",
-        "change_skill" => "Change a skill",
-        other => return format!("Use {}", reveal(other)),
-    }
-    .to_owned()
-}
-
-/// Who else gets a change to a skill, as `whoElse` in `resources/js/lib/skills.ts` says it.
-fn who_else(question: &Question) -> String {
-    match &question.skill {
-        Some(skill) if skill.shared => " for all your nanos".to_owned(),
-        Some(skill) if !skill.also.is_empty() => {
-            let others: Vec<_> = skill.also.iter().map(|name| reveal(name)).collect();
-
-            format!(", also used by {}", others.join(", "))
-        }
-        _ => String::new(),
-    }
-}
-
-/// Every input as `name: value`, as `readable` in `resources/js/lib/tools.ts` writes them.
-fn readable(inputs: &Value) -> String {
-    let Some(inputs) = inputs.as_object() else {
-        return if inputs.is_null() {
-            String::new()
-        } else {
-            reveal(&inputs.to_string())
-        };
-    };
-    let lines = inputs.iter().map(|(name, value)| {
-        let value = match value {
-            Value::String(text) => text.clone(),
-            other => serde_json::to_string_pretty(other).unwrap_or_default(),
-        };
-        let (name, value) = (reveal(name), reveal(&value));
-
-        // Indented, so a value can't pass for another input...
-        if value.contains('\n') {
-            format!("{name}:\n    {}", value.replace('\n', "\n    "))
-        } else {
-            format!("{name}: {value}")
-        }
-    });
-
-    lines.collect::<Vec<_>>().join("\n")
 }
 
 fn buttons(row: &[(&str, String)]) -> Value {
@@ -368,16 +161,16 @@ pub async fn press(account: &TelegramAccount, action: &str, token: &str) -> lara
     }
 
     if action == "s" {
-        let asked = questions(&run, &nano).await?;
-        let mut body = shown(account, &nano, &card, &run, &asked, reason(&run).await?);
+        let asked = asked::questions(&run, &nano).await?;
+        let mut body = shown(account, &nano, &card, &run, &asked).await?;
         body["message_id"] = json!(card.sent_as);
         replies::put(account.telegram_id, "editMessageText", &body, Some(nano.id), None).await?;
 
         return Ok(Pressed::Shown);
     }
 
-    let asked = questions(&run, &nano).await?;
-    let takeover = wants_takeover(&asked);
+    let asked = asked::questions(&run, &nano).await?;
+    let takeover = asked::wants_takeover(&asked);
     let (answer, label) = match (action, takeover) {
         ("a", true) => (Answer::Once, "Done"),
         ("r", false) if approvals::covers_request(&asked) => (Answer::ForRequest, "Allowed for this request"),
