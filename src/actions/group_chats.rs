@@ -8,7 +8,8 @@ use crate::actions::chats::{self, Card, Work};
 use crate::actions::delegation::Teamwork;
 use crate::actions::groups::{self, Face, PASS};
 use crate::actions::transcripts::{Draft, Entry, Transcript};
-use crate::actions::{helpers, people, runs};
+use crate::actions::uploads::Sent;
+use crate::actions::{helpers, people, runs, shared_files};
 use crate::models::{Exchange, ExchangeStatus, Group, GroupMessage, Helper, Nano, Person, Run, RunStatus, Trigger};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -160,12 +161,14 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
 
     let mut skills = by_message(skills).await?;
     let writers = groups::writers(&messages).await?;
+    let mut files = shared_files::shown_with(group.id, messages.iter().map(|message| message.id).collect()).await?;
     timeline.extend(messages.into_iter().map(|message| {
+        let files = files.remove(&message.id).unwrap_or_default();
         let skill = skills.remove(&message.id);
         let is_others = message.author.is_none() && !message.is_theirs(viewer);
         let writer = is_others.then(|| writers.name(&message).to_owned());
 
-        said(message, writer, skill)
+        said(message, writer, skill, files)
     }));
     timeline.sort_by_key(|(at, order, _)| (*at, *order));
 
@@ -185,8 +188,16 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
 
 /// A message in the group. On the same instant, a person's comes before what it set off, and a
 /// nano's comes after the steps that led to it.
-fn said(message: GroupMessage, writer: Option<String>, skill: Option<String>) -> (Timestamp, u8, Line) {
+fn said(
+    message: GroupMessage,
+    writer: Option<String>,
+    skill: Option<String>,
+    files: Vec<Sent>,
+) -> (Timestamp, u8, Line) {
     let by_nano = message.author.is_some();
+    // Files without a message are listed in its place, for whoever only sees the text...
+    let is_list =
+        !files.is_empty() && message.text == shared_files::listed(files.iter().map(|file| file.name.as_str()));
     let line = Line {
         nano_id: message.nano_id,
         author: message.author,
@@ -195,13 +206,13 @@ fn said(message: GroupMessage, writer: Option<String>, skill: Option<String>) ->
             key: format!("message-{}", message.id),
             by: if by_nano { Role::Assistant } else { Role::User },
             writer,
-            text: message.text,
+            text: if is_list { String::new() } else { message.text },
             trigger: Trigger::Group,
             exchange_id: None,
             routine: None,
             skill,
             forwarded: false,
-            files: Vec::new(),
+            files,
             reply_to: None,
             at: message.created_at,
         },

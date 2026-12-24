@@ -277,6 +277,63 @@ async fn links_do_not_lead_out_of_the_workspace() -> laravel::Result<()> {
 
 #[tokio::test]
 #[ignore = "needs Docker"]
+async fn only_plain_whole_files_are_copied_between_computers() -> laravel::Result<()> {
+    let ((from, giver), (to, taker)) = (sandbox(20), sandbox(20));
+    let odd = "-odd 'name'\n$(id).bin";
+
+    from.run(
+        &giver,
+        "ln -s /etc/hostname link; ln -s /dev/zero zero; ln -s /etc folder; mkfifo pipe; mkdir dir; : > empty
+         truncate -s 26214401 huge; truncate -s 26214400 fits; echo real > real; ln -s real inner
+         (while :; do echo more >> busy; done) >/dev/null 2>&1 &",
+    )
+    .await?;
+    from.add_file(&giver, odd, b"odd").await?;
+
+    for path in [
+        "link",
+        "zero",
+        "folder/hostname",
+        "pipe",
+        "dir",
+        "huge",
+        "busy",
+        "missing",
+        "../etc/hostname",
+    ] {
+        let copied = tokio::time::timeout(Duration::from_secs(15), from.copy_file(&giver, path)).await;
+        assert!(copied.is_ok_and(|copied| copied.is_err()), "copied {path}");
+    }
+
+    assert_eq!(from.copy_file(&giver, "inner").await?, b"real\n");
+    assert_eq!(from.copy_file(&giver, "empty").await?, b"");
+    assert_eq!(from.copy_file(&giver, "fits").await?.len(), 26_214_400);
+    let bytes = from.copy_file(&giver, odd).await?;
+    assert_eq!(bytes, b"odd");
+
+    // The other computer isn't even on yet, and nothing there is ever replaced...
+    to.put_new_file(&taker, "shared/Pip-1/a.txt", &bytes).await?;
+    let taken = to.put_new_file(&taker, "shared/Pip-1/a.txt", b"other").await;
+    assert_eq!(taken.err().map(|error| error.status().as_u16()), Some(409));
+    to.run(
+        &taker,
+        "mv shared mine; ln -s /etc shared; ln -s /etc/planted mine/Pip-1/b.txt",
+    )
+    .await?;
+    assert!(to.put_new_file(&taker, "shared/planted", b"x").await.is_err());
+    assert!(to.put_new_file(&taker, "mine/Pip-1/b.txt", b"x").await.is_err());
+    let after = to.run(&taker, "cat mine/Pip-1/a.txt; ls /etc/planted").await?;
+
+    from.destroy(&giver).await?;
+    to.destroy(&taker).await?;
+
+    assert!(after.output.starts_with("oddls: "), "{}", after.output);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
 async fn swapping_a_folder_for_a_link_does_not_help() -> laravel::Result<()> {
     let (sandbox, name) = sandbox(60);
 

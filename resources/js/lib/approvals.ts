@@ -61,6 +61,7 @@ const TOOLS: Record<string, string> = {
     delete_routine: 'Delete its routines',
     list_routines: 'Look at its routines',
     ask_nano: 'Ask other nanos',
+    give_files: 'Give files to other nanos and groups',
     split_off: 'Split off helpers',
     make_page: 'Make pages',
     change_page: 'Change its pages',

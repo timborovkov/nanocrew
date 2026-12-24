@@ -480,11 +480,14 @@ async fn a_deleted_space_takes_its_groups_along(app: Application) -> laravel::Re
     let space = app::models::Space::find_or_fail(home.pip.space_id).await?;
     let _fake = NanoAgent::fake().reply("Hi.").prevent_stray_prompts();
     home.say(ann, "Hi", &home.pip).await?;
+    let disk = laravel::storage::fake("local")?;
+    let given = format!("uploads/groups/{}/given", home.group.id);
+    disk.put(&given, "a file").await?;
 
     assert!(members::delete_space(&space, ann).await?);
 
-    for _ in 0..500 {
-        if Group::query().count().await? == 0 {
+    for _ in 0..6000 {
+        if Group::query().count().await? == 0 && !disk.exists(&given).await? {
             break;
         }
 
@@ -493,6 +496,7 @@ async fn a_deleted_space_takes_its_groups_along(app: Application) -> laravel::Re
 
     assert_eq!(Group::query().count().await?, 0);
     assert_eq!(GroupMessage::query().count().await?, 0);
+    assert!(!disk.exists(&given).await?);
 
     Ok(())
 }
