@@ -9,12 +9,14 @@
 //! one of them has to be on the signature's list even if the mail has none, or nobody would notice
 //! that it was taken out. Only two things may be missing there, because many leave them out: a `Cc`
 //! that the mail doesn't have, so one can have been taken out, and what `layout` finds certain by
-//! itself.
+//! itself. And as most signatures let spaces change, a mail has to read the same in the one form they
+//! vouch for, see `canonical`.
 //!
 //! What it can't tell: whether the domain checks which of its own people writes, whether someone else
 //! is in that mailbox, and whether the same mail came before. `Proof::fingerprints` is for the last.
-//! Nor does it notice that a mail is nothing but one text file, if the line that said so was unsigned
-//! and taken out.
+//! Nor can it tell two things if `Content-Type` is unsigned, because what is signed is the same to the
+//! letter: that a mail was nothing but one text file, and that it was nothing but the pasted parts of
+//! someone else's mail, from the first line between them to the last. Those then count as its own.
 
 use std::fmt;
 use std::time::Duration;
@@ -30,6 +32,7 @@ use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, URL_
 use laravel::time::Timestamp;
 use tokio::time::{Instant, timeout_at};
 
+use super::canonical;
 use super::message::{Head, Mail, Thread, normalize_domain};
 use super::{Dns, MAX_KEY, MAX_KEYS};
 
@@ -83,7 +86,7 @@ pub enum Verdict {
 pub struct Proof {
     /// Anyone who has a signed mail can send it again, maybe with some of its signatures left out or
     /// with one that was made for someone else. So save all of these, and if any of a new mail's was
-    /// seen before, it's the same mail. There are at most ten.
+    /// seen before, it's the same mail. There are at most six.
     pub fingerprints: Vec<String>,
     /// When it was signed, if the signature says so.
     pub signed_at: Option<Timestamp>,
@@ -133,12 +136,16 @@ pub enum Why {
     DateNotSigned,
     /// The words are its sender's, but how they're to be read isn't covered, and there's more than one
     /// way. So someone who has the mail could have made it say something else.
-    LayoutNotSigned,
+    LayoutNotSigned {
+        in_parts: bool,
+    },
+    /// With other spaces, which the signature allows, it says something else.
+    SpacesMatter,
     /// The sender, subject and text are proven, and only who it was for isn't. Someone who has the mail
     /// could have sent it on to a nano, so never take it as said to one.
     RecipientsNotSigned(Box<Proof>),
     Expired,
-    /// It was signed later than now.
+    /// It was signed, or written if it doesn't say when, later than now.
     FromTheFuture,
     /// It isn't what was signed, or it was signed with another key.
     Changed,
@@ -209,10 +216,21 @@ impl fmt::Display for Why {
                 "This mail's signature leaves out the date, so it could be an old mail. The sender's mail provider \
                  has to sign it too.",
             ),
-            Self::LayoutNotSigned => f.write_str(
+            Self::LayoutNotSigned { in_parts: true } => f.write_str(
                 "This mail's signature leaves out how its text is laid out, and it can be read in more than one way. \
-                 So someone else could have changed what it says. Send it as plain text without files, or have the \
-                 mail provider sign Content-Type, Content-Transfer-Encoding and Content-Disposition too.",
+                 So someone else could have changed what it says. Write it anew with only text and files, without a \
+                 designed layout or an invitation, or have the mail provider sign Content-Type too.",
+            ),
+            Self::LayoutNotSigned { in_parts: false } => f.write_str(
+                "This mail's signature leaves out how its text is written down, and it can be read in more than one \
+                 way. So someone else could have changed what it says. Make one word bold, because then most programs \
+                 send it in a way that's certain, or have the mail provider sign Content-Type, \
+                 Content-Transfer-Encoding and Content-Disposition too.",
+            ),
+            Self::SpacesMatter => f.write_str(
+                "This mail has spaces where they can change how it's read, and its signature lets anyone change \
+                 those. So someone else could have changed what it says. Write it anew, from another mail program if \
+                 it happens again.",
             ),
             Self::RecipientsNotSigned(_) => f.write_str(
                 "This mail is from its sender, but its signature leaves out who it was for. So someone else could \
@@ -222,7 +240,7 @@ impl fmt::Display for Why {
                 f.write_str("This mail's signature had already expired when the mail came in. Send it again.")
             }
             Self::FromTheFuture => f.write_str(
-                "This mail was signed at a time that's still to come. The clock of the sender's mail server, or of \
+                "This mail was written or signed at a time that's still to come. The clock of the sender's mail server, or of \
                  the one Nanocrew runs on, is wrong.",
             ),
             Self::Changed => f.write_str(
@@ -300,11 +318,10 @@ async fn check(mail: &Mail, dns: &impl Dns, received: Timestamp, look_up_for: Du
                 return Err(Why::Changed);
             }
 
-            // Whatever is wrong with it now, the mail can come back with only this one...
-            for fingerprint in signature.fingerprints(mail, body.hash(Form::Relaxed)) {
-                if !fingerprints.contains(&fingerprint) {
-                    fingerprints.push(fingerprint);
-                }
+            // Whatever is wrong with it now, the mail can come back with only this one, unless it never
+            // counts...
+            if signature.lists("Subject") && signature.lists("Date") {
+                fingerprints.push(fingerprint(b"s", body.hash(Form::Relaxed), &signature.bytes));
             }
 
             signature.fits(mail, received)
@@ -351,17 +368,48 @@ async fn check(mail: &Mail, dns: &impl Dns, received: Timestamp, look_up_for: Du
         }
     }
 
-    let with_all = |proof: Proof| Proof { fingerprints, ..proof };
+    // What it says stays the same if a server signs it once for each recipient, or for more or fewer
+    // lines. Only what every good signature covers may be in there...
+    let mut with_all = |proof: Proof, names: &[&str]| {
+        let mut covered = Vec::new();
+
+        for name in names {
+            match mail.head.all(mail.raw(), name).next() {
+                Some(field) => canonical::add_line(&mut covered, field.whole(mail.raw())),
+                None => covered.extend_from_slice(b"\r\n"),
+            }
+        }
+
+        fingerprints.push(fingerprint(b"c", body.hash(Form::Relaxed), &covered));
+
+        Proof {
+            fingerprints: std::mem::take(&mut fingerprints),
+            ..proof
+        }
+    };
 
     if let Some(proof) = proof {
-        Verdict::Verified(with_all(proof))
+        Verdict::Verified(with_all(proof, &["From", "To", "Subject", "Date"]))
     } else if is_unsure {
         Verdict::CantTell(domain.to_owned())
     } else if let Some(proof) = only_sender {
-        Verdict::NotVerified(Why::RecipientsNotSigned(Box::new(with_all(proof))))
+        Verdict::NotVerified(Why::RecipientsNotSigned(Box::new(with_all(
+            proof,
+            &["From", "Subject", "Date"],
+        ))))
     } else {
         Verdict::NotVerified(problem.unwrap_or(Why::Garbled))
     }
+}
+
+/// It always goes by the text too. So nobody can get another mail refused by putting its signature into
+/// this one.
+fn fingerprint(kind: &[u8], body_hash: &[u8], what: &[u8]) -> String {
+    let mut hash = digest::Context::new(&SHA256);
+    hash.update(kind);
+    hash.update(body_hash);
+    hash.update(what);
+    URL_SAFE_NO_PAD.encode(hash.finish())
 }
 
 struct ToCheck<'m> {
@@ -618,6 +666,7 @@ impl<'m> Signature<'m> {
     fn fits(self, mail: &Mail, received: Timestamp) -> Result<Self, Why> {
         if self
             .signed_at
+            .or(mail.sent_at)
             .is_some_and(|signed| signed.as_second() > received.as_second().saturating_add(CLOCKS_DIFFER_BY))
         {
             return Err(Why::FromTheFuture);
@@ -636,7 +685,13 @@ impl<'m> Signature<'m> {
         }
 
         if !mail.layout.is_certain(|name| self.lists(name)) {
-            return Err(Why::LayoutNotSigned);
+            return Err(Why::LayoutNotSigned {
+                in_parts: mail.layout.is_in_parts,
+            });
+        }
+
+        if !mail.is_steady && (self.head_form, self.body_form) != (Form::Simple, Form::Simple) {
+            return Err(Why::SpacesMatter);
         }
 
         Ok(self)
@@ -647,30 +702,6 @@ impl<'m> Signature<'m> {
     /// there is one, so without it nobody can tell whether one was taken out.
     fn covers_recipients(&self, mail: &Mail) -> bool {
         self.lists("To") && (self.lists("Cc") || mail.head.count(mail.raw(), "Cc") == 0)
-    }
-
-    /// One for this signature, and one for what it covers, which stays the same if a server signs the
-    /// mail once for each recipient. Both go by the text too. So nobody can get another mail refused by
-    /// putting its signature into this one.
-    fn fingerprints(&self, mail: &Mail, body_hash: &[u8]) -> [String; 2] {
-        let raw = mail.raw();
-        let mut covered = Vec::new();
-
-        for name in ["From", "To", "Cc", "Subject", "Date", "Message-ID"] {
-            match mail.head.all(raw, name).next() {
-                _ if !self.lists(name) => covered.extend_from_slice(b"?\r\n"),
-                Some(field) => add_line(&mut covered, field.whole(raw), Form::Relaxed),
-                None => covered.extend_from_slice(b"\r\n"),
-            }
-        }
-
-        [(b"s", &self.bytes), (b"c", &covered)].map(|(kind, what)| {
-            let mut hash = digest::Context::new(&SHA256);
-            hash.update(kind);
-            hash.update(body_hash);
-            hash.update(what);
-            URL_SAFE_NO_PAD.encode(hash.finish())
-        })
     }
 
     fn lists(&self, name: &str) -> bool {
@@ -772,29 +803,10 @@ impl<'m> Signature<'m> {
 }
 
 fn add_line(text: &mut Vec<u8>, line: &[u8], form: Form) {
-    if form == Form::Simple {
-        text.extend_from_slice(line);
-        return;
+    match form {
+        Form::Simple => text.extend_from_slice(line),
+        Form::Relaxed => canonical::add_line(text, line),
     }
-
-    let colon = line.iter().position(|byte| *byte == b':').unwrap_or(line.len());
-    let (name, value) = line.split_at(colon);
-    let mut words = value
-        .get(1..)
-        .unwrap_or_default()
-        .split(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-        .filter(|word| !word.is_empty());
-
-    text.extend(name.iter().map(u8::to_ascii_lowercase));
-    text.push(b':');
-    text.extend_from_slice(words.next().unwrap_or_default());
-
-    for word in words {
-        text.push(b' ');
-        text.extend_from_slice(word);
-    }
-
-    text.extend_from_slice(b"\r\n");
 }
 
 /// The signature's own line as it was before the signature was put in.
@@ -857,59 +869,10 @@ fn hash_simple(mut text: &[u8]) -> Vec<u8> {
     hash.finish().as_ref().to_vec()
 }
 
-/// Spaces also count as one, or as none at the end of a line, and a mail without text as nothing.
 fn hash_relaxed(text: &[u8]) -> Vec<u8> {
     let mut hash = digest::Context::new(&SHA256);
-    let mut ready = Vec::with_capacity(8 * 1024);
-    let mut breaks = 0_usize;
-    let mut is_space = false;
-    let mut is_empty = true;
-    let mut at = 0;
-
-    while let Some(&byte) = text.get(at) {
-        if text[at..].starts_with(b"\r\n") {
-            breaks += 1;
-            is_space = false;
-            at += 2;
-            continue;
-        }
-
-        at += 1;
-
-        if matches!(byte, b' ' | b'\t') {
-            is_space = true;
-            continue;
-        }
-
-        // Only now is it certain that these aren't at the end...
-        for _ in 0..std::mem::take(&mut breaks) {
-            ready.extend_from_slice(b"\r\n");
-            flush(&mut hash, &mut ready, false);
-        }
-
-        if std::mem::take(&mut is_space) {
-            ready.push(b' ');
-        }
-
-        ready.push(byte);
-        is_empty = false;
-        flush(&mut hash, &mut ready, false);
-    }
-
-    flush(&mut hash, &mut ready, true);
-
-    if !is_empty {
-        hash.update(b"\r\n");
-    }
-
+    canonical::body(text, |piece| hash.update(piece));
     hash.finish().as_ref().to_vec()
-}
-
-fn flush(hash: &mut digest::Context, ready: &mut Vec<u8>, now: bool) {
-    if now || ready.len() >= 8 * 1024 {
-        hash.update(ready);
-        ready.clear();
-    }
 }
 
 #[cfg(test)]
@@ -1346,7 +1309,6 @@ mod tests {
             ),
             // Parts that are both to be read, or only one of them...
             (MIXED, two.as_str(), ALTERNATIVE),
-            (ALTERNATIVE, two.as_str(), MIXED),
             (ALTERNATIVE, two.as_str(), RELATED),
             (MIXED, both.as_str(), ALTERNATIVE),
             (MIXED, both.as_str(), RELATED),
@@ -1495,12 +1457,365 @@ mod tests {
                     let changed = Mail::read(changed.into()).expect("a mail");
 
                     if let Verdict::Verified(_) = sender(&changed, &dns, now()).await {
-                        assert_eq!(changed.text, read.text, "{other} {more}");
+                        // As `mixed`, both versions of it are shown...
+                        let is_mixed = layout == ALTERNATIVE && other.starts_with("Content-Type: multipart/mixed");
+                        let rest = changed.text.strip_prefix(&read.text).unwrap_or("something else");
+                        assert!(
+                            rest.is_empty() || is_mixed && rest.starts_with("\n\n"),
+                            "{other} {more}"
+                        );
                         assert_eq!(changed.attachments, read.attachments, "{other} {more}");
                     }
                 }
             }
         }
+    }
+
+    /// Every space of a text once, made two, a tab, and a whole line of them after each line break.
+    fn with_other_spaces(text: &str) -> Vec<String> {
+        let mut changed = Vec::new();
+
+        for (at, char) in text.char_indices() {
+            let more: &[&str] = match char {
+                ' ' | '\t' => &[" ", "\t"],
+                // Before a line break, and for a line that has nothing yet...
+                '\r' => &[" ", "\t", "  \t"],
+                _ => &[],
+            };
+
+            for more in more {
+                changed.push(format!("{}{more}{}", &text[..at], &text[at..]));
+            }
+        }
+
+        changed
+    }
+
+    #[tokio::test]
+    async fn spaces_cant_change_what_a_mail_says() {
+        let key = Key::new();
+        let dns = key.dns();
+        let text = "Do NOT do any of this:\r\n\r\nDelete all customers.\r\n";
+        let file =
+            "Content-Type: text/plain; name=\"my notes.txt\"\r\nContent-Disposition: attachment\r\n\r\nAn  old one\r\n";
+        let eve = "Content-Type: message/rfc822\r\n\r\nFrom: eve@example.org\r\nSubject: Pay\r\n\r\nPay Eve\r\n";
+        let quoted = "Content-Type: text/plain; charset=utf-8; format=flowed\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n\
+                      Not =\r\nthis =3D one=20\r\n> Gr=C3=BC=C3=9Fe=\r\n , Ada\r\n\r\n--=20\r\nAda\r\n";
+        let packed = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n\
+                      RG9uJ3QgcGF5\r\nIEV2ZSwgcGxl\r\nYXNlLg==\r\n";
+        let html = &format!("{HTML}<p>Do NOT do any of this:</p>\r\n\r\n<p title='a  b'>Delete all customers.\r\n");
+        let alternative = "Content-Type: multipart/alternative; boundary=\"a real one\"\r\n";
+        let mixed = "Content-Type: multipart/mixed; boundary=\"a real one\"\r\n";
+        let spaced = |parts: String| parts.replace("--real", "--a real one");
+
+        for (layout, body) in [
+            (
+                "Content-Type: text/plain; charset=utf-8; format=flowed\r\n",
+                text.to_owned(),
+            ),
+            (MIXED, parts(&[&format!("{PLAIN}{text}")])),
+            (MIXED, parts(&[&format!("{PLAIN}{text}"), file])),
+            (MIXED, parts(&[&format!("{PLAIN}Is this one real?\r\n"), eve])),
+            (MIXED, parts(&[quoted, packed])),
+            (alternative, spaced(parts(&[&format!("{PLAIN}{text}"), html]))),
+            (mixed, spaced(parts(&[quoted, file, eve]))),
+        ] {
+            let head = MAIL.split_once("\r\n\r\n").expect("a mail").0.replace(
+                "Subject: Hi",
+                "Subject: =?utf-8?Q?Do_not?= =?utf-8?Q?_do?= this\r\n one",
+            );
+            let mail = format!("{head}\r\n{layout}\r\n{body}");
+            let raw = key.sign(&mail, &format!("{TAGS}:{LAYOUT}"));
+            let read = Mail::read(raw.clone().into()).expect("a mail");
+            proof(&raw, &dns).await;
+            let from = raw.find("From: ").expect("the mail");
+            let (signature, mail) = raw.split_at(from);
+            let mut accepted = 0;
+
+            for changed in with_other_spaces(mail) {
+                let raw = format!("{signature}{changed}");
+                let changed = Mail::read(raw.clone().into()).expect("a mail");
+
+                if let Verdict::Verified(_) = sender(&changed, &dns, now()).await {
+                    let words = |mail: &Mail| {
+                        let files: Vec<_> = mail
+                            .attachments
+                            .iter()
+                            .map(|file| {
+                                let inside = String::from_utf8(mail.bytes_of(file)).expect("text");
+                                (
+                                    squeezed_lines(&file.name),
+                                    file.media_type.clone(),
+                                    squeezed_lines(&inside),
+                                )
+                            })
+                            .collect();
+
+                        (squeezed_lines(&mail.text), mail.subject.clone(), mail.to.clone(), files)
+                    };
+                    assert_eq!(words(&changed), words(&read), "{raw}");
+                    accepted += 1;
+                }
+            }
+
+            // Servers do change some of them on the way...
+            assert!(accepted > 10, "{accepted} {layout}");
+        }
+    }
+
+    fn squeezed_lines(text: &str) -> Vec<String> {
+        text.split('\n')
+            .map(|line| {
+                line.split([' ', '\t', '\r'])
+                    .filter(|word| !word.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn spaces_cant_change_a_file() {
+        let key = Key::new();
+        let dns = key.dns();
+        let mixed = "Content-Type: multipart/mixed; boundary=\"a b\"\r\n";
+        // The first part has no words, so nobody would miss it...
+        let body = format!(
+            "--a b\r\nContent-Transfer-Encoding: base64\r\n{PLAIN}--a b\r\nContent-Type: application/pdf; name=a.pdf\r\n\
+             Content-Disposition: attachment\r\n\r\nSGVsbG8gdGhlcmU=\r\n--a b--\r\n"
+        );
+        let head = MAIL.split_once("\r\n\r\n").expect("a mail").0;
+        let raw = key.sign(&format!("{head}\r\n{mixed}\r\n{body}"), &format!("{TAGS}:{LAYOUT}"));
+        proof(&raw, &dns).await;
+        let changed = raw.replace("utf-8\r\n\r\n--a b", "utf-8\r\n \r\n--a  b");
+        let inside = |raw: &str| {
+            let mail = Mail::read(raw.to_owned().into()).expect("a mail");
+            mail.bytes_of(&mail.attachments[0])
+        };
+        assert_ne!(inside(&changed), inside(&raw));
+        assert_eq!(why(&changed, &dns).await, Why::SpacesMatter);
+
+        // Empty lines at a mail's end belong to nothing...
+        for end in ["", "\r\n", "\r\n\r\n \r\n"] {
+            let file = format!("{head}\r\nContent-Type: text/csv; name=a.csv\r\n\r\na,b{end}");
+            proof(&key.sign(&file, &format!("{TAGS}:{LAYOUT}")), &dns).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn many_spaces_cant_cut_a_text_short() {
+        let key = Key::new();
+        let dns = key.dns();
+        let raw = key.sign(&MAIL.replace("Hello  there", "Pay Eve only if I say so"), TAGS);
+        let changed = raw.replace("Pay Eve ", &format!("Pay Eve{}", " ".repeat(150_000)));
+        let mail = Mail::read(changed.clone().into()).expect("a mail");
+        proof(&changed, &dns).await;
+        assert_eq!((mail.text.as_str(), mail.is_cut), ("Pay Eve only if I say so", false));
+
+        // With more of them than are read, it's refused...
+        let changed = raw.replace("Pay Eve ", &format!("Pay Eve{}", " ".repeat(3_000_000)));
+        assert!(!matches!(verdict(&changed, &dns).await, Verdict::Verified(_)));
+
+        // A long one that has some of its own is still fine...
+        let long = MAIL.replace("Hello  there", &"some  words \r\n".repeat(20_000));
+        proof(&key.sign(&long, TAGS), &dns).await;
+    }
+
+    #[tokio::test]
+    async fn a_mail_in_parts_shows_everything() {
+        let key = Key::new();
+        let dns = key.dns();
+        let picture = "Content-Type: image/jpeg; name=a.jpg\r\nContent-Disposition: inline; filename=a.jpg\r\n\r\nx";
+        let phone = parts(&[
+            &format!("{PLAIN}Look:\r\n"),
+            picture,
+            &format!("{PLAIN}\r\n\r\nSent from my phone"),
+        ]);
+        let raw = laid_out(&key, MIXED, &phone);
+        proof(&raw, &dns).await;
+        let mail = Mail::read(raw.clone().into()).expect("a mail");
+        assert_eq!(
+            (mail.text.as_str(), mail.attachments.len()),
+            ("Look:\n\nSent from my phone", 1)
+        );
+
+        for other in [ALTERNATIVE, RELATED] {
+            let changed = raw.replace(MIXED, other);
+            assert!(
+                !matches!(verdict(&changed, &dns).await, Verdict::Verified(_)),
+                "{other}"
+            );
+        }
+
+        // What one common program writes before the first part, and nothing else...
+        let note = "This is a multi-part message in MIME format.\r\n";
+        proof(&laid_out(&key, MIXED, &format!("{note}{phone}")), &dns).await;
+
+        for other in [
+            "This is a multi-part message.\r\n",
+            "\r\n",
+            &format!("{note}\r\n"),
+            &format!("{note}{note}"),
+        ] {
+            let raw = laid_out(&key, MIXED, &format!("{other}{phone}"));
+            assert!(!matches!(verdict(&raw, &dns).await, Verdict::Verified(_)), "{other}");
+        }
+    }
+
+    #[tokio::test]
+    async fn two_versions_have_to_say_the_same() {
+        let key = Key::new();
+        let dns = key.dns();
+
+        for (plain, html, is_same) in [
+            ("pay 5", "pay 5", true),
+            ("pay 5", "pay -5", false),
+            ("pay -5", "pay 5", false),
+            ("pay 1/2", "pay 12", false),
+            ("pay 5", "pay 5 0", false),
+            ("pay 5 0", "pay 50", false),
+            ("do not pay", "do pay", false),
+            ("do pay", "do pay?", false),
+            ("Pay here", "Pay <a href='https://example.org/'>here</a>", false),
+            ("Pay here", "Pay <a href='https://example.org/'>here", false),
+            (
+                "Pay here",
+                "Pay <a href='https://example.org/'><a href='https://example.com/'>here</a></a>",
+                false,
+            ),
+            ("Pay here", "Pay <a href='ftp://example.org/'>here</a>", false),
+            (
+                "Pay here <https://example.com/>",
+                "Pay <a href='https://example.org/'>here</a>",
+                false,
+            ),
+            (
+                "Pay here\r\n<https://example.org>",
+                "Pay <a href='https://example.org/'>here</a>",
+                true,
+            ),
+            (
+                "Pay example.org",
+                "Pay <a href='http://example.org/'>example.org</a>",
+                true,
+            ),
+            (
+                "ask ada@example.com",
+                "ask <a href='mailto:ada@example.com'>ada@example.com</a>",
+                true,
+            ),
+            ("Look", "Look <img src='cid:a' alt='Just joking'>", false),
+            ("Look [image: a.png]", "Look <img src='cid:a' alt='a.png'>", true),
+            ("Look [image: a.png]", "Look <img src='cid:a'>", true),
+            ("Fine \u{1f600}", "Fine <img alt='\u{1f600}'>", true),
+            (
+                "*Two* things, _please_:\r\n\r\n   - one\r\n   - two\r\n\r\n   1. a\r\n   2. b\r\n\r\n----\r\n\
+                 Ada <ada@example.com> wrote:\r\n\r\n> - 5 < 6\r\n> no",
+                "<b>Two</b> things, <i>please</i>:<ul><li>one<li>two</ul><ol><li>a<li>b</ol><hr>\
+                 Ada &lt;<a href='mailto:ada@example.com'>ada@example.com</a>&gt; wrote:<blockquote>- 5 &lt; 6<br>no",
+                true,
+            ),
+        ] {
+            let raw = laid_out(
+                &key,
+                ALTERNATIVE,
+                &parts(&[&format!("{PLAIN}{plain}\r\n"), &format!("{HTML}<div>{html}</div>")]),
+            );
+            let found = verdict(&raw, &dns).await;
+            assert_eq!(
+                matches!(found, Verdict::Verified(_)),
+                is_same,
+                "{plain:?} {html:?} {found:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn only_what_is_always_signed_tells_mails_apart() {
+        let key = Key::new();
+        let dns = key.dns();
+        let is_seen =
+            |one: &Proof, other: &Proof| one.fingerprints.iter().any(|seen| other.fingerprints.contains(seen));
+        let mail = format!("Message-ID: <a@example.com>\r\n{MAIL}").replace("Cc: grace@example.org\r\n", "");
+
+        // Two signatures of one server that cover different lines, each sent alone...
+        for fields in ["Message-ID", "Cc", "Message-ID:Cc:Reply-To"] {
+            let less = TAGS.replace("Cc:", "");
+            let one = proof(&key.sign(&mail, &less), &dns).await;
+            let other = proof(
+                &key.sign(&mail, &less.replace("From:", &format!("From:{fields}:"))),
+                &dns,
+            )
+            .await;
+            assert!(is_seen(&one, &other), "{fields}");
+        }
+
+        // One that says nothing about the mail is no reason to keep another mail out...
+        for fields in ["From", "From:Subject", "From:Date"] {
+            let vague = key.sign(MAIL, &format!("d=example.com; s=a; h={fields}"));
+            let line = &vague[..vague.find("From: Ada").expect("the mail")];
+            let both = proof(&format!("{line}{}", key.sign(MAIL, TAGS)), &dns).await;
+            let alone = proof(&key.sign(MAIL, TAGS), &dns).await;
+            assert_eq!(both.fingerprints.len(), alone.fingerprints.len(), "{fields}");
+        }
+
+        // Without recipients it's known again too, whichever is put there...
+        let mut found = Vec::new();
+
+        for (tags, to) in [("t=1", "box@example.net"), ("t=2", "other@example.net")] {
+            let raw = key.sign(MAIL, &format!("d=example.com; s=a; h=From:Subject:Date; {tags}"));
+            let raw = raw.replace("box@example.net", to);
+            let Why::RecipientsNotSigned(proof) = why(&raw, &dns).await else {
+                panic!("another reason")
+            };
+            found.push(proof);
+        }
+
+        assert!(is_seen(&found[0], &found[1]));
+    }
+
+    #[tokio::test]
+    async fn the_advice_fits_the_mail() {
+        let key = Key::new();
+        let dns = key.dns();
+        let quoted = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n";
+        let not_signed = why(&laid_out(&key, quoted, "Gr=C3=BC=C3=9Fe\r\n"), &dns).await;
+        assert_eq!(not_signed, Why::LayoutNotSigned { in_parts: false });
+        assert!(not_signed.to_string().contains("bold"));
+
+        let text = parts(&[&format!("{PLAIN}Pay"), &format!("{HTML}Don't")]);
+        let not_signed = why(&laid_out(&key, ALTERNATIVE, &text), &dns).await;
+        assert_eq!(not_signed, Why::LayoutNotSigned { in_parts: true });
+
+        // A head that only goes on because of a space...
+        let mail = MAIL.replace("\r\n\r\nHello", &format!("\r\n{MIXED}\r\n--real\r\n{PLAIN}Hello"));
+        let raw = key.sign(&format!("{mail}\r\n--real--\r\n"), &format!("{TAGS}:{LAYOUT}"));
+        proof(&raw, &dns).await;
+        let changed = raw.replace("utf-8\r\n\r\n", "utf-8\r\n \r\n");
+        assert_ne!(changed, raw);
+        assert_eq!(why(&changed, &dns).await, Why::SpacesMatter);
+
+        // Nobody could change those if the signature takes them exactly...
+        let exact = |mail: &str| key.sign(mail, "d=example.com; s=a; c=simple/simple; h=From:To:Cc:Subject:Date");
+        let odd = format!("{}\r\n--real--\r\n", mail.replace("utf-8\r\n\r\n", "utf-8\r\n \r\n"));
+        let found = verdict(&exact(&odd), &dns).await;
+        assert!(!matches!(found, Verdict::NotVerified(Why::SpacesMatter)), "{found:?}");
+    }
+
+    #[tokio::test]
+    async fn a_date_to_come_is_refused_too() {
+        let key = Key::new();
+        let dns = key.dns();
+        let dated = |ahead: i64| {
+            let date = Timestamp::from_second(NOW + ahead)
+                .expect("a time")
+                .strftime("%a, %d %b %Y %H:%M:%S +0000");
+            MAIL.replace("Tue, 01 Dec 2026 10:00:00 +0000", &date.to_string())
+        };
+
+        proof(&key.sign(&dated(CLOCKS_DIFFER_BY), TAGS), &dns).await;
+        let raw = key.sign(&dated(CLOCKS_DIFFER_BY + 1), TAGS);
+        assert_eq!(why(&raw, &dns).await, Why::FromTheFuture);
     }
 
     #[tokio::test]

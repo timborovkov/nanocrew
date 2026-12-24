@@ -6,6 +6,7 @@ use mail_parser::{HeaderForm, Message, MessageParser, MessagePart, PartFlags, Pa
 use url::Host;
 use url::quirks::domain_to_unicode;
 
+use super::canonical;
 use super::layout::Layout;
 use crate::actions::uploads::safe_name;
 use crate::services::page_text;
@@ -27,8 +28,8 @@ const MAX_VALUES: usize = 20_000;
 /// How much of its text a nano gets, in bytes.
 pub const MAX_TEXT: usize = 100_000;
 
-/// How much HTML is read to find that text.
-pub(super) const MAX_HTML: usize = 2 * 1024 * 1024;
+/// How much of a part is read to find that text, because HTML and spaces can take far more.
+pub(super) const MAX_READ: usize = 2 * 1024 * 1024;
 pub(super) const READ_HTML_FOR: Duration = Duration::from_secs(20);
 
 const MAX_SUBJECT: usize = 1_000;
@@ -126,6 +127,9 @@ pub struct Mail {
     pub unproven: Unproven,
     pub(super) head: Head,
     pub(super) layout: Layout,
+    /// Whether it reads the same however someone changes the spaces that a relaxed signature lets them.
+    /// Only known for one that has a signature.
+    pub(super) is_steady: bool,
     message: Message<'static>,
 }
 
@@ -156,6 +160,20 @@ impl Mail {
             return Err(Unreadable::TooLarge);
         }
 
+        let mut mail = Self::read_once(raw)?;
+
+        if mail.head.is_sound && mail.head.count(mail.raw(), "DKIM-Signature") > 0 {
+            // If it can't even be read, it doesn't read the same...
+            if let Ok(canonical) = Self::read_once(mail.canonical()) {
+                mail.is_steady = mail.reads_like(&canonical);
+                mail.layout.keep_if_also(&canonical.layout);
+            }
+        }
+
+        Ok(mail)
+    }
+
+    fn read_once(raw: Vec<u8>) -> Result<Self, Unreadable> {
         let mut head = Head::read(&raw)?;
         let message = MessageParser::new()
             .max_depth(MAX_DEPTH)
@@ -196,9 +214,61 @@ impl Mail {
             from,
             text,
             is_cut,
+            is_steady: false,
             head,
             message,
         })
+    }
+
+    /// The mail as a relaxed signature sees it.
+    fn canonical(&self) -> Vec<u8> {
+        let raw = self.raw();
+        let mut text = Vec::with_capacity(raw.len() + 2);
+
+        for field in &self.head.fields {
+            canonical::add_line(&mut text, field.whole(raw));
+        }
+
+        text.extend_from_slice(b"\r\n");
+        canonical::body(raw.get(self.head.body..).unwrap_or_default(), |piece| {
+            text.extend_from_slice(piece);
+        });
+        text
+    }
+
+    /// Whether they say the same, apart from how many spaces there are in a row.
+    fn reads_like(&self, other: &Self) -> bool {
+        let is_same = |one: &[u8], other: &[u8]| canonical::squeezed(one).eq(canonical::squeezed(other));
+        let is_same_file = |one: &Attachment, two: &Attachment| {
+            let (Some(here), Some(there)) = (self.message.part(one.part), other.message.part(two.part)) else {
+                return false;
+            };
+            // Unpacking a large file twice only to find that takes a lot of memory...
+            let is_unchanged = here.encoding() == there.encoding()
+                && here.is_message() == there.is_message()
+                && here.raw_body() == there.raw_body();
+
+            is_same(one.name.as_bytes(), two.name.as_bytes())
+                && one.media_type == two.media_type
+                && one.inline == two.inline
+                // Empty lines at the end of a mail belong to nothing...
+                && (is_unchanged || is_same(content(&here).trim_ascii_end(), content(&there).trim_ascii_end()))
+        };
+
+        self.from == other.from
+            && self.to == other.to
+            && self.cc == other.cc
+            && self.subject == other.subject
+            && self.sent_at == other.sent_at
+            && self.unproven == other.unproven
+            && self.is_cut == other.is_cut
+            && is_same(self.text.as_bytes(), other.text.as_bytes())
+            && self.attachments.len() == other.attachments.len()
+            && self
+                .attachments
+                .iter()
+                .zip(&other.attachments)
+                .all(|(one, two)| is_same_file(one, two))
     }
 
     /// The mail exactly as it came in.
@@ -592,18 +662,18 @@ fn join<'m>(parts: impl Iterator<Item = MessagePart<'m>>) -> (String, bool) {
 
     for part in parts.filter(MessagePart::is_text) {
         let is_html = part.is_content_type("text", "html");
-        // One character may take up to four bytes, so this is as close as it can stop...
-        let max = if is_html { MAX_HTML } else { MAX_TEXT + 4 };
-        let Some(text) = part.text_prefix_bytes(max) else {
+        let Some(text) = part.text_prefix_bytes(MAX_READ) else {
             continue;
         };
-        let (text, is_cut) = if is_html {
+        // One character may take up to four bytes, so this is as close as it can stop...
+        let is_cut = text.len() > MAX_READ - 4;
+        let text = if is_html {
             match page_text::read_all(&text, Instant::now() + READ_HTML_FOR) {
-                Some(read) => (read, text.len() > max - 4),
+                Some(read) => read,
                 None => return (whole, true),
             }
         } else {
-            (text.replace("\r\n", "\n"), text.len() > MAX_TEXT)
+            text.replace("\r\n", "\n")
         };
         let text = text.trim();
 
@@ -620,6 +690,11 @@ fn join<'m>(parts: impl Iterator<Item = MessagePart<'m>>) -> (String, bool) {
         }
 
         whole.push_str(text);
+
+        // Anyone can add spaces to a signed text, and they mustn't push its end out...
+        if whole.len() > MAX_TEXT {
+            whole = String::from_utf8_lossy(&canonical::squeezed(whole.as_bytes()).collect::<Vec<_>>()).into_owned();
+        }
 
         if is_cut || whole.len() > MAX_TEXT {
             whole.truncate(whole.floor_char_boundary(MAX_TEXT));
@@ -1036,7 +1111,7 @@ mod tests {
             ),
             format!(
                 "Content-Type: text/html\r\n\r\n<b>a</b>{}",
-                " <i></i>".repeat(MAX_HTML / 8)
+                " <i></i>".repeat(MAX_READ / 8)
             ),
             format!("Content-Type: text/html\r\n\r\n{}", "<div>a".repeat(300_000)),
         ] {

@@ -15,7 +15,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use mail_parser::{Encoding, Message, MessagePart};
 
-use super::message::{MAX_HTML, MAX_TEXT, READ_HTML_FOR};
+use super::message::{MAX_READ, READ_HTML_FOR};
+use super::text_versions;
 use crate::services::page_text;
 
 pub(super) const TYPE: &str = "Content-Type";
@@ -25,9 +26,12 @@ pub(super) const DISPOSITION: &str = "Content-Disposition";
 /// How many lines that could stand between parts are looked at in plain text.
 const MAX_DASHED: usize = 1_000;
 
+const NOTE: &[u8] = b"This is a multi-part message in MIME format.\r\n";
+
 /// For each of the three lines, whether the mail can only be read in one way without it.
 #[derive(Debug)]
 pub(super) struct Layout {
+    pub(super) is_in_parts: bool,
     without_type: bool,
     without_encoding: bool,
     without_disposition: bool,
@@ -39,6 +43,7 @@ impl Layout {
 
         if root.is_multipart() {
             return Self {
+                is_in_parts: true,
                 without_type: is_between(&root, body) && has_one_reading(&root),
                 // These mean nothing for a mail in parts, and nothing here reads them...
                 without_encoding: true,
@@ -47,12 +52,20 @@ impl Layout {
         }
 
         Self {
+            is_in_parts: false,
             without_type: is_plain(&root, body),
             without_encoding: root.is_text() && root.encoding() == Encoding::None && !looks_encoded(body),
             without_disposition: root.is_text()
                 && root.content_disposition().is_none()
                 && root.attachment_name().is_none(),
         }
+    }
+
+    /// The same mail with other spaces has to be as certain.
+    pub(super) fn keep_if_also(&mut self, other: &Self) {
+        self.without_type &= other.without_type;
+        self.without_encoding &= other.without_encoding;
+        self.without_disposition &= other.without_disposition;
     }
 
     /// `is_signed` says it of a line by its name. One that isn't there may be signed too, and then
@@ -65,8 +78,10 @@ impl Layout {
 }
 
 /// Whether the text begins and ends with the line between its parts, as all common programs write it.
-/// Then no other one fits, whatever is quoted in it.
+/// Then no other one fits, whatever is quoted in it. One of them has a note for old programs before
+/// that, which nobody gets to see.
 fn is_between(root: &MessagePart, body: &[u8]) -> bool {
+    let body = body.strip_prefix(NOTE).unwrap_or(body);
     let Some(first) = body
         .strip_prefix(b"--")
         .and_then(|body| Some(&body[..body.windows(2).take(200).position(|end| end == b"\r\n")?]))
@@ -87,20 +102,16 @@ fn is_between(root: &MessagePart, body: &[u8]) -> bool {
             .is_some_and(|end| end.ends_with(b"\r\n--"))
 }
 
-/// Whether it reads the same as `mixed`, `alternative` and `related`, or can only be `alternative`.
+/// Whether calling its parts something else could hide one of them. As `mixed` all of them are shown,
+/// so nobody gains anything by that.
 fn has_one_reading(root: &MessagePart) -> bool {
     let is = |subtype| root.is_content_type("multipart", subtype);
 
-    if !(is("mixed") || is("alternative") || is("related")) {
-        return false;
-    }
-
     // In a digest, a part without a type is a whole mail...
-    if root.children().any(|part| part.content_type().is_none()) {
-        return false;
-    }
-
-    has_one_shown(root) || is("alternative") && are_two_versions(root)
+    root.children().all(|part| part.content_type().is_some())
+        && (is("mixed")
+            || (is("alternative") || is("related")) && has_one_shown(root)
+            || is("alternative") && are_two_versions(root))
 }
 
 /// Whether at most the first part is there to be read, and the others are files. Then it doesn't
@@ -138,7 +149,7 @@ fn is_words(part: &MessagePart) -> bool {
 }
 
 /// Whether it's plain text and then the same as HTML. If they were two texts to be read one after the
-/// other, calling them two versions would hide the second one. So all its words must be in the first.
+/// other, calling them two versions would hide the second one. So both must say the same.
 fn are_two_versions(root: &MessagePart) -> bool {
     let is_bare = |part: &MessagePart, subtype| {
         part.is_content_type("text", subtype)
@@ -159,39 +170,23 @@ fn are_two_versions(root: &MessagePart) -> bool {
     let Some(html) = html.filter(|html| is_bare(html, "html") && is_bare(&plain, "plain")) else {
         return false;
     };
-    let (Some(plain), Some(html)) = (plain.text_prefix_bytes(MAX_HTML), html.text_prefix_bytes(MAX_HTML)) else {
+    let (Some(plain), Some(html)) = (plain.text_prefix_bytes(MAX_READ), html.text_prefix_bytes(MAX_READ)) else {
         return false;
     };
 
     // One that was cut isn't known to its end...
-    if html.len() > MAX_HTML - 4 {
-        return false;
-    }
-
-    page_text::read_words(&html, Instant::now() + READ_HTML_FOR).is_some_and(|html| {
-        let mut plain = words(&plain);
-        words(&html).all(|word| plain.any(|other| is_same(word, other)))
-    })
-}
-
-fn words(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|char: char| !char.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-}
-
-fn is_same(one: &str, other: &str) -> bool {
-    one.chars()
-        .flat_map(char::to_lowercase)
-        .eq(other.chars().flat_map(char::to_lowercase))
+    plain.len().max(html.len()) <= MAX_READ - 4
+        && page_text::read_plainly(&html, Instant::now() + READ_HTML_FOR)
+            .is_some_and(|html| text_versions::say_the_same(&plain, &html))
 }
 
 /// Whether it's read exactly as it's written, and nothing in it looks like parts, HTML or a file.
 fn is_plain(root: &MessagePart, body: &[u8]) -> bool {
     let is_type = root.content_type().is_none() || root.is_content_type("text", "plain");
-    let Some(read) = root.text_prefix_bytes(MAX_TEXT + 4).filter(|_| is_type) else {
+    let Some(read) = root.text_prefix_bytes(MAX_READ).filter(|_| is_type) else {
         return false;
     };
-    let is_whole = body.trim_ascii_end().len() <= read.len() || read.len() > MAX_TEXT;
+    let is_whole = body.trim_ascii_end().len() <= read.len() || read.len() > MAX_READ - 4;
 
     body.starts_with(read.as_bytes())
         && is_whole

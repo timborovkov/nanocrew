@@ -3,8 +3,10 @@
 //! `Mail::read` takes the raw bytes and `verify::sender` checks them, with whatever answers for DNS.
 //! Nothing here knows a mailbox, a nano or the database.
 
+mod canonical;
 mod layout;
 pub mod message;
+mod text_versions;
 pub mod verify;
 
 use std::collections::VecDeque;
