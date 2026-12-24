@@ -5,7 +5,7 @@ use laravel::model::update;
 use crate::actions::app_offers::offered_app;
 use crate::actions::delegation;
 use crate::actions::transcripts::page_in;
-use crate::models::{MessageRequest, Nano, Page, Run, RunStatus};
+use crate::models::{ChatId, MessageRequest, Nano, Page, Run, RunStatus};
 use crate::services::apps::App;
 
 /// Something the nano said, exactly as it is. Whoever shows it spells out hidden characters
@@ -149,7 +149,8 @@ impl Open {
     /// Whether this run answers it: its own, the one it joined, or one that brings what the nano
     /// asked another for.
     fn is_answered_by(&self, run: &Run) -> bool {
-        let is_reply = run.nano_id == self.run.nano_id && run.group_id.is_none() && run.exchange_id.is_none();
+        let own = ChatId::Nano(self.run.nano_id);
+        let is_reply = run.conversation() == own && run.exchange_id.is_none();
 
         self.run.id == run.id || is_reply && self.led_to(run)
     }

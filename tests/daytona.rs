@@ -14,7 +14,7 @@ use std::time::Duration;
 use app::actions::places;
 use app::config::services::SandboxConfig;
 use app::models::{Nano, Place, User};
-use app::services::sandbox::{Desktop, Key, Sandbox};
+use app::services::sandbox::{Desktop, Halt, Key, Sandbox};
 use laravel::http::client::{self, Client, FakeResponse, HttpFake, Request};
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -387,6 +387,28 @@ async fn a_command_says_what_it_prints_and_how_it_ended(_app: Application) -> la
     daytona.docker_does("yes; exit 0");
     let loud = sandbox.run("nano-1", "yes").await?;
     assert!(loud.truncated && loud.output.len() == 16 * 1024);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_command_says_which_run_it_belongs_to(_app: Application) -> laravel::Result<()> {
+    let daytona = Daytona::with_machine("nano-1", "started");
+    let _http = daytona.fake();
+    let sandbox = sandbox();
+    daytona.docker_does("printf '%s|' \"$2\" \"$3\" \"$4\"");
+
+    let ran = sandbox.run_for("nano-1", "make noise", Some(7)).await?;
+    assert_eq!(ran.output, "--env|NANOCREW_RUN=[7]|nano-1|");
+
+    // Ending it leaves the computer on, and an answer is all it needs...
+    daytona.docker_does("exit 0");
+    sandbox.interrupt_run("nano-1", 7, Halt::ForGood).await?;
+    assert!(daytona.asked().contains("NANOCREW_RUN=[7] /tmp/.nanocrew-over-7"));
+    assert!(!daytona.asked().contains("kill nano-1"));
+
+    daytona.docker_does("exit 1");
+    assert!(sandbox.interrupt_run("nano-1", 7, Halt::ForGood).await.is_err());
 
     Ok(())
 }

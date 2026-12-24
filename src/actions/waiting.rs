@@ -188,11 +188,11 @@ async fn open(nano: &Nano) -> laravel::Result<Vec<Run>> {
         .await
 }
 
-/// Those in the chat the nano is loaded for.
+/// Those in the conversation the nano is loaded for.
 async fn open_here(nano: &Nano) -> laravel::Result<Vec<Run>> {
-    let group_id = groups::chat_of(nano).await?;
+    let chat = groups::chat_of(nano).await?;
     let mut runs = open(nano).await?;
-    runs.retain(|run| run.group_id == group_id);
+    runs.retain(|run| run.conversation() == chat);
 
     Ok(runs)
 }
@@ -202,7 +202,7 @@ async fn step_of(nano: &Nano, run: &Run) -> laravel::Result<Option<(Nano, Step)>
     let Some(message_id) = run.waits_in else {
         return Ok(None);
     };
-    let Some(nano) = groups::present(nano, run.group_id).await? else {
+    let Some(nano) = groups::present(nano, run.conversation()).await? else {
         return Ok(None);
     };
 
@@ -291,6 +291,7 @@ async fn called_since(nano: &Nano, message_id: u64, tools: &[&str]) -> laravel::
         WHERE messages.conversation_id IN (
             SELECT conversation_id FROM nanos WHERE id = {nano_id}
             UNION ALL SELECT conversation_id FROM seats WHERE nano_id = {nano_id}
+            UNION ALL SELECT conversation_id FROM subagents WHERE nano_id = {nano_id}
         ) AND messages.id > {message_id}
         AND messages.role = 'assistant' AND instr(messages.payload, tools.value) > 0"
     )

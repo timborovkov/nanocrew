@@ -21,8 +21,8 @@ use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
 use crate::models::{
-    ApprovalMode, ApprovalRule, Effect, Entry, Finding, ListChange, McpTool, Memory, Nano, Person, Review, Reviewed,
-    RuleKind, Run, SkillBefore, ToolRule, Trigger, User, YesToList,
+    ApprovalMode, ApprovalRule, ChatId, Effect, Entry, Finding, ListChange, McpTool, Memory, Nano, Person, Review,
+    Reviewed, RuleKind, Run, SkillBefore, ToolRule, Trigger, User, YesToList,
 };
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected, records_changed,
@@ -549,24 +549,33 @@ fn outside_runs(nano: &Nano, transcript: &Transcript, until: Option<Timestamp>) 
 }
 
 pub fn runs_in_sight(nano: &Nano, transcript: &Transcript, until: Option<Timestamp>) -> db::Builder<Run> {
-    let (nano_id, group_id) = (nano.id, transcript.group_id());
+    let nano_id = nano.id;
     // Its row changed when it ended, so one from before the oldest message left nothing here...
     let oldest = transcript.reaches_back_to().unwrap_or(Timestamp::UNIX_EPOCH);
     let until = until.unwrap_or_else(|| Timestamp::from(laravel::now()));
+    let runs = Run::query().filter(Run::created_at.le(until));
+
+    let group_id = match transcript.chat() {
+        ChatId::Nano(_) => None,
+        ChatId::Group(id) => Some(id),
+        ChatId::Subagent(id) => {
+            return runs.filter(Run::subagent_id.eq(id)).filter(db::raw!(
+                "(status IN ('running', 'waiting') OR prompt_saved AND updated_at >= {oldest})"
+            ));
+        }
+    };
 
     // A routine's run counts for as long as the nano sees it, which `shows_outside` knows. Written as
     // two lists, because each has an index and a nano can have a very long past...
-    Run::query()
-        .filter(db::raw!(
-            "runs.id IN (
-                SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id}
-                AND status IN ('running', 'waiting')
-                UNION ALL
-                SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id}
-                AND trigger <> 'routine' AND prompt_saved AND updated_at >= {oldest}
-            )"
-        ))
-        .filter(Run::created_at.le(until))
+    runs.filter(Run::subagent_id.is_null()).filter(db::raw!(
+        "runs.id IN (
+            SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id}
+            AND status IN ('running', 'waiting')
+            UNION ALL
+            SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id}
+            AND trigger <> 'routine' AND prompt_saved AND updated_at >= {oldest}
+        )"
+    ))
 }
 
 /// What a nano hears about a call its owner turned down. The chat's `whyNotRun` in
@@ -785,7 +794,7 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhe
 /// from before. For work that a routine or another nano started, also what else there is to know about
 /// where it comes from.
 async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
-    let is_here = |other: &Run| other.nano_id == run.nano_id && other.group_id == run.group_id;
+    let is_here = |other: &Run| other.nano_id == run.nano_id && other.conversation() == run.conversation();
     let recent = Run::query()
         .filter(Run::nano_id.eq(run.nano_id))
         // What anyone else wrote is no reason to do something for this person...

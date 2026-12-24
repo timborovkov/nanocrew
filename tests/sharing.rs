@@ -8,7 +8,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::{approvals, chats, delegation, group_chats, groups, nano_choices, runs, shared_files};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, Exchange, ExchangeStatus, Group, GroupMessage, ModelConnection, Nano, Run, RunStatus, Seat,
+    ApprovalMode, ChatId, Exchange, ExchangeStatus, Group, GroupMessage, ModelConnection, Nano, Run, RunStatus, Seat,
     SharedFile, Trigger, Upload, User,
 };
 use app::services::runner::Runner;
@@ -412,7 +412,7 @@ async fn only_a_nano_that_is_still_there_gives_a_group_files(app: Application) -
         group_id: Some(group.id)
     })
     .await?;
-    let member = groups::present(&pip, Some(group.id)).await?.expect("a member");
+    let member = groups::present(&pip, ChatId::Group(group.id)).await?.expect("a member");
 
     assert_eq!(give(&member, &run, &["a.txt"]).await?, ["a.txt"]);
     assert_eq!(give(&member, &run, &["a.txt"]).await?, Vec::<String>::new());
@@ -436,7 +436,10 @@ async fn at_work_in(group: &Group, nano: &Nano) -> laravel::Result<(Nano, Run)> 
     })
     .await?;
 
-    Ok((groups::present(nano, Some(group.id)).await?.expect("a member"), run))
+    Ok((
+        groups::present(nano, ChatId::Group(group.id)).await?.expect("a member"),
+        run,
+    ))
 }
 
 #[laravel::test]
@@ -988,7 +991,7 @@ async fn the_sweep_clears_what_nobody_gets_and_old_files(app: Application) -> la
         group_id: Some(group.id)
     })
     .await?;
-    let member = groups::present(&pip, Some(group.id)).await?.expect("a member");
+    let member = groups::present(&pip, ChatId::Group(group.id)).await?.expect("a member");
     give(&member, &run, &["a.png"]).await?;
     assert_eq!(on_disk().await?.len(), 4);
     say_in(&group, &user, "@Scout look").await?;

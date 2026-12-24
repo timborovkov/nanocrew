@@ -18,7 +18,7 @@ Everything saved is in one SQLite database and in files under `storage/`. The ru
 
 A run is one piece of work for one nano and one person. A message starts one, and so does a routine, a webhook or another nano.
 
-- **Two chats at once.** A nano has a conversation of its own and one per group (`Seat`). A run with a `group_id` belongs to that group's chat, and `groups::present` loads the nano for it.
+- **Several chats at once.** A nano has a conversation of its own, one per group (`Seat`) and one per `Subagent`. `Run::conversation` says which one a run is in, and `groups::present` loads the nano for it. `Run::chat` says where people see the run, so a subagent's gives the chat it was started in.
 - **A call that needs an answer.** Blocked calls are refused, the checking model answers on Auto, and the rest make the run `waiting`. It doesn't hold up the others: `actions::waiting` sets its open step aside while the nano does something else in that chat, and brings it back once it's answered.
 - **Messages meanwhile.** Between steps, `actions::steering` adds what the owner sent. Those messages' runs become `steered`, and go back to `queued` if the run ends before it says something to the owner.
 - **The last step.** A run gets `MAX_STEPS` steps. On the last one no calls run, so the nano can say how far it got, and the run has `reached_limit`.
@@ -89,6 +89,7 @@ A nano's container is the wall between what a model wrote and everything else. F
 - Without a umask of our own, everyone in a container could change each other's files.
 - Switching places keeps all computers from starting. One that started meanwhile could stay on in an account nobody has a key for any more.
 - After a reset, files from an old computer don't come back. Otherwise anyone could undo it.
+- A nano and its subagents share one computer. What one run started is found by `NANOCREW_RUN` in its environment, so stopping that run leaves the others' commands alone. A program that clears or overwrites its environment, as some servers do, and outlives its command goes on until the computer stops. So does one that keeps replacing itself faster than it can be found.
 - A provider charges while a machine is awake, so looking at one never wakes it or keeps it on.
 
 ### The browser

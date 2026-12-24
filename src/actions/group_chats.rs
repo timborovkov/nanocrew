@@ -10,7 +10,9 @@ use crate::actions::groups::{self, Face, PASS};
 use crate::actions::transcripts::{Draft, Entry, Transcript};
 use crate::actions::uploads::Sent;
 use crate::actions::{helpers, people, runs, shared_files};
-use crate::models::{Exchange, ExchangeStatus, Group, GroupMessage, Helper, Nano, Person, Run, RunStatus, Trigger};
+use crate::models::{
+    ChatId, Exchange, ExchangeStatus, Group, GroupMessage, Helper, Nano, Person, Run, RunStatus, Trigger,
+};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
 
@@ -103,11 +105,11 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
         let transcript = Transcript::load(&here).await?;
         let mine: Vec<Run> = unfinished
             .iter()
-            .filter(|run| run.nano_id == nano.id)
+            .filter(|run| run.nano_id == nano.id && run.subagent_id.is_none())
             .cloned()
             .collect();
         let working = mine.iter().any(|run| run.status != RunStatus::Waiting);
-        let latest = runs::latest(&nano, Some(group.id)).await?.filter(|_| !working);
+        let latest = runs::latest(&nano, ChatId::Group(group.id)).await?.filter(|_| !working);
         let mut here_ids = transcript.every_run();
         here_ids.extend(latest.as_ref().map(|run| run.id));
         let writers = people::writers(&here_ids).await?;
@@ -150,7 +152,7 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
             archived: nano.archived_at.is_some(),
             working,
             starting_computer: sandbox.starting(&nano.sandbox).is_some(),
-            draft: runner.draft(nano.id, Some(group.id)).seen_by(viewer),
+            draft: runner.draft(nano.id, ChatId::Group(group.id)).seen_by(viewer),
             cards: chats::cards(&here, &mine, viewer).await?,
             error,
             note,

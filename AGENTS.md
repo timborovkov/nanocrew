@@ -12,13 +12,13 @@ Read this before any change. Two more, when they fit:
 ## How a run works
 
 1. Anything that wants a nano to work calls `actions::runs::enqueue` with a `Person` and a `Trigger`. That saves a row in `runs` and wakes the `Runner`.
-2. `services::runner` works through each nano's queued runs, one at a time per nano, as background work that outlives the request.
+2. `services::runner` works through each nano's queued runs, as background work that outlives the request. A nano has a `Lane` for what it does itself and one for each of its subagents. Each does one run at a time, and they don't wait for each other.
 3. `actions::runs` picks the run's `ChosenModel`, runs `NanoAgent` and follows its events.
 4. A call the owner's rules and mode don't let through pauses, and `actions::approvals` settles it: blocked calls are refused, the checking model answers on Auto, and the rest make the run `waiting` until `approvals::store` queues it again.
 5. The framework stores each finished step. `actions::transcripts` turns those rows into what the page shows. Until a step is stored, it's a `Draft`.
 6. `services::feed` tells the owner's open pages that something changed, and they read their props again. Only drafts carry data.
 
-A nano has a conversation of its own and one per group. A run with a `group_id` belongs to that group's chat, and `groups::present` loads the nano for it. Every run remembers its `chain`: all that one message from the owner, or one run of a routine, set off, also when other nanos do it.
+A nano has a conversation of its own, one per group and one per `Subagent`. `Run::conversation` says which one a run is in, and `groups::present` loads the nano for it. `Run::chat` says where people see it. Every run remembers its `chain`: all that one message from the owner, or one run of a routine, set off, also when other nanos do it.
 
 The `runs` table is the source of truth. [A run, step by step](docs/architecture.md#a-run-step-by-step) has the rest.
 
@@ -54,10 +54,12 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 ### Runs
 
 - Work a nano does always goes through `runs::enqueue` (`enqueue_with_files` for a message with files), never straight to `NanoAgent`, so it survives a restart.
-- Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens.
+- Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens. That's only possible while none of its lanes is at work, and keeps all of them. What only needs the nano itself, like its owner using its browser, holds `Runner::reserve_nano`.
+- A run without a `group_id` isn't always in the nano's own chat: a subagent's isn't. So compare `Run::conversation`, or check `subagent_id` too.
+- How a subagent's run ends is never sent as the nano's answer.
 - End a run with `finish` in `actions::runs`, so messages it never replied to are released.
 - When someone says stop, call `runs::stop`, not `Runner::stop`, which only ends the one run it's given. In a group, call `runs::stop_group`.
-- Both also stop every message that person sent before in that chat, and everything in its chain, wherever that runs. What runs in that chat ends whoever it is for, with its whole chain. Other people's cards and messages, and runs with other triggers, stay as they are.
+- Both also stop every message that person sent before in that chat, and everything in its chain, wherever that runs. What the nano itself does in that chat ends whoever it is for, with its whole chain, and so do the subagents that work there for that person. Other people's cards and messages, and runs with other triggers, stay as they are.
 - A message whose run ended before the nano read it stays in the chat, whether the run was stopped, archived or failed. The nano reads it when the owner writes again.
 - A call without a result makes a provider refuse the whole chat, so none goes to the model without one. `waiting::make_way` settles a step that was cut off before anything comes after it, and `history::complete` repairs what's sent, for chats that are broken already.
 - Claude's thinking only goes back while everything before it is exactly what it was, or Anthropic refuses the request. `Thinking::keep_valid` in `ai/thinking.rs` sees to that, at the end of `NanoAgent::prepare_step`. Whatever changes a step's instructions, tools or messages goes before it. Only marks for caching go after.
@@ -232,6 +234,10 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 ### Computers and where they are
 
 - Never run a model's command outside `Sandbox`, and never loosen the container's limits without a setting for it.
+- All lanes of a nano share its computer, so only `Progress::end_commands` and the runner's recovery decide how a run's commands end. While another lane is at work, only what carries the run's `NANOCREW_RUN` ends (`Sandbox::interrupt_run`). Otherwise the whole computer stops, as it does when that fails.
+- Run a command that belongs to a run with `run_for`, or it can't be found.
+- A computer isn't replaced by one with a newer image while a command, a step or a screen is under way there (`Sandbox::keep_on`).
+- Known limit: a program that hides from that goes on until the computer stops. A step of the browser or with a file that was under way may go on until its own time is up.
 - `docker exec` leaves out the umask that a container with an init has, so `Docker` puts one before every script and command (`with_umask`). Otherwise all users there could change each other's files.
 - `Host` in `services::sandbox::docker` is one place a nano's container can be: on this machine, or in a machine of its own at a provider. Everything else about a computer is the same for all, so keep it that way.
 - Looking at a computer must never wake its machine, and goes through `Docker::for_looking`, so it isn't what keeps one on either. Where a provider takes every command for use, `Looks` end after a while, so whatever decides something asks `Docker::is_running` instead. A screen counts as use there, because watching ends by itself.
@@ -247,7 +253,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 - The live screen is `http/handlers/screens.rs`, over `services/sandbox/screen.rs`. Everyone in the nano's space gets it, until they leave (`spaces::until_they_leave`), and only from our own pages (`is_from_here`), since a browser lets any site open a WebSocket. Watching never starts a computer.
 - What a page sends goes through `FromPage`, which lets no key or click by from someone who only watches.
-- Control holds `Runner::reserve`, so the nano waits, and wakes the runner after. Meanwhile `services::controls` ends everyone else's picture, live and still, because codes and messages can be read while they're typed.
+- Control holds `Runner::reserve_nano`, so the nano waits, and wakes the runner after. Its subagents go on, except where commands can reach the browser (`Worker::take_all`). Meanwhile `services::controls` ends everyone else's picture, live and still, because codes and messages can be read while they're typed.
 - A nano must never be signed in here as anyone. Its browser says `BROWSER_MARK` in everything it asks for, and `refuse_nanos_browser` turns that away before the session, in every web route. A route that anyone may read can leave it out with `without_middleware`. `services::own_sites` only gives the nano a clear answer sooner, for wherever anyone in its space opens Nanocrew.
 - Nothing a nano runs may reach its browser, at any time, or what it leaves there would still be at work when its owner takes control. Commands run as `nano` and the browser as `browser`, nothing runs as root, and sign-ins are in a volume of their own, `{name}-profile`.
 - Whatever we run as `browser` only uses programs and files from the image or from `/home/browser`, opens no port, since any user can connect to one, and puts nothing private on a command line. `docker/computer/pipe.py` and `no_ports.c` see to the ports of Chromium and agent-browser.

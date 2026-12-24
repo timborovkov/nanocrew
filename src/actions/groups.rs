@@ -13,7 +13,9 @@ use crate::actions::nanos::PARTICIPANT;
 use crate::actions::runs::{self, Place};
 use crate::actions::{delegation, people, previews, shared_files, uploads, waiting};
 use crate::ai::skills;
-use crate::models::{Color, Group, GroupMessage, Nano, Person, Run, RunStatus, Seat, SharedFile, Trigger, User};
+use crate::models::{
+    ChatId, Color, Group, GroupMessage, Nano, Person, Run, RunStatus, Seat, SharedFile, Subagent, Trigger, User,
+};
 
 /// What a nano answers with when it leaves a message to the others.
 pub const PASS: &str = "NO_RESPONSE";
@@ -83,7 +85,8 @@ pub async fn list(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
     let mut listed = Vec::with_capacity(groups.len());
 
     for group in groups {
-        let unfinished = unfinished(&group).await?;
+        let mut unfinished = unfinished(&group).await?;
+        unfinished.retain(|run| run.subagent_id.is_none());
         let latest = GroupMessage::query()
             .filter(GroupMessage::group_id.eq(group.id))
             .order_by(GroupMessage::id.desc())
@@ -180,32 +183,54 @@ pub async fn unfinished(group: &Group) -> laravel::Result<Vec<Run>> {
         .await
 }
 
-/// The nano as it is in the chat a run belongs to: itself, but with that chat's conversation.
+/// The nano as it is in the conversation a run belongs to: itself, but with that conversation.
 ///
-/// Its memory, computer and instructions are the same everywhere. None if it left the group.
-pub async fn present(nano: &Nano, group_id: Option<u64>) -> laravel::Result<Option<Nano>> {
-    let Some(group_id) = group_id else {
-        return Ok(Some(nano.clone()));
+/// Its memory, computer and instructions are the same everywhere. None if it left the group, or the
+/// subagent isn't there any more. Pass the nano from its own chat.
+pub async fn present(nano: &Nano, chat: ChatId) -> laravel::Result<Option<Nano>> {
+    let conversation_id = match chat {
+        ChatId::Nano(_) => Some(nano.conversation_id.clone()),
+        ChatId::Group(id) => {
+            Seat::query()
+                .filter(Seat::group_id.eq(id))
+                .filter(Seat::nano_id.eq(nano.id))
+                .value(Seat::conversation_id)
+                .await?
+        }
+        ChatId::Subagent(id) => {
+            Subagent::query()
+                .filter(Subagent::id.eq(id))
+                .filter(Subagent::nano_id.eq(nano.id))
+                .value(Subagent::conversation_id)
+                .await?
+        }
     };
 
-    let seat = Seat::query()
-        .filter(Seat::group_id.eq(group_id))
-        .filter(Seat::nano_id.eq(nano.id))
-        .first()
-        .await?;
-
-    Ok(seat.map(|seat| Nano {
-        conversation_id: seat.conversation_id,
+    Ok(conversation_id.map(|conversation_id| Nano {
+        conversation_id,
         ..nano.clone()
     }))
 }
 
-/// The group whose conversation this nano is loaded with, or None for its own chat.
-pub async fn chat_of(nano: &Nano) -> laravel::Result<Option<u64>> {
-    Seat::query()
-        .filter(Seat::conversation_id.eq(nano.conversation_id.as_str()))
+/// Whose conversation this nano is loaded with.
+pub async fn chat_of(nano: &Nano) -> laravel::Result<ChatId> {
+    let conversation_id = nano.conversation_id.as_str();
+    let group = Seat::query()
+        .filter(Seat::conversation_id.eq(conversation_id))
         .value(Seat::group_id)
-        .await
+        .await?;
+
+    if let Some(id) = group {
+        return Ok(ChatId::Group(id));
+    }
+
+    let subagent = Subagent::query()
+        .filter(Subagent::nano_id.eq(nano.id))
+        .filter(Subagent::conversation_id.eq(conversation_id))
+        .value(Subagent::id)
+        .await?;
+
+    Ok(subagent.map_or(ChatId::Nano(nano.id), ChatId::Subagent))
 }
 
 pub async fn start(
@@ -520,7 +545,7 @@ pub async fn reply(run: &Run, nano: &Nano, text: &str) -> laravel::Result<()> {
         return Ok(());
     };
 
-    let mark = match present(nano, run.group_id).await? {
+    let mark = match present(nano, run.conversation()).await? {
         Some(nano) => Mark::of(&nano, run).await?,
         None => Mark::default(),
     };

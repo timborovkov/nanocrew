@@ -14,7 +14,9 @@ use crate::actions::marks::Mark;
 use crate::actions::places;
 use crate::actions::uploads::{self, Kept, Sent};
 use crate::actions::{deliveries, groups};
-use crate::models::{Exchange, ExchangeStatus, GroupMessage, Nano, Run, RunStatus, SharedFile, Trigger, Upload};
+use crate::models::{
+    ChatId, Exchange, ExchangeStatus, GroupMessage, Nano, Run, RunStatus, SharedFile, Trigger, Upload,
+};
 use crate::services::feed::Feed;
 use crate::services::hidden;
 use crate::services::sandbox::{Sandbox, plain_path};
@@ -344,7 +346,7 @@ async fn give_to_group(
     let saved = db::transaction(async |_tx| {
         let run = still_running(run_id).await?;
 
-        if groups::present(nano, Some(group_id)).await?.is_none() {
+        if groups::present(nano, ChatId::Group(group_id)).await?.is_none() {
             return Err(laravel::abort_with(410, "You aren't in this group any more."));
         }
 

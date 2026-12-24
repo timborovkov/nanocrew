@@ -12,7 +12,7 @@ use super::cards::{self, Pressed};
 use super::commands::{self, Command, HELP};
 use super::{bots, replies};
 use crate::actions::{delegation, runs, uploads};
-use crate::models::{self, MessageRequest, RunStatus, TelegramAccount, TelegramBot, Trigger};
+use crate::models::{self, ChatId, MessageRequest, RunStatus, TelegramAccount, TelegramBot, Trigger};
 use crate::services::hidden::reveal;
 use crate::services::telegram::updates::{Attached, Message, Person, Press, Update};
 use crate::services::telegram::{Api, Refusal};
@@ -511,7 +511,7 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
         let is_stopped = open.iter().any(|run| match run.status {
             RunStatus::Waiting => runs::asks_for_owner(run),
             RunStatus::Queued => run.trigger == Trigger::Message,
-            _ => run.group_id.is_none(),
+            _ => run.conversation() == ChatId::Nano(nano.id),
         });
         // It may have asked another nano, and be waiting for the answer...
         let is_stopped = is_stopped || !delegation::open_for(&nano, None, person).await?.is_empty();

@@ -6,8 +6,8 @@ use app::actions::routines::{self, Author, Change, Saved};
 use app::actions::{approvals, chats, groups, memories, models, nano_choices, routine_runs, runs, webhooks};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, Effect, Memory, ModelConnection, Nano, Person, Provider, Routine, RuleKind, Run,
-    RunStatus, Trigger, User, When,
+    ApprovalMode, ApprovalRule, ChatId, Effect, Memory, ModelConnection, Nano, Person, Provider, Routine, RuleKind,
+    Run, RunStatus, Trigger, User, When,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::runner::Runner;
@@ -1378,7 +1378,9 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             groups::post(&group, &user, "Go", &[nano.id]).await?.expect("sent");
             under_way(&nano, &sandbox).await?;
 
-            groups::present(&nano, Some(group.id)).await?.expect("a member")
+            groups::present(&nano, ChatId::Group(group.id))
+                .await?
+                .expect("a member")
         } else {
             start_slow_step(&nano, &sandbox).await?;
 

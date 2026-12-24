@@ -17,7 +17,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use super::remote::Remote;
 use super::starting::{Stage, Start, Starts};
-use super::{CommandOutput, STOP_LIMIT};
+use super::{CommandOutput, Halt, STOP_LIMIT};
 use crate::config::services::SandboxConfig;
 
 /// Starts what Docker itself said when it refused to do something.
@@ -43,6 +43,40 @@ const BROWSER_MOVED: &str = "nanocrew.browser-moved";
 /// Where a nano's own programs are found, after everything that came with the image. The browser never
 /// looks there.
 const NANO_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/nano/.local/bin";
+
+/// Names the run that a command belongs to, in its environment. Whatever it starts inherits that.
+const RUN: &str = "NANOCREW_RUN";
+
+/// End everything with the mark `$1`, and what belongs to that: whatever it started without the mark, as
+/// long as that's still in its session or has its parent. With `$2`, that file keeps commands from
+/// starting that were still on their way. It goes on until nothing is left, because a program can start
+/// others while it's being ended.
+const KILL_RUN: &str = r#"[ -z "$2" ] || : > "$2"
+tries=0
+while marked=$(grep -lF -- "$1" /proc/[0-9]*/environ 2>/dev/null | cut -d / -f 3 | tr '\n' ' '); [ -n "$marked" ]; do
+    tries=$((tries + 1))
+    [ "$tries" -le 40 ] || exit 1
+    kill -KILL $(cat /proc/[0-9]*/stat 2>/dev/null | awk -v marked="$marked" '
+        BEGIN { count = split(marked, pids, " "); for (i = 1; i <= count; i++) ends[pids[i]] = 1 }
+        /^[0-9]+ \(.*\) / {
+            pid = $1
+            sub(/^.*\) /, "")
+            parent[pid] = $2
+            session[pid] = $4
+        }
+        END {
+            for (pid in ends) if (session[pid] > 1) sessions[session[pid]] = 1
+            do {
+                more = 0
+                for (pid in parent) if (!(pid in ends) && (parent[pid] in ends || session[pid] in sessions)) {
+                    ends[pid] = 1
+                    more = 1
+                }
+            } while (more)
+            for (pid in ends) print pid
+        }') 2>/dev/null
+    sleep 0.1
+done"#;
 
 /// How long to keep waiting after `timeout` should have ended a command inside the container.
 const GRACE: Duration = Duration::from_secs(10);
@@ -212,8 +246,9 @@ impl Docker {
     /// Start a nano's container, creating it if there isn't one with today's settings and image.
     ///
     /// A container keeps what it was made with, so turning the network off, or rebuilding the image,
-    /// has to replace it. Its workspace is a volume, which carries over.
-    pub async fn ensure_running(&self, name: &str, start: &Start<'_>) -> laravel::Result<()> {
+    /// has to replace it. Its workspace is a volume, which carries over. One that's `in_use` is replaced
+    /// another time, because that would end the commands on it.
+    pub async fn ensure_running(&self, name: &str, start: &Start<'_>, in_use: bool) -> laravel::Result<()> {
         if let Host::Remote(remote) = &self.host
             && !remote.is_awake(name, true).await?
         {
@@ -249,7 +284,7 @@ impl Docker {
             }
 
             match found.split_once(' ') {
-                Some(("true", made_with)) if made_with == settings => return Ok(()),
+                Some(("true", made_with)) if in_use || made_with == settings => return Ok(()),
                 Some((_, made_with)) if made_with == settings => {
                     start.is(Stage::Starting);
                     self.docker(name, &["start", name]).await?;
@@ -494,6 +529,28 @@ impl Docker {
         Ok(())
     }
 
+    /// End what one run started in the container, and leave the rest alone. Nothing, if it's off.
+    pub async fn kill_run(&self, name: &str, run_id: u64, halt: Halt) -> laravel::Result<()> {
+        if !self.is_running(name).await? {
+            return Ok(());
+        }
+
+        let mark = run_mark(run_id);
+        let over = match halt {
+            Halt::ForGood => over_file(run_id),
+            Halt::ForNow => String::new(),
+        };
+        let (code, _) = self
+            .run_script(name, &[], STOP_LIMIT, (KILL_RUN, &[&mark, &over]), &[], MAX_ERROR_BYTES)
+            .await?;
+
+        if code != Some(0) {
+            return Err(unavailable("some of what it was running couldn't be ended"));
+        }
+
+        Ok(())
+    }
+
     /// Delete the container and its files.
     pub async fn remove(&self, name: &str) -> laravel::Result<()> {
         if let Host::Remote(remote) = &self.host {
@@ -625,11 +682,15 @@ impl Docker {
         self.desktops.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub async fn execute(&self, name: &str, command: &str) -> laravel::Result<CommandOutput> {
+    /// Run a nano's command, as part of a run if there is one.
+    pub async fn execute(&self, name: &str, command: &str, run_id: Option<u64>) -> laravel::Result<CommandOutput> {
         let limit = Duration::from_secs(self.config.command_timeout);
-        let script = with_umask(r#"exec timeout -k 5 "$1" sh -c "$2" 2>&1"#);
+        let script = with_umask(r#"[ -z "$3" ] || [ ! -e "$3" ] || exit 137; exec timeout -k 5 "$1" sh -c "$2" 2>&1"#);
         let seconds = limit.as_secs().to_string();
-        let arguments = ["exec", name, "sh", "-c", &script, "sh", &seconds, command];
+        let (mark, over) = run_id.map(|id| (run_mark(id), over_file(id))).unwrap_or_default();
+        let marked: &[&str] = if mark.is_empty() { &[] } else { &["--env", &mark] };
+        let command = [name, "sh", "-c", &script, "sh", &seconds, command, &over];
+        let arguments = [&["exec"], marked, &command].concat();
         let process = self
             .start(name, &arguments, None, Some(limit), Some(MAX_OUTPUT_BYTES))
             .await?;
@@ -808,6 +869,16 @@ fn how_to_fix(error: laravel::Error) -> laravel::Error {
     } else {
         error
     }
+}
+
+/// The brackets keep run 1 from passing for run 12.
+fn run_mark(run_id: u64) -> String {
+    format!("{RUN}=[{run_id}]")
+}
+
+/// Is there once a run is over for good, so a command that arrives later doesn't start.
+fn over_file(run_id: u64) -> String {
+    format!("/tmp/.nanocrew-over-{run_id}")
 }
 
 fn is_apart(made_with: &str) -> bool {
@@ -1080,7 +1151,7 @@ mod tests {
         };
         let starts = Starts::default();
         let start = starts.begin("nano-1");
-        let started = timeout(Duration::from_secs(20), docker.ensure_running("nano-1", &start)).await;
+        let started = timeout(Duration::from_secs(20), docker.ensure_running("nano-1", &start, false)).await;
         let asked = std::fs::read_to_string(&asked).expect("what it was asked");
         let has_browser = docker.has_browser().await;
         std::fs::remove_dir_all(&folder).expect("it goes");

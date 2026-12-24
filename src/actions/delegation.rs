@@ -9,7 +9,9 @@ use crate::actions::runs::{self, Ending, Place};
 use crate::actions::shared_files::{self, Exchanged};
 use crate::actions::uploads::Sent;
 use crate::actions::{approvals, github_deliveries, groups, routine_runs, spaces, steering, unread_tools, waiting};
-use crate::models::{ApprovalMode, Exchange, ExchangeStatus, Group, Nano, OnBehalf, Person, Run, RunStatus, Trigger};
+use crate::models::{
+    ApprovalMode, ChatId, Exchange, ExchangeStatus, Group, Nano, OnBehalf, Person, Run, RunStatus, Trigger,
+};
 use crate::services::runner::Runner;
 
 /// How many nanos a request from the owner can pass through, one asking the next.
@@ -361,7 +363,10 @@ async fn close(exchange: &Exchange, status: ExchangeStatus, answer: &str, mark: 
     };
 
     // It may have left the group it asked from...
-    if groups::present(&asker, exchange.group_id).await?.is_none() {
+    if groups::present(&asker, ChatId::shared(asker.id, exchange.group_id))
+        .await?
+        .is_none()
+    {
         return Ok(aftermath);
     }
 

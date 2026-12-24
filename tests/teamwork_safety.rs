@@ -10,7 +10,8 @@ use app::actions::webhooks::Sent;
 use app::actions::{approvals, chats, group_chats, groups, memories, nano_choices, routine_runs, runs};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, Effect, Exchange, ExchangeStatus, Group, Nano, Routine, RuleKind, Run, RunStatus, Trigger, User, When,
+    ApprovalMode, ChatId, Effect, Exchange, ExchangeStatus, Group, Nano, Routine, RuleKind, Run, RunStatus, Trigger,
+    User, When,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -236,7 +237,7 @@ async fn an_answer_carries_the_mark(_app: Application) -> laravel::Result<()> {
 }
 
 async fn in_group(nano: &Nano, group: &Group) -> laravel::Result<Nano> {
-    Ok(groups::present(nano, Some(group.id)).await?.expect("a member"))
+    Ok(groups::present(nano, ChatId::Group(group.id)).await?.expect("a member"))
 }
 
 #[laravel::test]

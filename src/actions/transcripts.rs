@@ -14,7 +14,7 @@ use crate::actions::people::Writer;
 use crate::actions::replies::{self, Quote};
 use crate::actions::uploads::Sent;
 use crate::ai::skills::sent_with;
-use crate::models::{Nano, Person, Trigger};
+use crate::models::{ChatId, Nano, Person, Trigger};
 use crate::services::approvals::{Declared, is_connected};
 use crate::services::mcp::schemas::SEPARATOR;
 
@@ -323,8 +323,8 @@ pub struct Part {
 
 pub struct Transcript {
     messages: Vec<Saved>,
-    /// The group this is a nano's part in, or None for its own chat.
-    group_id: Option<u64>,
+    /// Whose conversation it is.
+    chat: ChatId,
     awaiting_approval: bool,
 }
 
@@ -569,7 +569,7 @@ impl Transcript {
 
     async fn of(nano: &Nano, messages: Vec<Saved>) -> laravel::Result<Self> {
         Ok(Self {
-            group_id: groups::chat_of(nano).await?,
+            chat: groups::chat_of(nano).await?,
             awaiting_approval: messages
                 .iter()
                 .rfind(|saved| saved.message.role == Role::Assistant)
@@ -684,8 +684,8 @@ impl Transcript {
             })
     }
 
-    pub fn group_id(&self) -> Option<u64> {
-        self.group_id
+    pub fn chat(&self) -> ChatId {
+        self.chat
     }
 
     /// The skills their owner picked, each with the run it was for.

@@ -248,7 +248,11 @@ async fn run_command(
 ) -> laravel::Result<Value> {
     agent.check(&call, "run_command", json!({})).await?;
 
-    let result = agent.used(sandbox.run(&agent.nano.sandbox, &command).await)?;
+    let result = agent.used(
+        sandbox
+            .run_for(&agent.nano.sandbox, &command, agent.gate.run_id())
+            .await,
+    )?;
 
     Ok(json!(result))
 }

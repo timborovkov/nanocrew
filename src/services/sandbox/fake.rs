@@ -24,6 +24,7 @@ pub struct Fake {
     files: Mutex<BTreeMap<String, Vec<u8>>>,
     running: AtomicBool,
     interrupted: AtomicBool,
+    interrupted_runs: Mutex<Vec<u64>>,
     finished: Notify,
     removals: Arc<tokio::sync::Mutex<()>>,
     starts: Arc<tokio::sync::Mutex<()>>,
@@ -155,6 +156,14 @@ impl Fake {
     pub fn interrupt(&self) {
         self.set_running(false);
         self.interrupted.store(true, Ordering::Relaxed);
+    }
+
+    pub fn interrupt_run(&self, run_id: u64) {
+        lock(&self.interrupted_runs).push(run_id);
+    }
+
+    pub fn interrupted_runs(&self) -> Vec<u64> {
+        lock(&self.interrupted_runs).clone()
     }
 
     pub fn was_interrupted(&self) -> bool {

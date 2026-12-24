@@ -76,6 +76,8 @@ pub struct Sandbox {
     trials: Mutex<HashSet<String>>,
     lifecycles: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Lifecycle>>>>,
     starts: Starts,
+    /// How many commands and screens are open on each computer.
+    running: Mutex<HashMap<String, usize>>,
     /// The hosts each nano's browser may not reach.
     blocked: Mutex<HashMap<String, Vec<String>>>,
 }
@@ -99,6 +101,46 @@ pub struct CommandOutput {
     pub exit_code: Option<i32>,
     pub output: String,
     pub truncated: bool,
+}
+
+/// How a run's commands end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Halt {
+    /// The run is over. A command of it that was still on its way doesn't start any more either.
+    ForGood,
+    /// It goes on later.
+    ForNow,
+}
+
+/// Counts a command for as long as it runs, or a screen for as long as someone sees it.
+struct Running<'a> {
+    all: &'a Mutex<HashMap<String, usize>>,
+    name: String,
+}
+
+impl<'a> Running<'a> {
+    fn start(all: &'a Mutex<HashMap<String, usize>>, name: &str) -> Self {
+        *lock(all).entry(name.to_owned()).or_default() += 1;
+
+        Self {
+            all,
+            name: name.to_owned(),
+        }
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let mut all = lock(self.all);
+
+        if let Some(count) = all.get_mut(&self.name) {
+            *count -= 1;
+
+            if *count == 0 {
+                all.remove(&self.name);
+            }
+        }
+    }
 }
 
 /// Keeps computers from starting, while where they are changes.
@@ -149,18 +191,27 @@ impl Mode {
         }
     }
 
-    async fn start(&self, name: &str, start: &Start<'_>) -> laravel::Result<()> {
+    async fn start(&self, name: &str, start: &Start<'_>, in_use: bool) -> laravel::Result<()> {
         match self {
-            Self::Docker(docker) => docker.ensure_running(name, start).await,
+            Self::Docker(docker) => docker.ensure_running(name, start, in_use).await,
             Self::Fake(fake) => fake.start(start).await,
         }
     }
 
-    async fn run(&self, name: &str, command: &str) -> laravel::Result<CommandOutput> {
+    async fn run(&self, name: &str, command: &str, run_id: Option<u64>) -> laravel::Result<CommandOutput> {
         match self {
-            Self::Docker(docker) => docker.execute(name, command).await,
+            Self::Docker(docker) => docker.execute(name, command, run_id).await,
             Self::Fake(fake) => fake.run(command).await,
         }
+    }
+
+    async fn interrupt_run(&self, name: &str, run_id: u64, halt: Halt) -> laravel::Result<()> {
+        match self {
+            Self::Docker(docker) => docker.kill_run(name, run_id, halt).await?,
+            Self::Fake(fake) => fake.interrupt_run(run_id),
+        }
+
+        Ok(())
     }
 
     async fn interrupt(&self, name: &str) -> laravel::Result<()> {
@@ -248,12 +299,33 @@ impl Sandbox {
             trials: Mutex::default(),
             lifecycles: Mutex::default(),
             starts: Starts::default(),
+            running: Mutex::default(),
             blocked: Mutex::default(),
         }
     }
 
     pub async fn run(&self, name: &str, command: &str) -> laravel::Result<CommandOutput> {
-        self.turn_on(name).await?.run(name, command).await
+        self.run_for(name, command, None).await
+    }
+
+    /// `run`, as part of a run, so `interrupt_run` can end it.
+    pub async fn run_for(&self, name: &str, command: &str, run_id: Option<u64>) -> laravel::Result<CommandOutput> {
+        // Before it starts, so whoever turns the computer on for something else knows...
+        let _running = Running::start(&self.running, name);
+
+        self.turn_on_for(name, 1).await?.run(name, command, run_id).await
+    }
+
+    /// Keep a computer that's on from being replaced by one with a newer image, for as long as the
+    /// result is held.
+    pub fn keep_as_it_is(&self, name: &str) -> impl Drop + use<'_> {
+        Running::start(&self.running, name)
+    }
+
+    /// End what one run started on the computer, and leave the rest alone. That's also what went on in the
+    /// background, but not a program that got away from its command and dropped what marks it.
+    pub async fn interrupt_run(&self, name: &str, run_id: u64, halt: Halt) -> laravel::Result<()> {
+        self.here()?.interrupt_run(name, run_id, halt).await
     }
 
     /// Turn the computer on. What a nano does turns it on by itself, but looking at it never does.
@@ -264,6 +336,11 @@ impl Sandbox {
     }
 
     async fn turn_on(&self, name: &str) -> laravel::Result<Arc<Mode>> {
+        self.turn_on_for(name, 0).await
+    }
+
+    /// `own` is how many of the commands counted in `running` are whoever's asking.
+    async fn turn_on_for(&self, name: &str, own: usize) -> laravel::Result<Arc<Mode>> {
         let lifecycle = self.lifecycle(name);
         let lifecycle = lifecycle.lock().await;
 
@@ -275,7 +352,9 @@ impl Sandbox {
         let place = self.place();
         let mode = self.at(place)?;
 
-        self.start_recorded(&mode, place, name, Some(moves)).await?;
+        let in_use = lock(&self.running).get(name).is_some_and(|count| *count > own);
+
+        self.start_recorded(&mode, place, name, Some(moves), in_use).await?;
 
         // Starting takes a moment, and computers may be somewhere else by now...
         if *self.moves.borrow() != moves {
@@ -366,8 +445,15 @@ impl Sandbox {
 
     /// Start a computer. It's written down before it's made, so it can be removed whatever happens
     /// next. The caller holds its lifecycle, and says how many `moves` there were when it took `mode`,
-    /// unless it wants this place whatever happens.
-    async fn start_recorded(&self, mode: &Mode, place: Place, name: &str, moves: Option<u64>) -> laravel::Result<()> {
+    /// unless it wants this place whatever happens. One that's on and `in_use` stays as it is.
+    async fn start_recorded(
+        &self,
+        mode: &Mode,
+        place: Place,
+        name: &str,
+        moves: Option<u64>,
+        in_use: bool,
+    ) -> laravel::Result<()> {
         let is_new = self.recorded && self.write_down(place, name).await?;
 
         // Whoever closed it counts the computers after that, so either they see this one or this sees them...
@@ -391,7 +477,7 @@ impl Sandbox {
             return Err(refusal);
         }
 
-        let started = mode.start(name, &self.starts.begin(name)).await;
+        let started = mode.start(name, &self.starts.begin(name), in_use).await;
 
         // Without Docker nothing was made, and nothing could ever remove it...
         if is_new && started.as_ref().is_err_and(docker::is_not_installed) {
@@ -518,8 +604,8 @@ impl Sandbox {
         mode.check().await?;
 
         let trial = async {
-            self.start_recorded(&mode, place, &name, None).await?;
-            mode.run(&name, "echo ready").await
+            self.start_recorded(&mode, place, &name, None, false).await?;
+            mode.run(&name, "echo ready", None).await
         };
         let tried = match timeout(TRIAL_LIMIT, trial).await {
             Ok(Ok(output)) if output.exit_code == Some(0) => Ok(()),
@@ -702,6 +788,11 @@ impl Sandbox {
     /// Whether a fake sandbox was interrupted.
     pub fn was_interrupted(&self) -> bool {
         self.with_fake(Fake::was_interrupted).unwrap_or_default()
+    }
+
+    /// The runs whose commands were ended in a fake sandbox, without stopping it.
+    pub fn interrupted_runs(&self) -> Vec<u64> {
+        self.with_fake(Fake::interrupted_runs).unwrap_or_default()
     }
 
     /// The commands a fake sandbox was asked to run.

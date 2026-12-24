@@ -13,7 +13,7 @@ use crate::actions::{approvals, places, routine_runs, spaces, waiting};
 use crate::models::{Nano, NanoPolicy, User};
 use crate::services::controls::Controls;
 use crate::services::feed::Feed;
-use crate::services::runner::Runner;
+use crate::services::runner::{Runner, Worker};
 use crate::services::sandbox::{Desktop, FromPage, Sandbox, ScreenOf};
 
 /// How long someone can watch in one go. A machine on Railway can't sleep meanwhile.
@@ -157,13 +157,14 @@ pub async fn attend(
         return pass_on(socket, user, nano, sandbox, purpose).await;
     }
 
-    let Some(worker) = runner.reserve(nano.id) else {
+    // Its subagents have no browser, so they go on...
+    let Some(mut worker) = runner.reserve_nano(nano.id) else {
         return Err(laravel::abort_with(
             409,
             "It’s busy, or someone is using its computer already. Try again when that’s done.",
         ));
     };
-    let ended = use_screen(socket, user, nano, sandbox, purpose).await;
+    let ended = use_screen(socket, user, nano, &mut worker, sandbox, purpose).await;
     // Before anything can expire. They may still have to say that they're done...
     let kept = routine_runs::wait_again(nano).await;
 
@@ -179,6 +180,7 @@ async fn use_screen(
     socket: &mut WebSocket,
     user: &User,
     nano: &Nano,
+    worker: &mut Worker,
     sandbox: &Sandbox,
     purpose: &Purpose,
 ) -> laravel::Result<u16> {
@@ -195,8 +197,18 @@ async fn use_screen(
 
     match purpose.screen {
         ScreenOf::Browser => {
-            if !purpose.exposed && !sandbox.keeps_browser_apart(&nano.sandbox).await? {
-                return Ok(EXPOSED);
+            if !sandbox.keeps_browser_apart(&nano.sandbox).await? {
+                if !purpose.exposed {
+                    return Ok(EXPOSED);
+                }
+
+                // Any command can reach the browser there...
+                if !worker.take_all() {
+                    return Err(laravel::abort_with(
+                        409,
+                        "Its subagents are using its computer. Try again when they’re done.",
+                    ));
+                }
             }
 
             waiting::browser_taken(nano).await?;
@@ -246,6 +258,7 @@ async fn pass_on(
 async fn relay(socket: &mut WebSocket, nano: &Nano, sandbox: &Sandbox, purpose: &Purpose) -> laravel::Result<u16> {
     let control = purpose.control;
     let mut moves = sandbox.moves();
+    let _in_use = sandbox.keep_as_it_is(&nano.sandbox);
     let mut screen = match purpose.screen {
         ScreenOf::Browser => sandbox.screen(&nano.sandbox, control).await?,
         ScreenOf::Desktop => sandbox.desktop_screen(&nano.sandbox, control).await?,

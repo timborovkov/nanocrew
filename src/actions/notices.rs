@@ -271,6 +271,7 @@ async fn at_their_limit(first: &Run, group_id: u64) -> laravel::Result<Vec<u64>>
     let runs = Run::query()
         .filter(Run::chain.eq(first.chain.as_str()))
         .filter(Run::group_id.eq(group_id))
+        .filter(Run::subagent_id.is_null())
         .order_by(Run::id.asc())
         .get()
         .await?;

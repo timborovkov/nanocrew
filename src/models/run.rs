@@ -51,6 +51,8 @@ pub struct Run {
     pub depth: u32,
     /// The group this happens in, or None for the nano's own chat.
     pub group_id: Option<u64>,
+    /// The nano's subagent that does this, or None for the nano itself.
+    pub subagent_id: Option<u64>,
     /// The message in the group that asked for it.
     pub group_message_id: Option<u64>,
     /// Whether the nano may leave a group's message to the others.
@@ -161,27 +163,38 @@ impl Run {
         self.trigger.is_owner() && !self.forwarded
     }
 
+    /// Where people see it. What a subagent does shows in the chat it was started in.
     pub fn chat(&self) -> ChatId {
-        match self.group_id {
-            Some(id) => ChatId::Group(id),
-            None => ChatId::Nano(self.nano_id),
-        }
+        ChatId::shared(self.nano_id, self.group_id)
+    }
+
+    /// Whose conversation it's in. Only what the nano does itself is in the chat's.
+    pub fn conversation(&self) -> ChatId {
+        self.subagent_id.map_or_else(|| self.chat(), ChatId::Subagent)
     }
 }
 
-/// Where a run's words are: the nano's own chat, or a group's.
+/// Where a run's words are: the nano's own chat, its part in a group, or one of its subagents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChatId {
     Nano(u64),
     Group(u64),
+    Subagent(u64),
 }
 
 impl ChatId {
-    /// The address of its page in the app.
+    /// The chat of a group, or the nano's own without one.
+    pub fn shared(nano_id: u64, group_id: Option<u64>) -> Self {
+        group_id.map_or(Self::Nano(nano_id), Self::Group)
+    }
+
+    /// The address of its page in the app. A subagent has none, because it shows in the chat that
+    /// `Run::chat` gives.
     pub fn path(self) -> String {
         match self {
             Self::Nano(id) => format!("/nanos/{id}"),
             Self::Group(id) => format!("/groups/{id}"),
+            Self::Subagent(_) => "/".to_owned(),
         }
     }
 }

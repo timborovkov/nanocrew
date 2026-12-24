@@ -10,7 +10,7 @@ use crate::actions::transcripts::{Draft, Entry, ToolUse, Transcript};
 use crate::actions::uploads::{self, Sent};
 use crate::actions::waiting::Step;
 use crate::actions::{helpers, runs};
-use crate::models::{Helper, Nano, Person, Run, RunStatus, Trigger, User};
+use crate::models::{ChatId, Helper, Nano, Person, Run, RunStatus, Trigger, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
 
@@ -123,7 +123,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
     // Read before the conversation, so a message that's added to it in between is in both and can
     // be left out here. The other way around, it would be in neither...
     let mut unfinished = runs::unfinished(vec![nano.id]).await?;
-    unfinished.retain(|run| run.group_id.is_none());
+    unfinished.retain(|run| run.conversation() == ChatId::Nano(nano.id));
     let held = runs::held(nano).await?;
     let transcript = Transcript::load(nano).await?;
     let read = transcript.run_ids();
@@ -144,7 +144,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
     let mut run_ids = transcript.every_run();
     run_ids.extend(unread.iter().map(|run| run.id));
 
-    let latest = runs::latest(nano, None).await?;
+    let latest = runs::latest(nano, ChatId::Nano(nano.id)).await?;
     run_ids.extend(latest.as_ref().map(|run| run.id));
 
     let writers = people::writers(&run_ids).await?;
@@ -183,7 +183,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
                 files: files.remove(&run.id).unwrap_or_default(),
             })
             .collect(),
-        draft: runner.draft(nano.id, None).seen_by(viewer),
+        draft: runner.draft(nano.id, ChatId::Nano(nano.id)).seen_by(viewer),
         error,
         note,
     })

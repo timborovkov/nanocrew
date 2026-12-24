@@ -147,7 +147,7 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
             // A group shows what waits for the owner there...
             let runs = unfinished
                 .iter()
-                .filter(|run| run.nano_id == nano.id)
+                .filter(|run| run.nano_id == nano.id && run.subagent_id.is_none())
                 .filter(|run| run.group_id.is_none() || run.status != RunStatus::Waiting);
 
             Member {
