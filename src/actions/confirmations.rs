@@ -4,43 +4,116 @@ use laravel::cache;
 use laravel::cookie::Cookie;
 use laravel::http::Request;
 use laravel::session::Session;
-use laravel::time::ToSpan;
+use laravel::time::{Span, ToSpan};
+use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
 use crate::actions::invites::hash;
 use crate::models::User;
 
-const MINUTES: i64 = 10;
-/// Only the browser that showed it gets this. Whoever copied its cookies before is in the same session,
-/// and could wait there for its owner to show who they are.
-const COOKIE: &str = "confirmed";
 const SECRET_CHARS: usize = 40;
 
-/// It counts for this browser and session only, and ends with it. The answer has to carry the cookie.
-pub async fn give(user: &User, session: &Session) -> laravel::Result<Cookie> {
-    let secret = laravel::str::random(SECRET_CHARS);
-    cache::put(&key(user, &secret), hash(&session.id()), MINUTES.minutes()).await?;
-
-    Ok(Cookie::new(COOKIE, secret).max_age(MINUTES.minutes()))
+/// What they showed it for. It counts for nothing else.
+#[derive(Debug, Clone, Copy)]
+pub enum Purpose<'a> {
+    /// Changing how they log in, and where.
+    Login,
+    /// Downloading the backup with this name.
+    Download(&'a str),
 }
 
-pub async fn has(user: &User, session: &Session, request: &Request) -> laravel::Result<bool> {
-    let Some(secret) = request.cookie(COOKIE) else {
-        return Ok(false);
-    };
-    let given = cache::get::<String>(&key(user, &secret)).await?;
-
-    Ok(given.is_some_and(|given| given == hash(&session.id())))
-}
-
-pub async fn end(user: &User, request: &Request) -> laravel::Result<()> {
-    if let Some(secret) = request.cookie(COOKIE) {
-        cache::forget(&key(user, &secret)).await?;
+impl Purpose<'_> {
+    /// Only the browser that showed it gets this. Whoever copied its cookies before is in the same
+    /// session, and could wait there for its owner to show who they are.
+    const fn cookie(self) -> &'static str {
+        match self {
+            Self::Login => "confirmed",
+            Self::Download(_) => "confirmed_download",
+        }
     }
 
-    Ok(())
+    fn lasts(self) -> Span {
+        match self {
+            Self::Login => 10.minutes(),
+            // Long enough to go on with a download that broke off...
+            Self::Download(_) => 5.minutes(),
+        }
+    }
+
+    // In the cache, because a page that loads at the same time saves the session as it was before...
+    fn key(self, user: &User, secret: &str) -> String {
+        let (id, secret) = (user.id, hash(secret));
+
+        match self {
+            Self::Login => format!("confirmed:{id}:{secret}"),
+            Self::Download(name) => format!("confirmed-download:{id}:{secret}:{}", hash(name)),
+        }
+    }
 }
 
-// In the cache, because a page that loads at the same time saves the session as it was before...
-fn key(user: &User, secret: &str) -> String {
-    format!("confirmed:{}:{}", user.id, hash(secret))
+/// It counts for this browser and session only, and ends with it. The answer has to carry the cookie.
+pub async fn give(user: &User, session: &Session, purpose: Purpose<'_>) -> laravel::Result<Cookie> {
+    Login::of(session).ensure().await?;
+
+    let secret = laravel::str::random(SECRET_CHARS);
+    cache::put(&purpose.key(user, &secret), hash(&session.id()), purpose.lasts()).await?;
+
+    Ok(Cookie::new(purpose.cookie(), secret).max_age(purpose.lasts()))
+}
+
+/// What a request brought to show it. Whatever needs it is saved in a transaction of this, which looks
+/// again: a request can take long, and what counted when it began may have ended.
+#[derive(Debug, Clone)]
+pub struct Confirmation {
+    login: Login,
+    key: Option<String>,
+    session: String,
+}
+
+impl Confirmation {
+    pub fn of(user: &User, session: &Session, request: &Request, purpose: Purpose<'_>) -> Self {
+        Self {
+            login: Login::of(session),
+            key: request
+                .cookie(purpose.cookie())
+                .map(|secret| purpose.key(user, &secret)),
+            session: hash(&session.id()),
+        }
+    }
+
+    pub async fn counts(&self) -> laravel::Result<bool> {
+        let Some(key) = &self.key else {
+            return Ok(false);
+        };
+        let given = cache::get::<String>(key).await?;
+
+        Ok(given.is_some_and(|given| given == self.session))
+    }
+
+    /// Refuse to go on until they showed it. The page asks them once it sees this.
+    pub async fn ensure(&self) -> laravel::Result<()> {
+        if self.counts().await? {
+            return Ok(());
+        }
+
+        invalid!(confirm => "Show that it’s you first.");
+    }
+
+    /// Save something, only if both the login and this still count.
+    pub async fn transaction<T>(&self, save: impl AsyncFnOnce() -> laravel::Result<T>) -> laravel::Result<T> {
+        self.login
+            .transaction(async || {
+                self.ensure().await?;
+                save().await
+            })
+            .await
+    }
+
+    pub async fn end(&self) -> laravel::Result<()> {
+        if let Some(key) = &self.key {
+            cache::forget(key).await?;
+        }
+
+        Ok(())
+    }
 }

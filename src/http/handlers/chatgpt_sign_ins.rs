@@ -1,7 +1,9 @@
 use laravel::http::client::reqwest::Url;
 use laravel::prelude::*;
+use laravel::session::Session;
 
 use crate::actions::chatgpt;
+use crate::actions::devices::Login;
 use crate::app::host_of;
 use crate::http::handlers::model_connections;
 use crate::models::{ModelConnection, ModelConnectionPolicy, Provider, User};
@@ -56,7 +58,7 @@ pub async fn create(
 }
 
 /// Where ChatGPT sends people back to, when Nanocrew runs on their own machine.
-pub async fn show(user: Option<Authenticated<User>>, request: Request) -> laravel::Result<Redirect> {
+pub async fn show(user: Option<Authenticated<User>>, session: Session, request: Request) -> laravel::Result<Redirect> {
     let address = request.full_url();
     let callback = Callback::read(&address);
 
@@ -68,7 +70,7 @@ pub async fn show(user: Option<Authenticated<User>>, request: Request) -> larave
 
     let result = match waiting {
         Some((user, attempt)) if chatgpt::claim(&user, &attempt).await? => {
-            chatgpt::finish(user, attempt, callback).await?
+            chatgpt::finish(user, Login::of(&session), attempt, callback).await?
         }
         Some(_) => return Ok(page),
         // OpenAI only comes back to 127.0.0.1, and a browser on localhost is logged in there...
@@ -87,6 +89,7 @@ pub async fn show(user: Option<Authenticated<User>>, request: Request) -> larave
 /// Take the address someone ended up at, when Nanocrew runs somewhere else.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     Valid(input): Valid<PastedAddress>,
 ) -> laravel::Result<Redirect> {
     let callback = Callback::read(&input.address);
@@ -102,7 +105,7 @@ pub async fn store(
         return Err(model_connections::refused(Refusal::address(openai::START_AGAIN)));
     }
 
-    chatgpt::finish(user, attempt, callback)
+    chatgpt::finish(user, Login::of(&session), attempt, callback)
         .await?
         .map_err(model_connections::refused)?;
 

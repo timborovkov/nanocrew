@@ -6,6 +6,7 @@ use laravel::session::Session;
 use laravel::task;
 use serde::{Deserialize, Serialize};
 
+use crate::actions::devices::Login;
 use crate::actions::{connection_names, connections};
 use crate::models::{McpServer, Person, SignIn};
 use crate::services::addresses::Address;
@@ -349,8 +350,8 @@ async fn forget_client(server_id: u64, client: &Client) -> laravel::Result<()> {
 }
 
 /// Use a new sign-in for a server, and end the one it had. Returns false if the server is gone.
-pub async fn replace(server: &McpServer, address: &Address, grant: Grant) -> laravel::Result<bool> {
-    let Some(before) = connections::replace_secret(server, &write_grant(&grant)?).await? else {
+pub async fn replace(server: &McpServer, login: &Login, address: &Address, grant: Grant) -> laravel::Result<bool> {
+    let Some(before) = connections::replace_secret(server, login, &write_grant(&grant)?).await? else {
         end(grant, address.clone());
 
         return Ok(false);

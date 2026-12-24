@@ -5,6 +5,7 @@ use laravel::validation::{InvalidInput, Sometimes};
 
 use crate::actions::connection_names;
 use crate::actions::connections::{self, NewServer};
+use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Purpose};
 use crate::actions::spaces;
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
@@ -114,7 +115,7 @@ pub async fn store(
         secret,
         nano_ids: input.nano_ids,
     };
-    let server = connections::add(&user, new, Ok(&line)).await?;
+    let server = connections::add(&user, &Login::of(&session), new, Ok(&line)).await?;
 
     Ok(redirect!(show, &server).into_response())
 }

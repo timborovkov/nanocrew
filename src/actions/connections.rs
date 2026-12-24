@@ -5,6 +5,7 @@ use laravel::model::{create, update};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::actions::devices::Login;
 use crate::actions::{apis, connection_names, sign_ins, spaces, tool_places, unread_tools};
 use crate::config::services::Connections as Settings;
 use crate::models::{McpServer, McpTool, Nano, Person, Review, ServerKind, SignIn, ToolRule, User};
@@ -398,32 +399,38 @@ pub async fn connect(
 /// Save a server that let us in, with the tools it has.
 ///
 /// It gets a number behind its name if that was taken while its owner was signing in.
-pub async fn add(user: &User, new: NewServer, opened: Result<&Session, Failure>) -> laravel::Result<McpServer> {
+pub async fn add(
+    user: &User,
+    login: &Login,
+    new: NewServer,
+    opened: Result<&Session, Failure>,
+) -> laravel::Result<McpServer> {
     let secret = new.secret.as_deref().map(laravel::crypt::encrypt_string).transpose()?;
 
     // Both at once, so a nano that wasn't picked never gets to use it in between...
-    let server = db::transaction(async |_tx| {
-        let server = create!(McpServer {
-            user: user,
-            slug: connection_names::free_slug(user.into(), &new.name).await?,
-            name: connection_names::free_name(user.into(), new.name).await?,
-            kind: new.kind,
-            address: new.address.url,
-            description_address: new.description_address,
-            sign_in: new.sign_in,
-            header_name: new.header_name,
-            encrypted_secret: secret,
-            all_nanos: new.nano_ids.is_none(),
-            needs_sign_in: false,
-            version: new_version(),
+    let server = login
+        .transaction(async || {
+            let server = create!(McpServer {
+                user: user,
+                slug: connection_names::free_slug(user.into(), &new.name).await?,
+                name: connection_names::free_name(user.into(), new.name).await?,
+                kind: new.kind,
+                address: new.address.url,
+                description_address: new.description_address,
+                sign_in: new.sign_in,
+                header_name: new.header_name,
+                encrypted_secret: secret,
+                all_nanos: new.nano_ids.is_none(),
+                needs_sign_in: false,
+                version: new_version(),
+            })
+            .await?;
+            let nano_ids = own_nanos(user, &new.nano_ids.unwrap_or_default()).await?;
+            server.nanos().sync(&nano_ids).await?;
+
+            Ok(server)
         })
         .await?;
-        let nano_ids = own_nanos(user, &new.nano_ids.unwrap_or_default()).await?;
-        server.nanos().sync(&nano_ids).await?;
-
-        Ok(server)
-    })
-    .await?;
 
     record(&server, opened).await?;
 
@@ -432,23 +439,24 @@ pub async fn add(user: &User, new: NewServer, opened: Result<&Session, Failure>)
 
 /// Use a new secret for a server, and start over with whether it works. Returns the server as it
 /// was, unless it's gone.
-pub async fn replace_secret(server: &McpServer, secret: &str) -> laravel::Result<Option<McpServer>> {
+pub async fn replace_secret(server: &McpServer, login: &Login, secret: &str) -> laravel::Result<Option<McpServer>> {
     let secret = laravel::crypt::encrypt_string(secret)?;
 
-    let before = db::transaction(async |_tx| {
-        let before = McpServer::find(server.id).await?;
-        McpServer::query()
-            .filter(McpServer::id.eq(server.id))
-            .update()
-            .encrypted_secret(Some(secret.clone()))
-            .version(new_version())
-            .needs_sign_in(false)
-            .problem(None::<String>)
-            .await?;
+    let before = login
+        .transaction(async || {
+            let before = McpServer::find(server.id).await?;
+            McpServer::query()
+                .filter(McpServer::id.eq(server.id))
+                .update()
+                .encrypted_secret(Some(secret.clone()))
+                .version(new_version())
+                .needs_sign_in(false)
+                .problem(None::<String>)
+                .await?;
 
-        Ok(before)
-    })
-    .await?;
+            Ok(before)
+        })
+        .await?;
 
     // An open chat may be asking for it...
     tell(server).await?;

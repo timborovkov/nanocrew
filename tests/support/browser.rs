@@ -6,11 +6,15 @@ use app::models::User;
 use laravel::testing::prelude::*;
 use laravel::testing::{TestRequest, TestResponse};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 
 #[derive(Clone)]
 pub struct Browser<'a> {
     app: &'a Application,
     cookies: BTreeMap<String, String>,
+    /// The same as they came, encrypted.
+    raw: BTreeMap<String, String>,
     pub agent: String,
     /// Where it is, if the server trusts a proxy to say so.
     pub address: Option<String>,
@@ -22,6 +26,7 @@ impl<'a> Browser<'a> {
         Self {
             app,
             cookies: BTreeMap::new(),
+            raw: BTreeMap::new(),
             agent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0".into(),
             address: None,
         }
@@ -45,7 +50,11 @@ impl<'a> Browser<'a> {
             let name = header.split('=').next().expect("a name");
 
             match answer.cookie(name).filter(|_| !header.contains("Max-Age=0")) {
-                Some(value) => self.cookies.insert(name.to_owned(), value),
+                Some(value) => {
+                    let raw = header.split(';').next().expect("a cookie").to_owned();
+                    self.raw.insert(name.to_owned(), raw);
+                    self.cookies.insert(name.to_owned(), value)
+                }
                 None => self.cookies.remove(name),
             };
         }
@@ -86,6 +95,11 @@ impl<'a> Browser<'a> {
         self.with(self.app.get(url)).await
     }
 
+    /// The same, but not as a page.
+    pub async fn look_as_json(&self, url: &str) -> TestResponse {
+        self.with(self.app.get(url)).header("accept", "application/json").await
+    }
+
     /// The same for a form.
     pub async fn send(&self, url: &str, body: &Value) -> TestResponse {
         self.with(self.app.post(url)).json(body.clone()).await
@@ -110,4 +124,65 @@ impl<'a> Browser<'a> {
     pub fn cookie(&self, name: &str) -> Option<&String> {
         self.cookies.get(name)
     }
+
+    /// Send a request for real, without its body. Returns once the server waits for that.
+    pub async fn begin(&self, method: &str, url: &str, body: &Value) -> Unfinished {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let mut server = TcpStream::connect(listener.local_addr().expect("an address"))
+            .await
+            .expect("a connection");
+        let router = self.app.clone().into_router();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        let cookies: Vec<_> = self
+            .raw
+            .iter()
+            .filter(|(name, _)| self.cookies.contains_key(*name))
+            .map(|(_, raw)| raw.as_str())
+            .collect();
+        let body = body.to_string();
+        let head = format!(
+            "{method} {url} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nExpect: 100-continue\r\n\
+             Accept: application/json\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+             Sec-Fetch-Site: same-origin\r\nUser-Agent: {}\r\nCookie: {}\r\n\r\n",
+            body.len(),
+            self.agent,
+            cookies.join("; "),
+        );
+        server.write_all(head.as_bytes()).await.expect("a request");
+        let waits = read_head(&mut server).await;
+        assert!(waits.starts_with("HTTP/1.1 100"), "{waits}");
+
+        Unfinished { server, body }
+    }
+}
+
+/// A request whose body is still on its way.
+pub struct Unfinished {
+    server: TcpStream,
+    body: String,
+}
+
+#[allow(dead_code, reason = "not every test file needs it")]
+impl Unfinished {
+    /// Send the body, and give back the status.
+    pub async fn finish(mut self) -> u16 {
+        self.server.write_all(self.body.as_bytes()).await.expect("the body");
+        let head = read_head(&mut self.server).await;
+
+        head.split(' ')
+            .nth(1)
+            .and_then(|status| status.parse().ok())
+            .expect("a status")
+    }
+}
+
+async fn read_head(server: &mut TcpStream) -> String {
+    let mut head = Vec::new();
+
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(server.read_u8().await.expect("an answer"));
+    }
+
+    String::from_utf8(head).expect("text")
 }

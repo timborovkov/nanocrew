@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::actions::challenges::{self, Reason};
+use crate::actions::confirmations::Confirmation;
 use crate::models::{Passkey, User};
 use crate::services::passkeys::{self, ALGORITHMS, Purpose, Refused, Site};
 
@@ -149,6 +150,7 @@ pub async fn add(
     new: &New<'_>,
     site: &Site,
     session: &Session,
+    confirmation: &Confirmation,
 ) -> laravel::Result<Result<Passkey, NotAdded>> {
     let made = match read_new(new, site) {
         Ok((challenge, made)) if challenges::use_up(&challenge, Reason::Add(user.id), session).await? => made,
@@ -165,35 +167,40 @@ pub async fn add(
         .map(ToString::to_string)
         .collect();
 
-    db::transaction(async |_tx| {
-        // Whoever it belongs to. One that's in two accounts would log in to either...
-        if Passkey::query()
-            .filter(Passkey::credential_id.eq(&credential_id))
-            .exists()
-            .await?
-        {
-            return Ok(Err(NotAdded::Known));
-        }
-        if of(user).await?.len() >= MAX {
-            return Ok(Err(NotAdded::TooMany));
-        }
+    confirmation
+        .transaction(async || {
+            // Whoever it belongs to. One that's in two accounts would log in to either...
+            if Passkey::query()
+                .filter(Passkey::credential_id.eq(&credential_id))
+                .exists()
+                .await?
+            {
+                return Ok(Err(NotAdded::Known));
+            }
+            if of(user).await?.len() >= MAX {
+                return Ok(Err(NotAdded::TooMany));
+            }
 
-        let passkey = create!(Passkey {
-            user_id: user.id,
-            name: new.name,
-            site: &site.host,
-            credential_id: &credential_id,
-            user_handle: handle(user, site),
-            public_key: BASE64.encode(&made.public_key),
-            transports: Json(transports),
-            uses: i64::from(made.uses),
-            can_be_synced: made.can_be_synced,
+            let passkey = create!(Passkey {
+                user_id: user.id,
+                name: new.name,
+                site: &site.host,
+                credential_id: &credential_id,
+                user_handle: handle(user, site),
+                public_key: BASE64.encode(&made.public_key),
+                transports: Json(transports),
+                uses: i64::from(made.uses),
+                can_be_synced: made.can_be_synced,
+            })
+            .await?;
+
+            Ok(Ok(passkey))
         })
-        .await?;
+        .await
+}
 
-        Ok(Ok(passkey))
-    })
-    .await
+pub async fn remove(passkey: Passkey, confirmation: &Confirmation) -> laravel::Result<()> {
+    confirmation.transaction(async || passkey.delete().await).await
 }
 
 fn read_new(new: &New<'_>, site: &Site) -> Result<(String, passkeys::Made), Refused> {

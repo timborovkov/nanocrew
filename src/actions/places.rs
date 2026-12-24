@@ -17,6 +17,7 @@ use tokio::time::timeout;
 
 use super::bringing::{self, Progress};
 use super::spaces;
+use crate::actions::devices::Login;
 use crate::config::services::RailwayConfig;
 use crate::models::{Computer, ComputerPlace, Nano, Person, Place, User};
 use crate::services::feed::Feed;
@@ -266,10 +267,10 @@ pub async fn connect(
     key: Key,
     forget: bool,
     owner: &User,
+    login: &Login,
     sandbox: &Sandbox,
     client: &Client,
     runner: &Runner,
-    feed: &Feed,
 ) -> laravel::Result<Result<(), KeyRefusal>> {
     let place = key.place;
     let refuse = |reason| Ok(Err(KeyRefusal::Key(Refusal(reason))));
@@ -286,7 +287,7 @@ pub async fn connect(
             Ok(prepared) => prepared,
             Err(reason) => return refuse(reason),
         };
-        save_key(key, setup, owner, sandbox, client).await?;
+        save_key(key, setup, owner, login, sandbox, client).await?;
 
         return Ok(Ok(()));
     }
@@ -306,7 +307,9 @@ pub async fn connect(
         return Ok(Err(refusal.into()));
     }
 
-    while_nanos_rest(owner, sandbox, runner, feed, async || {
+    let feed = laravel::resolve::<Feed>().await?;
+
+    while_nanos_rest(owner, sandbox, runner, &feed, async || {
         // One may have started since, and nothing starts any more until this is done...
         if let Some(refusal) = lost().await? {
             return Ok(Err(refusal));
@@ -318,6 +321,7 @@ pub async fn connect(
             Err(reason) => return refuse(reason),
         };
 
+        login.ensure().await?;
         stop_all(place, sandbox).await?;
         sandbox.forget_all(place).await?;
 
@@ -328,7 +332,7 @@ pub async fn connect(
             }
         }
 
-        save_key(key, setup, owner, sandbox, client).await.map(Ok)
+        save_key(key, setup, owner, login, sandbox, client).await.map(Ok)
     })
     .await
 }
@@ -377,25 +381,30 @@ async fn save_key(
     key: Key,
     setup: Option<String>,
     owner: &User,
+    login: &Login,
     sandbox: &Sandbox,
     client: &Client,
 ) -> laravel::Result<()> {
     let encrypted_key = crypt::encrypt_string(&key.secret)?;
     let key_hint = (key.secret.len() >= MIN_HINTED_KEY).then(|| key.secret[key.secret.len() - 4..].to_owned());
 
-    ComputerPlace::update_or_create(
-        ComputerPlace::place.eq(key.place),
-        create!(ComputerPlace {
-            encrypted_key: Some(encrypted_key),
-            key_hint: key_hint,
-            account: Some(key.account.clone()),
-            setup: setup.clone(),
-            setup_problem: None,
-            set_up_by: Some(owner.id),
-            ..
-        }),
-    )
-    .await?;
+    login
+        .transaction(async || {
+            ComputerPlace::update_or_create(
+                ComputerPlace::place.eq(key.place),
+                create!(ComputerPlace {
+                    encrypted_key: Some(encrypted_key),
+                    key_hint: key_hint,
+                    account: Some(key.account.clone()),
+                    setup: setup.clone(),
+                    setup_problem: None,
+                    set_up_by: Some(owner.id),
+                    ..
+                }),
+            )
+            .await
+        })
+        .await?;
 
     if setup.is_some() {
         sandbox.block(key.place, SETTING_UP);

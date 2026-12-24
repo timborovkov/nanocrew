@@ -1,15 +1,24 @@
-use laravel::auth::Auth;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use axum::BoxError;
+use axum::body::Body;
+use futures_util::{StreamExt, stream};
+use laravel::auth::Auth;
 use laravel::http::header::{CACHE_CONTROL, LOCATION, SET_COOKIE};
 use laravel::http::{IntoResponse, Next, Request, Response, StatusCode, middleware};
+use laravel::time::SignedDuration;
 
-use crate::actions::devices::{self, Browser, Came};
+use crate::actions::devices::{self, Browser, Came, Login};
 use crate::models::User;
 
 /// How long a browser waits before it asks again. It gives up after 20 times, which has to be longer
 /// than a request counts as late.
 const PATIENCE: Duration = Duration::from_millis(300);
+
+/// How often to look whether someone was logged out while what they send still arrives.
+const LOOK_EVERY: SignedDuration = SignedDuration::from_secs(1);
 
 /// Someone logged out everywhere else, and their own browser gets new cookies. Whatever it had asked for
 /// with the old ones may be answered after that, and must not touch the new ones. It asks again for a
@@ -102,7 +111,15 @@ pub async fn know_device(auth: Auth<User>, request: Request, next: Next) -> lara
         }
     }
 
+    let (request, was_cut_off) = match devices::current(&session) {
+        Some(_) if !request.method().is_safe() => watch_body(request, Login::of(&session)),
+        _ => (request, Arc::default()),
+    };
     let response = next.run(request).await;
+
+    if was_cut_off.load(Ordering::Relaxed) {
+        return Err(laravel::abort(401));
+    }
 
     // They logged in just now, whichever way...
     if cookie.is_none()
@@ -120,4 +137,42 @@ pub async fn know_device(auth: Auth<User>, request: Request, next: Next) -> lara
         Some(cookie) => response.with_cookie(cookie),
         None => response,
     })
+}
+
+/// A body can take minutes to arrive, and its sender may be logged out meanwhile. Look again while it
+/// does, so nothing gets to a handler more than a moment later. What lasts is still saved with its `Login`,
+/// because a handler can take long too.
+fn watch_body(request: Request, login: Login) -> (Request, Arc<AtomicBool>) {
+    let was_cut_off = Arc::new(AtomicBool::new(false));
+    let (parts, body) = request.into_http().into_parts();
+    let state = (body.into_data_stream(), laravel::now().timestamp(), was_cut_off.clone());
+
+    let pieces = stream::try_unfold(state, move |(mut body, mut looked_at, was_cut_off)| {
+        let login = login.clone();
+
+        async move {
+            let Some(piece) = body.next().await.transpose()? else {
+                return Ok::<_, BoxError>(None);
+            };
+            let now = laravel::now().timestamp();
+
+            if now > looked_at + LOOK_EVERY {
+                if !login.counts().await? {
+                    was_cut_off.store(true, Ordering::Relaxed);
+
+                    return Err("they were logged out meanwhile".into());
+                }
+
+                looked_at = now;
+            }
+
+            Ok(Some((piece, (body, looked_at, was_cut_off))))
+        }
+    });
+    let body = Body::from_stream(pieces);
+
+    (
+        Request::from_http(axum::http::Request::from_parts(parts, body)),
+        was_cut_off,
+    )
 }

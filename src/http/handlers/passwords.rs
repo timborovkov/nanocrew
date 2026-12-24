@@ -4,7 +4,8 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::ValidRequest;
 
-use crate::http::handlers::{confirmations, devices};
+use crate::actions::confirmations::{Confirmation, Purpose};
+use crate::http::handlers::devices;
 use crate::models::User;
 
 #[laravel::input]
@@ -21,10 +22,11 @@ pub async fn update(
     session: Session,
     input: ValidRequest<NewPassword>,
 ) -> laravel::Result<Redirect> {
-    confirmations::ensure(&user, &session, input.request()).await?;
+    let confirmation = Confirmation::of(&user, &session, input.request(), Purpose::Login);
+    confirmation.ensure().await?;
 
     let password = hash::make(&input.password).await?;
-    devices::log_out_elsewhere(&user, &auth, &session, input.request(), Some(password)).await?;
+    devices::log_out_elsewhere(&user, &auth, &session, input.request(), &confirmation, Some(password)).await?;
 
     Ok(Redirect::back())
 }

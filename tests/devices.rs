@@ -6,8 +6,11 @@ mod browser;
 use std::time::Duration;
 
 use app::actions::devices;
-use app::models::{Device, Nano, PushSubscription, TelegramCode, User};
+use app::models::{
+    Device, Nano, Page, PageRevision, PushSubscription, SearchSetting, Space, SpaceInvite, TelegramCode, User,
+};
 use browser::Browser;
+use laravel::db::Json;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -696,6 +699,136 @@ async fn guesses_elsewhere_do_not_count_here(app: Application) -> laravel::Resul
     confirm(&mut here).await;
     here.delete(OTHERS).await.assert_redirect();
     thief.get("/").await.assert_redirect_to("/login");
+
+    Ok(())
+}
+
+/// Someone logged in twice, who showed on both that it's them.
+async fn in_two_places(app: &Application) -> laravel::Result<(User, Browser<'_>, Browser<'_>)> {
+    let user = User::factory().create().await?;
+    let (mut here, mut there) = (Browser::new(app), Browser::new(app));
+
+    for browser in [&mut here, &mut there] {
+        browser.log_in(&user).await;
+        confirm(browser).await;
+    }
+
+    Ok((user, here, there))
+}
+
+#[laravel::test]
+async fn a_password_that_arrives_after_a_newer_one_is_not_saved(app: Application) -> laravel::Result<()> {
+    let (user, mut here, there) = in_two_places(&app).await?;
+    // Too soon for another look while the body arrives...
+    app.freeze_time();
+    let password = |password: &str| json!({ "password": password, "password_confirmation": password });
+    let late = there.begin("PUT", PASSWORD, &password("from the other one")).await;
+    here.put(PASSWORD, password("the newest password"))
+        .await
+        .assert_redirect();
+    let saved = User::find_or_fail(user.id).await?.password;
+
+    assert_eq!(late.finish().await, 401);
+    assert_eq!(User::find_or_fail(user.id).await?.password.as_str(), saved.as_str());
+    here.get("/").await.assert_ok();
+
+    // Logging out elsewhere is the same...
+    let mut there = Browser::new(&app);
+    there
+        .post(
+            "/login",
+            json!({ "email": user.email, "password": "the newest password" }),
+        )
+        .await;
+    let form = json!({ "password": "the newest password" });
+    for browser in [&mut here, &mut there] {
+        browser
+            .post("/settings/login/confirm", form.clone())
+            .await
+            .assert_redirect();
+    }
+    let late = there.begin("DELETE", OTHERS, &json!({})).await;
+    here.delete(OTHERS).await.assert_redirect();
+    assert_eq!(late.finish().await, 401);
+    here.get("/").await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_lets_something_in_is_not_saved_after_logging_out(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).create().await?;
+    let page = create!(Page {
+        nano: &nano,
+        title: "Report",
+        revision: 1_u32,
+        preview: Json(Vec::new()),
+        saved_at: laravel::now().timestamp(),
+    })
+    .await?;
+    create!(PageRevision {
+        page_id: page.id,
+        number: 1_u32,
+        blocks: Json(Vec::new()),
+        pictures: Json(Vec::new()),
+    })
+    .await?;
+    app.freeze_time();
+
+    let all = [
+        ("POST", format!("/spaces/{}/invites", nano.space_id), json!({})),
+        (
+            "PUT",
+            format!("/pages/{}/link", page.id),
+            json!({ "revision": 1, "follows": true }),
+        ),
+        ("PUT", "/settings/search".to_owned(), json!({ "service": "keenable" })),
+    ];
+
+    for (method, url, body) in &all {
+        let (mut here, mut there) = (Browser::new(&app), Browser::new(&app));
+        here.log_in(&user).await;
+        there.log_in(&user).await;
+        confirm(&mut here).await;
+
+        let late = there.begin(method, url, body).await;
+        here.delete(OTHERS).await.assert_redirect();
+        assert_eq!(late.finish().await, 401, "{url}");
+    }
+
+    assert_eq!(SpaceInvite::query().count().await?, 0);
+    assert!(Page::find_or_fail(page.id).await?.share_key.is_none());
+    assert_eq!(SearchSetting::query().count().await?, 0);
+
+    // The same requests work for someone who's still here...
+    let mut here = Browser::new(&app);
+    here.log_in(&user).await;
+    for (method, url, body) in &all {
+        let status = here.begin(method, url, body).await.finish().await;
+        assert!(status < 400, "{url} {status}");
+    }
+
+    Ok(())
+}
+
+/// For everything else, so nothing arrives much later either.
+#[laravel::test]
+async fn a_body_counts_only_while_its_sender_is_logged_in(app: Application) -> laravel::Result<()> {
+    let (user, mut here, there) = in_two_places(&app).await?;
+    let space_id = Space::query().first_or_fail().await?.id;
+    let nano = |name: &str| json!({ "space_id": space_id, "name": name });
+    let late = there.begin("POST", "/nanos", &nano("Late")).await;
+    let slow = here.begin("POST", "/nanos", &nano("Slow")).await;
+    app.travel(2.seconds());
+    assert!(slow.finish().await < 400);
+    here.delete(OTHERS).await.assert_redirect();
+    app.travel(2.seconds());
+
+    assert_eq!(late.finish().await, 401);
+    let names: Vec<_> = Nano::query().get().await?.into_iter().map(|nano| nano.name).collect();
+    assert_eq!(names, ["Slow"]);
+    assert_eq!(User::query().first_or_fail().await?.id, user.id);
 
     Ok(())
 }

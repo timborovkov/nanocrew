@@ -440,7 +440,7 @@ impl World {
             notices: true,
         })
         .await?;
-        invites::invite(&space, &owner, None).await?;
+        invites::invite(&space, &app::testing::login(), &owner, None).await?;
         let invite = SpaceInvite::query()
             .filter(SpaceInvite::space_id.eq(space.id))
             .first_or_fail()

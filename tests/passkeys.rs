@@ -181,6 +181,38 @@ async fn a_new_one_is_not_saved_without_confirming(app: Application) -> laravel:
 }
 
 #[laravel::test]
+async fn one_that_arrives_after_logging_out_is_not_saved(app: Application) -> laravel::Result<()> {
+    let (user, _) = with_passkey(&app, phone()).await?;
+    let (mut here, mut there) = (Browser::new(&app), Browser::new(&app));
+    for browser in [&mut here, &mut there] {
+        browser.log_in(&user).await;
+        browser.confirm().await;
+    }
+    // Too soon for another look while the body arrives...
+    app.freeze_time();
+    let mut other = Authenticator::new(&Kind::Ed25519);
+    let options = there.challenge(PASSKEYS).await;
+    let late = there.begin("POST", PASSKEYS, &other.make(&options)).await;
+    let mine = Passkey::query().first_or_fail().await?;
+    let removal = there
+        .begin("DELETE", &format!("{PASSKEYS}/{}", mine.id), &json!({ "sent": "late" }))
+        .await;
+    here.delete("/settings/login/devices").await.assert_redirect();
+
+    assert_eq!(late.finish().await, 401);
+    assert_eq!(removal.finish().await, 401);
+    let left: Vec<_> = Passkey::query()
+        .get()
+        .await?
+        .into_iter()
+        .map(|passkey| passkey.id)
+        .collect();
+    assert_eq!(left, [mine.id]);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_challenge_counts_once_and_not_for_long(app: Application) -> laravel::Result<()> {
     let (_, mut device) = with_passkey(&app, phone()).await?;
     let mut browser = Browser::new(&app);

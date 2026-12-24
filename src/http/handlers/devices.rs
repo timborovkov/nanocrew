@@ -3,8 +3,9 @@ use laravel::hash::PasswordHash;
 use laravel::prelude::*;
 use laravel::session::Session;
 
-use crate::actions::{confirmations as confirmed, devices};
-use crate::http::handlers::{confirmations, push_subscriptions};
+use crate::actions::confirmations::{Confirmation, Purpose};
+use crate::actions::devices;
+use crate::http::handlers::push_subscriptions;
 use crate::models::User;
 
 /// Log out everywhere but here.
@@ -14,8 +15,9 @@ pub async fn destroy(
     session: Session,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    confirmations::ensure(&user, &session, &request).await?;
-    log_out_elsewhere(&user, &auth, &session, &request, None).await?;
+    let confirmation = Confirmation::of(&user, &session, &request, Purpose::Login);
+    confirmation.ensure().await?;
+    log_out_elsewhere(&user, &auth, &session, &request, &confirmation, None).await?;
 
     Ok(Redirect::back())
 }
@@ -26,12 +28,13 @@ pub async fn log_out_elsewhere(
     auth: &Auth<User>,
     session: &Session,
     request: &Request,
+    confirmation: &Confirmation,
     password: Option<PasswordHash>,
 ) -> laravel::Result<()> {
     let kept = push_subscriptions::this_device(request);
-    let user = devices::end_others(user, session, password, kept).await?;
+    let user = devices::end_others(user, session, confirmation, password, kept).await?;
     // This browser remembers them with what just stopped working...
     auth.login(&user).remember(true).await?;
 
-    confirmed::end(&user, request).await
+    confirmation.end().await
 }

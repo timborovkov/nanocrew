@@ -1053,7 +1053,9 @@ async fn an_api_asks_in_every_mode_once_someone_else_was_there(app: Application)
 
     // Even after he left, since what he wrote may still be there...
     let space = Space::find_or_fail(nano.space_id).await?;
-    let (_, token) = invites::invite(&space, &ann, None).await?.expect("an invite");
+    let (_, token) = invites::invite(&space, &app::testing::login(), &ann, None)
+        .await?
+        .expect("an invite");
     invites::claim(&invites::hash(&token)).await?;
     join(&ben, nano.space_id).await?;
     leave(&ben, &nano, &ann).await?;

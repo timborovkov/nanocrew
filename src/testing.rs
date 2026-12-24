@@ -2,6 +2,7 @@ use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 use laravel::model::create;
 
+use crate::actions::devices::Login;
 use crate::models::{Nano, Person, Role, SpaceMember, User};
 
 /// Create a fresh application for tests, reading `.env.testing` or `.env` with the overrides below.
@@ -64,4 +65,9 @@ pub async fn join(user: &User, space_id: u64) -> laravel::Result<()> {
     .await?;
 
     Ok(())
+}
+
+/// Someone's login, for what only saves with one that still counts.
+pub const fn login() -> Login {
+    Login::without_device()
 }

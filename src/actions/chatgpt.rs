@@ -9,6 +9,7 @@ use laravel::{cache, task};
 use tokio::sync::{Mutex, OwnedMutexGuard, oneshot};
 
 use super::models;
+use crate::actions::devices::Login;
 use crate::models::{ModelConnection, Provider, User};
 use crate::services::chatgpt::{Account, Attempt, Callback, ENDED, NotRefreshed};
 use crate::services::feed::Feed;
@@ -162,14 +163,16 @@ fn attempt_key(user: &User, state: &str) -> String {
 /// Finish a sign-in, and save the account once its plan has been seen to work.
 pub async fn finish(
     user: User,
+    login: Login,
     attempt: Attempt,
     callback: Callback,
 ) -> laravel::Result<Result<ModelConnection, Refusal>> {
-    outlive(move || connect(user.clone(), attempt.clone(), callback.clone())).await
+    outlive(move || connect(user.clone(), login.clone(), attempt.clone(), callback.clone())).await
 }
 
 async fn connect(
     user: User,
+    login: Login,
     attempt: Attempt,
     callback: Callback,
 ) -> laravel::Result<Result<ModelConnection, Refusal>> {
@@ -200,7 +203,7 @@ async fn connect(
     };
 
     let Some(connection_id) = connection_id else {
-        let saved = models::save(&user, connected).await;
+        let saved = models::save(&user, &login, connected).await;
 
         match &saved {
             // Whoever started this may have reloaded the page meanwhile...
@@ -221,7 +224,7 @@ async fn connect(
         .await?;
 
     if let Some(connection) = connection {
-        if models::replace(&connection, connected).await? {
+        if models::replace(&connection, &login, connected).await? {
             laravel::resolve::<Feed>().await?.person_changed(&user);
 
             return Ok(Ok(connection));

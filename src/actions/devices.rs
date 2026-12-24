@@ -11,6 +11,7 @@ use laravel::time::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::actions::confirmations::Confirmation;
 use crate::actions::invites::hash;
 use crate::models::{Device, Person, PushSubscription, TelegramCode, User};
 use crate::services::feed::{Audience, Feed, FeedEvent};
@@ -115,11 +116,43 @@ pub async fn is_late(cookie: &str, began_at: Timestamp) -> bool {
     }
 }
 
-/// Refuse to save something that lasts for someone who was logged out while they still sent it.
-pub async fn ensure_here(session: &Session) -> laravel::Result<()> {
-    match current(session) {
-        Some(id) => laravel::abort_unless(Device::find(id).await?.is_some(), 401),
-        None => Ok(()),
+/// The login a request came with. It counted when the request began, but someone may log out everywhere
+/// else before it's done. So whatever lets something in for longer is saved in a transaction of this.
+#[derive(Debug, Clone)]
+pub struct Login {
+    device_id: Option<u64>,
+}
+
+impl Login {
+    pub fn of(session: &Session) -> Self {
+        Self {
+            device_id: current(session),
+        }
+    }
+
+    /// For tests, which act as someone without a device.
+    pub(crate) const fn without_device() -> Self {
+        Self { device_id: None }
+    }
+
+    pub async fn counts(&self) -> laravel::Result<bool> {
+        match self.device_id {
+            Some(id) => Device::query().filter(Device::id.eq(id)).exists().await,
+            None => Ok(true),
+        }
+    }
+
+    pub async fn ensure(&self) -> laravel::Result<()> {
+        laravel::abort_unless(self.counts().await?, 401)
+    }
+
+    /// Save something under the same lock that logging out takes, and only if they're still logged in.
+    pub async fn transaction<T>(&self, save: impl AsyncFnOnce() -> laravel::Result<T>) -> laravel::Result<T> {
+        db::transaction(async |_tx| {
+            self.ensure().await?;
+            save().await
+        })
+        .await
     }
 }
 
@@ -365,6 +398,7 @@ pub async fn leave(user: &User, session: &Session) -> laravel::Result<()> {
 pub async fn end_others(
     user: &User,
     session: &Session,
+    confirmation: &Confirmation,
     password: Option<PasswordHash>,
     kept_push: Option<u64>,
 ) -> laravel::Result<User> {
@@ -381,41 +415,42 @@ pub async fn end_others(
         cache::put(cookie, now.as_millisecond(), REPLACED_MINUTES.minutes()).await?;
     }
 
-    let ended = db::transaction(async |_tx| {
-        if let Some(password) = password {
-            let mut user = User::find_or_fail(user_id).await?;
-            update!(user { password: password }).await?;
-        }
+    let ended = confirmation
+        .transaction(async || {
+            if let Some(password) = password {
+                let mut user = User::find_or_fail(user_id).await?;
+                update!(user { password: password }).await?;
+            }
 
-        Device::query().filter(Device::user_id.eq(user_id)).delete().await?;
-        // One from before there were devices would only be found when it's used next...
-        db::query!("DELETE FROM sessions WHERE user_id = {user_id} AND id != {session_id}")
-            .delete()
-            .await?;
+            Device::query().filter(Device::user_id.eq(user_id)).delete().await?;
+            // One from before there were devices would only be found when it's used next...
+            db::query!("DELETE FROM sessions WHERE user_id = {user_id} AND id != {session_id}")
+                .delete()
+                .await?;
 
-        // Whoever has a lost phone would still read what nanos say...
-        PushSubscription::query()
-            .filter(PushSubscription::user_id.eq(user_id))
-            .filter(PushSubscription::id.ne(kept_push.unwrap_or_default()))
-            .delete()
-            .await?;
+            // Whoever has a lost phone would still read what nanos say...
+            PushSubscription::query()
+                .filter(PushSubscription::user_id.eq(user_id))
+                .filter(PushSubscription::id.ne(kept_push.unwrap_or_default()))
+                .delete()
+                .await?;
 
-        // With one of these, someone's Telegram account would be linked after all...
-        TelegramCode::query()
-            .filter(TelegramCode::user_id.eq(user_id))
-            .delete()
-            .await?;
+            // With one of these, someone's Telegram account would be linked after all...
+            TelegramCode::query()
+                .filter(TelegramCode::user_id.eq(user_id))
+                .delete()
+                .await?;
 
-        let remember_token = laravel::str::random(60);
-        db::query!(
+            let remember_token = laravel::str::random(60);
+            db::query!(
             "UPDATE users SET remember_token = {remember_token}, logged_out_elsewhere_at = {now} WHERE id = {user_id}"
         )
         .update()
         .await?;
 
-        User::find_or_fail(user_id).await
-    })
-    .await;
+            User::find_or_fail(user_id).await
+        })
+        .await;
 
     if ended.is_err()
         && let Some(cookie) = &cookie

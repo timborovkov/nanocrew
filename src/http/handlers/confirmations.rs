@@ -6,6 +6,7 @@ use laravel::validation::invalid;
 use serde_json::Value;
 
 use crate::actions::challenges::Reason;
+use crate::actions::confirmations::Purpose;
 use crate::actions::{confirmations, passkeys};
 use crate::http::handlers::passkey_logins::{PasskeyAnswer, here};
 use crate::models::User;
@@ -24,7 +25,7 @@ pub async fn store(
     session: Session,
     Valid(_): Valid<Confirmation>,
 ) -> laravel::Result<impl IntoResponse> {
-    Ok(Redirect::back().with_cookie(confirmations::give(&user, &session).await?))
+    Ok(Redirect::back().with_cookie(confirmations::give(&user, &session, Purpose::Login).await?))
 }
 
 pub async fn create_passkey(
@@ -44,14 +45,5 @@ pub async fn store_passkey(
         invalid!(passkey => "That passkey doesn’t work here. Enter your password instead.");
     }
 
-    Ok(Redirect::back().with_cookie(confirmations::give(&user, &session).await?))
-}
-
-/// Refuse to go on until they did one of these. The page asks them once it sees this.
-pub async fn ensure(user: &User, session: &Session, request: &Request) -> laravel::Result<()> {
-    if confirmations::has(user, session, request).await? {
-        return Ok(());
-    }
-
-    invalid!(confirm => "Show that it’s you first.");
+    Ok(Redirect::back().with_cookie(confirmations::give(&user, &session, Purpose::Login).await?))
 }

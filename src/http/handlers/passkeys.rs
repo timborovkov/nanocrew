@@ -5,9 +5,9 @@ use laravel::session::Session;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::Value;
 
+use crate::actions::confirmations::{Confirmation, Purpose};
 use crate::actions::devices;
 use crate::actions::passkeys::{self, MAX, New, NotAdded};
-use crate::http::handlers::confirmations;
 use crate::http::handlers::passkey_logins::here;
 use crate::models::{Passkey, PasskeyPolicy, User};
 use crate::services::feed::Feed;
@@ -32,7 +32,9 @@ pub async fn create(
     request: Request,
 ) -> laravel::Result<Json<Value>> {
     let site = here()?;
-    confirmations::ensure(&user, &session, &request).await?;
+    Confirmation::of(&user, &session, &request, Purpose::Login)
+        .ensure()
+        .await?;
 
     Ok(Json(passkeys::to_make(&user, &site, &session).await?))
 }
@@ -58,7 +60,8 @@ pub async fn store(
     input: ValidRequest<NewPasskey>,
 ) -> laravel::Result<Redirect> {
     let site = here()?;
-    confirmations::ensure(&user, &session, input.request()).await?;
+    let confirmation = Confirmation::of(&user, &session, input.request(), Purpose::Login);
+    confirmation.ensure().await?;
 
     let new = New {
         name: &input.name,
@@ -67,7 +70,7 @@ pub async fn store(
         transports: &input.transports,
     };
 
-    match passkeys::add(&user, &new, &site, &session).await? {
+    match passkeys::add(&user, &new, &site, &session, &confirmation).await? {
         Ok(_) => feed.person_changed(&user),
         Err(NotAdded::Refused) => invalid!(passkey => "That didn’t work. Try again."),
         Err(NotAdded::Known) => invalid!(passkey => "That passkey is in use already."),
@@ -106,9 +109,7 @@ pub async fn destroy(
     request: Request,
 ) -> laravel::Result<Redirect> {
     user.authorize(PasskeyPolicy::manage, &passkey).await?;
-    confirmations::ensure(&user, &session, &request).await?;
-
-    passkey.delete().await?;
+    passkeys::remove(passkey, &Confirmation::of(&user, &session, &request, Purpose::Login)).await?;
     feed.person_changed(&user);
 
     Ok(Redirect::back())

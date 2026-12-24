@@ -546,8 +546,11 @@ async fn overlapping_edits_never_pair_a_key_with_another_address(app: Applicatio
     let keeps = edit(Some("https://old.example.com/v1")).await?;
     let moves = edit(Some("https://new.example.com/v1")).await?;
 
-    assert!(models::replace(&connection, moves).await?);
-    assert!(!models::replace(&connection, keeps).await?, "a stale edit was saved");
+    assert!(models::replace(&connection, &app::testing::login(), moves).await?);
+    assert!(
+        !models::replace(&connection, &app::testing::login(), keeps).await?,
+        "a stale edit was saved"
+    );
 
     let saved = only_connection().await?;
     assert_eq!(saved.address.as_deref(), Some("https://new.example.com/v1"));

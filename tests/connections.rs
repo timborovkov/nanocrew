@@ -525,7 +525,7 @@ async fn a_connection_asks_once_others_use_the_nano(app: Application) -> laravel
 
     // Someone else could leave it a file that nothing marks as theirs, also before they go...
     let space = Space::find_or_fail(nano.space_id).await?;
-    app::actions::invites::invite(&space, &ann, None)
+    app::actions::invites::invite(&space, &app::testing::login(), &ann, None)
         .await?
         .expect("a link");
     let hash = SpaceInvite::query().first_or_fail().await?.token_hash;
@@ -1109,7 +1109,7 @@ async fn an_open_chat_hears_about_a_sign_in(app: Application) -> laravel::Result
     let _ = connections::check(&connected).await?;
     assert!(feed.try_recv().is_err(), "nothing changed");
 
-    connections::replace_secret(&connected, TOKEN).await?;
+    connections::replace_secret(&connected, &app::testing::login(), TOKEN).await?;
     assert!(matches!(feed.try_recv().expect("news").event, FeedEvent::SharedChanged));
 
     Ok(())
