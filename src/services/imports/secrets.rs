@@ -16,27 +16,27 @@ pub const LEFT_OUT: &str = "[left out]";
 static KEYS: LazyLock<Regex> = LazyLock::new(|| {
     let pattern = r"(?x)
         -----BEGIN\ [A-Z\ ]*PRIVATE\ KEY(?:\ BLOCK)?-----(?s:.*?)(?:-----END\ [A-Z\ ]*PRIVATE\ KEY(?:\ BLOCK)?-----|\z)
-        | \b(?:sk|rk|pk)[-_][A-Za-z0-9_-]{16,}
-        | \bgh[a-z]_[A-Za-z0-9]{20,}
-        | \bgithub_pat_[A-Za-z0-9_]{20,}
-        | \bglpat-[A-Za-z0-9_.-]{16,}
-        | \bxai-[A-Za-z0-9]{20,}
-        | \bxox[a-z]-[A-Za-z0-9-]{10,}
-        | \bxapp-[A-Za-z0-9-]{10,}
-        | \b(?:AKIA|ASIA)[A-Z0-9]{16}\b
-        | \bAIza[A-Za-z0-9_-]{30,}
-        | \bya29\.[A-Za-z0-9_-]{20,}
-        | \bGOCSPX-[A-Za-z0-9_-]{16,}
-        | \b(?:hf|npm|gsk|dop_v1|shpat|shpss|ntn|secret|whsec|lin_api|lin_oauth|re|figd|pat|r8|tvly)[_-]
+        | (?-u:\b)(?:sk|rk|pk)[-_][A-Za-z0-9_-]{16,}
+        | (?-u:\b)gh[a-z]_[A-Za-z0-9]{20,}
+        | (?-u:\b)github_pat_[A-Za-z0-9_]{20,}
+        | (?-u:\b)glpat-[A-Za-z0-9_.-]{16,}
+        | (?-u:\b)xai-[A-Za-z0-9]{20,}
+        | (?-u:\b)xox[a-z]-[A-Za-z0-9-]{10,}
+        | (?-u:\b)xapp-[A-Za-z0-9-]{10,}
+        | (?-u:\b)(?:AKIA|ASIA)[A-Z0-9]{16}(?-u:\b)
+        | (?-u:\b)AIza[A-Za-z0-9_-]{30,}
+        | (?-u:\b)ya29\.[A-Za-z0-9_-]{20,}
+        | (?-u:\b)GOCSPX-[A-Za-z0-9_-]{16,}
+        | (?-u:\b)(?:hf|npm|gsk|dop_v1|shpat|shpss|ntn|secret|whsec|lin_api|lin_oauth|re|figd|pat|r8|tvly)[_-]
             [A-Za-z0-9_-]*[0-9][A-Za-z0-9_-]{10,}
-        | \bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}
-        | \beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?
-        | \b[0-9]{8,10}:[A-Za-z0-9_-]{35}\b
-        | \bkey-[0-9a-f]{32}\b
-        | \bdapi[0-9a-f]{32}
-        | \bsbp_[0-9a-f]{40}
-        | \bAGE-SECRET-KEY-1[A-Z0-9]{20,}
-        | \b1//0[A-Za-z0-9_-]{20,}
+        | (?-u:\b)SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}
+        | (?-u:\b)eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?
+        | (?-u:\b)[0-9]{8,10}:[A-Za-z0-9_-]{35}(?-u:\b)
+        | (?-u:\b)key-[0-9a-f]{32}(?-u:\b)
+        | (?-u:\b)dapi[0-9a-f]{32}
+        | (?-u:\b)sbp_[0-9a-f]{40}
+        | (?-u:\b)AGE-SECRET-KEY-1[A-Z0-9]{20,}
+        | (?-u:\b)1//0[A-Za-z0-9_-]{20,}
         | https?://calendar\.google\.com/calendar/ical/[^\s<>)\x22']+/private-[^\s<>)\x22']+
         | https?://outlook\.(?:live|office|office365)\.com/owa/calendar/[^\s<>)\x22']+
         | (?:webcal|https?)://p[0-9]+-(?:caldav|calendars|calendarws)\.icloud\.com/published/[^\s<>)\x22']+
@@ -57,65 +57,113 @@ static IN_ADDRESSES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(pattern).expect("the pattern is valid")
 });
 
-/// What stands between a name and a password.
-const SLASH: &str = r"[^\S\n]*[/|][^\S\n]*";
-
 /// A name and a password behind it, as people note them down.
 static LOGIN: LazyLock<Regex> = LazyLock::new(|| {
-    let labels = "logins?|log-in|zugang|zugangsdaten|login-?daten|credentials?";
-
-    login(labels, r"[^\s/|]+", SLASH)
-});
-
-/// The same with a sign that's more often something else, so the password has to look like one.
-static LOOSE_LOGIN: LazyLock<Regex> = LazyLock::new(|| {
-    let labels = "logins?|log-in|zugang|zugangsdaten|login-?daten";
-
     login(
-        labels,
-        r"[^\s/|:,;]+",
-        r"(?:[^\S\n]*[:,;][^\S\n]*|[^\S\n]+[-–][^\S\n]+)",
+        &format!("{LOGINS}|credentials?|creds"),
+        r"[^\S\n]*",
+        r"[^\s/|]+",
+        r"[^\S\n]*[/|][^\S\n]*",
     )
 });
 
 /// These are more often about something else, such as a day and a time.
 static ACCOUNT: LazyLock<Regex> = LazyLock::new(|| {
-    let labels = "accounts?|anmeldung|anmeldedaten|konto|kundenkonto|user(?:name)?|benutzer(?:name)?|shop";
+    login(
+        &format!("{ACCOUNTS}|{USERS}|shop"),
+        r"[^\S\n]*",
+        r"[^\s/|]+(?:\ [^\s/|]+)?",
+        r"[^\S\n]*[/|][^\S\n]*",
+    )
+});
 
-    login(labels, r"[^\s/|]+", SLASH)
+/// With other signs between them, or each on a line.
+static LOOSE: LazyLock<Regex> = LazyLock::new(|| {
+    login(
+        &format!("{LOGINS}|{ACCOUNTS}|{USERS}"),
+        r"[^\S\n]*\n?[^\S\n]*",
+        r"[^\s/|:,;@]+",
+        r"(?:[^\S\n]*[:,;\n][^\S\n]*|[^\S\n]+[-–][^\S\n]+)",
+    )
 });
 
 /// An address is enough of a name, whatever stands before it.
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
-    login(
-        r"[\w-]{2,30}",
-        r"[^\s/|:,;@<>()]+@[^\s/|:,;@<>()]+",
-        r"[^\S\n]*[/|:][^\S\n]*",
-    )
-});
-
-fn login(labels: &str, who: &str, between: &str) -> Regex {
     let pattern = format!(
         r"(?xi)
-        \b(?<label>{labels})
+        (?:(?-u:\b)(?<label>[\w-]{{2,30}})[*_]*[^\S\n]*[:=][*_]*[^\S\n]*)?
+        (?<who>[^\s/|:,;@<>()]+@[^\s/|:,;@<>()]+)(?<between>[^\S\n]*[/|:,][^\S\n]*|[^\S\n]+(?:[-–][^\S\n]+)?)
+        {VALUE}"
+    );
+
+    Regex::new(&pattern).expect("the pattern is valid")
+});
+
+/// What an address of a person stands behind, rather than an account.
+const CONTACTS: [&str; 24] = [
+    "ansprechpartner",
+    "assignee",
+    "bcc",
+    "cc",
+    "contact",
+    "customer",
+    "from",
+    "invoice",
+    "kontakt",
+    "kunde",
+    "lead",
+    "newsletter",
+    "order",
+    "owner",
+    "plan",
+    "rechnung",
+    "reply-to",
+    "sender",
+    "status",
+    "support",
+    "to",
+    "von",
+    "an",
+    "team",
+];
+
+const LOGINS: &str = "logins?|log-in|zugang|zugangsdaten|login-?daten";
+const ACCOUNTS: &str = "accounts?|anmeldung|anmeldedaten|konto|kundenkonto|compte|cuenta";
+const USERS: &str =
+    "user(?:name)?|benutzer(?:name)?|nutzer(?:name)?|utilisateur|identifiant|usuario|nombre\\ de\\ usuario|utente";
+
+/// Up to a space, without the signs that end a sentence. What comes after it is looked at later.
+const VALUE: &str = r"(?<value>[^\s/|]*[^\s/|,;().])[,;().]*(?:$|[\s|])";
+
+fn login(labels: &str, gap: &str, who: &str, between: &str) -> Regex {
+    let pattern = format!(
+        r"(?xi)
+        (?-u:\b)(?<label>{labels})
         (?:[\ ]\([^)\n]{{0,40}}\))?
-        [*_]*[^\S\n]*[:=][*_]*[^\S\n]*
-        (?<who>{who})(?<between>{between})(?<value>[^\s/|]+?)[^\S\n]*(?:$|[\n,;()|]|\.(?:\s|$))"
+        [*_]*[^\S\n]*[:=][*_]*{gap}
+        (?<who>{who})(?<between>{between}){VALUE}"
     );
 
     Regex::new(&pattern).expect("the pattern is valid")
 }
 
-/// What stands behind an app or a place and has a number too: a version, a door, a time or a file.
+/// What stands behind an app or a place and has a number too: a service, a version, a door, a time or a file.
 static NAMED: LazyLock<Regex> = LazyLock::new(|| {
     let pattern = r"(?xi)^(?:
-        (?:office|microsoft|windows|oauth|web|ipv|version|v|build|release|sprint|phase|level|team|tier|plan|q|kw
-            |tor|gate|raum|room|zimmer|floor|etage|stock|halle|haus|platz|desk|parkplatz)[_-]?[0-9]+(?:\.[0-9]+)*
-        | [0-9]{1,2}[:.][0-9]{2}(?:[ap]m)?
-        | [\w-]+\.[a-z]{2,4}
+        (?:office|microsoft)[_-]?365 | (?:oauth|saml|fido|oidc|web|ipv)[_-]?[0-9](?:\.[0-9])? | 1password | iphone[0-9]+
+        | (?:v|version)[_-]?[0-9]{1,2}(?:\.[0-9]+)*
+        | (?:tor|gate|raum|room|zimmer|floor|etage|stock|halle|haus|platz|desk|parkplatz|klasse|terminal|gruppe|group
+            |level|step|port|macos|ios|ubuntu|debian|chrome|firefox|python)[_-]?[0-9]{1,3}(?:\.[0-9]+)*[a-z]?
+        | [0-9]{1,2}(?:[:.][0-9]{2})?(?:[ap]m|uhr)? | [0-9]{1,2}[ap]m[-–].*
+        | [\w-]+\.(?:pdf|docx?|xlsx?|pptx?|png|jpe?g|csv|txt|md|zip|json)
     )$";
 
     Regex::new(pattern).expect("the pattern is valid")
+});
+
+/// The number of a customer, an order or an account at a bank, or of a phone.
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[A-Z]{1,5}[0-9]{4,}[A-Z0-9]*$|^(?i:tel|ext|nr|no|kundennr)\.?[0-9+]").expect("the pattern is valid")
 });
 
 /// What only the words that open a wallet are called.
@@ -126,13 +174,16 @@ static ABOUT_WALLETS: LazyLock<Regex> =
 
 /// What the words that open a wallet come after. A seed can also be one for the garden.
 static SEED: LazyLock<Regex> = LazyLock::new(|| {
-    let pattern = format!(r"(?i)\b(?:{WALLET}|seed)\b[^\n:=]{{0,40}}(?:[:=]|\bis\b|\n)");
+    let pattern = format!(r"(?i)(?-u:\b)(?:{WALLET}|seed)(?-u:\b)[^\n:=]{{0,40}}(?:[:=]|(?-u:\b)is(?-u:\b)|\n)");
 
     Regex::new(&pattern).expect("the pattern is valid")
 });
 
-/// Right before the words, and with nothing else around them.
-static ONLY_SEED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bseed\W{1,10}$").expect("the pattern is valid"));
+/// Right before the words. There can be a number or a sign in front of the first.
+static ONLY_SEED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?-u:\b)seed(?-u:\b)(?:[^\n:=]{0,40}(?:[:=]|(?-u:\b)is(?-u:\b)))?[\W\d]{0,12}$")
+        .expect("the pattern is valid")
+});
 
 /// How a site ends, besides with the two letters of a country.
 const SITES: [&str; 36] = [
@@ -148,8 +199,8 @@ const SEEDS: [usize; 7] = [12, 15, 18, 20, 21, 24, 25];
 
 /// How many of them have a checksum, the longest first.
 const CHECKED: [usize; 5] = [24, 21, 18, 15, 12];
-/// In a longer row, too many stretches would seem right by chance.
-const MAX_ROW: usize = 30;
+/// Each stretch that's tried can seem right by chance, so there can only be this many other words around one.
+const MAX_AROUND: usize = 3;
 
 /// The list nearly all wallets take their words from (BIP-39), as it's published, with the place of each.
 static WALLET_WORDS: LazyLock<HashMap<&str, usize>> = LazyLock::new(|| {
@@ -158,12 +209,23 @@ static WALLET_WORDS: LazyLock<HashMap<&str, usize>> = LazyLock::new(|| {
     words.map(|(place, word)| (word, place)).collect()
 });
 
+/// The first four letters tell them apart, so some only write those down.
+static WALLET_STARTS: LazyLock<HashSet<&str>> =
+    LazyLock::new(|| WALLET_WORDS.keys().filter_map(|word| word.get(..4)).collect());
+
 /// Those on it that nearly every sentence has. A wallet hardly ever has more than a few.
-const COMMON: [&str; 30] = [
-    "about", "again", "all", "any", "can", "have", "into", "just", "like", "make", "more", "must", "only", "other",
-    "that", "then", "there", "they", "this", "use", "very", "what", "when", "where", "will", "with", "you", "need",
-    "one", "until",
-];
+static COMMON: LazyLock<HashSet<usize>> = LazyLock::new(|| {
+    let words = [
+        "about", "again", "all", "any", "can", "have", "into", "just", "like", "make", "more", "must", "only", "other",
+        "that", "then", "there", "they", "this", "use", "very", "what", "when", "where", "will", "with", "you", "need",
+        "one", "until",
+    ];
+
+    words
+        .iter()
+        .filter_map(|word| WALLET_WORDS.get(word).copied())
+        .collect()
+});
 /// Words of sentences, which are never among them.
 const NEVER_SEEDS: [&str; 9] = ["and", "are", "but", "for", "not", "the", "was", "with", "your"];
 
@@ -171,12 +233,13 @@ const NEVER_SEEDS: [&str; 9] = ["and", "are", "but", "for", "not", "the", "was",
 static SAID: LazyLock<Regex> = LazyLock::new(|| {
     let pattern = r"(?xi)
         (?:
-            (?<open>\b[\w-]*(?:password|passwort|kennwort|passwd|passphrase|passcode|pwd|contraseña|contrasena|wachtwoord)
-                |\b(?:mot\ de\ passe|senha)
-                |(?<short>\bpass|\b(?:[\w-]*[_-])?pw|(?<pin>\bpin(?:[\ ]code)?)))
-            | \b(?:[\w-]*[_-])?session[\ _-]?id
-            | \b(?:[\w-]*[_\ -])?(?:schlüssel|schluessel)
-            | \b[\w-]*(?:password|secret|token|(?:api|access|auth|private|secret|signing|encryption|service)[\ _-]?key
+            (?<open>(?-u:\b)[\w-]*(?:password|passwort|kennwort|passwd|passphrase|passcode|pwd|contraseña|contrasena|wachtwoord|passwörter)
+                |(?:hasło|пароль|heslo|lösenord|密码|密碼|パスワード)
+                |(?-u:\b)(?:mot\ de\ passe|senha)
+                |(?<short>(?-u:\b)pass|(?-u:\b)(?:[\w-]*[_-])?pw|(?<pin>(?-u:\b)(?:pin|puk)(?:[\ ]code)?)))
+            | (?-u:\b)(?:[\w-]*[_-])?session[\ _-]?id
+            | (?-u:\b)(?:[\w-]*[_\ -])?(?:schlüssel|schluessel)
+            | (?-u:\b)[\w-]*(?:password|secret|token|(?:api|access|auth|private|secret|signing|encryption|service)[\ _-]?key
                 | credential|cookie|authorization)s?
         )
         (?:[\ ]?\([^)\n]{0,40}\))?
@@ -217,13 +280,13 @@ static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
 
 /// A number that may be on a card, with or without gaps.
 static CARD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b[3-6](?:[ -]?[0-9]){12,18}\b").expect("the pattern is valid"));
+    LazyLock::new(|| Regex::new(r"(?-u:\b)[3-6](?:[ -]?[0-9]){12,18}(?-u:\b)").expect("the pattern is valid"));
 
 /// As long as the secret keys of a large cloud, which can have slashes in them.
 static CLOUD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9/+]{40,}").expect("the pattern is valid"));
 
 static BEARER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:bearer|basic)[ \t]+(?<value>[A-Za-z0-9._~+/=-]{12,})").expect("the pattern is valid")
+    Regex::new(r"(?i)(?-u:\b)(?:bearer|basic)[ \t]+(?<value>[A-Za-z0-9._~+/=-]{12,})").expect("the pattern is valid")
 });
 
 /// Many letters and numbers in a row that spell nothing.
@@ -249,6 +312,10 @@ pub fn leave_out(text: &mut String, until: Instant) -> Option<Vec<&'static str>>
         })
         .collect();
 
+    if !in_time() {
+        return None;
+    }
+
     for address in IN_ADDRESSES.captures_iter(text).take_while(|_| in_time()) {
         // The user and group a program runs as...
         let is_account = ["who", "user"]
@@ -266,6 +333,10 @@ pub fn leave_out(text: &mut String, until: Instant) -> Option<Vec<&'static str>>
         );
     }
 
+    if !in_time() {
+        return None;
+    }
+
     found.extend(
         BEARER
             .captures_iter(text)
@@ -277,13 +348,15 @@ pub fn leave_out(text: &mut String, until: Instant) -> Option<Vec<&'static str>>
     found.extend(said(text, until).0);
 
     for (logins, is_one) in [
-        (&LOGIN, (|_, login| is_password(login)) as fn(&str, &Captures) -> bool),
-        (&LOOSE_LOGIN, |_, login| {
-            is_password(login) && is_strong(&login["value"])
-        }),
-        (&ACCOUNT, |text, login| is_password(login) && is_account(text, login)),
-        (&EMAIL, |text, login| is_password(login) && is_account(text, login)),
+        (&LOGIN, is_login as fn(&str, &Captures) -> bool),
+        (&ACCOUNT, is_account),
+        (&LOOSE, is_loose),
+        (&EMAIL, is_behind_email),
     ] {
+        if !in_time() {
+            return None;
+        }
+
         found.extend(
             logins
                 .captures_iter(text)
@@ -293,12 +366,20 @@ pub fn leave_out(text: &mut String, until: Instant) -> Option<Vec<&'static str>>
         );
     }
 
+    if !in_time() {
+        return None;
+    }
+
     found.extend(
         seeds(text, until)
             .0
             .into_iter()
             .map(|range| (range, "the words of a wallet")),
     );
+    if !in_time() {
+        return None;
+    }
+
     found.extend(
         LONG.find_iter(text)
             .take_while(|_| in_time())
@@ -347,41 +428,121 @@ pub fn leave_out(text: &mut String, until: Instant) -> Option<Vec<&'static str>>
     Some(found.into_iter().map(|(_, kind)| kind).collect())
 }
 
-fn is_password(login: &Captures) -> bool {
+/// Whether something behind a name can be a password at all.
+fn can_be_one(text: &str, login: &Captures) -> bool {
     let (who, between, value) = (&login["who"], &login["between"], &login["value"]);
     // Two apps or places are no login, and neither is a page of a site...
     let has_sign = |char: char| char.is_ascii_digit() || "!@#$%^&*+=~?".contains(char);
     let is_page = between.trim().len() == between.len() && !who.contains('@') && is_site(who);
+    let has_words_after = login.name("value").is_some_and(|value| {
+        let rest = rest_of_line(&text[value.end()..]).trim_start();
 
-    value.len() >= 4 && value.contains(has_sign) && !is_page && !NAMED.is_match(value) && !is_placeholder(value)
+        !rest.is_empty() && !rest.starts_with([',', ';', '(', ')', '|', '.'])
+    });
+
+    value.len() >= 4
+        && value.contains(has_sign)
+        && !is_placeholder(value)
+        && (is_clear(value) || !is_page && !has_words_after && !NAMED.is_match(value))
+}
+
+/// Whether hardly anything else looks like it: letters, numbers and one of a few signs.
+fn is_clear(value: &str) -> bool {
+    let has_sign = value.chars().skip(1).any(|char| ['!', '$', '^', '~'].contains(&char));
+
+    value.chars().count() >= 6 && is_mixed(value) && value.contains(|char: char| char.is_ascii_digit()) && has_sign
 }
 
 /// Whether few other things look like it: letters with more than one number, or with a sign.
 fn is_strong(value: &str) -> bool {
     let numbers = value.chars().filter(char::is_ascii_digit).count();
 
-    is_mixed(value) && (numbers > 1 || value.contains(['!', '#', '$', '%', '^', '&', '*', '+', '~', '?']))
+    is_mixed(value) && !NUMBER.is_match(value) && (numbers > 1 || is_clear(value))
 }
 
-/// Whether it's a name and a password, and not a day, a place or a version. An address can have a user too.
+fn is_login(text: &str, login: &Captures) -> bool {
+    can_be_one(text, login)
+}
+
+/// An address of a database can have a user and a password too, which are looked for on their own.
+fn is_in_address(text: &str, login: &Captures) -> bool {
+    login.get(0).is_some_and(|all| text[..all.start()].ends_with('/'))
+}
+
+/// Whether it's a name and a password, and not a day, a place or a version.
 fn is_account(text: &str, account: &Captures) -> bool {
     let (who, between, value) = (&account["who"], &account["between"], &account["value"]);
-    let label = account["label"].to_lowercase();
-    let is_address = account.get(0).is_some_and(|all| text[..all.start()].ends_with('/'));
+
+    if !can_be_one(text, account) || is_in_address(text, account) {
+        return false;
+    }
+
     let is_apart = between.trim().len() < between.len();
+    let is_one_word = !who.contains(' ');
     let has_email = who.contains('@');
-    // Many write a name with a capital, but so are places and companies...
-    let is_person = !who.contains(char::is_uppercase)
-        || label != "shop" && who.chars().all(char::is_alphabetic) && is_strong(value);
-    let is_user = ["user", "username", "benutzer", "benutzername"].contains(&label.as_str());
-    let is_name = has_email || is_person && (is_apart || is_user && is_strong(value));
+    // Places and companies have a capital too, so then it has to be about a person...
+    let is_name = has_email
+        || is_apart && is_one_word && !who.contains(char::is_uppercase)
+        || is_user(&account["label"]) && is_one_word && is_strong(value);
     let is_email = value.starts_with('@') || value.contains('@') && value.contains('.');
     let is_label = !has_email && value.contains('-') && value.chars().all(|char| char.is_alphanumeric() || char == '-');
     let is_setting = value
         .split_once('=')
         .is_some_and(|(name, value)| !value.is_empty() && name.chars().all(char::is_alphabetic));
+    let is_other = is_email || is_label || is_setting || NUMBER.is_match(value);
 
-    is_name && !is_address && value.chars().count() >= 6 && has_letters(value) && !(is_email || is_label || is_setting)
+    is_clear(value) || is_name && value.chars().count() >= 6 && has_letters(value) && !is_other
+}
+
+/// Whether it's one with only a comma, a dash or a new line between them, as in most sentences.
+fn is_loose(text: &str, login: &Captures) -> bool {
+    let (who, between, value) = (
+        &login["who"],
+        login["between"].trim_matches([' ', '\t']),
+        &login["value"],
+    );
+    let label = login["label"].to_lowercase();
+    let is_named = label.starts_with("log") || label.starts_with("zugang") || is_user(&label) && between == ":";
+
+    can_be_one(text, login)
+        && !is_in_address(text, login)
+        && (is_clear(value)
+            || is_named && between != "\n" && !who.contains(char::is_uppercase) && !is_site(who) && is_strong(value))
+}
+
+fn is_behind_email(text: &str, login: &Captures) -> bool {
+    let (between, value) = (login["between"].trim(), &login["value"]);
+    let label = login.name("label").map(|label| label.as_str().to_lowercase());
+    // People note down more about each other than passwords...
+    let is_contact = label.as_ref().is_some_and(|label| CONTACTS.contains(&label.as_str()));
+    let is_known = label.as_ref().is_some_and(|label| {
+        ["mail", "login", "log-in", "zugang", "konto", "account", "anmeldung"]
+            .iter()
+            .any(|known| label.contains(known))
+            || is_user(label)
+    });
+    // Without spaces, it can be the address of a server...
+    let is_apart = label.is_some() || between.len() < login["between"].len();
+    let is_sign = match between {
+        "/" => is_apart,
+        "|" => label.is_some(),
+        ":" => is_known,
+        _ => false,
+    };
+
+    can_be_one(text, login)
+        && !is_contact
+        && !is_in_address(text, login)
+        && !value.contains(['@', ':'])
+        && (is_sign && is_strong(value) || is_clear(value) && (is_known || ["/", ":", "|"].contains(&between)))
+}
+
+fn is_user(label: &str) -> bool {
+    let label = label.to_lowercase();
+
+    ["user", "nutzer", "utilisateur", "identifiant", "usuario", "utente"]
+        .iter()
+        .any(|user| label.contains(user))
 }
 
 /// Whether a name is the address of a site.
@@ -416,11 +577,30 @@ fn seeds(text: &str, until: Instant) -> (Vec<Range<usize>>, usize) {
         let (words, end) = seed(text, label.end());
         read += end - label.end();
         at = at.max(end);
-        // Vegetables are no wallet. Wallets in other languages have accents...
-        found.extend(words.filter(|words| ABOUT_WALLETS.is_match(label.as_str()) || !text[words.clone()].is_ascii()));
+        // Vegetables after "Seed" are no wallet...
+        found.extend(words.filter(|words| {
+            ABOUT_WALLETS.is_match(label.as_str()) || looks_like_wallet(label.as_str(), &text[words.clone()])
+        }));
     }
 
     (found, read)
+}
+
+/// Whether most words are on the list, where one can be written wrong or all be cut to four letters. Wallets in
+/// other languages have accents.
+fn looks_like_wallet(label: &str, text: &str) -> bool {
+    let words: Vec<String> = WORD
+        .find_iter(text)
+        .map(|word| word.as_str().trim_start_matches(|char: char| char.is_ascii_digit()))
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let listed = words
+        .iter()
+        .filter(|word| WALLET_WORDS.contains_key(word.as_str()) || word.len() == 4 && WALLET_STARTS.contains(&word[..]))
+        .count();
+
+    !text.contains(',') && (listed * 4 >= words.len() * 3 || label.len() < 8 && !text.is_ascii())
 }
 
 /// Words from the list that nearly all wallets use, one after another, whatever is between them.
@@ -434,15 +614,25 @@ fn listed_seeds(text: &str, until: Instant) -> Vec<Range<usize>> {
         let bare = word.as_str().trim_start_matches(|char: char| char.is_ascii_digit());
 
         // ...or behind "Word", and a page has its own marks between them.
-        let is_number = |text: &str| text.trim_start().starts_with(|char: char| char.is_ascii_digit());
+        let is_number = |text: &str| {
+            text.trim_start_matches([' ', '#'])
+                .starts_with(|char: char| char.is_ascii_digit())
+        };
+        let lower = bare.to_lowercase();
         let is_mark = text[..word.start()].ends_with(['<', '/']) && text[word.end()..].starts_with('>')
-            || ["word", "wort"].contains(&bare.to_lowercase().as_str()) && is_number(&text[word.end()..]);
+            || ["word", "wort"].contains(&lower.as_str()) && is_number(&text[word.end()..])
+            || ["word", "wort"]
+                .iter()
+                .filter_map(|word| lower.strip_prefix(word))
+                .any(|number| !number.is_empty() && number.bytes().all(|char| char.is_ascii_digit()))
+            // Before the last one...
+            || ["and", "und"].contains(&lower.as_str()) && SEEDS.contains(&(row.len() + 1));
 
         if bare.is_empty() || is_mark {
             continue;
         }
 
-        let listed = WALLET_WORDS.get(bare.to_lowercase().as_str()).copied();
+        let listed = WALLET_WORDS.get(lower.as_str()).copied();
         // What stands before a colon only says what follows...
         let is_label = row.last().is_some_and(|(last, _)| {
             text[last.end..]
@@ -499,26 +689,56 @@ fn wallets(text: &str, row: &[(Range<usize>, usize)]) -> Vec<Range<usize>> {
         return vec![whole];
     }
 
-    if row.len() > MAX_ROW {
-        return Vec::new();
+    let mut found: Vec<Range<usize>> = Vec::new();
+
+    if CHECKED.contains(&row.len()) && is_checked(&places) && is_varied(&places) {
+        found.push(whole);
     }
 
-    // Words around it can be on the list as well, so all that fit are taken...
-    CHECKED
-        .iter()
-        .flat_map(|count| row.windows(*count).zip(places.windows(*count)))
-        .filter(|(_, places)| is_varied(places) && is_checked(places))
-        .map(|(words, _)| words[0].0.start..words[words.len() - 1].0.end)
-        .collect()
+    // Other words can be on the list as well, but there's seldom the same between those and a wallet's own...
+    let gaps: Vec<String> = row
+        .windows(2)
+        .map(|pair| text[pair[0].0.end..pair[1].0.start].replace(|char: char| char.is_ascii_digit(), ""))
+        .collect();
+    let mut start = 0;
+
+    while start < row.len() {
+        let same = gaps[start.min(gaps.len())..]
+            .iter()
+            .take_while(|gap| **gap == gaps[start])
+            .count();
+        let stretch = start..start + same + 1;
+        // A word before or after it can be in the same sentence, or a title. Things in a list are all alike...
+        let around = if gaps.get(start).is_some_and(|gap| gap == " " || gap == "\n") {
+            MAX_AROUND
+        } else {
+            0
+        };
+
+        for count in CHECKED {
+            if !(count..=count + around).contains(&stretch.len()) {
+                continue;
+            }
+
+            for from in stretch.start..=stretch.end - count {
+                let places = &places[from..from + count];
+
+                if is_checked(places) && is_varied(places) {
+                    found.push(row[from].0.start..row[from + count - 1].0.end);
+                }
+            }
+        }
+
+        start += same.max(1);
+    }
+
+    found
 }
 
 /// Whether they're not a sentence, which has more common words, or a list that repeats its own.
 fn is_varied(places: &[usize]) -> bool {
     let kinds: HashSet<usize> = places.iter().copied().collect();
-    let common = COMMON
-        .iter()
-        .filter(|word| WALLET_WORDS.get(*word).is_some_and(|place| kinds.contains(place)))
-        .count();
+    let common = kinds.intersection(&COMMON).count();
 
     kinds.len() * 4 >= places.len() * 3 && common * 4 <= places.len()
 }
@@ -979,6 +1199,32 @@ mod tests {
             ("Login (shop): anna / hunter2", "Login (shop): anna / [left out]"),
             ("Username: anna / hunter2", "Username: anna / [left out]"),
             ("User: Login:anna/Hunter22", "User: Login:anna/[left out]"),
+            ("Konto: Anna Berg / Sommer2024!", "Konto: Anna Berg / [left out]"),
+            (
+                "Konto: Anna/Sommer2024! bei Amazon",
+                "Konto: Anna/[left out] bei Amazon",
+            ),
+            (
+                "Login: anna / Sommer2024! für den Shop",
+                "Login: anna / [left out] für den Shop",
+            ),
+            ("Login: anna / Haus2024", "Login: anna / [left out]"),
+            ("Login: anna / Sommer24.neu", "Login: anna / [left out]"),
+            ("Login: anna / Winter,2024", "Login: anna / [left out]"),
+            ("Login: anna\nSommer2024!", "Login: anna\n[left out]"),
+            ("Account: anna:Sommer2024!", "Account: anna:[left out]"),
+            (
+                "Nutzername: Max.Muster / geheim123",
+                "Nutzername: Max.Muster / [left out]",
+            ),
+            ("Compte: anna / Soleil2024!", "Compte: anna / [left out]"),
+            ("anna@firma.example / Winter2024", "anna@firma.example / [left out]"),
+            (
+                "E-Mail: anna@firma.example, Winter2024!",
+                "E-Mail: anna@firma.example, [left out]",
+            ),
+            ("Heslo: slunce12", "Heslo: [left out]"),
+            ("PUK: 48213377", "PUK: [left out]"),
             ("Konto: Anna / Sommer2024!", "Konto: Anna / [left out]"),
             ("Benutzer: Max / geheim123", "Benutzer: Max / [left out]"),
             ("User: admin/hunter22", "User: admin/[left out]"),
@@ -994,8 +1240,8 @@ mod tests {
                 "E-Mail: anna@firma.example / [left out]",
             ),
             (
-                "Films: anna@firma.example:Winter2024",
-                "Films: anna@firma.example:[left out]",
+                "Films: anna@firma.example / Winter2024",
+                "Films: anna@firma.example / [left out]",
             ),
             ("Shop: anna / geheim123", "Shop: anna / [left out]"),
         ] {
@@ -1047,6 +1293,25 @@ mod tests {
             "Login: GitHub / Office365",
             "Login: SSO / OAuth2",
             "Login: Monday, Room12",
+            "Login: Okta, SAML2.0",
+            "Login: Port - localhost:3000",
+            "Login: Teams, Kanal#support24",
+            "Login: Portal - Kundennr.12345",
+            "Konto: Sparkasse / DE89370400440532013000",
+            "Konto: Telekom / KD1234567",
+            "Konto: Miete / Wohnung2024",
+            "Account: Notion / Roadmap2025",
+            "Account: Acme / $450k+",
+            "User: Anna / iPhone15",
+            "User: Anna / meeting1",
+            "Anmeldung: Montag / 18.30Uhr",
+            "Kontakt: anna@firma.example / Tel.+4930123456",
+            "Contact: anna@firma.example / Building72",
+            "Order: anna@firma.example / SKU12345",
+            "scp target: backup@nas.example:photos2024",
+            "Tags: art, book, business, coffee, craft, dance, design, energy, family, fashion, film, fitness, food, game, garden, health, history, home, language, law, music, news, nature, travel",
+            "Seed: Kürbis, Möhre, Radies, Salat, Bohne, Erbse, Spinat, Rettich, Mangold, Zwiebel, Porree, Rübe",
+            "Seed list:\nKürbis\nMöhre\nRadies\nSalat\nBohne\nErbse\nSpinat\nRettich\nMangold\nZwiebel\nPorree\nRübe",
             "Zugang: Haupteingang / Tor12",
             "Zugang: Montag / 18:30",
             "Account: billing / invoice2024.pdf",
@@ -1205,6 +1470,29 @@ mod tests {
         assert_eq!(without(&format!("Keep {example} yellow")), "Keep [left out]");
         assert_eq!(without(&format!("Keep {example} year")), format!("Keep {example} year"));
 
+        let words = wallet(24, 3);
+        assert_eq!(
+            without(&format!("Note\n{}\nabout me", words.join("\n"))),
+            "Note\n[left out]\nabout me"
+        );
+        assert_eq!(
+            without(&format!("{}\n{}", words.join(" "), wallet(24, 4).join(" "))),
+            "[left out]\n[left out]",
+        );
+        let numbered: Vec<String> = words
+            .iter()
+            .enumerate()
+            .map(|(at, word)| format!("Word #{}: {word}", at + 1))
+            .collect();
+        assert_eq!(without(&numbered.join("\n")), "Word #1: [left out]");
+
+        // One word written wrong, or only the start of each...
+        let mut wrong = wallet(12, 1);
+        wrong[3] = "defance";
+        assert_eq!(without(&format!("Seed: {}", wrong.join(" "))), "Seed: [left out]");
+        let starts: Vec<&str> = words.iter().map(|word| word.get(..4).unwrap_or(word)).collect();
+        assert_eq!(without(&format!("Seed: {}", starts.join(" "))), "Seed: [left out]");
+
         // One of another kind has no such checksum...
         let mut words = wallet(12, 1);
         words.swap(0, 1);
@@ -1223,6 +1511,7 @@ mod tests {
         let mut text = "password for ".repeat(1_000);
 
         assert_eq!(leave_out(&mut text, Instant::now()), None);
+        assert_eq!(seeds(&"Seed: ".repeat(1_000), Instant::now()).1, 6_000);
         assert_eq!(said(&text, Instant::now()).1, 0);
         assert!(listed_seeds(&format!("{} no. ", wallet(12, 1).join(" ")).repeat(9), Instant::now()).len() < 2);
     }
