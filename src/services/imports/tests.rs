@@ -580,7 +580,7 @@ fn reads_a_backup_of_openclaw() {
             ),
             (
                 "b/payload/posix/home/ann/.openclaw/workspace/IDENTITY.md",
-                "- **Name:** Pip\n- **Creature:** (a robot?)\n- **Vibe:** _calm_\n",
+                "- **Name:** Pip\n- **Creature:** _(AI? robot? familiar? ghost in the machine? something weirder?)_\n- **Vibe:** _calm_\n",
             ),
             ("b/payload/posix/home/ann/.openclaw/workspace/USER.md", FIRST_USER),
             ("b/payload/posix/home/ann/.openclaw/workspace/MEMORY.md", "Likes tea."),
@@ -672,8 +672,10 @@ fn reads_hermes_and_its_profiles() {
             (".hermes/config.yaml", "token: abc123def456"),
             (
                 ".hermes/SOUL.md",
-                "# Hermes Agent Persona\n\n<!--\nThis file defines the agent's personality and tone.\nDelete the \
-                 contents (or this file) to use the default personality.\n-->",
+                "# Hermes Agent Persona\n\n<!--\nThis file defines the agent's personality and tone.\nThe agent will \
+                 embody whatever you write here.\nEdit this to customize how Hermes communicates with you.\n\nThis file \
+                 is loaded fresh each message -- no restart needed.\nDelete the contents (or this file) to use the \
+                 default personality.\n-->",
             ),
             (".hermes/memories/MEMORY.md", "Likes tea.\n§\nLives in\nBerlin.\n§\n"),
             (".hermes/skills/.bundled_manifest", "arxiv:1f\n"),
@@ -711,6 +713,101 @@ fn reads_hermes_and_its_profiles() {
     );
     assert_eq!(found.bots[1].job, "You write code.");
     assert!(!json!(found).to_string().contains("abc123def456"));
+}
+
+/// What one of these left out was either gone for good, or ended up with the wrong nano.
+#[test]
+fn says_what_a_folder_does_not_bring_along() {
+    let jobs = json!([
+        { "name": "Bill", "sessionKey": "agent:ops:main", "effectiveAgentId": "ops", "lastRunStatus": "ok",
+          "enabled": false, "schedule": { "kind": "every", "everyMs": 86_400_000, "anchorMs": 1_900_000_000_000i64 },
+          "payload": { "message": "Pay it" }, "delivery": { "mode": "none", "failureDestination": { "to": "me" } } },
+        { "name": "After", "schedule": { "kind": "on-exit", "command": "make", "cwd": "/srv" },
+          "payload": { "message": "Look" } },
+    ])
+    .to_string();
+    let found = read_from(
+        Source::Openclaw,
+        &[folder(&[
+            ("h/automations.json", &jobs),
+            ("h/workspace/SOUL.md", "Be kind."),
+            ("h/workspace/memory/2029-01-01.md", "Tea."),
+            ("h/workspace/memory/._2029-01-01.md", "\0\u{5}"),
+            ("h/workspace/skills/mail/SKILL.md", "---\nname: Mail\n---\n"),
+            (
+                "h/workspace/.agents/skills/tidy/SKILL.md",
+                "---\nname: Tidy\n---\nSweep.",
+            ),
+            ("h/skills/mail/SKILL.md", "---\nname: Mail\n---\nSend it."),
+            ("h/agents/ops/workspace/SOUL.md", "Be exact."),
+        ])],
+    )
+    .expect("an import");
+    let main = &found.bots[0];
+    let ops = &found.bots[1];
+
+    assert_eq!(names(&found), ["OpenClaw", "ops"]);
+    assert_eq!(texts(&main.memories), ["2029-01-01\nTea."]);
+    assert_eq!(found.skipped.len(), 0);
+    assert!(
+        ["Mail", "Tidy"]
+            .iter()
+            .all(|name| main.skills.iter().any(|skill| skill.name.eq_ignore_ascii_case(name))),
+        "{:?}",
+        main.skills.iter().map(|skill| &skill.name).collect::<Vec<_>>()
+    );
+    assert_eq!((&*ops.routines[0].name, main.routines.len()), ("Bill", 1));
+
+    let said = json!([ops, main]).to_string();
+    for part in [
+        "was turned off there",
+        "counted its time from 2030",
+        "failureDestination",
+        "on-exit make",
+        "cwd",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    for part in ["lastRunStatus", "effectiveAgentId"] {
+        assert!(!said.contains(part), "{part}: {said}");
+    }
+
+    let jobs = json!([
+        { "name": "Pay", "prompt": "Pay it", "state": "paused", "paused_reason": "It paid twice",
+          "schedule": { "kind": "once", "run_at": "2031-01-01T08:00" } },
+    ])
+    .to_string();
+    let soul = "You are Hermes Agent, an intelligent AI assistant created by Nous Research. Never send money without \
+                asking Ann. Be targeted and efficient in your exploration and investigations.";
+    let found = read_from(
+        Source::Hermes,
+        &[folder(&[(".hermes/SOUL.md", soul), (".hermes/cron/jobs.json", &jobs)])],
+    )
+    .expect("an import");
+    let said = json!(found.bots[0]).to_string();
+
+    for part in ["asking Ann", "It paid twice", "2031-01-01T08:00"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+}
+
+/// Each file alone was within the limit, and a hundred of them took hundreds of megabytes.
+#[test]
+fn all_files_with_routines_share_one_limit() {
+    let jobs = json!(vec![json!({}); 13_000]).to_string();
+    let files: Vec<_> = (0..20)
+        .flat_map(|number| {
+            [
+                (format!("h/profiles/p{number}/SOUL.md"), "Be kind."),
+                (format!("h/profiles/p{number}/cron/jobs.json"), &*jobs),
+            ]
+        })
+        .collect();
+    let files: Vec<_> = files.iter().map(|(path, text)| (path.as_str(), *text)).collect();
+    let found = read_from(Source::Hermes, &[folder(&files)]).expect("an import");
+
+    assert!(found.skipped.len() > 1, "{}", found.skipped.len());
+    assert!(found.skipped.iter().all(|file| file.name.ends_with("jobs.json")));
 }
 
 #[test]

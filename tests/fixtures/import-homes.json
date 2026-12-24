@@ -11,6 +11,7 @@
             ".openclaw/workspace/memory/people.md",
             ".openclaw/workspace/skills/news/digest/SKILL.md",
             ".openclaw/workspace-ops/USER.md",
+            ".openclaw/workspace/.agents/skills/tidy/SKILL.md",
             ".openclaw/workspace/coach/SOUL.md",
             ".openclaw/workspace/coach/AGENTS.md"
         ],
@@ -21,6 +22,8 @@
             ".openclaw/agents/main/sessions/SOUL.md",
             ".openclaw/sandboxes/agent-main-1/SOUL.md",
             ".openclaw/skills/.old/SKILL.md",
+            ".openclaw/workspace/memory/._2029-01-01.md",
+            ".openclaw/workspace/skills/SKILL.md",
             ".openclaw/workspace/TOOLS.md",
             ".openclaw/workspace/HEARTBEAT.md",
             ".openclaw/workspace/.git/AGENTS.md",
@@ -40,6 +43,19 @@
             ".openclaw-work/cron/jobs.json"
         ],
         "closed": [".openclaw-work/openclaw.json", ".openclaw.old/workspace/SOUL.md"]
+    },
+    {
+        "source": "openclaw",
+        "opened": [
+            ".openclaw/automations.json",
+            ".openclaw/skills/shared/SKILL.md",
+            ".openclaw/agents/ops/workspace/SOUL.md",
+            ".openclaw/agents/ops/workspace/skills/a/SKILL.md"
+        ],
+        "closed": [
+            ".openclaw/agents/ops/automations.json",
+            ".openclaw/agents/ops/agent/auth-profiles.json"
+        ]
     },
     {
         "source": "openclaw",

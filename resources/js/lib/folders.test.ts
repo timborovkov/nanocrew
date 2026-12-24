@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { areBackups, checksum, pack, pickFiles, refuseFolder } from '@/lib/folders';
+import { areBackups, checksum, pack, pickFiles, refuseFolder, under } from '@/lib/folders';
 import type { Home } from '@/lib/folders';
 
 import cases from '../../../tests/fixtures/import-homes.json';
@@ -66,21 +66,44 @@ describe('what leaves the computer', () => {
         ).toContain('too many');
     });
 
-    test('is found once for agents that share it, however much there is', () => {
-        const agents = Array.from({ length: 90 }, (_, at) => `h/workspace-${at}/SOUL.md`);
-        const skills = Array.from({ length: 50 }, (_, at) => `h/skills/s${at}/SKILL.md`);
+    test('is found without looking at every path for each agent', () => {
         let looked = 0;
-        const files = [...agents, ...skills, ...skills.map((path) => `x/${path}`)].map((path) => ({
-            file: new Blob(),
-            get path() {
+        const all = Array.from({ length: 10_000 }, (_, at) => `h/${10_000 + at}/a`);
+        const paths = new Proxy(all, {
+            get(target, key) {
                 looked++;
 
-                return path;
+                return Reflect.get(target, key) as unknown;
             },
-        }));
+        });
 
-        expect(pickFiles(files, 'openclaw')).toHaveLength(140);
-        expect(looked).toBeLessThan(files.length * 10);
+        expect(under(paths, 'h/15000/')).toEqual(['h/15000/a']);
+        expect(looked).toBeLessThan(100);
+    });
+
+    test('is nothing with a path no real file has', () => {
+        const picked = pickFiles(
+            folder(`${'a/'.repeat(100_000)}SOUL.md`, `${'b'.repeat(1_000)}/SOUL.md`, 'w/SOUL.md'),
+            'openclaw',
+        );
+
+        expect(picked.map(({ path }) => path)).toEqual(['w/SOUL.md']);
+    });
+
+    test('is the name of an agent’s folder that is only a link', () => {
+        const links = ['h/workspace-ops', 'h/workspace/memory', 'h/workspace/notes', 'x/skills'];
+        const picked = pickFiles(
+            [
+                ...folder('h/workspace/SOUL.md'),
+                ...links.map((path) => ({ path, file: new Blob(), isLink: true })),
+            ],
+            'openclaw',
+        );
+
+        expect(picked.filter(({ isLink }) => isLink).map(({ path }) => path)).toEqual([
+            'h/workspace-ops',
+            'h/workspace/memory',
+        ]);
     });
 
     test('is a backup as it is', () => {

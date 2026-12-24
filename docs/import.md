@@ -21,7 +21,7 @@ Choose the `.hermes` folder in your home folder. Every profile becomes a nano, w
 
 ## Folders and backups
 
-When you choose a folder, only the files with instructions, memory, skills and routines are sent. Your browser leaves everything else on your computer, such as settings, keys and chats. Notes go whole, whatever is in them, and the server takes out what looks like a key or a password. If a skill has other files, such as scripts, only their names are sent, so that you know what's missing.
+When you choose a folder, only the files with instructions, memory, skills and routines are sent. Your browser leaves everything else on your computer, such as settings, keys and chats. Notes go whole, whatever is in them, and the server takes out what looks like a key or a password. If a skill has other files, such as scripts, only their names are sent, so that you know what's missing. In a `.zip` or `.tar.gz`, a folder that's only a link to somewhere else stays behind too, and is named.
 
 You can also use a backup. Your browser opens a `.zip` itself and sends the same files as from a folder. A `.tar.gz` of up to 10 MB is sent whole, with the keys and chats in it. Nanocrew doesn't open those, and keeps nothing of them. If you'd rather not send them, or it's larger, unpack it and choose the folder.
 

@@ -5,6 +5,11 @@ const MAX_NAMED = 2_000;
 
 /** The most files that go along. The server takes no more in one .zip. */
 const MAX_FILES = 10_000;
+/** How much all of it can come to, like for every upload of an import. */
+const MAX_BYTES = 10 * 1024 * 1024;
+/** Longer or deeper than this is no real file. The server has the same limits. */
+const MAX_PATH = 1_000;
+const MAX_DEPTH = 40;
 
 const HOMES = {
     openclaw: {
@@ -66,13 +71,20 @@ export interface Chosen {
  */
 export function pickFiles(files: Chosen[], source: Home): Packed[] {
     const { own, shared } = HOMES[source];
-    const paths = files.map(({ path }) => path).toSorted(inOrder);
+    const paths = files
+        .map(({ path }) => path)
+        .filter(isReal)
+        .toSorted(inOrder);
     const whole = new Set<string>();
     const notes = new Set<string>();
     const others = new Set<string>();
     const shelves = new Set<string>();
 
-    for (const { folder, home } of findAgents(paths, source)) {
+    const agents = findAgents(paths, source);
+    const links = files.filter(({ path, isLink }) => isLink && isPart(path, agents, source));
+    links.forEach(({ path }) => notes.add(path));
+
+    for (const { folder, home } of agents) {
         own.forEach((name) => whole.add(folder + name));
         shared.forEach((name) => whole.add(home + name));
         shelves.add(`${folder}skills/`);
@@ -81,11 +93,14 @@ export function pickFiles(files: Chosen[], source: Home): Packed[] {
             continue;
         }
 
+        shelves.add(`${folder}.agents/skills/`);
         shelves.add(`${home}skills/`);
         RUNTIME.forEach((name) => notes.add(folder + name));
 
         const start = `${folder}memory/`;
-        const all = under(paths, start).filter((path) => path.endsWith('.md'));
+        const all = under(paths, start).filter(
+            (path) => path.endsWith('.md') && !isHidden(path, start),
+        );
         const isDeeper = (path: string) => path.includes('/', start.length);
 
         // Those that aren't about one day come first, like on the server...
@@ -100,8 +115,10 @@ export function pickFiles(files: Chosen[], source: Home): Packed[] {
     // Agents can share a folder of skills, so each is only gone through once...
     for (const start of shelves) {
         for (const path of under(paths, start)) {
-            if (!path.includes('/.', start.length - 1)) {
-                (path.endsWith('/SKILL.md') ? whole : others).add(path);
+            if (!isHidden(path, start)) {
+                (path.endsWith('/SKILL.md') && path.length > start.length + 8 ? whole : others).add(
+                    path,
+                );
             }
         }
     }
@@ -121,6 +138,42 @@ export function pickFiles(files: Chosen[], source: Home): Packed[] {
     ];
 }
 
+function isReal(path: string): boolean {
+    return (
+        path.length <= MAX_PATH &&
+        new TextEncoder().encode(path).length <= MAX_PATH &&
+        path.split('/').length <= MAX_DEPTH + 1
+    );
+}
+
+/** Whether something in a folder is hidden, or inside a hidden one. Some programs put such files beside others. */
+function isHidden(path: string, folder: string): boolean {
+    return path.includes('/.', folder.length - 1);
+}
+
+/** Whether an agent should have a folder at this path. If it's a link, the server says that it stays behind. */
+function isPart(path: string, agents: Agent[], source: Home): boolean {
+    const name = nameOf(path);
+    const above = path.slice(0, path.length - name.length);
+    const isIn = (folder: string) => agents.some((agent) => agent.folder === folder);
+
+    if (source === 'hermes') {
+        return (
+            (['memories', 'profiles', 'skills'].includes(name) && isIn(above)) ||
+            (above.endsWith('profiles/') && isIn(above.slice(0, -'profiles/'.length)))
+        );
+    }
+
+    return (
+        (['.agents', 'memory', 'skills'].includes(name) && isIn(above)) ||
+        ((name === 'skills' || name.startsWith('workspace')) &&
+            agents.some(({ home }) => home === above)) ||
+        (name === 'skills' &&
+            above.endsWith('.agents/') &&
+            isIn(above.slice(0, -'.agents/'.length)))
+    );
+}
+
 function inOrder(a: string, b: string): number {
     if (a === b) {
         return 0;
@@ -130,7 +183,7 @@ function inOrder(a: string, b: string): number {
 }
 
 /** The paths in a folder, from a list that's in order. Going through all of them for each agent takes too long. */
-function under(paths: string[], folder: string): string[] {
+export function under(paths: string[], folder: string): string[] {
     const start = firstWhere(paths, 0, (path) => path >= folder);
 
     return paths.slice(
@@ -189,8 +242,13 @@ function findAgents(paths: string[], source: Home): Agent[] {
                   known.has(`${folder}SOUL.md`) &&
                   known.has(`${folder}AGENTS.md`));
 
+        // Agents OpenClaw makes itself can be in `agents/ops/workspace`...
+        const own =
+            source === 'openclaw' ? /^(.*\/|)agents\/[^/]+\/workspace\/$/.exec(folder) : null;
+
         if (isAgent) {
-            agents.set(folder, { folder, home: foldersAbove(above ?? folder)[0] ?? '' });
+            const home = own?.[1] ?? foldersAbove(above ?? folder)[0] ?? '';
+            agents.set(folder, { folder, home });
         }
     }
 
@@ -241,15 +299,14 @@ export async function pack(files: Packed[]): Promise<File> {
     let at = 0;
     let listed = 0;
 
-    const contents = await Promise.all(
-        files.map(async ({ path, file, isLink = false }) => ({
-            name: new TextEncoder().encode(path),
-            isLink,
-            bytes: file && !isLink ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array(),
-        })),
-    );
+    for await (const { name, bytes, isLink } of readAll(files)) {
+        // A small .zip can hold far more than there's memory for...
+        if (at + bytes.length > MAX_BYTES) {
+            throw new Refused(
+                'There’s more than 10 MB in this folder. Choose the folder of one agent.',
+            );
+        }
 
-    for (const { name, bytes, isLink } of contents) {
         // Names in UTF-8, nothing packed, no time...
         const shared = [
             ...[20, 0x800, 0, 0, 0x21].flatMap(short),
@@ -287,6 +344,21 @@ export async function pack(files: Packed[]): Promise<File> {
     ]);
 
     return new File([...parts, ...list, end], 'folder.zip', { type: 'application/zip' });
+}
+
+/** One file after another, so there's never more than one too many in memory. */
+async function* readAll(files: Packed[]) {
+    for (const file of files) {
+        yield read(file);
+    }
+}
+
+async function read({ path, file, isLink = false }: Packed) {
+    return {
+        name: new TextEncoder().encode(path),
+        isLink,
+        bytes: new Uint8Array(file && !isLink ? await file.arrayBuffer() : []),
+    };
 }
 
 function short(value: number): number[] {

@@ -1,3 +1,4 @@
+import { checksum } from '@/lib/folders';
 import type { Chosen } from '@/lib/folders';
 
 /** The most that one file may come to. The server takes far less. */
@@ -25,7 +26,7 @@ export async function unzip(zip: Blob): Promise<Chosen[]> {
     ];
     const list = new DataView(await zip.slice(start, start + length).arrayBuffer());
     const files: Chosen[] = [];
-    let at = 0;
+    let [at, packed] = [0, 0];
 
     for (let number = 0; number < count; number++) {
         if (at + 46 > list.byteLength || list.getUint32(at, true) !== 0x02014b50) {
@@ -36,22 +37,37 @@ export async function unzip(zip: Blob): Promise<Chosen[]> {
         const entry = {
             isLocked: (list.getUint16(at + 8, true) & 1) === 1,
             method: list.getUint16(at + 10, true),
+            sum: list.getUint32(at + 16, true),
             packed: list.getUint32(at + 20, true),
+            size: list.getUint32(at + 24, true),
             start: list.getUint32(at + 42, true),
         };
         const isLink = ((list.getUint32(at + 38, true) >>> 16) & 0o170000) === 0o120000;
 
-        if (at + 46 + nameLength > list.byteLength) {
+        packed += entry.packed;
+
+        // Files that share their bytes could turn into very much...
+        if (at + 46 + nameLength > list.byteLength || packed > zip.size) {
             throw new Error(BROKEN);
         }
 
-        const path = new TextDecoder().decode(new Uint8Array(list.buffer, at + 46, nameLength));
+        const name = new TextDecoder().decode(new Uint8Array(list.buffer, at + 46, nameLength));
+        // Some programs on Windows write them like this...
+        const path = name.replaceAll('\\', '/');
         at += 46 + nameLength + list.getUint16(at + 30, true) + list.getUint16(at + 32, true);
 
         if (!path.endsWith('/')) {
-            const name = path.replace(/^\.\//, '');
-            files.push({ path: name, isLink, file: { arrayBuffer: () => unpack(zip, entry) } });
+            files.push({
+                path: path.replace(/^\.\//, ''),
+                isLink,
+                file: { arrayBuffer: () => unpack(zip, entry) },
+            });
         }
+    }
+
+    // With more files than fit in the count, it would only be the first few...
+    if (at !== list.byteLength) {
+        throw new Error(BROKEN);
     }
 
     return files;
@@ -60,11 +76,26 @@ export async function unzip(zip: Blob): Promise<Chosen[]> {
 interface Entry {
     isLocked: boolean;
     method: number;
+    sum: number;
     packed: number;
+    size: number;
     start: number;
 }
 
-async function unpack(zip: Blob, { isLocked, method, packed, start }: Entry): Promise<ArrayBuffer> {
+async function unpack(zip: Blob, entry: Entry): Promise<ArrayBuffer> {
+    const contents = await inflate(zip, entry);
+
+    if (contents.byteLength !== entry.size || checksum(new Uint8Array(contents)) !== entry.sum) {
+        throw new Error(BROKEN);
+    }
+
+    return contents;
+}
+
+async function inflate(
+    zip: Blob,
+    { isLocked, method, packed, start }: Entry,
+): Promise<ArrayBuffer> {
     const head = new DataView(await zip.slice(start, start + 30).arrayBuffer());
 
     if (isLocked || head.byteLength < 30 || head.getUint32(0, true) !== 0x04034b50) {

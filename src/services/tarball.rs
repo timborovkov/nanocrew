@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::io::{Read, Take};
 use std::time::Instant;
 
-use flate2::read::GzDecoder;
+use flate2::read::MultiGzDecoder;
 use tar::{Archive, EntryType};
 
 use super::zip::Refusal;
@@ -100,7 +100,7 @@ fn walk(
     until: Instant,
     each: impl FnMut(String, Option<&mut dyn Read>) -> Result<(), Refusal>,
 ) -> Result<(), Refusal> {
-    let mut archive = Archive::new(GzDecoder::new(bytes).take(MAX_UNPACKED));
+    let mut archive = Archive::new(MultiGzDecoder::new(bytes).take(MAX_UNPACKED));
     let result = walk_entries(&mut archive, until, each);
 
     // The library takes the limit for the end of the archive...
@@ -247,6 +247,34 @@ mod tests {
             ]))
         );
         assert_eq!(read(8), Ok(None));
+    }
+
+    /// OpenClaw packs every 4 MB of a backup by themselves, and only the first of them used to be read.
+    #[test]
+    fn reads_one_packed_in_parts() {
+        let mut tar = Vec::new();
+        MultiGzDecoder::new(&pack(&[("a.md", &[7; 2_000]), ("b.md", b"last")])[..])
+            .read_to_end(&mut tar)
+            .expect("a tar");
+        let archive: Vec<u8> = tar
+            .chunks(700)
+            .flat_map(|part| {
+                let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+                packed.write_all(part).expect("to pack it");
+
+                packed.finish().expect("a part")
+            })
+            .collect();
+        let wanted = ["a.md".to_owned(), "b.md".to_owned()].into();
+
+        assert_eq!(paths(&archive, soon()).expect("paths").files, ["a.md", "b.md"]);
+        assert_eq!(
+            read(&archive, &wanted, &mut 3_000, soon()),
+            Ok(Some(vec![
+                ("a.md".to_owned(), vec![7; 2_000]),
+                ("b.md".to_owned(), b"last".to_vec())
+            ]))
+        );
     }
 
     #[test]
