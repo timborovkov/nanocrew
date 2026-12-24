@@ -72,6 +72,13 @@ impl Mark {
         })
     }
 
+    /// The same, along with something from outside that was read then.
+    pub fn and_since(mut self, at: Timestamp) -> Self {
+        self.outside_since = self.outside_since.max(Some(at));
+
+        self
+    }
+
     /// For words that someone else wrote then, or had a nano write.
     pub fn since(at: Timestamp) -> Self {
         Self {

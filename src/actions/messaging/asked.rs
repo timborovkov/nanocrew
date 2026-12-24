@@ -204,6 +204,8 @@ pub fn name(question: &Question) -> String {
         "change_list" => "Change a list",
         "save_records" => "Save to a list",
         "delete_records" => "Delete from a list",
+        "ask_nano" => "Ask another nano",
+        "give_files" => "Give files to others",
         "offer_app" => "Offer to connect an app",
         "use_skill" => "Load a skill",
         "save_skill" if question.arguments["shared"] == true => "Save a skill for all your nanos",

@@ -50,6 +50,18 @@ TEST_COMPUTER_IMAGE=nanocrew-desktop cargo test --test sandbox -- --include-igno
 
 The last line tests the desktop's image as an ordinary computer too.
 
+## Make the pictures again
+
+The pictures in the README and the guides show the real app with a made-up story. When a screen changes, make them again:
+
+```sh
+docker build --tag nanocrew-computer docker/computer
+bun run build && cargo build
+bun run pictures
+```
+
+It needs Chrome, or another browser built on it whose path is in `BUN_CHROME_PATH`. It starts a Nanocrew of its own in a new folder, with a stand-in for the model, and deletes it at the end. It never touches your database, and doesn't read your `.env`. The story is in [`docs/images/make/story.ts`](images/make/story.ts). Look at every picture before you commit it.
+
 ## Find your way
 
 [AGENTS.md](../AGENTS.md) has the rules every change keeps to, for people and for coding agents. [How it works inside](architecture.md) explains them, and [DESIGN.md](../DESIGN.md) how screens look. [CONTRIBUTING.md](../CONTRIBUTING.md) says how to send a change.

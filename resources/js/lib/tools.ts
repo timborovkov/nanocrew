@@ -1,3 +1,4 @@
+import { countFiles } from '@/lib/files';
 import { languageOf } from '@/lib/highlight';
 import { withoutMarks } from '@/lib/markdown';
 import { reveal } from '@/lib/reveal';
@@ -45,6 +46,7 @@ type Asked = Partial<Pick<Question, 'entry' | 'skill' | 'list' | 'request'>>;
 /** What a tool did for someone else, where its name alone wouldn't say much. */
 const FOR_OTHERS: Record<string, string> = {
     ask_nano: 'Message another nano',
+    give_files: 'Give files',
     request_takeover: 'Ask for help in its browser',
     split_off: 'Split off helpers',
 };
@@ -190,7 +192,25 @@ export function describeTool(
                 screenshot: typeof result.screenshot === 'number' ? result.screenshot : undefined,
             };
         case 'ask_nano':
-            return { title: 'Message another nano', input: text('request'), output: plain };
+            return {
+                title: 'Message another nano',
+                input: [text('request'), filePaths(use.arguments.files)]
+                    .filter(Boolean)
+                    .join('\n\n'),
+                output: plain,
+            };
+        case 'give_files': {
+            const given = Array.isArray(result.given) ? result.given.map(asText) : [];
+            const to = asText(result.to);
+
+            return {
+                title: given.length > 0 ? `Gave ${gifts(given, to)}` : 'Give files',
+                input: [text('message'), filePaths(use.arguments.files)]
+                    .filter(Boolean)
+                    .join('\n\n'),
+                output: given.length > 0 ? '' : asText(result.note) || plain,
+            };
+        }
         case 'split_off':
             return { title: 'Split off helpers', output: plain };
         case 'request_takeover':
@@ -412,6 +432,20 @@ export function readable(input: Record<string, unknown>): string {
         .join('\n');
 }
 
+/** Files that a nano gave, and who got them, unless that's the group. */
+function gifts(names: string[], to: string): string {
+    const files = names.length === 1 ? reveal(names.join('')) : countFiles(names.length);
+
+    return to ? `${reveal(to)} ${files}` : files;
+}
+
+/** The paths a nano gave of files on its computer. */
+function filePaths(files: unknown): string {
+    const paths = Array.isArray(files) ? files.map((path) => reveal(asText(path))) : [];
+
+    return paths.length > 0 ? `Files:\n${paths.join('\n')}` : '';
+}
+
 function memoryName(shared: boolean): string {
     return shared ? 'the memory all your nanos share' : 'its own memory';
 }
@@ -506,6 +540,7 @@ const ON_THE_COMPUTER = new Set([
     'click',
     'type_text',
     'take_screenshot',
+    'give_files',
 ]);
 
 /** What a call without a result is doing. The first one that needs the computer waits for it. */

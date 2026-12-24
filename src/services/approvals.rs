@@ -51,7 +51,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 38] = [
+const TOOLS: [&str; 39] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -74,6 +74,7 @@ const TOOLS: [&str; 38] = [
     "delete_routine",
     "list_routines",
     "ask_nano",
+    "give_files",
     "split_off",
     "make_page",
     "change_page",
@@ -145,6 +146,8 @@ impl Declared {
             "recall_memory" | "list_routines" | "take_screenshot" | "use_skill" => Self::LOOKS,
             // The nano it asks goes by the asker's mode, and hears what may come from outside...
             "ask_nano" => Self::LOOKS,
+            // Copies in a new folder, for whoever may read them anyway. They count as outside content there...
+            "give_files" => Self::LOOKS,
             // A page is only for its owner's eyes until they share it, which no tool can do. The ones
             // that show a page tell the gate when a stranger may have written some of it...
             "make_page" | "change_page" | "list_pages" | "look_at_page" => Self::LOOKS,

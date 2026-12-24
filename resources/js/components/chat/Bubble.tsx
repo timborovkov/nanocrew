@@ -53,7 +53,8 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
                 // Until it's saved, there's nothing yet to answer...
                 onReply={at && onReply ? () => onReply(entry) : undefined}
             >
-                <Markdown inBubbles text={text} streaming={!at} />
+                {(text || files.length === 0) && <Markdown inBubbles text={text} streaming={!at} />}
+                {files.length > 0 && <Files files={files} />}
             </Message>
         );
     }
@@ -162,7 +163,7 @@ export function UserBubble({
                 (() => onReply({ key: name, by: 'user', writer, text, files, forwarded }))
             }
         >
-            {files.length > 0 && <Files nanoId={nano.id} files={files} />}
+            {files.length > 0 && <Files own files={files} />}
             {text && (
                 <p
                     dir="auto"

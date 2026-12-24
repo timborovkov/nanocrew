@@ -15,5 +15,5 @@ pub async fn show(
         return Err(laravel::abort(404));
     }
 
-    actions::uploads::serve(&upload)
+    actions::uploads::serve(&(&upload).into())
 }

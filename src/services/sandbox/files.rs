@@ -137,6 +137,38 @@ impl Sandbox {
         self.save(name, "write", path, bytes).await
     }
 
+    /// Save a new file. Fails with a conflict if something already has that name. Creates the folders it needs.
+    pub async fn put_new_file(&self, name: &str, path: &str, bytes: &[u8]) -> laravel::Result<()> {
+        self.start(name).await?;
+        self.save(name, "add", path, bytes).await
+    }
+
+    /// Read a whole file as it is at one moment. Fails if it changes meanwhile.
+    pub async fn copy_file(&self, name: &str, path: &str) -> laravel::Result<Vec<u8>> {
+        self.start(name).await?;
+
+        match &*self.here()? {
+            Mode::Docker(docker) => {
+                let path = WorkspacePath::file(path)?;
+                let limit = MAX_WRITE_BYTES.to_string();
+                let output = script(docker, name, "copy", &path, &limit, &[], MAX_WRITE_BYTES + 32).await?;
+                let (size, bytes) = output
+                    .iter()
+                    .position(|byte| *byte == b'\n')
+                    .map(|end| (&output[..end], &output[end + 1..]))
+                    .ok_or_else(|| path.explain(None))?;
+
+                // It may have got shorter, or the connection to its computer broke off...
+                if str::from_utf8(size).ok().and_then(|size| size.parse().ok()) != Some(bytes.len()) {
+                    return Err(path.explain(Some(45)));
+                }
+
+                Ok(bytes.to_vec())
+            }
+            Mode::Fake(_) => self.view_file(name, path, MAX_WRITE_BYTES).await,
+        }
+    }
+
     /// Save a file that can be run by its path, replacing what was there.
     pub async fn write_program(&self, name: &str, path: &str, bytes: &[u8]) -> laravel::Result<()> {
         self.start(name).await?;
@@ -382,6 +414,12 @@ impl WorkspacePath {
                 422,
                 format!("Couldn't finish with /workspace/{path}. The disk may be full."),
             ),
+            Some(45) => laravel::abort_with(
+                409,
+                format!(
+                    "/workspace/{path} changed while it was read. Try again once nothing writes to it, or make a copy."
+                ),
+            ),
             // Docker's own failures come out here too...
             _ => laravel::abort_with(
                 422,
@@ -389,6 +427,11 @@ impl WorkspacePath {
             ),
         }
     }
+}
+
+/// A path of a file in /workspace, written the one way that all spellings of it share.
+pub fn plain_path(path: &str) -> laravel::Result<String> {
+    Ok(WorkspacePath::file(path)?.full())
 }
 
 fn outside() -> laravel::Error {

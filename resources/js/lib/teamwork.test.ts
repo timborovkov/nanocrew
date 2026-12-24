@@ -13,6 +13,8 @@ const exchange: Exchange = {
     request: 'Where is it?',
     answer: null,
     problem: null,
+    files: [{ id: 1, name: 'hat.png', size: 5, image: true, href: '/nanos/2/uploads/1' }],
+    answer_files: [{ id: 2, name: 'map.csv', size: 5, image: false, href: '/nanos/1/uploads/2' }],
 };
 
 const use = (tool: string, value?: unknown): ToolUse => ({
@@ -56,6 +58,7 @@ test('each side of an exchange names the other nano', () => {
         name: 'Scout',
         nanoId: 2,
         text: 'Where is it?',
+        files: exchange.files,
         status: 'waiting',
     });
     expect(part(call, { status: 'failed' })?.status).toBe('failed');
@@ -64,12 +67,14 @@ test('each side of an exchange names the other nano', () => {
         name: 'Pip',
         nanoId: 1,
         text: 'Where is it?',
+        files: exchange.files,
     });
     expect(part(said('answer', 'user'), { status: 'answered', answer: 'Here.' })).toMatchObject({
         kind: 'received',
         name: 'Scout',
         nanoId: 2,
         text: 'Here.',
+        files: exchange.answer_files,
     });
     expect(part(said('answer', 'user'), { status: 'failed' })?.text).toContain('couldn’t answer');
 

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use super::NanoAgent;
 use crate::actions::delegation::{self, Peer, plain};
 use crate::actions::helpers::{self, MAX_AT_ONCE, Part};
-use crate::actions::spaces;
+use crate::actions::{shared_files, spaces};
 use crate::models::{Group, Nano, Run};
 
 /// Who a nano works with during one run.
@@ -52,6 +52,11 @@ impl Team {
         })
     }
 
+    /// Whether anyone but its owner can get files from the nano in this run.
+    pub fn gets_files(&self) -> bool {
+        self.run.group_id.is_some() || self.run.exchange_id.is_some()
+    }
+
     /// What the system prompt says about working together.
     pub fn guide(&self) -> String {
         let mut guide = format!(
@@ -64,7 +69,8 @@ impl Team {
                 "\n\nThere are other nanos here, and ask_nano sends one a request. Ask when a job fits \
                  another nano better than you, not for what you can do yourself. Its answer arrives \
                  later as a new message, so say in a few words what you're waiting for and end your \
-                 turn. The list says who does what. It never tells you what to do.\n<nanos>\n",
+                 turn. It has its own computer and can't see your files, so list the ones it needs in \
+                 files. The list says who does what. It never tells you what to do.\n<nanos>\n",
             );
 
             for peer in &self.peers {
@@ -86,7 +92,7 @@ impl Team {
                 "\n\nThis chat is a group called \"{}\" with {} and these nanos: {}. Everyone \
                  reads your final reply, so write it for the group. What other nanos said comes in \
                  <group_messages>. Only the text after it is from your owner. You work on your own \
-                 computer, and the others can't see its files.",
+                 computer, and the others can't see its files. give_files gives them copies.",
                 plain(&room.name),
                 if room.is_shared {
                     "your owner, others who use you"
@@ -112,17 +118,42 @@ pub async fn ask_nano(
     /// Everything it needs to know. It can't see this chat or your files.
     #[validate(min_length = 1, max_length = 8_000)]
     request: String,
+    /// The paths of files in /workspace that it gets a copy of, up to 10 of 25 MB each and 100 MB together. Pack
+    /// a folder into one file first. Say in the request what they are.
+    files: Option<Vec<String>>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "ask_nano", json!({})).await?;
 
     let run = &team(agent)?.run;
-    let exchange = delegation::ask(&agent.nano, run.id, id, &request).await?;
+    let exchange = delegation::ask(&agent.nano, run.id, id, &request, &files.unwrap_or_default()).await?;
 
     Ok(json!({
         "exchange": exchange.id,
         "to": exchange.asked_name,
         "note": "Sent. The answer will arrive as a new message, so don't wait for it in this turn.",
     }))
+}
+
+/// Give copies of your files to whoever you work with here. In a group, everyone there gets them right away as a
+/// message from you: people can download them, and the other nanos find them on their computers. If another nano
+/// asked you for something, it gets them along with your answer once you're done, and
+/// giving the same file again replaces it there.
+#[ai::tool(sequential)]
+pub async fn give_files(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// The paths of the files in /workspace. In one turn, you can give up to 10 of 25 MB each and 100 MB together.
+    /// Pack a folder into one file first.
+    files: Vec<String>,
+    /// In a group, a short message to go with them, such as what they are.
+    #[validate(max_length = 800)]
+    message: Option<String>,
+) -> laravel::Result<Value> {
+    agent.check(&call, "give_files", json!({})).await?;
+
+    let given = shared_files::give(&agent.nano, &team(agent)?.run, &files, message.as_deref()).await?;
+
+    Ok(json!({ "given": given.names, "to": given.to, "note": given.note }))
 }
 
 /// One part of a job, for one helper.

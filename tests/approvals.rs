@@ -3,7 +3,7 @@ use std::time::Duration;
 use app::actions::approvals::{Gate, Offer};
 use app::actions::nanos::open_conversation;
 use app::actions::routines::{self, Author, Change, Saved};
-use app::actions::{approvals, chats, memories, models, nano_choices, routine_runs, runs, webhooks};
+use app::actions::{approvals, chats, groups, memories, models, nano_choices, routine_runs, runs, webhooks};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, Effect, Memory, ModelConnection, Nano, Person, Provider, Routine, RuleKind, Run,
@@ -1337,6 +1337,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "delete_routine" => json!({ "id": 1, "name": "Tea" }),
             "list_routines" | "list_pages" => json!({}),
             "ask_nano" => json!({ "id": 1, "request": "Say tea." }),
+            "give_files" => json!({ "files": ["tea.md"], "message": "Tea." }),
             "split_off" => json!({ "parts": [{ "name": "Tea", "task": "Say tea." }] }),
             "make_page" => json!({ "title": "Tea", "blocks": [{ "kind": "text", "text": "Tea" }] }),
             "change_page" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
@@ -1358,7 +1359,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
         let sandbox = app.swap(Sandbox::fake_that_never_finishes());
         let (user, nano) = nano(ApprovalMode::Never).await?;
         // Someone to ask...
-        Nano::factory().of(&user).create().await?;
+        let other = Nano::factory().of(&user).create().await?;
         let step = slow_step(tool, arguments);
         // This one always pauses for its owner, so what comes after is a prompt of its own...
         let fake = if tool == "request_takeover" {
@@ -1370,7 +1371,19 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
         };
         let _fake = fake.prevent_stray_prompts();
 
-        start_slow_step(&nano, &sandbox).await?;
+        // Files only go to others...
+        let nano = if tool == "give_files" {
+            let group = groups::start(space_of(&user), &user, "Launch", &[nano.id, other.id]).await?;
+            let group = group.expect("a group");
+            groups::post(&group, &user, "Go", &[nano.id]).await?.expect("sent");
+            under_way(&nano, &sandbox).await?;
+
+            groups::present(&nano, Some(group.id)).await?.expect("a member")
+        } else {
+            start_slow_step(&nano, &sandbox).await?;
+
+            nano
+        };
         rule(&user, RuleKind::Tool, tool, Effect::Block).await?;
         sandbox.finish_command();
         settle(&nano).await?;

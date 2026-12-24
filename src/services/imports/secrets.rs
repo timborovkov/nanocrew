@@ -848,7 +848,7 @@ mod tests {
             "Account: Acme / ACME-1234",
             "Account: marketing/team1",
             "Backup: copy every photo from her phone onto that drive each Sunday night before bed.",
-            "Backup: immer erst alle Dateien sichern und dann das alte Backup vom Server nehmen.",
+            "Backup: immer erst jede Datei sichern und dann das alte Backup vom Server nehmen.",
             "Seed: tomato, basil, onion, carrot, pepper, bean, corn, squash, radish, lettuce, spinach, kale, leek (early)",
             "When you can, use this one only until they have more, then make another like that",
             "Login: GitHub / GitLab",

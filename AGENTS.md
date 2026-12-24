@@ -142,6 +142,10 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Work for another nano goes by the strictest mode of everyone who asked for it, then and now (`delegation::on_behalf`), so a nano that must ask first can't get around that by asking a trusted one. The rules are the owner's, so they count for all nanos alike.
 - A routine that such work sets up or changes keeps that in `on_behalf`, for its runs and all they set off, until the owner rewrites the instruction or presses "Looks right".
 - A connected tool of a server that whoever asked first may not use (`Connected::lent_to`) goes to the owner in every mode, unless they always allow that tool. Everything stricter still wins.
+- Nanos never see each other's computers. `actions::shared_files` copies files when a nano gives them, and `Delivery` puts them in a new folder on the other computer, in every place alike and never over a file. They count as outside content.
+- What comes with a request or an answer is an `Upload` of the run that reads it (with a `folder`). What a group has, or an answer still waits for, is a `SharedFile`. Their `path` is empty once a file is no longer kept, so check that before you use it. Rows only move from `shared_files` to `uploads`, which is why the sweep looks there first.
+- Copying takes a while, so check everything again in the transaction that saves the files: Stop, whoever gets them, the limits and the room.
+- What one run gives a group is limited over all its calls (`run_id`), and `groups::missed` counts it once, so nobody can push out what others said.
 
 ### Pages
 
@@ -303,7 +307,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - `database/migrations/` — Database migrations.
 - `resources/js/pages/` — Inertia React page components.
 - `resources/brand/` — The logo, and the script that makes every icon file from it. Never edit those by hand: change the drawing and run `bun run brand`.
-- `docs/` — Guides for people who run Nanocrew, `architecture.md` for whoever changes it, and pictures in `images/`.
+- `docs/` — Guides for people who run Nanocrew, `architecture.md` for whoever changes it, and pictures in `images/`. Never edit those by hand: `bun run pictures` takes them from the running app.
 - `tests/` — Feature and direct component tests (`#[laravel::test]`).
 
 ## Commands

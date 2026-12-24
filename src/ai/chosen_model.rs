@@ -283,19 +283,11 @@ fn server_has_model() -> bool {
 fn usable<'a>(ai: &'a Ai, name: &str) -> Option<&'a ProviderConfig> {
     let config = ai.provider(name)?;
 
-    let has_key = match config {
-        ProviderConfig::Anthropic(_)
-        | ProviderConfig::OpenAi(_)
-        | ProviderConfig::Gemini(_)
-        | ProviderConfig::LaravelCloud(_)
-        | ProviderConfig::Xai(_) => has_key(config),
-        ProviderConfig::Failover(failover) => {
-            return failover.providers.iter().find_map(|name| usable(ai, name));
-        }
-        _ => true,
-    };
+    if let ProviderConfig::Failover(failover) = config {
+        return failover.providers.iter().find_map(|name| usable(ai, name));
+    }
 
-    has_key.then_some(config)
+    has_key(config).unwrap_or(true).then_some(config)
 }
 
 /// Why a run failed: what to tell the owner, and what to log.
