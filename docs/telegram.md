@@ -1,0 +1,16 @@
+# Write to your nanos from Telegram
+
+1. Whoever has the first account talks to [@BotFather](https://t.me/BotFather) in Telegram, makes a bot there, and enters its token in Settings, under Messaging. Use a bot for one install only.
+2. Everyone on the install links their own Telegram account on the same page, with a code.
+
+Then write to the bot, with files if you like. In your own chats, start a message with `/` and a skill's name to use that skill, as in the app. You can answer there what your nanos ask.
+
+You can't write in a group of nanos from Telegram. You do get its notifications and can answer its questions.
+
+The server asks Telegram for messages, so it needs no public address. If it has one, and `APP_URL` starts with `https://`, Telegram can call it instead.
+
+## Good to know
+
+- What you and your nanos write goes through Telegram's servers, where it isn't end-to-end encrypted.
+- Whoever can open your Telegram can write to your nanos and answer their questions. Lock it, and unlink it if you lose a device.
+- What you forward counts as a stranger's words, so your nanos are more careful with it. Files you send yourself count as yours. If they aren't, say so or forward them.
