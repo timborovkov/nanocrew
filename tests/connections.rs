@@ -1,6 +1,8 @@
+#[path = "support/reads.rs"]
+mod reads;
 mod support;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use app::actions::approvals::Gate;
 use app::actions::nanos::open_conversation;
@@ -3569,26 +3571,31 @@ async fn a_nano_with_a_long_past_still_works(app: Application) -> laravel::Resul
     Ok(())
 }
 
-#[laravel::test(app = at_home)]
-async fn a_rules_check_takes_no_longer_as_a_nano_ages(_app: Application) -> laravel::Result<()> {
-    let mut took = Vec::new();
+fn on_disk() -> Application {
+    reads::on_disk(app::testing::configure_without_database(), "rules.sqlite").create()
+}
+
+#[laravel::test(app = on_disk)]
+#[cfg_attr(not(target_os = "linux"), ignore = "only Linux says how much was read")]
+async fn a_rules_check_reads_no_more_as_a_nano_ages(app: Application) -> laravel::Result<()> {
+    app.command("migrate --force").await.assert_successful();
+    let (mut nanos, mut read) = (Vec::new(), Vec::new());
 
     for runs in [1_000, 34_000] {
         let (_, nano) = on(ApprovalMode::Ask).await?;
         live_long(&nano, &routine(&nano, Author::Owner).await?, runs).await?;
-        let mut best = Duration::MAX;
-
-        for _ in 0..10 {
-            let start = Instant::now();
-            assert!(!approvals::has_outside_content(&nano).await?);
-            best = best.min(start.elapsed());
-        }
-
-        took.push(best);
+        nanos.push(nano);
     }
 
-    // Anything that reads them all takes about 34 times as long. A busy machine may triple it...
-    assert!(took[1] < took[0] * 8, "{took:?}");
+    // Both are in there by now, so finding one row takes as many pages for either...
+    for nano in nanos {
+        let (pages, has_outside) = reads::pages_for(approvals::has_outside_content(&nano)).await?;
+        assert!(!has_outside);
+        read.push(pages);
+    }
+
+    // Where the rows are can make a few pages of difference, however busy the machine is...
+    assert!(read[1] <= read[0] + 10, "{read:?}");
 
     Ok(())
 }

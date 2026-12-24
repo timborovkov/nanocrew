@@ -603,7 +603,9 @@ export interface Computer {
     /** Downloading is a part of starting. */
     state: 'on' | 'starting' | 'downloading' | 'off' | 'unavailable';
     browser: 'ready' | 'offline' | 'missing';
-    /** The name of someone else who has control of its browser. There’s no picture until they’re done. */
+    /** Small means that computers get too little memory for one. */
+    desktop: 'ready' | 'small' | 'missing';
+    /** The name of someone else who has control of its browser or desktop. There’s no picture until they’re done. */
     used_by: string | null;
     /** It lost its sign-ins, not long ago. */
     browser_moved: boolean;

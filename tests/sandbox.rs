@@ -44,6 +44,23 @@ fn sandbox(command_timeout: u64) -> (Sandbox, String) {
 
 #[tokio::test]
 #[ignore = "needs Docker"]
+async fn only_its_owner_can_change_a_file_and_everyone_can_read_it() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox(20);
+    let run = sandbox
+        .run(
+            &name,
+            "umask; mkdir folder; touch folder/file; stat -c %a folder folder/file",
+        )
+        .await?;
+    sandbox.destroy(&name).await?;
+
+    assert_eq!(run.output, "0022\n755\n644\n");
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
 async fn files_persist_and_exit_codes_come_back() -> laravel::Result<()> {
     let (sandbox, name) = sandbox(20);
 
@@ -1158,7 +1175,7 @@ async fn an_owner_can_use_the_screen_and_a_command_cannot() -> laravel::Result<(
 async fn what_is_selected_or_copied_stays_on_the_screen() -> laravel::Result<()> {
     const CONTROL: [u8; 2] = [0xff, 0xe3];
 
-    let sandbox = Sandbox::docker(config("nanocrew-computer", "1g", 20));
+    let sandbox = Sandbox::docker(config(&computer_image(), "1g", 20));
     let name = new_name();
 
     sandbox.run(&name, LOGIN).await?;
@@ -1808,6 +1825,27 @@ async fn an_image_with_a_user_of_its_own_keeps_its_files() -> laravel::Result<()
     for did in [first, second, back] {
         assert_eq!((did.exit_code, did.output.as_str()), (Some(0), "own\n"));
     }
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_new_computer_takes_back_what_everyone_could_change() -> laravel::Result<()> {
+    let name = new_name();
+    let sandbox = |memory| Sandbox::docker(config(&computer_image(), memory, 30));
+    let before = "mkdir shared; echo a >shared/note; echo b >run; ln -s /etc/hostname link
+        chmod 777 shared run; chmod 666 shared/note";
+    let look = "stat -c '%a %n' shared shared/note run; cat shared/note link >/dev/null && echo read";
+
+    sandbox("1g").run(&name, before).await?;
+    // Only a new computer looks through them all...
+    let same = sandbox("1g").run(&name, look).await?;
+    let new = sandbox("1100m").run(&name, look).await?;
+    sandbox("1100m").destroy(&name).await?;
+
+    assert_eq!(same.output, "777 shared\n666 shared/note\n777 run\nread\n");
+    assert_eq!(new.output, "755 shared\n644 shared/note\n755 run\nread\n");
 
     Ok(())
 }

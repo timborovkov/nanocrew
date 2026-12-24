@@ -1,0 +1,255 @@
+use std::collections::BTreeSet;
+
+use serde_json::{Value, json};
+
+use super::chat_address;
+use crate::actions::approvals::{self, Question};
+use crate::actions::delegation::Errand;
+use crate::actions::waiting::Step;
+use crate::actions::{groups, list_changes};
+use crate::models::{Group, Nano, Review, Run};
+use crate::services::hidden::reveal;
+
+/// A piece of what a run asks, for a channel to draw its own way. Hidden characters are spelled out.
+pub enum Part {
+    Bold(String),
+    Text(String),
+    /// Something exactly as it is, such as a call's inputs. Nothing in it may look like the text around it.
+    Block(String),
+}
+
+/// What a run waits for its owner to say yes to.
+pub async fn questions(run: &Run, nano: &Nano) -> laravel::Result<Vec<Question>> {
+    let Some(nano) = groups::present(nano, run.group_id).await? else {
+        return Ok(Vec::new());
+    };
+    let step = match run.waits_in {
+        Some(message_id) => Step::load(&nano, message_id).await?,
+        None => None,
+    };
+
+    approvals::questions(&nano, run, step.map(|step| step.pending()).unwrap_or_default()).await
+}
+
+/// What stands above a question.
+pub fn title(nano: &Nano) -> Part {
+    Part::Bold(format!("{} needs your answer", reveal(&nano.name)))
+}
+
+/// Whether nothing it asks about can run any more.
+pub fn is_lost(asked: &[Question]) -> bool {
+    asked.iter().all(|question| question.outdated)
+}
+
+/// Whether all it waits for is that its owner uses its browser, as in `resources/js/lib/screen.ts`.
+pub fn wants_takeover(asked: &[Question]) -> bool {
+    !asked.is_empty() && asked.iter().all(is_takeover)
+}
+
+pub fn is_takeover(question: &Question) -> bool {
+    question.tool == "request_takeover"
+}
+
+/// Who a run works for and in which group, when that isn't plainly its owner in the nano's own chat.
+/// The card in the app says the same.
+async fn reason(run: &Run) -> laravel::Result<Option<String>> {
+    if let Some(Errand { from, through, group }) = Errand::of(run).await? {
+        let through = through
+            .map(|name| format!(", through {}", reveal(&name)))
+            .unwrap_or_default();
+        let place = group
+            .map(|group| format!(", in {}", reveal(&group)))
+            .unwrap_or_default();
+
+        return Ok(Some(format!("It needs this for {}{through}{place}.", reveal(&from))));
+    }
+
+    let group = match run.group_id {
+        Some(id) => Group::find(id).await?,
+        None => None,
+    };
+
+    Ok(group.map(|group| format!("It asks this in {}.", reveal(&group.name))))
+}
+
+/// Everything a run asks, in words. Whoever answers has to see all of it, so a channel that can't show it
+/// whole sends them to the app instead.
+pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Result<Vec<Part>> {
+    let mut parts = vec![title(nano)];
+
+    if let Some(reason) = reason(run).await? {
+        parts.push(words(format!("\n{reason}")));
+    }
+
+    for question in asked {
+        parts.push(words("\n\n"));
+        parts.push(words(name(question)));
+        parts.push(words(who_else(question)));
+
+        if let Some(entry) = &question.entry {
+            let place = if entry.shared { "Shared memory" } else { "Its memory" };
+            parts.push(words(format!("\n{place} says now:\n")));
+            parts.push(Part::Block(reveal(&entry.text)));
+        }
+
+        if let Some(skill) = &question.skill {
+            let now = json!({ "description": skill.description, "steps": skill.steps });
+            parts.push(words("\nThe skill says now:\n"));
+            parts.push(Part::Block(readable(&now)));
+            parts.push(words("\nIt would change to:"));
+        }
+
+        let (change, more) = match &question.list {
+            Some(change) if question.tool == "delete_records" => list_changes::first_few(change),
+            Some(change) => (change.what.clone(), None),
+            None => (String::new(), None),
+        };
+        let inputs = [
+            question.request.clone().unwrap_or_default(),
+            if change.is_empty() {
+                readable(&question.arguments)
+            } else {
+                reveal(&change)
+            },
+        ];
+        let inputs = inputs.join("\n").trim_start().to_owned();
+
+        if !inputs.is_empty() {
+            parts.push(words("\n"));
+            parts.push(Part::Block(inputs));
+        }
+
+        if let Some(more) = more {
+            parts.push(words(format!(
+                "\n{more} The app shows them all: {}",
+                chat_address(run.chat())
+            )));
+        }
+
+        if question.outdated {
+            parts.push(words("\nThis tool changed or went away, so it won’t be used."));
+        } else if question
+            .connected
+            .as_ref()
+            .is_some_and(|tool| tool.review != Review::Seen)
+        {
+            parts.push(words(
+                "\nThis tool is new or changed, and you haven’t looked at it yet.",
+            ));
+        }
+
+        if let Some(reason) = &question.reason {
+            parts.push(words(format!("\n{}", reveal(reason))));
+        }
+    }
+
+    if approvals::covers_request(asked) {
+        for covers in covers(asked) {
+            parts.push(words(format!("\n\n{}", reveal(covers))));
+        }
+    }
+
+    let held = run
+        .review
+        .as_ref()
+        .map_or(0, |reviewed| reviewed.len().saturating_sub(asked.len()));
+
+    if held > 0 {
+        parts.push(words(format!(
+            "\n\n{held} more in the same step also wait for your answer."
+        )));
+    }
+
+    Ok(parts)
+}
+
+fn words(text: impl Into<String>) -> Part {
+    Part::Text(text.into())
+}
+
+/// What else a yes covers, once each.
+fn covers(asked: &[Question]) -> BTreeSet<&str> {
+    let changes = asked.iter().filter_map(|question| question.list.as_ref());
+
+    changes.filter_map(|change| change.covers.as_deref()).collect()
+}
+
+/// What a call does, in a few words. The exact inputs are always beside it.
+pub fn name(question: &Question) -> String {
+    if let Some(tool) = &question.connected {
+        return format!("Use {} ({})", reveal(&tool.server), reveal(&question.tool));
+    }
+
+    if let Some(change) = &question.list {
+        return reveal(&change.title);
+    }
+
+    match question.tool.as_str() {
+        "run_command" => "Run a command",
+        "write_file" => "Write a file",
+        "edit_file" => "Edit a file",
+        "web_search" => "Search the web",
+        "open_page" => "Open a web page",
+        "fetch_page" => "Read a web page",
+        "click" => "Click on a web page",
+        "type_text" => "Type on a web page",
+        "request_takeover" => "Needs you in its browser",
+        "remember" => "Save to memory",
+        "correct_memory" => "Correct memory",
+        "forget_memory" => "Delete from memory",
+        "create_routine" => "Set up a routine",
+        "change_routine" => "Change a routine",
+        "delete_routine" => "Delete a routine",
+        "make_list" => "Make a list",
+        "change_list" => "Change a list",
+        "save_records" => "Save to a list",
+        "delete_records" => "Delete from a list",
+        "offer_app" => "Offer to connect an app",
+        "use_skill" => "Load a skill",
+        "save_skill" if question.arguments["shared"] == true => "Save a skill for all your nanos",
+        "save_skill" => "Save a skill for itself",
+        "change_skill" => "Change a skill",
+        other => return format!("Use {}", reveal(other)),
+    }
+    .to_owned()
+}
+
+/// Who else gets a change to a skill, as `whoElse` in `resources/js/lib/skills.ts` says it.
+fn who_else(question: &Question) -> String {
+    match &question.skill {
+        Some(skill) if skill.shared => " for all your nanos".to_owned(),
+        Some(skill) if !skill.also.is_empty() => {
+            let others: Vec<_> = skill.also.iter().map(|name| reveal(name)).collect();
+
+            format!(", also used by {}", others.join(", "))
+        }
+        _ => String::new(),
+    }
+}
+
+/// Every input as `name: value`, as `readable` in `resources/js/lib/tools.ts` writes them.
+fn readable(inputs: &Value) -> String {
+    let Some(inputs) = inputs.as_object() else {
+        return if inputs.is_null() {
+            String::new()
+        } else {
+            reveal(&inputs.to_string())
+        };
+    };
+    let lines = inputs.iter().map(|(name, value)| {
+        let value = match value {
+            Value::String(text) => text.clone(),
+            other => serde_json::to_string_pretty(other).unwrap_or_default(),
+        };
+        let (name, value) = (reveal(name), reveal(&value));
+
+        // Indented, so a value can't pass for another input...
+        if value.contains('\n') {
+            format!("{name}:\n    {}", value.replace('\n', "\n    "))
+        } else {
+            format!("{name}: {value}")
+        }
+    });
+
+    lines.collect::<Vec<_>>().join("\n")
+}

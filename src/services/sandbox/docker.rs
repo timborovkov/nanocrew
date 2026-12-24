@@ -1,8 +1,10 @@
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use laravel::http::StatusCode;
@@ -63,6 +65,10 @@ pub struct Docker {
     pub host: Host,
     /// Whether the image turned out to have no browser, the last time a computer started.
     lacks_browser: AtomicBool,
+    /// Whether it has a desktop, as far as was last known.
+    has_desktop: Arc<AtomicBool>,
+    /// The same for each computer at a provider, where asking takes a while. Only its next start can change it.
+    desktops: Arc<Mutex<HashMap<String, bool>>>,
     program: PathBuf,
     answers_within: Duration,
     downloads_within: Duration,
@@ -152,6 +158,8 @@ impl Docker {
             config,
             host,
             lacks_browser: AtomicBool::new(false),
+            has_desktop: Arc::default(),
+            desktops: Arc::default(),
             program: "docker".into(),
             answers_within,
             downloads_within: DOWNLOADS_WITHIN,
@@ -166,6 +174,8 @@ impl Docker {
             config: self.config.clone(),
             host: self.host.clone(),
             lacks_browser: AtomicBool::new(self.lacks_browser.load(Ordering::Relaxed)),
+            has_desktop: Arc::clone(&self.has_desktop),
+            desktops: Arc::clone(&self.desktops),
             program: self.program.clone(),
             only_looks: true,
             ..*self
@@ -371,8 +381,11 @@ impl Docker {
     ///
     /// No other container has the right to do that.
     async fn settle_files(&self, name: &str, apart: bool, user: &str) -> laravel::Result<()> {
+        // Files from before commands had a umask can be changed by everyone...
         let script = format!(
-            r#"[ -z "$2" ] || [ "$(stat -c %u /workspace)" = {NANO_ID} ] || exit 0; exec chown -Rh "$1" /workspace"#
+            r#"[ -z "$2" ] || [ "$(stat -c %u /workspace)" = {NANO_ID} ] || exit 0
+            chown -Rh "$1" /workspace || exit
+            [ -n "$2" ] || chmod -R go-w /workspace"#
         );
         let (owner, only_back) = match user {
             _ if apart => ("nano:nano", ""),
@@ -380,7 +393,16 @@ impl Docker {
             user => (user, "back"),
         };
 
-        let rights = ["--user", "root", "--cap-add", "CHOWN", "--cap-add", "DAC_READ_SEARCH"];
+        let rights = [
+            "--user",
+            "root",
+            "--cap-add",
+            "CHOWN",
+            "--cap-add",
+            "DAC_READ_SEARCH",
+            "--cap-add",
+            "FOWNER",
+        ];
         let command = ["sh", "-c", &script, "sh", owner, only_back];
 
         self.look_after(name, &format!("{name}:/workspace"), &rights, &command)
@@ -443,6 +465,12 @@ impl Docker {
         let config: Value = serde_json::from_str(config).unwrap_or_default();
         let has_browser = config["Labels"]["nanocrew.browser"] == "1";
         self.lacks_browser.store(!has_browser, Ordering::Relaxed);
+        let has_desktop = has_desktop(&config["Labels"]);
+        self.has_desktop.store(has_desktop, Ordering::Relaxed);
+
+        if let Host::Remote(_) = self.host {
+            self.desktops().insert(name.to_owned(), has_desktop);
+        }
 
         Ok(Image {
             id: id.to_owned(),
@@ -469,6 +497,8 @@ impl Docker {
     /// Delete the container and its files.
     pub async fn remove(&self, name: &str) -> laravel::Result<()> {
         if let Host::Remote(remote) = &self.host {
+            self.desktops().remove(name);
+
             return remote.remove(name).await;
         }
 
@@ -551,11 +581,55 @@ impl Docker {
         }
     }
 
+    /// Whether a computer has a desktop. At a provider that's known once one has started, or this one is on.
+    pub async fn has_desktop(&self, name: &str, is_on: bool) -> laravel::Result<bool> {
+        let format = "{{json .Config.Labels}}";
+
+        if let Host::Local = self.host {
+            let inspect = ["image", "inspect", "--format", format, &self.config.image];
+
+            let found = match self.docker(name, &inspect).await {
+                Err(error) if is_missing_image(&error) => false,
+                labels => has_desktop(&serde_json::from_str(&labels?).unwrap_or_default()),
+            };
+            self.has_desktop.store(found, Ordering::Relaxed);
+
+            return Ok(found);
+        }
+
+        let is_known = self.desktops().contains_key(name);
+        let known = self.had_desktop(name);
+
+        if is_known || known || !is_on {
+            return Ok(known);
+        }
+
+        let labels = self
+            .docker(name, &["container", "inspect", "--format", format, name])
+            .await?;
+        // An answer that makes no sense isn't a "no"...
+        let found = has_desktop(&serde_json::from_str(&labels).map_err(unavailable)?);
+
+        // It may have started with a newer image meanwhile, which counts for more...
+        Ok(*self.desktops().entry(name.to_owned()).or_insert(found))
+    }
+
+    /// The same as far as that was last known, without asking.
+    pub fn had_desktop(&self, name: &str) -> bool {
+        let known = self.desktops().get(name).copied();
+
+        known.unwrap_or_else(|| self.has_desktop.load(Ordering::Relaxed))
+    }
+
+    fn desktops(&self) -> MutexGuard<'_, HashMap<String, bool>> {
+        self.desktops.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub async fn execute(&self, name: &str, command: &str) -> laravel::Result<CommandOutput> {
         let limit = Duration::from_secs(self.config.command_timeout);
-        let script = r#"exec timeout -k 5 "$1" sh -c "$2" 2>&1"#;
+        let script = with_umask(r#"exec timeout -k 5 "$1" sh -c "$2" 2>&1"#);
         let seconds = limit.as_secs().to_string();
-        let arguments = ["exec", name, "sh", "-c", script, "sh", &seconds, command];
+        let arguments = ["exec", name, "sh", "-c", &script, "sh", &seconds, command];
         let process = self
             .start(name, &arguments, None, Some(limit), Some(MAX_OUTPUT_BYTES))
             .await?;
@@ -600,7 +674,8 @@ impl Docker {
         max_output: Option<usize>,
     ) -> laravel::Result<Process> {
         let seconds = limit.as_secs().to_string();
-        let command = [name, "timeout", "-k", "5", &seconds, "sh", "-c", script, "sh"];
+        let script = with_umask(script);
+        let command = [name, "timeout", "-k", "5", &seconds, "sh", "-c", &script, "sh"];
         let arguments = [&["exec", "--interactive"], options, &command, arguments].concat();
 
         self.start(name, &arguments, input, Some(limit), max_output).await
@@ -615,10 +690,10 @@ impl Docker {
             return error;
         }
 
-        let command = if image == "nanocrew-computer" {
-            format!("docker build --tag {image} docker/computer")
-        } else {
-            format!("docker pull {image}")
+        let command = match image.as_str() {
+            "nanocrew-computer" => format!("docker build --tag {image} docker/computer"),
+            "nanocrew-desktop" => format!("docker build --target desktop --tag {image} docker/computer"),
+            _ => format!("docker pull {image}"),
         };
 
         tracing::warn!(%error, image, "couldn't download the image");
@@ -636,7 +711,8 @@ impl Docker {
         (script, arguments): (&str, &[&str]),
         input: mpsc::Receiver<Vec<u8>>,
     ) -> laravel::Result<Process> {
-        let command = [name, "sh", "-c", script, "sh"];
+        let script = with_umask(script);
+        let command = [name, "sh", "-c", &script, "sh"];
         let arguments = [&["exec", "--interactive"], options, &command, arguments].concat();
 
         self.start(name, &arguments, Some(Input::Live(input)), None, None).await
@@ -745,6 +821,17 @@ pub(super) fn browser_volume(name: &str) -> String {
 /// The same for an image whose commands can get at its browser.
 pub(super) fn open_browser_volume(name: &str) -> String {
     format!("{name}-browser")
+}
+
+/// A script whose files only their owner can change. In a container with an init, `docker exec` would let every
+/// user change them. They can still be read, as what's in a workspace has to be.
+fn with_umask(script: &str) -> String {
+    format!("umask 022\n{script}")
+}
+
+/// Whether an image with these labels has a desktop. That needs users of its own, as the browser does.
+fn has_desktop(labels: &Value) -> bool {
+    labels["nanocrew.desktop"] == "1" && labels["nanocrew.apart"] == "1"
 }
 
 /// Whether Docker said that an image isn't here, rather than that something else went wrong.
@@ -863,6 +950,51 @@ mod tests {
         assert!(error.contains("docs.docker.com/engine/install"), "{error}");
     }
 
+    #[tokio::test]
+    async fn a_desktop_is_remembered_for_when_docker_does_not_answer() -> laravel::Result<()> {
+        let program = std::env::temp_dir().join(laravel::str::uuid7().to_string());
+        // Written by another process, because one that's open for writing here can't be started...
+        let answers = |script: &str| {
+            let write = r#"printf '#!/bin/sh\n%s\n' "$1" >"$2" && chmod +x "$2""#;
+            let written = std::process::Command::new("sh")
+                .args(["-c", write, "sh", script])
+                .arg(&program)
+                .status();
+            assert!(written.is_ok_and(|status| status.success()));
+        };
+        let config = SandboxConfig {
+            image: "nanocrew-desktop".to_owned(),
+            network: "none".to_owned(),
+            memory: "2g".to_owned(),
+            cpus: "1".to_owned(),
+            processes: 512,
+            command_timeout: 5,
+        };
+        let docker = Docker::new(config, Host::Local).with_program(program.clone());
+
+        answers("exit 1");
+        assert!(docker.has_desktop("nano-1", true).await.is_err());
+        assert!(!docker.had_desktop("nano-1"));
+
+        // Whoever only looks finds out for everyone...
+        answers(r#"echo '{"nanocrew.apart":"1","nanocrew.desktop":"1"}'"#);
+        assert!(docker.for_looking().has_desktop("nano-1", true).await?);
+        answers("exit 1");
+        assert!(docker.has_desktop("nano-1", true).await.is_err());
+        assert!(docker.had_desktop("nano-1"));
+
+        // One for each computer is only kept at a provider...
+        answers(r#"echo 'sha256:abc {"Labels":{}}'"#);
+        docker
+            .image("nano-1", "nanocrew-desktop", &Starts::default().begin("nano-1"))
+            .await?;
+        assert!(!docker.had_desktop("nano-1"));
+        assert!(docker.desktops().is_empty());
+        let _ = std::fs::remove_file(program);
+
+        Ok(())
+    }
+
     #[test]
     fn the_usual_problems_come_with_a_command_that_fixes_them() {
         // As Docker 29 and Podman's remote client say it...
@@ -893,6 +1025,10 @@ mod tests {
             (
                 "nanocrew-computer",
                 "docker build --tag nanocrew-computer docker/computer",
+            ),
+            (
+                "nanocrew-desktop",
+                "docker build --target desktop --tag nanocrew-desktop docker/computer",
             ),
             ("debian:trixie-slim", "docker pull debian:trixie-slim"),
         ] {

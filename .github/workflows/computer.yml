@@ -1,6 +1,6 @@
-name: Computer image
+name: Computer images
 
-# Railway Sandboxes download a nano's image, so it has to be published.
+# Railway Sandboxes download a nano's image, so it has to be published. The second one has a desktop too.
 on:
     push:
         branches: [main]
@@ -17,6 +17,7 @@ concurrency:
 
 env:
     IMAGE: ghcr.io/${{ github.repository_owner }}/nanocrew-computer
+    DESKTOP: ghcr.io/${{ github.repository_owner }}/nanocrew-desktop
 
 jobs:
     build:
@@ -30,7 +31,7 @@ jobs:
                     - { arch: amd64, runner: ubuntu-latest }
                     - { arch: arm64, runner: ubuntu-24.04-arm }
         runs-on: ${{ matrix.runner }}
-        timeout-minutes: 15
+        timeout-minutes: 30
         permissions:
             contents: read
             packages: write
@@ -50,13 +51,19 @@ jobs:
                   ARCH: ${{ matrix.arch }}
               run: |
                   docker build --pull --no-cache --label "org.opencontainers.image.source=$SOURCE" --tag "$IMAGE:$ARCH" docker/computer
+                  # Right after it and from its layers, so a computer that has one downloads only the rest...
+                  docker build --label "org.opencontainers.image.source=$SOURCE" --target desktop --tag "$DESKTOP:$ARCH" docker/computer
 
                   # The registry sometimes loses part of an upload...
-                  for wait in 5 20 0; do
-                      docker push "$IMAGE:$ARCH" && exit
-                      sleep "$wait"
-                  done
-                  exit 1
+                  push() {
+                      for wait in 5 20 0; do
+                          docker push "$1" && return
+                          sleep "$wait"
+                      done
+                      return 1
+                  }
+                  push "$IMAGE:$ARCH"
+                  push "$DESKTOP:$ARCH"
 
     publish:
         name: Publish
@@ -71,5 +78,8 @@ jobs:
                   TOKEN: ${{ github.token }}
               run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
-            - name: Join both into one tag
-              run: docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:amd64" "$IMAGE:arm64"
+            - name: Join both architectures into one tag
+              run: |
+                  for image in "$IMAGE" "$DESKTOP"; do
+                      docker buildx imagetools create --tag "$image:latest" "$image:amd64" "$image:arm64"
+                  done

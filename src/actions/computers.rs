@@ -10,7 +10,7 @@ use super::bringing::Before;
 use crate::models::{Nano, Person, Screenshot};
 use crate::services::controls::Controls;
 use crate::services::feed::FeedEvent;
-use crate::services::sandbox::{Browser, Folder, Sandbox, Stage};
+use crate::services::sandbox::{Browser, Desktop, Folder, Sandbox, Stage};
 
 const MAX_PREVIEW_BYTES: usize = 256 * 1024;
 const KEPT_SCREENSHOTS: u64 = 50;
@@ -25,7 +25,8 @@ const MOVED_FOR_DAYS: i64 = 30;
 pub struct Computer {
     state: State,
     browser: Browser,
-    /// Who else is using its browser. Until they're done, there's no picture of it.
+    desktop: Desktop,
+    /// Who else is using its browser or desktop. Until they're done, there's no picture of either.
     used_by: Option<String>,
     /// Whether the browser lost its sign-ins, because it moved to where commands can't get to it.
     browser_moved: bool,
@@ -90,6 +91,19 @@ pub async fn load(
             Ok((Err(_), _)) | Err(_) => (State::Unavailable, Browser::Offline),
         },
     };
+    let is_on = state == State::On;
+    let is_unavailable = state == State::Unavailable;
+    let desktop = async {
+        if is_unavailable {
+            return sandbox.last_known_desktop(&nano.sandbox);
+        }
+
+        match timeout_at(deadline, sandbox.desktop(&nano.sandbox, is_on)).await {
+            Ok(Ok(desktop)) => desktop,
+            // Or it would go away for whoever is watching it...
+            _ => sandbox.last_known_desktop(&nano.sandbox),
+        }
+    };
     let screenshot = db::table("screenshots")
         .select(["id", "address", "created_at"])
         .filter(db::col("nano_id").eq(nano.id))
@@ -100,6 +114,7 @@ pub async fn load(
     let mut computer = Computer {
         state,
         browser,
+        desktop: Desktop::Missing,
         browser_moved: false,
         screenshot: screenshot.filter(|_| used_by.is_none()),
         used_by,
@@ -110,7 +125,9 @@ pub async fn load(
         error: None,
     };
 
-    if computer.state != State::On {
+    if !is_on {
+        computer.desktop = desktop.await;
+
         return Ok(computer);
     }
 
@@ -124,7 +141,9 @@ pub async fn load(
         }
     };
     let moving = timeout_at(deadline, sandbox.browser_moved_at(&nano.sandbox));
-    let (listed, read, moved) = tokio::join!(listing, reading, moving);
+    // At a provider each of these takes a while, so none waits for another...
+    let (listed, read, moved, desktop) = tokio::join!(listing, reading, moving, desktop);
+    computer.desktop = desktop;
 
     // It isn't worth an error if that can't be told...
     let moved_at = moved.ok().and_then(Result::ok).flatten();

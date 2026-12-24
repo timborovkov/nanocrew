@@ -55,4 +55,4 @@ Make a backup, take the lines with `COMPOSE_FILE` and `COMPOSE_PATH_SEPARATOR` o
 
 ## One server at a time
 
-Only one server can use a database. A new one waits up to 30 seconds for the old one to stop, and then refuses to start. Commands like `backup` and `migrate` work beside a running server. `restore` doesn't, so stop the server first.
+Only one server can use a database. A new one waits up to 30 seconds for the old one to stop, and then refuses to start. Commands like `backup` work beside a running server. `restore` doesn't, so stop the server first. Stop it before `migrate` too, or restart it right after: a server that was started before the migrations expects the old database, and can't finish what nanos are working on until it's restarted.

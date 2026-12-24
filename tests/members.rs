@@ -20,6 +20,9 @@ use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
+#[path = "support/heard.rs"]
+mod heard;
+
 /// Ann, who owns a space with a nano, and Ben and Cat, who are in it.
 struct Home {
     ann: User,
@@ -212,14 +215,17 @@ async fn work_ends_for_whoever_is_removed(app: Application) -> laravel::Result<(
     assert!(!sandbox.commands().contains(&"pwd".to_owned()));
 
     // Ben's open page hears that he's out, and nothing after that...
-    let mut heard_of_it = false;
-    while let Ok(event) = tokio::time::timeout(Duration::from_millis(50), bens.next()).await {
-        match event?.expect("an open feed") {
-            FeedEvent::Moved => heard_of_it = true,
-            event => assert!(!heard_of_it, "{event:?}"),
-        }
-    }
-    assert!(heard_of_it);
+    let heard = heard::so_far(&ben, &mut bens).await?;
+    let out = heard.iter().position(|event| matches!(event, FeedEvent::Moved));
+    assert_eq!(out, Some(heard.len() - 1), "{heard:?}");
+    // Nor that a computer started there, only his own...
+    let own = Nano::factory().of(&ben).create().await?;
+    sandbox.start(&own.sandbox).await?;
+    let next = heard::next(&mut bens).await?;
+    assert!(
+        matches!(next, FeedEvent::Changed { nano_id } if nano_id == own.id),
+        "{next:?}"
+    );
     app.post(format!("/nanos/{}/messages", nano.id))
         .acting_as(&ben)
         .json(json!({ "message": "Hi" }))
