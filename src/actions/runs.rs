@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use laravel::ai::{Agent, Decisions, Event, ForUser, PendingPrompt, StoppedBy, Stream};
+use laravel::ai::{Agent, Decisions, Event, FinishReason, ForUser, PendingPrompt, StoppedBy, Stream};
 use laravel::db::{self, Json};
 use laravel::http::UploadedFile;
 use laravel::model::{create, update};
@@ -22,7 +22,7 @@ use crate::actions::spaces;
 use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::waiting::{self, Step};
-use crate::actions::{connections, delegation, groups, helpers, people, unread_tools, uploads};
+use crate::actions::{connections, delegation, groups, people, subagents, unread_tools, uploads};
 use crate::ai::memory::Shown;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, MAX_STEPS, NanoAgent, RunFailure, Team};
@@ -108,7 +108,7 @@ pub struct Ending {
     /// The last thing the nano said.
     pub said: String,
     /// For its owner: why it failed, or what they should know about the answer.
-    note: Option<String>,
+    pub note: Option<String>,
     /// Whether most of what it tried wasn't allowed.
     pub is_blocked: bool,
 }
@@ -477,7 +477,7 @@ pub async fn record_stop(nano: &Nano, person: Person) -> laravel::Result<Afterma
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
             .get()
             .await?;
-        // An answer carries on with what the owner asked for...
+        // An answer or a report carries on with what the owner asked for...
         let chains = own
             .into_iter()
             .filter(|run| match run.status {
@@ -486,7 +486,7 @@ pub async fn record_stop(nano: &Nano, person: Person) -> laravel::Result<Afterma
                 RunStatus::Running => true,
                 _ if Person::from(run) != person => false,
                 RunStatus::Waiting => asks_for_owner(run),
-                _ => run.trigger == Trigger::Answer,
+                _ => matches!(run.trigger, Trigger::Answer | Trigger::Report),
             })
             .map(|run| run.chain);
 
@@ -593,8 +593,6 @@ pub async fn recover(mut run: Run, retry: bool) -> laravel::Result<()> {
     }
 
     if retry {
-        helpers::end_with(&run, RunStatus::Failed).await?;
-
         return update!(run {
             status: RunStatus::Queued
         })
@@ -650,7 +648,9 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
             }
         }
 
-        helpers::end_with(run, status).await?;
+        if let Some(run) = &latest {
+            subagents::give_back(run).await?;
+        }
 
         // How a subagent ends is no answer to anyone the nano works for...
         let is_nanos = run.subagent_id.is_none();
@@ -660,9 +660,15 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
         }
 
         let aftermath = if is_nanos {
-            delegation::settle(run, nano, status, &ending).await?
+            let mut aftermath = match &latest {
+                Some(run) => subagents::go_on(run, nano).await?,
+                None => Aftermath::default(),
+            };
+            aftermath.add(delegation::settle(run, nano, status, &ending).await?);
+
+            aftermath
         } else {
-            Aftermath::default()
+            subagents::ended(run, nano, status, &ending).await?
         };
 
         // Last, because by now it's clear which messages this run has answered, and what it led to...
@@ -799,11 +805,23 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let least = run.approved.map_or(Duration::ZERO, |_| TIME_AFTER_ANSWER);
     let until = Instant::now() + left.max(least);
 
+    let is_subagents = run.subagent_id.is_some();
+
+    if is_subagents {
+        subagents::begins(run).await?;
+    }
+
+    // Something else may have read them first, and then there's nothing to say...
+    if !is_subagents && !subagents::take(run).await? {
+        return Ok(Outcome::Finished(String::new()));
+    }
+
     // Chosen once, so changing a model or key never disturbs a run that already started...
     let model = ChosenModel::of(&nano, &*run).await?;
     let browser = laravel::resolve::<Sandbox>().await?.browser().await;
     let (approved, reviewed) = (run.approved, run.review.take());
     let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
+    let gate = if is_subagents { gate.apart() } else { gate };
 
     // An answer counts once. If this stops partway, asking again beats running something twice...
     let moved = db::transaction(async |_tx| {
@@ -829,7 +847,11 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let asked_about = asked_about.filter_map(|item| Some((item.tool.clone(), item.version.clone()?)));
     let connections = Connections::of(&nano, &gate, &asked_about.collect()).await?;
 
-    groups::hear(run, &nano).await?;
+    // A subagent knows its task, and not the chat...
+    if !is_subagents {
+        groups::hear(run, &nano).await?;
+    }
+
     history::note_outside(&nano, run).await?;
 
     let working_for = working_for(&nano, run, &transcript).await?;
@@ -846,6 +868,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .working_on(in_routine, earlier.clone())
             .working_with(team.clone())
             .working_for(working_for.clone())
+            .as_subagent(is_subagents)
     };
     let tools = agent().tools();
     let begin = || {
@@ -1119,6 +1142,11 @@ async fn follow(
             Event::Finished(response) => {
                 if response.is_awaiting_approval() {
                     return Ok(Outcome::NeedsApproval);
+                }
+
+                // Its nano has to know that there's more to it. A person sees that for themselves...
+                if run.subagent_id.is_some() && response.finish_reason == FinishReason::Length {
+                    return Ok(so_far.reached_limit(response.text, Some(CUT_OFF_AT_LIMIT)));
                 }
 
                 if so_far.steps < MAX_STEPS {

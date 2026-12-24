@@ -7,12 +7,11 @@ use serde::Serialize;
 use crate::actions::chats::{self, Card, Work};
 use crate::actions::delegation::Teamwork;
 use crate::actions::groups::{self, Face, PASS};
-use crate::actions::transcripts::{Draft, Entry, Transcript};
+use crate::actions::subagents::{self, Shown};
+use crate::actions::transcripts::{Draft, Entry, SubagentCalls, Transcript};
 use crate::actions::uploads::Sent;
-use crate::actions::{helpers, people, runs, shared_files};
-use crate::models::{
-    ChatId, Exchange, ExchangeStatus, Group, GroupMessage, Helper, Nano, Person, Run, RunStatus, Trigger,
-};
+use crate::actions::{people, runs, shared_files};
+use crate::models::{ChatId, Exchange, ExchangeStatus, Group, GroupMessage, Nano, Person, Run, RunStatus, Trigger};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
 
@@ -26,7 +25,7 @@ pub struct GroupChat {
     runs: HashMap<u64, Work>,
     members: Vec<Seated>,
     teamwork: Teamwork,
-    helpers: Vec<Helper>,
+    subagents: Vec<Shown>,
     /// The nano whose question the owner's next message answers, unless it names someone.
     asking: Option<u64>,
     /// Everyone read the latest message, and nobody had anything to say.
@@ -95,7 +94,7 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
     let mut skills = Vec::new();
     let mut seated = Vec::new();
     let mut nanos = Vec::new();
-    let (mut exchange_ids, mut calls, mut runs) = (Vec::new(), Vec::new(), HashMap::new());
+    let (mut exchange_ids, mut calls, mut runs) = (Vec::new(), SubagentCalls::default(), HashMap::new());
 
     for (seat, nano) in groups::members(group).await? {
         let here = Nano {
@@ -129,7 +128,7 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
 
         runs.extend(shown.into_iter().map(|run| (run.id, Work::from(run))));
         exchange_ids.extend(transcript.exchange_ids());
-        calls.extend(transcript.helper_calls());
+        calls.add(transcript.subagent_calls());
         skills.extend(transcript.picked_skills());
         timeline.extend(
             transcript
@@ -181,7 +180,7 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
         lines: timeline.into_iter().map(|(_, _, line)| line).collect(),
         members: seated,
         teamwork: Teamwork::load(&nanos.iter().collect::<Vec<_>>(), Some(group.id), exchange_ids, viewer).await?,
-        helpers: helpers::of_calls(calls, nano_ids, viewer).await?,
+        subagents: subagents::shown(calls, nano_ids, Some(group.id), viewer).await?,
         asking: groups::asking(group, viewer).await?,
         quiet,
         pass: PASS,

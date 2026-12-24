@@ -179,6 +179,19 @@ struct Saved {
 }
 
 impl Saved {
+    /// Whether a page leaves it out: what the nano read about its subagents, which have lines of their own,
+    /// and a reply that says there's nothing to say yet.
+    fn is_quiet_report(&self) -> bool {
+        self.trigger == Trigger::Report
+            && match self.message.role {
+                Role::User => true,
+                Role::Assistant => {
+                    self.message.tool_calls().next().is_none() && groups::may_be_a_pass(&self.message.text())
+                }
+                _ => false,
+            }
+    }
+
     /// Whose work it belongs to, and their name if it's known.
     fn person<'a>(&self, writers: &'a HashMap<u64, Writer>) -> Option<(u64, Option<&'a str>)> {
         match self.run_id.and_then(|run_id| writers.get(&run_id)) {
@@ -321,6 +334,20 @@ pub struct Part {
     pub gap_after: bool,
 }
 
+/// See `Transcript::subagent_calls`.
+#[derive(Default)]
+pub struct SubagentCalls {
+    pub started: Vec<String>,
+    pub written_to: Vec<u64>,
+}
+
+impl SubagentCalls {
+    pub fn add(&mut self, others: Self) {
+        self.started.extend(others.started);
+        self.written_to.extend(others.written_to);
+    }
+}
+
 pub struct Transcript {
     messages: Vec<Saved>,
     /// Whose conversation it is.
@@ -331,8 +358,15 @@ pub struct Transcript {
 static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 /// A skill is its owner's, so its steps are too. Only whoever was offered an app can connect it, and the
-/// answer to that may say what they have connected.
-const PERSONAL_TOOLS: [&str; 4] = ["use_skill", "save_skill", "change_skill", "offer_app"];
+/// answer to that may say what they have connected. The steps of a subagent are for its person.
+const PERSONAL_TOOLS: [&str; 6] = [
+    "use_skill",
+    "save_skill",
+    "change_skill",
+    "offer_app",
+    "look_at_subagents",
+    "stop_subagent",
+];
 
 /// Whether everyone who uses a nano may see what one call was given and what came of it, and not only
 /// the person it worked for.
@@ -753,7 +787,11 @@ impl Transcript {
         let mut entries = Vec::new();
         let mut of_others = HashMap::new();
 
-        for saved in self.messages.iter().filter(|saved| !saved.set_aside) {
+        for saved in self
+            .messages
+            .iter()
+            .filter(|saved| !saved.set_aside && !saved.is_quiet_report())
+        {
             while let Some(runs) = hidden.next_if(|runs| saved.asked_by().is_some_and(|run_id| run_id > runs.newest)) {
                 entries.push(runs.entry());
             }
@@ -835,16 +873,23 @@ impl Transcript {
             .collect()
     }
 
-    /// The calls that split off helpers.
-    pub fn helper_calls(&self) -> Vec<String> {
+    /// What its calls say about subagents: the IDs of those that started one, and of each subagent the nano
+    /// wrote to later. In older chats `split_off` started them.
+    pub fn subagent_calls(&self) -> SubagentCalls {
         let parts = self.messages.iter().flat_map(|saved| &saved.message.content);
+        let mut calls = SubagentCalls::default();
 
-        parts
-            .filter_map(|part| match part {
-                ContentPart::ToolCall(call) if call.name == "split_off" => Some(call.id.clone()),
-                _ => None,
-            })
-            .collect()
+        for part in parts {
+            if let ContentPart::ToolCall(call) = part {
+                match call.name.as_str() {
+                    "start_subagent" | "split_off" => calls.started.push(call.id.clone()),
+                    "message_subagent" => calls.written_to.extend(call.arguments["id"].as_u64()),
+                    _ => {}
+                }
+            }
+        }
+
+        calls
     }
 
     /// The ID of the nano's latest message, which is the one its waiting calls are in.

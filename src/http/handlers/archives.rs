@@ -15,6 +15,8 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
+    actions::subagents::make_way(&nano, None, &user).await?;
+
     let Some(_worker) = runner.reserve(nano.id) else {
         return Err(laravel::abort_with(409, "Stop this nano before you archive it."));
     };

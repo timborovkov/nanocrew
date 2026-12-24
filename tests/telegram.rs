@@ -472,6 +472,34 @@ async fn a_message_gets_its_reply_once(app: Application) -> laravel::Result<()> 
 }
 
 #[laravel::test]
+async fn what_subagents_found_comes_as_a_second_message(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let start = |name: &str| ("start_subagent".to_owned(), json!({ "name": name, "task": "Look" }));
+    let _model = NanoAgent::fake()
+        .script([Reply::calls(vec![start("one")]), Reply::text("On it.")])
+        .reply("It's in May.")
+        .reply("The party is in May.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "When is the party?")).await?;
+    send_all(&app).await?;
+    assert_eq!(telegram.texts(), ["On it.", "The party is in May."]);
+
+    // A nano that has nothing to add sends nothing...
+    let _model = NanoAgent::fake()
+        .script([Reply::calls(vec![start("two")]), Reply::text("On it again.")])
+        .reply("Nothing new.")
+        .reply("NO_RESPONSE");
+    hear(&app, &nano, telegram.text(ADA, "And now?")).await?;
+    send_all(&app).await?;
+    assert_eq!(telegram.texts()[2..], ["On it again."]);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn the_server_asks_telegram_when_it_has_no_public_address(app: Application) -> laravel::Result<()> {
     let telegram = Telegram::start();
     let _model = NanoAgent::fake().reply("Hello!").prevent_stray_prompts();

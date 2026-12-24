@@ -11,7 +11,7 @@ use crate::actions::marks::{self, Mark};
 use crate::actions::mentions::{self, Addressed};
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::runs::{self, Place};
-use crate::actions::{delegation, people, previews, shared_files, uploads, waiting};
+use crate::actions::{delegation, people, previews, shared_files, subagents, uploads, waiting};
 use crate::ai::skills;
 use crate::models::{
     ChatId, Color, Group, GroupMessage, Nano, Person, Run, RunStatus, Seat, SharedFile, Subagent, Trigger, User,
@@ -275,6 +275,14 @@ pub async fn change(
 ) -> laravel::Result<Result<(), Refusal>> {
     let person = person.into();
 
+    for (_, nano) in members(group)
+        .await?
+        .iter()
+        .filter(|(_, nano)| leave.contains(&nano.id))
+    {
+        subagents::make_way(nano, Some(group.id), person).await?;
+    }
+
     let changed = db::transaction(async |_tx| {
         let members = members(group).await?;
         let seated: HashSet<u64> = members.iter().map(|(_, nano)| nano.id).collect();
@@ -323,6 +331,7 @@ pub async fn change(
                 .filter(db::col("nano_id").eq(seat.nano_id))
                 .delete()
                 .await?;
+            subagents::forget(&nano, Some(group.id)).await?;
             forget_conversation(&seat.conversation_id).await?;
             seat.delete().await?;
         }
@@ -355,6 +364,10 @@ pub async fn change(
 pub async fn disband(group: Group, person: impl Into<Person>) -> laravel::Result<Result<(), Refusal>> {
     let (group_id, person) = (group.id, person.into());
 
+    for (_, nano) in &members(&group).await? {
+        subagents::make_way(nano, Some(group_id), person).await?;
+    }
+
     let disbanded = db::transaction(async |_tx| {
         let members = members(&group).await?;
 
@@ -370,6 +383,7 @@ pub async fn disband(group: Group, person: impl Into<Person>) -> laravel::Result
         for (seat, nano) in members {
             aftermath.add(call_off(&group, &nano).await?);
             waiting::browser_taken(&nano).await?;
+            subagents::forget(&nano, Some(group.id)).await?;
             forget_conversation(&seat.conversation_id).await?;
         }
 
@@ -564,7 +578,7 @@ pub async fn reply(run: &Run, nano: &Nano, text: &str) -> laravel::Result<()> {
     Ok(())
 }
 
-fn is_pass(text: &str) -> bool {
+pub fn is_pass(text: &str) -> bool {
     text.trim_matches(|character: char| !character.is_alphanumeric()) == PASS
 }
 
@@ -607,14 +621,16 @@ async fn missed(run: &Run, nano: &Nano) -> laravel::Result<Vec<GroupMessage>> {
         .limit(MAX_MISSED * (shared_files::MAX_FILES as u64 + 1))
         .get()
         .await?;
-    let given_in = shared_files::runs_of(latest.iter().map(|message| message.id).collect()).await?;
+    let given_for = shared_files::requests_of(latest.iter().map(|message| message.id).collect()).await?;
     let mut counted = HashSet::new();
     let mut left = MAX_MISSED;
     let mut missed = Vec::new();
 
     for message in latest {
-        // All that one run gave counts once, or it could push out what the others said...
-        let is_more = given_in.get(&message.id).is_some_and(|run_id| !counted.insert(*run_id));
+        // All that a nano gave for one request counts once, or it could push out what the others said...
+        let is_more = given_for
+            .get(&message.id)
+            .is_some_and(|request| !counted.insert(request.clone()));
 
         if !is_more {
             if left == 0 {

@@ -47,8 +47,8 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A file has no such mark. So once a nano's space has had a second person (`Standing::others`), connected tools ask in every mode, unless the tool's own rule is "Always allow".
 - Nothing runs for someone who isn't in the space any more: `Gate` checks before every step and tool.
 - What a page shows of a chat depends on who looks. What a run asked, why it failed, what its connected tools did, and what its skills say (`ai::skills::without`) are only for its person, also in drafts (`Draft::seen_by`). The model gets the same when it works for someone else (`transcripts::is_public`, `actions::history`).
-- What a nano writes itself is for everyone in the space, and the pages for connections and invites say so. So is what it writes to another nano, in a group or as a helper, which keeps its outside mark.
-- Everything else about a run in a group or for another nano is only for its person, as in a nano's own chat: `group_chats::load`, `Teamwork::load` and `helpers::of_calls` take whoever is looking.
+- What a nano writes itself is for everyone in the space, and the pages for connections and invites say so. So is what it writes to another nano, in a group or as a subagent, which keeps its outside mark.
+- Everything else about a run in a group or for another nano is only for its person, as in a nano's own chat: `group_chats::load`, `Teamwork::load` and `subagents::open` take whoever is looking.
 - Someone who leaves, or a nano that's set aside, ends its work with `delegation::end_all`, which also closes what it asked others for. Do what it returns (`Aftermath`) once the transaction is saved.
 
 ### Runs
@@ -89,7 +89,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.
 - A step's calls are answered together: a no covers all of them, and calls with an empty or repeated ID never run. Calls that need no check have already run by then.
 - One yes to a page covers its whole site, not only that address, until the next card or the end of the run.
-- Helpers can't ask, so they only get tools that `Standing::decide` allows right away.
+- Subagents can't ask, so they only get tools that `Standing::decide` allows right away.
 - On Auto, a routine's own instruction tells the checking model what its run is for. The owner's text counts as their words. A nano's counts for less, and only while it's unmarked: written before anything from outside was in sight, or with the owner's yes to exactly that text.
 - The checking model's own yes doesn't clear the mark (`Author`). Only the owner clears it, by rewriting the marked text, or with "Looks right" (`routines::vouch`), which only counts for the text they saw. Whatever a marked one asks for goes to the owner.
 - A yes to a click or to typing only counts for what the owner saw (`PageMark`, for the tools in `Declared::uses_page`): the same control, with the same text in the fields. The rest of a page may change by itself.
@@ -112,7 +112,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - On Never ask, saves run unchecked, but the memory is marked `unchecked` until the owner keeps or edits it. Showing a marked one to a nano brings in outside content too (`Gate::saw_outside`).
 - The mark follows a nano's words to other nanos. Take it with `Mark::of` when one says something to another, save it with the words, and `marks::give` it to the run that reads them. For anything else that passes words on, there's `runs::enqueue_carrying`.
 - The mark always follows within one chain. Beyond that, a chat hands on everything it can still see: what it read itself, always, and what it only heard, for 30 days (`REPEATS_FOR`) from when the words were first read. Every copy keeps that first time (`outside_at`, and `told_at` for tools), and a repeat never renews it, or two nanos would keep each other marked forever.
-- What helpers say is a tool result, so `split_off` just sets `brings_outside`.
+- A subagent gets the mark with its task, and gives its own back with its result.
 - A routine's run gets the same mark, `outside`, in `routine_runs::queue`: always for a webhook, and otherwise when the routine's name or instruction is marked (`Routine::is_marked`).
 - Outside content is worked out from the saved conversation, so a restart can't lose it. It counts for the last 200 messages, twice what the model gets, so it only clears once the content and the replies written while it was in sight are gone. What the messages don't show, a run remembers in `outside`.
 - A nano can still see a routine's run after that. So such a run marks everything it read, and it counts for as long as the nano sees it. So does a run that could see one, and a routine's run that could see outside content in the chat. But that mark (`repeats_outside`) isn't passed on to a routine's next run, or it would never end.
@@ -139,7 +139,22 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Nanos never see each other's computers. `actions::shared_files` copies files when a nano gives them, and `Delivery` puts them in a new folder on the other computer, in every place alike and never over a file. They count as outside content.
 - What comes with a request or an answer is an `Upload` of the run that reads it (with a `folder`). What a group has, or an answer still waits for, is a `SharedFile`. Their `path` is empty once a file is no longer kept, so check that before you use it. Rows only move from `shared_files` to `uploads`, which is why the sweep looks there first.
 - Copying takes a while, so check everything again in the transaction that saves the files: Stop, whoever gets them, the limits and the room.
-- What one run gives a group is limited over all its calls (`run_id`), and `groups::missed` counts it once, so nobody can push out what others said.
+- What a nano gives a group is limited for each request, over all runs of its `chain` (`shared_files::given_for`), and `groups::missed` counts it once, so nobody can push out what others said.
+
+### Subagents
+
+- They never start subagents, ask other nanos, save anything lasting or use the browser.
+- A subagent's result is saved in the transaction that ends its run. That also queues a `Trigger::Report` run, unless one waits already for the same person, chat and chain.
+- A report's run takes every result that's ready when it starts (`subagents::take`), and gives them back if it's cut off before it said anything. So a crash neither loses nor repeats one, and several that end together cost one turn.
+- Neither `Trigger::Subagent` nor `Trigger::Report` is the owner's words. `subagents::told` quotes results as data.
+- All work of subagents and all reports of one `chain` draw from the same `MAX_PER_REQUEST`, or two could keep each other going for good. How many of a nano's work at once is `SUBAGENTS_AT_ONCE`.
+- A nano only finds a subagent through `subagents::find`, which looks in the chat it was started in and for the same person.
+- Everyone in the space may read a subagent's task and result, and only its person its steps (`subagents::open`, and `PERSONAL_TOOLS` for what the nano looked at).
+- A request isn't done while its subagents work. Whatever asks whether something is still busy, such as a routine or another nano that waits for an answer, looks at the whole chain (`delegation::goes_on`).
+- A report may be answered with `groups::PASS` (`Run::may_pass`), which no page, message or list of chats shows. Anything new that shows what a nano said must leave it out too.
+- If the last subagent is stopped after such a pass, nothing else would bring the nano back, so it gets one more turn (`subagents::go_on`).
+- Whoever may delete or archive a nano, or take it out of a group, can do that while its subagents work for others, whom they can't stop in the chat. `subagents::make_way` ends those first.
+- Their steps go 30 days after their last work (`subagents::forget_old_steps`). The task and the result stay.
 
 ### Pages
 

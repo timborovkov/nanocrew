@@ -318,7 +318,7 @@ async fn a_long_page_is_read_in_parts(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn helpers_use_the_web_only_where_nothing_asks(app: Application) -> laravel::Result<()> {
+async fn subagents_use_the_web_only_where_nothing_asks(app: Application) -> laravel::Result<()> {
     let _sandbox = app.swap(Sandbox::fake_with_browser());
 
     for (mode, sent) in [
@@ -330,10 +330,11 @@ async fn helpers_use_the_web_only_where_nothing_asks(app: Application) -> larave
         let http = client::fake().with(KEENABLE, found());
         let _fake = NanoAgent::fake()
             .script([
-                Reply::call("split_off", json!({ "parts": [{ "name": "One", "task": "Search" }] })),
+                Reply::call("start_subagent", json!({ "name": "One", "task": "Search" })),
                 Reply::text("Done."),
             ])
-            .script([search("oats"), Reply::text("Tried.")]);
+            .script([search("oats"), Reply::text("Tried.")])
+            .reply("It tried.");
 
         runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Go").await?;
         settle(&nano).await?;
@@ -347,14 +348,15 @@ async fn helpers_use_the_web_only_where_nothing_asks(app: Application) -> larave
     let http = client::fake().with("*", html("Hello"));
     let _fake = NanoAgent::fake()
         .script([
-            Reply::call("split_off", json!({ "parts": [{ "name": "One", "task": "Read" }] })),
+            Reply::call("start_subagent", json!({ "name": "One", "task": "Read" })),
             Reply::text("Done."),
         ])
         .script([
             fetch("https://oats.test"),
             fetch("https://careful.test"),
             Reply::text("Tried."),
-        ]);
+        ])
+        .reply("It tried.");
 
     runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Go").await?;
     settle(&nano).await?;
@@ -1037,14 +1039,15 @@ async fn a_question_says_who_else_may_get_the_address(app: Application) -> larav
 /// Said to a nano that may not read pages, so its owner can hear what to change.
 const HELD_BACK: &str = "choose another mode";
 
-/// Have a helper of the nano try to read a page.
+/// Have a subagent of the nano try to read a page.
 async fn help(nano: &Nano) -> laravel::Result<()> {
     let _fake = NanoAgent::fake()
         .script([
-            Reply::call("split_off", json!({ "parts": [{ "name": "One", "task": "Read" }] })),
+            Reply::call("start_subagent", json!({ "name": "One", "task": "Read" })),
             Reply::text("Done."),
         ])
-        .script([fetch("https://oats.test/helped"), Reply::text("Tried.")]);
+        .script([fetch("https://oats.test/helped"), Reply::text("Tried.")])
+        .reply("It tried.");
     runs::enqueue(nano, owner(nano).await?, Trigger::Message, "Go").await?;
 
     settle(nano).await
@@ -1100,7 +1103,7 @@ async fn an_offline_nano_reads_a_page_its_owner_says_yes_to(app: Application) ->
     let waiting = work(&nano, vec![fetch("https://oats.test/a")]).await?;
     assert_eq!(waiting["cards"][0]["questions"][0]["tool"], "fetch_page", "{waiting}");
     http.assert_sent_count(0);
-    // Nobody can ask for a helper, so it doesn't get to...
+    // Nobody can ask for a subagent, so it doesn't get to...
     let _fake = NanoAgent::fake().script([Reply::text("OK.")]);
     assert!(answer(&waiting).await?.contains("They keep for a year."));
     http.assert_sent_count(1);

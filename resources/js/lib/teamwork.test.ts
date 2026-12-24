@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
-import { approvalNote, exchangeIn, helpersOf, waitingText } from '@/lib/teamwork';
-import type { Entry, Exchange, Helper, ToolUse } from '@/lib/types';
+import { approvalNote, exchangeIn, waitingText } from '@/lib/teamwork';
+import type { Entry, Exchange, ToolUse } from '@/lib/types';
 
 const exchange: Exchange = {
     id: 5,
@@ -37,16 +37,6 @@ const said = (trigger: 'request' | 'answer' | 'message', by: 'user' | 'assistant
     exchange_id: trigger === 'message' ? null : 5,
     files: [],
     reply_to: null,
-});
-
-const helper = (id: number, run_id: number, call_id = 'call-1'): Helper => ({
-    id,
-    run_id,
-    call_id,
-    name: 'One',
-    task: 'Do one',
-    status: 'done',
-    result: null,
 });
 
 test('each side of an exchange names the other nano', () => {
@@ -85,15 +75,6 @@ test('each side of an exchange names the other nano', () => {
     expect(part(said('request', 'assistant'))).toBeUndefined();
     expect(part(said('message', 'user'))).toBeUndefined();
     expect(part({ kind: 'used', ...use('ask_nano', 'None of them has that id.') })).toBeUndefined();
-});
-
-test('a call finds its own helpers', () => {
-    const helpers = [helper(1, 1), helper(2, 2), helper(3, 2), helper(4, 2, 'call-2')];
-    const ids = (call: ToolUse) => helpersOf(call, helpers).map(({ id }) => id);
-
-    expect(ids(use('split_off', { helpers: [{ helper: 1 }] }))).toEqual([1]);
-    expect(ids(use('split_off'))).toEqual([2, 3]);
-    expect(helpersOf(use('split_off'), [])).toEqual([]);
 });
 
 test('a card says who it is for and where', () => {

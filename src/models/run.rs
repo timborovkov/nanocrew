@@ -215,6 +215,10 @@ pub enum Trigger {
     Answer,
     /// One of the nano's routines. Nobody may be watching.
     Routine,
+    /// The nano gave one of its subagents something to do.
+    Subagent,
+    /// Subagents have ended, and the nano reads what came of it.
+    Report,
 }
 
 impl Trigger {
@@ -223,7 +227,7 @@ impl Trigger {
     pub fn is_owner(self) -> bool {
         match self {
             Self::Message | Self::Group => true,
-            Self::Recovery | Self::Request | Self::Answer | Self::Routine => false,
+            Self::Recovery | Self::Request | Self::Answer | Self::Routine | Self::Subagent | Self::Report => false,
         }
     }
 
@@ -231,7 +235,14 @@ impl Trigger {
     /// depends on who sent it, say so with `marks::give` instead.
     pub fn brings_outside(self) -> bool {
         match self {
-            Self::Message | Self::Recovery | Self::Group | Self::Request | Self::Answer | Self::Routine => false,
+            Self::Message
+            | Self::Recovery
+            | Self::Group
+            | Self::Request
+            | Self::Answer
+            | Self::Routine
+            | Self::Subagent
+            | Self::Report => false,
         }
     }
 }

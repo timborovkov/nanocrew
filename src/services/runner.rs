@@ -10,6 +10,7 @@ use tokio::sync::Notify;
 
 use crate::actions::transcripts::Draft;
 use crate::actions::{runs, usage};
+use crate::config::services::WorkConfig;
 use crate::models::{ChatId, Nano, Person, Run, RunStatus};
 use crate::services::feed::{Audience, Feed, FeedEvent};
 use crate::services::sandbox::Halt;
@@ -54,6 +55,11 @@ struct Lanes {
 impl Lanes {
     fn is_free(&self) -> bool {
         !self.held && self.busy.is_empty()
+    }
+
+    /// How many subagents are at work.
+    fn subagents(&self) -> usize {
+        self.busy.keys().filter(|lane| **lane != Lane::Nano).count()
     }
 }
 
@@ -173,6 +179,8 @@ impl Runner {
     }
 
     fn reserve_lane(&self, nano_id: u64, lane: Lane) -> Option<Worker> {
+        let at_once = laravel::config().section::<WorkConfig>().subagents_at_once.max(1);
+
         self.with(nano_id, |lanes| {
             if lanes.held {
                 return false;
@@ -183,11 +191,14 @@ impl Runner {
                 return false;
             }
 
-            if !lanes.closed {
-                lanes.busy.insert(lane, Active::default());
+            // The next one starts once one of these is done...
+            if lanes.closed || lane != Lane::Nano && lanes.subagents() >= at_once {
+                return false;
             }
 
-            !lanes.closed
+            lanes.busy.insert(lane, Active::default());
+
+            true
         })
         .then(|| self.worker(nano_id, Some(lane)))
     }
@@ -230,6 +241,15 @@ impl Runner {
     /// Whether the nano or any of its subagents is at work, or something holds it.
     pub fn is_active(&self, nano_id: u64) -> bool {
         self.with(nano_id, |lanes| !lanes.is_free())
+    }
+
+    /// Whether one of these subagents is at work. Its run is over a moment before this is.
+    pub fn has_at_work(&self, nano_id: u64, subagent_ids: &[u64]) -> bool {
+        self.with(nano_id, |lanes| {
+            subagent_ids
+                .iter()
+                .any(|id| lanes.busy.contains_key(&Lane::Subagent(*id)))
+        })
     }
 
     /// Whether something other than its runs holds a nano, such as its owner using its browser.
@@ -398,6 +418,11 @@ impl Worker {
             });
 
             if self.finished {
+                // Others may have waited for their turn...
+                if lane != Lane::Nano {
+                    self.runner.wake_subagents(self.nano_id).await?;
+                }
+
                 return Ok(());
             }
         }
@@ -443,16 +468,15 @@ impl Progress {
 
         self.save_draft(draft.clone());
 
-        // Its words aren't the chat's...
-        if self.lane != Lane::Nano {
-            return;
-        }
-
         self.feed.publish(
             Audience::Space(self.nano.space_id),
             FeedEvent::Draft {
                 nano_id: self.nano.id,
                 group_id: self.group_id,
+                subagent_id: match self.lane {
+                    Lane::Nano => None,
+                    Lane::Subagent(id) => Some(id),
+                },
                 draft,
             },
         );

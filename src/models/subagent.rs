@@ -1,7 +1,16 @@
+use laravel::ai;
+use laravel::db::Json;
 use laravel::model::model;
+use laravel::prelude::*;
 use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
 
-/// A copy of a nano that works on one task by itself, in a conversation of its own.
+use crate::actions::marks::Mark;
+
+/// A copy of a nano that works on one task by itself, in a conversation of its own. The nano goes on
+/// meanwhile, and gets a report when it's done.
+///
+/// It stays with the chat it was started in, and with whoever that work was for.
 #[model]
 pub struct Subagent {
     pub id: u64,
@@ -10,9 +19,58 @@ pub struct Subagent {
     pub user_id: u64,
     /// The group whose chat it was started in, or None for the nano's own chat.
     pub group_id: Option<u64>,
+    /// The other nano's request that it helps with.
+    pub exchange_id: Option<u64>,
+    /// The run that started it, and the call.
+    pub run_id: Option<u64>,
+    #[default]
+    pub call_id: String,
+    /// The request its latest work is part of. See `Run`.
+    #[default]
+    pub chain: String,
     #[serde(skip)]
     pub conversation_id: String,
     pub name: String,
+    #[default]
+    pub kind: SubagentKind,
+    #[default]
+    pub task: String,
+    /// How its latest work ended. None while there's more to do.
+    pub outcome: Option<Outcome>,
+    /// What it said at the end. That goes on for as long as its nano hasn't read the earlier part.
+    pub result: Option<String>,
+    /// Why it failed, which is only for whoever it worked for.
+    pub error: Option<String>,
+    /// What its words may repeat from outside.
+    #[serde(skip)]
+    pub mark: Option<Json<Mark>>,
+    /// The run in which its nano read how it ended.
+    pub reported_in: Option<u64>,
+    /// Its end wakes nobody, because someone stopped it. The nano reads about it with its next turn.
+    #[default]
+    pub quiet: bool,
+    /// When it began on what it does now, or last did.
+    pub began_at: Option<Timestamp>,
+    pub ended_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// What a subagent is made for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentKind {
+    /// Any task, with the nano's own model.
+    #[default]
+    General,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Done,
+    /// It used all its steps, or its answer was cut off.
+    Unfinished,
+    Failed,
+    Stopped,
 }

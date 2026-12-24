@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, group_chats, groups, memories, nano_choices, routine_cards, routine_runs, routines, runs};
+use app::actions::{
+    chats, group_chats, groups, memories, nano_choices, routine_cards, routine_runs, routines, runs, subagents,
+};
 use app::ai::{MAX_STEPS, NanoAgent};
 use app::models::{
     Exchange, ExchangeStatus, GroupMessage, MessageRequest, ModelConnection, Nano, Provider, PushMessage, Run,
@@ -12,7 +14,7 @@ use app::models::{
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, owner, space_of};
+use app::testing::{hand_off, join, owner, space_of};
 use laravel::ai::{Agent, AgentFake, Reply, Usage};
 use laravel::db;
 use laravel::http::client::{self, Request};
@@ -1170,7 +1172,7 @@ async fn the_note_for_the_owner_never_goes_to_the_asker(app: Application) -> lar
 }
 
 #[laravel::test]
-async fn a_helper_at_its_limit_is_unfinished(app: Application) -> laravel::Result<()> {
+async fn a_subagent_at_its_limit_is_unfinished(app: Application) -> laravel::Result<()> {
     let steps = |last: Vec<Value>| {
         let mut steps: Vec<_> = (1..MAX_STEPS).map(calls_ls).collect();
         steps.push(last);
@@ -1192,33 +1194,33 @@ async fn a_helper_at_its_limit_is_unfinished(app: Application) -> laravel::Resul
         connect(&user, &nano).await?;
         app.swap(Sandbox::fake());
         let asked = work.len();
-        let split = json!({ "parts": [{ "name": "files", "task": "Sort the files" }] });
-        let mut answers = vec![calls(0, "split_off", &split)];
-        answers.extend(work);
-        answers.push(says("My helper worked on it."));
+        let mut answers = work;
+        answers.push(says("My subagent worked on it."));
         let (_provider, requests) = provider(answers);
 
-        runs::enqueue(&nano, owner(&nano).await?, Trigger::Message, "Sort my files").await?;
+        let started = hand_off(&nano, "files", "Sort the files").await?;
         settle(&nano).await?;
 
         // The owner sees it, and so does the nano...
-        let shown = chat(&nano).await?;
-        assert_eq!(shown["helpers"][0]["status"], json!(status));
-        let found = shown["helpers"][0]["result"].as_str().expect("a result");
+        let shown = subagents::open(started.id, &[nano.id], None, &user).await?;
+        let shown = serde_json::to_value(shown)?;
+        assert_eq!(shown["state"], json!(status));
+        let found = shown["result"].as_str().expect("a result");
         assert!(found.contains(result), "{found}");
         let requests = requests.lock().expect("lock").clone();
-        assert_eq!(requests.len(), asked + 2);
-        let read = requests[asked + 1]["messages"].to_string();
-        assert!(read.contains(&format!("\\\"status\\\":\\\"{status}\\\"")), "{read}");
+        assert_eq!(requests.len(), asked + 1);
+        let read = requests[asked]["messages"].to_string();
+        assert!(read.contains(result), "{read}");
+        assert_eq!(read.contains("reached the limit"), status == "unfinished", "{read}");
 
         if asked == MAX_STEPS {
-            let messages = requests[asked]["messages"].as_array().expect("messages");
+            let messages = requests[asked - 1]["messages"].as_array().expect("messages");
             let note = messages.last().expect("a message").to_string();
             assert!(note.contains("The nano that gave you this work"), "{note}");
             assert_is_for_a_nano(&note);
             // Its provider only keeps the start of its conversation where it's marked...
-            assert!(requests[asked].to_string().contains("cache_control"));
-            assert_eq!(requests[asked]["tool_choice"], requests[asked - 1]["tool_choice"]);
+            assert!(requests[asked - 1].to_string().contains("cache_control"));
+            assert_eq!(requests[asked - 1]["tool_choice"], requests[asked - 2]["tool_choice"]);
         }
     }
 

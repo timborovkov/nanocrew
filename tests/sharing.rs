@@ -428,11 +428,12 @@ async fn only_a_nano_that_is_still_there_gives_a_group_files(app: Application) -
     Ok(())
 }
 
-/// A nano in the middle of a turn in a group, as it is there.
+/// A nano in the middle of a turn in a group, as it is there. Each is for a request of its own.
 async fn at_work_in(group: &Group, nano: &Nano) -> laravel::Result<(Nano, Run)> {
     let mut run = running(nano, Trigger::Group).await?;
     update!(run {
-        group_id: Some(group.id)
+        group_id: Some(group.id),
+        chain: format!("request {}", run.id)
     })
     .await?;
 

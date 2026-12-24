@@ -6,7 +6,7 @@ use crate::actions::backup_schedules::PAGE as BACKUPS;
 use crate::actions::delegation::Errand;
 use crate::actions::messaging::{self, answers, asked};
 use crate::actions::telegram::{accounts, cards, replies};
-use crate::actions::{delegation, nano_choices, previews, push};
+use crate::actions::{delegation, nano_choices, previews, push, subagents};
 use crate::models::{
     ChatId, Group, GroupMessage, Nano, Notify, Person, Routine, Run, RunStatus, TelegramAccount, Trigger, User,
 };
@@ -128,6 +128,11 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
         (error, None)
     };
     let first = delegation::beginning(run).await?;
+    let speaker = match status {
+        RunStatus::Completed => subagents::speaker(run).await?,
+        _ => None,
+    };
+    let run = speaker.as_ref().unwrap_or(run);
 
     match run.group_id {
         Some(group_id) => group_done(&first, group_id, nano, account, failure).await,

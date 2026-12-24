@@ -50,7 +50,7 @@ pub struct Gate {
     /// because the rules may change while it works.
     visited: Arc<Mutex<HashSet<Site>>>,
     run_id: Option<u64>,
-    /// Whether it's a helper's, which can't ask anyone.
+    /// Whether it's a subagent's, which can't ask anyone.
     apart: bool,
 }
 
@@ -68,7 +68,7 @@ impl Gate {
         }
     }
 
-    /// For a helper of the same run. Nothing that's said about the nano's own calls counts for it.
+    /// For a subagent, which can't ask.
     pub fn apart(&self) -> Self {
         Self {
             run_id: self.run_id,
@@ -597,7 +597,7 @@ const ANOTHER_PAGE: &str = "The browser isn't on the same page as when you asked
 const ASK_AGAIN: &str = "Your owner wants to be asked about this. Try it again.";
 
 const NOBODY_TO_ASK: &str =
-    "Your owner wants to be asked about this, and a helper can't ask. Leave it out, and say so in your answer.";
+    "Your owner wants to be asked about this, and a subagent can't ask. Leave it out, and say so in your answer.";
 
 /// Said about every call in a step when some have no ID, or share one. An answer to one of those could
 /// count for another.
