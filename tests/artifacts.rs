@@ -325,7 +325,7 @@ async fn an_older_version_comes_back_where_it_was_open(app: Application) -> lara
         .acting_as(&user)
         .json(json!({ "revision": 1, "beside": true }))
         .await
-        .assert_redirect_to(&format!("/nanos/{}?artifact={}", nano.id, page.id));
+        .assert_redirect_to(format!("/nanos/{}?artifact={}", nano.id, page.id));
     let restored = latest(&page).await?;
     assert_eq!((restored.number, restored.restored_from), (3, Some(1)));
     assert_eq!(restored.source.as_deref(), Some(CUP));
@@ -334,7 +334,7 @@ async fn an_older_version_comes_back_where_it_was_open(app: Application) -> lara
         .acting_as(&user)
         .json(json!({ "revision": 2 }))
         .await
-        .assert_redirect_to(&format!("/pages/{}", page.id));
+        .assert_redirect_to(format!("/pages/{}", page.id));
 
     Ok(())
 }

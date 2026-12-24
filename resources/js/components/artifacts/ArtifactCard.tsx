@@ -1,5 +1,6 @@
 import { usePage } from '@inertiajs/react';
 import { FileChartColumnIcon } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 
 import ArtifactLink from '@/components/artifacts/ArtifactLink';
 import { KIND_ICONS } from '@/components/artifacts/kindIcon';
@@ -32,12 +33,39 @@ interface Around extends SharedProps {
     artifact?: Opened | null;
 }
 
+/** The link is gone while its artifact is open, so whoever pressed it gets it back afterwards. */
+function useWayBack(isOpen: boolean) {
+    const link = useRef<HTMLAnchorElement>(null);
+    const wasPressed = useRef(false);
+
+    useEffect(() => {
+        if (isOpen || !wasPressed.current) {
+            return;
+        }
+
+        wasPressed.current = false;
+
+        // Someone who has moved on to something else stays there...
+        if (document.activeElement === document.body) {
+            link.current?.focus();
+        }
+    }, [isOpen]);
+
+    return {
+        ref: link,
+        onClick: () => {
+            wasPressed.current = true;
+        },
+    };
+}
+
 /** Something a nano made, in the chat, always as it is now. */
 export default function ArtifactCard({ id, made }: Props) {
     const { pages, isShared, page: alone, artifact } = usePage<Around>().props;
     const page = pages?.find((one) => one.id === id);
     // It's right beside the chat then, so there's no need for it twice...
     const isOpen = (artifact?.page ?? alone)?.id === id;
+    const opens = useWayBack(isOpen);
 
     if (!page) {
         return <ToolLine icon={FileChartColumnIcon} title="This was deleted." />;
@@ -53,6 +81,7 @@ export default function ArtifactCard({ id, made }: Props) {
                 status={
                     !isOpen && (
                         <ArtifactLink
+                            {...opens}
                             id={id}
                             aria-label={`Open ${title}`}
                             className="rounded-sm text-link underline underline-offset-3 outline-none hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring"
@@ -72,6 +101,7 @@ export default function ArtifactCard({ id, made }: Props) {
             actions={
                 !isOpen && (
                     <ArtifactLink
+                        {...opens}
                         id={id}
                         aria-label={`Open ${title}`}
                         className={buttonVariants({ variant: 'secondary', size: 'sm' })}
