@@ -5,7 +5,7 @@ use laravel::model::{create, update};
 use laravel::prelude::Inject;
 use laravel::time::Timestamp;
 
-use crate::actions::{delegation, groups, helpers, routine_runs, routines, runs, steering, uploads, waiting};
+use crate::actions::{delegation, groups, helpers, routine_runs, routines, runs, steering, tasks, uploads, waiting};
 use crate::models::{Color, Computer, Memory, Nano, Person, Run, RunStatus, UsageRecord, User};
 use crate::services::sandbox::Sandbox;
 
@@ -212,7 +212,7 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
 
     let nano_id = nano.id;
 
-    let name = nano.sandbox.clone();
+    let (name, space_id) = (nano.sandbox.clone(), nano.space_id);
 
     let deleted = db::transaction(async |_tx| {
         if keep_memory {
@@ -231,6 +231,7 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
         let aftermath = delegation::leave(&nano, "deleted").await?;
 
         groups::leave_all(&nano).await?;
+        tasks::lose(&nano).await?;
         groups::forget_conversation(&nano.conversation_id).await?;
         nano.delete().await?;
 
@@ -244,6 +245,7 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
     }
 
     deleted?.carry_out().await?;
+    tasks::announce(space_id).await?;
 
     // Afterwards, so a file sent meanwhile has no nano to belong to and cleans up after itself...
     uploads::remove_all(nano_id).await

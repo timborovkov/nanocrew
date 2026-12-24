@@ -10,11 +10,11 @@ use crate::http::handlers::{
     connections, feed, files, group_files, group_messages, group_stops, groups, images, invited_accounts, invites,
     joins, list_exports, list_imports, lists, memories, messages, model_choices, model_connections, nanos,
     notifications, old_files, open_spaces, page_links, page_records, page_versions, pages, place_computers,
-    place_files, place_keys, place_tests, push_subscriptions, registrations, restored_records, routine_github,
-    routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings, sessions,
-    settings, shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites,
-    space_members, spaces, starter_skills, stops, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads,
-    usage, vouches, watches,
+    place_files, place_keys, place_tests, push_subscriptions, registrations, restored_records, restored_tasks,
+    routine_github, routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings,
+    sessions, settings, shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
+    space_invites, space_members, spaces, starter_skills, stops, task_comments, tasks, telegram_accounts,
+    telegram_bots, telegram_codes, timezones, uploads, usage, vouches, watches,
 };
 use crate::http::middleware::{limit_pictures, limit_visits, refuse_nanos_browser};
 use crate::services::chatgpt::CALLBACK_PATH;
@@ -124,6 +124,18 @@ pub fn routes(route: &mut Router) {
                     restored_records::store_all,
                 );
                 route.delete("/lists/{list}/imports/{import}", list_imports::destroy);
+            });
+
+        route.get("/spaces/{space}/tasks", tasks::index);
+        route
+            .middleware(Throttle::per_minute(120).bucket("tasks"))
+            .group(|route| {
+                route.post("/spaces/{space}/tasks", tasks::store);
+                route.patch("/tasks/{task}", tasks::update);
+                route.delete("/tasks/{task}", tasks::destroy);
+                route.post("/tasks/{task}/restore", restored_tasks::store);
+                route.post("/tasks/{task}/comments", task_comments::store);
+                route.delete("/comments/{task_comment}", task_comments::destroy);
             });
 
         route.get("/lists/{list}", lists::show);

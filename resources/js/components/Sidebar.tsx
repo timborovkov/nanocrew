@@ -7,6 +7,7 @@ import {
     PlugIcon,
     PlusIcon,
     SettingsIcon,
+    SquareKanbanIcon,
     UsersIcon,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -68,6 +69,13 @@ export default function Sidebar({ className }: { className?: string }) {
                 </DropdownMenu>
             </header>
             <SpaceMenu />
+            <Link
+                href={`/spaces/${props.space.id}/tasks`}
+                aria-current={path === `/spaces/${props.space.id}/tasks` ? 'page' : undefined}
+                className="mx-2 mb-1 flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 pointer-coarse:min-h-10 text-body outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-accent"
+            >
+                <SquareKanbanIcon className="size-4 text-muted-foreground" /> Tasks
+            </Link>
             <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
                 {props.crew.map((member) => (
                     <li key={member.id}>

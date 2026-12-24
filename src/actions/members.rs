@@ -8,7 +8,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::delegation::{self, Aftermath};
-use crate::actions::{nanos, push, routines, runs, spaces, telegram, uploads};
+use crate::actions::{nanos, push, routines, runs, spaces, tasks, telegram, uploads};
 use crate::models::{
     Group, List, Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User,
 };
@@ -151,6 +151,7 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
             maker_id: heir.id(),
         })
         .await?;
+        tasks::leave(space_id, person, heir).await?;
         SpaceInvite::query()
             .filter(SpaceInvite::space_id.eq(space_id))
             .filter(SpaceInvite::invited_by.eq(person.id()))
@@ -172,6 +173,7 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
 
     laravel::resolve::<Feed>().await?.moved(person);
     settle(space_id, &nanos, aftermath).await?;
+    tasks::announce(space_id).await?;
 
     Ok(true)
 }

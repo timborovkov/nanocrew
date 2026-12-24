@@ -4,7 +4,7 @@ use app::actions::lists::{self, Entry, NewField};
 use app::actions::nanos::open_conversation;
 use app::actions::routines::{self, Author, Door, Saved};
 use app::actions::transcripts::Transcript;
-use app::actions::{chats, members, memories, nano_choices, runs, spaces};
+use app::actions::{chats, members, memories, nano_choices, runs, spaces, tasks};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, FieldKind, Memory, Nano, NanoChoice, Person, Role, Routine, Run, RunStatus, Space, SpaceMember,
@@ -440,6 +440,10 @@ async fn deleting_a_space_leaves_nothing_behind(app: Application) -> laravel::Re
         values: [("f1".to_owned(), "Dishes".to_owned())].into(),
     };
     lists::save(&list, &ben, vec![entry]).await?.expect("it's fine");
+    let task = tasks::add(nano.space_id, &ben, "Sweep", None, None)
+        .await?
+        .expect("a task");
+    tasks::comment(&task, &ben, "Today.", None).await?.expect("a comment");
     let space = Space::find_or_fail(nano.space_id).await?;
     let url = format!("/spaces/{}", space.id);
     let named = json!({ "name": space.name });
@@ -484,6 +488,9 @@ async fn deleting_a_space_leaves_nothing_behind(app: Application) -> laravel::Re
         ("memories", 0),
         ("lists", 0),
         ("records", 0),
+        ("tasks", 0),
+        ("task_comments", 0),
+        ("task_changes", 0),
         ("routines", 0),
         ("runs", 0),
         ("agent_conversation_messages", 0),

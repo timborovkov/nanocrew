@@ -25,6 +25,7 @@ pub mod screenshot;
 pub mod search_setting;
 pub mod skill;
 pub mod space;
+pub mod task;
 pub mod telegram;
 pub mod timer;
 pub mod upload;
@@ -59,6 +60,9 @@ pub use screenshot::Screenshot;
 pub use search_setting::{SearchService, SearchSetting};
 pub use skill::{Skill, SkillFile, SkillPolicy};
 pub use space::{Role, Space, SpaceInvite, SpaceInvitePolicy, SpaceMember, SpaceMemberPolicy, SpacePolicy};
+pub use task::{
+    Byline, NanoName, Task, TaskChange, TaskComment, TaskCommentPolicy, TaskPart, TaskPolicy, TaskPriority, TaskStatus,
+};
 pub use telegram::{TelegramAccount, TelegramBot, TelegramBotPolicy, TelegramCard, TelegramCode, TelegramOutgoing};
 pub use timer::{MAX_TIMERS, Timer, Timers, Whens};
 pub use upload::{SharedFile, Upload};
