@@ -287,7 +287,10 @@ pub async fn connect(
             Ok(prepared) => prepared,
             Err(reason) => return refuse(reason),
         };
-        save_key(key, setup, owner, login, sandbox, client).await?;
+        login
+            .transaction(async || write_key(&key, setup.clone(), owner).await)
+            .await?;
+        use_key(key, setup, sandbox, client);
 
         return Ok(Ok(()));
     }
@@ -321,6 +324,7 @@ pub async fn connect(
             Err(reason) => return refuse(reason),
         };
 
+        // The last time, because after this it can't go back...
         login.ensure().await?;
         stop_all(place, sandbox).await?;
         sandbox.forget_all(place).await?;
@@ -332,7 +336,10 @@ pub async fn connect(
             }
         }
 
-        save_key(key, setup, owner, login, sandbox, client).await.map(Ok)
+        write_key(&key, setup.clone(), owner).await?;
+        use_key(key, setup, sandbox, client);
+
+        Ok(Ok(()))
     })
     .await
 }
@@ -377,42 +384,33 @@ fn left_behind(place: Place, Left { computers, others }: &Left) -> String {
 }
 
 /// `setup` is what its provider still has to finish.
-async fn save_key(
-    key: Key,
-    setup: Option<String>,
-    owner: &User,
-    login: &Login,
-    sandbox: &Sandbox,
-    client: &Client,
-) -> laravel::Result<()> {
+async fn write_key(key: &Key, setup: Option<String>, owner: &User) -> laravel::Result<()> {
     let encrypted_key = crypt::encrypt_string(&key.secret)?;
     let key_hint = (key.secret.len() >= MIN_HINTED_KEY).then(|| key.secret[key.secret.len() - 4..].to_owned());
 
-    login
-        .transaction(async || {
-            ComputerPlace::update_or_create(
-                ComputerPlace::place.eq(key.place),
-                create!(ComputerPlace {
-                    encrypted_key: Some(encrypted_key),
-                    key_hint: key_hint,
-                    account: Some(key.account.clone()),
-                    setup: setup.clone(),
-                    setup_problem: None,
-                    set_up_by: Some(owner.id),
-                    ..
-                }),
-            )
-            .await
-        })
-        .await?;
+    ComputerPlace::update_or_create(
+        ComputerPlace::place.eq(key.place),
+        create!(ComputerPlace {
+            encrypted_key: Some(encrypted_key),
+            key_hint: key_hint,
+            account: Some(key.account.clone()),
+            setup: setup,
+            setup_problem: None,
+            set_up_by: Some(owner.id),
+            ..
+        }),
+    )
+    .await?;
 
+    Ok(())
+}
+
+fn use_key(key: Key, setup: Option<String>, sandbox: &Sandbox, client: &Client) {
     if setup.is_some() {
         sandbox.block(key.place, SETTING_UP);
     } else {
         sandbox.connect(key, client.clone());
     }
-
-    Ok(())
 }
 
 /// See how far places are that weren't ready when they were connected.

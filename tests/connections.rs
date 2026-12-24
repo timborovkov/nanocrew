@@ -13,8 +13,8 @@ use app::actions::webhooks::Sent;
 use app::actions::{approvals, chats, connections, groups, runs, tool_places, unread_tools};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, Effect, McpServer, McpTool, Nano, NanoChoice, OnBehalf, Person, Review, Routine,
-    RuleKind, Run, RunStatus, SignIn, Space, SpaceInvite, SpaceMember, ToolRule, Trigger, User, When,
+    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, Nano, NanoChoice, OnBehalf, Person, Review,
+    Routine, RuleKind, Run, RunStatus, SignIn, Space, SpaceInvite, SpaceMember, ToolRule, Trigger, User, When,
 };
 use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::mcp::{Failure, MAX_TOOLS};
@@ -24,7 +24,7 @@ use app::testing::{owner, space_of};
 use laravel::ai::{self, Agent, Reply};
 use laravel::db;
 use laravel::http::client;
-use laravel::model::update;
+use laravel::model::{create, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
@@ -1705,6 +1705,19 @@ async fn someone_signs_in_to_a_server(app: Application) -> laravel::Result<()> {
     come_back(&app, &stranger, saved_state.clone(), &back).await;
     come_back(&app, &user, saved_state.clone(), "code=abc&state=made-up").await;
     come_back(&app, &user, Value::Null, &back).await;
+    // The session goes on when someone logs out elsewhere, but as another device...
+    let device = create!(Device {
+        user_id: user.id,
+        token_hash: "new",
+        user_agent: "Firefox",
+        remember_hash: None,
+        last_seen_at: laravel::now().timestamp(),
+    })
+    .await?;
+    app.get(format!("/settings/connections/callback?{back}"))
+        .acting_as(&user)
+        .with_session(json!({ "connection_sign_in": saved_state.clone(), "device": device.id }))
+        .await;
     assert!(server.requests("/token").is_empty());
 
     come_back(&app, &user, saved_state, &back)

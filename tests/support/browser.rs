@@ -127,6 +127,25 @@ impl<'a> Browser<'a> {
 
     /// Send a request for real, without its body. Returns once the server waits for that.
     pub async fn begin(&self, method: &str, url: &str, body: &Value) -> Unfinished {
+        let body = body.to_string();
+        let length = format!("Content-Length: {}", body.len());
+
+        self.begin_with(method, url, &length, body).await
+    }
+
+    /// Send all of it, except for its end.
+    pub async fn begin_without_end(&self, method: &str, url: &str, body: &Value) -> Unfinished {
+        let body = body.to_string();
+        let mut request = self
+            .begin_with(method, url, "Transfer-Encoding: chunked", "0\r\n\r\n".into())
+            .await;
+        let piece = format!("{:x}\r\n{body}\r\n", body.len());
+        request.server.write_all(piece.as_bytes()).await.expect("the body");
+
+        request
+    }
+
+    async fn begin_with(&self, method: &str, url: &str, length: &str, body: String) -> Unfinished {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
         let mut server = TcpStream::connect(listener.local_addr().expect("an address"))
             .await
@@ -140,12 +159,10 @@ impl<'a> Browser<'a> {
             .filter(|(name, _)| self.cookies.contains_key(*name))
             .map(|(_, raw)| raw.as_str())
             .collect();
-        let body = body.to_string();
         let head = format!(
             "{method} {url} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nExpect: 100-continue\r\n\
-             Accept: application/json\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+             Accept: application/json\r\nContent-Type: application/json\r\n{length}\r\n\
              Sec-Fetch-Site: same-origin\r\nUser-Agent: {}\r\nCookie: {}\r\n\r\n",
-            body.len(),
             self.agent,
             cookies.join("; "),
         );

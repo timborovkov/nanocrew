@@ -135,6 +135,10 @@ impl Login {
         Self { device_id: None }
     }
 
+    pub const fn device_id(&self) -> Option<u64> {
+        self.device_id
+    }
+
     pub async fn counts(&self) -> laravel::Result<bool> {
         match self.device_id {
             Some(id) => Device::query().filter(Device::id.eq(id)).exists().await,
@@ -452,8 +456,10 @@ pub async fn end_others(
         })
         .await;
 
+    // Unless someone else ended this one just now, which still counts...
     if ended.is_err()
         && let Some(cookie) = &cookie
+        && Login::of(session).counts().await?
     {
         cache::forget(cookie).await?;
     }

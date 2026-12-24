@@ -1,7 +1,9 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::session::Session;
 
 use super::skills::{refuse, saved};
+use crate::actions::devices::Login;
 use crate::actions::skill_imports::{self, Looked};
 use crate::actions::skills::{self, Author, Source};
 use crate::actions::spaces;
@@ -63,6 +65,7 @@ async fn look(address: String, folder: Option<String>) -> laravel::Result<Option
 /// Add a skill exactly as its owner saw it.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     Valid(input): Valid<NewImport>,
 ) -> laravel::Result<Redirect> {
     let source = Source {
@@ -78,6 +81,9 @@ pub async fn store(
     if preview.fingerprint != input.seen {
         return Err(refuse("seen", NOT_WHAT_YOU_SAW));
     }
+
+    // GitHub can take a while, and they may have been logged out meanwhile...
+    Login::of(&session).ensure().await?;
 
     let skill = saved(
         skills::add(

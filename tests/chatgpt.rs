@@ -3,11 +3,11 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{chatgpt, chats};
-use app::models::{ModelConnection, Nano, User};
+use app::models::{Device, ModelConnection, Nano, User};
 use app::services::runner::Runner;
 use laravel::http::client;
 use laravel::http::client::reqwest::Url;
-use laravel::model::update;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -649,6 +649,49 @@ async fn a_refused_token_is_renewed_once(app: Application) -> laravel::Result<()
 
     assert!(error.contains("Sign in again"), "{error}");
     assert!(!ModelConnection::find_or_fail(connection.id).await?.checked);
+
+    Ok(())
+}
+
+/// Whoever was logged out since may have begun it, with an account of their own.
+#[laravel::test]
+async fn only_the_login_that_began_a_sign_in_ends_it(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut devices = Vec::new();
+
+    for name in ["here", "there"] {
+        let device = create!(Device {
+            user_id: user.id,
+            token_hash: name,
+            user_agent: name,
+            remember_hash: None,
+            last_seen_at: laravel::now().timestamp(),
+        })
+        .await?;
+        devices.push(json!({ "device": device.id }));
+    }
+
+    let begun = app
+        .get("/settings/chatgpt/sign-in")
+        .header("host", "localhost:8000")
+        .acting_as(&user)
+        .with_session(devices[1].clone())
+        .await;
+    let started = Started {
+        asked: Url::parse(begun.header("location").expect("a redirect"))?,
+    };
+    let http = openai(tokens(&started.id_token("me"), "1", 3600));
+
+    for (device, saved) in [(&devices[0], 0), (&devices[1], 1)] {
+        app.get(started.answer())
+            .header("host", "localhost:8000")
+            .acting_as(&user)
+            .with_session(device.clone())
+            .await
+            .assert_redirect();
+        assert_eq!(ModelConnection::query().count().await?, saved);
+        assert_eq!(http.sent().is_empty(), saved == 0);
+    }
 
     Ok(())
 }

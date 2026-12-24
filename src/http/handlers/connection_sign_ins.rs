@@ -102,19 +102,26 @@ pub async fn show(
         Purpose::Add { name, nano_ids } => {
             // Kept even if this fails, so nobody has to sign in twice...
             let secret = sign_ins::write_grant(&grant)?;
-            let opened = connections::connect(user.id, &address, &Credential::Bearer(grant.access_token)).await?;
+            let opened =
+                connections::connect(user.id, &address, &Credential::Bearer(grant.access_token.clone())).await?;
             let new = NewServer {
                 name,
                 kind: ServerKind::Mcp,
-                address,
+                address: address.clone(),
                 description_address: None,
                 sign_in: SignIn::Oauth,
                 header_name: None,
                 secret: Some(secret),
                 nano_ids,
             };
-            let server =
-                connections::add(&user, &Login::of(&session), new, opened.as_ref().map_err(Clone::clone)).await?;
+            let added = connections::add(&user, &Login::of(&session), new, opened.as_ref().map_err(Clone::clone)).await;
+
+            // Nothing here remembers it, so it shouldn't stay open there...
+            if added.is_err() {
+                sign_ins::end(grant, address);
+            }
+
+            let server = added?;
 
             Ok(redirect!(pages::show, &server).into_response())
         }

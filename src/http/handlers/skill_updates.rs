@@ -1,7 +1,9 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::session::Session;
 
 use super::skills::{refuse, saved};
+use crate::actions::devices::Login;
 use crate::actions::skill_imports::{self, Looked, Preview, Problem};
 use crate::actions::skills::{self, Author, Contents, Source};
 use crate::models::{Skill, SkillPolicy, User};
@@ -44,7 +46,7 @@ async fn latest(skill: Skill, source: Source) -> laravel::Result<Looked> {
 }
 
 /// Take over the version its owner just saw.
-pub async fn update(skill: Skill, Valid(input): Valid<NewVersion>) -> laravel::Result<Redirect> {
+pub async fn update(skill: Skill, session: Session, Valid(input): Valid<NewVersion>) -> laravel::Result<Redirect> {
     let source = Source {
         revision: input.revision,
         ..source(&skill)?
@@ -57,6 +59,9 @@ pub async fn update(skill: Skill, Valid(input): Valid<NewVersion>) -> laravel::R
     if version.fingerprint != input.seen {
         return Err(refuse("seen", "This isn’t what you looked at. Look at it again first."));
     }
+
+    // GitHub can take a while, and they may have been logged out meanwhile...
+    Login::of(&session).ensure().await?;
 
     saved(
         skills::change(

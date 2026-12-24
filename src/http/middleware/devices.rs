@@ -151,12 +151,11 @@ fn watch_body(request: Request, login: Login) -> (Request, Arc<AtomicBool>) {
         let login = login.clone();
 
         async move {
-            let Some(piece) = body.next().await.transpose()? else {
-                return Ok::<_, BoxError>(None);
-            };
+            let piece = body.next().await.transpose()?;
             let now = laravel::now().timestamp();
 
-            if now > looked_at + LOOK_EVERY {
+            // The end can come long after the rest, and only then does a handler get it...
+            if piece.is_none() || now > looked_at + LOOK_EVERY {
                 if !login.counts().await? {
                     was_cut_off.store(true, Ordering::Relaxed);
 
@@ -166,7 +165,7 @@ fn watch_body(request: Request, login: Login) -> (Request, Arc<AtomicBool>) {
                 looked_at = now;
             }
 
-            Ok(Some((piece, (body, looked_at, was_cut_off))))
+            Ok::<_, BoxError>(piece.map(|piece| (piece, (body, looked_at, was_cut_off))))
         }
     });
     let body = Body::from_stream(pieces);
