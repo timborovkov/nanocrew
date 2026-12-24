@@ -113,12 +113,8 @@ export default function ArtifactCard({ id, made }: Props) {
         >
             <p>
                 {KINDS[page.kind]} ·{' '}
-                {page.shared
-                    ? 'Anyone with the link'
-                    : isShared
-                      ? 'Everyone in this space'
-                      : 'Only you'}{' '}
-                · {isOpen ? 'Open now' : shortTime(page.saved_at)}
+                {page.shared ? 'Public link' : isShared ? 'Everyone in this space' : 'Only you'} ·{' '}
+                {isOpen ? 'Open now' : shortTime(page.saved_at)}
             </p>
             {!isOpen && page.preview && page.preview.length > 0 && (
                 // Only to look at, so nothing in here can be used by itself...
