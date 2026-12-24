@@ -7,8 +7,9 @@ use app::actions::{groups, invites, lists, members, spaces};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, McpServer, Memory, ModelConnection, Nano, Page,
-    PagePicture, PageRevision, Passkey, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run,
-    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, Subagent, TelegramAccount, Trigger, Upload, User,
+    PagePicture, PageRevision, Passkey, Pause, Provider, PushSubscription, QueuedMessage, RecordsPart, RecordsView,
+    Routine, RuleKind, Run, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, Subagent, TelegramAccount,
+    Trigger, Upload, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -70,6 +71,12 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /nanos/{nano}/approvals", Members),
     ("POST /nanos/{nano}/stop", Members),
     ("POST /subagents/{subagent}/stop", TheirsInSight),
+    ("POST /nanos/{nano}/queue", Members),
+    ("POST /groups/{group}/queue", Members),
+    ("PATCH /queued-messages/{queued_message}", Theirs),
+    ("DELETE /queued-messages/{queued_message}", Theirs),
+    ("PUT /queued-messages/{queued_message}/place", Theirs),
+    ("POST /queued-messages/{queued_message}/send", Theirs),
     ("PUT /nanos/{nano}/model", Members),
     ("PUT /nanos/{nano}/computer", Members),
     ("DELETE /nanos/{nano}/computer", Members),
@@ -329,6 +336,16 @@ impl World {
             path: FILE,
         })
         .await?;
+        let queued = create!(QueuedMessage {
+            nano_id: Some(nano.id),
+            user_id: holder.id,
+            text: "Private plans",
+            files: Vec::new(),
+            mentions: Vec::<u64>::new(),
+            position: 0_u32,
+            paused: Some(Pause::Stopped),
+        })
+        .await?;
         let given = create!(GroupMessage {
             group_id: group.id,
             nano_id: Some(nano.id),
@@ -497,6 +514,7 @@ impl World {
             ids: vec![
                 ("{nano}", nano.id),
                 ("{group}", group.id),
+                ("{queued_message}", queued.id),
                 ("{shared_file}", shared_file.id),
                 ("{subagent}", subagent.id),
                 ("{upload}", upload.id),

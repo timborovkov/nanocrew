@@ -5,8 +5,10 @@ use laravel::model::{create, update};
 use laravel::prelude::Inject;
 use laravel::time::Timestamp;
 
-use crate::actions::{delegation, groups, routine_runs, routines, runs, steering, subagents, uploads, waiting};
-use crate::models::{Color, Computer, Memory, Nano, Person, Run, RunStatus, UsageRecord, User};
+use crate::actions::{
+    delegation, groups, message_queue, routine_runs, routines, runs, steering, subagents, uploads, waiting,
+};
+use crate::models::{ChatId, Color, Computer, Memory, Nano, Pause, Person, Run, RunStatus, UsageRecord, User};
 use crate::services::sandbox::Sandbox;
 
 /// The participant type stored conversations are filed under.
@@ -177,11 +179,14 @@ pub async fn archive(nano: &Nano, sandbox: &Sandbox) -> laravel::Result<()> {
 
         routines::set_aside(nano).await?;
         steering::let_go(nano).await?;
+        message_queue::pause(ChatId::Nano(nano.id), None, Pause::Stopped).await?;
         delegation::leave(nano, "archived").await
     })
     .await?;
 
     aftermath.carry_out().await?;
+    // Its groups may have waited only for this one...
+    message_queue::go_on(nano.id).await;
 
     // Commands can leave programs running in the background. Its files stay...
     if let Err(error) = sandbox.interrupt(&nano.sandbox).await {
@@ -215,6 +220,7 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
 
     let name = nano.sandbox.clone();
 
+    let groups = groups::with(nano_id).await?;
     let deleted = db::transaction(async |_tx| {
         if keep_memory {
             update!(Memory::query().filter(Memory::nano_id.eq(nano.id)) {
@@ -246,6 +252,10 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
     }
 
     deleted?.carry_out().await?;
+
+    for group_id in groups {
+        message_queue::advance(ChatId::Group(group_id)).await?;
+    }
 
     // Afterwards, so a file sent meanwhile has no nano to belong to and cleans up after itself...
     uploads::remove_all(nano_id).await

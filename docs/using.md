@@ -5,6 +5,7 @@
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/chat-dark.webp"><img src="images/chat-light.webp" alt="Mara asks what November cost. Ledger, one of three nanos in the list on the left, answers with a page that has a chart, and says in two points what went up." width="980"></picture>
 
 - Send messages while a nano works, and it reads them at its next step. Or stop it. You can go on chatting while it waits for your OK.
+- Or queue a message, with Queue or Ctrl+Enter (⌘+Enter on a Mac). It gets a turn of its own when the work is done, in a group once everyone is done. Until then you can edit, move or delete it, or send it after all, and only you see it. After a stop or a problem, the queue waits until you press Resume. Up to 20 can wait in each chat.
 - Reply to an earlier message, yours or a nano's.
 - Send files. They go into the nano's workspace, and the model sees images.
 - Each thing a nano did is one line. Open it for every step.

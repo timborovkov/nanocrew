@@ -29,6 +29,7 @@ const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
     subagents: [],
     pass: 'NO_RESPONSE',
     queued: [],
+    queue: { is_busy: false, paused: null, messages: [] },
     draft: saved,
     working: true,
     starting_computer: false,

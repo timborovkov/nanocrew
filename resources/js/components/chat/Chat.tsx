@@ -5,6 +5,7 @@ import ChatHeader from '@/components/chat/ChatHeader';
 import Composer from '@/components/chat/Composer';
 import Conversation from '@/components/chat/Conversation';
 import DropZone from '@/components/chat/DropZone';
+import MessageQueue from '@/components/chat/MessageQueue';
 import ModelHint from '@/components/models/ModelHint';
 import { useMessage } from '@/lib/message';
 import { hasOwnAtWork } from '@/lib/subagents';
@@ -51,12 +52,19 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
             ) : (
                 <>
                     <ModelHint nano={nano} />
+                    <MessageQueue
+                        chat={`/nanos/${nano.id}`}
+                        who={nano.name}
+                        queue={chat.queue}
+                        onLeave={() => box.current?.focus()}
+                    />
                     <Composer
                         name={nano.name}
                         chat={`/nanos/${nano.id}`}
                         working={
                             chat.working || chat.teamwork.is_own || hasOwnAtWork(chat.subagents)
                         }
+                        canQueue={chat.queue.is_busy}
                         message={message}
                         box={box}
                     />

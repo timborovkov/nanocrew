@@ -2,6 +2,7 @@ import { Head, usePage } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 
 import Composer from '@/components/chat/Composer';
+import MessageQueue from '@/components/chat/MessageQueue';
 import GroupConversation from '@/components/groups/GroupConversation';
 import GroupHeader from '@/components/groups/GroupHeader';
 import GroupSettings from '@/components/groups/GroupSettings';
@@ -94,11 +95,18 @@ function Chat({ group, chat, services, settingsOpen, onToggleSettings }: ChatPro
                 onToggleSettings={onToggleSettings}
             />
             <GroupConversation group={group} chat={chat} services={services} scroller={scroller} />
+            <MessageQueue
+                chat={address}
+                who="everyone"
+                queue={chat.queue}
+                onLeave={() => box.current?.focus()}
+            />
             <Composer
                 name={group.name}
                 chat={address}
                 placeholder={asking && `Answer ${asking.name}`}
                 working={isBusy(chat)}
+                canQueue={chat.queue.is_busy}
                 nanos={crew.filter(({ id }) => chat.members.some((member) => member.id === id))}
                 note={
                     recipients.length > 0 && (

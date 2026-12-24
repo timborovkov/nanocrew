@@ -78,6 +78,7 @@ const chat = (members: Seated[], lines: Line[] = []): GroupChat => ({
     teamwork: { exchanges: [], waiting_for: [], is_own: false, stuck: null },
     subagents: [],
     asking: null,
+    queue: { is_busy: false, paused: null, messages: [] },
     quiet: false,
     pass: 'NO_RESPONSE',
 });

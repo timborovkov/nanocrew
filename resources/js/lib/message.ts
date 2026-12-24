@@ -41,6 +41,8 @@ export interface MessageForm {
     sending?: string;
     /** Why files were left out, or why the last send failed. */
     problem?: string;
+    /** Whether there is nothing to send yet. */
+    isEmpty: boolean;
     canSend: boolean;
     /** `cursor` is where the change ended. A mention picked just now comes with it. */
     write: (text: string, cursor: number, mention?: Mention) => void;
@@ -48,7 +50,8 @@ export interface MessageForm {
     remove: (pick: Picked) => void;
     /** Answer a message, or nothing in particular any more. */
     reply: (answers: Answered | undefined) => void;
-    send: () => void;
+    /** A queued one waits until the work that's going on is done. */
+    send: (options?: { queued: boolean }) => void;
 }
 
 /** `chat` is the address of the chat it goes to, such as `/nanos/1`. */
@@ -86,7 +89,7 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
         }));
     }
 
-    function send() {
+    function send({ queued = false }: { queued?: boolean } = {}) {
         if (!canSend) {
             return;
         }
@@ -96,7 +99,7 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
         if (problem) {
             changeDraft(chat, () => ({ problem }));
         } else {
-            post(chat, () => {
+            post(chat, queued, () => {
                 if (isOpen.current) {
                     onSent();
                 }
@@ -111,6 +114,7 @@ export function useMessage(chat: string, onSent: () => void): MessageForm {
         answers: draft.answers,
         sending: draft.sending && (draft.sending.text || fileCount(draft.sending.picks.length)),
         problem: draft.problem,
+        isEmpty,
         canSend,
         write: (text, cursor, mention) =>
             changeDraft(chat, (draft) => ({
@@ -151,7 +155,7 @@ function whyTooMuch({ text, picks }: { text: string; picks: Picked[] }): string 
 }
 
 /** Send the draft. It carries on if they open another page, and ends in exactly one way. */
-function post(chat: string, onSent: () => void): void {
+function post(chat: string, queued: boolean, onSent: () => void): void {
     const { text, picks, mentions, answers } = startSending(chat);
     let isOver = false;
 
@@ -180,6 +184,7 @@ function post(chat: string, onSent: () => void): void {
                 mentions: [...new Set(mentions.map(({ id }) => id))],
             }),
             ...(answers && { reply_to: answers.key }),
+            ...(queued && { queued }),
         },
         {
             async: true,
