@@ -4,7 +4,8 @@ Nanos run commands a model wrote, so treat this as software for you and people y
 
 ## The machine
 
-- Nanocrew controls Docker, which is effectively root on the machine it runs on. Don't expose it to the internet without HTTPS in front.
+- **Nanocrew controls Docker, which amounts to root on the machine.** The app doesn't run as root in its container, but its user can open Docker's socket, and whoever can do that has root. So someone who breaks into Nanocrew has the whole machine. Run it only where that's fine, and [on a server](server.md) without anything else you care about.
+- Don't expose it to the internet without HTTPS in front.
 - Nanos' computers start with no network, no Linux capabilities, and memory, CPU and process limits.
 - With [internet access](computers.md#internet-access), a nano can also reach your machine and private network, until you [block those](server.md#nanos-with-internet-access).
 - Containers share your machine's kernel. They aren't as strong a boundary as a virtual machine, which nanos get [at a provider](places.md).
@@ -24,7 +25,7 @@ On Never ask, they aren't. A page could then plant something for later chats and
 ## The web
 
 - Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee. So think twice before letting a nano work without asking.
-- A web address and the words of a search can carry something out. [Web search and reading pages](web-search.md) says who gets them, and when a nano asks first.
+- A web address and the words of a search can carry something out. Searches go to [Keenable](https://keenable.ai) with your server's address, until you choose another service or turn search off. It keeps them without a fixed limit and may use them to improve its service. [Web search and reading pages](web-search.md) has the other services, and when a nano asks first.
 - Blocking a site covers the sites under it too. Nanos can't read it, and searches leave it out. Their browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page, and can sign it out of some sites.
 - A command can still reach a blocked site when the computer has internet access.
 

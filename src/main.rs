@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 
 use app::actions::backups;
+use app::config::ai;
 use app::http::handlers::registrations;
 use app::services::server_lock;
 use laravel::task;
@@ -30,6 +31,8 @@ fn main() -> ExitCode {
 
             // The system lets go of it when the process ends...
             std::mem::forget(lock);
+
+            ai::warn_if_undecided();
 
             // Only a warning, so it never keeps the server from starting...
             if let Err(error) = registrations::warn_if_unclaimed().await {

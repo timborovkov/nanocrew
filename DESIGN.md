@@ -69,6 +69,7 @@ It shows where something came from, and is over in 100 to 200 ms. Menus and dial
 - Icons come from `lucide-react`: `size-4` in a button, `size-3.5` in a line of a chat. An icon alone only works for what everyone knows, like closing or copying, and always has an `aria-label`. Otherwise add a word.
 - A nano's face is a `Glyph`: five by five squares, mirrored, the same each time for the same number. Its owner picks one of twelve faces and six colours. `GroupFace` shows several.
 - The six colours belong to the faces. Don't use them for anything else, or people look for a nano that isn't there.
+- The logo comes from `resources/brand/`, in `components/Logo.tsx`: `Logo` where someone signs in, and `Mark` beside the name in the sidebar, on errors and on the first empty screen. Its orange is `fill-logo` (`--color-logo`), and nothing else has that colour. Never redraw it by hand: change the drawing there, and `bun run brand` makes the rest.
 - Next to its nano's name a face is decoration, so it's hidden from screen readers. Don't use photos, drawings or emojis in its place.
 
 ## The parts, and when to use which
@@ -104,6 +105,19 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | `Timeline` | The part that scrolls                                       |
 
 The chat's column is 768 px wide at most, and a message 576 px, so lines stay readable. Your messages are dark and on the right, a nano's light and on the left. No shadows, and no colour beyond the faces, links, the main button, a status and code.
+
+### A board
+
+Cards in columns, for things that move from one state to the next.
+
+- **A column has no frame and no ground of its own.** Above its cards are only a sign, its name and how many there are.
+- **A card is one surface,** `bg-card`, or `bg-muted` in dark, without a border. It has a title of at most two lines, and below it only what isn't usual: a date, a priority, how much was said, and whose it is. What's done is quieter.
+- **Columns are about 250 px wide,** always. When they don't fit, the board scrolls sideways. One that hardly matters can be folded to a narrow strip.
+- **At 390 px there's one column at a time,** as wide as the screen. The signs and counts above it switch between them.
+- **One filter is in the bar,** the one people use most, beside the search. The rest is in a menu with three dots.
+- To add one, write in the column itself. A menu on each card moves it too, for touch and the keyboard.
+
+`lists/RecordBoard.tsx` is older and still has a box round each column. Don't copy it.
 
 ## Layouts
 
@@ -147,7 +161,7 @@ This comes from a screen that had all of it and was thrown away.
 - **A line round everything.** If all things have a border, none stands out. Start without, and add one where two things run into each other.
 - **Five columns squeezed next to each other.** At 200 px, titles break after two words. Show fewer, let them scroll, or make it a list.
 - **Form fields as a toolbar.** Five dropdowns above a list look like work to do. Show the one filter people use, and put the rest in a menu.
-- **A filled accent where nothing is the main action.** Orange says "press this". A label, a chosen tab or a count isn't something to press.
+- **A filled accent where nothing is the main action.** Orange says "press this". A label, a chosen tab or a count isn't something to press. The orange `Badge` for new tools in `connections/ServerTools.tsx` still breaks this, so don't copy it.
 - **Pictures with made-up filler.** "Task 1, Task 2, Lorem ipsum" hides what breaks. Try a screen with real sentences, a long title, a name with an accent, nothing at all, and more than fits. Use the same for pictures in the docs and in a pull request.
 
 ## Before you're done

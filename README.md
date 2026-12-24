@@ -17,7 +17,7 @@ It's early, so expect rough edges. There's no release yet, so for now you build 
 ## What nanos can do
 
 - **Work on a computer of their own:** run commands, make files such as spreadsheets and slides, and use a browser that you can watch and take over
-- **Search the web** and read pages, without a key
+- **Search the web** and read pages, without a key. Searches go to Keenable, or to [a service you choose](docs/web-search.md)
 - **Ask you first** before they do something that matters. You decide what that is
 - **Remember** what they learn, and follow skills: steps for a kind of task that you or they wrote
 - **Work together:** in group chats, by asking each other, and by splitting work up
@@ -30,11 +30,14 @@ Use a model from Anthropic, OpenAI, OpenRouter, Gemini or xAI, one of your own w
 
 ## Try it
 
-You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.24 or newer, 4 GB of free memory and 10 GB of disk space. The first start takes about 10 minutes.
+You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.24 or newer, 4 GB of free memory and 10 GB of disk space. The first start takes about 10 minutes on four cores. On Windows, use [WSL](https://docs.docker.com/desktop/features/wsl/).
+
+Nanocrew controls Docker, which amounts to root on the machine, so run it only where that's fine.
 
 ```sh
 git clone https://github.com/timborovkov/nanocrew && cd nanocrew
 printf 'COMPOSE_FILE=compose.yaml:compose.build.yaml\nCOMPOSE_PATH_SEPARATOR=:\n' >> .env
+chmod 600 .env
 docker compose up --build --detach --wait
 ```
 
@@ -55,7 +58,6 @@ Open <http://localhost:8000>, sign up, and connect a model in Settings, under Mo
 
 ## Security
 
-- **Nanocrew controls Docker, which amounts to root on the machine.** Run it only where that's fine.
 - Nanos run commands a model wrote, so it's for you and people you trust.
 - Read [Security and known limits](docs/security.md) before you put it on a server, and [report holes privately](SECURITY.md).
 

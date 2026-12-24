@@ -1,6 +1,6 @@
 # How it works inside
 
-For whoever changes Nanocrew. [AGENTS.md](../AGENTS.md) has the rules to keep. Here is how the parts work and why the rules are there, in the same order.
+For whoever changes Nanocrew. [AGENTS.md](../AGENTS.md) has the rules to keep. Here is how the parts work and why the rules are there.
 
 ## The parts
 

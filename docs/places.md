@@ -9,7 +9,7 @@ Settings, under Computers, says where every nano on the install has its computer
 | [E2B](#e2b)            | A stronger wall, or a server without Docker | 10 idle minutes | While it's awake                                                |
 | [Daytona](#daytona)    | The same                                    | 10 idle minutes | The whole machine while it's awake, and its disk while it isn't |
 
-At a provider, each nano gets a virtual machine of its own, with its usual container inside. Falling asleep keeps its files but stops its programs. It wakes when the nano needs it. `SANDBOX_IMAGE` has to be one the provider can download, such as [the published ones](computers.md).
+At a provider, each nano gets a virtual machine of its own, with its usual container inside. Falling asleep keeps its files but stops its programs. It wakes when the nano needs it. `SANDBOX_IMAGE` has to be one the provider can download, such as [the published ones](computers.md). `SANDBOX_MEMORY` and `SANDBOX_PROCESSES` count there too, so raise them for a browser or a desktop.
 
 ## Move to another place
 

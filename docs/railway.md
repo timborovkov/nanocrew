@@ -6,26 +6,37 @@ Give Nanocrew a project of its own. The token it needs can change everything in 
 
 ## Set it up
 
-1. Create a service from this repository. It builds the `Dockerfile`.
-2. Attach a volume at `/app/storage`. The database, uploads and the key that protects saved provider keys are there, so without it every deploy starts from nothing. Set `APP_KEY` yourself if you'd rather keep that key elsewhere.
-3. Set these variables on the service:
+1. Create a service from this repository. It builds the `Dockerfile` and starts right away. That first start doesn't matter, because nothing it saves is kept.
+2. In the service's settings, under Networking, generate a domain. The variables below use it.
+3. Attach a volume at `/app/storage`. The database, uploads and the key that protects saved provider keys are there, so without it every deploy starts from nothing.
+4. Set these variables on the service. `openssl rand -hex 16` makes a good `SIGN_UP_CODE`:
 
     ```sh
     APP_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
     TRUSTED_PROXIES=*
     # Something long and random that only you know. Without it, nobody can sign up.
     SIGN_UP_CODE=
-    # Optional, for nanos with more tools and a browser.
-    SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
-    # Optional, to give nanos internet access, which the browser needs.
-    SANDBOX_NETWORK=bridge
-    SANDBOX_MEMORY=1g
+
+    # Optional: more tools, and a browser. The browser needs internet access.
+    # SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
+    # SANDBOX_NETWORK=bridge
+    # SANDBOX_MEMORY=1g
+
+    # Optional, instead of the image and memory above: all of that and a desktop.
+    # SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-desktop
+    # SANDBOX_MEMORY=2g
+    # SANDBOX_PROCESSES=512
+
+    # Optional: a key of your own for what's saved, instead of the one on the volume.
+    # APP_KEY=
     ```
 
-4. In the project's settings, under Tokens, create a token for the service's environment. Add it to the service as `RAILWAY_SANDBOX_TOKEN`, or enter it in Settings, under Computers, once you've signed up. Nanos can chat without it, but have no computer.
-5. Give the service a domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
+5. In the project's settings, under Tokens, create a token for the service's environment, and add it to the service as `RAILWAY_SANDBOX_TOKEN`. You can also enter it later in Nanocrew's Settings, under Computers. Nanos can chat without it, but have no computer.
+6. Deploy the changes.
+7. Open your domain, and sign up with your `SIGN_UP_CODE`. The first account owns the install, and the code keeps strangers from getting there first.
+8. [Connect a model](models.md) in Settings, under Models, and hire your first nano.
 
-For a [desktop](computers.md#a-desktop), use its image, memory and processes in step 3.
+[Computers](computers.md) says what each image has, and what internet access and a desktop mean for you.
 
 ## Look after it
 

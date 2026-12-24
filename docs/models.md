@@ -25,8 +25,7 @@ Only the first account can connect a model server on Nanocrew's own network. Oth
 You can also put a key in [`.env`](configure.md):
 
 ```sh
-AI_PROVIDER=anthropic
 ANTHROPIC_API_KEY=
 ```
 
-Both lines are needed. The [AI docs](https://laravel.com/rust/docs/ai) list the other providers and their settings. Only the first account can use that model, unless you set `SHARE_SERVER_MODEL=true`. Then everyone on the install uses it at your cost.
+The [AI docs](https://laravel.com/rust/docs/ai) list the other providers and their settings. With keys for several, also say which one to use, like `AI_PROVIDER=anthropic`. Until you do, the server has no model, and its log says so. A server without a key, such as Ollama, always needs `AI_PROVIDER`. Only the first account can use that model, unless you set `SHARE_SERVER_MODEL=true`. Then everyone on the install uses it at your cost.

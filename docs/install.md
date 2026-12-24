@@ -8,11 +8,11 @@ You need:
 - A model for your nanos: an API key from a provider, a ChatGPT plan, or a server such as [Ollama](https://ollama.com).
 
 > [!WARNING]
-> Nanocrew controls Docker on your machine, to give each nano a container. **That amounts to root on the machine**, so run it only where that's fine.
+> Nanocrew controls Docker on your machine, to give each nano a container. Read [what that means](security.md#the-machine) first.
 
 ## Build it and start it
 
-There's no release to download yet, so for now you build it from source. That needs 4 GB of free memory and 10 GB of disk space, and takes about 10 minutes on four cores.
+There's no release to download yet, so for now you build it from source. That needs 4 GB of free memory and 10 GB of disk space, and takes about 10 minutes on four cores. Docker Desktop has limits of its own for both, in its settings under Resources. On Windows, the one for memory is [in WSL's settings](https://learn.microsoft.com/windows/wsl/wsl-config).
 
 ```sh
 git clone https://github.com/timborovkov/nanocrew && cd nanocrew
@@ -29,15 +29,11 @@ If something else uses port 8000, set `NANOCREW_PORT` to another one in `.env`. 
 
 Install it once per machine. A second folder with the same `compose.yaml` controls the same Nanocrew, not another one.
 
-## Once there's a release
+## If it doesn't start
 
-Then this is all it takes. Until then it fails, because there's nothing to download:
-
-```sh
-mkdir nanocrew && cd nanocrew
-curl -fsSLO https://raw.githubusercontent.com/timborovkov/nanocrew/main/compose.yaml
-docker compose up --detach --wait
-```
+- **"permission denied" on Docker's socket**, on Linux: your user may not use Docker yet. Run `sudo usermod -aG docker $USER`, then log out and in again. That gives your user [as much power as root](https://docs.docker.com/engine/install/linux-postinstall/).
+- **The build stops without a clear reason,** or something was "killed": it ran out of memory. Raise Docker Desktop's limit, or close other programs.
+- For anything else, `docker compose logs nanocrew` says why.
 
 ## Look after it
 
@@ -48,4 +44,4 @@ docker compose up --detach --wait
 
 ## Next
 
-Nanos start with a plain computer without internet access. They can already search the web. [Give them more tools, a browser or a desktop](computers.md) when they need it.
+Nanos start with a plain computer without internet access. They can already search the web: the words go to [Keenable](https://keenable.ai), a free service, along with your address on the internet. [Web search](web-search.md) says what it keeps, and how to choose another service or turn search off. [Give them more tools, a browser or a desktop](computers.md) when they need it.
