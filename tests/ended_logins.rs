@@ -8,13 +8,17 @@ use std::time::Duration;
 
 use app::actions::challenges::{self, Reason};
 use app::actions::devices::{self, Browser as Seen, Came};
-use app::actions::groups;
+use app::actions::nanos::open_conversation;
+use app::actions::{chats, groups, runs};
+use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, Nano, NanoChoice, PushSubscription, RuleKind,
-    TelegramBot, TelegramCode, ToolRule, User,
+    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, Nano, NanoChoice, PushSubscription, RuleKind, Run,
+    RunStatus, TelegramBot, TelegramCode, ToolRule, Trigger, User,
 };
+use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use browser::Browser;
+use laravel::ai::{Agent, Reply};
 use laravel::auth::RememberToken;
 use laravel::cache;
 use laravel::crypt::encrypt_string;
@@ -174,6 +178,69 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn a_card_is_not_answered_by_someone_who_is_logged_out_meanwhile() -> laravel::Result<()> {
+    let disk = OnDisk::new();
+    let app = disk.app();
+    app.command("migrate --force").await.assert_successful();
+    app.swap(Sandbox::fake());
+    let app = &app;
+
+    app.scope(async || {
+        let user = User::factory().create().await?;
+        let nano = Nano::factory().of(&user).create().await?;
+        open_conversation(&nano).await?;
+        let _model = NanoAgent::fake().script([
+            Reply::call("run_command", json!({ "command": "ls" })),
+            Reply::text("Done."),
+        ]);
+        runs::enqueue(&nano, &user, Trigger::Message, "Look around").await?;
+        until(&nano, RunStatus::Waiting).await?;
+
+        let chat = serde_json::to_value(chats::load(&nano, &user).await?)?;
+        let card = &chat["cards"][0];
+        let body = json!({
+            "message_id": card["message_id"],
+            "calls": [card["questions"][0]["id"]],
+            "approve": true,
+            "always": true,
+        });
+        let url = format!("/nanos/{}/approvals", nano.id);
+
+        let mut there = Browser::new(app);
+        there.log_in(&user).await;
+        assert_eq!(send_and_log_out(&there, "POST", &url, &body).await?, 401);
+        until(&nano, RunStatus::Waiting).await?;
+        assert_eq!(ApprovalRule::query().count().await?, 0);
+
+        // It still waits for someone who's here...
+        let mut here = Browser::new(app);
+        here.log_in(&user).await;
+        assert!(here.begin("POST", &url, &body).await.finish().await < 400);
+        until(&nano, RunStatus::Completed).await?;
+        assert_eq!(ApprovalRule::query().count().await?, 1);
+
+        Ok(())
+    })
+    .await
+}
+
+async fn until(nano: &Nano, status: RunStatus) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+
+    for _ in 0..1000 {
+        let run = Run::query().filter(Run::nano_id.eq(nano.id)).first_or_fail().await?;
+
+        if run.status == status && !runner.is_active(nano.id) {
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("it never was {status:?}");
 }
 
 async fn log_out_the_others(app: &Application, user: &User) {
