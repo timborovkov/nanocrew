@@ -7,8 +7,8 @@ use app::actions::{groups, invites, lists, members, spaces};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, Can, Effect, FieldKind, McpServer, Memory, ModelConnection, Nano, Page, PagePicture,
-    PageRevision, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run, Screenshot, Skill,
-    SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload, User,
+    PageRevision, Passkey, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run, Screenshot,
+    Skill, SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -48,6 +48,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /invite", Anyone),
     ("GET /login", Anyone),
     ("POST /login", Anyone),
+    ("POST /login/passkey/challenge", Anyone),
+    ("POST /login/passkey", Anyone),
     ("GET /register", Anyone),
     ("POST /register", Anyone),
     ("POST /invite/account", Anyone),
@@ -175,6 +177,15 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /settings/messaging/account", Theirs),
     ("PUT /settings/messaging/bot", Installer),
     ("DELETE /settings/messaging/bot", Installer),
+    ("GET /settings/login", SignedIn),
+    ("POST /settings/login/confirm", SignedIn),
+    ("POST /settings/login/confirm/passkey", SignedIn),
+    ("POST /settings/login/confirm/passkey/challenge", SignedIn),
+    ("DELETE /settings/login/devices", SignedIn),
+    ("POST /settings/passkeys", SignedIn),
+    ("POST /settings/passkeys/challenge", SignedIn),
+    ("PATCH /settings/passkeys/{passkey}", Theirs),
+    ("DELETE /settings/passkeys/{passkey}", Theirs),
     ("GET /settings/notifications", SignedIn),
     ("PUT /settings/notifications", SignedIn),
     ("POST /settings/notifications/devices", SignedIn),
@@ -409,6 +420,16 @@ impl World {
             device: "Private laptop",
         })
         .await?;
+        let passkey = create!(Passkey {
+            user_id: holder.id,
+            name: "Private key ring",
+            site: "localhost",
+            credential_id: format!("credential-{}", holder.id),
+            user_handle: "handle",
+            public_key: "key",
+            transports: Json(vec![]),
+        })
+        .await?;
         create!(TelegramAccount {
             user_id: holder.id,
             telegram_id: i64::try_from(holder.id)?,
@@ -454,6 +475,7 @@ impl World {
                 ("{skill}", skill.id),
                 ("{approval_rule}", rule.id),
                 ("{push_subscription}", device.id),
+                ("{passkey}", passkey.id),
                 ("{space_invite}", invite.id),
                 ("{space_member}", held.id),
                 ("{space}", space.id),
@@ -642,6 +664,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
                 "Private notes",
                 "Private steps",
                 "Private laptop",
+                "Private key ring",
                 "@private",
                 "sk-ant",
                 "\"1234\"",
@@ -657,6 +680,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
         ("GET /settings/skills/{skill}", "Private steps"),
         ("GET /settings/models", "\"1234\""),
         ("GET /settings/notifications", "Private laptop"),
+        ("GET /settings/login", "Private key ring"),
         ("GET /settings/messaging", "@private"),
     ] {
         let page = world.visit(&app, route, Visitor::Holder).await;

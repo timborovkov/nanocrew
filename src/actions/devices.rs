@@ -1,0 +1,300 @@
+//! Where someone is logged in.
+
+use laravel::cookie::Cookie;
+use laravel::db;
+use laravel::http::Request;
+use laravel::model::{create, update};
+use laravel::session::Session;
+use laravel::time::{Timestamp, ToSpan};
+use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::actions::confirmations;
+use crate::actions::invites::hash;
+use crate::models::{Device, Person, User};
+use crate::services::feed::{Audience, Feed, FeedEvent};
+
+/// Which device a session belongs to.
+const HELD: &str = "device";
+/// Keeps a browser one device, also when its session has expired.
+const COOKIE: &str = "device";
+/// The framework's own, which logs someone in again without a session.
+const REMEMBER_COOKIE: &str = "remember_web";
+/// Where the framework says in a session whose it is.
+const LOGGED_IN: &str = "_auth.web";
+
+const TOKEN_CHARS: usize = 40;
+const MAX_AGENT_CHARS: usize = 400;
+/// How exact it is when someone was last seen, so not every request writes something.
+const SEEN_MINUTES: i64 = 5;
+/// How many one person can have. Past that, the ones not seen for longest are logged out.
+const MAX: u64 = 100;
+/// How long browsers remember someone, at most.
+const REMEMBERED_DAYS: i64 = 400;
+
+/// Whether a session holds someone's login. A test that acts as someone has none.
+pub fn has_login(session: &Session) -> bool {
+    session.has(LOGGED_IN)
+}
+
+/// The device this session is on.
+pub fn current(session: &Session) -> Option<u64> {
+    session.get(HELD)
+}
+
+/// What a browser says about itself.
+pub struct Browser {
+    token: Option<String>,
+    agent: String,
+    remember_hash: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Remembered {
+    token: String,
+}
+
+impl Browser {
+    pub fn of(request: &Request) -> Self {
+        let remembered = request
+            .cookie(REMEMBER_COOKIE)
+            .and_then(|cookie| serde_json::from_str::<Remembered>(&cookie).ok());
+
+        Self {
+            token: request.cookie(COOKIE),
+            agent: request
+                .header("user-agent")
+                .unwrap_or_default()
+                .chars()
+                .take(MAX_AGENT_CHARS)
+                .collect(),
+            remember_hash: remembered.map(|remembered| hash(&remembered.token)),
+        }
+    }
+
+    /// With the token it only gets now that someone logs in.
+    pub fn remembers(self, user: &User) -> Self {
+        Self {
+            remember_hash: user.remember_token.as_ref().map(|token| hash(token.as_str())),
+            ..self
+        }
+    }
+}
+
+/// Whether someone may still be logged in on the device their session is on. If so, it was just seen.
+pub async fn still_counts(user: &User, session: &Session, browser: &Browser) -> laravel::Result<bool> {
+    let Some(id) = current(session) else {
+        return Ok(true);
+    };
+    let device = Device::find(id).await?.filter(|device| device.user_id == user.id);
+    let Some(device) = device else {
+        return Ok(false);
+    };
+
+    see(device, browser).await?;
+
+    Ok(true)
+}
+
+/// Write down that someone is logged in with this browser. Returns the cookie it gets if it's new, or
+/// nothing if they logged out everywhere in the meantime.
+pub async fn meet(user: &User, session: &Session, browser: &Browser) -> laravel::Result<Option<Option<Cookie>>> {
+    let now = laravel::now().timestamp();
+
+    if let Some(token) = &browser.token
+        && let Some(device) = Device::query()
+            .filter(Device::token_hash.eq(hash(token)))
+            .filter(Device::user_id.eq(user.id))
+            .first()
+            .await?
+    {
+        session.put(HELD, device.id);
+        see(device, browser).await?;
+
+        return Ok(Some(None));
+    }
+
+    let token = laravel::str::random(TOKEN_CHARS);
+    let device = db::transaction(async |_tx| {
+        // Its login may be from before they logged out everywhere, a moment ago...
+        let remembered = User::find(user.id).await?.map(|user| user.remember_token);
+        let is_late = match (&user.remember_token, &remembered) {
+            (Some(then), Some(Some(now))) => then.as_str() != now.as_str(),
+            (_, remembered) => remembered.is_none(),
+        };
+
+        if is_late {
+            return Ok(None);
+        }
+
+        make_room(user.id, now).await?;
+
+        create!(Device {
+            user_id: user.id,
+            token_hash: hash(&token),
+            user_agent: &browser.agent,
+            remember_hash: browser.remember_hash.clone(),
+            last_seen_at: now,
+        })
+        .await
+        .map(Some)
+    })
+    .await?;
+
+    let Some(device) = device else {
+        return Ok(None);
+    };
+
+    session.put(HELD, device.id);
+    // Whoever has the list open sees at once that someone logged in...
+    laravel::resolve::<Feed>().await?.person_changed(user);
+
+    Ok(Some(Some(Cookie::new(COOKIE, token).forever())))
+}
+
+/// Forget browsers that would no longer log in, and more of them if it's too many. A script that logs in
+/// again and again would add one each time.
+async fn make_room(user_id: u64, now: Timestamp) -> laravel::Result<()> {
+    Device::query()
+        .filter(Device::user_id.eq(user_id))
+        .filter(Device::last_seen_at.le(now - (REMEMBERED_DAYS * 24).hours()))
+        .delete()
+        .await?;
+
+    let kept = MAX - 1;
+    db::query!(
+        "DELETE FROM devices WHERE user_id = {user_id} AND id NOT IN (
+            SELECT id FROM devices WHERE user_id = {user_id} ORDER BY last_seen_at DESC, id DESC LIMIT {kept}
+        )"
+    )
+    .delete()
+    .await?;
+
+    Ok(())
+}
+
+async fn see(mut device: Device, browser: &Browser) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    let is_same = device.user_agent == browser.agent && device.remember_hash == browser.remember_hash;
+
+    if is_same && device.last_seen_at + SEEN_MINUTES.minutes() > now {
+        return Ok(());
+    }
+
+    update!(device {
+        user_agent: &browser.agent,
+        remember_hash: browser.remember_hash.clone(),
+        last_seen_at: now,
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct Card {
+    id: u64,
+    user_agent: String,
+    last_seen_at: Timestamp,
+    created_at: Timestamp,
+}
+
+/// Every browser that's still logged in as this person, or would be again by itself.
+pub async fn cards(user: &User) -> laravel::Result<Vec<Card>> {
+    let config = laravel::config();
+    let now = laravel::now().timestamp();
+    let session = i64::try_from(config.session.lifetime.as_secs())? + SEEN_MINUTES * 60;
+    let remembers = user.remember_token.as_ref().map(|token| hash(token.as_str()));
+
+    Ok(Device::query()
+        .filter(Device::user_id.eq(user.id))
+        .order_by(Device::last_seen_at.desc())
+        .get()
+        .await?
+        .into_iter()
+        .filter(|device| {
+            device.last_seen_at > now - session.seconds() || (remembers.is_some() && device.remember_hash == remembers)
+        })
+        .map(|device| Card {
+            id: device.id,
+            user_agent: device.user_agent,
+            last_seen_at: device.last_seen_at,
+            created_at: device.created_at,
+        })
+        .collect())
+}
+
+/// This browser is about to log out.
+pub async fn leave(user: &User, session: &Session) -> laravel::Result<()> {
+    if let Some(id) = current(session) {
+        Device::query()
+            .filter(Device::id.eq(id))
+            .filter(Device::user_id.eq(user.id))
+            .delete()
+            .await?;
+        tell(user).await?;
+    }
+
+    Ok(())
+}
+
+/// End every login of this person, and what those browsers have open. Log the user it returns in again,
+/// which makes this browser a new device. Otherwise whoever copied its cookies would stay.
+pub async fn end_others(user: &User, session: &Session) -> laravel::Result<User> {
+    let (user_id, session_id) = (user.id, session.id());
+    let now = laravel::now().timestamp();
+
+    let user = db::transaction(async |_tx| {
+        Device::query().filter(Device::user_id.eq(user_id)).delete().await?;
+        // One from before there were devices would only be found when it's used next...
+        db::query!("DELETE FROM sessions WHERE user_id = {user_id} AND id != {session_id}")
+            .delete()
+            .await?;
+
+        let remember_token = laravel::str::random(60);
+        db::query!(
+            "UPDATE users SET remember_token = {remember_token}, logged_out_elsewhere_at = {now} WHERE id = {user_id}"
+        )
+        .update()
+        .await?;
+
+        User::find_or_fail(user_id).await
+    })
+    .await?;
+
+    session.forget(HELD);
+    confirmations::end(&user, session).await?;
+    tell(&user).await?;
+
+    Ok(user)
+}
+
+async fn tell(user: &User) -> laravel::Result<()> {
+    laravel::resolve::<Feed>()
+        .await?
+        .publish(Audience::Person(user.into()), FeedEvent::LoggedOut);
+
+    Ok(())
+}
+
+/// Wait until someone isn't logged in on a device any more, for what stays open. Without a device,
+/// there's nothing to wait for.
+pub async fn until_logged_out(person: impl Into<Person>, device_id: Option<u64>) -> laravel::Result<()> {
+    let Some(id) = device_id else {
+        return std::future::pending().await;
+    };
+    let audience = Audience::Person(person.into());
+    let mut events = laravel::resolve::<Feed>().await?.subscribe();
+
+    // After subscribing, in case it was just before...
+    while Device::find(id).await?.is_some() {
+        loop {
+            match events.recv().await {
+                Ok(heard) if heard.audience == audience && matches!(heard.event, FeedEvent::LoggedOut) => break,
+                Ok(_) => {}
+                Err(RecvError::Lagged(_)) => break,
+                Err(RecvError::Closed) => return std::future::pending().await,
+            }
+        }
+    }
+
+    Ok(())
+}

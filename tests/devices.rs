@@ -1,0 +1,361 @@
+//! Where someone is logged in, and logging out from elsewhere.
+
+#[path = "support/browser.rs"]
+mod browser;
+
+use std::time::Duration;
+
+use app::actions::devices;
+use app::models::{Device, PushSubscription, User};
+use browser::Browser;
+use laravel::model::create;
+use laravel::testing::prelude::*;
+use serde_json::{Value, json};
+use tokio::time::timeout;
+
+const PAGE: &str = "/settings/login";
+const OTHERS: &str = "/settings/login/devices";
+
+async fn confirm(browser: &mut Browser<'_>) {
+    browser
+        .post("/settings/login/confirm", json!({ "password": "password" }))
+        .await
+        .assert_redirect();
+}
+
+async fn listed(browser: &mut Browser<'_>) -> Vec<Value> {
+    let page = browser.get(PAGE).await;
+    page.assert_ok();
+
+    page.assert_inertia()
+        .prop("devices")
+        .and_then(Value::as_array)
+        .expect("devices")
+        .clone()
+}
+
+fn with_sessions_in_cookies() -> Application {
+    app::testing::configure().with_env("SESSION_DRIVER", "cookie").create()
+}
+
+fn with_saved_sessions() -> Application {
+    app::testing::configure()
+        .with_env("SESSION_DRIVER", "database")
+        .create()
+}
+
+#[laravel::test(app = with_saved_sessions)]
+async fn each_browser_is_listed_once(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut laptop = Browser::new(&app);
+    let mut phone = Browser::new(&app);
+    phone.agent = "Mozilla/5.0 (iPhone) Safari/605".into();
+    laptop.log_in(&user).await;
+    phone.log_in(&user).await;
+
+    let page = laptop.get(PAGE).await;
+    let current = page.assert_inertia().prop("currentDevice").cloned().expect("one");
+    let devices = listed(&mut laptop).await;
+    assert_eq!(devices.len(), 2);
+    let here = devices.iter().find(|device| device["id"] == current).expect("this one");
+    assert_eq!(here["user_agent"], json!(laptop.agent));
+    assert!(here.get("token_hash").is_none() && here.get("remember_hash").is_none());
+
+    // The next day it's logged in by itself, and still the same one...
+    app.travel(1.day());
+    laptop.lose_session();
+    laptop.get("/").await.assert_ok();
+    assert_eq!(listed(&mut laptop).await.len(), 2);
+
+    // Someone else's aren't there...
+    let other = User::factory().create().await?;
+    let mut theirs = Browser::new(&app);
+    theirs.log_in(&other).await;
+    assert_eq!(listed(&mut theirs).await.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = with_saved_sessions)]
+async fn logging_out_everywhere_else(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(&app);
+    let mut there = Browser::new(&app);
+    let mut asleep = Browser::new(&app);
+    let mut old = Browser::new(&app);
+
+    for browser in [&mut here, &mut there, &mut asleep, &mut old] {
+        browser.log_in(&user).await;
+        browser.get("/").await.assert_ok();
+    }
+
+    asleep.lose_session();
+    confirm(&mut here).await;
+    here.delete(OTHERS).await.assert_redirect();
+
+    // Here everything goes on, also tomorrow...
+    here.get("/").await.assert_ok();
+    assert_eq!(listed(&mut here).await.len(), 1);
+    app.travel(1.day());
+    here.lose_session();
+    here.get("/").await.assert_ok();
+
+    // Nowhere else, whatever that browser still has...
+    there.get("/").await.assert_redirect_to("/login");
+    asleep.get("/").await.assert_redirect_to("/login");
+    old.forget("device");
+    old.get("/").await.assert_redirect_to("/login");
+    assert_eq!(Device::query().count().await?, 1);
+
+    // And nobody else's login ended...
+    there.log_in(&user).await;
+    there.get("/").await.assert_ok();
+
+    Ok(())
+}
+
+/// Sessions aren't in the database here, so only the list ends them.
+#[laravel::test]
+async fn a_device_that_is_not_listed_is_logged_out(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(&app);
+    let mut there = Browser::new(&app);
+    here.log_in(&user).await;
+    there.log_in(&user).await;
+    confirm(&mut here).await;
+    here.delete(OTHERS).await.assert_redirect();
+
+    there.get("/").await.assert_redirect_to("/login");
+    there
+        .post("/nanos", json!({ "name": "Not theirs" }))
+        .await
+        .assert_status(401);
+    here.get("/").await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn logging_out_takes_a_browser_off_the_list(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(&app);
+    let mut there = Browser::new(&app);
+    here.log_in(&user).await;
+    there.log_in(&user).await;
+    here.get("/").await;
+    there.get("/").await;
+
+    there.post("/logout", json!({})).await.assert_redirect_to("/login");
+    assert_eq!(listed(&mut here).await.len(), 1);
+
+    // That ended what logs every browser in by itself, so once their session is over they're gone too...
+    let mut third = Browser::new(&app);
+    third.log_in(&user).await;
+    third.get("/").await;
+    app.travel(3.hours());
+    third.lose_session();
+    let left = listed(&mut third).await;
+    assert_eq!(left.len(), 1);
+
+    Ok(())
+}
+
+/// A login from before the update has no device yet.
+#[laravel::test]
+async fn old_logins_go_on(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut browser = Browser::new(&app);
+    browser.log_in(&user).await;
+    Device::query().delete().await?;
+    browser.forget("device");
+    browser.lose_session();
+
+    browser.get("/").await.assert_ok();
+    assert_eq!(listed(&mut browser).await.len(), 1);
+    assert!(browser.cookie("device").is_some());
+
+    Ok(())
+}
+
+/// What's open in another browser hears of it at once.
+#[laravel::test]
+async fn open_streams_end(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(&app);
+    let mut there = Browser::new(&app);
+    here.log_in(&user).await;
+    there.log_in(&user).await;
+    let ended = Device::query().order_by(Device::id.desc()).first_or_fail().await?.id;
+    confirm(&mut here).await;
+
+    let ends = laravel::task::spawn({
+        let user = user.clone();
+        async move { devices::until_logged_out(&user, Some(ended)).await }
+    });
+    here.delete(OTHERS).await.assert_redirect();
+    let now = Device::query().first_or_fail().await?.id;
+    let stays = devices::until_logged_out(&user, Some(now));
+
+    timeout(Duration::from_secs(5), ends).await???;
+    assert!(timeout(Duration::from_millis(200), stays).await.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn guesses_at_the_password_run_out(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut browser = Browser::new(&app);
+    browser.log_in(&user).await;
+
+    for _ in 0..5 {
+        browser
+            .post("/settings/login/confirm", json!({ "password": "a guess" }))
+            .await
+            .assert_invalid(&["password"]);
+    }
+
+    browser
+        .post("/settings/login/confirm", json!({ "password": "password" }))
+        .await
+        .assert_status(429);
+
+    Ok(())
+}
+
+/// Someone who copied all of a browser's cookies looks just like it, until it logs out everywhere else.
+async fn copied_cookies_stop_working(app: &Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(app);
+    here.log_in(&user).await;
+    let mut session_only = here.clone();
+    let mut remembered = here.clone();
+    remembered.lose_session();
+    remembered.get("/").await.assert_ok();
+    confirm(&mut here).await;
+    here.delete(OTHERS).await.assert_redirect();
+
+    here.get("/").await.assert_ok();
+    remembered.get("/").await.assert_redirect_to("/login");
+    session_only.get("/").await.assert_redirect_to("/login");
+    // Not even what was confirmed a moment ago...
+    here.delete(OTHERS).await.assert_invalid(&["confirm"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn copied_cookies_end(app: Application) -> laravel::Result<()> {
+    copied_cookies_stop_working(&app).await
+}
+
+#[laravel::test(app = with_saved_sessions)]
+async fn copied_cookies_end_with_saved_sessions(app: Application) -> laravel::Result<()> {
+    copied_cookies_stop_working(&app).await
+}
+
+#[laravel::test(app = with_sessions_in_cookies)]
+async fn copied_cookies_end_with_sessions_in_cookies(app: Application) -> laravel::Result<()> {
+    copied_cookies_stop_working(&app).await
+}
+
+/// Sessions aren't in the database here, so one without a device can't be found to delete it.
+#[laravel::test]
+async fn a_login_from_before_the_update_ends_too(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(&app);
+    let mut old = Browser::new(&app);
+    here.log_in(&user).await;
+    old.log_in(&user).await;
+    let name = laravel::config().session.cookie.clone();
+    let session = old.cookie(&name).expect("a session").clone();
+    let from_before = async || {
+        app.get("/")
+            .cookie(&name, session.clone())
+            .with_session(json!({ "device": null }))
+            .await
+    };
+
+    from_before().await.assert_ok();
+    confirm(&mut here).await;
+    here.delete(OTHERS).await.assert_redirect();
+    from_before().await.assert_redirect_to("/login");
+    here.get("/").await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn notifications_only_go_on_here(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let mut here = Browser::new(&app);
+    here.log_in(&user).await;
+
+    for (id, name) in [(user.id, "lost"), (other.id, "theirs")] {
+        create!(PushSubscription {
+            user_id: id,
+            endpoint: format!("https://push.example.com/{name}"),
+            public_key: "key",
+            encrypted_auth: "",
+            device: name,
+        })
+        .await?;
+    }
+
+    confirm(&mut here).await;
+    here.delete(OTHERS).await.assert_redirect();
+    let left = PushSubscription::query().get().await?;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].user_id, other.id);
+
+    Ok(())
+}
+
+/// A script may log in again each time.
+#[laravel::test]
+async fn devices_do_not_pile_up(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(&app);
+    here.log_in(&user).await;
+    here.lose_session();
+    here.forget("device");
+
+    for _ in 0..105 {
+        here.clone().get("/").await.assert_ok();
+    }
+
+    assert_eq!(Device::query().count().await?, 100);
+    app.travel(500.days());
+    Browser::new(&app).log_in(&user).await;
+    assert_eq!(Device::query().count().await?, 1);
+
+    Ok(())
+}
+
+fn behind_a_proxy() -> Application {
+    app::testing::configure().with_env("TRUSTED_PROXIES", "*").create()
+}
+
+/// Or a thief could keep someone from logging them out.
+#[laravel::test(app = behind_a_proxy)]
+async fn guesses_elsewhere_do_not_count_here(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut here = Browser::new(&app);
+    let mut thief = Browser::new(&app);
+    here.log_in(&user).await;
+    thief.log_in(&user).await;
+    thief.address = Some("203.0.113.9".into());
+    let guess = json!({ "password": "a guess" });
+
+    for _ in 0..5 {
+        thief.post("/settings/login/confirm", guess.clone()).await;
+    }
+
+    thief.post("/settings/login/confirm", guess).await.assert_status(429);
+    confirm(&mut here).await;
+    here.delete(OTHERS).await.assert_redirect();
+    thief.get("/").await.assert_redirect_to("/login");
+
+    Ok(())
+}

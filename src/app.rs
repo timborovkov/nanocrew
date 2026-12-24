@@ -10,7 +10,9 @@ use crate::actions::{
     backup_schedules, bringing, github_deliveries, lists, members, nanos, places, push, routine_runs, uploads, usage,
 };
 use crate::config::services::{Proxies, TrustedProxies};
-use crate::http::middleware::{HandleInertiaRequests, encrypt_history, guard_shared_pages, refuse_nanos_browser};
+use crate::http::middleware::{
+    HandleInertiaRequests, encrypt_history, guard_shared_pages, know_device, refuse_nanos_browser,
+};
 use crate::models::User;
 use crate::routes;
 use crate::services::addresses;
@@ -148,6 +150,7 @@ pub fn configure() -> ApplicationBuilder {
             middleware.web(|web| {
                 web.prepend(refuse_nanos_browser);
                 web.append(guard_shared_pages);
+                web.append(know_device);
                 web.append(inertia::middleware(HandleInertiaRequests));
                 web.append(encrypt_history);
             });

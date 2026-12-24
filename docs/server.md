@@ -48,19 +48,19 @@ Nanocrew itself is only published on `127.0.0.1`. Keep it that way: Docker opens
 
 Put them in `.env`, and run `docker compose up --detach --wait` again.
 
-| Setting                                              | What it does                                                                                                            |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `APP_URL`                                            | The address people open. Webhook addresses start with it, and with `https://` the login cookie is only sent safely.     |
-| `SIGN_UP_CODE`                                       | What the first person has to enter to sign up. Needed when `APP_URL` starts with `https://`.                            |
-| `ALLOW_REGISTRATION`                                 | `true` lets anyone who finds the page sign up. You don't need it to [invite people](../README.md#share-it-with-others). |
-| `TRUSTED_PROXIES`                                    | The proxies in front, if you use your own instead of the Caddy that comes with it.                                      |
-| `NANOCREW_VERSION`                                   | The version to run, like `0.1.0`. Without it you get the newest one.                                                    |
-| `COMPOSE_PROFILES`                                   | What else to start: `https` for Caddy, `search` for [your own web search](#your-own-web-search), or `https,search`.     |
-| `NANOCREW_PORT`                                      | The port on `127.0.0.1`, if 8000 is taken.                                                                              |
-| `DOCKER_SOCKET`                                      | Where Docker's socket is, if not at `/var/run/docker.sock`. Rootless Docker has it elsewhere.                           |
-| `SANDBOX_IMAGE`, `SANDBOX_NETWORK`, `SANDBOX_MEMORY` | What nanos' computers are like. See [the README](../README.md#give-nanos-more-tools).                                   |
-| `ANTHROPIC_API_KEY`                                  | A model for the first account. You can also connect one in Settings, under Models.                                      |
-| `SHARE_SERVER_MODEL`                                 | `true` lets everyone on the install use that model, at your cost.                                                       |
+| Setting                                              | What it does                                                                                                                                               |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_URL`                                            | The address people open. Webhook addresses start with it, [passkeys](#passkeys) only work there, and with `https://` the login cookie is only sent safely. |
+| `SIGN_UP_CODE`                                       | What the first person has to enter to sign up. Needed when `APP_URL` starts with `https://`.                                                               |
+| `ALLOW_REGISTRATION`                                 | `true` lets anyone who finds the page sign up. You don't need it to [invite people](../README.md#share-it-with-others).                                    |
+| `TRUSTED_PROXIES`                                    | The proxies in front, if you use your own instead of the Caddy that comes with it.                                                                         |
+| `NANOCREW_VERSION`                                   | The version to run, like `0.1.0`. Without it you get the newest one.                                                                                       |
+| `COMPOSE_PROFILES`                                   | What else to start: `https` for Caddy, `search` for [your own web search](#your-own-web-search), or `https,search`.                                        |
+| `NANOCREW_PORT`                                      | The port on `127.0.0.1`, if 8000 is taken.                                                                                                                 |
+| `DOCKER_SOCKET`                                      | Where Docker's socket is, if not at `/var/run/docker.sock`. Rootless Docker has it elsewhere.                                                              |
+| `SANDBOX_IMAGE`, `SANDBOX_NETWORK`, `SANDBOX_MEMORY` | What nanos' computers are like. See [the README](../README.md#give-nanos-more-tools).                                                                      |
+| `ANTHROPIC_API_KEY`                                  | A model for the first account. You can also connect one in Settings, under Models.                                                                         |
+| `SHARE_SERVER_MODEL`                                 | `true` lets everyone on the install use that model, at your cost.                                                                                          |
 
 `APP_KEY` isn't in the list. Nanocrew makes one on its first start and keeps it with its data.
 
@@ -72,9 +72,22 @@ Leave `https` out of `COMPOSE_PROFILES`, and let your proxy pass requests on to 
 TRUSTED_PROXIES=10.213.47.1
 ```
 
-Without it, everyone seems to have the same address, and one person guessing webhook keys counts for all who guess, and visits to shared pages have no limit. Nanocrew believes what these addresses say about where a request comes from, so list only your own.
+Without it, everyone seems to have the same address, one person guessing webhook keys or trying passkeys counts for all who do, and visits to shared pages have no limit. Nanocrew believes what these addresses say about where a request comes from, so list only your own.
 
 If something on your network already uses `10.213.47.0/24`, change the addresses at the end of `compose.yaml`, and Caddy's.
+
+### Passkeys
+
+People can add passkeys in Settings, under Login, and use them instead of their password. The password always keeps working. There's nothing to set up, but browsers only allow passkeys where `APP_URL` is one of these:
+
+- an `https://` address with a name, such as `https://nanos.example.com`. The certificate has to be one the browser trusts
+- `http://localhost`, with any port
+
+At a plain `http://` address or an IP address there are none, and people log in with their password.
+
+`APP_URL` has to be exactly what people open, with the port if there is one. Behind a proxy that's the outside address. Nanocrew only goes by that setting, never by what a request says, and offers no passkeys on pages opened at another address.
+
+A passkey belongs to the name it was made for. If you move Nanocrew to another one, the old passkeys stop working there. People log in with their password and add new ones. The old ones stay in the list, and work again if you move back.
 
 ## Your own web search
 

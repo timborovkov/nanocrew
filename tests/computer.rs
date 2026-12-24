@@ -848,7 +848,7 @@ async fn a_second_start_joins_the_first(app: Application) -> laravel::Result<()>
 
 /// What an open page of this person's hears once it has connected, until it has been quiet for a moment.
 async fn hears(user: User) -> laravel::Result<impl Future<Output = String>> {
-    let stream = feed::show(Some(Authenticated(user)), laravel::resolve::<Feed>().await?).await?;
+    let stream = feed::stream(user, None, &*laravel::resolve::<Feed>().await?).await?;
     let mut body = stream.into_response().into_http().into_body().into_data_stream();
 
     Ok(async move {

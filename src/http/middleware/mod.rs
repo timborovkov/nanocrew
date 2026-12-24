@@ -1,8 +1,12 @@
+mod confirmations;
+mod devices;
 mod handle_inertia_requests;
 mod history;
 mod nanos_browser;
 mod shared_pages;
 
+pub use confirmations::limit_confirmations;
+pub use devices::know_device;
 pub use handle_inertia_requests::HandleInertiaRequests;
 pub use history::encrypt_history;
 pub use nanos_browser::refuse_nanos_browser;

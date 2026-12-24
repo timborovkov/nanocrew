@@ -66,7 +66,7 @@ docker compose up --detach --wait
 
 Everything is unpacked and checked before anything changes, so you need free space for the backup twice. A backup that's damaged, or has files Nanocrew wouldn't have put there, is refused. Still, restore only your own: a backup decides who can log in, and what your nanos do.
 
-Links to pages come back as they were too. If you stopped sharing a page after the backup, its old link works again, so turn it off once more.
+Links to pages come back as they were too. If you stopped sharing a page after the backup, its old link works again, so turn it off once more. The same goes for logins: a passkey you removed or a browser you logged out after the backup works again. If that matters, open Settings, under Login, right after.
 
 A backup from an older version works too. Its database is updated when Nanocrew starts. One from a newer version is refused.
 
