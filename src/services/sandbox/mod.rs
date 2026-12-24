@@ -687,6 +687,11 @@ impl Sandbox {
         Some(starts.lock_owned().await)
     }
 
+    /// How often a fake sandbox was asked to start, also while it was on.
+    pub fn start_attempts(&self) -> usize {
+        self.with_fake(Fake::attempts).unwrap_or_default()
+    }
+
     /// Keep a fake sandbox from being removed until this is dropped.
     pub async fn hold_removals(&self) -> Option<OwnedMutexGuard<()>> {
         let removals = self.with_fake(Fake::removals)?;

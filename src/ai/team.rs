@@ -146,7 +146,7 @@ pub async fn give_files(
     /// Pack a folder into one file first.
     files: Vec<String>,
     /// In a group, a short message to go with them, such as what they are.
-    #[validate(max_length = 2_000)]
+    #[validate(max_length = 800)]
     message: Option<String>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "give_files", json!({})).await?;

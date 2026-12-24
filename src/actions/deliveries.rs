@@ -48,14 +48,23 @@ struct Image {
 impl Delivery {
     pub async fn prepare(nano: &Nano, run: &Run) -> laravel::Result<Self> {
         let sent = uploads::of_runs(vec![run.id]).await?;
-        let sent = sent.iter().map(Stored::from);
         let given = groups::files_for(run, nano).await?;
+        let to_list = groups::to_list(&given);
+        let files = sent.iter().map(|file| (Stored::from(file), true)).chain(
+            given
+                .iter()
+                .map(|file| (Stored::from(file), to_list.contains(&file.id))),
+        );
+        let sandbox = laravel::resolve::<Sandbox>().await?;
+        let mut starts = true;
         let mut lines = Vec::new();
         let mut given_lines: HashMap<u64, Vec<String>> = HashMap::new();
         let mut images = Vec::new();
 
-        for file in &sent.chain(given.iter().map(Stored::from)).collect::<Vec<_>>() {
+        for (file, is_listed) in &files.collect::<Vec<_>>() {
+            let mut unlisted = Vec::new();
             let lines = match file.group_message_id {
+                _ if !is_listed => &mut unlisted,
                 Some(id) => given_lines.entry(id).or_default(),
                 None => &mut lines,
             };
@@ -69,16 +78,22 @@ impl Delivery {
                 }
             };
 
+            // Trying again for each file could take many minutes...
+            if starts && let Err(error) = sandbox.start(&nano.sandbox).await {
+                laravel::report(error);
+                starts = false;
+            }
+
+            let is_there = starts && put(&sandbox, nano, file, &bytes).await.map_err(laravel::report).is_ok();
+
             // A message is still worth answering when its file can't be put in the workspace...
-            lines.push(match put(nano, file, &bytes).await {
-                Ok(()) => format!(
+            lines.push(if is_there {
+                format!(
                     "- /workspace/{} ({}, {} bytes)",
                     file.workspace_path, file.media_type, file.size
-                ),
-                Err(error) => {
-                    laravel::report(error);
-                    format!("- {} (couldn't be put on your computer)", file.name)
-                }
+                )
+            } else {
+                format!("- {} (couldn't be put on your computer)", file.name)
             });
 
             if file.is_image && file.size <= MAX_IMAGE_BYTES && images.len() < MAX_NEW_IMAGES {
@@ -116,7 +131,7 @@ impl Delivery {
         };
         let sent = sent_at(run).await?;
         let words = match run.trigger {
-            Trigger::Group => groups::told(run, nano, &given_lines).await? + &more,
+            Trigger::Group => groups::told(run, nano, &given, &given_lines).await? + &more,
             // Another nano's words can't pick a skill...
             Trigger::Request | Trigger::Answer => delegation::told(run).await? + &files,
             Trigger::Message | Trigger::Recovery | Trigger::Routine => words + &more,
@@ -208,8 +223,7 @@ impl Delivery {
 }
 
 /// Put a file on a nano's computer.
-async fn put(nano: &Nano, file: &Stored, bytes: &[u8]) -> laravel::Result<()> {
-    let sandbox = laravel::resolve::<Sandbox>().await?;
+async fn put(sandbox: &Sandbox, nano: &Nano, file: &Stored, bytes: &[u8]) -> laravel::Result<()> {
     let path = &file.workspace_path;
 
     if !file.is_shared {

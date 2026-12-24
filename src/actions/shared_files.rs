@@ -60,6 +60,11 @@ impl Copies {
     fn bytes(&self) -> u64 {
         self.0.iter().map(|copy| copy.kept.size).sum()
     }
+
+    /// Look again whether there's room, in the transaction that saves them. Others may have been faster.
+    fn fit(&self, shelf: &Shelf) -> laravel::Result<()> {
+        shelf.has_room(self.bytes())
+    }
 }
 
 /// Where files go, and what's there already.
@@ -72,6 +77,14 @@ struct Shelf {
 }
 
 impl Shelf {
+    fn has_room(&self, bytes: u64) -> laravel::Result<()> {
+        if self.kept + bytes > MAX_KEPT {
+            return Err(laravel::abort_with(422, self.full.clone()));
+        }
+
+        Ok(())
+    }
+
     async fn of_nano(nano: &Nano) -> laravel::Result<Self> {
         let folder = uploads::folder(nano.id);
         let read: Vec<u64> = Upload::query()
@@ -163,9 +176,7 @@ async fn copy(giver: &Nano, paths: &[String], shelf: &Shelf) -> laravel::Result<
                 ));
             }
 
-            if shelf.kept + size > MAX_KEPT {
-                return Err(laravel::abort_with(422, shelf.full.clone()));
-            }
+            shelf.has_room(size)?;
 
             uploads::keep_in(&shelf.folder, &safe_name(&source), bytes).await
         };
@@ -187,6 +198,8 @@ pub async fn attach(nano: &Nano, run: &Run, giver: &str, copies: &Copies) -> lar
     if copies.0.is_empty() {
         return Ok(());
     }
+
+    copies.fit(&Shelf::of_nano(nano).await?)?;
 
     let folder = new_folder(giver);
     let mut names = Names::default();
@@ -283,6 +296,8 @@ async fn give_with_answer(
             ));
         }
 
+        copies.fit(&Shelf::of_nano(asker).await?)?;
+
         let folder = before
             .first()
             .map_or_else(|| new_folder(&nano.name), |file| file.folder.clone());
@@ -349,6 +364,8 @@ async fn give_to_group(
                 ),
             ));
         }
+
+        copies.fit(&Shelf::of_group(group_id).await?)?;
 
         let mut names = Names::default();
         let folder = new_folder(&nano.name);

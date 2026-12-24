@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use app::actions::deliveries::Delivery;
 use app::actions::nanos::open_conversation;
 use app::actions::{approvals, chats, delegation, group_chats, groups, nano_choices, runs, shared_files};
 use app::ai::NanoAgent;
@@ -519,6 +520,279 @@ async fn calls_at_the_same_moment_share_one_limit(app: Application) -> laravel::
     Ok(())
 }
 
+/// Give files while something else happens, before they're copied out of the giver's computer.
+async fn meanwhile<T>(
+    sandbox: &Sandbox,
+    giver: &Nano,
+    giving: impl Future<Output = laravel::Result<T>>,
+    happens: impl Future<Output = laravel::Result<()>>,
+) -> laravel::Result<laravel::Result<T>> {
+    sandbox.interrupt(&giver.sandbox).await?;
+    let held = sandbox.hold_starts().await;
+    let (given, happened) = tokio::join!(giving, async {
+        for _ in 0..6000 {
+            if sandbox.starting(&giver.sandbox).is_some() {
+                break;
+            }
+
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        assert!(sandbox.starting(&giver.sandbox).is_some(), "nothing was copied");
+        let happened = happens.await;
+        drop(held);
+
+        happened
+    });
+    happened?;
+
+    Ok(given)
+}
+
+/// Scout at work on a request from Pip.
+async fn at_work_for(pip: &Nano, scout: &Nano) -> laravel::Result<(Exchange, Run)> {
+    let exchange = create!(Exchange {
+        asker_id: Some(pip.id),
+        user_id: pip.creator_id,
+        depth: 1_u32,
+        mode: ApprovalMode::Never,
+        asker_name: "Pip",
+        asked_id: Some(scout.id),
+        asked_name: "Scout",
+        chain: "two",
+        status: ExchangeStatus::Open,
+        request: "Look",
+    })
+    .await?;
+    let mut run = running(scout, Trigger::Request).await?;
+    update!(run {
+        exchange_id: Some(exchange.id)
+    })
+    .await?;
+
+    Ok((exchange, run))
+}
+
+#[laravel::test]
+async fn what_happens_while_files_are_copied_counts(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, pip, mut scout) = pair().await?;
+    sandbox.write_file(&pip.sandbox, "a.txt", b"a").await?;
+    let _fake = NanoAgent::fake().reply_with(|_| "Fine.".to_owned());
+
+    // Stop works in the middle of it...
+    let mut run = running(&pip, Trigger::Message).await?;
+    let error = meanwhile(&sandbox, &pip, ask(&pip, &run.clone(), &scout, &["a.txt"]), async {
+        update!(run { stopping: true }).await
+    })
+    .await?
+    .expect_err("stopped");
+    assert_eq!(error.status().as_u16(), 409);
+    update!(run { stopping: false }).await?;
+
+    // ...and so does whatever else keeps it from asking...
+    let other = scout.clone();
+    let error = meanwhile(&sandbox, &pip, ask(&pip, &run, &other, &["a.txt"]), async {
+        update!(scout {
+            archived_at: laravel::now()
+        })
+        .await
+    })
+    .await?
+    .expect_err("archived");
+    assert!(error.to_string().contains("archived"), "{error}");
+    update!(scout { archived_at: None }).await?;
+    assert_eq!(Exchange::query().count().await?, 0);
+
+    // ...or ends what the files were for.
+    let (mut exchange, work) = at_work_for(&pip, &scout).await?;
+    let error = meanwhile(&sandbox, &scout, give(&scout, &work, &["a.txt"]), async {
+        update!(exchange {
+            status: ExchangeStatus::Failed
+        })
+        .await
+    })
+    .await?
+    .expect_err("nobody waits");
+    assert_eq!(error.status().as_u16(), 410);
+    assert_eq!(SharedFile::query().count().await?, 0);
+    assert_eq!(on_disk().await?, Vec::<String>::new());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_answer_takes_100_mb_over_all_calls(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, pip, scout) = pair().await?;
+    let (_, work) = at_work_for(&pip, &scout).await?;
+    let large = vec![0; 20 << 20];
+    for name in ["a", "b", "c", "d", "e", "f"] {
+        sandbox.write_file(&scout.sandbox, name, &large).await?;
+    }
+
+    give(&scout, &work, &["a", "b", "c"]).await?;
+    let error = give(&scout, &work, &["d", "e", "f"]).await.expect_err("too much");
+    assert!(error.to_string().contains("more than 100 MB for one answer"), "{error}");
+    assert_eq!(on_disk().await?.len(), 3);
+    // One that it gives again isn't counted twice...
+    give(&scout, &work, &["c", "d", "e"]).await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn files_at_the_same_moment_share_one_room(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, pip, scout) = pair().await?;
+    let _fake = NanoAgent::fake().reply_with(|_| "Fine.".to_owned());
+    sandbox.write_file(&pip.sandbox, "a.txt", b"a").await?;
+    // Room for one more...
+    let nearly = (1_u64 << 30) - 1;
+    let work = running(&scout, Trigger::Message).await?;
+    let mut full = create!(Upload {
+        nano: &scout,
+        run: &work,
+        name: "huge",
+        media_type: "text/plain",
+        size: nearly - 1,
+        path: "uploads/gone",
+        folder: Some("shared/x".to_owned()),
+    })
+    .await?;
+
+    let run = running(&pip, Trigger::Message).await?;
+    let asked = meanwhile(&sandbox, &pip, ask(&pip, &run, &scout, &["a.txt"]), async {
+        update!(full { size: nearly + 1 }).await
+    })
+    .await?;
+    let error = asked.expect_err("no room").to_string();
+    assert!(error.contains("Scout has no room"), "{error}");
+
+    let (_, work) = at_work_for(&scout, &pip).await?;
+    update!(full { size: nearly - 1 }).await?;
+    let answered = meanwhile(&sandbox, &pip, give(&pip, &work, &["a.txt"]), async {
+        update!(full { size: nearly + 1 }).await
+    })
+    .await?;
+    let error = answered.expect_err("no room").to_string();
+    assert!(error.contains("Scout has no room"), "{error}");
+
+    let group = group_of(&user, &[&pip, &scout]).await?;
+    let mut before = give_a_huge_one(&sandbox, &group, &pip, "b.txt").await?;
+    let (member, run) = at_work_in(&group, &pip).await?;
+    let given = meanwhile(&sandbox, &pip, give(&member, &run, &["a.txt"]), async {
+        update!(before { size: nearly + 1 }).await
+    })
+    .await?;
+    let error = given.expect_err("no room").to_string();
+    assert!(error.contains("This group has no room"), "{error}");
+    assert_eq!(on_disk().await?.len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_computer_that_does_not_start_is_tried_once(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, pip, scout) = pair().await?;
+    let pictures = ["1.png", "2.png", "3.png", "4.png", "5.png"];
+    for name in pictures {
+        sandbox.write_file(&pip.sandbox, name, PNG).await?;
+    }
+    let _fake = NanoAgent::fake().reply("Fine.");
+    let run = running(&pip, Trigger::Message).await?;
+    let exchange = ask(&pip, &run, &scout, &pictures).await?;
+    settle().await?;
+    let run = Run::query()
+        .filter(Run::exchange_id.eq(exchange.id))
+        .first_or_fail()
+        .await?;
+
+    // The model sees the first four...
+    let delivery = Delivery::prepare(&scout, &run).await?;
+    assert_eq!(delivery.attachments().count(), 4);
+    assert!(delivery.text().contains("/5.png (image/png"), "{}", delivery.text());
+
+    let place = sandbox.place();
+    sandbox.break_down(place, true);
+    let before = sandbox.start_attempts();
+    let text = Delivery::prepare(&scout, &run).await?.text();
+    assert_eq!(sandbox.start_attempts() - before, 1);
+    assert_eq!(text.matches("couldn't be put on your computer").count(), 5, "{text}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_turn_lists_only_so_many_files(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, pip, scout) = pair().await?;
+    let rex = named(&user, "Rex").await?;
+    let group = group_of(&user, &[&pip, &scout, &rex]).await?;
+    sandbox.write_file(&rex.sandbox, "map.csv", b"rex").await?;
+
+    for turn in 0..6 {
+        let (member, run) = at_work_in(&group, &pip).await?;
+        let names: Vec<String> = (0..10).map(|number| format!("{turn}-{number}.txt")).collect();
+        for name in &names {
+            sandbox.write_file(&pip.sandbox, name, b"x").await?;
+        }
+        give(&member, &run, &names.iter().map(String::as_str).collect::<Vec<_>>()).await?;
+    }
+    let (member, run) = at_work_in(&group, &rex).await?;
+    give(&member, &run, &["map.csv"]).await?;
+
+    let fake = NanoAgent::fake().reply("Thanks.").prevent_stray_prompts();
+    say_in(&group, &user, "@Scout look").await?;
+
+    let told = fake.recorded()[0].text.clone();
+    assert_eq!(told.matches("\n- /workspace/shared/").count(), 50, "{told}");
+    assert!(told.contains("got 11 more files"), "{told}");
+    assert!(told.contains("/map.csv (") && !told.contains("0-9.txt"), "{told}");
+    // They're all there, listed or not...
+    for file in SharedFile::query().get().await? {
+        sandbox.view_file(&scout.sandbox, &file.workspace_path(), 10).await?;
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_keeps_what_it_has_not_read(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (_, pip, scout) = pair().await?;
+    sandbox.write_file(&pip.sandbox, "a.txt", b"a").await?;
+    let _fake = NanoAgent::fake().reply("Fine.");
+    let run = running(&pip, Trigger::Message).await?;
+    ask(&pip, &run, &scout, &["a.txt"]).await?;
+    settle().await?;
+    let mut upload = Upload::query().first_or_fail().await?;
+    update!(upload { size: 600_u64 << 20 }).await?;
+    let mut reading = Run::find_or_fail(upload.run_id).await?;
+
+    for status in [RunStatus::Queued, RunStatus::Running, RunStatus::Waiting] {
+        update!(reading { status: status }).await?;
+        shared_files::forget_old().await?;
+        assert_ne!(Upload::find_or_fail(upload.id).await?.path, "", "{status:?}");
+    }
+
+    update!(reading {
+        status: RunStatus::Completed
+    })
+    .await?;
+    shared_files::forget_old().await?;
+    assert_eq!(Upload::find_or_fail(upload.id).await?.path, "");
+
+    Ok(())
+}
+
 /// Whether a file is still kept after a sweep.
 async fn is_kept(app: &Application, file: &mut SharedFile) -> laravel::Result<bool> {
     app.tick("sweep-uploads").await?;
@@ -608,8 +882,7 @@ async fn a_group_keeps_a_file_until_everyone_who_was_there_has_read_it(app: Appl
     update!(file { size: 1_u64 << 30 }).await?;
     let error = give_a_huge_one(&sandbox, &group, &pip, "f.txt")
         .await
-        .err()
-        .expect("no room")
+        .expect_err("no room")
         .to_string();
     assert!(error.contains("gives everyone a turn"), "{error}");
 
