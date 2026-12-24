@@ -7,16 +7,17 @@
 mod bring;
 mod browser;
 mod daytona;
+mod desktop;
 mod docker;
 mod e2b;
 mod fake;
 mod files;
+mod from_page;
 mod places;
 mod railway;
 mod remote;
 mod screen;
 mod starting;
-mod view_only;
 mod workspaces;
 
 use std::collections::{HashMap, HashSet};
@@ -36,12 +37,13 @@ use tokio::time::timeout;
 
 pub use bring::Bringing;
 pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
+pub use desktop::Desktop;
 pub use docker::UNAVAILABLE;
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES};
+pub use from_page::FromPage;
 pub use places::{Build, Key};
-pub use screen::{Screen, ScreenInput};
+pub use screen::{Screen, ScreenInput, ScreenOf};
 pub use starting::Stage;
-pub use view_only::ViewOnly;
 pub use workspaces::{NotPacked, Unavailable, Unread, Workspaces};
 
 use crate::config::services::SandboxConfig;
@@ -297,7 +299,10 @@ impl Sandbox {
     pub async fn is_running(&self, name: &str) -> laravel::Result<bool> {
         match &*self.here()? {
             Mode::Docker(docker) => docker.for_looking().is_running(name).await,
-            Mode::Fake(fake) => Ok(fake.is_running()),
+            Mode::Fake(fake) => {
+                fake.answer().await;
+                Ok(fake.is_running())
+            }
         }
     }
 
@@ -616,6 +621,21 @@ impl Sandbox {
     /// Give the fake a screen, which `typed` belongs to.
     pub fn add_screen(&self) {
         self.with_fake(Fake::add_screen);
+    }
+
+    /// Make the fake never say whether a computer is on.
+    pub fn hang(&self) {
+        self.with_fake(Fake::hang);
+    }
+
+    /// End every connection to the fake's screen, which stays on.
+    pub fn drop_screen(&self) {
+        self.with_fake(Fake::drop_screen);
+    }
+
+    /// Whether the fake has a desktop too.
+    pub fn add_desktop(&self, desktop: Desktop) {
+        self.with_fake(|fake| fake.add_desktop(desktop));
     }
 
     /// Every byte that was sent to the fake's screen.

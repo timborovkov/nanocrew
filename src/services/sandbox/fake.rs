@@ -12,7 +12,7 @@ use tokio::time::sleep;
 
 use super::docker::{Exit, Process, did_not_start, unavailable};
 use super::starting::{Stage, Start};
-use super::{CommandOutput, Entry, Folder, Kind, Page};
+use super::{CommandOutput, Desktop, Entry, Folder, Kind, Page};
 use crate::models::Brought;
 
 /// Stands in for Docker in tests.
@@ -28,6 +28,7 @@ pub struct Fake {
     removals: Arc<tokio::sync::Mutex<()>>,
     starts: Arc<tokio::sync::Mutex<()>>,
     broken: AtomicBool,
+    hangs: AtomicBool,
     uninstalled: AtomicBool,
     lost: AtomicBool,
     refuses_removals: AtomicBool,
@@ -36,6 +37,9 @@ pub struct Fake {
     page: Mutex<Option<Page>>,
     /// What was sent to its screen, if it has one.
     typed: Arc<Mutex<Option<Vec<u8>>>>,
+    screen_dropped: Arc<Notify>,
+    desktop: Mutex<Desktop>,
+    desktop_open: AtomicBool,
 }
 
 impl Fake {
@@ -108,6 +112,17 @@ impl Fake {
         Ok(())
     }
 
+    pub fn hang(&self) {
+        self.hangs.store(true, Ordering::Relaxed);
+    }
+
+    /// Say something, or never do.
+    pub async fn answer(&self) {
+        if self.hangs.load(Ordering::Relaxed) {
+            std::future::pending::<()>().await;
+        }
+    }
+
     pub fn break_down(&self, broken: bool) {
         self.broken.store(broken, Ordering::Relaxed);
     }
@@ -121,6 +136,8 @@ impl Fake {
     }
 
     fn set_running(&self, running: bool) {
+        // Either way, nothing is open on it...
+        self.desktop_open.store(false, Ordering::Relaxed);
         self.running.store(running, Ordering::Relaxed);
     }
 
@@ -281,6 +298,26 @@ impl Fake {
         *lock(&self.typed) = Some(Vec::new());
     }
 
+    pub fn drop_screen(&self) {
+        self.screen_dropped.notify_waiters();
+    }
+
+    pub fn add_desktop(&self, desktop: Desktop) {
+        *lock(&self.desktop) = desktop;
+    }
+
+    pub fn desktop(&self) -> Desktop {
+        *lock(&self.desktop)
+    }
+
+    pub fn open_desktop(&self) {
+        self.desktop_open.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_desktop_open(&self) -> bool {
+        self.desktop_open.load(Ordering::Relaxed)
+    }
+
     pub fn typed(&self) -> Vec<u8> {
         lock(&self.typed).clone().unwrap_or_default()
     }
@@ -295,11 +332,18 @@ impl Fake {
 
         let typed = Arc::clone(&self.typed);
         let (mut shows, output) = tokio::io::duplex(1024);
+        let dropped = Arc::clone(&self.screen_dropped).notified_owned();
         tokio::spawn(async move {
             let picture = format!("{}\n", BASE64.encode("a picture"));
+            let show = async {
+                while shows.write_all(picture.as_bytes()).await.is_ok() {
+                    sleep(Duration::from_millis(5)).await;
+                }
+            };
 
-            while shows.write_all(picture.as_bytes()).await.is_ok() {
-                sleep(Duration::from_millis(5)).await;
+            tokio::select! {
+                () = show => {}
+                () = dropped => {}
             }
         });
         tokio::spawn(async move {

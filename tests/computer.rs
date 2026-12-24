@@ -8,7 +8,7 @@ use app::http::handlers::feed;
 use app::models::{Nano, Screenshot, User};
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
-use app::services::sandbox::Sandbox;
+use app::services::sandbox::{Desktop, Sandbox};
 use futures_util::StreamExt;
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::Attachment;
@@ -771,6 +771,23 @@ async fn a_computer_that_takes_long_to_start_says_so(app: Application) -> larave
     settle(&nano).await?;
     assert_eq!(sandbox.commands().len(), 2);
     assert!(starts.try_recv().is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_desktop_stays_when_nobody_answers_for_a_moment(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake_with_screen());
+    sandbox.add_desktop(Desktop::Ready);
+    let (user, nano) = nano(true).await?;
+    sandbox.start(&nano.sandbox).await?;
+    sandbox.hang();
+
+    let computer = computers::load(&nano, &user, &sandbox, String::new(), None).await?;
+    let computer = serde_json::to_value(computer)?;
+
+    assert_eq!(computer["state"], "unavailable");
+    assert_eq!(computer["desktop"], "ready");
 
     Ok(())
 }

@@ -14,11 +14,13 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
-import type { Ending, OpenScreen } from '@/lib/screen';
+import type { Ending, OpenScreen, ScreenKind } from '@/lib/screen';
 import type { Nano } from '@/lib/types';
 
 interface Props {
     nano: Pick<Nano, 'id' | 'name'>;
+    screen?: ScreenKind;
+    label?: string;
     /** What the nano wants done, if it asked. */
     request?: string;
     variant?: ComponentProps<typeof Button>['variant'];
@@ -27,8 +29,16 @@ interface Props {
     onChange?: (open: boolean) => void;
 }
 
-/** A button that opens a nano's browser over the whole window, for its owner to use. */
-export default function TakeControl({ nano, request, variant, actions, onChange }: Props) {
+/** A button that opens a nano's browser or desktop over the whole window, for its owner to use. */
+export default function TakeControl({
+    nano,
+    screen = 'browser',
+    label = 'Take control',
+    request,
+    variant,
+    actions,
+    onChange,
+}: Props) {
     const [open, setOpen] = useState(false);
 
     function change(next: boolean) {
@@ -46,13 +56,14 @@ export default function TakeControl({ nano, request, variant, actions, onChange 
                 }
             }}
         >
-            <DialogTrigger render={<Button variant={variant} />}>Take control</DialogTrigger>
+            <DialogTrigger render={<Button variant={variant} />}>{label}</DialogTrigger>
             <DialogContent
                 showCloseButton={false}
                 className="inset-0 flex h-dvh max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 sm:max-w-none"
             >
                 <Controls
                     nano={nano}
+                    kind={screen}
                     request={request}
                     actions={actions}
                     onClose={() => change(false)}
@@ -63,14 +74,16 @@ export default function TakeControl({ nano, request, variant, actions, onChange 
 }
 
 interface ControlsProps extends Pick<Props, 'nano' | 'request' | 'actions'> {
+    kind: ScreenKind;
     onClose: () => void;
 }
 
-function Controls({ nano, request, actions, onClose }: ControlsProps) {
+function Controls({ nano, kind, request, actions, onClose }: ControlsProps) {
     const { isShared } = usePage<{ isShared: boolean }>().props;
     const [screen, setScreen] = useState<OpenScreen | null>(null);
     const [ending, setEnding] = useState<Ending | null>(null);
     const [typing, setTyping] = useState(false);
+    const [tooLong, setTooLong] = useState(false);
     const [exposed, setExposed] = useState(false);
     const status = ending ? 'You don’t have control' : screen ? 'You have control' : 'Connecting…';
 
@@ -79,12 +92,16 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
             <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
                 <div className="min-w-40 flex-1">
                     <DialogTitle className="text-body font-medium">
-                        {nano.name}’s browser: <span role="status">{status}</span>
+                        {nano.name}’s {kind}: <span role="status">{status}</span>
                     </DialogTitle>
                     <DialogDescription className="text-body-sm wrap-anywhere text-muted-foreground">
                         {request ??
-                            `${nano.name} waits until you’re done. ${isShared ? 'It and everyone in this space' : 'It'} can use whatever you sign in to.`}
-                        <span className="block">Never sign in to Nanocrew here.</span>
+                            `${nano.name} waits until you’re done. ${kind === 'desktop' ? `Save your work: the rest is lost when someone stops ${nano.name} or the computer turns off.` : `${isShared ? 'It and everyone in this space' : 'It'} can use whatever you sign in to.`}`}
+                        <span className="block">
+                            {kind === 'desktop'
+                                ? 'Programs here can see what you type. Never sign in here.'
+                                : 'Never sign in to Nanocrew here.'}
+                        </span>
                     </DialogDescription>
                 </div>
                 {screen && (
@@ -119,7 +136,7 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
                     <Button onClick={onClose}>{screen ? 'Hand back control' : 'Close'}</Button>
                 )}
             </header>
-            {typing && screen && <TextForm onSend={screen.paste} />}
+            {screen && <Pasting typing={typing} tooLong={tooLong} onSend={screen.paste} />}
             <div className="relative flex min-h-0 flex-1 items-center justify-center bg-muted">
                 {ending ? (
                     <Ended
@@ -128,12 +145,14 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
                         onRetry={() => {
                             setExposed(exposed || ending.exposed === true);
                             setEnding(null);
+                            setTooLong(false);
                         }}
                     />
                 ) : (
                     <Screen
-                        label={`${nano.name}’s browser`}
+                        label={`${nano.name}’s ${kind}`}
                         nanoId={nano.id}
+                        screen={kind}
                         control
                         exposed={exposed}
                         className="absolute inset-0"
@@ -141,6 +160,7 @@ function Controls({ nano, request, actions, onClose }: ControlsProps) {
                             setScreen(opened);
                             opened.focus();
                         }}
+                        onPaste={(fits) => setTooLong(!fits)}
                         onEnd={(next) => {
                             setScreen(null);
                             setEnding(next);
@@ -179,15 +199,33 @@ function Ended({ ending, isShared, onRetry }: EndedProps) {
     );
 }
 
+interface PastingProps {
+    typing: boolean;
+    tooLong: boolean;
+    onSend: (text: string) => boolean;
+}
+
+function Pasting({ typing, tooLong, onSend }: PastingProps) {
+    return (
+        <>
+            {typing && <TextForm onSend={onSend} />}
+            {tooLong && (
+                <p role="alert" className="border-b px-4 py-2 text-body-sm text-destructive">
+                    That text is too long to paste here. Paste it in smaller parts.
+                </p>
+            )}
+        </>
+    );
+}
+
 /** Phones have no keyboard for the screen itself, and long text is quicker to paste. */
-function TextForm({ onSend }: { onSend: (text: string) => void }) {
+function TextForm({ onSend }: Pick<PastingProps, 'onSend'>) {
     const field = useRef<HTMLInputElement>(null);
 
     function send(event: SubmitEvent) {
         event.preventDefault();
 
-        if (field.current) {
-            onSend(field.current.value);
+        if (field.current && onSend(field.current.value)) {
             field.current.value = '';
         }
     }

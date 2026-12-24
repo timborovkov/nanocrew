@@ -40,11 +40,18 @@ jobs:
               run: cargo clippy --locked --all-targets -- -D warnings
 
             - name: Build the computer image
-              run: docker build --tag nanocrew-computer docker/computer
+              run: |
+                  docker build --tag nanocrew-computer docker/computer
+                  docker build --target desktop --tag nanocrew-desktop docker/computer
 
             # Includes the ignored tests, which run real containers.
             - name: Test
               run: cargo test --locked --no-fail-fast -- --include-ignored
+
+            - name: Test the image with a desktop as a computer
+              env:
+                  TEST_COMPUTER_IMAGE: nanocrew-desktop
+              run: cargo test --locked --no-fail-fast --test sandbox -- --include-ignored
 
     frontend:
         name: Frontend

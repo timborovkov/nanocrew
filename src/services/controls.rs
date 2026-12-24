@@ -5,7 +5,7 @@ use tokio::sync::watch;
 
 use crate::models::{Nano, Person, User};
 
-/// Who is using which nano's browser. What they type there is for nobody else's eyes.
+/// Who is using which nano's browser or desktop. Both count as one, and what they type there is for nobody else's eyes.
 #[derive(Clone, Default)]
 pub struct Controls {
     held: watch::Sender<HashMap<u64, Holder>>,
@@ -17,7 +17,7 @@ struct Holder {
     name: String,
 }
 
-/// Control of one nano's browser. Dropping it gives that back.
+/// Control of one nano's screens. Dropping it gives that back.
 pub struct Control {
     controls: Controls,
     nano_id: u64,
@@ -40,12 +40,12 @@ impl Controls {
         }
     }
 
-    /// The name of someone other than this person who's using a nano's browser.
+    /// The name of someone other than this person who's using a nano's computer.
     pub fn other_than(&self, person: impl Into<Person>, nano: &Nano) -> Option<String> {
         other(&self.held.borrow(), person.into(), nano)
     }
 
-    /// Wait until someone other than this person uses a nano's browser. Returns their name.
+    /// Wait until someone other than this person uses a nano's computer. Returns their name.
     pub async fn until_taken(&self, person: impl Into<Person>, nano: &Nano) -> String {
         let person = person.into();
         let mut held = self.held.subscribe();

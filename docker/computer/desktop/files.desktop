@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Comment=The files in /workspace
+Exec=thunar /workspace
+Icon=folder
+Categories=System;FileManager;
