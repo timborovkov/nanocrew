@@ -7,6 +7,7 @@
         "dev:server": "nodemon --watch src --watch database/migrations --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run\"",
         "dev:vite": "vite dev",
         "build": "vite build",
+        "brand": "bun resources/brand/build.ts",
         "doctor": "react-doctor . --yes --no-telemetry --no-supply-chain --no-respect-inline-disables --blocking warning",
         "verify": "bun fmt --check && bun lint && bun check && bun test && bun run doctor",
         "hooks": "lefthook install"
@@ -35,6 +36,7 @@
         "vite": "8.4.5"
     },
     "devDependencies": {
+        "@resvg/resvg-js": "2.6.2",
         "@types/bun": "1.5.0",
         "@types/novnc__novnc": "1.7.0",
         "@types/react": "19.3.4",

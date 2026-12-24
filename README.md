@@ -1,4 +1,9 @@
-# Nanocrew
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="resources/brand/logo-on-dark.svg">
+    <img src="resources/brand/logo.svg" width="329" height="64" alt="Nanocrew">
+  </picture>
+</h1>
 
 Self-hosted AI teammates, written in Rust. Each one is a **nano**: it has a job, a memory, and its own computer.
 

@@ -29,6 +29,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+The word in the logo and the line in resources/brand/social.png are outlines of
+Host Grotesk, https://github.com/Element-Type/HostGrotesk, under the SIL Open
+Font License 1.1, https://openfontlicense.org. Copyright 2023 The Host Grotesk
+Project Authors.
+
 The colours of code come from the grammars of Prism, https://github.com/PrismJS/prism,
 in the build of refractor, https://github.com/wooorm/refractor. Both come with
 the MIT License above. Copyright (c) 2012 Lea Verou, Copyright (c) Titus Wormer.
