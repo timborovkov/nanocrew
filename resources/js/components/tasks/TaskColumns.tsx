@@ -23,7 +23,7 @@ export default function TaskColumns({ columns, chosen, actions, onChoose, onMore
             <div
                 role="group"
                 aria-label="Column"
-                className="flex gap-1 overflow-x-auto p-0.75 @3xl:hidden"
+                className="flex gap-0.5 overflow-x-auto py-0.75 @3xl:hidden"
             >
                 {columns.map(({ status, count }) => (
                     <Button
@@ -32,7 +32,7 @@ export default function TaskColumns({ columns, chosen, actions, onChoose, onMore
                         variant="ghost"
                         size="sm"
                         aria-pressed={status === chosen}
-                        className="px-2 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+                        className="gap-1 px-1.5 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
                         onClick={() => onChoose(status)}
                     >
                         {STATUSES[status]} <span className="tabular-nums">{count}</span>
@@ -72,7 +72,7 @@ function Column({ column: { status, count, tasks }, actions, isChosen, onMore }:
         >
             <h2
                 id={`heading-${status}`}
-                className="flex items-center gap-2 px-1 text-body-sm font-medium max-@3xl:sr-only"
+                className="flex items-center gap-2 px-1 text-body-sm font-medium @max-3xl:sr-only"
             >
                 {STATUSES[status]}
                 <span className="text-muted-foreground tabular-nums">{count}</span>

@@ -110,7 +110,7 @@ export type TaskEdit = Partial<{
 }>;
 
 /** What the board reads again once something was saved. */
-export const TASK_PROPS = ['board', 'task', 'deleted', 'people'];
+export const TASK_PROPS = ['board', 'task', 'deleted', 'people', 'asked'];
 
 /** Who did it, and for whom if that was a nano. */
 export function writerOf({ person, nano }: Written): string {

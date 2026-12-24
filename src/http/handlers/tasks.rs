@@ -54,6 +54,7 @@ pub async fn index(
     Authenticated(user): Authenticated<User>,
     space: Space,
     Query(search): Query<Search>,
+    request: Request,
 ) -> laravel::Result<Page> {
     let role = spaces::role(&user, space.id).await?.or_abort(404)?;
     spaces::open(&user, space.id).await?;
@@ -85,6 +86,8 @@ pub async fn index(
                 _ => Vec::new(),
             },
             people => boards::people(space.id).await?,
+            // So the page can tell when an answer comes late, after someone went on to look at more...
+            asked => request.full_url(),
         },
     ))
 }

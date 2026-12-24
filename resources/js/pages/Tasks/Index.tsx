@@ -1,6 +1,6 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { SquareKanbanIcon, TableIcon, Trash2Icon } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import PageHeader from '@/components/PageHeader';
 import Problem from '@/components/Problem';
@@ -34,6 +34,8 @@ interface Props {
     /** What can still be brought back, only while someone looks at that. */
     deleted: DeletedTask[];
     people: { id: number; name: string }[];
+    /** The address this answers. */
+    asked: string;
 }
 
 /** Fewer than this fit on the screen, so there's nothing to search. */
@@ -46,7 +48,7 @@ const VIEWS = [
 ] as const;
 
 /** What there is to do in a space. */
-export default function Index({ board, task, deleted, people }: Props) {
+export default function Index({ board, task, deleted, people, asked }: Props) {
     const { props, url } = usePage<SharedProps>();
     const { space, crew, userId } = props;
     const look = readLook(url);
@@ -59,14 +61,23 @@ export default function Index({ board, task, deleted, people }: Props) {
 
     useTaskProps(TASK_PROPS, space.id);
 
-    const show = (next: Partial<Look>, replace = false) => {
+    // An answer to what they looked at before can come last...
+    const isLate = addressOf(space.id, look) !== addressOf(space.id, readLook(asked));
+
+    useEffect(() => {
+        if (isLate) {
+            router.reload({ only: TASK_PROPS });
+        }
+    }, [isLate]);
+
+    const show = (next: Partial<Look>, replace = false, onSuccess?: () => void) => {
         // The address may have changed while they typed...
         const now = readLook(window.location.href);
 
         router.get(
             addressOf(space.id, { ...now, ...next }),
             {},
-            { only: TASK_PROPS, preserveState: true, preserveScroll: true, replace },
+            { only: TASK_PROPS, preserveState: true, preserveScroll: true, replace, onSuccess },
         );
     };
     const remove = (one: TaskCard) =>
@@ -149,10 +160,9 @@ export default function Index({ board, task, deleted, people }: Props) {
                         actions={actions}
                         onChoose={setColumn}
                         onMore={() => show({ most: look.most + MORE }, true)}
-                        onAll={() => {
-                            show({ find: '', who: '' }, true);
-                            setCleared(cleared + 1);
-                        }}
+                        onAll={() =>
+                            show({ find: '', who: '' }, true, () => setCleared(cleared + 1))
+                        }
                     />
                 )}
             </div>
@@ -289,12 +299,12 @@ function focusOn(element: HTMLElement | null, task?: number): void {
     // Once React has drawn it, and the menu or dialog that was open let go of the focus...
     setTimeout(() => {
         const card = document.getElementById(`task-${task}`);
-        const isLost = document.activeElement === document.body || element !== null;
         const target = card?.offsetParent
             ? card
             : (element ?? document.querySelector<HTMLElement>('[id^=column-][aria-pressed=true]'));
 
-        if (isLost) {
+        // They may be on to something else by now...
+        if (document.activeElement === document.body) {
             target?.focus();
         }
     }, 150);
