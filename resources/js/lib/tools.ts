@@ -2,6 +2,7 @@ import { emailOf } from '@/lib/emails';
 import type { Email } from '@/lib/emails';
 import { countFiles } from '@/lib/files';
 import { languageOf } from '@/lib/highlight';
+import { changesTo, wantsWith } from '@/lib/managing';
 import { withoutMarks } from '@/lib/markdown';
 import { reveal } from '@/lib/reveal';
 import { describeSchedules } from '@/lib/schedules';
@@ -48,12 +49,13 @@ export interface Source {
 
 /** What's known about a call that waits for an answer. */
 type Asked = Partial<
-    Pick<Question, 'arguments' | 'artifact' | 'entry' | 'skill' | 'list' | 'request'>
+    Pick<Question, 'arguments' | 'artifact' | 'entry' | 'skill' | 'list' | 'nano' | 'request'>
 >;
 
 /** What a tool did for someone else, where its name alone wouldn't say much. */
 const FOR_OTHERS: Record<string, string> = {
     ask_nano: 'Message another nano',
+    tell_nano: 'Message another nano',
     give_files: 'Give files',
     request_takeover: 'Ask for help in its browser',
     start_subagent: 'Start a subagent',
@@ -68,7 +70,7 @@ const EMAILS = { send: 'Send an email', draft: 'Save a draft of an email' };
 export function describeTool(
     use: ToolUse,
     services: Service[] = [],
-    { arguments: whole, artifact, entry, skill, list, request }: Asked = {},
+    { arguments: whole, artifact, entry, skill, list, nano, request }: Asked = {},
 ): ToolView {
     if (use.offered) {
         return { title: `Asked ${use.offered.person} to connect ${use.offered.name}` };
@@ -96,8 +98,7 @@ export function describeTool(
             title: email
                 ? `${EMAILS[email.does]} with ${service.name}`
                 : `${service.name}: ${service.tool}`,
-            // Its owner has to know the exact name of one they haven't looked at...
-            call: email && !service.review ? undefined : service.call,
+            call: service.call,
             app: service.app,
             email,
             input: [request ?? requestOf(use), inputs].filter(Boolean).join('\n'),
@@ -217,6 +218,26 @@ export function describeTool(
                 input: [text('request'), filePaths(use.arguments.files)]
                     .filter(Boolean)
                     .join('\n\n'),
+                output: plain,
+            };
+        case 'tell_nano':
+            return {
+                title: 'Message another nano',
+                input: [text('message'), filePaths(use.arguments.files)]
+                    .filter(Boolean)
+                    .join('\n\n'),
+                output: plain,
+            };
+        case 'list_nanos':
+            return { title: 'Look at the other nanos', output: plain };
+        case 'create_nano':
+        case 'change_nano':
+        case 'set_nano_aside':
+        case 'bring_back_nano':
+        case 'stop_nano':
+            return {
+                title: wantsWith(use.tool, nano),
+                input: nano ? changesTo(nano) : readable(use.arguments),
                 output: plain,
             };
         case 'give_files': {

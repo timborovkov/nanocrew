@@ -22,7 +22,7 @@ import { dayHeadings } from '@/lib/days';
 import type { Outgoing } from '@/lib/drafts';
 import { useGroupDrafts } from '@/lib/feed';
 import { cardsOf, currentLines, nanosOf, sentTo, thinking } from '@/lib/groups';
-import { useLeaving } from '@/lib/listening';
+import { useListening } from '@/lib/listening';
 import { useLines } from '@/lib/lines';
 import { placesOf } from '@/lib/subagents';
 import { signInsNeeded } from '@/lib/tools';
@@ -42,8 +42,7 @@ const SPEAKER = 'flex max-w-full items-center gap-1.5 text-label text-muted-fore
 
 export default function GroupConversation({ group, chat, services, scroller, outgoing }: Props) {
     const { members, teamwork, subagents, runs } = chat;
-    const place = `/groups/${group.id}`;
-    useLeaving(place);
+    const place = useListening(`/groups/${group.id}`);
     const entries = currentLines(chat, useGroupDrafts(group.id));
     const cards = cardsOf(members);
     const own = ownCards(cards);

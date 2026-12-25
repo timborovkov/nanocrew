@@ -7,7 +7,6 @@ use laravel::db::{self, Json};
 use laravel::http::UploadedFile;
 use laravel::model::{create, update};
 use laravel::task;
-use laravel::time::SignedDuration;
 use tokio::time::Instant;
 
 use crate::actions::approvals::{self, Gate, Settled, Sight};
@@ -26,8 +25,11 @@ use crate::actions::{
     connections, delegation, groups, message_queue, people, subagents, unread_tools, uploads, web_search,
 };
 use crate::ai::memory::Shown;
+use crate::ai::nano_agent::ANSWER_TIME;
+use crate::ai::repeats::Repeats;
+use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
-use crate::ai::{ChosenModel, Connections, MAX_STEPS, NanoAgent, RunFailure, Team};
+use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure, Team};
 use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reviewed, Run, RunStatus, Trigger, User};
 use crate::services::approvals::Declared;
 use crate::services::feed::Feed;
@@ -42,34 +44,46 @@ const INTERRUPTED: &str = "The server restarted while you were working. Check wh
 const NOBODY_ANSWERED: &str = "Nobody answered within 30 minutes, so this wasn't done. Don't ask again now. Say in \
     your reply that it wasn't done because nobody approved it in time.";
 
-/// How long a run may work in all, checks included. Waiting for its owner doesn't count.
-const MAX_TIME: Duration = Duration::from_mins(30);
+/// How long a run has to work before being cut off doesn't count against it. One that takes the server
+/// down each time never gets that far.
+const HOLDS_UP: Duration = Duration::from_mins(10);
 
-/// What it gets at least once its owner answered, so their yes is never for nothing.
-const TIME_AFTER_ANSWER: Duration = Duration::from_mins(5);
-
-/// What the owner sees when a nano used all its steps and didn't say how far it got either.
-const NO_ANSWER_AT_LIMIT: &str = "It reached the limit of what it can do in one go, and didn’t say what is done and \
+/// What the owner sees when a nano went round in circles and didn't say how far it got either.
+const NO_ANSWER_AT_LIMIT: &str = "It got stuck doing the same thing over and over, and didn’t say what is done and \
     what isn’t. Write “go on” to let it carry on.";
 
 /// The same when it did say something, but wasn't done with that.
-const CUT_OFF_AT_LIMIT: &str = "It reached the limit of what it can do in one go before it was finished. Write “go \
-    on” to let it carry on.";
+const CUT_OFF_AT_LIMIT: &str = "Its answer was cut off before it was finished. Write “go on” to let it carry on.";
 
 /// Goes with its answer too, because only the owner can do something about this.
-const BLOCKED_TO_THE_LIMIT: &str = "Most of what it tried wasn't allowed, and it reached the limit of what it can do in \
-    one go. Your rules are in Settings, under Approvals. Write “go on” to let it carry on.";
+const BLOCKED_TO_THE_LIMIT: &str = "Most of what it tried wasn't allowed, so it got stuck. Your rules are in Settings, under Approvals. Write “go on” to let it carry on.";
 
 /// What a run did and thought since it started or its owner last answered.
-#[derive(Default)]
 struct SoFar {
     thinking: Thinking,
+    repeats: Repeats,
+    /// When the model was last asked.
+    asked: Option<Instant>,
     steps: usize,
     calls: usize,
     refused: usize,
+    began: Instant,
+    has_held_up: bool,
 }
 
 impl SoFar {
+    /// A run that works for days is cut off by every update of the server, and each time it goes on.
+    async fn held_up(&mut self, run: &Run) -> laravel::Result<()> {
+        if self.has_held_up || self.began.elapsed() < HOLDS_UP {
+            return Ok(());
+        }
+
+        self.has_held_up = true;
+        Run::query().filter(Run::id.eq(run.id)).update().attempts(0_u32).await?;
+
+        Ok(())
+    }
+
     fn reached_limit(&self, said: String, problem: Option<&'static str>) -> Outcome {
         let is_blocked = self.refused * 2 > self.calls;
         let note = if is_blocked {
@@ -127,7 +141,7 @@ impl Ending {
 enum Outcome {
     /// With the last thing it said.
     Finished(String),
-    /// It used all its steps, and may have answered on the last one.
+    /// It went round in circles, and may have answered on its last turn.
     ReachedLimit {
         answered: bool,
         ending: Ending,
@@ -449,14 +463,14 @@ pub async fn latest(nano: &Nano, chat: ChatId) -> laravel::Result<Option<Run>> {
 ///
 /// Messages the nano hasn't read stay in the chat. It reads them when the owner writes again.
 pub async fn stop(nano: &Nano, person: impl Into<Person>) -> laravel::Result<()> {
-    let aftermath = record_stop(nano, person.into()).await?;
+    let aftermath = record_stop(nano, person.into(), None).await?;
 
     end_stopped(nano, aftermath).await
 }
 
 /// The part of `stop` that belongs in a transaction. Give what it returns to `end_stopped` once
-/// that's done.
-pub async fn record_stop(nano: &Nano, person: Person) -> laravel::Result<Aftermath> {
+/// that's done. The `spared` chain goes on, for a nano that stops another one while it works on that.
+pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> laravel::Result<Aftermath> {
     db::transaction(async |_tx| {
         // These may have joined a run that a restart put back in the queue...
         steering::let_go_of(nano, person).await?;
@@ -498,7 +512,9 @@ pub async fn record_stop(nano: &Nano, person: Person) -> laravel::Result<Afterma
             })
             .map(|run| run.chain);
 
-        delegation::stop(chains.chain(asked.into_iter().map(|exchange| exchange.chain)).collect()).await
+        let chains = chains.chain(asked.into_iter().map(|exchange| exchange.chain));
+
+        delegation::stop(chains.filter(|chain| spared != Some(chain.as_str())).collect()).await
     })
     .await
 }
@@ -643,7 +659,17 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
         } else {
             status
         };
-        let error = ending.note.as_deref().filter(|_| status != RunStatus::Stopped);
+        let limited = match &latest {
+            Some(run) if ending.note.is_none() && status == RunStatus::Completed && run.subagent_id.is_none() => {
+                delegation::limit_note(run).await?
+            }
+            _ => None,
+        };
+        let error = ending
+            .note
+            .as_deref()
+            .or(limited.as_deref())
+            .filter(|_| status != RunStatus::Stopped);
 
         Run::query()
             .filter(Run::id.eq(run.id))
@@ -817,10 +843,6 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         .await?
         .ok_or_else(|| laravel::abort_with(410, "the nano isn't in this chat any more"))?;
 
-    let left = MAX_TIME.saturating_sub(Duration::from_millis(run.worked_ms));
-    let least = run.approved.map_or(Duration::ZERO, |_| TIME_AFTER_ANSWER);
-    let until = Instant::now() + left.max(least);
-
     let is_subagents = run.subagent_id.is_some();
 
     if is_subagents {
@@ -833,10 +855,12 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     }
 
     // Chosen once, so changing a model or key never disturbs a run that already started...
-    let model = ChosenModel::of(&nano, &*run).await?;
+    let model = Arc::new(ChosenModel::of(&nano, &*run).await?);
     let browser = laravel::resolve::<Sandbox>().await?.browser().await;
     let (approved, reviewed) = (run.approved, run.review.take());
     let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
+    let repeats = Repeats::default();
+    let summarizer = Arc::new(Summarizer::new(Arc::clone(&model), nano.clone(), run.id));
     let gate = if is_subagents { gate.apart() } else { gate };
 
     // An answer counts once. If this stops partway, asking again beats running something twice...
@@ -879,7 +903,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .connected_to(connections.clone())
             .cached_by(model.caching())
             .taking_in(steering(run, progress))
-            .continuing(shown.clone(), thinking.clone())
+            .continuing(shown.clone(), thinking.clone(), repeats.clone())
+            .summed_up_by(Arc::clone(&summarizer))
             .working_on(in_routine, earlier.clone())
             .working_with(team.clone())
             .working_for(working_for.clone())
@@ -932,7 +957,13 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     let mut so_far = SoFar {
         thinking: thinking.clone(),
-        ..SoFar::default()
+        repeats: repeats.clone(),
+        asked: None,
+        steps: 0,
+        calls: 0,
+        refused: 0,
+        began: Instant::now(),
+        has_held_up: false,
     };
 
     loop {
@@ -943,16 +974,10 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                 earlier.fill(before);
                 own
             }
-            None => history::latest(&nano).await?,
+            None => history::latest(&nano, run).await?,
         };
 
-        // What a check lets through goes on in the same run, so it doesn't get new steps or time...
-        prompt = prompt
-            .max_conversation_messages(latest)
-            .max_steps(MAX_STEPS.saturating_sub(so_far.steps))
-            .timeout(SignedDuration::try_from(
-                until.saturating_duration_since(Instant::now()),
-            )?);
+        prompt = prompt.max_conversation_messages(latest);
 
         match follow(
             model.apply(prompt, &nano, Purpose::Work),
@@ -965,13 +990,8 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         )
         .await
         {
-            Err(error) if Instant::now() >= until => {
-                laravel::report(error);
-
-                return Err(RunFailure::out_of_time().into());
-            }
             // Whatever went wrong on the last turn, the work before it is there to go on from...
-            Err(error) if so_far.steps + 1 >= MAX_STEPS => {
+            Err(error) if repeats.is_over() => {
                 laravel::report(model.explain(error));
 
                 return Ok(so_far.reached_limit(String::new(), Some(NO_ANSWER_AT_LIMIT)));
@@ -989,6 +1009,11 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
                 deliveries::take_back(&nano, run).await?;
                 prompt = deliver(begin(), run, &nano, progress, false).await?;
                 continue;
+            }
+            Err(error) if so_far.asked.is_some_and(|asked| asked.elapsed() >= ANSWER_TIME) => {
+                laravel::report(error);
+
+                return Err(RunFailure::out_of_time().into());
             }
             Err(error) => return Err(model.explain(error)),
             Ok(Outcome::NeedsApproval) => {}
@@ -1115,6 +1140,7 @@ async fn follow(
         match event {
             // The framework saves everything before it starts the next step...
             Event::StepStart { .. } => {
+                so_far.asked = Some(Instant::now());
                 draft.clear();
                 unsent = false;
                 progress.save_draft(draft.advance());
@@ -1142,11 +1168,12 @@ async fn follow(
             }
             Event::StepFinish(step) => {
                 so_far.steps += 1;
+                so_far.held_up(run).await?;
 
                 if let Err(failure) = model.check_finished(&step) {
                     deliveries::mark_cut_short(nano).await?;
 
-                    if so_far.steps >= MAX_STEPS && !step.text.trim().is_empty() {
+                    if so_far.repeats.is_over() && !step.text.trim().is_empty() {
                         laravel::report(failure);
 
                         return Ok(so_far.reached_limit(step.text, Some(CUT_OFF_AT_LIMIT)));
@@ -1156,7 +1183,9 @@ async fn follow(
                 }
             }
             Event::Finished(response) => {
-                if response.is_awaiting_approval() {
+                let is_over = so_far.repeats.is_over();
+
+                if response.is_awaiting_approval() && !is_over {
                     return Ok(Outcome::NeedsApproval);
                 }
 
@@ -1165,7 +1194,7 @@ async fn follow(
                     return Ok(so_far.reached_limit(response.text, Some(CUT_OFF_AT_LIMIT)));
                 }
 
-                if so_far.steps < MAX_STEPS {
+                if !is_over {
                     return Ok(Outcome::Finished(response.text));
                 }
 

@@ -29,6 +29,10 @@ pub struct Exchange {
     /// When the asker had to check with its owner. The nano it asks checks at least as often.
     #[serde(skip)]
     pub mode: ApprovalMode,
+    /// Whether the asker gets an answer. Without one, the request is over once it's sent, and the work on it
+    /// is the other nano's own.
+    #[default]
+    pub awaits_answer: bool,
     pub status: ExchangeStatus,
     pub request: String,
     pub answer: Option<String>,

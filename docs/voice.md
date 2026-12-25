@@ -47,12 +47,12 @@ Shared pages, and whatever is embedded in a page, can't use the microphone.
 
 Press play beside an answer, in a nano's own chat or in a group. While it plays, the same button pauses it, and the square stops it. Only one thing is read at a time. It stops when you go to another chat or start to dictate.
 
-A nano reads its words. In place of code it only says "Code", and it reads the name of a link instead of its address.
+A nano reads its words. In place of code it only says "Code", and it reads the name of a link instead of its address. It leaves out what's crossed out. After about twenty minutes it says that the rest is on your screen.
 
 A nano's Profile has two more settings, which are only yours:
 
 - **Voice** gives that nano a voice of its own.
-- **Read answers aloud by itself** reads each new answer while that chat is open and in front of you. Browsers only allow sound after you tapped or typed something on the page.
+- **Read answers aloud by itself** reads each new answer while that chat is open and in front of you. If several come in, it reads them one after the other. Pressing stop, dictating or leaving the chat ends that. Browsers only allow sound after you tapped or typed something on the page.
 
 ### What reads
 
@@ -72,6 +72,6 @@ Without any of these, your phone or computer reads with a voice of its own. That
 
 Nanocrew tells you before the text of an answer goes to a model that reads it, and again when that changes. If the model you picked is gone, nothing reads until you pick another one.
 
-Your server sends the text a few sentences at a time, and passes the sound on to you as it comes in. It's kept in memory while you listen, and for ten minutes after that at most. It's never saved. One part is read ahead, so if you stop early, you may pay for a sentence or two that you didn't hear.
+Your server sends the text a few sentences at a time, and passes the sound on to you as it comes in. It's kept in memory while you listen, and for ten minutes after that at most. It's never saved. One part is read ahead, so if you stop early, you may pay for a sentence or two that you didn't hear. A part that breaks off is in Usage too, because its provider may charge for it.
 
 What each provider may do with the text is the same as [with your voice](#where-your-voice-goes).

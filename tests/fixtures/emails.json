@@ -37,13 +37,20 @@
                 ["Subject", ""]
             ],
             "text": "Hi",
-            "rest": { "html": "<p>Something else</p>", "send_at": "2026-01-04" }
+            "rest": {
+                "html": "<p>Something else</p>",
+                "send_at": "2026-01-04"
+            }
         }
     },
     {
         "it": "is a draft",
         "tool": "gmail__create_draft",
-        "arguments": { "to": ["bo@example.org"], "subject": "Lunch", "body": "Hi" },
+        "arguments": {
+            "to": ["bo@example.org"],
+            "subject": "Lunch",
+            "body": "Hi"
+        },
         "email": {
             "does": "draft",
             "lines": [
@@ -59,7 +66,11 @@
         "tool": "gmail__send_email",
         "arguments": {
             "to": "bo@example.org",
-            "cc": [{ "id": 7 }],
+            "cc": [
+                {
+                    "id": 7
+                }
+            ],
             "subject": "Lunch",
             "body": "Hi"
         },
@@ -70,25 +81,43 @@
                 ["Subject", "Lunch"]
             ],
             "text": "Hi",
-            "rest": { "cc": [{ "id": 7 }] }
+            "rest": {
+                "cc": [
+                    {
+                        "id": 7
+                    }
+                ]
+            }
         }
     },
     {
         "it": "can't tell whether this sends anything",
         "tool": "gmail__send_draft",
-        "arguments": { "to": "bo@example.org", "subject": "Lunch", "body": "Hi" },
+        "arguments": {
+            "to": "bo@example.org",
+            "subject": "Lunch",
+            "body": "Hi"
+        },
         "email": null
     },
     {
         "it": "can't tell what this does",
         "tool": "gmail__delete_email",
-        "arguments": { "to": "bo@example.org", "subject": "Lunch", "body": "Hi" },
+        "arguments": {
+            "to": "bo@example.org",
+            "subject": "Lunch",
+            "body": "Hi"
+        },
         "email": null
     },
     {
         "it": "goes to no address",
         "tool": "chat__send_message",
-        "arguments": { "to": "general", "subject": "Lunch", "body": "Hi" },
+        "arguments": {
+            "to": "general",
+            "subject": "Lunch",
+            "body": "Hi"
+        },
         "email": null
     },
     {
@@ -104,13 +133,134 @@
     {
         "it": "has no text",
         "tool": "gmail__send_email",
-        "arguments": { "to": "bo@example.org", "subject": "Lunch", "body": { "id": 7 } },
+        "arguments": {
+            "to": "bo@example.org",
+            "subject": "Lunch",
+            "body": {
+                "id": 7
+            }
+        },
         "email": null
     },
     {
         "it": "is one of our own tools",
         "tool": "send_email",
-        "arguments": { "to": "bo@example.org", "subject": "Lunch", "body": "Hi" },
+        "arguments": {
+            "to": "bo@example.org",
+            "subject": "Lunch",
+            "body": "Hi"
+        },
+        "email": null
+    },
+    {
+        "it": "pays someone",
+        "tool": "bank__send_payment",
+        "arguments": {
+            "to": "@bo",
+            "subject": "Lunch",
+            "body": "Hi",
+            "amount": 7
+        },
+        "email": null
+    },
+    {
+        "it": "pays one of two that isn't an address",
+        "tool": "bank__send_payment",
+        "arguments": {
+            "to": ["bo@example.org", "@cy"],
+            "subject": "Lunch",
+            "body": "Hi"
+        },
+        "email": null
+    },
+    {
+        "it": "writes to addresses, though its name doesn't say so",
+        "tool": "post__send_message",
+        "arguments": {
+            "to": "Bo <bo@example.org>, cy@example.org",
+            "subject": "Lunch",
+            "body": "Hi"
+        },
+        "email": {
+            "does": "send",
+            "lines": [
+                ["To", "Bo <bo@example.org>, cy@example.org"],
+                ["Subject", "Lunch"]
+            ],
+            "text": "Hi",
+            "rest": {}
+        }
+    },
+    {
+        "it": "is for email, however its recipients look",
+        "tool": "post__send_email",
+        "arguments": {
+            "to": "\"Example, Bo\" <bo@example.org>",
+            "subject": "Lunch",
+            "body": "Hi"
+        },
+        "email": {
+            "does": "send",
+            "lines": [
+                ["To", "\"Example, Bo\" <bo@example.org>"],
+                ["Subject", "Lunch"]
+            ],
+            "text": "Hi",
+            "rest": {}
+        }
+    },
+    {
+        "it": "is a draft that's sent",
+        "tool": "gmail__create_draft",
+        "arguments": {
+            "to": "bo@example.org",
+            "subject": "Lunch",
+            "body": "Hi",
+            "send": true
+        },
+        "email": null
+    },
+    {
+        "it": "is a draft that's sent later",
+        "tool": "gmail__create_draft",
+        "arguments": {
+            "to": "bo@example.org",
+            "subject": "Lunch",
+            "body": "Hi",
+            "sendAt": "noon"
+        },
+        "email": null
+    },
+    {
+        "it": "is a draft that isn't sent",
+        "tool": "gmail__create_draft",
+        "arguments": {
+            "to": "bo@example.org",
+            "subject": "Lunch",
+            "body": "Hi",
+            "send": false
+        },
+        "email": {
+            "does": "draft",
+            "lines": [
+                ["To", "bo@example.org"],
+                ["Subject", "Lunch"]
+            ],
+            "text": "Hi",
+            "rest": {
+                "send": false
+            }
+        }
+    },
+    {
+        "it": "only says that it sends",
+        "tool": "gmail__send_email",
+        "arguments": {
+            "to": "bo@example.org",
+            "subject": "Lunch",
+            "body": "Hi",
+            "save_as_draft": true
+        },
         "email": null
     }
 ]

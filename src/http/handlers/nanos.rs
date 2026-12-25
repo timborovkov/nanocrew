@@ -56,6 +56,10 @@ pub struct EditNano {
     /// Only for whoever sends it. Null follows their account.
     pub approval_mode: Sometimes<Option<ApprovalMode>>,
     pub notify: Sometimes<Notify>,
+    /// Whether it can make other nanos and change them.
+    pub manages: Sometimes<bool>,
+    /// What `Nano::text_version` was when they said that all of what a nano wrote looks right.
+    pub looks_right: Sometimes<String>,
     /// What reads its answers to them, or null for the voice they picked for every nano.
     #[validate(max_length(200))]
     pub voice: Sometimes<Option<String>>,
@@ -291,12 +295,19 @@ pub async fn update(
         color: input.color.present().cloned(),
         glyph: input.glyph.present().copied(),
         picture: input.picture.present().cloned(),
+        manages: input.manages.present().copied(),
         seen: input.seen.unwrap_or_default(),
     };
 
     let saved = actions::devices::Login::of(&session)
         .transaction(async || {
             if !actions::nanos::edit(&nano, &user, &edit).await? {
+                return Ok(false);
+            }
+
+            if let Some(seen) = input.looks_right.present()
+                && !actions::nanos::vouch(&nano, &user, seen).await?
+            {
                 return Ok(false);
             }
 

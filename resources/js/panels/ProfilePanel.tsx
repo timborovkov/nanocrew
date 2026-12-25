@@ -6,6 +6,7 @@ import type { KeyboardEvent } from 'react';
 import Field from '@/components/Field';
 import LookPicker from '@/components/LookPicker';
 import NanoModel from '@/components/models/NanoModel';
+import SwitchField from '@/components/SwitchField';
 import NanoVoice from '@/components/NanoVoice';
 import NanoUsage from '@/components/usage/NanoUsage';
 import {
@@ -40,6 +41,7 @@ import { MODE_IDS, MODES } from '@/lib/approvals';
 import { afterSave, isChanged, isStale, type } from '@/lib/edit';
 import type { Edit } from '@/lib/edit';
 import { shrink } from '@/lib/files';
+import { reveal } from '@/lib/reveal';
 import { inBackground, inTurn } from '@/lib/saves';
 import type { ApprovalMode, Look, Nano, Notify, SharedProps } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -78,6 +80,12 @@ export default function ProfilePanel({ nano }: { nano: Nano }) {
             <Approvals nano={nano} />
             <Notifications nano={nano} />
             <NanoModel nano={nano} />
+            <SwitchField
+                label="Can manage other nanos"
+                hint="It can make, change, stop and archive nanos in this space, and asks you first as it does for anything else. Approvals and connections stay yours alone."
+                checked={nano.manages}
+                onChange={(manages) => saveChoice(nano, { manages })}
+            />
             <NanoVoice nano={nano} />
             <Introduction nano={nano} />
             <NanoUsage nano={nano} />
@@ -374,6 +382,44 @@ function Instructions({ nano }: { nano: Nano }) {
                 className="min-h-40"
             />
             {error && <Problem id={`${id}-note`} text={error} onReload={reset} />}
+            {nano.written_by_nano && <WrittenByNano nano={nano} by={nano.written_by_nano} />}
+        </div>
+    );
+}
+
+/** Texts that nobody wrote but a nano don't count as anyone's own words until someone says so. */
+function WrittenByNano({ nano, by }: { nano: Nano; by: string }) {
+    const [problem, setProblem] = useState<string>();
+
+    function vouch() {
+        setProblem(undefined);
+        inTurn((done) =>
+            router.patch(
+                profileUrl(nano),
+                { looks_right: nano.text_version },
+                {
+                    ...inBackground,
+                    onError: () => setProblem('This changed in the meantime. Read it again first.'),
+                    onFinish: done,
+                },
+            ),
+        );
+    }
+
+    return (
+        <div className="space-y-2 pt-1 text-body-sm text-muted-foreground">
+            <p>
+                {reveal(by)}, another nano, wrote some of this profile. Until you say it looks
+                right, {nano.name} doesn’t take it for your own words.
+            </p>
+            {problem && (
+                <p role="alert" className="text-destructive">
+                    {problem}
+                </p>
+            )}
+            <Button variant="secondary" size="sm" onClick={vouch}>
+                Looks right
+            </Button>
         </div>
     );
 }

@@ -4,10 +4,13 @@ import { useState } from 'react';
 
 import AppList from '@/components/connections/AppList';
 import AppLogo from '@/components/connections/AppLogo';
+import RegisteredApps from '@/components/connections/RegisteredApps';
 import ServerForm from '@/components/connections/ServerForm';
 import Problem from '@/components/Problem';
 import { appOf, askedFor, firstChoice, toolCount } from '@/lib/connections';
 import type { App, Found, Preset } from '@/lib/connections';
+import { registrarOf } from '@/lib/registrars';
+import type { RegisteredApp, Registrar } from '@/lib/registrars';
 import type { Pickable, Server, SharedProps } from '@/lib/types';
 
 interface Props {
@@ -18,9 +21,14 @@ interface Props {
     /** What a search in the public list found, once there was one. */
     found?: Found;
     redirectAddress: string;
+    registrars: Registrar[];
+    registeredApps: RegisteredApp[];
+    isAlone: boolean;
 }
 
-export default function Connections({ servers, nanos, apps, found, redirectAddress }: Props) {
+export default function Connections(props: Props) {
+    const { servers, nanos, apps, found, redirectAddress } = props;
+    const { registrars, registeredApps, isAlone } = props;
     const { flash, url } = usePage<SharedProps>();
     const [adding, setAdding] = useState<Preset | null>(() => askedFor(apps, url));
     // Kept, because the page reads its props again soon after it opens, and these are gone then...
@@ -48,12 +56,23 @@ export default function Connections({ servers, nanos, apps, found, redirectAddre
             {adding ? (
                 <ServerForm
                     preset={adding}
+                    registrar={registrarOf(adding.app, registrars)}
+                    isAlone={isAlone}
                     redirectAddress={redirectAddress}
                     access={firstChoice(nanos, url, picked)}
                     onClose={() => setAdding(null)}
                 />
             ) : (
-                <AppList apps={apps} servers={servers} found={found} onPick={setAdding} />
+                <AppList
+                    apps={apps}
+                    servers={servers}
+                    registrars={registrars}
+                    found={found}
+                    onPick={setAdding}
+                />
+            )}
+            {!adding && registeredApps.length > 0 && (
+                <RegisteredApps apps={registeredApps} isAlone={isAlone} />
             )}
         </section>
     );

@@ -261,7 +261,7 @@ async fn make_one(
                 return Ok(Ok((nano, to_do)));
             }
 
-            let (color, glyph) = look(index);
+            let (color, glyph) = nanos::look(index);
             let profile = Profile {
                 name: bot.name.clone(),
                 role: bot.role.clone(),
@@ -484,13 +484,6 @@ fn conversation_id(user: &User, space_id: u64, key: &str, bot: &str) -> String {
     let hex: String = digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect();
 
     [&hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]].join("-")
-}
-
-/// A face for each, so they're easy to tell apart.
-fn look(index: usize) -> (&'static str, u32) {
-    const COLORS: [&str; 6] = ["#4a5fd0", "#0d7a64", "#c2356b", "#c98a1b", "#8b5cf6", "#74a83f"];
-
-    (COLORS[index % COLORS.len()], index as u32 + 1)
 }
 
 #[cfg(test)]

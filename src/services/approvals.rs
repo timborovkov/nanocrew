@@ -35,6 +35,9 @@ pub enum Reach {
     Searches(&'static str),
     /// What it saves is still there in later chats.
     Lasts(Lasting),
+    /// It makes another nano, or changes one. What that one does from then on follows from it, so with
+    /// anything from outside in sight its owner always has a say, in every mode.
+    Manages,
     /// It hands the screen to the owner, so only they can say when it's done.
     HandsOver,
     /// Nobody said, so its owner decides every time.
@@ -51,7 +54,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 44] = [
+const TOOLS: [&str; 51] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -74,6 +77,13 @@ const TOOLS: [&str; 44] = [
     "delete_routine",
     "list_routines",
     "ask_nano",
+    "tell_nano",
+    "list_nanos",
+    "create_nano",
+    "change_nano",
+    "set_nano_aside",
+    "bring_back_nano",
+    "stop_nano",
     "give_files",
     "start_subagent",
     "message_subagent",
@@ -150,7 +160,12 @@ impl Declared {
         match tool {
             "recall_memory" | "list_routines" | "take_screenshot" | "use_skill" => Self::LOOKS,
             // The nano it asks goes by the asker's mode, and hears what may come from outside...
-            "ask_nano" => Self::LOOKS,
+            "ask_nano" | "tell_nano" => Self::LOOKS,
+            // What someone else wrote about them tells the gate itself...
+            "list_nanos" => Self::LOOKS,
+            "create_nano" | "change_nano" | "set_nano_aside" | "bring_back_nano" | "stop_nano" => {
+                Self::new(Reach::Manages, false)
+            }
             // Copies in a new folder, for whoever may read them anyway. They count as outside content there...
             "give_files" => Self::LOOKS,
             // An artifact is only for its owner's eyes until they share it, which no tool can do. The ones
@@ -209,7 +224,7 @@ impl Declared {
             _ if is_connected(tool) => None,
             Reach::Acts | Reach::Keeps | Reach::Searches(_) => Some((RuleKind::Tool, tool.to_owned())),
             Reach::Visits(_) => self.site(arguments).map(|site| (RuleKind::Site, site.to_string())),
-            Reach::Looks | Reach::Lasts(_) | Reach::HandsOver | Reach::Unknown => None,
+            Reach::Looks | Reach::Lasts(_) | Reach::Manages | Reach::HandsOver | Reach::Unknown => None,
         }
     }
 }
@@ -464,6 +479,8 @@ impl Standing {
 
         match (declared.reach, self.mode) {
             (Reach::Unknown | Reach::HandsOver, _) => Verdict::Ask,
+            // The mark would end with this run, and the other nano would trust what was planted...
+            (Reach::Manages, _) if self.outside => Verdict::Ask,
             // Nobody has looked at what it does now, so nothing its owner said before covers it...
             _ if connected.is_some_and(|tool| tool.review != Review::Seen) => Verdict::Ask,
             _ if rule == Some(ToolRule::Ask) => Verdict::Ask,
@@ -484,6 +501,9 @@ impl Standing {
             // Only the owner's own words are behind it...
             (Reach::Keeps, _) if !self.outside && !self.changes_many(tool, arguments) => Verdict::Allow,
             (Reach::Keeps, _) if self.is_covered(tool, arguments) => Verdict::Allow,
+            // One yes is about one change to one nano, so no rule covers the next...
+            (Reach::Manages, ApprovalMode::Auto) => Verdict::Review,
+            (Reach::Manages, _) => Verdict::Ask,
             // These are what planted text aims for, so no rule skips the check...
             (Reach::Lasts(kind), mode) => lasting(kind, self.outside, mode),
             _ if rule == Some(ToolRule::Allow) => Verdict::Allow,

@@ -61,7 +61,7 @@ export default function Create() {
                         <legend className="mb-2 text-body text-muted-foreground">
                             Pick a starting point, then change anything you like.
                         </legend>
-                        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+                        <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
                             {STARTERS.map((option) => (
                                 <label
                                     key={option.role}

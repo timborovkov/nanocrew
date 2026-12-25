@@ -19,7 +19,7 @@ const LONG: SignedDuration = SignedDuration::from_mins(1);
 
 const PREVIEW_CHARS: usize = 280;
 
-const LIMITED: &str = "A nano reached its limit, so it may not be done.";
+const LIMITED: &str = "A nano got stuck, so it may not be done.";
 const FAILED: &str = "A nano couldn’t finish.";
 
 /// A run waits for its owner. Call it in the transaction that makes it wait.
@@ -123,16 +123,27 @@ pub async fn ended(run: &Run, nano: &Nano, status: RunStatus, error: Option<&str
         return Ok(());
     }
 
-    if status == RunStatus::Stopped || run.exchange_id.is_some() || delegation::goes_on(&run.chain).await? {
+    if status == RunStatus::Stopped || delegation::is_awaited(run).await? {
         return Ok(());
     }
+
+    // What another nano told it to do is work of its own, and began there...
+    let told = match run.exchange_id {
+        Some(_) if delegation::is_open(run).await? => return Ok(()),
+        Some(id) => delegation::brought(id).await?,
+        None if delegation::goes_on(&run.chain).await? => return Ok(()),
+        None => None,
+    };
 
     let (failure, note) = if status == RunStatus::Completed {
         (None, error)
     } else {
         (error, None)
     };
-    let first = delegation::beginning(run).await?;
+    let first = match told {
+        Some(told) => told,
+        None => delegation::beginning(run).await?,
+    };
     let speaker = match status {
         RunStatus::Completed => subagents::speaker(run).await?,
         _ => None,
@@ -172,7 +183,7 @@ async fn nano_done(
                     "{}: {}{}",
                     nano.name,
                     first.routine_name.as_deref().unwrap_or("Routine"),
-                    if reached_limit { " (reached its limit)" } else { "" }
+                    if reached_limit { " (got stuck)" } else { "" }
                 ));
                 text.push("\n");
                 text.append(Rich::markdown(&came_to));
@@ -198,14 +209,14 @@ async fn nano_done(
         chat: run.chat(),
         name: nano.name.clone(),
         what: match (&first.routine_name, error) {
-            (Some(name), None) if reached_limit => format!("{name} (reached its limit)"),
+            (Some(name), None) if reached_limit => format!("{name} (got stuck)"),
             (Some(name), _) => name.clone(),
-            (None, None) if reached_limit => "reached its limit".to_owned(),
+            (None, None) if reached_limit => "got stuck".to_owned(),
             (None, None) => "done".to_owned(),
             (None, Some(_)) => "couldn’t finish".to_owned(),
         },
         plainly: match (is_routine, error) {
-            (true, None) if reached_limit => "A routine reached its limit, so it may not be done.",
+            (true, None) if reached_limit => "A routine got stuck, so it may not be done.",
             (false, None) if reached_limit => LIMITED,
             (true, None) => "A routine has something for you.",
             (true, Some(_)) => "A routine failed.",
@@ -254,7 +265,7 @@ async fn group_done(
             && notify(first, &nano).await? == Notify::Everything
         {
             found = Some(if limited.contains(&id) {
-                (nano, reply.text, "reached its limit", LIMITED)
+                (nano, reply.text, "got stuck", LIMITED)
             } else {
                 (nano, reply.text, "done", "A nano is done.")
             });
