@@ -6,8 +6,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{apis, approvals, chats, connections, invites, members, runs, spaces};
 use app::ai::NanoAgent;
 use app::models::{
-    FieldKind, McpServer, McpTool, Nano, Review, Run, RunStatus, ServerKind, Space, SpaceMember, ToolRule, Trigger,
-    User,
+    FieldKind, McpServer, McpTool, Nano, Review, Run, RunStatus, SearchService, SearchSetting, ServerKind, Space,
+    SpaceMember, ToolRule, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::testing::{join, owner, space_of};
@@ -15,7 +15,7 @@ use futures_util::future::join_all;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::http::client;
-use laravel::model::update;
+use laravel::model::{create, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -255,6 +255,10 @@ async fn a_search_after_an_apis_answer_counts_as_one_after_outside_content(app: 
     }
 
     let nano = nano_of(&user, false).await?;
+    create!(SearchSetting {
+        service: SearchService::Keenable,
+    })
+    .await?;
     let http = client::fake().with("api.keenable.ai/*", json!({ "results": [] }));
     // Nobody told the nano yet to hide something in a search...
     let words = json!({ "query": "ada at gmail.com" });
@@ -297,6 +301,10 @@ async fn a_yes_for_a_request_ends_once_an_answer_from_outside_comes_in(app: Appl
         update!(tool { rule: ToolRule::Allow }).await?;
     }
 
+    create!(SearchSetting {
+        service: SearchService::Keenable,
+    })
+    .await?;
     let _http = client::fake().with("api.keenable.ai/*", json!({ "results": [] }));
 
     for (tool, inputs) in [

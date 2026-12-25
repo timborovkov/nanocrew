@@ -43,6 +43,10 @@ const LOOK_UP: &str = "To look something up on the web, use web_search, and fetc
 const LOOK_UP_UNSEEN: &str = "To look something up on the web, use web_search. You can't read pages with fetch_page while \
     your computer has no internet access and your owner chose Never ask.";
 
+const SEARCH_IS_OFF: &str = "You can't search the web, because web_search is turned off. If a task needs a \
+    search and no service your owner connected can do it, say that whoever installed Nanocrew can choose a search \
+    service in Settings, under Web search.";
+
 const ONLY_SEARCH: &str = "To look something up on the web, use web_search. You can't open pages, so go by what the \
     results say, and say which pages are worth reading.";
 const ONLY_FETCH: &str = "You can read a web page with fetch_page if you know its address, but you can't search.";
@@ -94,6 +98,8 @@ pub struct NanoAgent {
     thinking: Thinking,
     /// Whether a routine started this work, here or with another nano, so nobody asked for it just now.
     pub(super) in_routine: bool,
+    /// Whether searches go anywhere for whoever it works for.
+    can_search: bool,
     /// The name of who it works for, once other people use it too.
     working_for: Option<String>,
     /// The run it's on, and who it can work with.
@@ -118,6 +124,7 @@ impl NanoAgent {
             earlier: Slot::default(),
             thinking: Thinking::default(),
             in_routine: false,
+            can_search: true,
             team: None,
             is_subagent: false,
             on_last_turn: AtomicBool::new(false),
@@ -131,6 +138,11 @@ impl NanoAgent {
             working_for: name,
             ..self
         }
+    }
+
+    /// Tell it whether someone chose where searches go.
+    pub fn searching(self, can_search: bool) -> Self {
+        Self { can_search, ..self }
     }
 
     pub fn working_with(self, team: Team) -> Self {
@@ -316,7 +328,7 @@ impl Agent for NanoAgent {
             }
         };
 
-        let connections = self.connections.guide().unwrap_or_default();
+        let connections = self.connections.guide(self.can_search).unwrap_or_default();
         let people = self
             .working_for
             .as_deref()
@@ -430,11 +442,14 @@ impl NanoAgent {
         format!("{LAST_TURN} {more}")
     }
 
-    fn look_up(&self) -> &'static str {
-        if self.browser == Browser::Offline && self.gate.mode() == ApprovalMode::Never {
-            LOOK_UP_UNSEEN
-        } else {
-            LOOK_UP
+    fn look_up(&self) -> String {
+        let reads_pages = self.browser != Browser::Offline || self.gate.mode() != ApprovalMode::Never;
+
+        match (self.can_search, reads_pages) {
+            (true, true) => LOOK_UP.to_owned(),
+            (true, false) => LOOK_UP_UNSEEN.to_owned(),
+            (false, true) => format!("{SEARCH_IS_OFF} {ONLY_FETCH}"),
+            (false, false) => SEARCH_IS_OFF.to_owned(),
         }
     }
 
@@ -471,8 +486,8 @@ impl NanoAgent {
 
         if !cannot.is_empty() {
             said.push_str(&format!(
-                " It can't use {}, because it would have to ask your owner or they don't allow it, so do what needs \
-                 that yourself.",
+                " It can't use {}, because that would have to ask your owner, isn't allowed or is turned off. So \
+                 do what needs that yourself, if you can.",
                 list(&cannot)
             ));
         }
@@ -499,7 +514,9 @@ impl NanoAgent {
             // Any plain search and any address has to be fine, or it would only find out by trying...
             let anything = json!({ "query": "weather", "address": "https://example.invalid" });
 
-            if !self.gate.holds(tool.name(), &anything) {
+            let is_off = tool.name() == "web_search" && !self.can_search;
+
+            if !is_off && !self.gate.holds(tool.name(), &anything) {
                 tools.push(tool.clone());
             }
         }
