@@ -205,7 +205,7 @@ pub async fn ask(
 }
 
 /// Give a nano a turn in a group, because the one that `run` belongs to named it there in `message`. Call it in
-/// the transaction that ends the run.
+/// a transaction.
 ///
 /// It's an exchange that nobody waits for, so all that goes along with a request goes along with this too, also
 /// to whatever the nano sets off.
@@ -225,8 +225,8 @@ pub async fn mention(
         asker_name: asker.name.as_str(),
         asked_id: Some(asked.id),
         asked_name: asked.name.as_str(),
-        group_id: run.group_id,
-        // They stay in the same chat, and `MAX_MENTIONS` ends it...
+        group_id: Some(message.group_id),
+        // They stay in that chat, and `MAX_MENTIONS` ends it...
         depth: run.depth,
         mode: approvals::mode(asker, person, Some(run)).await?,
         awaits_answer: false,
@@ -237,7 +237,7 @@ pub async fn mention(
     let place = Place {
         chain: run.chain.clone(),
         depth: run.depth,
-        group_id: run.group_id,
+        group_id: Some(message.group_id),
         group_message_id: Some(message.id),
         may_pass: true,
         exchange_id: Some(exchange.id),

@@ -20,8 +20,8 @@ use app::actions::skills::Contents;
 use app::actions::{chats, groups, imports, invites, members, memories, pages, runs, spaces, spending, starter_skills};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ApprovalRule, Device, Effect, IncomingMail, MailAccount, MailCode, Mailbox, McpServer, McpTool,
-    ModelConnection, Nano, NanoChoice, NanoPicture, Pause, Provider, PushSubscription, QueuedMessage, Routine,
+    ApprovalMode, ApprovalRule, CallSetting, Device, Effect, IncomingMail, MailAccount, MailCode, Mailbox, McpServer,
+    McpTool, ModelConnection, Nano, NanoChoice, NanoPicture, Pause, Provider, PushSubscription, QueuedMessage, Routine,
     RuleKind, Run, RunStatus, SignIn, Skill, Space, SpaceMember, TelegramAccount, TelegramBot, TelegramCode, ToolRule,
     Trigger, User, WaitingMail,
 };
@@ -817,6 +817,19 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
                 .fingerprint()
         });
         let revision = "b".repeat(40);
+        create!(CallSetting {
+            account: format!("AC{}", "0".repeat(32)),
+            encrypted_token: "none",
+            number: "+4930111111",
+            allowed: "+49",
+            refused: "",
+            model: "openai/gpt-realtime-2.1",
+            most_minutes: 10_u32,
+            most_a_day: 2_u32,
+            shared: true,
+            answers: true,
+        })
+        .await?;
 
         let all = [
             ("POST", format!("/routines/{}/webhook", routine.id), Value::Null),
@@ -834,6 +847,17 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
                 json!({ "key": "tskey-auth-1234" }),
             ),
             ("PUT", "/settings/search".to_owned(), json!({ "service": "keenable" })),
+            // Before the setting they need is another one...
+            (
+                "POST",
+                "/settings/calls/phone".to_owned(),
+                json!({ "nano_id": nano.id, "number": "+4915112345678" }),
+            ),
+            (
+                "PATCH",
+                "/settings/calls/phone".to_owned(),
+                json!({ "nano_id": nano.id }),
+            ),
             (
                 "PUT",
                 "/settings/calls".to_owned(),

@@ -28,6 +28,26 @@ pub struct CallSetting {
     pub most_a_day: u32,
     /// Whether the others on this install may use it too.
     pub shared: bool,
+    /// Whether people can call their nanos on this number.
+    #[default]
+    pub answers: bool,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+/// The phone that someone calls their nano from.
+#[model]
+pub struct CallLink {
+    pub id: u64,
+    pub user_id: u64,
+    /// Who answers. Empty once that nano is deleted.
+    pub nano_id: Option<u64>,
+    pub number: String,
+    /// What they type in, because a call can look like it comes from any number.
+    #[serde(skip)]
+    pub encrypted_code: String,
+    /// How many wrong ones came since the last right one.
+    pub wrong: u32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

@@ -56,7 +56,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 72] = [
+const TOOLS: [&str; 75] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -99,6 +99,9 @@ const TOOLS: [&str; 72] = [
     "set_nano_aside",
     "bring_back_nano",
     "stop_nano",
+    "make_group",
+    "change_group",
+    "post_to_group",
     "give_files",
     "start_subagent",
     "message_subagent",
@@ -186,7 +189,9 @@ impl Declared {
             "ask_nano" | "tell_nano" => Self::LOOKS,
             // What someone else wrote about them tells the gate itself...
             "list_nanos" => Self::LOOKS,
-            "create_nano" | "change_nano" | "set_nano_aside" | "bring_back_nano" | "stop_nano" => {
+            "create_nano" | "change_nano" | "set_nano_aside" | "bring_back_nano" | "stop_nano"
+            // Others in the space may read a group, and those it names there go by its mode...
+            | "make_group" | "change_group" | "post_to_group" => {
                 Self::new(Reach::Manages, false)
             }
             // Copies in a new folder, for whoever may read them anyway. They count as outside content there...

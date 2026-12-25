@@ -6,6 +6,7 @@ use serde_json::json;
 
 use crate::actions::call_settings::{self, BadChoice, Choice, Field};
 use crate::actions::devices::Login;
+use crate::actions::incoming_calls;
 use crate::models::{InstallPolicy, Person, User};
 use crate::services::voice::realtime;
 
@@ -31,12 +32,15 @@ pub struct CallChoice {
     pub most_a_day: u32,
     /// Whether the others on this install may use it too.
     pub shared: Option<bool>,
+    /// Whether people can call their nanos on this number.
+    pub answers: Option<bool>,
 }
 
 /// Everyone sees whether their nanos can call people, and only the install's owner can change it.
 pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let manages = user.can(InstallPolicy::manage, ()).await?;
-    let setting = call_settings::for_person(Person::from(&user)).await?;
+    let person = Person::from(&user);
+    let setting = call_settings::for_person(person).await?;
     let models: Vec<_> = realtime::MODELS
         .iter()
         .map(|(id, name)| json!({ "id": id, "name": name }))
@@ -46,6 +50,9 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
         "Settings/Calls",
         props! {
             is_on => setting.is_some(),
+            // The number to call, if someone can...
+            answers_on => setting.as_ref().filter(|setting| setting.answers).map(|setting| setting.number.clone()),
+            phone => incoming_calls::shown(person).await?,
             current => setting.filter(|_| manages),
             models => models,
             can_be_reached => call_settings::line().is_some(),
@@ -65,6 +72,7 @@ pub async fn update(session: Session, Valid(input): Valid<CallChoice>) -> larave
         most_minutes: input.most_minutes,
         most_a_day: input.most_a_day,
         shared: input.shared.unwrap_or(false),
+        answers: input.answers.unwrap_or(false),
     };
 
     if let Err(BadChoice { field, problem }) = call_settings::choose(&Login::of(&session), choice).await? {
@@ -74,6 +82,7 @@ pub async fn update(session: Session, Valid(input): Valid<CallChoice>) -> larave
             Field::Allowed => invalid!("allowed" => problem),
             Field::Refused => invalid!("refused" => problem),
             Field::Model => invalid!("model" => problem),
+            Field::Answers => invalid!("answers" => problem),
         }
     }
 

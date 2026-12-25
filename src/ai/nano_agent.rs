@@ -396,6 +396,9 @@ impl NanoAgent {
                 tools.push(nanos::set_nano_aside::tool());
                 tools.push(nanos::bring_back_nano::tool());
                 tools.push(nanos::stop_nano::tool());
+                tools.push(nanos::make_group::tool());
+                tools.push(nanos::change_group::tool());
+                tools.push(nanos::post_to_group::tool());
             }
 
             if team.gets_files() {
