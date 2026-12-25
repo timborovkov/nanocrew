@@ -791,6 +791,11 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
             .state(|made, _| made.provider(Provider::Xai))
             .create()
             .await?;
+        let talks = ModelConnection::factory()
+            .for_(ModelConnection::user, &user)
+            .state(|made, _| made.provider(Provider::OpenRouter))
+            .create()
+            .await?;
         let mut notes = McpServer::factory().for_(McpServer::user, &user).create().await?;
         update!(notes {
             address: server.address(),
@@ -873,6 +878,11 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
                 "PUT",
                 "/settings/voice/speaker".to_owned(),
                 json!({ "connection_id": speaks.id, "model": "grok-voice-tts-1.0" }),
+            ),
+            (
+                "PUT",
+                "/settings/voice/live".to_owned(),
+                json!({ "connection_id": talks.id, "model": "x-ai/grok-voice" }),
             ),
             ("PATCH", "/settings/voice".to_owned(), json!({ "speaks": "model" })),
             ("PATCH", "/settings/voice".to_owned(), json!({ "speaker_voice": "leo" })),

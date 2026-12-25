@@ -18,7 +18,7 @@ interface Props {
     /** What the first option is called, which means having no model of its own. */
     fallback: string;
     /** The page's prop with the models to choose from, which is only loaded when the list opens. */
-    groups?: 'modelGroups' | 'speakerGroups';
+    groups?: 'modelGroups' | 'speakerGroups' | 'liveGroups';
     /** The server's own model, where it has to be picked by name. */
     server?: string | null;
 }

@@ -29,7 +29,7 @@ use crate::services::calls::{Outgoing, State, numbers};
 use crate::services::chat_apps::{Refusal, hex};
 use crate::services::feed::Feed;
 use crate::services::twilio::Api;
-use crate::services::voice::realtime::{self, Setup};
+use crate::services::voice::realtime::{self, Setup, Sound};
 
 /// How long making a call may take. After that, nobody waits for the answer any more.
 const PLACING: SignedDuration = SignedDuration::from_mins(2);
@@ -336,6 +336,7 @@ async fn speak(
         model: &setting.model,
         instructions: &instructions,
         tools: talk::tools(),
+        sound: Sound::Phone,
     };
     let started = Instant::now();
     let Ok(Some(mut voice)) = timeout(CONNECT_FOR, realtime::open(&key, &setup)).await else {

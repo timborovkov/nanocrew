@@ -89,6 +89,8 @@ pub struct Run {
     /// They said it in a voice chat, and a model wrote it down.
     #[default]
     pub spoken: bool,
+    /// What was said before it in that voice chat, if a voice model spoke for the nano, and what that made of it.
+    pub talk: Option<String>,
     pub attempts: u32,
     /// How many records it changed or deleted that were there already. See `Standing::changed`.
     #[default]

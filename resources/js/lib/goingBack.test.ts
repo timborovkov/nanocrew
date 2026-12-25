@@ -1,6 +1,6 @@
 import { expect, onTestFinished, test } from 'bun:test';
 
-import { ALOUD } from '@/lib/aloud.fake';
+import { ALOUD, NO_LIVE } from '@/lib/aloud.fake';
 import { fakeBrowser } from '@/lib/browser.fake';
 import { startDictation } from '@/lib/dictation';
 import { learnPlace } from '@/lib/transcribe';
@@ -25,6 +25,7 @@ const SPEAKS: Voice = {
     told: true,
     sends_at_once: false,
     aloud: ALOUD,
+    live: NO_LIVE,
 };
 
 const entry = (userId?: number | null) => ({

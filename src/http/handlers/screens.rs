@@ -126,7 +126,7 @@ pub fn limited(upgrade: WebSocketUpgrade, control: bool) -> WebSocketUpgrade {
 }
 
 /// Browsers let any site open a WebSocket here, with the cookies of whoever is looking.
-fn is_from_here(headers: &HeaderMap) -> bool {
+pub fn is_from_here(headers: &HeaderMap) -> bool {
     let host = |address: &str| {
         address
             .split_once("://")
