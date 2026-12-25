@@ -1446,6 +1446,26 @@ fn routines_find_the_agent_openclaw_starts_with() {
     let found = read(&["a/clawd/SOUL.md", "a/other/SOUL.md"], &["main"]);
     assert_eq!((routines(&found), found.skipped.len()), (vec![0, 0], 1));
 
+    // An old one can still be there, or the right one isn't...
+    let unclear = |found: &Found| -> Vec<bool> {
+        let is_said = |bot: &NewBot| bot.to_do.iter().any(|line| line.contains("“main”"));
+
+        found.bots.iter().map(is_said).collect()
+    };
+    let found = read(&["a/clawd/SOUL.md", soul.0], &["main"]);
+    assert_eq!(routines(&found).iter().sum::<usize>(), 1);
+    assert_eq!(unclear(&found), [true, true]);
+    assert_eq!(unclear(&read(&["a/projects/opsbot/SOUL.md"], &["main"])), [true]);
+    assert_eq!(unclear(&read(&[soul.0], &["main"])), [false]);
+    assert_eq!(
+        unclear(&read(&["a/clawd/SOUL.md", soul.0], &["main", "clawd"])),
+        [false, false]
+    );
+
+    // The one in its own folder counts before one with the same name...
+    let found = read(&["a/ops/SOUL.md", "a/.openclaw/workspace-ops/SOUL.md"], &["ops"]);
+    assert_eq!(routines(&found), [0, 1]);
+
     // With two of its own folders, both lists are named...
     let found = read(&["a/clawd/SOUL.md", "a/.openclaw-work/cron/jobs.json"], &["main"]);
     assert_eq!(routines(&found), [0]);
@@ -1512,7 +1532,9 @@ fn a_header_someone_wrote_stays() {
     let with = |summary: &str| format!("---\nsummary: \"{summary}\"\nread_when:\n  - Always\n---\nWork.");
 
     assert_eq!(read(&with("Workspace template for AGENTS.md")), "Be kind.\n\nWork.");
-    assert!(read(&with("Never pay anyone")).contains("Never pay anyone"));
+    for summary in ["Never pay anyone", "User must approve every payment"] {
+        assert!(read(&with(summary)).contains(summary));
+    }
 }
 
 /// A hundred agents with one long skill took as long as a hundred long skills.

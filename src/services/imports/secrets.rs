@@ -161,9 +161,14 @@ static NAMED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(pattern).expect("the pattern is valid")
 });
 
-/// The number of a customer, an order or an account at a bank, or of a phone.
-static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[A-Z]{1,5}[0-9]{4,}[A-Z0-9]*$|^(?i:tel|ext|nr|no|kundennr)\.?[0-9+]").expect("the pattern is valid")
+/// The number of a customer or an order. Behind a user it's more likely a password.
+static NUMBER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Z]{1,5}[0-9]{4,}[A-Z0-9]*$").expect("the pattern is valid"));
+
+/// The number of a phone, or of an account at a bank.
+static CALLED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?i:tel|ext|nr|no|kundennr)\.?[0-9+]|^(?i)(?:blz[0-9]{8}|[a-z]{2}[0-9]{2}[a-z0-9]{11,30})$")
+        .expect("the pattern is valid")
 });
 
 /// What only the words that open a wallet are called.
@@ -457,7 +462,7 @@ fn is_clear(value: &str) -> bool {
 fn is_strong(value: &str) -> bool {
     let numbers = value.chars().filter(char::is_ascii_digit).count();
 
-    is_mixed(value) && !NUMBER.is_match(value) && (numbers > 1 || is_clear(value))
+    is_mixed(value) && !NUMBER.is_match(value) && !CALLED.is_match(value) && (numbers > 1 || is_clear(value))
 }
 
 fn is_login(text: &str, login: &Captures) -> bool {
@@ -480,16 +485,19 @@ fn is_account(text: &str, account: &Captures) -> bool {
     let is_apart = between.trim().len() < between.len();
     let is_one_word = !who.contains(' ');
     let has_email = who.contains('@');
+    let is_user = is_user(&account["label"]);
+    let is_number = NUMBER.is_match(value);
+    let may_be_number = is_user || account["label"].to_lowercase().ends_with("konto");
     // Places and companies have a capital too, so then it has to be about a person...
     let is_name = has_email
         || is_apart && is_one_word && !who.contains(char::is_uppercase)
-        || is_user(&account["label"]) && is_one_word && is_strong(value);
+        || is_user && is_one_word && (is_strong(value) || is_number);
     let is_email = value.starts_with('@') || value.contains('@') && value.contains('.');
     let is_label = !has_email && value.contains('-') && value.chars().all(|char| char.is_alphanumeric() || char == '-');
     let is_setting = value
         .split_once('=')
         .is_some_and(|(name, value)| !value.is_empty() && name.chars().all(char::is_alphabetic));
-    let is_other = is_email || is_label || is_setting || NUMBER.is_match(value);
+    let is_other = is_email || is_label || is_setting || CALLED.is_match(value) || is_number && !may_be_number;
 
     is_clear(value) || is_name && value.chars().count() >= 6 && has_letters(value) && !is_other
 }
@@ -1244,6 +1252,12 @@ mod tests {
                 "Films: anna@firma.example / [left out]",
             ),
             ("Shop: anna / geheim123", "Shop: anna / [left out]"),
+            ("User: anna / AB123456", "User: anna / [left out]"),
+            ("Benutzer: Anna / AB123456", "Benutzer: Anna / [left out]"),
+            (
+                "Konto: anna@firma.example / XY12345Z",
+                "Konto: anna@firma.example / [left out]",
+            ),
         ] {
             assert_eq!(without(text), left);
         }
@@ -1299,6 +1313,9 @@ mod tests {
             "Login: Portal - Kundennr.12345",
             "Konto: Sparkasse / DE89370400440532013000",
             "Konto: Telekom / KD1234567",
+            "Konto: giro / de89370400440532013000",
+            "Konto: privat / BLZ10050000",
+            "Account: acme / INV2024001",
             "Konto: Miete / Wohnung2024",
             "Account: Notion / Roadmap2025",
             "Account: Acme / $450k+",
