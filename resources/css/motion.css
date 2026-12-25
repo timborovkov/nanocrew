@@ -45,9 +45,9 @@
     /* A line that just came into a chat. Only what's new has this, not a chat that was just opened. */
     .chat-log[data-live] > [data-enter] {
         transition:
-            opacity 180ms ease-out,
-            translate 420ms var(--spring),
-            scale 420ms var(--spring);
+            opacity 120ms ease-out,
+            translate 240ms var(--spring),
+            scale 240ms var(--spring);
 
         @starting-style {
             opacity: 0;
@@ -76,8 +76,8 @@
     /* Each next paragraph of a reply that's being written. */
     [data-enter] .passage:not(:first-child) {
         transition:
-            opacity 180ms ease-out,
-            translate 420ms var(--spring);
+            opacity 120ms ease-out,
+            translate 240ms var(--spring);
 
         @starting-style {
             opacity: 0;
@@ -106,15 +106,15 @@
 
     /* On its own, a line that only counts if it lasts. */
     .after-a-while {
-        animation: appear 200ms ease-out 700ms backwards;
+        animation: appear 120ms ease-out 700ms backwards;
     }
 
     /* The row that's chosen in a list, which glides to the next one. */
     .glider {
         transition:
-            translate 340ms var(--glide),
-            height 340ms var(--glide),
-            opacity 150ms;
+            translate 200ms var(--glide),
+            height 200ms var(--glide),
+            opacity 100ms;
     }
 
     /*
@@ -123,14 +123,14 @@
      */
     .sidebar {
         @variant md {
-            transition: margin 360ms var(--glide);
+            transition: margin 220ms var(--glide);
 
             &[data-folded] {
                 margin-left: -17.5rem;
                 visibility: hidden;
                 transition:
-                    margin 360ms var(--glide),
-                    visibility 0s 360ms;
+                    margin 220ms var(--glide),
+                    visibility 0s 220ms;
             }
         }
     }
@@ -138,9 +138,9 @@
     /* A panel beside a chat comes from its side. Below 1024 px it covers the chat. */
     .side-panel {
         transition:
-            translate 360ms var(--glide),
-            margin 360ms var(--glide),
-            opacity 160ms;
+            translate 220ms var(--glide),
+            margin 220ms var(--glide),
+            opacity 120ms;
 
         @starting-style {
             opacity: 0;
@@ -155,8 +155,8 @@
 
     .app-logo {
         transition:
-            rotate 300ms var(--spring),
-            scale 300ms var(--spring);
+            rotate 200ms var(--spring),
+            scale 200ms var(--spring);
 
         :is(button, a):hover > & {
             rotate: -6deg;

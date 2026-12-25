@@ -65,7 +65,7 @@ export interface MessageForm {
 }
 
 /** How long a sent message takes to get to its place in the chat. The same as in motion.css. */
-const FLIGHT = 420;
+const FLIGHT = 240;
 
 /**
  * `chat` is the address of the chat it goes to, such as `/nanos/1`, and `newest` the key of what they

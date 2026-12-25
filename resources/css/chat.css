@@ -132,7 +132,7 @@
 
     /* The message whose menu is open, so it's clear which one a finger held. */
     .chat-held {
-        @apply rounded-lg transition-[background-color,box-shadow] duration-150;
+        @apply rounded-lg transition-[background-color,box-shadow] duration-100;
 
         &[data-popup-open] {
             @apply bg-muted ring-4 ring-muted;
