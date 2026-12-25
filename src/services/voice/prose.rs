@@ -10,6 +10,11 @@ const PIECE_CHARS: usize = 290;
 const MAX_CHARS: usize = 20_000;
 /// Read in place of code. Most languages have the same word for it.
 const CODE: &str = "Code.";
+/// Said where a longer reply stops being read.
+const REST: &str = "The rest is on your screen.";
+/// These end a sentence in Chinese and Japanese, where no space follows.
+const WIDE_ENDS: [char; 4] = ['。', '！', '？', '｡'];
+const WIDE_CLOSERS: [char; 6] = ['」', '』', '”', '’', '）', '】'];
 
 /// A reply in pieces of one or more whole sentences, in the order to read them. None if there's nothing
 /// to say, such as when it's only code.
@@ -22,32 +27,41 @@ pub fn pieces(markdown: &str) -> Vec<String> {
             let length = part.chars().count();
 
             if length > left {
+                add(&mut pieces, REST);
+
                 return pieces;
             }
 
             // And the space before the next one...
             left = left.saturating_sub(length + 1);
-
-            let limit = if pieces.len() <= 1 { FIRST_CHARS } else { PIECE_CHARS };
-
-            match pieces.last_mut() {
-                Some(piece) if piece.chars().count() + length < limit => {
-                    piece.push(' ');
-                    piece.push_str(part);
-                }
-                _ => pieces.push(part.to_owned()),
-            }
+            add(&mut pieces, part);
         }
     }
 
     pieces
 }
 
+/// To the last piece if there's room, or as a new one.
+fn add(pieces: &mut Vec<String>, part: &str) {
+    let limit = if pieces.len() <= 1 { FIRST_CHARS } else { PIECE_CHARS };
+
+    match pieces.last_mut() {
+        Some(piece) if piece.chars().count() + part.chars().count() < limit => {
+            if !piece.ends_with(WIDE_ENDS) && !piece.ends_with(WIDE_CLOSERS) {
+                piece.push(' ');
+            }
+
+            piece.push_str(part);
+        }
+        _ => pieces.push(part.to_owned()),
+    }
+}
+
 /// The words of each paragraph, heading, list item and table cell.
 fn spoken(markdown: &str) -> Vec<String> {
     let mut blocks = Vec::new();
     let mut words = String::new();
-    // Inside code, pictures and raw HTML, which make no sense out loud...
+    // Inside code, pictures, raw HTML and what's crossed out, which make no sense out loud...
     let mut skipped = 0_u32;
 
     for event in Parser::new_ext(
@@ -55,17 +69,20 @@ fn spoken(markdown: &str) -> Vec<String> {
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
     ) {
         match event {
-            Event::Start(Tag::CodeBlock(_) | Tag::Image { .. } | Tag::HtmlBlock | Tag::MetadataBlock(_)) => {
-                skipped += 1
-            }
+            Event::Start(
+                Tag::CodeBlock(_) | Tag::Image { .. } | Tag::HtmlBlock | Tag::MetadataBlock(_) | Tag::Strikethrough,
+            ) => skipped += 1,
             Event::End(TagEnd::CodeBlock) => {
                 skipped -= 1;
                 blocks.push(CODE.to_owned());
             }
-            Event::End(TagEnd::Image | TagEnd::HtmlBlock | TagEnd::MetadataBlock(_)) => skipped -= 1,
+            Event::End(TagEnd::Image | TagEnd::HtmlBlock | TagEnd::MetadataBlock(_) | TagEnd::Strikethrough) => {
+                skipped -= 1
+            }
             _ if skipped > 0 => {}
             Event::Text(text) | Event::Code(text) => words.push_str(&text),
             Event::SoftBreak | Event::HardBreak => words.push(' '),
+            Event::InlineHtml(tag) if tag.to_ascii_lowercase().starts_with("<br") => words.push(' '),
             Event::Start(Tag::List(_) | Tag::Item)
             | Event::End(TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item | TagEnd::TableCell) => {
                 finish(&mut words, &mut blocks);
@@ -84,14 +101,15 @@ fn spoken(markdown: &str) -> Vec<String> {
 }
 
 fn finish(words: &mut String, blocks: &mut Vec<String>) {
-    let mut block = words
+    let block = words
         .split_whitespace()
         .map(without_address)
         .collect::<Vec<_>>()
         .join(" ")
         // Some models act on what's in these instead of reading it...
-        .replace(['[', '<'], "(")
-        .replace([']', '>'], ")");
+        .replace('[', "(")
+        .replace(']', ")");
+    let mut block = without_tags(&block);
     words.clear();
 
     if !block.chars().any(char::is_alphanumeric) {
@@ -104,6 +122,34 @@ fn finish(words: &mut String, blocks: &mut Vec<String>) {
     }
 
     blocks.push(block);
+}
+
+/// Tags become brackets too, but a comparison such as `a < b` stays.
+fn without_tags(text: &str) -> String {
+    let mut clean = String::with_capacity(text.len());
+    let mut rest = text;
+
+    while let Some((before, after)) = rest.split_once('<') {
+        let is_tag = after.starts_with(|next: char| !next.is_whitespace() && !next.is_ascii_digit());
+        clean.push_str(before);
+
+        match after.split_once('>') {
+            Some((inside, others)) if is_tag && !inside.contains('<') => {
+                clean.push('(');
+                clean.push_str(inside);
+                clean.push(')');
+                rest = others;
+            }
+            _ => {
+                clean.push('<');
+                rest = after;
+            }
+        }
+    }
+
+    clean.push_str(rest);
+
+    clean
 }
 
 /// Only the site of an address, because nobody wants to hear the rest.
@@ -126,7 +172,25 @@ fn sentences(text: &str) -> Vec<&str> {
     let mut found = Vec::new();
     let mut start = 0;
 
-    for (index, space) in text.match_indices(' ') {
+    for (index, mark) in text.char_indices() {
+        let end = index + mark.len_utf8();
+
+        if WIDE_ENDS.contains(&mark) || WIDE_CLOSERS.contains(&mark) {
+            let is_end = text[start..end].trim_end_matches(WIDE_CLOSERS).ends_with(WIDE_ENDS);
+            let goes_on = text[end..].starts_with(WIDE_ENDS) || text[end..].starts_with(WIDE_CLOSERS);
+
+            if is_end && !goes_on {
+                found.push(&text[start..end]);
+                start = end;
+            }
+
+            continue;
+        }
+
+        if mark != ' ' {
+            continue;
+        }
+
         let so_far = &text[start..index];
         let word = so_far.rsplit(' ').next().unwrap_or_default();
         let stem = word.trim_end_matches(['.', '!', '?', '…', ':', '"', '”', '“', ')', '’']);
@@ -135,7 +199,7 @@ fn sentences(text: &str) -> Vec<&str> {
 
         if ends && !is_short {
             found.push(so_far);
-            start = index + space.len();
+            start = end;
         }
     }
 
@@ -145,16 +209,21 @@ fn sentences(text: &str) -> Vec<&str> {
     found
 }
 
-/// Cut a sentence that's too long for one piece, at a comma if there is one.
+/// Cut a sentence that's too long for one piece, at the last comma if there is one.
 fn split_long(sentence: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut rest = sentence.trim();
 
     while let Some((end, _)) = rest.char_indices().nth(PIECE_CHARS) {
         let head = &rest[..end];
-        let cut = [", ", "; ", " "]
-            .iter()
-            .find_map(|mark| head.rfind(mark).filter(|cut| *cut > 0).map(|cut| cut + mark.len()))
+        let after_last = |marks: &[&str]| {
+            marks
+                .iter()
+                .filter_map(|mark| head.rfind(mark).map(|cut| cut + mark.len()))
+                .max()
+        };
+        let cut = after_last(&[", ", "; ", "、", "，", "；"])
+            .or_else(|| after_last(&[" "]))
             .unwrap_or(end);
 
         parts.push(rest[..cut].trim_end());
@@ -193,6 +262,10 @@ mod tests {
                 "Shop. Price. Hall. 1.95.",
             ),
             ("[laugh] Hi", "(laugh) Hi."),
+            ("Say `<whisper>` and &lt;/whisper&gt;", "Say (whisper) and (/whisper)"),
+            ("If a < b and c > d, I <3 it.", "If a < b and c > d, I <3 it."),
+            ("One<br>two<BR/>three", "One two three."),
+            ("It's ~~20~~ 30 euros.", "It's 30 euros."),
         ] {
             assert_eq!(pieces(written).join(" "), heard);
         }
@@ -226,7 +299,41 @@ mod tests {
             assert!(pieces.len() > 2);
             assert!(pieces.iter().all(|piece| piece.chars().count() <= PIECE_CHARS));
         }
+    }
 
-        assert!(pieces(&"Again and again. ".repeat(5_000)).join(" ").len() <= MAX_CHARS);
+    #[test]
+    fn a_very_long_reply_says_that_it_goes_on() {
+        let long = pieces(&"Again and again. ".repeat(5_000)).join(" ");
+
+        assert!(long.len() <= MAX_CHARS + 1 + REST.len());
+        assert!(long.ends_with(&format!("again. {REST}")), "{long}");
+
+        let whole = pieces(&"Again and again. ".repeat(100)).join(" ");
+        assert!(!whole.contains(REST));
+    }
+
+    #[test]
+    fn sentences_can_end_without_a_space() {
+        let sentence = "「今日は、とても良い天気ですね。」一緒に散歩に行きませんか？！";
+        let pieces = pieces(&sentence.repeat(30));
+
+        assert!(pieces.len() > 2);
+        assert!(pieces.iter().all(|piece| piece.chars().count() <= PIECE_CHARS));
+        assert!(
+            pieces
+                .iter()
+                .all(|piece| piece.ends_with('」') || piece.ends_with('！')),
+            "{pieces:?}"
+        );
+        assert_eq!(pieces.concat(), sentence.repeat(30));
+
+        // Not even at a comma that's further back than the last one...
+        let pieces = super::pieces(&"苹果，香蕉、橙子；".repeat(60));
+        assert!(
+            pieces[..pieces.len() - 1]
+                .iter()
+                .all(|piece| piece.ends_with(['，', '、', '；'])),
+            "{pieces:?}"
+        );
     }
 }

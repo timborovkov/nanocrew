@@ -66,16 +66,25 @@ pub struct Speaking {
     pub voices: Vec<String>,
 }
 
-/// What reading a piece took.
+/// What reading a piece took. A provider can charge for one that broke off, too.
 #[derive(Debug)]
 pub struct Spoken {
+    pub end: Result<(), Failure>,
     pub characters: u32,
     /// In dollars, if the provider has a price for characters.
     pub cost: Option<f64>,
     /// What OpenRouter calls it, to ask what it cost.
     pub receipt: Option<String>,
     /// How long it took until there was something to hear.
-    pub first_sound: Duration,
+    pub first_sound: Option<Duration>,
+}
+
+/// How far a request came, also when it's given up on.
+#[derive(Default)]
+struct Progress {
+    /// What OpenRouter calls it.
+    receipt: Option<String>,
+    first_sound: Option<Instant>,
 }
 
 /// The voice a model gets unless someone picks another one. Without one of ours, it's the first it lists.
@@ -152,7 +161,8 @@ pub async fn openrouter() -> Option<Vec<Speaking>> {
 }
 
 /// Have a model read this, and pass the sound on as it comes in. It's asked once, and no other provider
-/// gets the text instead. `base` is where the provider is. Whoever calls this finishes the sound.
+/// gets the text instead. `base` is where the provider is. Whoever calls this finishes the sound. It's
+/// only an error if the provider read nothing.
 pub async fn speak(
     access: &Access,
     base: &str,
@@ -166,18 +176,24 @@ pub async fn speak(
     let request = access.sign(ask(access.provider, base, model, voice, text));
 
     let started = Instant::now();
-    let (receipt, first_sound) = tokio::time::timeout(TIMEOUT, pass_on(name, access.provider, model, request, sound))
-        .await
-        .map_err(|_| format!("{name} took too long to read this."))??;
+    let mut progress = Progress::default();
+    let passed_on = pass_on(name, access.provider, model, request, sound, &mut progress);
+    let end = match tokio::time::timeout(TIMEOUT, passed_on).await {
+        Ok(Err(failure)) if progress.first_sound.is_none() => return Err(failure),
+        Ok(end) => end,
+        // Nobody knows how much of it was read by then...
+        Err(_) => Err(format!("{name} took too long to read this.").into()),
+    };
 
     let characters = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
 
     Ok(Spoken {
+        end,
         characters,
         cost: (access.provider == Provider::Xai && host.is_none()).then(|| f64::from(characters) * 15.0 / 1_000_000.0),
         // Only OpenRouter tells...
-        receipt: receipt.filter(|_| access.provider == Provider::OpenRouter),
-        first_sound: first_sound.duration_since(started),
+        receipt: progress.receipt.filter(|_| access.provider == Provider::OpenRouter),
+        first_sound: progress.first_sound.map(|first| first.duration_since(started)),
     })
 }
 
@@ -247,14 +263,14 @@ fn format(provider: Provider, model: &str) -> &'static str {
     }
 }
 
-/// Returns what OpenRouter calls the request, and when the sound began.
 async fn pass_on(
     name: &str,
     provider: Provider,
     model: &str,
     request: PendingRequest,
     sound: &Sound,
-) -> Result<(Option<String>, Instant), Failure> {
+    progress: &mut Progress,
+) -> Result<(), Failure> {
     let response = request
         .timeout(90.seconds())
         // The text would go along to wherever it leads...
@@ -264,7 +280,7 @@ async fn pass_on(
         .map_err(|error| unreachable(name, &error))?;
     let status = response.status().as_u16();
     let content_type = response.header("content-type").unwrap_or_default().to_ascii_lowercase();
-    let receipt = response.header("x-generation-id").map(str::to_owned);
+    progress.receipt = response.header("x-generation-id").map(str::to_owned);
     let mut chunks = response.chunks();
 
     if !(200..300).contains(&status) {
@@ -288,7 +304,6 @@ async fn pass_on(
         kind(&content_type, format(provider, model), model).ok_or_else(|| unreadable(name))?
     };
     sound.begin(kind);
-    let mut first = None;
 
     while let Some(chunk) = chunks.next().await {
         let chunk = chunk.map_err(|_| format!("{name} broke off while reading this."))?;
@@ -298,7 +313,7 @@ async fn pass_on(
         };
 
         if !chunk.is_empty() {
-            first.get_or_insert_with(Instant::now);
+            progress.first_sound.get_or_insert_with(Instant::now);
             sound.push(chunk);
         }
 
@@ -307,9 +322,11 @@ async fn pass_on(
         }
     }
 
-    let first = first.ok_or_else(|| format!("{name} sent back no sound."))?;
+    if progress.first_sound.is_none() {
+        return Err(format!("{name} sent back no sound.").into());
+    }
 
-    Ok((receipt, first))
+    Ok(())
 }
 
 /// What a content type means, or nothing if it isn't sound.
