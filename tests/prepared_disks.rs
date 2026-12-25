@@ -113,7 +113,7 @@ fn fake(railway: &Shared) -> HttpFake {
                 .json(json!({ "token": "t", "baseUrl": format!("https://gateway.test/{id}"), "expiresInSec": 300 }))
         })
         .with("gateway.test/*/http/exec/*/logs*", move |request: &Request| {
-            at(&logs).logs(&request.url())
+            at(&logs).logs(request.url())
         })
         .with("gateway.test/*/http/exec", move |request: &Request| {
             let url = request.url();
