@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 
 import Screen from '@/components/computer/Screen';
 import TakeControl from '@/components/computer/TakeControl';
@@ -16,6 +17,8 @@ interface Props {
     /** Whether its owner has control. */
     using: boolean;
     onUse: (using: boolean) => void;
+    /** More to do with it, beside its button. */
+    children?: ReactNode;
 }
 
 function aboutScreen(nano: Nano, ending: Ending | null) {
@@ -23,13 +26,11 @@ function aboutScreen(nano: Nano, ending: Ending | null) {
         return 'You can only look.';
     }
 
-    return ending?.closed
-        ? 'For files, documents and a terminal.'
-        : 'Live. Take control to use it yourself.';
+    return ending?.closed ? 'For files, documents and a terminal.' : 'Live';
 }
 
 /** What a nano's browser or desktop shows, with a button to use it. */
-export default function LiveScreen({ nano, screen, on, using, onUse }: Props) {
+export default function LiveScreen({ nano, screen, on, using, onUse, children }: Props) {
     const visible = usePageVisible();
     const [open, setOpen] = useState(false);
     const connection = useEnding(visible && on && !using);
@@ -79,6 +80,7 @@ export default function LiveScreen({ nano, screen, on, using, onUse }: Props) {
             </div>
             <figcaption className="flex items-center gap-2 border-t bg-card px-3 py-2 text-label text-muted-foreground">
                 <span className="min-w-0 flex-1">{aboutScreen(nano, ending)}</span>
+                {children}
                 {!nano.archived_at && (
                     <TakeControl
                         nano={nano}

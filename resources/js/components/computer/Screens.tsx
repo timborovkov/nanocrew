@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { AppWindowIcon, GlobeIcon } from 'lucide-react';
+import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import LiveScreen from '@/components/computer/LiveScreen';
 import Screenshot from '@/components/Screenshot';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Button } from '@/components/ui/button';
 import type { ScreenKind } from '@/lib/screen';
 import type { Computer, Nano } from '@/lib/types';
 
@@ -12,11 +13,15 @@ interface Props {
     computer: Computer;
 }
 
-/** What a computer's browser shows and, if it has one, its desktop. */
+/**
+ * A computer's screen: its browser, or its desktop if it has one and someone asks for it. They're two screens
+ * underneath, so that what runs on the desktop never sees what someone types in the browser.
+ */
 export default function Screens({ nano, computer }: Props) {
     const [shown, setShown] = useState<ScreenKind>('browser');
     // Taking control can start a newer computer, which must not close what it was taken with...
     const [using, setUsing] = useState(false);
+    const switched = useRef(false);
 
     if (!using && computer.used_by) {
         return (
@@ -36,37 +41,49 @@ export default function Screens({ nano, computer }: Props) {
         return null;
     }
 
-    // Without a choice, nothing is a tab. It has to stay in this place even so, or whoever takes control
-    // would lose what they do that with...
-    const alone = hasDesktop ? {} : { role: 'presentation', tabIndex: -1 };
+    const kind = hasDesktop || using ? shown : 'browser';
+    const Shown = kind === 'desktop' ? DesktopScreen : BrowserScreen;
 
     return (
-        <Tabs value={hasDesktop || using ? shown : 'browser'} onValueChange={setShown}>
+        <Shown nano={nano} computer={computer} using={using} onUse={setUsing}>
             {hasDesktop && (
-                <TabsList className="w-full">
-                    <TabsTrigger value="browser">Browser</TabsTrigger>
-                    <TabsTrigger value="desktop">Desktop</TabsTrigger>
-                </TabsList>
+                <Button
+                    ref={(button) => {
+                        // It's another button on the other screen, and the focus goes along...
+                        if (button && switched.current) {
+                            switched.current = false;
+                            button.focus();
+                        }
+                    }}
+                    variant="ghost"
+                    onClick={() => {
+                        switched.current = true;
+                        setShown(kind === 'desktop' ? 'browser' : 'desktop');
+                    }}
+                >
+                    {kind === 'desktop' ? <GlobeIcon /> : <AppWindowIcon />}
+                    {kind === 'desktop' ? 'Browser' : 'Desktop'}
+                </Button>
             )}
-            <TabsContent value="browser" {...alone}>
-                <BrowserScreen nano={nano} computer={computer} using={using} onUse={setUsing} />
-            </TabsContent>
-            <TabsContent value="desktop">
-                <DesktopScreen nano={nano} computer={computer} using={using} onUse={setUsing} />
-            </TabsContent>
-        </Tabs>
+        </Shown>
     );
 }
 
 interface ScreenProps extends Props {
     using: boolean;
     onUse: (using: boolean) => void;
+    /** The way to the other screen. */
+    children: ReactNode;
 }
 
 /** The browser while the computer is on, and otherwise the last screenshot of it. */
-function BrowserScreen({ nano, computer, using, onUse }: ScreenProps) {
+function BrowserScreen({ nano, computer, using, onUse, children }: ScreenProps) {
     if (using || (computer.state === 'on' && computer.browser === 'ready')) {
-        return <LiveScreen nano={nano} screen="browser" on using={using} onUse={onUse} />;
+        return (
+            <LiveScreen nano={nano} screen="browser" on using={using} onUse={onUse}>
+                {children}
+            </LiveScreen>
+        );
     }
 
     if (computer.screenshot) {
@@ -77,8 +94,9 @@ function BrowserScreen({ nano, computer, using, onUse }: ScreenProps) {
                     nanoId={nano.id}
                     id={computer.screenshot.id}
                 />
-                <figcaption className="truncate border-t bg-card px-3 py-2 text-label text-muted-foreground">
-                    {computer.screenshot.address}
+                <figcaption className="flex items-center gap-2 border-t bg-card px-3 py-2 text-label text-muted-foreground">
+                    <span className="min-w-0 flex-1 truncate">{computer.screenshot.address}</span>
+                    {children}
                 </figcaption>
             </figure>
         );
@@ -89,7 +107,7 @@ function BrowserScreen({ nano, computer, using, onUse }: ScreenProps) {
         computer.browser === 'offline' && (computer.state === 'on' || computer.state === 'off');
 
     return (
-        <Notice>
+        <Notice action={children}>
             {isOffline ? (
                 <p>The browser needs internet access, which this computer doesn’t have.</p>
             ) : (
@@ -99,10 +117,10 @@ function BrowserScreen({ nano, computer, using, onUse }: ScreenProps) {
     );
 }
 
-function DesktopScreen({ nano, computer, using, onUse }: ScreenProps) {
+function DesktopScreen({ nano, computer, using, onUse, children }: ScreenProps) {
     if (!using && computer.desktop === 'small') {
         return (
-            <Notice>
+            <Notice action={children}>
                 <p>The desktop needs a computer with at least 1.5 GB of memory.</p>
                 <p>Whoever runs this install can set that with SANDBOX_MEMORY.</p>
             </Notice>
@@ -117,17 +135,19 @@ function DesktopScreen({ nano, computer, using, onUse }: ScreenProps) {
             on={computer.state === 'on' || computer.state === 'unavailable'}
             using={using}
             onUse={onUse}
-        />
+        >
+            {children}
+        </LiveScreen>
     );
 }
 
-function Notice({ children }: { children: ReactNode }) {
+function Notice({ action, children }: { action?: ReactNode; children: ReactNode }) {
     return (
-        <div
-            role="status"
-            className="flex aspect-8/5 flex-col items-center justify-center rounded-xl border bg-muted p-4 text-center text-body-sm text-muted-foreground"
-        >
-            {children}
+        <div className="flex aspect-8/5 flex-col items-center justify-center gap-2 rounded-xl border bg-muted p-4 text-center text-body-sm text-muted-foreground">
+            <div role="status" className="max-w-full">
+                {children}
+            </div>
+            {action}
         </div>
     );
 }

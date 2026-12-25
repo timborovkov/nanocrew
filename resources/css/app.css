@@ -8,6 +8,9 @@
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
+/* A ring is for whoever moves with the keyboard. After a click there is none (`lib/focus-ring.ts`)... */
+@custom-variant focus-visible (&:focus-visible:where(:not([data-points] *)));
+
 /* Our controls say which way they run in one attribute... */
 @custom-variant data-horizontal (&:where([data-orientation='horizontal']));
 @custom-variant data-vertical (&:where([data-orientation='vertical']));
@@ -68,6 +71,10 @@
 @layer base {
     * {
         @apply border-border outline-ring/50;
+    }
+
+    [data-points] :focus-visible {
+        outline: none;
     }
 
     body {

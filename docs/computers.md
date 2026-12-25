@@ -67,9 +67,9 @@ SANDBOX_MEMORY=2g
 SANDBOX_PROCESSES=512
 ```
 
-Computers with less than 1.5 GB of memory have no desktop. At a provider, use `ghcr.io/timborovkov/nanocrew-desktop`. The Desktop tab shows up there once the computer has been started.
+Computers with less than 1.5 GB of memory have no desktop. At a provider, use `ghcr.io/timborovkov/nanocrew-desktop`. Its button shows up there once the computer has been started.
 
-In a nano's Computer panel, choose Desktop, then Open desktop. The nano waits until you hand it back. Everyone in the space can watch while nobody has control. What you left open stays open until the computer turns off, which also happens when someone stops the nano. Save your work, or it's lost then.
+In a nano's Computer panel, press Desktop under the screen, then Open desktop. The nano waits until you hand it back. Everyone in the space can watch while nobody has control. What you left open stays open until the computer turns off, which also happens when someone stops the nano. Save your work, or it's lost then.
 
 > [!WARNING]
 > **Never sign in to anything on the desktop.** Everything a nano runs can see it, and what you type there. That's also why it has no web browser. The nano's own browser stays apart: nothing on the desktop can get to it.
