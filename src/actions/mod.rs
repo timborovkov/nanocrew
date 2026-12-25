@@ -67,6 +67,7 @@ pub mod skills;
 pub mod skipped_events;
 pub mod sources;
 pub mod spaces;
+pub mod spending;
 pub mod sso;
 pub mod starter_skills;
 pub mod steering;

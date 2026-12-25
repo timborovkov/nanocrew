@@ -1240,3 +1240,26 @@ async fn an_event_for_a_nano_that_is_gone_is_refused(app: Application) -> larave
 
     Ok(())
 }
+
+#[laravel::test]
+async fn events_are_refused_while_their_owner_paused_their_nanos(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app).await?;
+    let _fake = NanoAgent::fake().reply("Noted.").prevent_stray_prompts();
+    let routine = plan(&app, &user, &nano, json!([])).await?;
+    let webhook = open_webhook(&app, &user, &routine).await?;
+    let github = Github::open(&app, &user, &routine).await?;
+    app.post("/settings/pause").acting_as(&user).await.assert_redirect();
+
+    call(&app, &webhook, "{}").await.assert_status(409);
+    let body = issue(1, "It broke");
+    github.send(&app, "issues", "1", &body).await.assert_status(409);
+    assert!(all_runs(&nano).await?.is_empty());
+
+    // It can be sent again once they go on...
+    app.delete("/settings/pause").acting_as(&user).await.assert_redirect();
+    github.send(&app, "issues", "1", &body).await.assert_status(202);
+    settle(&nano).await?;
+    assert_eq!(all_runs(&nano).await?.len(), 1);
+
+    Ok(())
+}

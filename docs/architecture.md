@@ -42,6 +42,8 @@ Nobody may be watching what a routine started. That's why its questions expire, 
 
 GitHub sends an event once, so it waits while the routine is busy. Whoever calls a webhook can try again, so that is refused with a 409.
 
+A run that nobody asked for may end with `groups::PASS` when there's nothing to report. `routine_runs::settle_down` then sets `runs.quiet`, and `quiet` in the `meta` of its messages. A chat and a nano only get the last few runs of each routine, so without that, a check every hour would push out the one run that found something. Two partial indexes skip quiet runs, because there can be thousands in a row.
+
 ## Approvals
 
 The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. `Standing::decide` puts them together.
@@ -51,6 +53,12 @@ The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. 
 - While a nano waits for its owner to take over the browser, the page stays as it is, so they never type a password on a page they didn't expect.
 - Work for another nano follows the strictest mode of everyone who asked. Otherwise a nano that must ask first could get around that by asking a trusted one.
 - A nano that manages others can't make one with looser approvals than its own. What it writes into another's instructions stays marked as a nano's words, so it never passes for something the owner said.
+
+## Limits on spending
+
+`actions::spending` keeps what one person lets their nanos spend, and the switch that pauses them. Every model request goes through the `Meter`, so that's where both are checked, right before the request. Nothing that asks a model can forget it.
+
+A run never waits for the price list. Before each request with a limit, `before_asking` prices what's already written down with the list the server has. `tell_reached` finds who reached a limit in a tick of its own, because their routines stop without a run that could say so.
 
 ## Content from outside
 
@@ -83,6 +91,10 @@ Several people work in a list at once. A version on each record keeps one from o
 A connected server can change its tools at any time, and can call a tool anything. So an owner's rule belongs to a tool as it was when they looked (`fingerprint`), and nothing a server says about a tool makes it safer. For a service that costs money, every tool that isn't known to be free asks, because a new or renamed one could spend too.
 
 An address can point anywhere, also at your own network. That's why every address goes through `Address` or `services::public_web`, and why redirects are checked again.
+
+Some sites turn programs away and have an official way in for them, so a page isn't always read from its own address (`services::site_sources`, `llms.txt`, a Markdown version). Every one of those requests goes through the same rules as the page. When the address may let someone in, none is made, because it would go to more places than its owner meant.
+
+A PDF is read by a second process of Nanocrew itself (`services::pdf`), which has limits on time and memory and none of the server's settings. A stranger can make one that breaks what reads it, and then only that process ends. A nano gets the text and pictures of the pages (`ai::page_pictures`), because text alone loses charts and scans. What a tool returns only reaches a model as text, so the pictures go in a message of their own right after it. That message is never saved. `ChosenModel::can_see` decides whether there are any, as for pictures of the browser. If a provider turns it down, the run goes on without pictures.
 
 ## Chat apps, mail and notices
 

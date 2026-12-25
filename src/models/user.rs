@@ -39,6 +39,12 @@ pub struct User {
     /// Whether notifications leave out who it's about and what it says. Anyone can read a locked screen.
     #[default]
     pub private_notifications: bool,
+    /// How much their nanos may spend in a month, in dollars.
+    pub spending_limit: Option<f64>,
+    /// When they last heard that they reached it.
+    pub limit_told_at: Option<Timestamp>,
+    /// Since when none of their nanos may work.
+    pub nanos_paused_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[has_many]

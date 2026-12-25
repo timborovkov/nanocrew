@@ -17,7 +17,7 @@ use app::actions::confirmations::{self, Purpose};
 use app::actions::devices::{self, Browser as Seen, Came};
 use app::actions::nanos::open_conversation;
 use app::actions::skills::Contents;
-use app::actions::{chats, groups, imports, invites, members, memories, pages, runs, spaces, starter_skills};
+use app::actions::{chats, groups, imports, invites, members, memories, pages, runs, spaces, spending, starter_skills};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, ApprovalRule, Device, Effect, IncomingMail, MailAccount, MailCode, Mailbox, McpServer, McpTool,
@@ -208,6 +208,12 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
                 json!({ "effect": "allow" }),
             ),
             ("PUT", "/settings/approvals".to_owned(), json!({ "mode": "never" })),
+            ("PUT", "/settings/spending-limit".to_owned(), json!({ "limit": 500.0 })),
+            (
+                "PATCH",
+                format!("/nanos/{}", nano.id),
+                json!({ "spending_limit": 500.0 }),
+            ),
             (
                 "PATCH",
                 format!("/nanos/{}", nano.id),
@@ -258,9 +264,17 @@ async fn nothing_that_lets_something_in_is_saved_for_someone_who_is_logged_out_m
 
         nobody_logged_out(app, &user, &all).await?;
 
+        spending::pause(&user).await?;
+        let mut there = Browser::new(app);
+        there.log_in(&user).await;
+        let resume = there.ready("DELETE", "/settings/pause").await;
+        assert_eq!(finish_logged_out(resume).await?, 401);
+        assert!(User::find_or_fail(user.id).await?.nanos_paused_at.is_some());
+
         assert_eq!(ApprovalRule::query().count().await?, 1);
         assert_eq!(ApprovalRule::find_or_fail(rule.id).await?.effect, Effect::Ask);
         assert_ne!(User::find_or_fail(user.id).await?.approval_mode, ApprovalMode::Never);
+        assert_eq!(User::find_or_fail(user.id).await?.spending_limit, None);
         assert_eq!(NanoChoice::query().count().await?, 0);
         assert_eq!(Nano::query().count().await?, 1);
         let same = Nano::find_or_fail(nano.id).await?;
