@@ -47,7 +47,11 @@ If you remove a connection, or turn all of it off, Nanocrew tells Composio to en
 
 ## Something with a token
 
-GitHub needs a token. The page links to where you make one. Give it access to only what your nanos need.
+GitHub and Render need a token. The page links to where you make one. Give it access to only what your nanos need.
+
+## Hosting
+
+With Railway, Render or DigitalOcean connected, a nano can start servers you pay for, and change or delete what's live. So their tools ask you every time, in every mode, until you set one to “Always allow”. Only Railway's tools that just look go by your usual rules.
 
 ## Services that aren't in the list
 
