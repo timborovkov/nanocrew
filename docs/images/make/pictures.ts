@@ -39,9 +39,10 @@ interface Board {
 
 /** What someone is asked, and everything they need to decide. */
 const QUESTION = `(() => {
-    const [asked] = [...document.querySelectorAll('.chat-tool-body')].slice(-1);
+    const [asked] = [...document.querySelectorAll('.chat-tool[data-asks]')].slice(-1);
+    const [card] = [...document.querySelectorAll('.chat-card')].slice(-1);
     const { x, y, width } = asked.getBoundingClientRect();
-    const { bottom } = document.querySelector('.chat-log').getBoundingClientRect();
+    const { bottom } = card.getBoundingClientRect();
 
     return { x, y, width, height: bottom - y };
 })()`;
@@ -170,7 +171,12 @@ async function tell(camera: Camera) {
     await allow(mara, nanos.Scout);
     await allow(mara, nanos.Scout);
     const phone = { width: 390, phone: true };
-    const height = await camera.openChat(`/nanos/${nanos.Scout}`, ASKED.order, phone);
+    // They're shown side by side, so both are as high as the longer chat needs.
+    const height = Math.max(
+        await camera.openChat(`/nanos/${nanos.Pip}`, 'Today', phone),
+        await camera.openChat(`/nanos/${nanos.Scout}`, ASKED.order, phone),
+    );
+    await camera.open(`/nanos/${nanos.Scout}`, { ...phone, height });
     await camera.take('phone-approval');
     await camera.open(`/nanos/${nanos.Pip}`, { ...phone, height });
     await camera.take('phone-chat');

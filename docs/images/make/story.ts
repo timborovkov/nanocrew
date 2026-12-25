@@ -235,7 +235,7 @@ export const SHOP = `<!doctype html>
     h1 { margin: 0 0 8px; font-size: 52px; line-height: 1.1; }
     p { margin: 0 0 28px; font-size: 26px; }
     label { font-weight: 600; }
-    input { width: 96px; margin-left: 16px; padding: 10px 14px; font: inherit; border: 2px solid #23533a; border-radius: 8px; }
+    input { width: 96px; margin-left: 16px; padding: 10px 14px; font: inherit; text-align: right; border: 2px solid #23533a; border-radius: 8px; }
     dl { display: grid; grid-template-columns: 1fr auto; gap: 8px 48px; max-width: 520px; margin: 32px 0; }
     dd { margin: 0; text-align: right; }
     dl :nth-last-child(-n + 2) { font-weight: 700; }
