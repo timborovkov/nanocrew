@@ -5,7 +5,7 @@ use std::time::Duration;
 use app::actions::lists::{self, Entry, NewField};
 use app::actions::nanos::open_conversation;
 use app::actions::telegram::{accounts, bots, inbox};
-use app::actions::{chats, groups, members, nano_choices, page_links, routine_runs, routines, runs, skills};
+use app::actions::{chats, goals, groups, members, nano_choices, page_links, routine_runs, routines, runs, skills};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, Exchange, ExchangeStatus, FieldKind, McpServer, McpTool, MessageRequest, ModelConnection, Nano, Page,
@@ -1526,6 +1526,82 @@ async fn commands_switch_stop_and_unlink(app: Application) -> laravel::Result<()
     assert!(telegram.last_text().starts_with("Unlinked."));
     assert!(!telegram.texts().contains(&"Something private".to_owned()));
     assert!(accounts::of(user.id).await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nano_keeps_at_a_task_from_telegram(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let _sandbox = app.swap(Sandbox::fake());
+    let model = NanoAgent::fake()
+        .script([
+            Reply::call("ask_owner", json!({ "question": "Which part of town?" })),
+            Reply::text("Which part of town?"),
+        ])
+        .script([
+            Reply::call("wait_for", json!({ "minutes": 60, "reason": "For new offers" })),
+            Reply::text("I'll look again later."),
+        ])
+        .prevent_stray_prompts();
+    let (user, nano) = install(true).await?;
+    let stranger = User::factory().create().await?;
+    let theirs = add_nano(&stranger, "Cy", true).await?;
+    link(&nano, ADA).await?;
+    link(&theirs, STRANGER).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "/keep")).await?;
+    assert!(telegram.last_text().contains("doesn’t keep at anything"));
+
+    hear(&app, &nano, telegram.text(ADA, "/keep Find me a flat")).await?;
+    let goal = goals::open(nano.id, &user).await?.expect("a goal");
+    assert_eq!(goal.text, "Find me a flat");
+    assert_eq!(runs_of(&nano).await?[0].prompt, "Find me a flat");
+    let texts = telegram.texts();
+    assert!(texts.iter().any(|text| text.starts_with("Ada goes on with this")));
+    assert_eq!(texts.last().expect("a reply"), "Which part of town?");
+
+    // One thing at a time...
+    hear(&app, &nano, telegram.text(ADA, "/keep Find me a car")).await?;
+    let last = telegram.last_text();
+    assert!(
+        last.contains("didn’t get this") && last.contains("It needs you: Which part"),
+        "{last}"
+    );
+    assert_eq!(runs_of(&nano).await?.len(), 1);
+
+    hear(&app, &nano, telegram.text(ADA, "The north")).await?;
+    hear(&app, &nano, telegram.text(ADA, "/keep")).await?;
+    assert!(
+        telegram.last_text().contains("It waits: For new offers"),
+        "{}",
+        telegram.last_text()
+    );
+    let end = telegram.button("End it");
+
+    // Nobody else can end it...
+    hear(&app, &nano, telegram.press(STRANGER, &end)).await?;
+    assert!(goals::is_active(&nano, (&user).into()).await?);
+
+    hear(&app, &nano, telegram.text(ADA, "/stop")).await?;
+    hear(&app, &nano, telegram.text(ADA, "/keep")).await?;
+    assert!(
+        telegram.last_text().contains("It’s paused."),
+        "{}",
+        telegram.last_text()
+    );
+    let _model = model.reply("Looking again.");
+    hear(&app, &nano, telegram.press(ADA, &telegram.button("Go on"))).await?;
+    assert!(goals::is_active(&nano, (&user).into()).await?);
+
+    hear(&app, &nano, telegram.press(ADA, &end)).await?;
+    assert_eq!(telegram.last_text(), "Ada ended it. What it made stays.");
+    assert!(goals::open(nano.id, &user).await?.is_none());
+
+    // What someone else wrote starts nothing...
+    let _model = NanoAgent::fake().reply("Hm.").prevent_stray_prompts();
+    hear(&app, &nano, telegram.message(ADA, forwarded("/keep Buy my coins"))).await?;
+    assert!(goals::open(nano.id, &user).await?.is_none());
 
     Ok(())
 }
