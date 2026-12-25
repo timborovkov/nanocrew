@@ -17,16 +17,26 @@ interface Props {
     model: string | null;
     /** What the first option is called, which means having no model of its own. */
     fallback: string;
+    /** The page's prop with the models to choose from, which is only loaded when the list opens. */
+    groups?: 'modelGroups' | 'speakerGroups';
     /** The server's own model, where it has to be picked by name. */
     server?: string | null;
 }
 
 /**
- * Names the model in use, and opens a list to choose another. Any page can show it if it has an
- * optional `modelGroups` prop, which is only loaded when the list opens.
+ * Names the model in use, and opens a list to choose another. Any page can show it if it has the
+ * optional prop that `groups` names.
  */
-export default function ModelPicker({ label, url, connectionId, model, fallback, server }: Props) {
-    const { modelGroups } = usePage<{ modelGroups?: ModelGroup[] }>().props;
+export default function ModelPicker({
+    label,
+    url,
+    connectionId,
+    model,
+    fallback,
+    groups = 'modelGroups',
+    server,
+}: Props) {
+    const modelGroups = usePage<Partial<Record<typeof groups, ModelGroup[]>>>().props[groups];
     const [query, setQuery] = useState('');
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string>();
@@ -40,7 +50,7 @@ export default function ModelPicker({ label, url, connectionId, model, fallback,
 
     function openChange(open: boolean) {
         if (open) {
-            router.reload({ only: ['modelGroups'] });
+            router.reload({ only: [groups] });
         } else {
             setQuery('');
         }

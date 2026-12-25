@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import MessageActions from '@/components/chat/MessageActions';
+import { ListenNote } from '@/components/chat/Listen';
 import { tint } from '@/lib/colors';
 import { messageId } from '@/lib/jump';
 import { cn } from '@/lib/utils';
@@ -30,6 +31,8 @@ interface Props {
     color?: string;
     /** Left out where it can't be answered. */
     onReply?: () => void;
+    /** Where it can be read aloud from, such as `/nanos/1`. Left out where that makes no sense. */
+    place?: string;
     /** One or more elements with the class `bubble`. */
     children: ReactNode;
 }
@@ -51,6 +54,7 @@ export default function Message({
     isNew = false,
     color,
     onReply,
+    place,
     children,
 }: Props) {
     const isOwn = from === 'owner';
@@ -63,6 +67,7 @@ export default function Message({
             data-from={from}
             data-first={first || undefined}
             data-enter={isNew || undefined}
+            data-aloud={place !== undefined || undefined}
             style={color ? tint(color) : undefined}
             className={cn(
                 'chat-message group/message',
@@ -83,8 +88,9 @@ export default function Message({
             {quote}
             <div className="relative">
                 <div className="bubbles">{children}</div>
-                <MessageActions text={text} onReply={onReply} />
+                <MessageActions text={text} onReply={onReply} place={place} name={name} />
             </div>
+            {place && <ListenNote place={place} name={name} />}
             {note && (
                 <p
                     className={cn(

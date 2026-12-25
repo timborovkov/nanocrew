@@ -22,6 +22,7 @@ import { dayHeadings } from '@/lib/days';
 import type { Outgoing } from '@/lib/drafts';
 import { useGroupDrafts } from '@/lib/feed';
 import { cardsOf, currentLines, nanosOf, sentTo, thinking } from '@/lib/groups';
+import { useLeaving } from '@/lib/listening';
 import { useLines } from '@/lib/lines';
 import { placesOf } from '@/lib/subagents';
 import { signInsNeeded } from '@/lib/tools';
@@ -41,6 +42,8 @@ const SPEAKER = 'flex max-w-full items-center gap-1.5 text-label text-muted-fore
 
 export default function GroupConversation({ group, chat, services, scroller, outgoing }: Props) {
     const { members, teamwork, subagents, runs } = chat;
+    const place = `/groups/${group.id}`;
+    useLeaving(place);
     const entries = currentLines(chat, useGroupDrafts(group.id));
     const cards = cardsOf(members);
     const own = ownCards(cards);
@@ -85,6 +88,8 @@ export default function GroupConversation({ group, chat, services, scroller, out
                 <ChatLine
                     line={line}
                     first={first.has(line.key)}
+                    // What it wrote on its way to an answer isn't the group's...
+                    place={member && line.key.startsWith('message-') ? place : undefined}
                     nano={{ id: id ?? 0, name: name ?? '', color: member?.color }}
                     group={group.name}
                     exchanges={teamwork.exchanges}

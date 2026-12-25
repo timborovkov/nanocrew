@@ -1,5 +1,6 @@
 import { Link } from '@inertiajs/react';
 import { CheckIcon, MicIcon, XIcon } from 'lucide-react';
+import { useRef } from 'react';
 
 import {
     AlertDialog,
@@ -11,13 +12,14 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import OtherModels from '@/components/OtherModels';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { agreeToListen, decline, finishDictation, retryDictation } from '@/lib/dictation';
 import type { Dictation } from '@/lib/dictation';
 import { SPEAK } from '@/lib/speaking';
 import { barHeight, clock } from '@/lib/speech';
-import type { Listener } from '@/lib/types';
+import type { VoiceModel } from '@/lib/types';
 import { whereSoundGoes } from '@/lib/voices';
 
 const BARS = 32;
@@ -32,13 +34,15 @@ interface Props {
     elsewhere?: string;
     /** Whether there's something that a new recording would replace. */
     isBusy: boolean;
+    /** The model that writes it down, or their browser. */
+    writer?: string;
     /** Missing if they turned it off. */
     start?: () => void;
     cancel: () => void;
 }
 
 /** Starts listening, and is where the way to finish it is too. */
-export function MicButton({ dictation, isBusy, start }: Props) {
+export function MicButton({ dictation, isBusy, writer, start }: Props) {
     if (!start) {
         return null;
     }
@@ -62,6 +66,7 @@ export function MicButton({ dictation, isBusy, start }: Props) {
             variant="ghost"
             size="icon"
             aria-label={SPEAK}
+            title={writer ? `${writer} writes down what you say` : undefined}
             className="text-muted-foreground aria-disabled:opacity-50"
             disabled={isBusy}
             // It becomes the way to finish, for whoever is on it with the keyboard...
@@ -78,6 +83,11 @@ const STEPS: Partial<Record<Dictation['step'], string>> = {
     recording: 'Listening',
     writing: 'Writing it down',
 };
+
+/** Names the model, because nobody has to pick one, so they may wonder which it is. */
+function saysNow({ step, listener }: Dictation): string | undefined {
+    return step === 'writing' && listener ? `${listener.name} is writing it down` : STEPS[step];
+}
 
 /** Says what's going on to a screen reader, which only hears what changes in a place it already knows. */
 export function DictationStatus({ dictation }: Props) {
@@ -127,7 +137,7 @@ export function DictationLine({ dictation, elsewhere, cancel }: Props) {
             {(step === 'asking' || step === 'writing') && (
                 <p aria-hidden="true" className="flex min-w-0 flex-1 items-center gap-2">
                     <Spinner className="size-3.5" />
-                    {STEPS[step]}
+                    {saysNow(dictation)}
                 </p>
             )}
             {step === 'problem' && (
@@ -177,10 +187,12 @@ function Levels({ levels }: { levels: number[] }) {
 }
 
 /** Says where someone's voice goes, before it goes there for the first time. */
-function Notice({ listener, isMoved }: { listener?: Listener; isMoved: boolean }) {
+function Notice({ listener, isMoved }: { listener?: VoiceModel; isMoved: boolean }) {
+    const cancel = useRef<HTMLButtonElement>(null);
+
     return (
         <AlertDialog open onOpenChange={(open) => !open && decline()}>
-            <AlertDialogContent>
+            <AlertDialogContent initialFocus={cancel}>
                 <AlertDialogHeader>
                     <AlertDialogTitle>
                         {isMoved ? 'Your voice goes somewhere else now' : 'Where your voice goes'}
@@ -190,8 +202,11 @@ function Notice({ listener, isMoved }: { listener?: Listener; isMoved: boolean }
                         {whereSoundGoes(listener)}
                     </AlertDialogDescription>
                 </AlertDialogHeader>
+                <OtherModels />
                 <AlertDialogFooter>
-                    <AlertDialogCancel>{isMoved ? 'Not now' : 'Cancel'}</AlertDialogCancel>
+                    <AlertDialogCancel ref={cancel}>
+                        {isMoved ? 'Not now' : 'Cancel'}
+                    </AlertDialogCancel>
                     <AlertDialogAction onClick={agreeToListen}>
                         {isMoved ? 'Send it there' : 'Start speaking'}
                     </AlertDialogAction>
