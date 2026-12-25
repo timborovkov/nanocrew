@@ -86,6 +86,10 @@ tracing = "0.1"
 url = "=2.5.9"
 ciborium = { version = "=0.2.2", default-features = false }
 
+[dev-dependencies]
+# Lets a test skip the waiting.
+tokio = { version = "1", features = ["test-util"] }
+
 [lints.rust]
 unsafe_code = "forbid"
 

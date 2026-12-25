@@ -33,7 +33,7 @@ interface BubbleProps extends Actions {
 const SOURCES: Partial<Record<Said['trigger'], string>> = { mail: 'By email', sms: 'By SMS' };
 
 /** What Nanocrew says itself, so that the nano goes on. */
-const BY_ITSELF = new Set<Said['trigger']>(['goal', 'meeting', 'recovery']);
+const BY_ITSELF = new Set<Said['trigger']>(['call', 'goal', 'meeting', 'recovery']);
 
 /** Something that was said, by a person or the nano. */
 export function Bubble({ entry, author, ...actions }: BubbleProps) {

@@ -12,8 +12,8 @@ use crate::actions::devices;
 use crate::actions::mail;
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
-    backup_schedules, bringing, github_deliveries, goals, lists, meetings, members, nanos, places, push, routine_runs,
-    spending, subagents, tasks, uploads, usage,
+    backup_schedules, bringing, github_deliveries, goals, lists, meetings, members, nanos, phone_calls, places, push,
+    routine_runs, spending, subagents, tasks, uploads, usage,
 };
 use crate::config::services::{Proxies, RailwayConfig, TrustedProxies};
 use crate::http::middleware::{
@@ -77,6 +77,10 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(10.seconds(), meetings::follow)
                 .name("follow-meetings")
+                .when(|host| host.is_server());
+            ticks
+                .every(5.seconds(), phone_calls::follow)
+                .name("follow-calls")
                 .when(|host| host.is_server());
             ticks
                 .every(15.seconds(), github_deliveries::start_waiting)

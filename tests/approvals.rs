@@ -9,8 +9,8 @@ use app::actions::{
 };
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, ChatId, Effect, MeetingService, MeetingSetting, Memory, ModelConnection, Nano,
-    PageKind, Person, Provider, Routine, RuleKind, Run, RunStatus, Trigger, User, When,
+    ApprovalMode, ApprovalRule, CallSetting, ChatId, Effect, MeetingService, MeetingSetting, Memory, ModelConnection,
+    Nano, PageKind, Person, Provider, Routine, RuleKind, Run, RunStatus, Trigger, User, When,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::runner::Runner;
@@ -1360,6 +1360,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "wait_for" => json!({ "minutes": 5, "reason": "Tea" }),
             "ask_owner" => json!({ "question": "Tea?" }),
             "join_meeting" => json!({ "link": "https://zoom.us/j/81234567890", "purpose": "" }),
+            "place_call" => json!({ "number": "+4930123456", "who": "Tea shop", "goal": "Tea", "may_say": [] }),
             "make_page" => json!({ "title": "Tea", "blocks": [{ "kind": "text", "text": "Tea" }] }),
             "change_page" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
             "make_artifact" => json!({ "title": "Tea", "kind": "document", "source": "Tea" }),
@@ -1396,13 +1397,28 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             .await?;
         }
 
+        if tool == "place_call" {
+            create!(CallSetting {
+                account: format!("AC{}", "0".repeat(32)),
+                encrypted_token: laravel::crypt::encrypt_string("a token for it")?,
+                number: "+4930111111",
+                allowed: "+49",
+                refused: "",
+                model: "openai/gpt-realtime-2.1",
+                most_minutes: 10_u32,
+                most_a_day: 10_u32,
+                shared: true,
+            })
+            .await?;
+        }
+
         if keeps_at {
             goals::set(&nano, (&user).into(), "Tea").await?;
         }
 
         let step = slow_step(tool, arguments);
-        // This one always pauses for its owner, so what comes after is a prompt of its own...
-        let fake = if tool == "request_takeover" {
+        // These always pause for their owner, so what comes after is a prompt of its own...
+        let fake = if matches!(tool, "request_takeover" | "place_call") {
             ai::fake()
                 .script::<NanoAgent>([step])
                 .script::<NanoAgent>([Reply::text("OK.")])
