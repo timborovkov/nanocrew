@@ -41,6 +41,10 @@ struct Room {
     is_shared: bool,
 }
 
+const BOARD: &str = "\n\nThe people and nanos here share a board of tasks. When you split up work that takes more \
+    than a few minutes, add a task for each part with add_task, say who does it, and give its number in the message \
+    that starts that nano. When you get work that has a task, move it yourself with change_task as you go.";
+
 impl Team {
     pub async fn of(nano: &Nano, run: &Run) -> laravel::Result<Self> {
         let group = match run.group_id {
@@ -92,6 +96,10 @@ impl Team {
         if self.manages {
             guide.push_str("\n\n");
             guide.push_str(MANAGING);
+        }
+
+        if self.manages || !self.peers.is_empty() {
+            guide.push_str(BOARD);
         }
 
         if !self.peers.is_empty() {
