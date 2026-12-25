@@ -70,9 +70,10 @@ async fn bare(app: &Application) -> laravel::Result<Home> {
         [
             ("key._domainkey.example.com".to_owned(), Some(provider.key.record())),
             ("key._domainkey.example.org".to_owned(), Some(other_key.record())),
-            // Nobody answers for this one...
-            ("silent._domainkey.example.com".to_owned(), None),
-        ],
+        ]
+        .into_iter()
+        // Nobody answers for these...
+        .chain((0..6).map(|number| (format!("silent{number}._domainkey.example.com"), None))),
     )?);
     let user = User::factory().create().await?;
     let nano = add_nano(&user, "Ada").await?;
@@ -1179,37 +1180,138 @@ async fn mails_in_someones_name_dont_push_out_their_own(app: Application) -> lar
 }
 
 #[laravel::test]
+async fn a_new_mail_takes_the_place_of_one_that_failed(app: Application) -> laravel::Result<()> {
+    let home = home(&app).await?;
+    let _model = NanoAgent::fake().reply("Hello.").prevent_stray_prompts();
+    let account = link(&home.user, &home.nano, ADA).await?;
+
+    for number in 0..2000 {
+        let (attempts, holds_others) = match number {
+            500 | 600 => (3, false),
+            // That one is theirs...
+            700 => (4, true),
+            _ => (1, false),
+        };
+        create!(IncomingMail {
+            mail_account_id: Some(account.id),
+            number: number,
+            attempts: attempts,
+            holds_others: holds_others,
+            not_before: Some(laravel::now().timestamp() - laravel::time::SignedDuration::from_mins(1)),
+        })
+        .await?;
+    }
+
+    // There's nothing in the mailbox under these numbers, so whatever has its turn is done with...
+    let given_up = async || {
+        IncomingMail::query()
+            .filter(IncomingMail::attempts.eq(3_u32))
+            .filter(IncomingMail::handled.eq(true))
+            .get()
+            .await
+            .map(|mails| mails.iter().map(|mail| mail.number).collect::<Vec<_>>())
+    };
+    home.hear(&app, &draft("Mine", "Hello").sign(&home.provider.key))
+        .await?;
+    assert_eq!(given_up().await?, [600]);
+    assert_eq!(count_runs().await?, 1);
+    assert!(home.problem().await?.contains("send it again"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_mail_that_doesnt_come_out_holds_up_no_other(app: Application) -> laravel::Result<()> {
+    let home = home(&app).await?;
+    let _model = NanoAgent::fake()
+        .reply("Hello.")
+        .reply("Hello.")
+        .prevent_stray_prompts();
+    link(&home.user, &home.nano, ADA).await?;
+
+    // The list says that these fit...
+    let forge = || {
+        let raw = draft("Forged", "Hi").sign(&home.other_key);
+        home.provider
+            .receive(&format!("{raw}{}", "All of this is text.\r\n".repeat(1_200_000)));
+        home.provider.now().mails.last_mut().expect("a mail").claims = Some(1000);
+    };
+    forge();
+    home.go_round(&app).await?;
+    let problem = home.problem().await?;
+    assert!(problem.contains("larger than 25 MB"), "{problem}");
+    assert!(IncomingMail::query().first_or_fail().await?.handled);
+
+    forge();
+    forge();
+    home.hear(&app, &draft("Mine", "Hello").sign(&home.provider.key))
+        .await?;
+    assert_eq!(count_runs().await?, 1);
+    let left = IncomingMail::query().filter(IncomingMail::handled.eq(false));
+    assert_eq!(left.count().await?, 0);
+
+    // The connection breaks at the first of these...
+    home.provider.now().drops_mail = 1;
+    home.provider
+        .receive(&draft("Mine too", "Hello").sign(&home.provider.key));
+    home.hear(&app, &draft("Mine as well", "Hello").sign(&home.provider.key))
+        .await?;
+    let runs = runs_of(&home.nano).await?;
+    assert_eq!(runs.len(), 2);
+    assert!(runs[1].prompt.contains("Mine as well"), "{}", runs[1].prompt);
+    app.travel(laravel::time::SignedDuration::from_mins(1));
+    let _model = NanoAgent::fake().reply("Hello.").prevent_stray_prompts();
+    home.go_round(&app).await?;
+    assert_eq!(count_runs().await?, 3);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_mail_nobody_can_check_holds_up_no_other(app: Application) -> laravel::Result<()> {
     let home = home(&app).await?;
     let _model = NanoAgent::fake().reply("Hello.").prevent_stray_prompts();
     link(&home.user, &home.nano, ADA).await?;
 
-    for number in 0..8 {
-        let raw = draft(&format!("Forged {number}"), "Hi").sign(&home.other_key);
-        home.provider.receive(&raw.replace("s=key;", "s=silent;"));
-    }
-
-    home.hear(&app, &draft("Mine", "Hello").sign(&home.provider.key))
-        .await?;
+    let forge = |selector: usize| {
+        let raw = draft(&format!("Forged {selector}"), "Hi").sign(&home.other_key);
+        home.provider
+            .receive(&raw.replace("s=key;", &format!("s=silent{selector};")));
+    };
     let tried = async || {
         IncomingMail::query()
             .filter(IncomingMail::attempts.gt(0_u32))
             .count()
             .await
     };
+
+    // Nobody is asked twice in a round for the same key, so these cost no more than one...
+    for _ in 0..20 {
+        forge(0);
+    }
+
+    home.hear(&app, &draft("Mine", "Hello").sign(&home.provider.key))
+        .await?;
+    assert_eq!((tried().await?, count_runs().await?), (20, 1));
+
+    for selector in 1..6 {
+        forge(selector);
+    }
+
+    let _model = NanoAgent::fake().reply("Hello.").prevent_stray_prompts();
+    home.hear(&app, &draft("Mine as well", "Hello").sign(&home.provider.key))
+        .await?;
     // Each round only asks for so many keys in vain...
-    assert_eq!((tried().await?, count_runs().await?), (3, 0));
+    assert_eq!((tried().await?, count_runs().await?), (23, 1));
     home.go_round(&app).await?;
-    assert_eq!((tried().await?, count_runs().await?), (6, 0));
-    home.go_round(&app).await?;
-    assert_eq!((tried().await?, count_runs().await?), (8, 1));
+    assert_eq!((tried().await?, count_runs().await?), (25, 2));
 
     // Also once they're due again, a new one goes first...
     app.travel(laravel::time::SignedDuration::from_mins(1));
     let _model = NanoAgent::fake().reply("Hello.").prevent_stray_prompts();
     home.hear(&app, &draft("Mine too", "Hello").sign(&home.provider.key))
         .await?;
-    assert_eq!(count_runs().await?, 2);
+    assert_eq!(count_runs().await?, 3);
 
     Ok(())
 }

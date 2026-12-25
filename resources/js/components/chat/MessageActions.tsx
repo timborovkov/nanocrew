@@ -1,6 +1,7 @@
 import { CheckIcon, CopyIcon, EllipsisIcon, ReplyIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 
+import { ListenButton } from '@/components/chat/Listen';
 import CopyButton from '@/components/chat/CopyButton';
 import { Button } from '@/components/ui/button';
 import {
@@ -15,17 +16,21 @@ interface Props {
     /** What copying gives. Nothing to copy if it's empty. */
     text: string;
     onReply?: () => void;
+    /** Where it can be read aloud from, and its key there. */
+    place?: string;
+    name: string;
 }
 
 /** What someone can do with a message. A finger needs more room, so there it's one button. */
-export default function MessageActions({ text, onReply }: Props) {
+export default function MessageActions({ text, onReply, place, name }: Props) {
     if (!text && !onReply) {
         return null;
     }
 
     return (
-        <div className="chat-actions absolute bottom-1 pointer-coarse:-bottom-0.5">
-            <span className="flex pointer-coarse:hidden">
+        <div className="chat-actions flex">
+            {place && <ListenButton place={place} name={name} />}
+            <span className="chat-actions-more flex pointer-coarse:hidden">
                 {onReply && (
                     <Button
                         variant="ghost"

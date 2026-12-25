@@ -3,10 +3,10 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::{InvalidInput, Sometimes};
 
-use crate::actions::{connection_names, registered_apps, spaces};
 use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Purpose};
+use crate::actions::{connection_names, registered_apps, spaces};
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::apps::APPS;

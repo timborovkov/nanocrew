@@ -10,7 +10,7 @@ use super::{Provider, User};
 pub struct UsageRecord {
     pub id: u64,
     pub user_id: u64,
-    /// The nano it was for, which may be gone by now. Speaking is for none in particular.
+    /// The nano it was for, which may be gone by now. Dictating and reading aloud are for none in particular.
     pub nano_id: Option<u64>,
     pub nano_name: String,
     /// Empty for the server's own key.
@@ -29,6 +29,8 @@ pub struct UsageRecord {
     pub output_tokens: u64,
     /// How long the sound was. Only for [`Purpose::Listen`].
     pub seconds: Option<u32>,
+    /// How much was read. Only for [`Purpose::Speak`].
+    pub characters: Option<u32>,
     /// In dollars, at the provider's list price when it was priced. On a plan nobody pays this.
     pub cost: Option<f64>,
     /// When to look for a price next, or nothing once that's settled. There may be none.
@@ -48,4 +50,6 @@ pub enum Purpose {
     Check,
     /// Writing down what someone said.
     Listen,
+    /// Reading something aloud.
+    Speak,
 }

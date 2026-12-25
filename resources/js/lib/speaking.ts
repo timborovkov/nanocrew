@@ -109,6 +109,7 @@ export function useSpeaking(
         cancel,
         /** What they're saying belongs in it too, so it isn't sent before that's there. */
         message: isListening ? { ...message, canSend: false, send: () => {} } : message,
+        writer: voice?.listener?.name ?? 'Your browser',
         /** Missing if they turned it off. */
         start:
             voice && userId && voice.listens !== 'off'

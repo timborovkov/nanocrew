@@ -46,6 +46,7 @@ pub mod pictures;
 pub mod places;
 pub mod previews;
 pub mod push;
+pub mod readings;
 pub mod registered_apps;
 pub mod replies;
 pub mod routine_cards;

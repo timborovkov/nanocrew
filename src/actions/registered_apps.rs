@@ -340,7 +340,11 @@ pub async fn remove(app: RegisteredApp) -> laravel::Result<()> {
         let Some(app) = RegisteredApp::find(app.id).await? else {
             return Ok(Vec::new());
         };
-        let stopped = stop(&app, "The app it signed in with was removed from Nanocrew. Sign in again.").await?;
+        let stopped = stop(
+            &app,
+            "The app it signed in with was removed from Nanocrew. Sign in again.",
+        )
+        .await?;
         app.delete().await?;
 
         Ok(stopped)

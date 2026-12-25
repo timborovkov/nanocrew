@@ -510,10 +510,7 @@ async fn an_app_typed_in_for_one_service_does_for_the_others(app: Application) -
         .await;
     company.come_back(&app, &user, &away).await.assert_redirect();
 
-    assert_eq!(
-        client_of(&start(&app, &user, &company.mail).await).as_deref(),
-        Some(ID)
-    );
+    assert_eq!(client_of(&start(&app, &user, &company.mail).await).as_deref(), Some(ID));
     start(&app, &other, &company.mail).await.assert_invalid(&["client_id"]);
 
     Ok(())

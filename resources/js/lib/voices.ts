@@ -1,4 +1,4 @@
-import type { Listener } from '@/lib/types';
+import type { VoiceModel } from '@/lib/types';
 
 /** What dictating costs, for the models whose maker charges by the minute. */
 const COSTS: Record<string, string> = {
@@ -8,16 +8,23 @@ const COSTS: Record<string, string> = {
     'grok-voice-transcribe-2.0': 'about a sixth of a cent a minute',
 };
 
+/** What reading aloud costs. The price of the first one is what its maker asks from January 2027. */
+const SPEAKING_COSTS: Record<string, string> = {
+    'google/gemini-3.8-flash-lite-tts': 'about two cents a minute',
+    'x-ai/grok-voice-tts-1.0': 'about one and a half cents a minute',
+    'gemini-3.8-flash-lite-tts': 'about two cents a minute',
+    'grok-voice-tts-1.0': 'about one and a half cents a minute',
+};
+
 /** Who gets the sound and what they do with it, in words for people who don't know the companies. */
-export function whereSoundGoes(listener: Listener | null | undefined): string {
+export function whereSoundGoes(listener: VoiceModel | null | undefined): string {
     if (!listener) {
         return 'Your browser turns your speech into text. For that it may send the sound to its maker, such as Google for Chrome. Nanocrew never gets the sound.';
     }
 
     const { provider, label, name, model, connection_id, is_elsewhere } = listener;
     const cost = is_elsewhere ? undefined : COSTS[model];
-    const account = connection_id === null ? 'the server’s key' : 'your account';
-    const price = cost && ` It costs ${cost} on ${account}.`;
+    const price = cost && ` It costs ${cost} on ${account(connection_id)}.`;
     const kept = ' Nanocrew doesn’t keep it.';
 
     if (is_elsewhere) {
@@ -32,4 +39,33 @@ export function whereSoundGoes(listener: Listener | null | undefined): string {
         default:
             return `The sound goes to ${label} (${name}).${kept}${price ?? ''}`;
     }
+}
+
+/** Who gets the text of an answer to read it aloud, like `whereSoundGoes`. */
+export function whereTextGoes(speaker: VoiceModel): string {
+    const { provider, label, name, model, connection_id, is_elsewhere } = speaker;
+    const cost = is_elsewhere ? undefined : SPEAKING_COSTS[model];
+    const price = cost && ` It costs ${cost} on ${account(connection_id)}.`;
+
+    if (is_elsewhere) {
+        return `The text goes to ${name} on ${label}.`;
+    }
+
+    switch (provider) {
+        case 'open_router':
+            return `The text goes to OpenRouter, which passes it on to a company that runs ${name}. Only ones that don’t train on it are asked.${price ?? ' OpenRouter lists what it costs.'}`;
+        case 'gemini':
+            return `The text goes to Google (${name}). On Google’s free plan, Google may use it to improve its products.${price ?? ''}`;
+        default:
+            return `The text goes to ${label} (${name}).${price ?? ''}`;
+    }
+}
+
+function account(connectionId: number | null): string {
+    return connectionId === null ? 'the server’s key' : 'your account';
+}
+
+/** Some models name their voices like files. */
+export function voiceName(voice: string): string {
+    return /^[a-z]+$/.test(voice) ? voice.charAt(0).toUpperCase() + voice.slice(1) : voice;
 }

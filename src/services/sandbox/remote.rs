@@ -11,6 +11,7 @@ use super::daytona::Daytona;
 use super::docker::{Input, Process, unavailable};
 use super::e2b::E2b;
 use super::railway::Railway;
+use super::starting::Start;
 
 /// Linux takes less than this in one argument.
 const MAX_COMMAND_BYTES: usize = 128 * 1024;
@@ -110,6 +111,22 @@ impl Remote {
         }
     }
 
+    /// Have what new machines start from hold the image already, where that can be done.
+    pub async fn prepare(&self, image: &str, with_disks: bool) -> laravel::Result<Build> {
+        match self {
+            Self::Railway(railway) => railway.prepare(image, with_disks).boxed().await,
+            Self::E2b(_) | Self::Daytona(_) => Ok(Build::Ready),
+        }
+    }
+
+    /// Whether a nano's machine is on and Docker answered there. Asking never wakes it.
+    pub async fn is_ready(&self, name: &str) -> laravel::Result<bool> {
+        match self {
+            Self::Railway(railway) => railway.is_ready(name).boxed().await,
+            Self::E2b(_) | Self::Daytona(_) => self.is_awake(name, true).await,
+        }
+    }
+
     /// Whether a nano's machine is on, for something that uses it or only looks. Asking never wakes it.
     pub async fn is_awake(&self, name: &str, is_used: bool) -> laravel::Result<bool> {
         match self {
@@ -120,11 +137,11 @@ impl Remote {
     }
 
     /// Turn the machine on, creating it if there isn't one, and wait until Docker is ready.
-    pub async fn wake(&self, name: &str) -> laravel::Result<()> {
+    pub async fn wake(&self, name: &str, start: &Start<'_>) -> laravel::Result<()> {
         match self {
-            Self::Railway(railway) => railway.wake(name).boxed().await,
-            Self::E2b(e2b) => e2b.wake(name).boxed().await,
-            Self::Daytona(daytona) => daytona.wake(name).boxed().await,
+            Self::Railway(railway) => railway.wake(name, start).boxed().await,
+            Self::E2b(e2b) => e2b.wake(name, start).boxed().await,
+            Self::Daytona(daytona) => daytona.wake(name, start).boxed().await,
         }
     }
 

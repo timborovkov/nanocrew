@@ -44,6 +44,8 @@ pub struct Kept {
     pub number: u32,
     pub received: String,
     pub raw: Vec<u8>,
+    /// The size to say it has, if that's not the real one.
+    pub claims: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -121,6 +123,7 @@ impl Provider {
             number,
             received: laravel::now().strftime("%d-%b-%Y %H:%M:%S +0000").to_string(),
             raw: raw.as_bytes().to_vec(),
+            claims: None,
         });
     }
 
@@ -343,7 +346,7 @@ fn imap_answer(command: &str, pieces: &[String], state: &Arc<Mutex<Behaviour>>) 
             format!(
                 "* 1 FETCH (UID {} RFC822.SIZE {} INTERNALDATE \"{}\" {name} {{{}}}\r\n",
                 mail.number,
-                mail.raw.len(),
+                mail.claims.unwrap_or(mail.raw.len()),
                 mail.received,
                 piece.len()
             )

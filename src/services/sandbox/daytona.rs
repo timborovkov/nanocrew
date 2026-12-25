@@ -25,6 +25,7 @@ use tokio::time::{Instant, sleep};
 
 use super::docker::{Exit, Input, Process, unavailable};
 use super::remote::{Build, InUse, Looks, docker_line, fits, quote, quoted};
+use super::starting::Start;
 
 const API: &str = "https://app.daytona.io/api";
 /// The key only goes to addresses here.
@@ -276,16 +277,21 @@ impl Daytona {
     }
 
     /// Turn the machine on, creating it if there isn't one, and wait until Docker is ready.
-    pub async fn wake(self: &Arc<Self>, name: &str) -> laravel::Result<()> {
-        self.wake_up(name, true).await.map(drop)
+    pub async fn wake(self: &Arc<Self>, name: &str, start: &Start<'_>) -> laravel::Result<()> {
+        self.wake_up(name, true, Some(start)).await.map(drop)
     }
 
     /// `wake`, unless there's no machine. Then it returns false and makes none.
     pub async fn wake_existing(self: &Arc<Self>, name: &str) -> laravel::Result<bool> {
-        self.wake_up(name, false).await
+        self.wake_up(name, false, None).await
     }
 
-    async fn wake_up(self: &Arc<Self>, name: &str, may_create: bool) -> laravel::Result<bool> {
+    async fn wake_up(
+        self: &Arc<Self>,
+        name: &str,
+        may_create: bool,
+        start: Option<&Start<'_>>,
+    ) -> laravel::Result<bool> {
         let mut machine = self.machine(name).await;
 
         // Someone else may have done it while this waited...
@@ -298,6 +304,10 @@ impl Daytona {
         };
         machine.extended_at = Some(Instant::now());
         drop(machine);
+
+        if let Some(start) = start {
+            start.did("machine");
+        }
 
         // Nothing starts Docker by itself there. If it's off, whatever ran before the machine stopped is over.
         // Its old process IDs can belong to something else by now, and Docker would wait for that...
@@ -317,6 +327,10 @@ impl Daytona {
         let exit = self.execute(name, ready, None, true).await?.end.await?;
 
         if exit.code == Some(0) {
+            if let Some(start) = start {
+                start.did("Docker");
+            }
+
             Ok(true)
         } else {
             *self.machine(name).await = Machine::default();
