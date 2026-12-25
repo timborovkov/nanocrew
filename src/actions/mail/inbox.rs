@@ -1,4 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use laravel::db::{self, Json, values};
 use laravel::model::{create, update};
@@ -15,6 +17,7 @@ use crate::services::mail::message::{Attachment, MAX_BYTES, Mail};
 use crate::services::mail::room::{Login, Mailroom, Side};
 use crate::services::mail::server::Trouble;
 use crate::services::mail::verify::{self, Proof, Verdict};
+use crate::services::mail::{Dns, Unreachable};
 
 const FINGERPRINTS: &str = "mail_fingerprints";
 
@@ -35,7 +38,7 @@ const MAX_NANOS: usize = 5;
 /// isn't there, and only a look at the whole mail and at the key shows that.
 const MAX_WAITING: u64 = 2000;
 
-/// How many of those one round reads for each person, and how many of their keys it may ask for in vain. The
+/// How many of those one round reads for each person, and how many it may read or ask for a key in vain. The
 /// next round goes on.
 const MAX_A_ROUND: usize = 100;
 const MAX_IN_VAIN: usize = 3;
@@ -254,7 +257,11 @@ async fn keep_one(mailbox: &Mailbox, listed: &Listed) -> laravel::Result<()> {
             .await?;
 
         if waiting >= MAX_WAITING {
-            return accounts::note_lost(account, TOO_MANY).await;
+            accounts::note_lost(account, TOO_MANY).await?;
+
+            if !give_one_up(account).await? {
+                return Ok(());
+            }
         }
     }
 
@@ -267,6 +274,72 @@ async fn keep_one(mailbox: &Mailbox, listed: &Listed) -> laravel::Result<()> {
     .await?;
 
     Ok(())
+}
+
+/// Make room for a new mail: the one that failed most often is the least likely to be theirs, and of
+/// several the last that came. Returns false if none failed yet.
+async fn give_one_up(account: &MailAccount) -> laravel::Result<bool> {
+    let failed = IncomingMail::query()
+        .filter(IncomingMail::mail_account_id.eq(Some(account.id)))
+        .filter(IncomingMail::handled.eq(false))
+        .filter(IncomingMail::holds_others.eq(false))
+        .filter(IncomingMail::attempts.gt(0_u32))
+        .order_by(IncomingMail::attempts.desc())
+        .order_by(IncomingMail::id.desc())
+        .first()
+        .await?;
+
+    match failed {
+        Some(mail) => mark(&mail).await,
+        None => Ok(false),
+    }
+}
+
+/// The names of keys, looked up for one round. One that nobody answered for isn't asked about again in it.
+struct Lookups<'a> {
+    room: &'a Mailroom,
+    silent: Mutex<HashSet<String>>,
+    in_vain: AtomicUsize,
+}
+
+impl<'a> Lookups<'a> {
+    fn new(room: &'a Mailroom) -> Self {
+        Self {
+            room,
+            silent: Mutex::default(),
+            in_vain: AtomicUsize::new(0),
+        }
+    }
+
+    fn silent(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.silent.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many names were asked about without an answer.
+    fn in_vain(&self) -> usize {
+        self.in_vain.load(Ordering::Relaxed)
+    }
+}
+
+impl Dns for Lookups<'_> {
+    async fn txt(&self, name: &str) -> Result<Vec<String>, Unreachable> {
+        if self.silent().contains(name) {
+            return Err(Unreachable);
+        }
+
+        // Until it's answered, because whoever asks may stop waiting. That says nothing about the name, as
+        // others before it may have used up the time...
+        self.in_vain.fetch_add(1, Ordering::Relaxed);
+        let found = self.room.txt(name).await;
+
+        if found.is_ok() {
+            self.in_vain.fetch_sub(1, Ordering::Relaxed);
+        } else {
+            self.silent().insert(name.to_owned());
+        }
+
+        found
+    }
 }
 
 /// Whose mail it is.
@@ -312,6 +385,7 @@ async fn handle(room: &Mailroom, mailbox: &Mailbox, login: &Login) -> laravel::R
         }
     }
 
+    let names = Lookups::new(room);
     let mut in_vain: HashMap<_, usize> = HashMap::new();
 
     while !turns.is_empty() {
@@ -321,30 +395,40 @@ async fn handle(room: &Mailroom, mailbox: &Mailbox, login: &Login) -> laravel::R
             let Some(mail) = queues.get_mut(&whose).and_then(VecDeque::pop_front) else {
                 continue;
             };
-            let goes_on = match take(room, mailbox, login, &mail).await {
-                Ok(Took::Done) => true,
+            let was_in_vain = match take(room, &names, mailbox, login, &mail).await {
+                Ok(Took::Done) => false,
                 // It may not be theirs at all, so it can't hold up what is...
-                Ok(Took::Unclear) => {
+                Ok(Took::Unclear { was_asked }) => {
                     put_off(&mail, NO_KEY_NOW, false).await?;
-                    let times = in_vain.entry(whose).or_default();
-                    *times += 1;
 
-                    *times < MAX_IN_VAIN
+                    was_asked
                 }
-                Ok(Took::Later) => {
+                Ok(Took::Unread) => {
+                    put_off(&mail, NOT_WORKING, false).await?;
+
+                    // Then it isn't about this mail, and the next round says so in Settings...
+                    if room.look(login).await.is_err() {
+                        return Ok(());
+                    }
+
+                    true
+                }
+                Ok(Took::Stuck) => {
                     put_off(&mail, NOT_WORKING, true).await?;
 
-                    false
+                    continue;
                 }
                 Err(error) => {
                     laravel::report(error);
-                    put_off(&mail, NOT_WORKING, true).await?;
+                    put_off(&mail, NOT_WORKING, false).await?;
 
-                    false
+                    continue;
                 }
             };
+            let times = in_vain.entry(whose).or_default();
+            *times += usize::from(was_in_vain);
 
-            if goes_on {
+            if *times < MAX_IN_VAIN {
                 next.push(whose);
             }
         }
@@ -357,13 +441,24 @@ async fn handle(room: &Mailroom, mailbox: &Mailbox, login: &Login) -> laravel::R
 
 enum Took {
     Done,
-    /// Something went wrong, so try it again later.
-    Later,
-    /// Nobody could say whose it is. Ask again later.
-    Unclear,
+    /// It didn't come out of the mailbox whole, and nobody knows whose it is.
+    Unread,
+    /// Nobody could say whose it is, so ask again later. If it needs the same keys as one before it in this
+    /// round, nobody was asked.
+    Unclear {
+        was_asked: bool,
+    },
+    /// It's proven to be theirs, and then something went wrong. What they sent later waits for it.
+    Stuck,
 }
 
-async fn take(room: &Mailroom, mailbox: &Mailbox, login: &Login, row: &IncomingMail) -> laravel::Result<Took> {
+async fn take(
+    room: &Mailroom,
+    names: &Lookups<'_>,
+    mailbox: &Mailbox,
+    login: &Login,
+    row: &IncomingMail,
+) -> laravel::Result<Took> {
     let Some(whose) = whose(row).await? else {
         return finish(row).await;
     };
@@ -371,7 +466,9 @@ async fn take(room: &Mailroom, mailbox: &Mailbox, login: &Login, row: &IncomingM
         Ok(Some(raw)) => raw,
         // Someone deleted or moved it before its turn...
         Ok(None) => return finish(row).await,
-        Err(_) => return Ok(Took::Later),
+        // The list can say that it's smaller...
+        Err(Trouble::TooLarge) => return refuse(row, &whose, TOO_LARGE_MAIL).await,
+        Err(_) => return Ok(Took::Unread),
     };
     let received = row.received_at.unwrap_or(row.created_at);
     let mail = match task::spawn_blocking(move || Mail::read(raw)).await {
@@ -380,7 +477,7 @@ async fn take(room: &Mailroom, mailbox: &Mailbox, login: &Login, row: &IncomingM
         // One that breaks our own reader would do so again, and hold up what comes after it...
         Err(error) => {
             if !error.is_panic() {
-                return Ok(Took::Later);
+                return Ok(Took::Unread);
             }
 
             laravel::report(error);
@@ -390,7 +487,8 @@ async fn take(room: &Mailroom, mailbox: &Mailbox, login: &Login, row: &IncomingM
     };
     // The server's clock can be behind, but it was here at the latest when we saw it...
     let received = received.max(row.created_at);
-    let verdict = verify::sender(&mail, room, received).await;
+    let asked_before = names.in_vain();
+    let verdict = verify::sender(&mail, names, received).await;
 
     let judged = match judge(mailbox, &whose, &mail, verdict) {
         Judged::Counts(proof) | Judged::InDoubt(proof) if is_before_restore(&proof).await? => {
@@ -399,7 +497,8 @@ async fn take(room: &Mailroom, mailbox: &Mailbox, login: &Login, row: &IncomingM
         judged => judged,
     };
 
-    match judged {
+    let is_theirs = matches!(judged, Judged::Counts(_) | Judged::InDoubt(_));
+    let took = match judged {
         Judged::Counts(proof) => match whose {
             Whose::Account(account) => pass_on(mailbox, row, &account, mail, &proof, true).await,
             Whose::Code(code) => confirm(mailbox, row, code, &mail, &proof).await,
@@ -410,7 +509,18 @@ async fn take(room: &Mailroom, mailbox: &Mailbox, login: &Login, row: &IncomingM
         },
         Judged::Ignored(proof) => close(row, &whose, None, proof.as_deref()).await,
         Judged::Refused(why, proof) => close(row, &whose, Some(&why), proof.as_deref()).await,
-        Judged::Unclear => Ok(Took::Unclear),
+        Judged::Unclear => Ok(Took::Unclear {
+            was_asked: names.in_vain() > asked_before,
+        }),
+    };
+
+    match took {
+        Err(error) if is_theirs => {
+            laravel::report(error);
+
+            Ok(Took::Stuck)
+        }
+        took => took,
     }
 }
 
