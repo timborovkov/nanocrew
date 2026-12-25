@@ -39,6 +39,10 @@ export default class Camera {
     async start(person: Person, zone: string) {
         await this.view.navigate('about:blank');
         await this.view.cdp('Emulation.setTimezoneOverride', { timezoneId: zone });
+        // As if they had been asked to install the app already, or that line is above every page...
+        await this.view.cdp('Page.addScriptToEvaluateOnNewDocument', {
+            source: "try { localStorage.setItem('install-offer', 'settled') } catch {}",
+        });
         await this.view.cdp('Network.setCookies', {
             cookies: person.cookieList.map((cookie) => ({ ...cookie, url: this.address })),
         });

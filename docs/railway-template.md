@@ -27,6 +27,16 @@ Its variables:
 
 `APP_KEY` isn't in the list: the app makes its own and keeps it on the volume. Neither are `APP_URL`, `TRUSTED_PROXIES` and the settings of nanos' computers, because what they are without a variable fits Railway.
 
+## The button
+
+Publishing gives the template a code. Put it in place of `CODE` here, and add the button to [the README](../README.md#on-railway) and [the Railway guide](railway.md):
+
+```markdown
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/CODE)
+```
+
+Don't link to a deploy of the repository without the template. That has no volume, so every deploy starts from nothing, and no `SIGN_UP_CODE`.
+
 ## Overview
 
 Paste this when publishing:
