@@ -1,7 +1,9 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::validation::InvalidInput;
 
+use crate::actions::devices::Login;
 use crate::actions::models;
 use crate::http::handlers::chatgpt_sign_ins;
 use crate::models::{ModelConnection, ModelConnectionPolicy, Provider, User};
@@ -50,18 +52,20 @@ const NOT_SIGNED_OUT: &str = "It's removed here, but OpenAI didn't confirm that 
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     Valid(input): Valid<NewConnection>,
 ) -> laravel::Result<Redirect> {
     let key = read_key(input.key)?;
     let access = models::read_access(user.id, input.provider, input.address.as_deref(), key).await?;
 
-    models::save(&user, connect(access).await?).await?;
+    models::save(&user, &Login::of(&session), connect(access).await?).await?;
 
     Ok(redirect!(index))
 }
 
 pub async fn update(
     model_connection: ModelConnection,
+    session: Session,
     Valid(input): Valid<EditConnection>,
 ) -> laravel::Result<Redirect> {
     if model_connection.provider == Provider::ChatGpt {
@@ -71,7 +75,7 @@ pub async fn update(
     let key = read_key(input.key)?;
     let access = models::read_edit(&model_connection, input.address.as_deref(), key).await?;
 
-    if !models::replace(&model_connection, connect(access).await?).await? {
+    if !models::replace(&model_connection, &Login::of(&session), connect(access).await?).await? {
         return Err(refused(Refusal::key(
             "This connection changed while you were saving. Check it and try again.",
         )));

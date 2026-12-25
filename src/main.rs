@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 
 use app::actions::backups;
-use app::config::ai;
+use app::config::{ai, session};
 use app::http::handlers::registrations;
 use app::services::server_lock;
 use laravel::task;
@@ -18,6 +18,8 @@ fn main() -> ExitCode {
     // Other commands work beside a running server, so only this one takes the lock...
     if server_lock::is_server(&arguments) {
         app = app.booted(async |_| {
+            session::refuse_cookies()?;
+
             let lock = server_lock::hold().await?;
 
             // No restore runs while this is held. Nobody waits for it, and nothing fails with it...

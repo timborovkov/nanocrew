@@ -4,6 +4,7 @@ use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp};
 use sha2::{Digest, Sha256};
 
+use crate::actions::devices::Login;
 use crate::models::{Nano, Person, TelegramAccount, TelegramCode, TelegramOutgoing, User};
 use crate::services::feed::Feed;
 
@@ -44,25 +45,26 @@ pub async fn by_telegram(telegram_id: i64) -> laravel::Result<Option<TelegramAcc
 }
 
 /// Make a code that links whoever sends it to this user, with this nano to answer them. Any older one stops working.
-pub async fn offer(user: &User, nano: &Nano) -> laravel::Result<Offered> {
+pub async fn offer(user: &User, login: &Login, nano: &Nano) -> laravel::Result<Offered> {
     let code = laravel::str::random(CODE_CHARS).to_uppercase();
     let expires_at = laravel::now().timestamp() + CODE_LASTS;
 
-    db::transaction(async |_tx| {
-        TelegramCode::query()
-            .filter(TelegramCode::user_id.eq(user.id))
-            .delete()
-            .await?;
+    login
+        .transaction(async || {
+            TelegramCode::query()
+                .filter(TelegramCode::user_id.eq(user.id))
+                .delete()
+                .await?;
 
-        create!(TelegramCode {
-            user_id: user.id,
-            nano_id: nano.id,
-            hash: hash(&code),
-            expires_at: expires_at,
+            create!(TelegramCode {
+                user_id: user.id,
+                nano_id: nano.id,
+                hash: hash(&code),
+                expires_at: expires_at,
+            })
+            .await
         })
-        .await
-    })
-    .await?;
+        .await?;
 
     Ok(Offered { code, expires_at })
 }

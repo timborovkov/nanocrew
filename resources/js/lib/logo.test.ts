@@ -12,6 +12,7 @@ test('the app draws the same logo as the files', async () => {
     expect(await read('resources/brand/source/mark.svg')).toContain(MARK);
     expect(await read('resources/brand/source/word.svg')).toContain(WORD);
     expect(await read('public/icons/icon.svg')).toContain(MARK);
+    expect(await read('public/sw.js')).toContain(MARK);
 
     const logo = await read('resources/brand/logo.svg');
     expect(logo).toContain(MARK);
@@ -27,4 +28,10 @@ test('the app uses the same two oranges as the files', async () => {
 
     expect(inApp).toHaveLength(2);
     expect(inApp).toEqual(inIcon);
+
+    // The page for no connection can't use the app's styles...
+    const worker = await read('public/sw.js');
+    const offline = [...worker.matchAll(/--logo: (#\w+);/g)].map(([, color]) => color);
+
+    expect(offline).toEqual(inApp);
 });

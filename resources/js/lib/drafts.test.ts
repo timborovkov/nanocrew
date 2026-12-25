@@ -4,6 +4,8 @@ import {
     changeDraft,
     finishSending,
     forgetDrafts,
+    FILES_GONE,
+    holdsFiles,
     leaveDraft,
     readDraft,
     returnSending,
@@ -13,6 +15,23 @@ import { pick } from '@/lib/files';
 
 const file = (name: string) => pick(new File(['x'], name));
 const names = (chat: string) => readDraft(chat).picks.map((picked) => picked.file.name);
+
+test('files are held while they are picked, get ready or are sent', () => {
+    forgetDrafts();
+    expect(holdsFiles()).toBe(false);
+
+    changeDraft('/nanos/20', () => ({ preparing: 1 }));
+    expect(holdsFiles()).toBe(true);
+
+    changeDraft('/nanos/20', () => ({ preparing: 0, picks: [file('a.txt')] }));
+    expect(holdsFiles()).toBe(true);
+
+    startSending('/nanos/20');
+    expect(holdsFiles()).toBe(true);
+
+    finishSending('/nanos/20');
+    expect(holdsFiles()).toBe(false);
+});
 
 test('each nano has its own draft', () => {
     changeDraft('/nanos/1', () => ({ text: 'One' }));
@@ -117,6 +136,15 @@ describe('a reload of the page', () => {
         expect(readDraft('/nanos/6')).toMatchObject({ text: 'Yes', answers, picks: [] });
         changeDraft('/nanos/6', () => ({ answers: undefined }));
         expect(reloaded('/nanos/6')).toEqual({ text: 'Yes', mentions: [] });
+    });
+
+    test('says that picked files are gone, unless they were let go before', () => {
+        changeDraft('/nanos/10', () => ({ picks: [file('a.txt')] }));
+        kept.set('draft-/nanos/11', kept.get('draft-/nanos/10') ?? '');
+
+        expect(readDraft('/nanos/11')).toMatchObject({ picks: [], problem: FILES_GONE });
+        leaveDraft('/nanos/10');
+        expect(reloaded('/nanos/10')).toEqual({});
     });
 
     test('keeps a message until the server has it', () => {

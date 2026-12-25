@@ -1,8 +1,10 @@
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
+use laravel::session::Session;
 use laravel::validation::invalid;
 use serde_json::{Value, json};
 
+use crate::actions::devices::Login;
 use crate::actions::invites;
 use crate::http::handlers::invites as invited;
 use crate::models::{Space, SpaceInvite, SpaceInvitePolicy, SpacePolicy, User};
@@ -24,6 +26,7 @@ pub struct NewInvite {
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     space: Space,
+    session: Session,
     Valid(input): Valid<NewInvite>,
 ) -> laravel::Result<Json<Value>> {
     if input.email.is_some() && !invites::can_send() {
@@ -39,7 +42,7 @@ pub async fn store(
         invalid!("email" => "That’s enough emails for today. You can still create a link and send it yourself.");
     }
 
-    let Some((id, token)) = invites::invite(&space, &user, input.email.clone()).await? else {
+    let Some((id, token)) = invites::invite(&space, &Login::of(&session), &user, input.email.clone()).await? else {
         invalid!("email" => "There are 20 open invites already. Cancel one first.");
     };
 

@@ -59,3 +59,17 @@ Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/approval-dark.webp"><img src="images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Use “Send email” on Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>
 
 Nanos ask before they run a command, change a file or use the web. In Settings, under Approvals, you can let a model check instead, or turn asking off. You can also always allow, always ask about or block a tool or a site. Before you do, read [when nanos ask you](security.md#when-nanos-ask-you).
+
+## Logging in
+
+In Settings, under Login, you can:
+
+- change your password
+- add a passkey, to log in with your fingerprint, face, PIN or security key. Your password keeps working
+- see where you're logged in, and log out everywhere else
+
+If you lose a device, log out everywhere else, which also ends its notifications, and remove its passkey.
+
+Browsers only allow passkeys at an `https://` address with a name, with a certificate they trust, or at `http://localhost`. It has to be the [`APP_URL`](configure.md#every-setting) of your install, with the port if there is one. Anywhere else, such as at an IP address, you log in with your password.
+
+A passkey belongs to the name it was made for. If your Nanocrew moves to another one, log in with your password and add a new passkey. The old ones stay in the list, and work again if you move back.
