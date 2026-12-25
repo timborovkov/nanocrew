@@ -173,6 +173,15 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
         .collect())
 }
 
+/// Whether anyone works in a space, for a page that only asks that.
+pub async fn has_any(space_id: u64) -> laravel::Result<bool> {
+    Nano::query()
+        .filter(Nano::space_id.eq(space_id))
+        .filter(Nano::archived_at.is_null())
+        .exists()
+        .await
+}
+
 pub async fn archived(space_id: u64) -> laravel::Result<Vec<Archived>> {
     let nanos = Nano::query()
         .filter(Nano::space_id.eq(space_id))

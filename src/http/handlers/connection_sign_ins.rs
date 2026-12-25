@@ -90,6 +90,8 @@ pub async fn show(
         Err(Failed { problem, purpose }) => {
             inertia::flash("problem", explain(problem))?;
 
+            let page = pages::not_added(purpose.as_ref());
+
             // So a second try starts with the same choice...
             if let Some(Purpose::Add {
                 nano_ids: Some(nano_ids),
@@ -99,12 +101,16 @@ pub async fn show(
                 inertia::flash("nano_ids", nano_ids)?;
             }
 
-            return Ok(redirect!(pages::index).into_response());
+            return Ok(page.into_response());
         }
     };
 
     match purpose {
-        Purpose::Add { name, nano_ids } => {
+        Purpose::Add {
+            name,
+            nano_ids,
+            from_welcome,
+        } => {
             // Kept even if this fails, so nobody has to sign in twice...
             let secret = sign_ins::write_grant(&grant)?;
             let opened =
@@ -128,7 +134,7 @@ pub async fn show(
 
             let server = added?;
 
-            Ok(redirect!(pages::show, &server).into_response())
+            Ok(pages::added(&server, from_welcome).into_response())
         }
         Purpose::Again { server_id } => {
             // Removed while its owner was away, so nobody needs the new sign-in...

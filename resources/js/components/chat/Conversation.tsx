@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import { JustSent, UserBubble } from '@/components/chat/Bubble';
 import CardLink from '@/components/chat/CardLink';
@@ -45,9 +45,12 @@ interface Props {
     outgoing?: Outgoing;
     /** Left out while the nano can't be written to. */
     onReply?: (answers: Answered) => void;
+    /** What to show before anything was said, to get someone going. */
+    ideas?: ReactNode;
 }
 
-export default function Conversation({ nano, chat, services, scroller, outgoing, onReply }: Props) {
+export default function Conversation(props: Props) {
+    const { nano, chat, services, scroller, outgoing, onReply, ideas } = props;
     const place = useReadingAloud(nano, chat);
     const arriving = landing(outgoing, newestOwn(chat.entries, chat.queued));
     const queued = chat.queued.filter(({ key }) => key !== arriving);
@@ -73,7 +76,7 @@ export default function Conversation({ nano, chat, services, scroller, outgoing,
 
     if (entries.length === 0 && chat.queued.length === 0 && !outgoing && !error) {
         return (
-            <ChatStart face={<Face nano={nano} className="size-20" />}>
+            <ChatStart face={<Face nano={nano} className="size-20" />} ideas={ideas}>
                 Say hello, or give {nano.name} something to do.
             </ChatStart>
         );

@@ -49,14 +49,22 @@ impl ChosenModel {
     pub async fn of(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Self> {
         let person = person.into();
         let own = nano_choices::of(nano, person).await?;
-        let choice = match own.model_connection_id.zip(own.model_name) {
-            Some(own) => Some(own),
-            None => {
-                let user = User::find_or_fail(person.id()).await?;
-                user.model_connection_id.zip(user.model_name)
-            }
-        };
 
+        match own.model_connection_id.zip(own.model_name) {
+            Some(own) => Self::chosen(person, Some(own)).await,
+            None => Self::main(person).await,
+        }
+    }
+
+    /// Someone's main model, which their nanos use unless they have one of their own.
+    pub async fn main(person: impl Into<Person>) -> laravel::Result<Self> {
+        let person = person.into();
+        let user = User::find_or_fail(person.id()).await?;
+
+        Self::chosen(person, user.model_connection_id.zip(user.model_name)).await
+    }
+
+    async fn chosen(person: Person, choice: Option<(u64, String)>) -> laravel::Result<Self> {
         if let Some((connection_id, model)) = choice
             && let Some(connected) = Self::connected(person, connection_id, model).await?
         {
@@ -123,12 +131,26 @@ impl ChosenModel {
         }))
     }
 
-    /// Use this model for a prompt, and write down what it takes.
-    pub fn apply<A: Agent>(&self, prompt: PendingPrompt<A>, nano: &Nano, purpose: Purpose) -> PendingPrompt<A> {
+    /// What it's called, by its provider's own name for it.
+    pub fn name(&self) -> Option<String> {
+        match &self.connected {
+            Some(to) => Some(to.model.clone()),
+            None => server_model(),
+        }
+    }
+
+    /// Use this model for a prompt, and write down what it takes. The nano is left out if it's for none.
+    pub fn apply<'a, A: Agent>(
+        &self,
+        prompt: PendingPrompt<A>,
+        nano: impl Into<Option<&'a Nano>>,
+        purpose: Purpose,
+    ) -> PendingPrompt<A> {
+        let nano = nano.into();
         let meter = Meter {
             person: self.person,
-            nano_id: nano.id,
-            nano_name: nano.name.clone(),
+            nano_id: nano.map(|nano| nano.id),
+            nano_name: nano.map(|nano| nano.name.clone()).unwrap_or_default(),
             purpose,
             connection: self.connected.as_ref().map(|to| (to.id, to.access.provider)),
         };
@@ -136,9 +158,13 @@ impl ChosenModel {
         // These are single requests that nothing follows, so there's nothing to gain...
         let prompt = match purpose {
             Purpose::Work => self.caching().ask(prompt),
-            Purpose::Check | Purpose::Summary | Purpose::Listen | Purpose::Speak | Purpose::Call | Purpose::Talk => {
-                prompt
-            }
+            Purpose::Check
+            | Purpose::Summary
+            | Purpose::Listen
+            | Purpose::Speak
+            | Purpose::Call
+            | Purpose::Talk
+            | Purpose::Test => prompt,
         };
 
         match &self.connected {
@@ -446,6 +472,13 @@ impl RunFailure {
             "the model took too long",
         )
         .that_passes()
+    }
+
+    pub fn no_answer() -> Self {
+        Self::new(
+            "The model answered with nothing. Try again, or choose another model.",
+            "the model gave an empty answer",
+        )
     }
 
     pub fn no_summary() -> Self {

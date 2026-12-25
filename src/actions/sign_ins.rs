@@ -31,6 +31,9 @@ pub enum Purpose {
         name: String,
         /// Who may use it, chosen before leaving. See [`connections::NewServer`].
         nano_ids: Option<Vec<u64>>,
+        /// Whether they left from the welcome, and so come back to it.
+        #[serde(default)]
+        from_welcome: bool,
     },
     Again {
         server_id: u64,

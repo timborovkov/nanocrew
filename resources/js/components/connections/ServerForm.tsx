@@ -1,4 +1,4 @@
-import { useForm } from '@inertiajs/react';
+import { useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
@@ -16,6 +16,7 @@ import { Label } from '@/components/ui/label';
 import { SIGN_IN_OPTIONS } from '@/lib/connections';
 import type { Access, App, Preset } from '@/lib/connections';
 import type { Registrar } from '@/lib/registrars';
+import type { Pickable } from '@/lib/types';
 
 interface Props {
     preset: Preset;
@@ -125,13 +126,7 @@ function Connect({ preset, registrar, redirectAddress, access, onClose }: Props)
                     </span>
                 </Label>
             )}
-            <fieldset>
-                <legend className="mb-2 text-body font-medium">Who may use it</legend>
-                <NanoChoice
-                    access={form.data}
-                    onChange={(chosen) => form.setData((fields) => ({ ...fields, ...chosen }))}
-                />
-            </fieldset>
+            <WhoMayUse form={form} />
             {app && <Problem text={form.errors.address ?? form.errors.sign_in} />}
             <div className="flex gap-2">
                 <Button type="submit" disabled={form.processing}>
@@ -170,6 +165,30 @@ function submitLabel(connecting: boolean, oauth: boolean, registrar?: Registrar)
     }
 
     return oauth ? 'Continue' : 'Connect';
+}
+
+function WhoMayUse({ form: { data, setData } }: { form: ServerFormState }) {
+    const { nanos } = usePage<{ nanos?: Pickable[] }>().props;
+
+    // The welcome has nobody to choose from yet...
+    if (!nanos) {
+        return (
+            <p className="text-body-sm text-muted-foreground">
+                All your nanos may use it, also those you hire later. You can choose which ones in
+                Settings, under Apps.
+            </p>
+        );
+    }
+
+    return (
+        <fieldset>
+            <legend className="mb-2 text-body font-medium">Who may use it</legend>
+            <NanoChoice
+                access={data}
+                onChange={(chosen) => setData((fields) => ({ ...fields, ...chosen }))}
+            />
+        </fieldset>
+    );
 }
 
 function NameField({ form: { data, setData, errors } }: { form: ServerFormState }) {

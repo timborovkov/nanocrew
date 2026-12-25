@@ -9,6 +9,7 @@ import { Database } from 'bun:sqlite';
 
 import Camera from './camera';
 import Person from './person';
+import { makeScreenshots } from './screenshots';
 import { startServices } from './services';
 import { ASKED, NANOS, ROUTINE, SHOP, TASKS } from './story';
 import type { Name } from './story';
@@ -61,6 +62,7 @@ try {
     server = await startServer();
     camera = new Camera(ADDRESS);
     await tell(camera);
+    await makeScreenshots();
 } finally {
     await cleanUp();
 }
@@ -239,6 +241,8 @@ async function signUp(): Promise<Person> {
         password_confirmation: password,
     });
     await mara.post('/settings/timezone', { timezone: ZONE }, 'PUT');
+    // The pictures are of an install that's set up, and until then the start page leads elsewhere...
+    await finishSetup(mara);
 
     const { space } = await mara.props<{ space: { id: number } }>('/');
     await mara.post(`/spaces/${space.id}`, { name: 'Halden Coffee' }, 'PATCH');
@@ -423,6 +427,12 @@ async function invite(mara: Person): Promise<Person> {
         password,
         password_confirmation: password,
     });
+    await finishSetup(jonas);
 
     return jonas;
+}
+
+async function finishSetup(person: Person): Promise<void> {
+    await person.post('/welcome', {}, 'DELETE');
+    await person.post('/setup', {}, 'DELETE');
 }

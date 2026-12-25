@@ -1,12 +1,22 @@
 # Nanocrew on your phone and computer
 
-Install Nanocrew from your browser. It gets an icon and opens in a window of its own.
+Install Nanocrew from your browser, and it gets an icon and opens in a window of its own. There's no app store: the app is your own Nanocrew.
 
-- **Chrome and Edge, also on Android:** Settings, under General, has a button for it, or says where to look.
-- **iPhone and iPad:** open Nanocrew in Safari, tap Share, then Add to Home Screen. Notifications only work from there.
-- **Safari on a Mac:** choose File, then Add to Dock.
+Settings, under General, says how to do it on the device you're using. On a computer it also shows a QR code that opens Nanocrew on your phone. The code only has the address, so you log in on the phone. Once a nano has answered you, Nanocrew also offers this by itself, once in each browser.
 
-Except on an iPhone or iPad, this needs HTTPS or `localhost`. [Run it on a server](server.md) says how to get HTTPS.
+- **iPhone and iPad:** in Safari, tap the button with three dots, then Share, then Add to Home Screen. Leave Open as Web App on. Before iOS 26, and with some layouts of Safari, Share is there right away. Chrome and Firefox have Add to Home Screen under Share too. The app doesn't share the browser's login, so you log in once more. A [passkey](security.md) makes that quick.
+- **Android:** Chrome, Edge and Samsung Internet often have an Install button for it in Settings. Otherwise it's in the browser's menu.
+- **Computer:** Chrome and Edge install it from the address bar, and Firefox does on Windows. In Safari on macOS Sonoma or newer, choose File, then Add to Dock.
+
+A page that opened inside another app, such as Instagram or Slack, can't be installed. Open it in your browser first.
+
+When you first open the installed app, it offers to turn on [notifications](notifications.md). On an iPhone or iPad they only work there, from iOS 16.4 on.
+
+## What the address has to be
+
+- **`https://`:** everything works. [Run it on a server](server.md) says how to get it.
+- **`http://` on your network:** an iPhone or iPad still puts it on the Home Screen. Android and computers don't install it as an app, and there are no notifications anywhere.
+- **`localhost`:** it works on that computer, but no phone can open it.
 
 ## Share something with a nano
 

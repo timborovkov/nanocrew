@@ -1,7 +1,10 @@
 import { router, usePage } from '@inertiajs/react';
+import { useState } from 'react';
 
+import InstallDialog from '@/components/install/InstallDialog';
 import { Button } from '@/components/ui/button';
 import { cancelDictation, useDictation } from '@/lib/dictation';
+import { useInstallOffer, usePushOffer } from '@/lib/device-offers';
 import { useReachable } from '@/lib/online';
 import { useSharing } from '@/lib/share';
 import { onHold } from '@/lib/spending';
@@ -13,12 +16,17 @@ interface Notice {
     text: string;
     button?: string;
     onClick?: () => void;
+    isBusy?: boolean;
     onDismiss?: () => void;
+    dismiss?: string;
 }
 
 /** A line above everything, for what's going on with the app itself. */
 export default function AppNotice() {
-    const notice = useNotice();
+    const [isInstalling, setIsInstalling] = useState(false);
+    // It only matters when nothing else does...
+    const offer = useOffer(() => setIsInstalling(true));
+    const notice = useNotice() ?? offer;
 
     return (
         <div role="status" className="shrink-0 print:hidden">
@@ -26,18 +34,55 @@ export default function AppNotice() {
                 <div className="flex items-center justify-center gap-3 border-b bg-card pt-[calc(0.5rem+var(--safe-top))] pr-[calc(1rem+var(--safe-right))] pb-2 pl-[calc(1rem+var(--safe-left))] text-body-sm">
                     <p>{notice.text}</p>
                     {notice.button && (
-                        <Button variant="secondary" size="sm" onClick={notice.onClick}>
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={notice.isBusy}
+                            onClick={notice.onClick}
+                        >
                             {notice.button}
                         </Button>
                     )}
                     {notice.onDismiss && (
                         <Button variant="ghost" size="sm" onClick={notice.onDismiss}>
-                            Dismiss
+                            {notice.dismiss ?? 'Dismiss'}
                         </Button>
                     )}
                 </div>
             )}
+            <InstallDialog open={isInstalling} onOpenChange={setIsInstalling} />
         </div>
+    );
+}
+
+/** What Nanocrew could do for them on this device. Each is offered once in a browser. */
+function useOffer(showInstall: () => void): Notice | undefined {
+    const push = usePushOffer();
+    const install = useInstallOffer();
+
+    if (push) {
+        return {
+            text: push.error ?? 'Hear when a nano needs you.',
+            button: push.turnOn && 'Turn on',
+            onClick: push.turnOn,
+            isBusy: push.isBusy,
+            onDismiss: push.turnDown,
+            dismiss: 'Not now',
+        };
+    }
+
+    return (
+        install && {
+            text: 'Install Nanocrew to hear when a nano needs you.',
+            button: 'Show me',
+            onClick: () => {
+                // An iPhone never says whether it was done...
+                install.settle();
+                showInstall();
+            },
+            onDismiss: install.settle,
+            dismiss: 'Not now',
+        }
     );
 }
 
