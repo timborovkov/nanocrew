@@ -61,6 +61,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - A run works for one person, `runs.user_id`, who isn't always the nano's owner. The model, key, connections, rules, mode and timezone come from that `Person`, never from the nano. Only they can answer what the run asks.
 - Make a `Person` only from someone signed in, or from something that's theirs, such as a run or a routine.
 - What someone sets for one nano, its mode, its model and what they hear about it, is in `nano_choices` and only counts for them.
+- A `Pin` is only for whoever set it. It keeps a nano or a group on top of one person's sidebar.
 - A message never joins a run for someone else. If it was held, only its writer's next run reads it.
 - Work keeps its person through every nano it's handed to: `delegation` saves them with the `Exchange`, and all runs of one `chain` are for them.
 - Only a run's own person is its owner. `actions::people` says who wrote what. Whatever anyone else in the space wrote, in the chat, a memory, a routine or the nano's description, is marked for the model and counts as outside content.
