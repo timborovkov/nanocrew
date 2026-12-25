@@ -187,7 +187,7 @@ fn is_address(text: &str) -> bool {
 }
 
 fn is_off(value: &Value) -> bool {
-    is_empty(value) || *value == Value::Bool(false) || *value == Value::from(0) || value == "false"
+    is_empty(value) || *value == Value::Bool(false) || value.as_i64() == Some(0) || value == "false"
 }
 
 fn line(value: &Value) -> Option<String> {

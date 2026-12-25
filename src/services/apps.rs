@@ -612,7 +612,7 @@ mod tests {
                 assert_eq!(saved.as_deref(), Ok(address));
             }
 
-            for page in &app.token_page {
+            if let Some(page) = &app.token_page {
                 assert!(page.starts_with("https://"), "{page}");
             }
         }

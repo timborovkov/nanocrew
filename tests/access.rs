@@ -812,6 +812,8 @@ async fn whoever_runs_the_install_gets_in(app: Application) -> laravel::Result<(
     app.swap(Sandbox::fake());
     let first = User::factory().create().await?;
     let world = World::new().await?;
+    // They can only share an app of their own...
+    RegisteredApp::query().update().user_id(Some(first.id)).await?;
     let mut wrong = Vec::new();
 
     for (route, _) in ROUTES.iter().filter(|(_, who)| *who == Installer) {

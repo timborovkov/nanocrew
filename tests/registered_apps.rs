@@ -1,9 +1,11 @@
+#[expect(dead_code, reason = "some of it is for tools and calls")]
 mod support;
 
 use app::actions::connections;
 use app::models::{McpServer, RegisteredApp, User};
 use app::services::mcp::Failure;
 use app::services::registrars::{Registrar, Registrars};
+use base64::prelude::{BASE64_STANDARD, Engine};
 use laravel::http::client::reqwest::Url;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -38,7 +40,7 @@ impl Company {
         }
 
         sign_in_at(&mail, &notes);
-        app.instance(Registrars(vec![Registrar {
+        app.swap(Registrars(vec![Registrar {
             id: "company".to_owned(),
             name: "Company".to_owned(),
             scopes: Vec::new(),
@@ -82,9 +84,26 @@ impl Company {
     }
 
     fn token_requests(&self) -> Vec<String> {
-        let requests = self.notes.requests("/token");
+        self.asked_at("/token")
+    }
 
-        requests.into_iter().map(|request| request.body).collect()
+    /// What each request to its sign-in said, with the client and secret that are in its header.
+    fn asked_at(&self, path: &str) -> Vec<String> {
+        let requests = self.notes.requests(path);
+
+        requests
+            .into_iter()
+            .map(|request| {
+                let pair = request
+                    .head
+                    .lines()
+                    .find_map(|line| line.split_once("Basic "))
+                    .and_then(|(_, pair)| BASE64_STANDARD.decode(pair.trim()).ok())
+                    .unwrap_or_default();
+
+                format!("{} {}", request.body, String::from_utf8_lossy(&pair))
+            })
+            .collect()
     }
 }
 
@@ -439,7 +458,7 @@ async fn another_app_ends_what_signed_in_with_the_last_one(app: Application) -> 
     assert!(after.needs_sign_in && after.encrypted_secret.is_none());
     assert!(after.problem.expect("a reason").contains("replaced"));
     ended(&company, 1).await;
-    assert!(company.notes.requests("/revoke")[0].body.contains(ID));
+    assert!(company.asked_at("/revoke")[0].contains(ID));
 
     // Someone who was on the company's page starts again, so no code goes out with the wrong app...
     let asked = company.token_requests().len();
