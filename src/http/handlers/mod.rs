@@ -58,6 +58,7 @@ pub mod passkey_logins;
 pub mod passkeys;
 pub mod passwords;
 pub mod pauses;
+pub mod pins;
 pub mod place_computers;
 pub mod place_files;
 pub mod place_keys;

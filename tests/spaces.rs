@@ -2,11 +2,11 @@ use std::time::Duration;
 
 use app::actions::marks::Mark;
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, group_chats, members, memories, spaces};
+use app::actions::{chats, group_chats, groups, members, memories, spaces};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, GithubEvent, Group, Memory, Nano, NanoChoice, Notify, Outcome, Role, Routine, Run, RunStatus, Space,
-    SpaceMember, Subagent, User,
+    ApprovalMode, GithubEvent, Group, Memory, Nano, NanoChoice, Notify, Outcome, Pin, Role, Routine, Run, RunStatus,
+    Space, SpaceMember, Subagent, User,
 };
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
@@ -16,7 +16,7 @@ use laravel::ai::Agent;
 use laravel::db::{self, FromRow, col, values};
 use laravel::model::update;
 use laravel::testing::prelude::*;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::time::timeout;
 
 use heard::IN_TIME;
@@ -731,4 +731,75 @@ async fn broken_references() -> laravel::Result<i64> {
         .await?;
 
     Ok(broken.unwrap_or_default())
+}
+
+#[laravel::test]
+async fn a_pin_is_only_for_whoever_set_it(app: Application) -> laravel::Result<()> {
+    let ann = User::factory().create().await?;
+    let ben = User::factory().create().await?;
+    let nano = Nano::factory().of(&ann).create().await?;
+    let other = Nano::factory().of(&ann).create().await?;
+    join(&ben, nano.space_id).await?;
+    let group = groups::start(nano.space_id, &ann, "Shop", &[nano.id, other.id])
+        .await?
+        .expect("a group");
+
+    for path in [
+        format!("/groups/{}/pin", group.id),
+        format!("/nanos/{}/pin", other.id),
+        // Once more changes nothing...
+        format!("/groups/{}/pin", group.id),
+    ] {
+        app.post(path).acting_as(&ben).await.assert_redirect();
+    }
+
+    let pins = Pin::query().order_by(Pin::id.asc()).get().await?;
+    assert_eq!(pins.len(), 2);
+
+    app.get(format!("/groups/{}", group.id))
+        .acting_as(&ben)
+        .await
+        .assert_inertia()
+        .equals("groups.0.pinned", pins[0].id)
+        .equals("crew.0.pinned", Value::Null)
+        .equals("crew.1.pinned", pins[1].id);
+    app.get(format!("/groups/{}", group.id))
+        .acting_as(&ann)
+        .await
+        .assert_inertia()
+        .equals("groups.0.pinned", Value::Null)
+        .equals("crew.1.pinned", Value::Null);
+
+    // Nobody else can take it away...
+    app.delete(format!("/nanos/{}/pin", other.id))
+        .acting_as(&ann)
+        .await
+        .assert_redirect();
+    assert_eq!(Pin::query().count().await?, 2);
+
+    app.delete(format!("/nanos/{}/pin", other.id))
+        .acting_as(&ben)
+        .await
+        .assert_redirect();
+    app.post(format!("/nanos/{}/pin", nano.id))
+        .acting_as(&ben)
+        .await
+        .assert_redirect();
+    app.post(format!("/nanos/{}/pin", nano.id))
+        .acting_as(&ann)
+        .await
+        .assert_redirect();
+
+    // Whoever leaves takes their pins along, of groups too...
+    let member = SpaceMember::query()
+        .filter(SpaceMember::user_id.eq(ben.id) & SpaceMember::space_id.eq(nano.space_id))
+        .first_or_fail()
+        .await?;
+    app.delete(format!("/members/{}", member.id))
+        .acting_as(&ben)
+        .await
+        .assert_redirect();
+    assert_eq!(Pin::query().pluck(Pin::user_id).await?, [ann.id]);
+
+    Ok(())
 }
