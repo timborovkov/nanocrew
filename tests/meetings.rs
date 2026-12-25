@@ -572,3 +572,54 @@ async fn whoever_runs_the_install_chooses_the_service(app: Application) -> larav
 
     Ok(())
 }
+
+#[laravel::test]
+async fn nanos_leave_when_their_person_pauses_them(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    use_service(MeetingService::OwnVexa, VEXA).await?;
+    let record = now(json!({ "status": "active" }));
+    let http = vexa(
+        &record,
+        json!([{ "speaker": "Ada", "text": "Bo brings the cake.", "start": 1, "completed": true }]),
+    );
+    let ai = NanoAgent::fake()
+        .script([join(LINK), Reply::text("On my way.")])
+        // The fake gives this one to the run that's held back, which says nothing of it...
+        .reply("Never said.")
+        .reply("Bo brings the cake, they said.");
+    say(&nano, &user, "Join it").await?;
+    look(&nano).await?;
+
+    app.post("/settings/pause").acting_as(&user).await.assert_redirect();
+    http.assert_sent(|request| {
+        request.method() == "DELETE" && request.url() == format!("{VEXA}/bots/google_meet/abc-defg-hij")
+    });
+    assert_eq!(latest().await?.status, MeetingStatus::Leaving);
+
+    is(
+        &record,
+        json!({ "status": "completed", "completion_reason": "stopped" }),
+    );
+    look(&nano).await?;
+    let held = write_ups(&nano).await?.remove(0);
+    assert!(
+        held.error
+            .is_some_and(|error| error.contains("You paused all your nanos"))
+    );
+
+    // What it heard isn't lost...
+    app.delete("/settings/pause").acting_as(&user).await.assert_redirect();
+    say(&nano, &user, "What was it about?").await?;
+    ai.assert_prompted(|prompt| prompt.text().contains("What was it about?"));
+    assert!(chat(&nano, &user).await?.to_string().contains("they said."));
+    let conversation_id = nano.conversation_id.as_str();
+    let saved: Option<String> = laravel::db::query!(
+        "SELECT GROUP_CONCAT(payload) FROM agent_conversation_messages WHERE conversation_id = {conversation_id}"
+    )
+    .scalar()
+    .await?;
+    assert!(saved.is_some_and(|saved| saved.contains("Bo brings the cake.")));
+
+    Ok(())
+}

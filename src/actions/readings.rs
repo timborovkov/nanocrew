@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use super::devices::{self, Login};
 use super::nano_choices;
+use super::spending;
 use super::voice::{self, VoiceModel};
 use crate::models::{Nano, Person, Purpose, Speaks, UsageRecord, User};
 use crate::services::voice::readings::{Next, Reading, Readings, Sound};
@@ -235,6 +236,16 @@ async fn read(
             None,
         ));
     };
+
+    if let Some(hold) = spending::before_asking(user.into(), None, Some(speaker.provider)).await? {
+        let failure = Failure {
+            reason: hold.reason().into_owned(),
+            in_settings: true,
+        };
+
+        return Ok((Err(failure), None));
+    }
+
     let (access, base) = match speaker.access().await? {
         Ok(access) => access,
         Err(reason) => {
