@@ -5,7 +5,7 @@ use serde::Serialize;
 use super::chatgpt;
 use crate::actions::devices::Login;
 use crate::ai::chosen_model::{self, access};
-use crate::models::{ListedModel, ModelConnection, NanoChoice, Provider, User};
+use crate::models::{ListedModel, ModelConnection, NanoChoice, Provider, User, VoiceChoice};
 use crate::services::addresses::Address;
 use crate::services::providers::{Access, Connected, Refusal};
 
@@ -27,9 +27,9 @@ pub struct ConnectionCard {
 /// The models one connection offers in the picker.
 #[derive(Serialize)]
 pub struct ModelGroup {
-    connection_id: u64,
-    label: String,
-    models: Vec<ListedModel>,
+    pub connection_id: u64,
+    pub label: String,
+    pub models: Vec<ListedModel>,
 }
 
 /// A model someone picked for all of their nanos.
@@ -108,11 +108,15 @@ pub async fn cards(user_id: u64) -> laravel::Result<Vec<ConnectionCard>> {
 }
 
 pub async fn groups(user_id: u64) -> laravel::Result<Vec<ModelGroup>> {
-    let connections = connections(user_id).await?;
+    Ok(group(&connections(user_id).await?))
+}
+
+/// Each connection with the models it was saved with.
+pub fn group(connections: &[ModelConnection]) -> Vec<ModelGroup> {
     let labels: Vec<String> = connections.iter().map(label).collect();
 
-    Ok(connections
-        .into_iter()
+    connections
+        .iter()
         .zip(&labels)
         .map(|(connection, label)| ModelGroup {
             connection_id: connection.id,
@@ -121,12 +125,12 @@ pub async fn groups(user_id: u64) -> laravel::Result<Vec<ModelGroup>> {
                 Some(hint) if labels.iter().filter(|other| *other == label).count() > 1 => format!("{label} ({hint})"),
                 _ => label.clone(),
             },
-            models: connection.models.0,
+            models: connection.models.0.clone(),
         })
-        .collect())
+        .collect()
 }
 
-async fn connections(user_id: u64) -> laravel::Result<Vec<ModelConnection>> {
+pub async fn connections(user_id: u64) -> laravel::Result<Vec<ModelConnection>> {
     ModelConnection::query()
         .filter(ModelConnection::user_id.eq(user_id))
         .order_by(ModelConnection::id.asc())
@@ -319,6 +323,13 @@ async fn forget(connection: ModelConnection) -> laravel::Result<()> {
             .update()
             .model_connection_id(None::<u64>)
             .model_name(None::<String>)
+            .await?;
+
+        // The model stays, so they hear that it's gone instead of someone else listening...
+        VoiceChoice::query()
+            .filter(VoiceChoice::listen_connection_id.eq(connection.id))
+            .update()
+            .listen_connection_id(None::<u64>)
             .await?;
 
         connection.delete().await

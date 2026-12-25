@@ -1,3 +1,4 @@
+import type { VisitOptions } from '@inertiajs/core';
 import { router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
@@ -13,11 +14,24 @@ const SLOW = 150;
 /** How many layouts here do that. A page without one keeps its bar at the top. */
 let layouts = 0;
 
+/** Where the page itself shows what's coming, a bar on top would say it twice. */
+export function visitOptions(
+    href: string,
+    { method = 'get', showProgress = true }: VisitOptions,
+): VisitOptions {
+    // This wins over what the visit asked for, and what loads in the background asks for no bar...
+    return { showProgress: showProgress && (method !== 'get' || !showsWhatComes(href)) };
+}
+
 /** Whether the shape of a page shows while it's on its way. */
-export function showsWhatComes(href: string): boolean {
+function showsWhatComes(href: string): boolean {
+    if (layouts === 0) {
+        return false;
+    }
+
     const path = new URL(href, location.href).pathname;
 
-    return layouts > 0 && path !== location.pathname && path !== '/';
+    return path !== location.pathname && path !== '/';
 }
 
 /** The page that's being opened, so the rest of the screen can already be there. */

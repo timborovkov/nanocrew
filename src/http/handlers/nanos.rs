@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use laravel::http::UploadedFile;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -8,8 +10,8 @@ use laravel::validation::{Sometimes, invalid};
 use super::nano_pictures;
 use crate::actions::devices::Login;
 use crate::actions::nanos::{Edit, Profile};
-use crate::actions::{self, spaces};
-use crate::models::{ApprovalMode, COLOR, Nano, NanoPolicy, Notify, PICTURES, User};
+use crate::actions::{self, page_lists, pages, spaces};
+use crate::models::{self, ApprovalMode, COLOR, Nano, NanoPolicy, Notify, PICTURES, PagePolicy, PageRevision, User};
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
 
@@ -127,6 +129,34 @@ pub struct Place {
     pub around: Option<String>,
     /// The subagent that's open beside the chat.
     pub subagent: Option<u64>,
+    /// The id of what's open beside the chat, if anything is. The rest is as in `pages::Version`.
+    pub artifact: Option<u64>,
+    pub revision: Option<u32>,
+    pub looks: Option<String>,
+    pub touched: Option<String>,
+}
+
+/// What's open beside a nano's chat. Something that's gone, or isn't this nano's, is nothing: the chat still
+/// shows.
+async fn beside(user: &User, nano: &Nano, place: &Beside) -> laravel::Result<Option<(models::Page, PageRevision)>> {
+    let Some(id) = place.artifact else { return Ok(None) };
+    let page = models::Page::find(id).await?.filter(|page| page.nano_id == nano.id);
+    let Some(page) = page else { return Ok(None) };
+
+    if !user.can(PagePolicy::view, &page).await? {
+        return Ok(None);
+    }
+
+    let shown = pages::revision(&page, place.revision.unwrap_or(page.revision)).await?;
+
+    Ok(shown.map(|shown| (page, shown)))
+}
+
+/// The part of a `Place` that says what's open.
+#[derive(Clone, Copy)]
+struct Beside {
+    artifact: Option<u64>,
+    revision: Option<u32>,
 }
 
 pub async fn show(
@@ -153,6 +183,16 @@ pub async fn show(
     )?;
     let (looked_at, scrolled, planned) = (nano.clone(), nano.clone(), nano.clone());
     let (viewer, reader, looker) = (user.clone(), user.clone(), user.clone());
+    let open = Beside {
+        artifact: place.artifact,
+        revision: place.revision,
+    };
+    let (opener, opened_by) = (nano.clone(), user.clone());
+    let (seer, seen_by) = (nano.clone(), user.clone());
+    let (chooser, chosen_by) = (nano.clone(), user.clone());
+    let looks = page_lists::read_looks(place.looks.as_deref());
+    let touched = place.touched.as_deref().map(super::pages::read_touched);
+    let is_part = touched.is_some();
     let memories = actions::memories::cards(actions::memories::own(&nano).await?, &user).await?;
     let memory_fits_shared = actions::memories::fits_shared(&nano).await?;
     let may_delete = user.can(NanoPolicy::delete, &nano).await?;
@@ -177,6 +217,27 @@ pub async fn show(
             routines => inertia::optional(async move || actions::routine_cards::load(&planned, &viewer).await),
             memories => memories,
             pages => actions::pages::list(nano.id, &carded).await?,
+            artifact => inertia::lazy(async move || {
+                Ok::<_, laravel::Error>(match beside(&opened_by, &opener, &open).await? {
+                    Some((page, shown)) => Some(super::pages::open(&opened_by, &page, &shown).await?),
+                    None => None,
+                })
+            }),
+            views => inertia::lazy(async move || {
+                Ok::<_, laravel::Error>(match beside(&seen_by, &seer, &open).await? {
+                    Some((page, shown)) => {
+                        page_lists::views(&page, &shown, &seen_by, &looks, touched.as_deref()).await?
+                    }
+                    None => Vec::new(),
+                })
+            })
+            .when(is_part, |views| views.merge().match_on("block")),
+            options => inertia::optional(async move || {
+                Ok::<_, laravel::Error>(match beside(&chosen_by, &chooser, &open).await? {
+                    Some((page, _)) => page_lists::options(&page).await?,
+                    None => HashMap::new(),
+                })
+            }),
             lists => actions::lists::listed(nano.space_id).await?,
             memoryFitsShared => memory_fits_shared,
             mayDelete => may_delete,

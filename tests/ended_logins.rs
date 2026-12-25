@@ -18,8 +18,8 @@ use app::actions::{chats, groups, imports, invites, members, memories, pages, ru
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, ModelConnection, Nano, NanoChoice, NanoPicture,
-    Pause, PushSubscription, QueuedMessage, Routine, RuleKind, Run, RunStatus, SignIn, Skill, Space, SpaceMember,
-    TelegramAccount, TelegramBot, TelegramCode, ToolRule, Trigger, User,
+    Pause, Provider, PushSubscription, QueuedMessage, Routine, RuleKind, Run, RunStatus, SignIn, Skill, Space,
+    SpaceMember, TelegramAccount, TelegramBot, TelegramCode, ToolRule, Trigger, User,
 };
 use app::services::imports::{File, Source};
 use app::services::runner::Runner;
@@ -642,6 +642,11 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
             .for_(ModelConnection::user, &user)
             .create()
             .await?;
+        let listens = ModelConnection::factory()
+            .for_(ModelConnection::user, &user)
+            .state(|made, _| made.provider(Provider::OpenAi))
+            .create()
+            .await?;
         let mut notes = McpServer::factory().for_(McpServer::user, &user).create().await?;
         update!(notes {
             address: server.address(),
@@ -695,6 +700,13 @@ async fn no_key_or_link_is_made_for_someone_who_is_logged_out_meanwhile() -> lar
                 format!("/settings/models/{}", model.id),
                 json!({ "key": "sk-ant-other" }),
             ),
+            (
+                "PUT",
+                "/settings/voice/model".to_owned(),
+                json!({ "connection_id": listens.id, "model": "gpt-transcribe" }),
+            ),
+            ("PATCH", "/settings/voice".to_owned(), json!({ "listens": "model" })),
+            ("PATCH", "/settings/voice".to_owned(), json!({ "sends_at_once": true })),
             (
                 "POST",
                 "/settings/connections".to_owned(),

@@ -3,6 +3,7 @@ import { PlusIcon, SquareIcon } from 'lucide-react';
 import { useId, useRef } from 'react';
 import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 
+import { DictationLine, DictationStatus, MicButton } from '@/components/chat/Dictation';
 import MentionList from '@/components/chat/MentionList';
 import Picks from '@/components/chat/Picks';
 import ReplyChip from '@/components/chat/ReplyChip';
@@ -14,6 +15,7 @@ import { useMention } from '@/lib/mention-box';
 import type { Choice } from '@/lib/mentions';
 import { MAX_TEXT, MESSAGE_BOX } from '@/lib/message';
 import type { MessageForm } from '@/lib/message';
+import { useSpeaking } from '@/lib/speaking';
 import { cn } from '@/lib/utils';
 
 interface Props {
@@ -42,9 +44,10 @@ export default function Composer({
     canQueue,
     nanos,
     note,
-    message,
+    message: written,
     box,
 }: Props) {
+    const { message, ...speaking } = useSpeaking(chat, name, written, box);
     const { text, picks, answers, sending, problem, write, add, remove, reply, send } = message;
     const label = `Message ${name}`;
     const mention = useMention(message, nanos ?? [], box);
@@ -65,6 +68,7 @@ export default function Composer({
             }}
         >
             <Problem text={problem} className="mb-2" />
+            <DictationStatus {...speaking} />
             <p role="status" className="sr-only">
                 {sending && `Sending ${sending}`}
             </p>
@@ -87,6 +91,7 @@ export default function Composer({
                         }}
                     />
                 )}
+                <DictationLine {...speaking} />
                 {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
                 <div className={cn('flex items-end gap-1', canQueue && 'max-sm:flex-wrap')}>
                     {!nanos && <FileButton onFiles={add} />}
@@ -105,7 +110,6 @@ export default function Composer({
                         onSelect={mention.onSelect}
                         onBlur={mention.close}
                         onKeyDown={(event) => {
-                            // Escape closes a list before it gives up the reply...
                             if (mention.onKeyDown(event) || skills.onKey(event)) {
                                 return;
                             }
@@ -113,7 +117,7 @@ export default function Composer({
                             if (isSend(event)) {
                                 event.preventDefault();
                                 send({ queued: canQueue && (event.ctrlKey || event.metaKey) });
-                            } else if (answers && isCancel(event)) {
+                            } else if (answers && !speaking.isListening && isCancel(event)) {
                                 event.preventDefault();
                                 reply(undefined);
                             }
@@ -133,6 +137,7 @@ export default function Composer({
                         )}
                     />
                     <div className="ml-auto flex gap-1">
+                        <MicButton {...speaking} />
                         {working && (
                             // On a phone it makes room for the words beside it...
                             <div className={cn(canQueue && !message.isEmpty && 'max-sm:hidden')}>

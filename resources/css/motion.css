@@ -130,7 +130,7 @@
 
             @media (width >= 64rem) {
                 translate: none;
-                margin-right: -24rem;
+                margin-right: calc(-1 * var(--side));
             }
         }
     }

@@ -286,10 +286,10 @@ async fn other_nanos_read_a_page_but_only_its_own_changes_it(app: Application) -
     let listed = call(&colleague, "list_pages", json!({})).await?;
     assert_eq!(listed["pages"][0]["made_by"], nano.name.as_str());
     let refused = call(&colleague, "change_page", edit.clone()).await?.to_string();
-    assert!(refused.contains("only change your own pages"), "{refused}");
+    assert!(refused.contains("only change what you made"), "{refused}");
 
     let hidden = call(&stranger, "look_at_page", look).await?.to_string();
-    assert!(hidden.contains("no page with that id"), "{hidden}");
+    assert!(hidden.contains("nothing with that id"), "{hidden}");
     assert_eq!(call(&stranger, "list_pages", json!({})).await?["pages"], json!([]));
     call(&stranger, "change_page", edit).await?;
 
@@ -589,7 +589,9 @@ async fn a_link_shows_the_page_and_nothing_else(app: Application) -> laravel::Re
 
         assert_eq!(
             names,
-            ["appName", "blocks", "errors", "head", "savedAt", "title"],
+            [
+                "appName", "blocks", "drawing", "errors", "head", "kind", "language", "savedAt", "source", "title"
+            ],
             "{props}"
         );
         let app_name = props["appName"].as_str().expect("a name");
@@ -630,7 +632,7 @@ async fn a_shared_page_runs_and_loads_nothing_from_elsewhere(app: Application) -
         policy,
         format!(
             "default-src 'none'; script-src 'nonce-{nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; \
-             img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
+             img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
              frame-ancestors 'none'"
         )
     );
@@ -1320,7 +1322,7 @@ async fn nanos_only_find_the_pages_of_their_own_space(app: Application) -> larav
     // Ann is in both, but whoever else is in the house reads what this nano says...
     assert_eq!(call(&nano, "list_pages", json!({})).await?, json!({ "pages": [] }));
     let refused = call(&nano, "look_at_page", json!({ "id": made["page"] })).await?;
-    assert!(refused.to_string().contains("no page with that id"), "{refused}");
+    assert!(refused.to_string().contains("nothing with that id"), "{refused}");
 
     Ok(())
 }
@@ -1373,7 +1375,7 @@ async fn a_nano_reads_the_same_pages_whoever_it_works_for(app: Application) -> l
 
         for page in &private {
             let hidden = seen("look_at_page", json!({ "id": page.id })).await?.to_string();
-            assert!(hidden.contains("no page with that id"), "{hidden}");
+            assert!(hidden.contains("nothing with that id"), "{hidden}");
         }
     }
 

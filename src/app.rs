@@ -15,7 +15,7 @@ use crate::actions::{
 use crate::config::services::{Proxies, TrustedProxies};
 use crate::http::middleware::{
     HandleInertiaRequests, encrypt_history, guard_shared_pages, keep_built_files, keep_new_cookies, know_device,
-    refuse_nanos_browser,
+    limit_permissions, refuse_nanos_browser,
 };
 use crate::models::User;
 use crate::routes;
@@ -166,6 +166,7 @@ pub fn configure() -> ApplicationBuilder {
             middleware.web(|web| {
                 web.prepend(keep_new_cookies);
                 web.prepend(refuse_nanos_browser);
+                web.append(limit_permissions);
                 web.append(guard_shared_pages);
                 web.append(know_device);
                 web.append(inertia::middleware(HandleInertiaRequests));

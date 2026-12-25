@@ -9,11 +9,11 @@ Everyone has a space of their own, with its nanos, groups, chats and memory. In 
 - What someone writes goes to the AI provider of whoever the nano works for next.
 - Memory is per space. What a nano saves for one person, it also sees when it works for the others, marked as someone else's.
 
-Whoever leaves a space loses all of this. A page's public link still works for them, until someone turns it off.
+Whoever leaves a space loses all of this. An artifact's public link still works for them, until someone turns it off.
 
-## Pages
+## Artifacts
 
-A nano can't share a page, only people can. In a shared space, that's whoever hired the nano and the space's owners. The link shows the version you shared, until you share another one or choose to keep it up to date. Then whatever the nano saves is public at once, before you see it. Anyone who gets the link can read the page, so turn it off when you're done.
+A nano can't share an artifact, only people can. In a shared space, that's whoever hired the nano and the space's owners. The link shows the version you shared, until you share another one or choose to keep it up to date. Then whatever the nano saves is public at once, before you see it. Anyone who gets the link can read it, so turn it off when you're done.
 
 Lists on a page, such as a customer list, are only for people in its space. Someone with the link sees that there is one, and nothing of what's in it.
 

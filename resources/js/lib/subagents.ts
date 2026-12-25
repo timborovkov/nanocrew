@@ -64,9 +64,9 @@ export function subagentAddress(url: string, id?: number): string {
     return id === undefined ? chat : `${chat}?subagent=${id}`;
 }
 
-/** Only the panel's part of the page loads, and the chat stays where it is. */
+/** Only the panel's part of the page loads, and the chat stays where it is. It takes the place of an artifact. */
 export const BESIDE = {
-    only: ['subagent'],
+    only: ['subagent', 'artifact', 'views'],
     async: true,
     preserveScroll: true,
     preserveState: true,

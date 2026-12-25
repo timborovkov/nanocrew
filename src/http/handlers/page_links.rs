@@ -2,7 +2,7 @@ use laravel::inertia::{self, Page as View, props};
 use laravel::prelude::*;
 use laravel::session::Session;
 
-use super::pages::serve;
+use super::pages::{drawing, serve};
 use crate::actions::devices::Login;
 use crate::actions::page_links::{self, Shared};
 use crate::models::{Page, PagePolicy, User};
@@ -34,13 +34,22 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, page: Page) -> la
 /// The page, for whoever has the link. What isn't in here doesn't reach them: not who made it, nor
 /// whether there are other versions.
 pub async fn show(Params(key): Params<String>) -> laravel::Result<View> {
-    let Shared { title, revision } = page_links::open(&key).await?;
+    let Shared {
+        title,
+        kind,
+        language,
+        revision,
+    } = page_links::open(&key).await?;
 
     Ok(inertia::render(
         "Pages/Shared",
         props! {
             title => title,
+            kind => kind,
+            language => language,
+            drawing => drawing(kind, &revision),
             blocks => revision.blocks.0,
+            source => revision.source,
             savedAt => revision.created_at,
         },
     ))

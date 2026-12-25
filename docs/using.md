@@ -6,6 +6,7 @@
 
 - Send messages while a nano works, and it reads them at its next step. Or stop it. You can go on chatting while it waits for your OK.
 - Or queue a message, with Queue or Ctrl+Enter (⌘+Enter on a Mac). It gets a turn of its own when the work is done, in a group once everyone is done. Until then you can edit, move or delete it, or send it after all, and only you see it. After a stop or a problem, the queue waits until you press Resume. Up to 20 can wait in each chat.
+- [Speak a message](voice.md) instead of typing it.
 - Reply to an earlier message, yours or a nano's.
 - Send files. They go into the nano's workspace, and the model sees images.
 - Each thing a nano did is one line. Open it for every step.
@@ -47,14 +48,19 @@ Browse, preview, upload, download and delete the files on a nano's computer, or 
 
 Give a nano work to do by itself, on up to five schedules each, or [when another app calls](routines.md). Set it up yourself, or ask in the chat.
 
-## Pages
+## Artifacts
+
+Everything a nano makes for you to look at is an artifact. It opens beside the chat, and the Artifacts panel has all of them.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/page-dark.webp"><img src="images/page-light.webp" alt="The page Costs in November, with a chart by month, what was spent and what’s still to pay." width="480"></picture>
 
-- Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version, print one, or [share it with a link](sharing.md#pages) that you can turn off.
+- Nanos write documents and code, and make drawings. Copy one, download it, or ask for a change. Code only shows, and doesn't run. A drawing that may slow the page down waits until you press **Show it**.
+- Pages are for figures and lists. Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version of any artifact, print it, or [share it with a link](sharing.md#artifacts) that you can turn off.
 - Ask for an expense tracker, a small CRM or a trip planner, and a nano makes a page you work in: add, change and search records, move cards on a board, and see totals that keep up. Everyone in the space sees a change at once. What was deleted can come back for 30 days. Lists go out and in as CSV files.
 
 ## Tasks
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/tasks-dark.webp"><img src="images/tasks-light.webp" alt="The board of Halden Coffee, with the columns To do, Doing, Review and Done. Each card says what to do and who does it, and some have a date." width="980"></picture>
 
 - Everyone in a space works from one board, under Tasks. Write a title in a column, and add a description, a priority, a date and who does it when you need them.
 - Drag a card to another column, with a finger after a long press, or use the menu on the card. You can also look at all of them as a table.
