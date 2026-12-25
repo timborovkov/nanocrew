@@ -1,10 +1,12 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, group_chats, groups, members, message_queue, runs};
 use app::ai::NanoAgent;
 use app::models::{
-    ChatId, Exchange, Group, Nano, Pause, QueuedMessage, Run, RunStatus, SpaceMember, Subagent, Trigger, Upload, User,
+    ChatId, Exchange, Group, GroupMessage, Nano, Pause, QueuedMessage, Run, RunStatus, SpaceMember, Subagent, Trigger,
+    Upload, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -855,15 +857,22 @@ async fn start_subagent(nano: &Nano, group: Option<u64>, sandbox: &Sandbox) -> l
     .await?;
     runs::start(nano).await?;
 
+    commands(sandbox, 1).await;
+
+    Ok(run)
+}
+
+/// Wait until so many commands have started.
+async fn commands(sandbox: &Sandbox, count: usize) {
     for _ in 0..6000 {
-        if !sandbox.commands().is_empty() {
-            return Ok(run);
+        if sandbox.commands().len() >= count {
+            return;
         }
 
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    panic!("the subagent never started");
+    panic!("only {} commands started", sandbox.commands().len());
 }
 
 /// Wait until every message with these words has its answer.
@@ -983,6 +992,13 @@ impl Crew {
             .assert_redirect();
     }
 
+    /// Whose question their next message would answer.
+    async fn asking(&self) -> laravel::Result<Option<u64>> {
+        let chat = serde_json::to_value(group_chats::load(&self.group, &self.user).await?)?;
+
+        Ok(chat["asking"].as_u64())
+    }
+
     async fn queue(&self) -> laravel::Result<Value> {
         Ok(serde_json::to_value(group_chats::load(&self.group, &self.user).await?)?["queue"].clone())
     }
@@ -1028,6 +1044,86 @@ async fn a_group_takes_the_next_message_when_everyone_is_done(app: Application) 
     assert_eq!(texts(&crew.queue().await?), Vec::<String>::new());
     let asked = Run::query().order_by(Run::id.asc()).pluck(Run::nano_id).await?;
     assert_eq!(asked, [crew.scout.id, crew.pip.id, crew.scout.id]);
+
+    Ok(())
+}
+
+/// Who got a message in the group.
+async fn recipients(text: &str) -> laravel::Result<HashSet<u64>> {
+    let message = GroupMessage::query()
+        .filter(GroupMessage::text.eq(text))
+        .first_or_fail()
+        .await?;
+
+    Ok(message.recipients.0.into_iter().collect())
+}
+
+#[laravel::test]
+async fn a_message_for_everyone_is_no_answer_to_a_later_question(app: Application) -> laravel::Result<()> {
+    let crew = crew().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake()
+        .script([lists_files(), Reply::text("Shall I go on?")])
+        .script([lists_files(), Reply::text("Which one?")])
+        .reply_with(|_| "Done.".to_owned());
+
+    crew.say(&app, "Begin", false).await;
+    commands(&sandbox, 2).await;
+    crew.say(&app, "To everyone, next", true).await;
+    sandbox.finish_command();
+    // One after the other, because it can't remember to finish two...
+    while !statuses().await?.contains(&RunStatus::Completed) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    sandbox.finish_command();
+    answered(&["To everyone, next"]).await?;
+    settle().await?;
+
+    assert_eq!(
+        recipients("To everyone, next").await?,
+        HashSet::from([crew.pip.id, crew.scout.id])
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_answer_goes_to_whoever_had_asked(app: Application) -> laravel::Result<()> {
+    let crew = crew().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let _fake = NanoAgent::fake()
+        .script([Reply::text("Which one?")])
+        .script([lists_files(), Reply::text("Shall I go on?")])
+        .reply_with(|_| "Done.".to_owned());
+
+    crew.say(&app, "Begin", false).await;
+    commands(&sandbox, 1).await;
+    let mut asker = None;
+
+    for _ in 0..6000 {
+        asker = crew.asking().await?;
+
+        if asker.is_some() {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // One has asked, and the other asks something too before this goes...
+    let asker = asker.expect("a question");
+    crew.say(&app, "The blue one", true).await;
+    assert_eq!(crew.asking().await?, None);
+    crew.say(&app, "And then rest", true).await;
+    sandbox.finish_command();
+    answered(&["The blue one", "And then rest"]).await?;
+    settle().await?;
+
+    assert_eq!(recipients("The blue one").await?, HashSet::from([asker]));
+    assert_eq!(
+        recipients("And then rest").await?,
+        HashSet::from([crew.pip.id, crew.scout.id])
+    );
 
     Ok(())
 }

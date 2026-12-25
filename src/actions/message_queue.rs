@@ -14,7 +14,7 @@ use crate::actions::groups::Refusal;
 use crate::actions::replies::{self, Quote};
 use crate::actions::runs::Work;
 use crate::actions::{delegation, groups, routine_runs, runs, spaces, uploads};
-use crate::models::{ChatId, Group, Nano, Pause, Person, QueuedMessage, Run, RunStatus, Trigger};
+use crate::models::{ChatId, Group, GroupMessage, Nano, Pause, Person, QueuedMessage, Run, RunStatus, Trigger};
 use crate::services::feed::Feed;
 
 /// How many messages one person can queue in a chat.
@@ -128,6 +128,11 @@ pub async fn add(chat: ChatId, person: impl Into<Person>, words: &Words<'_>) -> 
             ChatId::Group(id) => (None, Some(id)),
             ChatId::Subagent(_) => (None, None),
         };
+        // Settled now, because a nano may ask something else before this goes...
+        let question = match chat {
+            ChatId::Group(id) => groups::asking(&Group::find_or_fail(id).await?, person).await?,
+            _ => None,
+        };
         let last = queued.last();
 
         create!(QueuedMessage {
@@ -138,6 +143,7 @@ pub async fn add(chat: ChatId, person: impl Into<Person>, words: &Words<'_>) -> 
             files: kept.clone(),
             mentions: words.mentions.to_vec(),
             reply_to: words.reply_to.map(ToOwned::to_owned),
+            question_id: question.map(|question| question.id),
             position: last.map_or(0, |message| message.position + 1),
             paused: last.and_then(|message| message.paused),
         })
@@ -424,7 +430,13 @@ async fn take(message: &QueuedMessage) -> laravel::Result<Result<Sent, Refusal>>
         Some(ChatId::Group(id)) => {
             let group = Group::find_or_fail(id).await?;
 
-            match groups::say(&group, person, &message.text, &message.mentions.0).await? {
+            let question = match message.question_id {
+                Some(id) => GroupMessage::find(id).await?,
+                None => None,
+            };
+            let asked_by = question.and_then(|question| question.nano_id);
+
+            match groups::say(&group, person, &message.text, &message.mentions.0, asked_by).await? {
                 Ok(nanos) => nanos,
                 Err(refusal) => return Ok(Err(refusal)),
             }
@@ -489,6 +501,15 @@ async fn is_busy(chat: ChatId, person: Person) -> laravel::Result<bool> {
     }
 
     Ok(false)
+}
+
+/// Whether what this person queued has an answer to a question in a group.
+pub async fn has_answer(person: Person, question_id: u64) -> laravel::Result<bool> {
+    QueuedMessage::query()
+        .filter(QueuedMessage::user_id.eq(person.id()))
+        .filter(QueuedMessage::question_id.eq(question_id))
+        .exists()
+        .await
 }
 
 /// Everything queued in a chat, each person's in the order it goes.

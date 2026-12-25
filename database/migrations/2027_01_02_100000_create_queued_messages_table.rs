@@ -11,6 +11,11 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.json("files");
             table.json("mentions");
             table.string("reply_to").nullable();
+            table
+                .foreign_id("question_id")
+                .nullable()
+                .references("group_messages")
+                .null_on_delete();
             table.integer("position");
             table.string("paused").nullable();
             table.timestamps();

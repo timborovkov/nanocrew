@@ -185,7 +185,9 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
         members: seated,
         teamwork: Teamwork::load(&nanos.iter().collect::<Vec<_>>(), Some(group.id), exchange_ids, viewer).await?,
         subagents: subagents::shown(calls, nano_ids, Some(group.id), viewer).await?,
-        asking: groups::asking(group, viewer).await?,
+        asking: groups::asking(group, viewer)
+            .await?
+            .and_then(|question| question.nano_id),
         quiet,
         pass: PASS,
         queue,

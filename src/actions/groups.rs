@@ -498,7 +498,13 @@ pub async fn post(
     text: &str,
     picked: &[u64],
 ) -> laravel::Result<Result<(), Refusal>> {
-    let started = db::transaction(async |_tx| say(group, person.into(), text, picked).await).await?;
+    let started = db::transaction(async |_tx| {
+        let person = person.into();
+        let asked_by = asking(group, person).await?.and_then(|question| question.nano_id);
+
+        say(group, person, text, picked, asked_by).await
+    })
+    .await?;
 
     match started {
         Ok(nanos) => {
@@ -512,12 +518,14 @@ pub async fn post(
     }
 }
 
-/// The part of `post` that belongs in a transaction. Call `runs::start` for each of these nanos after it.
+/// The part of `post` that belongs in a transaction. `asked_by` is the nano whose question this may answer.
+/// Call `runs::start` for each of these nanos after it.
 pub async fn say(
     group: &Group,
     person: Person,
     text: &str,
     picked: &[u64],
+    asked_by: Option<u64>,
 ) -> laravel::Result<Result<Vec<Nano>, Refusal>> {
     let nanos: Vec<Nano> = members(group).await?.into_iter().map(|(_, nano)| nano).collect();
     let names: Vec<_> = nanos.iter().map(|nano| (nano.id, nano.name.clone())).collect();
@@ -525,10 +533,12 @@ pub async fn say(
     let (wanted, may_pass) = match mentions::read(text, picked, &names) {
         Addressed::Named(ids) => (ids, false),
         Addressed::Everyone => (nanos.iter().map(|nano| nano.id).collect(), false),
-        Addressed::Open => match asking(group, person).await? {
-            Some(id) => (vec![id], false),
-            None => (nanos.iter().map(|nano| nano.id).collect(), true),
-        },
+        Addressed::Open => {
+            match asked_by.filter(|id| nanos.iter().any(|nano| nano.id == *id && nano.archived_at.is_none())) {
+                Some(id) => (vec![id], false),
+                None => (nanos.iter().map(|nano| nano.id).collect(), true),
+            }
+        }
     };
     let present = |nano: &&Nano| wanted.contains(&nano.id) && nano.archived_at.is_none();
     let recipients: Vec<Nano> = nanos.iter().filter(present).cloned().collect();
@@ -572,8 +582,8 @@ pub async fn say(
     Ok(Ok(recipients))
 }
 
-/// The nano that asked this person something last, if that's still waiting for an answer.
-pub async fn asking(group: &Group, person: Person) -> laravel::Result<Option<u64>> {
+/// The last question a nano asked this person, if that's still waiting for an answer.
+pub async fn asking(group: &Group, person: Person) -> laravel::Result<Option<GroupMessage>> {
     let seated: Vec<u64> = members(group)
         .await?
         .into_iter()
@@ -605,7 +615,12 @@ pub async fn asking(group: &Group, person: Person) -> laravel::Result<Option<u64
         };
 
         if mentions::asks(&message.text) {
-            return Ok(Some(nano_id));
+            // Their answer may be written already, and wait for its turn...
+            return Ok(if message_queue::has_answer(person, message.id).await? {
+                None
+            } else {
+                Some(message)
+            });
         }
 
         heard.push(nano_id);
