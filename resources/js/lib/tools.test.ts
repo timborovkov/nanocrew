@@ -392,6 +392,20 @@ describe('describeTool', () => {
             output: 'They keep.\n…',
             sources: [{ title: 'Oats', address: 'https://a.test/oats' }],
         });
+
+        const passages = [
+            { from: 0, text: 'They keep' },
+            { from: 900, text: 'keep\u202E' },
+        ];
+        const looked = { address: 'https://a.test/oats', title: 'Oats', passages, more: true };
+        expect(
+            describeTool(
+                use('fetch_page', { address: 'https://a.test/o', find: 'keep' }, { page: looked }),
+            ),
+        ).toMatchObject({
+            title: 'Look for “keep” on https://a.test/o',
+            output: 'They keep\n…\nkeep⟨U+202E⟩\n…',
+        });
     });
 
     test('copes with arguments and results of the wrong shape', () => {

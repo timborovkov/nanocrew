@@ -28,7 +28,8 @@ pub async fn web_search(
     Ok(answer)
 }
 
-/// Read a page on the web as text, without your browser. It can't run scripts or sign in.
+/// Read a page on the web as text, without your browser. It can't run scripts or sign in. To get around
+/// a site, try its /llms.txt: many list their pages for you there.
 #[ai::tool(sequential)]
 pub async fn fetch_page(
     agent: &NanoAgent,
@@ -38,8 +39,18 @@ pub async fn fetch_page(
     address: String,
     /// To read on in a long page, the number that came as next. Leave it out otherwise.
     from: Option<u32>,
+    /// Words to look for on the page. You get only the passages with them, each with the number to read
+    /// on from. Use it in a long page, instead of reading all of it. Leave it out otherwise.
+    #[validate(max_length = 200)]
+    find: Option<String>,
 ) -> laravel::Result<Value> {
     agent.check(&call, "fetch_page", json!({ "address": address })).await?;
+
+    if let Some(words) = find.filter(|words| !words.trim().is_empty()) {
+        let found = web_pages::find(&agent.gate, &address, &words).await?;
+
+        return Ok(json!({ "warning": UNTRUSTED, "page": found }));
+    }
 
     let page = web_pages::read(&agent.gate, &address, from.unwrap_or(0) as usize).await?;
 

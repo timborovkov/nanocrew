@@ -1440,7 +1440,7 @@ async fn auto_reviews_the_pages_an_offline_nano_reads(app: Application) -> larav
 
     for (answer, sent) in [(PASS, 1), (ASK, 0)] {
         let (_, nano) = nano(ApprovalMode::Auto).await?;
-        let http = laravel::http::client::fake();
+        let http = laravel::http::client::fake().with("oats.test", "They keep.");
         let _fake = ai::fake()
             .script::<NanoAgent>([Reply::call("fetch_page", json!({ "address": "https://oats.test/" }))])
             .script::<Reviewer>([Reply::text(answer)])

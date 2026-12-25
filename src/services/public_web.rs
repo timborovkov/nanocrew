@@ -1,3 +1,6 @@
+use std::io::Read;
+
+use flate2::read::MultiGzDecoder;
 use laravel::http::client;
 use laravel::stream::StreamExt;
 
@@ -58,7 +61,8 @@ pub async fn download(
         let (name, value) = address.guard();
         let mut request = client::get(&address.url)
             .header(name, value)
-            .header("accept", wanted.accept);
+            .header("accept", wanted.accept)
+            .header("accept-encoding", "gzip");
 
         if let Some(agent) = &wanted.user_agent {
             request = request.header("user-agent", agent.as_str());
@@ -69,6 +73,10 @@ pub async fn download(
         match response.status().as_u16() {
             200 => {
                 let media_type = response.header("content-type").map(str::to_owned);
+                // Some pack it whether they're asked to or not...
+                let is_packed = response
+                    .header("content-encoding")
+                    .is_some_and(|encoding| encoding.eq_ignore_ascii_case("gzip"));
                 let mut chunks = response.chunks();
                 let mut bytes = Vec::new();
 
@@ -78,6 +86,10 @@ pub async fn download(
                     if bytes.len() > wanted.max_bytes {
                         return Err(Failure::Other(wanted.too_large));
                     }
+                }
+
+                if is_packed {
+                    bytes = unpack(&bytes, wanted)?;
                 }
 
                 return Ok(Download {
@@ -99,6 +111,22 @@ pub async fn download(
     }
 
     Err(Failure::Other("That address keeps sending us on to another one."))
+}
+
+fn unpack(packed: &[u8], wanted: &Wanted) -> Result<Vec<u8>, Failure> {
+    let mut bytes = Vec::new();
+
+    // A few bytes can stand for very many...
+    MultiGzDecoder::new(packed)
+        .take(wanted.max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failure::Other("That site sent something broken."))?;
+
+    if bytes.len() > wanted.max_bytes {
+        return Err(Failure::Other(wanted.too_large));
+    }
+
+    Ok(bytes)
 }
 
 /// Where a redirect leads, which may be written as only a path.
