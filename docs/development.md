@@ -76,3 +76,19 @@ It needs Chrome, or another browser built on it whose path is in `BUN_CHROME_PAT
 [AGENTS.md](../AGENTS.md) has the rules every change keeps to, for people and for coding agents. [How it works inside](architecture.md) explains them, and [DESIGN.md](../DESIGN.md) how screens look. [CONTRIBUTING.md](../CONTRIBUTING.md) says how to send a change.
 
 Nanocrew is built with [Laravel for Rust](https://github.com/laravel/rust), and its docs for the version we use come with the source of the `laravel-rust` crate.
+
+## Compare models on a computer
+
+`tests/compare.rs` gives a model sixteen tasks in a nano's browser and on its desktop, such as filling in a form, picking a date, sorting by dragging and correcting a spreadsheet. A task counts as done by what the test site received or what's in the file, not by what the nano says.
+
+This costs money with a paid model, so it does nothing without a model and a budget in dollars. No new step starts once the budget is used up, but the one under way can go a little over it.
+
+```sh
+docker build --target desktop --tag nanocrew-desktop docker/computer
+docker network create --internal nanocrew-compare
+TEST_PROVIDER=anthropic TEST_MODEL=… TEST_KEY=… TEST_BUDGET=5 \
+    cargo test --test compare -- --ignored --nocapture
+```
+
+- `TEST_PROVIDER` is `anthropic`, `open_ai`, `open_router`, `gemini`, `xai` or `compatible`. The last one also needs the server's address in `TEST_ADDRESS`.
+- `TEST_TASKS=form,date` runs only those tasks.
