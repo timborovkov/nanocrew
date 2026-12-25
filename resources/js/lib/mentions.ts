@@ -78,10 +78,14 @@ export function typedMention(text: string, cursor: number): Typed | undefined {
     return query.includes('\n') || query.length > MAX_NAME ? undefined : { at, query };
 }
 
-/** Who that can become. Nobody, once it's been typed in full and there's more text after it. */
+/**
+ * Who that can become. Nobody, once it's been typed in full and there's more text after it. Only a
+ * group has an everyone.
+ */
 export function choicesFor(
     typed: Typed | undefined,
     nanos: NonNullable<Choice['nano']>[],
+    isGroup: boolean,
 ): Choice[] {
     if (!typed) {
         return [];
@@ -90,7 +94,7 @@ export function choicesFor(
     const query = typed.query.toLowerCase();
     const named = nanos.map((nano) => ({ name: nano.name, nano }));
 
-    return [...named, { name: 'everyone' }].filter(({ name }) =>
+    return [...named, ...(isGroup ? [{ name: 'everyone' }] : [])].filter(({ name }) =>
         name.toLowerCase().startsWith(query),
     );
 }
