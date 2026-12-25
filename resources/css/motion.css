@@ -117,6 +117,24 @@
             opacity 150ms;
     }
 
+    /*
+     * The list of nanos, folded to the left. What stays of it is the space beside the page's sheet. Nobody
+     * can reach the rest, but it's there until it has moved out, and at once when it comes back.
+     */
+    .sidebar {
+        @variant md {
+            transition: margin 360ms var(--glide);
+
+            &[data-folded] {
+                margin-left: -17.5rem;
+                visibility: hidden;
+                transition:
+                    margin 360ms var(--glide),
+                    visibility 0s 360ms;
+            }
+        }
+    }
+
     /* A panel beside a chat comes from its side. Below 1024 px it covers the chat. */
     .side-panel {
         transition:

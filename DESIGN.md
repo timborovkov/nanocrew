@@ -142,7 +142,7 @@ When the words of a link name another site than the one it goes to, that one fol
 
 The chat's column is 800 px wide at most, as wide as the message box, so what's left and right belongs together and lines stay readable. Your messages are on the right in a soft bubble of the nano's colour. Only people have bubbles.
 
-What a nano says stands on the page itself, beside its face, whether it's a line or a long answer. In bubbles, an answer was a pile of boxes, each with another width. `lib/passages.ts` cuts it into passages, so each can move into its place. What people can do with an answer is in the space below it. With a finger it's one button with three dots, for everyone's messages in the same place: on the right, just below. On a phone there's no room for the face, except above a turn in a group.
+What a nano says stands on the page itself, beside its face, whether it's a line or a long answer. In bubbles, an answer was a pile of boxes, each with another width. `lib/passages.ts` cuts it into passages, so each can move into its place. What people can do with an answer is in the space below it, on the left where its words begin, and that space is always high enough for it. A finger rests on a message instead, whoever wrote it, and gets the same in a menu (`MessageMenu`), as in other apps for chats. So no buttons show there, except to pause and stop what's read aloud. On a phone there's no room for the face, except above a turn in a group.
 
 A call that waits for an OK and the question about it are one card (`data-asks`). What another nano said has a line on its left, like a quote.
 
@@ -175,6 +175,8 @@ Build for 1280 px and 390 px, and look at both. Nothing may scroll sideways but 
 | `SettingsLayout` | The tabs in groups, beside one column of at most 576 px                                     | The tabs are a page of their own, and lead back to it |
 | `PageLayout`     | One thing over the whole screen, like a page, maybe with its nano's chat beside it          | Only that one thing, with a way back                  |
 
+From 768 px the sidebar folds away, with the button in its top corner. While it's folded, the same button is at the start of each page's bar (`ShowSidebar`, in `PageHeader`), so a page without that bar needs it too. The browser remembers it.
+
 In the sidebar, what someone pinned is on top, with a little space below it instead of a title. The pin is under the time of its row. From six chats on there's a search, because a field above three rows would only be in the way.
 
 The settings' groups say who something counts for: you, your nanos, the space or the whole install. Something new goes on a page that's there, or beside one as a section, which is chosen above the column. Only what fits in none gets a tab.
@@ -183,7 +185,7 @@ A wide panel (`SidePanel` with `wide`) is for something to read or work on, like
 
 The app also runs in a window of its own, up to the edges of a phone. What reaches an edge uses `app-bar`, `app-cover` or the `--safe-*` values, which keep clear of a notch and the bar at the bottom. What fills the screen uses `--visible`, which leaves out the keyboard. A line about the app itself goes in `AppNotice`, above everything, and never covers a page.
 
-On a touch screen, everything to press is at least 40 px high (`pointer-coarse:`). What only shows under a mouse pointer has to be there without one, too.
+On a touch screen, everything to press is at least 40 px high (`pointer-coarse:`). What only shows under a mouse pointer has to be there without one, too, or in a menu after a long press, which also needs a button for screen readers.
 
 ## How texts sound
 

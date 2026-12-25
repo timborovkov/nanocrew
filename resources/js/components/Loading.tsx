@@ -1,4 +1,5 @@
 import Face from '@/components/Face';
+import { ShowSidebar } from '@/components/SidebarButton';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Look } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -24,6 +25,7 @@ export default function Loading({ path, nano }: Props) {
                     !isChat && 'border-b',
                 )}
             >
+                <ShowSidebar className="-ml-2" />
                 {nano ? (
                     <>
                         <Face nano={nano} className="size-8" />
