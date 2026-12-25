@@ -12,6 +12,7 @@ import SendButtons from '@/components/chat/SendButtons';
 import SkillPicker, { SlashButton, useSkillPicker } from '@/components/chat/SkillPicker';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
+import { NOT_HERE } from '@/lib/commands';
 import type { Command } from '@/lib/commands';
 import { useMention } from '@/lib/mention-box';
 import type { Choice } from '@/lib/mentions';
@@ -30,7 +31,7 @@ interface Props {
     canQueue: boolean;
     /** Buttons beside the one for files. */
     tools?: ReactNode;
-    /** What this chat can do when it's picked with `/`, besides what every chat can. */
+    /** What a nano's main chat can do when it's picked with `/`, besides what every chat can. */
     commands?: Command[];
     /** The nanos that can be mentioned. A chat with one has nobody to pick. */
     nanos?: NonNullable<Choice['nano']>[];
@@ -51,7 +52,7 @@ export default function Composer({
     working,
     canQueue,
     tools,
-    commands = [],
+    commands = NOT_HERE,
     nanos,
     note,
     onTalk,
@@ -66,7 +67,8 @@ export default function Composer({
     const chipId = useId();
 
     function send(options?: { queued: boolean }) {
-        if (!skills.runWritten()) {
+        // What they're saying may still belong to it...
+        if (!speaking.isListening && !skills.runWritten()) {
             message.send(options);
         }
     }
