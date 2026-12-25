@@ -10,16 +10,31 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::sleep;
 
+use super::carrying::Download;
 use super::docker::{Exit, Process, did_not_start, unavailable};
 use super::starting::{Stage, Start};
 use super::tailnet::{Joined, NotJoined, Tailnet};
 use super::{CommandOutput, Desktop, Entry, Folder, Halt, Kind, Page};
 use crate::models::Brought;
 
+/// What a command in the background is called here.
+const COMMAND_ID: &str = "abcdefgh1234";
+
+fn going_on() -> CommandOutput {
+    CommandOutput {
+        exit_code: None,
+        output: "half of it\n".to_owned(),
+        truncated: false,
+        running: Some(COMMAND_ID.to_owned()),
+    }
+}
+
 /// Stands in for Docker in tests.
 #[derive(Default)]
 pub struct Fake {
     endless: bool,
+    goes_on: AtomicBool,
+    was_stopped: AtomicBool,
     pub browser: bool,
     commands: Mutex<Vec<String>>,
     files: Mutex<BTreeMap<String, Vec<u8>>>,
@@ -40,6 +55,8 @@ pub struct Fake {
     exposed: AtomicBool,
     browser_moved_at: Mutex<Option<Timestamp>>,
     page: Mutex<Option<Page>>,
+    downloads: Mutex<Vec<(String, Vec<u8>)>>,
+    lent: Mutex<Vec<(String, Vec<u8>)>>,
     /// What was sent to its screen, if it has one.
     typed: Arc<Mutex<Option<Vec<u8>>>>,
     screen_dropped: Arc<Notify>,
@@ -75,17 +92,22 @@ impl Fake {
     pub async fn run(&self, command: &str) -> laravel::Result<CommandOutput> {
         lock(&self.commands).push(command.to_owned());
 
+        if self.goes_on.load(Ordering::Relaxed) {
+            return Ok(going_on());
+        }
+
         let output = if self.endless {
             tokio::select! {
-                () = self.finished.notified() => "finished".to_owned(),
-                () = self.stopped.notified() => {
-                    return Ok(CommandOutput {
-                        exit_code: Some(137),
-                        output: "half of it\n".to_owned(),
-                        truncated: false,
-                    });
-                }
-            }
+                           () = self.finished.notified() => "finished".to_owned(),
+                           () = self.stopped.notified() => {
+                               return Ok(CommandOutput {
+                                   exit_code: Some(137),
+                                   output: "half of it\n".to_owned(),
+                                   truncated: false,
+            running: None,
+                               });
+                           }
+                       }
         } else {
             format!("ran: {command}")
         };
@@ -94,7 +116,35 @@ impl Fake {
             exit_code: Some(0),
             output,
             truncated: false,
+            running: None,
         })
+    }
+
+    /// Have commands go on in the background from now on, or be over.
+    pub fn go_on(&self, goes_on: bool) {
+        self.goes_on.store(goes_on, Ordering::Relaxed);
+    }
+
+    pub fn look_at_command(&self, id: &str) -> Option<CommandOutput> {
+        if id != COMMAND_ID {
+            return None;
+        }
+
+        Some(if self.goes_on.load(Ordering::Relaxed) {
+            going_on()
+        } else {
+            CommandOutput {
+                exit_code: (!self.was_stopped.load(Ordering::Relaxed)).then_some(0),
+                output: "half of it\nall of it\n".to_owned(),
+                truncated: false,
+                running: None,
+            }
+        })
+    }
+
+    pub fn stop_command(&self) {
+        self.was_stopped.store(true, Ordering::Relaxed);
+        self.go_on(false);
     }
 
     pub fn finish_command(&self) {
@@ -448,6 +498,42 @@ impl Fake {
         super::pointing::blank(&self.page().address)
     }
 
+    pub fn add_download(&self, name: &str, bytes: &[u8]) {
+        lock(&self.downloads).push((name.to_owned(), bytes.to_vec()));
+    }
+
+    pub fn downloads(&self) -> Vec<Download> {
+        lock(&self.downloads)
+            .iter()
+            .map(|(name, bytes)| Download {
+                name: name.clone(),
+                size: bytes.len() as u64,
+            })
+            .collect()
+    }
+
+    pub fn download(&self, name: &str) -> Vec<u8> {
+        let downloads = lock(&self.downloads);
+
+        downloads
+            .iter()
+            .find(|(other, _)| other == name)
+            .map(|(_, bytes)| bytes.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn forget_download(&self, name: &str) {
+        lock(&self.downloads).retain(|(other, _)| other != name);
+    }
+
+    pub fn lend(&self, name: &str, bytes: &[u8]) {
+        lock(&self.lent).push((name.to_owned(), bytes.to_vec()));
+    }
+
+    pub fn lent(&self) -> Vec<(String, Vec<u8>)> {
+        lock(&self.lent).clone()
+    }
+
     pub fn page(&self) -> Page {
         lock(&self.page).clone().unwrap_or_else(|| Page {
             address: "https://example.com/".to_owned(),
@@ -456,6 +542,7 @@ impl Fake {
             text: "An example page.".to_owned(),
             note: None,
             dismissed: None,
+            other_tabs: Vec::new(),
         })
     }
 }

@@ -55,6 +55,8 @@ const NANO_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:
 
 /// Names the run that a command belongs to, in its environment. Whatever it starts inherits that.
 const RUN: &str = "NANOCREW_RUN";
+/// The same for one command that may go on in the background.
+const COMMAND: &str = "NANOCREW_COMMAND";
 
 /// End everything with the mark `$1`, and what belongs to that: whatever it started without the mark, as
 /// long as that's still in its session or has its parent. With `$2`, that file keeps commands from
@@ -96,9 +98,12 @@ while [ "$clear" -lt 2 ]; do
 done
 exit "$failed""#;
 
-/// Run the command `$2` for up to `$1` seconds, unless the file `$3` is there. Prints the start of its output as
-/// it comes, and the end once it's over, because that's where a build says what went wrong. What's too long for
-/// that is kept in a file, so nothing has to run again to see the rest.
+/// Run the command `$2`, unless the file `$3` is there. Prints the start of its output as it comes, and the end
+/// once it's over, because that's where a build says what went wrong. What's too long for that is kept in a file,
+/// so nothing has to run again to see the rest.
+///
+/// After `$1` seconds it's ended. With the ID `$4` it goes on in the background instead, in a session of its own,
+/// so `KILL_RUN` can end it without what writes down how it ends. `LOOK_AT_COMMAND` reads that.
 ///
 /// The output goes through a pipe that's read to its end, so a command never stops for saying too much. One
 /// that a background program holds open is still read after this is over, and only `cat` prints here, so
@@ -106,16 +111,21 @@ exit "$failed""#;
 /// some can't count bytes. Without room for the file, the output comes as it is.
 ///
 /// Only the newest outputs stay. One with its `in` is still being written, unless whatever read it was stopped,
-/// so that one gets a day.
+/// so that one gets a day, or as long as its command goes on.
 const RUN_COMMAND: &str = r#"[ -z "$3" ] || [ ! -e "$3" ] || exit 137
 start=4096
 end=11264
 most=10485760
 ls -dt /tmp/nanocrew-output-* 2>/dev/null | tail -n +10 | while read -r old; do
-    [ -e "$old/in" ] && [ -z "$(find "$old" -maxdepth 0 -mmin +1440)" ] || rm -rf "$old"
+    [ -e "$old/in" ] && [ -z "$(find "$old" -maxdepth 0 -mmin +1440)" ] ||
+        grep -qsF -- "NANOCREW_COMMAND=[${old##*-}]" /proc/[0-9]*/environ || rm -rf "$old"
 done
-kept=$(mktemp -d /tmp/nanocrew-output-XXXXXXXX 2>/dev/null) && mkfifo "$kept/in" "$kept/out" 2>/dev/null ||
-    exec timeout -k 4 "$1" sh -c "$2" 2>&1
+if [ -n "$4" ]; then
+    kept="/tmp/nanocrew-output-$4"
+    mkdir -m 700 "$kept" 2>/dev/null
+else
+    kept=$(mktemp -d /tmp/nanocrew-output-XXXXXXXX 2>/dev/null)
+fi && mkfifo "$kept/in" "$kept/out" 2>/dev/null || exec timeout -k 4 "$1" sh -c "$2" 2>&1
 all="$kept/all.txt"
 (
     trap '' PIPE
@@ -128,8 +138,22 @@ all="$kept/all.txt"
 ) >/dev/null 2>&1 &
 cat "$kept/out" &
 printer=$!
-timeout -k 4 "$1" sh -c "$2" >"$kept/in" 2>&1
-code=$?
+if [ -n "$4" ]; then
+    (
+        NANOCREW_COMMAND="[$4]" setsid sh -c "$2" >"$kept/in" 2>&1
+        echo "$?" >"$kept/ending" && mv "$kept/ending" "$kept/code"
+    ) </dev/null >/dev/null 2>&1 &
+    until=$(($(date +%s) + $1))
+    pause=0.02
+    while [ ! -e "$kept/code" ] && [ "$(date +%s)" -lt "$until" ]; do
+        sleep "$pause"
+        [ "$(date +%s)" -lt $((until - $1 + 2)) ] || pause=0.1
+    done
+    code=$(cat "$kept/code" 2>/dev/null) || code=124
+else
+    timeout -k 4 "$1" sh -c "$2" >"$kept/in" 2>&1
+    code=$?
+fi
 tries=0
 while [ -e "$kept/in" ] && [ "$tries" -lt 20 ]; do
     sleep 0.05
@@ -144,7 +168,9 @@ if [ "$size" -gt $((start + end)) ]; then
 elif [ "$size" -gt "$start" ]; then
     tail -c +$((start + 1)) "$all"
 fi
-if [ -e "$kept/in" ]; then
+if [ -n "$4" ] && [ ! -e "$kept/code" ]; then
+    printf '\n[Still running, as command %s. Its output goes to %s]\n' "$4" "$all"
+elif [ -e "$kept/in" ]; then
     printf '\n[A program still runs in the background. Its output goes to %s]\n' "$all"
 elif [ "$size" -le $((start + end)) ]; then
     rm -rf "$kept"
@@ -153,6 +179,52 @@ exit "$code""#;
 
 /// What `RUN_COMMAND` says in place of the middle.
 const LEFT_OUT: &str = "\n[Part of the output is left out here. ";
+/// What it says before the ID of a command that goes on.
+const GOES_ON: &str = "\n[Still running, as command ";
+
+/// Say how far the command `$1` is, and then what it said last. The first line is its exit code, `running`, or
+/// `gone` if something ended it before it could say. Fails if nobody knows it any more.
+const LOOK_AT_COMMAND: &str = r#"kept="/tmp/nanocrew-output-$1"
+all="$kept/all.txt"
+[ -e "$all" ] || exit 3
+tries=0
+state=
+while [ -z "$state" ]; do
+    if [ -e "$kept/code" ]; then
+        state=$(head -c 10 "$kept/code")
+    elif grep -qsF -- "NANOCREW_COMMAND=[$1]" /proc/[0-9]*/environ; then
+        state=running
+    elif [ "$tries" -ge 10 ]; then
+        state=gone
+    else
+        # It may be writing down how it ended...
+        tries=$((tries + 1))
+        sleep 0.1
+    fi
+done
+last=11264
+[ "$state" != running ] || last=4096
+# The last of its output may still be on its way...
+[ "$state" = running ] || [ ! -e "$kept/in" ] || sleep 0.5
+size=$(wc -c <"$all")
+printf '%s\n' "$state"
+if [ "$size" -gt "$last" ]; then
+    printf '[This is only the end of its output. More of it is in %s]\n' "$all"
+fi
+tail -c "$last" "$all"
+if [ "$state" = running ] && [ "$size" -ge 10485760 ]; then
+    printf '\n[It said too much to keep. What it says last comes once it is over.]\n'
+fi"#;
+const UNKNOWN_COMMAND: i32 = 3;
+
+/// What `LOOK_AT_COMMAND` says when there's more.
+const ONLY_THE_END: &str = "[This is only the end of its output. ";
+/// What takes the place of an exit code.
+const ENDED_SOMEHOW: &str = "[Something ended it, so nobody knows how far it got. It may have been stopped, or its \
+                             computer was turned off.]";
+/// Long enough that nobody guesses one.
+pub const COMMAND_ID_LENGTH: usize = 12;
+const LOOK_LIMIT: Duration = Duration::from_secs(20);
 
 /// How long to keep waiting after `timeout` should have ended a command inside the container.
 const GRACE: Duration = Duration::from_secs(10);
@@ -882,8 +954,14 @@ impl Docker {
             Halt::ForGood => over_file(run_id),
             Halt::ForNow => String::new(),
         };
+
+        self.end_marked(name, &mark, &over).await
+    }
+
+    /// End everything with this mark. See `KILL_RUN`.
+    async fn end_marked(&self, name: &str, mark: &str, over: &str) -> laravel::Result<()> {
         let (code, _) = self
-            .run_script(name, &[], STOP_LIMIT, (KILL_RUN, &[&mark, &over]), &[], MAX_ERROR_BYTES)
+            .run_script(name, &[], STOP_LIMIT, (KILL_RUN, &[mark, over]), &[], MAX_ERROR_BYTES)
             .await?;
 
         if code != Some(0) {
@@ -1026,14 +1104,24 @@ impl Docker {
         self.desktops.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Run a nano's command, as part of a run if there is one.
-    pub async fn execute(&self, name: &str, command: &str, run_id: Option<u64>) -> laravel::Result<CommandOutput> {
-        let limit = Duration::from_secs(self.config.command_timeout);
+    /// Run a nano's command. One that's part of a run goes on in the background when it takes longer than
+    /// `wait`. Any other is ended then.
+    pub async fn execute(
+        &self,
+        name: &str,
+        command: &str,
+        run_id: Option<u64>,
+        wait: Option<Duration>,
+    ) -> laravel::Result<CommandOutput> {
+        let limit = wait.unwrap_or(Duration::from_secs(self.config.command_timeout));
         let script = with_umask(RUN_COMMAND);
         let seconds = limit.as_secs().to_string();
+        let id = run_id
+            .map(|_| laravel::str::random(COMMAND_ID_LENGTH))
+            .unwrap_or_default();
         let (mark, over) = run_id.map(|id| (run_mark(id), over_file(id))).unwrap_or_default();
         let marked: &[&str] = if mark.is_empty() { &[] } else { &["--env", &mark] };
-        let command = [name, "sh", "-c", &script, "sh", &seconds, command, &over];
+        let command = [name, "sh", "-c", &script, "sh", &seconds, command, &over, &id];
         let arguments = [&["exec"], marked, &command].concat();
         let process = self
             .start(name, &arguments, None, Some(limit), Some(MAX_OUTPUT_BYTES))
@@ -1046,8 +1134,44 @@ impl Docker {
         Ok(CommandOutput {
             exit_code: code.filter(|code| *code != 124),
             truncated: cut_off || output.contains(LEFT_OUT),
+            running: (!id.is_empty() && output.contains(&format!("{GOES_ON}{id}."))).then_some(id),
             output,
         })
+    }
+
+    /// How far a command in the background is. Nothing, if nobody knows it any more.
+    pub async fn look_at_command(&self, name: &str, id: &str) -> laravel::Result<Option<CommandOutput>> {
+        let (code, bytes) = self
+            .run_script(name, &[], LOOK_LIMIT, (LOOK_AT_COMMAND, &[id]), &[], MAX_OUTPUT_BYTES)
+            .await?;
+
+        if code == Some(UNKNOWN_COMMAND) {
+            return Ok(None);
+        }
+
+        let said = String::from_utf8_lossy(&bytes);
+        let Some((state, output)) = said.split_once('\n').filter(|_| code == Some(0)) else {
+            return Err(unavailable("it couldn't say how far that command is"));
+        };
+
+        Ok(Some(CommandOutput {
+            exit_code: state.trim().parse().ok(),
+            truncated: output.starts_with(ONLY_THE_END),
+            running: (state == "running").then(|| id.to_owned()),
+            output: match state {
+                "gone" => format!("{}\n{ENDED_SOMEHOW}", output.trim_end())
+                    .trim_start()
+                    .to_owned(),
+                _ => output.to_owned(),
+            },
+        }))
+    }
+
+    /// End a command in the background, with everything it started.
+    pub async fn stop_command(&self, name: &str, id: &str) -> laravel::Result<()> {
+        let mark = format!("{COMMAND}=[{id}]");
+
+        self.end_marked(name, &mark, "").await
     }
 
     /// Run one of our own scripts in a running container. `options` go to `docker exec`. One that says

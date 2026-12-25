@@ -6,7 +6,6 @@ use laravel::ai::{
     self, Agent, Approval, ContentPart, Message, PendingStep, Role, Tool, ToolChoice, ToolContext, ToolDefinition,
     Tools,
 };
-use laravel::container::Inject;
 use serde_json::{Value, json};
 
 use super::caching::Caching;
@@ -21,8 +20,8 @@ use super::summary::Summarizer;
 use super::team::{self, Team};
 use super::thinking::Thinking;
 use super::tools::{
-    apps, artifacts, browser, calls, desktop, files, goals, lists, meetings, nanos, pages, routines, seeing, skills,
-    web,
+    apps, artifacts, browser, calls, commands, desktop, files, goals, lists, meetings, nanos, pages, routines, seeing,
+    skills, web,
 };
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{plain, quoted};
@@ -30,7 +29,7 @@ use crate::actions::history::{Slot, complete};
 use crate::actions::steering::{self, Steering};
 use crate::actions::{self, people, places, subagents};
 use crate::models::{ApprovalMode, Goal, GoalStatus, Nano};
-use crate::services::sandbox::{Browser, Sandbox};
+use crate::services::sandbox::Browser;
 
 /// How long the model may take for one answer. There's no limit on a run.
 pub const ANSWER_TIME: Duration = Duration::from_mins(30);
@@ -59,10 +58,12 @@ const ONLY_SEARCH: &str = "To look something up on the web, use web_search. You 
 const ONLY_FETCH: &str = "You can read a web page with fetch_page if you know its address, but you can't search.";
 
 /// All that a subagent can ever have. See `NanoAgent::subagent_tools`.
-const SUBAGENT_TOOLS: [&str; 7] = [
+const SUBAGENT_TOOLS: [&str; 9] = [
     "list_files",
     "read_file",
     "run_command",
+    "check_command",
+    "stop_command",
     "write_file",
     "edit_file",
     "web_search",
@@ -82,9 +83,9 @@ const TOOLS_AND_SIGN_INS: &str = "Your computer may have Git, the GitHub CLI gh,
     stay installed and signed in. Keep repositories in /workspace. When a tool needs your owner's \
     account, check first whether it's signed in already. If it isn't, use its sign-in with a code for another device: \
     `gh auth login --hostname github.com --git-protocol https --web` and then `gh auth setup-git`, or `glab auth login \
-    --hostname gitlab.com --device`. Such a command waits, so run it in the background with nohup, its input from \
-    /dev/null and its output in a file outside /workspace. Read that file, send your owner the address and the code, \
-    and end your turn. Once they say it's done, check that it worked. If a tool can only sign in through a browser on \
+    --hostname gitlab.com --device`. Such a command waits, so run it with a wait of 5 \
+    seconds, and it goes on in the background. Send your owner the address and the code it shows, and end your turn. \
+    Once they say it's done, use check_command to see that it worked. If a tool can only sign in through a browser on \
     the same computer, open the address it prints in yours and use request_takeover. Never ask for a password, token \
     or key in the chat, and never show one there: everyone who can read the chat would have it, and it stays there. If \
     others use you too, tell your owner before they sign in that those people can use that account through you.";
@@ -105,7 +106,7 @@ pub struct NanoAgent {
     /// Decides which of its calls wait.
     pub(super) gate: Gate,
     /// Set when its owner's messages may join while it works.
-    steering: Option<Steering>,
+    pub(super) steering: Option<Steering>,
     connections: Connections,
     caching: Caching,
     /// The conversation so far, when the framework can't tell which part to load.
@@ -290,7 +291,9 @@ impl NanoAgent {
     /// `services/approvals.rs`, and `tools` puts them all behind that.
     fn offered(&self) -> Tools<Self> {
         let mut tools = ai::tools![
-            run_command,
+            commands::run_command,
+            commands::check_command,
+            commands::stop_command,
             remember,
             correct_memory,
             forget_memory,
@@ -342,6 +345,9 @@ impl NanoAgent {
             tools.push(browser::read_page::tool());
             tools.push(browser::click::tool());
             tools.push(browser::type_text::tool());
+            tools.push(browser::choose::tool());
+            tools.push(browser::upload_file::tool());
+            tools.push(browser::use_tab::tool());
             tools.push(browser::take_screenshot::tool());
             tools.push(browser::request_takeover::tool());
 
@@ -397,32 +403,6 @@ impl NanoAgent {
 
         tools
     }
-}
-
-/// Run a shell command on your computer: a private Linux container whose files persist in
-/// /workspace. Returns the exit code with stdout and stderr combined. A null exit code means the
-/// command was stopped for running too long. Of a long output you get the start and the end, and the name of a
-/// file with more of it: use grep, or sed -n, to read what you need there. Never use your
-/// web browser from here: it has tools of its own. A script that needs a browser has to start another one,
-/// which isn't signed in to anything.
-#[ai::tool(sequential)]
-async fn run_command(
-    agent: &NanoAgent,
-    call: ToolContext,
-    sandbox: Inject<Sandbox>,
-    /// The command, run with sh.
-    #[validate(min_length = 1, max_length = 10_000)]
-    command: String,
-) -> laravel::Result<Value> {
-    agent.check(&call, "run_command", json!({})).await?;
-
-    let result = agent.used(
-        sandbox
-            .run_for(&agent.nano.sandbox, &command, agent.gate.run_id())
-            .await,
-    )?;
-
-    Ok(json!(result))
 }
 
 #[ai::agent(max_steps = usize::MAX, max_conversation_messages = 100, repair_unknown_tools = true)]
@@ -702,7 +682,9 @@ impl NanoAgent {
         let all = ai::tools![
             files::list_files,
             files::read_file,
-            run_command,
+            commands::run_command,
+            commands::check_command,
+            commands::stop_command,
             files::write_file,
             files::edit_file,
             web::web_search,
@@ -715,7 +697,12 @@ impl NanoAgent {
             // Any plain search and any address has to be fine, or it would only find out by trying...
             let anything = json!({ "query": "weather", "address": "https://example.invalid" });
 
-            let is_off = tool.name() == "web_search" && !self.can_search;
+            let is_off = match tool.name() {
+                "web_search" => !self.can_search,
+                // There's nothing for these without that one...
+                "check_command" | "stop_command" => self.gate.holds("run_command", &anything),
+                _ => false,
+            };
 
             if !is_off && !self.gate.holds(tool.name(), &anything) {
                 tools.push(gated(tool.clone()));

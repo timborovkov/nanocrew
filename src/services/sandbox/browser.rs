@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::carrying::{ANY_DOWNLOADS, HAS_DOWNLOADS};
 use super::docker::{Docker, unavailable};
 use super::pointing::IN_SIGHT;
 use super::screen::{SCREEN_TAKEN, TAKEN, browser_screen};
@@ -84,6 +85,7 @@ const BROWSE: &str = "\
     code=$?
     page=$(timeout 5 agent-browser get url 2>/dev/null </dev/null 8>&-)
     case $page in http*) printf %s \"$page\" >.last-page ;; esac
+    $ANY_DOWNLOADS
     exit $code";
 
 const TIME_LIMIT: Duration = Duration::from_secs(45);
@@ -130,6 +132,34 @@ const WORDS: &str = "({
 })";
 const EMPTY: &str = "This page is empty. The site may need a login, block automated browsers, or be slow. \
                      Try another source, or read it again.";
+/// Catch the field for files that the next click opens, before the browser asks for one in a window that only
+/// its owner could use. Some pages make the field only then, and never put it on the page.
+const CATCH: &str = "(() => {
+    const own = HTMLInputElement.prototype;
+    const { click, showPicker } = own;
+    const had = Object.hasOwn(own, 'click');
+    const mark = (field) => {
+        field.setAttribute('data-nanocrew-files', '$TOKEN');
+        if (field.isConnected) return;
+        field.hidden = true;
+        document.documentElement.append(field);
+    };
+    const caught = (event) => {
+        const at = event.composedPath()[0];
+        if (!(at instanceof HTMLInputElement) || at.type !== 'file') return;
+        event.preventDefault();
+        mark(at);
+    };
+    own.click = function () { this.type === 'file' ? mark(this) : click.call(this); };
+    own.showPicker = function () { this.type === 'file' ? mark(this) : showPicker.call(this); };
+    addEventListener('click', caught, true);
+    setTimeout(() => {
+        if (had) own.click = click; else delete own.click;
+        own.showPicker = showPicker;
+        removeEventListener('click', caught, true);
+    }, 2000);
+})()";
+const MAX_OTHER_TABS: usize = 20;
 pub(super) const MOVED: &str = "nanocrew: moved";
 pub(super) const JPEG: &[u8] = b"\xFF\xD8\xFF";
 
@@ -158,6 +188,17 @@ pub struct Page {
     /// What a pop-up asked. It's always turned down, so it can't agree to anything by itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dismissed: Option<String>,
+    /// The tabs behind this one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other_tabs: Vec<Tab>,
+}
+
+/// A page that's open behind the one in front.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Tab {
+    pub tab: String,
+    pub address: String,
+    pub title: String,
 }
 
 /// What kind of controls hold something that a click may send.
@@ -248,7 +289,14 @@ pub struct Target<'a> {
 
 pub enum Act<'a> {
     Click,
-    Type { text: &'a str, submit: bool },
+    Type {
+        text: &'a str,
+        submit: bool,
+    },
+    /// Pick these in a list, by what it calls them.
+    Choose(&'a [String]),
+    /// Give a field these files, which are in the browser's own folder.
+    Upload(&'a [String]),
 }
 
 #[derive(Deserialize)]
@@ -273,6 +321,22 @@ impl Answer {
     pub(super) fn value(&self) -> Option<&Value> {
         self.result.as_ref().map(|result| &result["result"])
     }
+}
+
+fn other_tabs(tabs: &Answer) -> Vec<Tab> {
+    let tabs = tabs.result.as_ref().and_then(|result| result["tabs"].as_array());
+    let word = |tab: &Value, field: &str| shorten(tab[field].as_str().unwrap_or_default(), MAX_LINE_CHARS);
+
+    tabs.into_iter()
+        .flatten()
+        .filter(|tab| tab["active"] != true)
+        .take(MAX_OTHER_TABS)
+        .map(|tab| Tab {
+            tab: word(tab, "tabId"),
+            address: word(tab, "url"),
+            title: word(tab, "title"),
+        })
+        .collect()
 }
 
 impl Sandbox {
@@ -342,6 +406,7 @@ impl Sandbox {
                 json!(["snapshot", "-i"]),
                 json!(["eval", WORDS]),
                 json!(["get", "url"]),
+                json!(["tab", "list"]),
             ]
         };
         let mut dismissed = None;
@@ -352,7 +417,7 @@ impl Sandbox {
             // It had its time to load, so from now on it only has to hold still...
             patience = SETTLED_PATIENCE;
 
-            let [dialog, _, settled, before, began, controls, words, after] = answers.as_slice() else {
+            let [dialog, _, settled, before, began, controls, words, after, tabs] = answers.as_slice() else {
                 return Err(unavailable("the browser gave half an answer"));
             };
 
@@ -385,6 +450,7 @@ impl Sandbox {
                     text: shorten(text, MAX_TEXT_CHARS),
                     note: is_empty.then_some(EMPTY),
                     dismissed,
+                    other_tabs: other_tabs(tabs),
                 });
             }
         }
@@ -493,6 +559,8 @@ impl Sandbox {
         let acted = match act {
             Act::Click => self.act(name, &[guard, json!(["click", reference])]).await.map(|_| ()),
             Act::Type { text, submit } => self.type_in(name, &guard, &reference, text, submit).await,
+            Act::Choose(options) => self.choose_in(name, guard, &reference, options).await,
+            Act::Upload(files) => self.upload_to(name, &guard, &reference, files).await,
         };
 
         if let Err(error) = acted {
@@ -539,6 +607,102 @@ impl Sandbox {
         }
 
         Ok(())
+    }
+
+    async fn choose_in(&self, name: &str, guard: Value, reference: &str, options: &[String]) -> laravel::Result<()> {
+        // The browser says it chose even in what only looks like a list, so look what it's made of...
+        let looked = self.act(name, &[json!(["get", "html", reference])]).await?;
+
+        if !looked[0].text("html").contains("<option") {
+            return Err(laravel::abort_with(
+                422,
+                "That only looks like a list, so nothing was chosen. Click it, and then click what you want in it.",
+            ));
+        }
+
+        let mut choose = vec![json!("select"), json!(reference)];
+        choose.extend(options.iter().map(|option| json!(option)));
+        self.act(name, &[guard, Value::Array(choose)]).await?;
+
+        Ok(())
+    }
+
+    /// Many pages hide the field for files behind a button. Then click that, and catch the field it opens.
+    async fn upload_to(&self, name: &str, guard: &Value, reference: &str, files: &[String]) -> laravel::Result<()> {
+        let looked = self.act(name, &[json!(["get", "attr", reference, "type"])]).await?;
+        let token = laravel::str::random(12);
+        let caught = format!("[data-nanocrew-files=\"{token}\"]");
+        let is_field = looked[0].text("value").eq_ignore_ascii_case("file");
+
+        let field = if is_field {
+            reference
+        } else {
+            let click = [
+                guard.clone(),
+                json!(["eval", CATCH.replace("$TOKEN", &token)]),
+                json!(["click", reference]),
+                json!(["wait", "500"]),
+                guard.clone(),
+                json!(["get", "count", caught]),
+            ];
+            let answers = self.act(name, &click).await?;
+            let count = answers[5].result.as_ref().and_then(|result| result["count"].as_u64());
+
+            if count != Some(1) {
+                return Err(laravel::abort_with(
+                    422,
+                    "It was clicked, but it didn't ask for a file. Read the page again.",
+                ));
+            }
+
+            &caught
+        };
+
+        if files.len() > 1 {
+            let looked = self.act(name, &[json!(["get", "attr", field, "multiple"])]).await?;
+            let takes_many = looked[0]
+                .result
+                .as_ref()
+                .is_some_and(|result| !result["value"].is_null());
+
+            if !takes_many {
+                return Err(laravel::abort_with(
+                    422,
+                    "It only takes one file, so none was uploaded.",
+                ));
+            }
+        }
+
+        let mut upload = vec![json!("upload"), json!(field)];
+        upload.extend(files.iter().map(|file| json!(file)));
+        self.act(name, &[guard.clone(), Value::Array(upload)]).await?;
+
+        Ok(())
+    }
+
+    /// Go to another tab, or close one, and read the page that's in front then.
+    pub async fn use_tab(&self, name: &str, tab: &str, close: bool) -> laravel::Result<Page> {
+        let is_one = tab
+            .strip_prefix('t')
+            .is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()));
+
+        if !is_one {
+            return Err(laravel::abort_with(
+                422,
+                "There's no such tab. Tabs are called t1, t2 and so on.",
+            ));
+        }
+
+        if let Mode::Docker(_) = &*self.here()? {
+            let step = if close {
+                json!(["tab", "close", tab])
+            } else {
+                json!(["tab", tab])
+            };
+            self.act(name, &[step]).await?;
+        }
+
+        self.read_page(name).await
     }
 
     /// A picture of the page that's open, as a JPEG, with the page's address.
@@ -617,7 +781,7 @@ impl Sandbox {
         let commands = serde_json::to_vec(commands)?;
         let blocked = self.browser_rules(name);
         let settings = [AS_BROWSER.as_slice(), &["--env", &blocked]].concat();
-        let script = using_browser(BROWSE);
+        let script = using_browser(&BROWSE.replace("$ANY_DOWNLOADS", ANY_DOWNLOADS));
         let (code, answer) = docker
             .run_script(
                 name,
@@ -633,7 +797,13 @@ impl Sandbox {
             return Err(laravel::abort_with(409, TAKEN));
         }
 
-        serde_json::from_slice(&answer).map_err(|error| {
+        let (answer, has_downloads) = match answer.strip_suffix(HAS_DOWNLOADS.as_bytes()) {
+            Some(answer) => (answer, true),
+            None => (answer.as_slice(), false),
+        };
+        self.note_downloads(name, has_downloads);
+
+        serde_json::from_slice(answer).map_err(|error| {
             tracing::debug!(%error, "the browser's answer made no sense");
             laravel::abort_with(
                 422,

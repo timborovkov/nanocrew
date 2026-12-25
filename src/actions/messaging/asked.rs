@@ -248,6 +248,8 @@ pub fn name(question: &Question) -> String {
         "type_text" => "Type on a web page",
         "click_at" => "Click at a point on a web page",
         "drag_at" => "Drag something on a web page",
+        "choose" => "Choose from a list on a web page",
+        "upload_file" => "Upload files to a web page",
         "press_keys" => "Type or press keys on a web page",
         "use_desktop" => "Use its desktop",
         "request_takeover" => "Needs you in its browser",

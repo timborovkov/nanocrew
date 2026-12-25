@@ -139,6 +139,45 @@ fn tools(request: &Value) -> Vec<&str> {
 const SITE: &str = "https://example.com";
 
 #[laravel::test(app = with_list)]
+async fn it_uploads_its_files_and_gets_what_it_downloads(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(Provider::Anthropic, "claude-sees").await?;
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    sandbox.write_file(&nano.sandbox, "photos/cat.png", b"meow").await?;
+    sandbox.write_file(&nano.sandbox, "Downloads/list.csv", b"mine").await?;
+    let on = |more: Value| {
+        let mut all = json!({ "site": SITE, "target": "e1", "label": "More" });
+        all.as_object_mut()
+            .expect("an object")
+            .extend(more.as_object().cloned().unwrap_or_default());
+
+        all
+    };
+    let (_http, asked) = model(move |number, _| match number {
+        1 => calls(1, "upload_file", &on(json!({ "files": ["photos/cat.png"] }))),
+        2 => calls(2, "upload_file", &on(json!({ "files": ["none.png"] }))),
+        3 => calls(3, "click", &on(json!({}))),
+        4 => calls(4, "read_page", &json!({})),
+        _ => says("Done."),
+    });
+    sandbox.add_download("../../.list.csv", b"a,b");
+
+    // The first page it reads has the download with it...
+    runs::enqueue(&nano, &user, Trigger::Message, "Send the photo").await?;
+    settle(&nano).await?;
+
+    assert_eq!(sandbox.lent(), [("cat.png".to_owned(), b"meow".to_vec())]);
+    let read = async |path| sandbox.read_file(&nano.sandbox, path, 100).await;
+    assert_eq!(read("Downloads/list.csv").await?, b"mine");
+    assert_eq!(read("Downloads/list (2).csv").await?, b"a,b");
+    let asked = asked.lock().expect("lock").clone();
+    let after = |step: usize| asked[step]["messages"].to_string();
+    assert_eq!(after(4).matches("Downloads/list (2).csv").count(), 1, "{}", after(4));
+    assert!(after(1).contains("Downloads/list (2).csv"));
+
+    Ok(())
+}
+
+#[laravel::test(app = with_list)]
 async fn it_sees_the_page_and_clicks_where_it_wants(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(Provider::Anthropic, "claude-sees").await?;
     app.swap(Sandbox::fake_with_browser());

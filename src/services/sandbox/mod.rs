@@ -6,6 +6,7 @@
 
 mod bring;
 mod browser;
+mod carrying;
 mod daytona;
 mod desktop;
 mod docker;
@@ -37,10 +38,11 @@ use laravel::prelude::Inject;
 use laravel::time::Timestamp;
 use serde::Serialize;
 use tokio::sync::{OwnedMutexGuard, watch};
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep, timeout};
 
 pub use bring::Bringing;
-pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Target, UNTRUSTED};
+pub use browser::{Act, BROWSER_MARK, Browser, OpenPage, Page, PageMark, Tab, Target, UNTRUSTED};
+pub use carrying::{Download, Downloads};
 pub use desktop::Desktop;
 pub use docker::UNAVAILABLE;
 pub use files::{Entry, FileStream, Folder, Kind, MAX_WRITE_BYTES, plain_path};
@@ -92,6 +94,8 @@ pub struct Sandbox {
     edits: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The hosts each nano's browser may not reach.
     blocked: Mutex<HashMap<String, Vec<String>>>,
+    /// The computers whose browsers have downloads for us.
+    downloaded: Mutex<HashSet<String>>,
 }
 
 /// How computers work in one place.
@@ -109,11 +113,17 @@ struct Lifecycle {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CommandOutput {
-    /// The exit status, or `None` when the command had to be stopped.
+    /// The exit status, or `None` when the command had to be stopped, or goes on.
     pub exit_code: Option<i32>,
     pub output: String,
     pub truncated: bool,
+    /// What it's called while it goes on in the background.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub running: Option<String>,
 }
+
+/// How long to wait before looking at a command again, a little longer each time.
+const LOOKS_AGAIN_AFTER: [u64; 5] = [1, 2, 3, 5, 10];
 
 /// How a run's commands end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,6 +232,13 @@ impl Drop for Trial<'_> {
     }
 }
 
+fn no_command() -> laravel::Error {
+    laravel::abort_with(
+        404,
+        "There's no such command any more. Only the newest are kept, and only as long as the computer is.",
+    )
+}
+
 fn moved() -> laravel::Error {
     laravel::abort_with(409, "This nano's computer just moved. Try again.")
 }
@@ -245,11 +262,33 @@ impl Mode {
         }
     }
 
-    async fn run(&self, name: &str, command: &str, run_id: Option<u64>) -> laravel::Result<CommandOutput> {
+    async fn run(
+        &self,
+        name: &str,
+        command: &str,
+        run_id: Option<u64>,
+        wait: Option<Duration>,
+    ) -> laravel::Result<CommandOutput> {
         match self {
-            Self::Docker(docker) => docker.execute(name, command, run_id).await,
+            Self::Docker(docker) => docker.execute(name, command, run_id, wait).await,
             Self::Fake(fake) => fake.run(command).await,
         }
+    }
+
+    async fn look_at_command(&self, name: &str, id: &str) -> laravel::Result<Option<CommandOutput>> {
+        match self {
+            Self::Docker(docker) => docker.look_at_command(name, id).await,
+            Self::Fake(fake) => Ok(fake.look_at_command(id)),
+        }
+    }
+
+    async fn stop_command(&self, name: &str, id: &str) -> laravel::Result<()> {
+        match self {
+            Self::Docker(docker) => docker.stop_command(name, id).await?,
+            Self::Fake(fake) => fake.stop_command(),
+        }
+
+        Ok(())
     }
 
     async fn interrupt_run(&self, name: &str, run_id: u64, halt: Halt) -> laravel::Result<()> {
@@ -349,18 +388,26 @@ impl Sandbox {
             running: Mutex::default(),
             edits: Mutex::default(),
             blocked: Mutex::default(),
+            downloaded: Mutex::default(),
         }
     }
 
     pub async fn run(&self, name: &str, command: &str) -> laravel::Result<CommandOutput> {
-        self.run_for(name, command, None).await
+        self.run_for(name, command, None, None).await
     }
 
-    /// `run`, as part of a run, so `interrupt_run` can end it.
-    pub async fn run_for(&self, name: &str, command: &str, run_id: Option<u64>) -> laravel::Result<CommandOutput> {
+    /// `run`, as part of a run, so `interrupt_run` can end it. After `wait`, or as long as the settings say, it
+    /// goes on in the background.
+    pub async fn run_for(
+        &self,
+        name: &str,
+        command: &str,
+        run_id: Option<u64>,
+        wait: Option<Duration>,
+    ) -> laravel::Result<CommandOutput> {
         // Before it starts, so whoever turns the computer on for something else knows...
         let running = Running::start(&self.running, name);
-        let mut done = self.turn_on(name).await?.run(name, command, run_id).await?;
+        let mut done = self.turn_on(name).await?.run(name, command, run_id, wait).await?;
 
         // Otherwise it looks as if the command had failed by itself...
         if done.exit_code != Some(0) && running.was_cut_off() {
@@ -369,6 +416,46 @@ impl Sandbox {
         }
 
         Ok(done)
+    }
+
+    /// How far a command in the background is, once it's over or `wait` has passed.
+    pub async fn wait_for_command(&self, name: &str, id: &str, wait: Duration) -> laravel::Result<CommandOutput> {
+        // An ID becomes part of a path...
+        if id.len() != docker::COMMAND_ID_LENGTH || !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            return Err(no_command());
+        }
+
+        let _running = Running::start(&self.running, name);
+        let mode = self.turn_on(name).await?;
+        let until = Instant::now() + wait;
+        let mut pauses = LOOKS_AGAIN_AFTER.into_iter();
+        let mut pause = 1;
+
+        loop {
+            let seen = mode.look_at_command(name, id).await?.ok_or_else(no_command)?;
+            let left = until.saturating_duration_since(Instant::now());
+
+            if seen.running.is_none() || left.is_zero() {
+                return Ok(seen);
+            }
+
+            pause = pauses.next().unwrap_or(pause);
+            sleep(left.min(Duration::from_secs(pause))).await;
+        }
+    }
+
+    /// End a command in the background, and return what it said last.
+    pub async fn stop_command(&self, name: &str, id: &str) -> laravel::Result<CommandOutput> {
+        // Whether there is one comes first...
+        let seen = self.wait_for_command(name, id, Duration::ZERO).await?;
+
+        if seen.running.is_none() {
+            return Ok(seen);
+        }
+
+        self.here()?.stop_command(name, id).await?;
+
+        self.wait_for_command(name, id, Duration::ZERO).await
     }
 
     /// Keep a computer that's on from being replaced because of its image or another setting, for as long
@@ -702,7 +789,7 @@ impl Sandbox {
 
         let trial = async {
             self.start_recorded(&mode, place, &name, None, None).await?;
-            mode.run(&name, "echo ready", None).await
+            mode.run(&name, "echo ready", None, None).await
         };
         let tried = match timeout(TRIAL_LIMIT, trial).await {
             Ok(Ok(output)) if output.exit_code == Some(0) => Ok(()),
@@ -792,6 +879,16 @@ impl Sandbox {
         self.with_fake(|fake| fake.show_page(page));
     }
 
+    /// Leave something in the fake browser's folder for downloads.
+    pub fn add_download(&self, name: &str, bytes: &[u8]) {
+        self.with_fake(|fake| fake.add_download(name, bytes));
+    }
+
+    /// What the fake browser got to upload.
+    pub fn lent(&self) -> Vec<(String, Vec<u8>)> {
+        self.with_fake(Fake::lent).unwrap_or_default()
+    }
+
     /// Make a fake computer one with an older image, whose commands can get to its browser.
     pub fn expose_browser(&self) {
         self.with_fake(Fake::expose_browser);
@@ -835,6 +932,11 @@ impl Sandbox {
     /// Let one command of a sandbox made with `fake_that_never_finishes` finish after all.
     pub fn finish_command(&self) {
         self.with_fake(Fake::finish_command);
+    }
+
+    /// Whether a fake's commands take so long that they go on in the background.
+    pub fn go_on(&self, goes_on: bool) {
+        self.with_fake(|fake| fake.go_on(goes_on));
     }
 
     /// Whether the fake refuses to remove a computer, as Railway does when it's down.

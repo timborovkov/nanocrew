@@ -1,3 +1,4 @@
+import { usePage } from '@inertiajs/react';
 import { useRef } from 'react';
 
 import ArchivedNotice from '@/components/chat/ArchivedNotice';
@@ -9,7 +10,7 @@ import ModelHint from '@/components/models/ModelHint';
 import { newestOwn } from '@/lib/chat';
 import { useMessage } from '@/lib/message';
 import type { Answered } from '@/lib/replies';
-import type { Chat, Nano, Service } from '@/lib/types';
+import type { Chat, Nano, Service, SharedProps } from '@/lib/types';
 
 interface Props {
     nano: Nano;
@@ -19,6 +20,7 @@ interface Props {
 
 /** The nano's chat beside a page, without the bar that a chat of its own has. */
 export default function PageChat({ nano, chat, services }: Props) {
+    const { crew } = usePage<SharedProps>().props;
     const scroller = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLTextAreaElement>(null);
     const message = useMessage(`/nanos/${nano.id}`, newestOwn(chat.entries, chat.queued), () =>
@@ -62,6 +64,7 @@ export default function PageChat({ nano, chat, services }: Props) {
                             chat={`/nanos/${nano.id}`}
                             working={chat.working || chat.teamwork.is_own}
                             canQueue={chat.queue.is_busy}
+                            others={crew.filter(({ id }) => id !== nano.id)}
                             message={message}
                             box={box}
                         />

@@ -1207,7 +1207,15 @@ async fn a_subagent_is_only_told_about_tools_it_has(app: Application) -> laravel
         (
             SearchService::Keenable,
             vec![rule("run_command"), rule("fetch_page")],
-            vec!["list_files", "read_file", "run_command", "web_search", "fetch_page"],
+            vec![
+                "list_files",
+                "read_file",
+                "run_command",
+                "check_command",
+                "stop_command",
+                "web_search",
+                "fetch_page",
+            ],
             "fetch_page to read a page",
         ),
         // Where nobody chose a service, neither of them is sent to search...

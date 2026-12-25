@@ -5,6 +5,7 @@ pub mod backup_schedules;
 pub mod backups;
 pub mod boards;
 pub mod bringing;
+pub mod browser_files;
 pub mod call_settings;
 pub mod challenges;
 pub mod chat_apps;

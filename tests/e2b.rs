@@ -692,7 +692,7 @@ async fn a_command_says_which_run_it_belongs_to(_app: Application) -> laravel::R
     let sandbox = sandbox();
     sandbox.start("nano-1").await?;
 
-    sandbox.run_for("nano-1", "make noise", Some(7)).await?;
+    sandbox.run_for("nano-1", "make noise", Some(7), None).await?;
 
     let script = e2b.account().scripts.last().cloned().unwrap_or_default();
     assert!(

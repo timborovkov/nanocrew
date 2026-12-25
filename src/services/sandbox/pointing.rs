@@ -382,7 +382,7 @@ fn told(error: laravel::Error, origin: &str) -> laravel::Error {
     } else if said.contains(TAKES_FILES) {
         laravel::abort_with(
             422,
-            "That's for picking a file, which you can't do yet. Ask your owner to.",
+            "That's for picking a file. Read the page, and use upload_file with its ref.",
         )
     } else if said.contains(TAKES_PASSWORD) {
         laravel::abort_with(

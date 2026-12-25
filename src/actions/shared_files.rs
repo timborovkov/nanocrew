@@ -25,7 +25,7 @@ use crate::services::sandbox::{Sandbox, plain_path};
 pub const MAX_FILES: usize = 10;
 
 /// How large they may be together. One can be as large as whatever a nano can save.
-const MAX_TOGETHER: u64 = 100 * 1024 * 1024;
+pub const MAX_TOGETHER: u64 = 100 * 1024 * 1024;
 
 /// How much others may have given one nano or group and is still kept here.
 const MAX_KEPT: u64 = 1024 * 1024 * 1024;

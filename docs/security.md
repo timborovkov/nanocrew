@@ -40,6 +40,7 @@ On Never ask, they aren't. A page could then plant something for later chats and
 - A nano can use every site its browser is signed in to, with its browser tools. On Never ask, nothing asks you first. Sign in only where you'd let it work, with an account made for it if you can.
 - When it clicks at a point on a picture, the page has to be scrolled as it was in the picture, and on the site it was approved for. If you were asked first, that spot also has to look the same as when you said yes. It never clicks in a frame, which can belong to another site, and never types in a password field by keyboard.
 - If its model can look at pictures, that model's provider gets a picture of the page each time the nano looks, clicks at a point or scrolls. The picture shows whatever is on the page then, also when you're signed in there.
+- Whatever the browser downloads, whether the nano or you did it, ends up in the nano's files. Everyone in the space can open those. On Ask you see which files it wants to upload, and to which site, before it does.
 - Its commands can't use the browser, because they run as another user, unless [the image is an older one](computers.md#if-you-have-an-older-image).
 - Whatever you type on a page, its nano may be able to read.
 - Never sign in to Nanocrew itself in a nano's browser, because the nano could act as you. Nanocrew refuses that browser, but with an older image a command can interfere with it, so there that isn't a guarantee.

@@ -56,8 +56,10 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 64] = [
+const TOOLS: [&str; 69] = [
     "run_command",
+    "check_command",
+    "stop_command",
     "write_file",
     "edit_file",
     "web_search",
@@ -68,6 +70,9 @@ const TOOLS: [&str; 64] = [
     "click_at",
     "drag_at",
     "press_keys",
+    "choose",
+    "upload_file",
+    "use_tab",
     "list_files",
     "read_file",
     "read_page",
@@ -202,9 +207,10 @@ impl Declared {
             "leave_meeting" => Self::LOOKS,
             "place_call" => Self::new(Reach::SpeaksFor, false),
             // The last one is in chats from before there were subagents...
-            "list_files" | "read_file" | "read_page" | "see_page" | "scroll_page" | "see_desktop" | "split_off" => {
-                Self::READS
-            }
+            // They only see to what had its yes...
+            "check_command" | "stop_command" => Self::READS,
+            "list_files" | "read_file" | "read_page" | "see_page" | "scroll_page" | "use_tab" | "see_desktop"
+            | "split_off" => Self::READS,
             // There's a terminal on it, so whoever uses it can run anything...
             "run_command" | "use_desktop" => Self::new(Reach::Acts, true),
             "write_file" | "edit_file" => Self::new(Reach::Acts, false),
@@ -212,7 +218,9 @@ impl Declared {
             "open_page" | "fetch_page" => Self::new(Reach::Visits("address"), true),
             // It only says where the picture is, in our own words...
             "save_picture" => Self::new(Reach::Visits("address"), false),
-            "click" | "type_text" | "click_at" | "drag_at" | "press_keys" => Self::new(Reach::Visits("site"), true),
+            "click" | "type_text" | "click_at" | "drag_at" | "press_keys" | "choose" | "upload_file" => {
+                Self::new(Reach::Visits("site"), true)
+            }
             "request_takeover" => Self::new(Reach::HandsOver, false),
             "remember" | "correct_memory" | "forget_memory" => Self::new(Reach::Lasts(Lasting::Memory), false),
             "create_routine" | "change_routine" | "delete_routine" => Self::new(Reach::Lasts(Lasting::Routine), false),
@@ -224,7 +232,7 @@ impl Declared {
 
     /// The tools that can leave the browser on another page, or change the one it's on. The owner
     /// can too, when they take over. So can `RUN_COMMANDS`, but only where those get to the browser.
-    pub const MOVE_THE_BROWSER: [&'static str; 8] = [
+    pub const MOVE_THE_BROWSER: [&'static str; 11] = [
         "open_page",
         "click",
         "type_text",
@@ -232,6 +240,9 @@ impl Declared {
         "drag_at",
         "press_keys",
         "scroll_page",
+        "choose",
+        "upload_file",
+        "use_tab",
         "request_takeover",
     ];
     /// The tools that run commands, or did in chats from before there were subagents.
@@ -239,7 +250,10 @@ impl Declared {
 
     /// Whether a call uses something on the page that's open, so it means nothing on another one.
     pub fn uses_page(tool: &str) -> bool {
-        matches!(tool, "click" | "type_text" | "click_at" | "drag_at" | "press_keys")
+        matches!(
+            tool,
+            "click" | "type_text" | "click_at" | "drag_at" | "press_keys" | "choose" | "upload_file"
+        )
     }
 
     /// The site a call goes to, if it goes to one.
@@ -619,7 +633,9 @@ impl Standing {
         let stands_for: &[&str] = match tool {
             _ if effect == Effect::Allow => &[],
             "click_at" | "drag_at" => &["click"],
-            "press_keys" => &["type_text", "click"],
+            "press_keys" | "choose" => &["type_text", "click"],
+            // Whoever gets the file can read it...
+            "upload_file" => &["click", "read_file"],
             "use_desktop" => &["run_command"],
             _ => &[],
         };
