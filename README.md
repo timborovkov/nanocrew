@@ -15,7 +15,7 @@ Each teammate is a **nano**. You give it a job, and write to it as you would to 
 
 **They ask you first.** Before a nano sends, buys or changes something, you see exactly what, and say yes or no. You decide what needs your OK.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/approval-dark.webp"><img src="docs/images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Use “Send email” on Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/approval-dark.webp"><img src="docs/images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Send this email with Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>
 
 **They use the web like you do.** Watch a nano work in its browser, and take over whenever you like.
 
