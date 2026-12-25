@@ -153,7 +153,7 @@ export default function Composer({
                     }}
                     className="block field-sizing-content max-h-52 w-full resize-none bg-transparent px-2.5 pt-1.5 pb-3 text-body-lg outline-none placeholder:text-muted-foreground"
                 />
-                <div className="flex items-center gap-1 pointer-fine:[&_button]:h-9 pointer-fine:[&_button]:min-w-9 [&_button]:rounded-full">
+                <div className="flex flex-wrap items-center gap-1 pointer-fine:[&_button]:h-9 pointer-fine:[&_button]:min-w-9 [&_button]:rounded-full">
                     {!nanos && <FileButton onFiles={add} />}
                     {tools}
                     <div className="ml-auto flex gap-1">
