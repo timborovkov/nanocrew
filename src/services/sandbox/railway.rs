@@ -75,11 +75,25 @@ struct Machine {
     gateway: Option<(Gateway, Instant)>,
 }
 
+impl Machine {
+    /// Docker has to answer again before the machine is used, once it was off.
+    fn saw(&mut self, status: Status) {
+        self.was_ready &= status == Status::Running;
+    }
+
+    /// Nothing answers there any more.
+    fn lost(&mut self) {
+        self.awake_until = None;
+        self.gateway = None;
+        self.was_ready = false;
+    }
+}
+
 /// What came of a prepared disk, for a machine that was started from it.
 #[derive(Default)]
 struct FromDisk {
     was_tried: bool,
-    /// The machine that was made from it just now, so nobody has used it yet.
+    /// The machine that was made from it just now.
     machine: Option<String>,
 }
 
@@ -229,6 +243,8 @@ impl Railway {
                 {
                     self.disks.failed(&disk);
                     start.disk(format!("not used, because it didn't start: {error}"));
+                } else if from_disk.was_tried {
+                    self.disks.worked(&disk);
                 }
 
                 result
@@ -240,10 +256,7 @@ impl Railway {
         };
 
         // Only a machine that surely has no files of a nano is thrown away...
-        let unused = match from_disk.machine {
-            Some(id) => Some(id),
-            None => self.unused(name).await,
-        };
+        let unused = self.unused(name, from_disk.machine.as_deref()).await;
 
         if unused.is_none() && !from_disk.was_tried {
             return Err(error);
@@ -273,7 +286,7 @@ impl Railway {
         let machine = self.machine(name);
         let there = self.find(name, &mut *machine.lock().await).await?;
 
-        if there.is_some_and(|found| found.status != Status::Failed) {
+        if there.is_some() {
             return self
                 .wake_up(name, false, None, Some((start, "not needed")))
                 .await
@@ -290,10 +303,16 @@ impl Railway {
     }
 
     /// The machine with this name, if it was made from a prepared disk and no nano has had files on it. Those
-    /// are in one of Docker's volumes, and the disk says where Docker keeps them. Any doubt means none.
-    async fn unused(self: &Arc<Self>, name: &str) -> Option<String> {
+    /// are in one of Docker's volumes, and the disk says where Docker keeps them. Any doubt means none. The
+    /// one `made` in this start has none either as long as it was never on.
+    async fn unused(self: &Arc<Self>, name: &str, made: Option<&str>) -> Option<String> {
         let machine = self.machine(name);
-        let id = self.find(name, &mut *machine.lock().await).await.ok()??.id;
+        let Found { id, status, .. } = self.find(name, &mut *machine.lock().await).await.ok()??;
+
+        if matches!(status, Status::Creating | Status::Failed) && made == Some(&id) {
+            return Some(id);
+        }
+
         let look = format!(
             r#"root=$(cat {ROOT_FILE}) && [ -d "$root/volumes" ] && [ -z "$(find "$root/volumes" -mindepth 1 -type d || echo unsure)" ]"#
         );
@@ -343,14 +362,15 @@ impl Railway {
             let machine = self.machine(name);
             let mut machine = machine.lock().await;
             let there = match self.find(name, &mut machine).await? {
-                Some(found) if found.status != Status::Failed => Some(found),
-                Some(_) if !may_create => return Err(unavailable("Railway says it failed")),
-                None if !may_create => return Ok(false),
-                Some(failed) => {
-                    self.destroy(&failed.id).await?;
-                    None
+                // It can hold a nano's files, so only a person may give it up...
+                Some(found) if found.status == Status::Failed => {
+                    return Err(unavailable(
+                        "Railway says its machine failed. Look at it there, or reset the computer, which deletes its \
+                         files",
+                    ));
                 }
-                None => None,
+                None if !may_create => return Ok(false),
+                there => there,
             };
             let mut found = match (there, &mut disk) {
                 (Some(there), _) => there,
@@ -382,6 +402,12 @@ impl Railway {
             }
 
             if found.status == Status::Failed {
+                // It was never on, and would only be in the way of the next try...
+                if is_new {
+                    self.delete_surely(&found.id).await?;
+                    *machine = Machine::default();
+                }
+
                 let reason = found.failure_reason.unwrap_or_default();
                 return Err(unavailable(format!("Railway couldn't start it. {reason}")));
             }
@@ -396,9 +422,18 @@ impl Railway {
 
         // The first command wakes a sleeping machine. Docker needs a moment longer...
         let ready = "for _ in $(seq 120); do docker info >/dev/null 2>&1 && exit; sleep 0.5; done; exit 1";
-        let exit = self.execute(name, ready, None, true).await?.end.await?;
+        // Docker can also say nothing at all...
+        let exit = timeout(START_TIMEOUT, async {
+            self.execute(name, ready, None, true).await?.end.await
+        })
+        .await
+        .unwrap_or_else(|_| Err(unavailable("Docker doesn't answer on it")));
 
-        if exit.code != Some(0) {
+        if exit.is_err() {
+            self.forget_awake(name).await;
+        }
+
+        if exit?.code != Some(0) {
             self.forget_awake(name).await;
             return Err(unavailable("Docker didn't start on it"));
         }
@@ -533,10 +568,7 @@ impl Railway {
     }
 
     async fn forget_awake(&self, name: &str) {
-        let machine = self.machine(name);
-        let mut machine = machine.lock().await;
-        machine.awake_until = None;
-        machine.gateway = None;
+        self.machine(name).lock().await.lost();
     }
 
     async fn find(&self, name: &str, machine: &mut Machine) -> laravel::Result<Option<Found>> {
@@ -551,6 +583,7 @@ impl Railway {
                 .await?;
 
             if let Some(found) = found.filter(|found| found.status != Status::Gone) {
+                machine.saw(found.status);
                 return Ok(Some(found));
             }
 
@@ -967,6 +1000,29 @@ fn docker_script(arguments: &[&str], has_input: bool, limit: Option<Duration>, m
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docker_has_to_answer_again_once_a_machine_was_off() {
+        let ready = || Machine {
+            was_ready: true,
+            ..Machine::default()
+        };
+
+        for (status, was_ready) in [
+            (Status::Running, true),
+            (Status::Sleeping, false),
+            (Status::Creating, false),
+            (Status::Failed, false),
+        ] {
+            let mut machine = ready();
+            machine.saw(status);
+            assert_eq!(machine.was_ready, was_ready, "{status:?}");
+        }
+
+        let mut machine = ready();
+        machine.lost();
+        assert!(!machine.was_ready);
+    }
 
     #[test]
     fn a_command_too_long_for_railway_is_refused() {

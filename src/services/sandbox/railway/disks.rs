@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 
 use super::{Found, Railway};
 use crate::services::sandbox::docker::unavailable;
@@ -20,8 +20,9 @@ use crate::services::sandbox::registry;
 use crate::services::sandbox::remote::Build;
 use crate::services::sandbox::starting::Parts;
 
-/// Every disk we make is called that, and nothing else is ever deleted. Change the number when what's done
-/// to a disk changes.
+/// Every disk is called that, then comes which install made it, for which image, and which version of that.
+/// Nothing but an install's own is ever used or deleted, because several can share an environment. Change the
+/// number when what's done to a disk changes.
 const DISK: &str = "nanocrew-image-1-";
 /// The machine a disk is made on. No two in an environment have the same name, so of several servers only
 /// one makes it.
@@ -40,8 +41,8 @@ const MOST_FAILURES: u32 = 3;
 const MADE_WITHIN: i64 = 45;
 /// How long a disk isn't used after a machine from it didn't work.
 const DISTRUSTED_FOR: Duration = Duration::from_mins(30);
-/// When a disk for another image goes. Until then, it may be another install's in the same environment.
-const KEPT_FOR_DAYS: i64 = 30;
+/// How long making one may take in all, so that its machine is always deleted. Less than `MADE_WITHIN`.
+const FILLED_WITHIN: Duration = Duration::from_mins(40);
 
 pub(super) struct Disks {
     /// The one new machines start from, or why there's none.
@@ -62,7 +63,6 @@ struct Checkpoint {
     id: String,
     /// What we called it.
     key: String,
-    created_at: Timestamp,
 }
 
 impl Default for Disks {
@@ -97,6 +97,11 @@ impl Disks {
         }
     }
 
+    /// A machine started from this disk, so what went wrong before is over.
+    pub fn worked(&self, disk: &str) {
+        lock(&self.failures).remove(disk);
+    }
+
     /// Count a disk that couldn't be made. That costs a machine and a download each time.
     fn was_not_made(&self, disk: &str) {
         lock(&self.failures).entry(disk.to_owned()).or_default().times += 1;
@@ -121,14 +126,15 @@ impl Failures {
 
 impl Railway {
     /// Make a disk with today's version of the image, unless there is one, and start new machines from it.
-    /// It's still `Going` if another server is making it. Without `with_disks`, those of this image go.
+    /// It's still `Going` if another server is making it. Without `with_disks`, all of this install's go.
     pub async fn prepare(self: &Arc<Self>, image: &str, with_disks: bool) -> laravel::Result<Build> {
-        let kind = format!("{DISK}{}-", short(Sha256::digest(image)));
+        let own = own_disks()?;
+        let kind = format!("{own}{}-", short::<4>(Sha256::digest(image)));
 
         if !with_disks {
             self.disks.choose(Err("not used, because they're turned off"));
             let there = self.checkpoints().await?;
-            self.delete_disks(there.iter().filter(|there| there.key.starts_with(&kind)))
+            self.delete_disks(there.iter().filter(|there| there.key.starts_with(&own)))
                 .await;
 
             return Ok(Build::Ready);
@@ -147,7 +153,7 @@ impl Railway {
         });
 
         let digest = registry::digest(image, &self.client).await?;
-        let disk = format!("{kind}{}", short(Sha256::digest(&digest)));
+        let disk = format!("{kind}{}", short::<8>(Sha256::digest(&digest)));
 
         if self.disks.is_hopeless(&disk) {
             if newest.is_none() {
@@ -178,8 +184,11 @@ impl Railway {
         }
 
         self.disks.choose(Ok(&disk));
-        self.delete_disks(there.iter().filter(|there| is_over(there, &kind, &disk)))
-            .await;
+        // Older versions, and those of images that aren't used any more...
+        let old = there
+            .iter()
+            .filter(|there| there.key.starts_with(&own) && there.key != disk);
+        self.delete_disks(old).await;
 
         Ok(Build::Ready)
     }
@@ -221,9 +230,10 @@ impl Railway {
         };
         tracing::info!(machine = name, disk, "preparing a disk for new machines");
         let mut parts = Parts::new();
-        let made = self
-            .fill_disk((&name, &machine.id), (image, digest), disk, &mut parts)
-            .await;
+        let filling = self.fill_disk((&name, &machine.id), (image, digest), disk, &mut parts);
+        let made = timeout(FILLED_WITHIN, filling)
+            .await
+            .unwrap_or_else(|_| Err(unavailable("it took too long")));
         tracing::info!(
             took = parts.told(),
             is_ready = made.is_ok(),
@@ -327,17 +337,27 @@ impl Railway {
     }
 }
 
-/// Whether one of our disks isn't needed any more: it has an older version of the same image, or it's for
-/// another one and has been there for long.
-fn is_over(there: &Checkpoint, kind: &str, current: &str) -> bool {
-    let long_ago = Timestamp::from(laravel::now() - KEPT_FOR_DAYS.days());
+/// What the names of all disks begin with that this install made. Its key stays the same for as long as it
+/// lives, and can't be told from this.
+fn own_disks() -> laravel::Result<String> {
+    let config = laravel::config();
+    let key = config.app.key.as_deref().unwrap_or_default();
 
-    there.key.starts_with(DISK) && there.key != current && (there.key.starts_with(kind) || there.created_at < long_ago)
+    if key.is_empty() {
+        return Err(unavailable("there's no APP_KEY to tell whose disks are whose"));
+    }
+
+    let install = Sha256::digest(format!("nanocrew-disks:{key}"));
+
+    Ok(format!("{DISK}{}-", short::<4>(install)))
 }
 
 /// Enough of a hash for a name, which can only be so long.
-fn short(hash: impl AsRef<[u8]>) -> String {
-    hash.as_ref()[..8].iter().map(|byte| format!("{byte:02x}")).collect()
+fn short<const BYTES: usize>(hash: impl AsRef<[u8]>) -> String {
+    hash.as_ref()[..BYTES]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -367,5 +387,18 @@ mod tests {
         disks.was_not_made("new");
         assert!(disks.is_hopeless("new"));
         assert_eq!(disks.current(), Err("not used, because it failed too often"));
+    }
+
+    #[test]
+    fn a_disk_that_works_again_starts_from_zero() {
+        let disks = Disks::default();
+        disks.choose(Ok("disk"));
+        disks.was_not_made("disk");
+        disks.was_not_made("disk");
+        disks.worked("disk");
+
+        disks.was_not_made("disk");
+
+        assert_eq!(disks.current(), Ok("disk".to_owned()));
     }
 }

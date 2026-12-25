@@ -60,7 +60,6 @@ struct Machine {
 #[derive(Clone)]
 struct Disk {
     name: String,
-    created_at: &'static str,
 }
 
 /// What Nanocrew logs about computers.
@@ -201,7 +200,7 @@ impl Railway {
             let disks: Vec<_> = self
                 .disks
                 .iter()
-                .map(|disk| json!({ "id": disk.name, "key": disk.name, "createdAt": disk.created_at }))
+                .map(|disk| json!({ "id": disk.name, "key": disk.name, "createdAt": "2026-12-24T00:00:00.000Z" }))
                 .collect();
             json!({ "sandboxCheckpoints": disks })
         } else if query.contains("sandboxCheckpointCreate(") {
@@ -211,13 +210,7 @@ impl Railway {
                 return refused;
             }
 
-            self.disks.insert(
-                0,
-                Disk {
-                    name: text("name"),
-                    created_at: "2026-12-24T00:00:00.000Z",
-                },
-            );
+            self.disks.insert(0, Disk { name: text("name") });
             json!({ "sandboxCheckpointCreate": { "id": text("name") } })
         } else if query.contains("sandboxCheckpointDelete(") {
             self.disks.retain(|disk| disk.name != text("id"));
@@ -244,13 +237,14 @@ impl Railway {
                 id: format!("machine-{}", self.created.len()),
                 name,
                 status: match self.fails {
+                    "any failed" => "FAILED",
                     "disk failed" if is_from_disk => "FAILED",
                     "disk never on" if is_from_disk => "CREATING",
                     _ => "RUNNING",
                 },
                 from_disk: disk.is_some(),
                 has_image: disk.is_some(),
-                has_files: false,
+                has_files: self.fails == "disk used" && is_from_disk,
                 created_at: "2999-01-01T00:00:00.000Z",
                 container: None,
             };
@@ -289,6 +283,13 @@ impl Railway {
         let Some(machine) = self.machines.iter_mut().find(|machine| machine.id == id) else {
             return;
         };
+
+        // Nothing answers there yet...
+        if machine.status != "RUNNING" && machine.status != "SLEEPING" {
+            return;
+        }
+
+        let is_first = !self.ran.iter().any(|(name, _)| *name == machine.name);
         self.ran.push((machine.name.clone(), command.clone()));
 
         let is_for_a_disk = is_for_a_disk(&machine.name);
@@ -301,6 +302,7 @@ impl Railway {
             let is_off = match self.fails {
                 "docker" => is_for_a_disk,
                 "disk docker" => machine.from_disk,
+                "disk used" => machine.from_disk && is_first,
                 "any docker" => true,
                 _ => false,
             };
@@ -623,10 +625,17 @@ async fn prepared_disks_can_be_turned_off(_app: Application) -> laravel::Result<
     let railway = railway();
     let _http = fake(&railway);
     computers().prepare(true).await;
-    at(&railway).disks.push(Disk {
-        name: "after-deps".to_owned(),
-        created_at: "2020-01-01T00:00:00.000Z",
-    });
+    // One for an image this install had before goes too...
+    let before = at(&railway).disk_names()[0]
+        .rsplitn(3, '-')
+        .last()
+        .unwrap_or_default()
+        .to_owned();
+
+    for name in [format!("{before}-of-another-image"), "after-deps".to_owned()] {
+        at(&railway).disks.push(Disk { name });
+    }
+
     let computers = computers();
     let log = Log::default();
     let _logging = tracing::subscriber::set_default(log.clone());
@@ -643,6 +652,79 @@ async fn prepared_disks_can_be_turned_off(_app: Application) -> laravel::Result<
         "{}",
         log.lines()
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_new_machine_that_got_files_meanwhile_is_kept(_app: Application) -> laravel::Result<()> {
+    let railway = railway();
+    let _http = fake(&railway);
+    let computers = computers();
+    computers.prepare(true).await;
+    at(&railway).fails = "disk used";
+
+    computers.start("nano-1").await?;
+
+    let railway = at(&railway);
+    assert_eq!(railway.created.len(), 2);
+    assert_eq!(railway.names(), ["nano-1"]);
+    assert!(railway.machines[0].from_disk);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_machine_is_only_deleted_by_the_start_that_made_it(_app: Application) {
+    for with_disk in [false, true] {
+        let railway = railway();
+        let _http = fake(&railway);
+        let computers = computers();
+
+        if with_disk {
+            computers.prepare(true).await;
+        }
+
+        let made = at(&railway).created.len();
+        at(&railway).machines.push(Machine {
+            status: "FAILED",
+            ..Machine::of_nano("", true)
+        });
+
+        let error = computers.start("nano-1").await.expect_err("it failed").to_string();
+
+        assert!(error.contains("reset the computer"), "{error}");
+        assert_eq!(at(&railway).machines[0].id, "machine-of-nano");
+        assert_eq!(at(&railway).created.len(), made);
+
+        at(&railway).fails = "any failed";
+        assert!(computers.start("nano-2").await.is_err());
+
+        assert_eq!(at(&railway).names(), ["nano-1"]);
+    }
+}
+
+#[laravel::test]
+async fn installs_in_one_environment_leave_each_others_disks_alone(_app: Application) -> laravel::Result<()> {
+    let railway = railway();
+    let _http = fake(&railway);
+    computers().prepare(true).await;
+    let ours = at(&railway).disk_names()[0].to_owned();
+    // The same image, the same version, and another install...
+    let mut parts: Vec<_> = ours.split('-').collect();
+    parts[3] = "00000000";
+    let theirs = parts.join("-");
+    at(&railway).disks = vec![Disk { name: theirs.clone() }];
+
+    computers().prepare(true).await;
+    assert_eq!(at(&railway).disk_names(), [ours.as_str(), theirs.as_str()]);
+
+    let computers = computers();
+    computers.prepare(false).await;
+    assert_eq!(at(&railway).disk_names(), [theirs.as_str()]);
+
+    computers.start("nano-1").await?;
+    assert!(!at(&railway).machines[0].from_disk);
 
     Ok(())
 }
@@ -705,18 +787,11 @@ async fn a_new_image_gets_a_new_disk_and_only_our_old_ones_go(_app: Application)
         railway.version = NEW;
         railway.fails = "capture";
 
-        for (name, created_at) in [
-            // Another install's in the same environment, and one that nobody needs any more...
-            ("nanocrew-image-1-another-recent", "2999-01-01T00:00:00.000Z"),
-            ("nanocrew-image-1-another-old", "2020-01-01T00:00:00.000Z"),
-            // Not ours...
-            ("nanocrew", "2020-01-01T00:00:00.000Z"),
-            ("after-deps", "2020-01-01T00:00:00.000Z"),
-        ] {
-            railway.disks.push(Disk {
-                name: name.to_owned(),
-                created_at,
-            });
+        // One for an image this install had before, one of another install, and what isn't ours at all...
+        let before = format!("{}-of-another-image", old.rsplitn(3, '-').last().unwrap_or_default());
+
+        for name in [before.as_str(), "nanocrew-image-1-another", "nanocrew", "after-deps"] {
+            railway.disks.push(Disk { name: name.to_owned() });
         }
     }
 
@@ -734,10 +809,7 @@ async fn a_new_image_gets_a_new_disk_and_only_our_old_ones_go(_app: Application)
     let railway = at(&railway);
     let names = railway.disk_names();
     assert!(!names.contains(&old.as_str()), "{names:?}");
-    assert_eq!(
-        names[1..],
-        ["nanocrew-image-1-another-recent", "nanocrew", "after-deps"]
-    );
+    assert_eq!(names[1..], ["nanocrew-image-1-another", "nanocrew", "after-deps"]);
 
     Ok(())
 }
