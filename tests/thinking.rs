@@ -9,16 +9,16 @@ use app::actions::nanos::open_conversation;
 use app::actions::skills::{self, Contents};
 use app::actions::{chats, groups, memories, nano_choices, runs};
 use app::ai::MAX_STEPS;
-use app::models::{ApprovalMode, ModelConnection, Nano, Run, RunStatus, Trigger, User};
+use app::models::{ApprovalMode, ModelConnection, Nano, Run, RunStatus, Subagent, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, owner, space_of};
+use app::testing::{hand_off, join, owner, space_of};
 use laravel::db;
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
-use Part::{Ask, Remember, Run as Command, Say, Split, Think};
+use Part::{Ask, Remember, Run as Command, Say, Think};
 
 /// A part of an answer.
 #[derive(Clone, Copy)]
@@ -29,8 +29,6 @@ enum Part {
     Remember(&'static str),
     /// Ask the nano with this ID for something.
     Ask(u64),
-    /// Give a helper this to do.
-    Split(&'static str),
 }
 
 /// What the provider got, and which thinking came with each request, by the number of the answer it
@@ -198,7 +196,6 @@ fn answer(prefix: &mut Prefix, number: usize, parts: &[Part]) -> client::FakeRes
             Command(command) => call("run_command", json!({ "command": command })),
             Remember(fact) => call("remember", json!({ "fact": fact })),
             Ask(nano) => call("ask_nano", json!({ "id": nano, "request": "Look too" })),
-            Split(task) => call("split_off", json!({ "parts": [{ "name": "One", "task": task }] })),
         };
 
         if let Some(block) = whole {
@@ -653,11 +650,11 @@ async fn work_in_a_group_keeps_each_nanos_own_thinking(app: Application) -> lara
 }
 
 #[laravel::test]
-async fn a_helper_has_thinking_of_its_own(app: Application) -> laravel::Result<()> {
+async fn a_subagent_has_thinking_of_its_own(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
     let (_, nano) = nano(true).await?;
     let (_http, seen) = claude(vec![
-        vec![Think, Split("Look around")],
+        vec![Think, Say("I'll have someone look.")],
         vec![Think, Command("ls")],
         vec![Say("One file."), Think, Command("pwd")],
         vec![Think, Say("Nothing else.")],
@@ -665,10 +662,13 @@ async fn a_helper_has_thinking_of_its_own(app: Application) -> laravel::Result<(
     ]);
 
     say(&nano, "Have someone look").await?;
+    let started = hand_off(&nano, "One", "Look around").await?;
+    settle(&nano).await?;
 
     assert_all_went_well(&nano).await?;
-    assert_eq!(seen.thinking(), [vec![], vec![], vec![1], vec![1], vec![0]]);
-    assert!(chat(&nano).await?["helpers"].to_string().contains("Nothing else."));
+    assert_eq!(seen.thinking(), [vec![], vec![], vec![1], vec![1], vec![]]);
+    let ended = Subagent::find_or_fail(started.id).await?;
+    assert_eq!(ended.result.as_deref(), Some("Nothing else."));
 
     Ok(())
 }

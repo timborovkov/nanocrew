@@ -121,31 +121,31 @@ impl FileStream {
 /// For a nano, using these turns its computer on.
 impl Sandbox {
     pub async fn list_files(&self, name: &str, folder: &str) -> laravel::Result<Folder> {
-        self.start(name).await?;
+        let _on = self.keep_on(name).await?;
         self.view_folder(name, folder).await
     }
 
     /// Read a whole file, unless it's larger than `limit`.
     pub async fn read_file(&self, name: &str, path: &str, limit: usize) -> laravel::Result<Vec<u8>> {
-        self.start(name).await?;
+        let _on = self.keep_on(name).await?;
         self.view_file(name, path, limit).await
     }
 
     /// Save a file, replacing what was there. Creates the folders it needs.
     pub async fn write_file(&self, name: &str, path: &str, bytes: &[u8]) -> laravel::Result<()> {
-        self.start(name).await?;
+        let _on = self.keep_on(name).await?;
         self.save(name, "write", path, bytes).await
     }
 
     /// Save a new file. Fails with a conflict if something already has that name. Creates the folders it needs.
     pub async fn put_new_file(&self, name: &str, path: &str, bytes: &[u8]) -> laravel::Result<()> {
-        self.start(name).await?;
+        let _on = self.keep_on(name).await?;
         self.save(name, "add", path, bytes).await
     }
 
     /// Read a whole file as it is at one moment. Fails if it changes meanwhile.
     pub async fn copy_file(&self, name: &str, path: &str) -> laravel::Result<Vec<u8>> {
-        self.start(name).await?;
+        let _on = self.keep_on(name).await?;
 
         match &*self.here()? {
             Mode::Docker(docker) => {
@@ -171,13 +171,13 @@ impl Sandbox {
 
     /// Save a file that can be run by its path, replacing what was there.
     pub async fn write_program(&self, name: &str, path: &str, bytes: &[u8]) -> laravel::Result<()> {
-        self.start(name).await?;
+        let _on = self.keep_on(name).await?;
         self.save(name, "program", path, bytes).await
     }
 
     /// Delete whatever is at a path, if anything is.
     pub async fn clear(&self, name: &str, path: &str) -> laravel::Result<()> {
-        self.start(name).await?;
+        let _on = self.keep_on(name).await?;
         let path = WorkspacePath::file(path)?;
 
         match &*self.here()? {

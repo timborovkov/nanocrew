@@ -96,13 +96,14 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 
 ### A chat
 
-| Part       | What it's for                                               |
-| ---------- | ----------------------------------------------------------- |
-| `Message`  | One message, its bubbles and its copy button                |
-| `ToolLine` | One line for something done, which opens to show the rest   |
-| `ChatCard` | Something that waits for its owner, or a page that was made |
-| `Speaker`  | Whose words follow, where more than one nano talks          |
-| `Timeline` | The part that scrolls                                       |
+| Part           | What it's for                                                              |
+| -------------- | -------------------------------------------------------------------------- |
+| `Message`      | One message, its bubbles and its copy button                               |
+| `ToolLine`     | One line for something done, which opens to show the rest                  |
+| `ChatCard`     | Something that waits for its owner, or a page that was made                |
+| `SubagentLine` | A subagent, what it does now, and how to stop it. It opens beside the chat |
+| `Speaker`      | Whose words follow, where more than one nano talks                         |
+| `Timeline`     | The part that scrolls                                                      |
 
 The chat's column is 768 px wide at most, and a message 576 px, so lines stay readable. Your messages are dark and on the right, a nano's light and on the left. No shadows, and no colour beyond the faces, links, the main button, a status and code.
 

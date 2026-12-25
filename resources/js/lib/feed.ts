@@ -3,12 +3,12 @@ import { router } from '@inertiajs/react';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import { checkConnection } from '@/lib/online';
-import type { Draft, FeedEvent } from '@/lib/types';
+import type { Draft, FeedEvent, Subagent } from '@/lib/types';
 
 const RELOAD_DELAY = 80;
 const RETRY_DELAY = 3000;
 
-/** What nanos are writing, by nano and chat. Replaced on every change, so React sees it. */
+/** What nanos and their subagents are writing, by who and where. Replaced on every change, so React sees it. */
 let drafts: ReadonlyMap<string, Draft> = new Map();
 const listeners = new Set<() => void>();
 
@@ -44,7 +44,7 @@ function openFeed(): () => void {
         const event = JSON.parse(message.data) as FeedEvent;
 
         if (event.type === 'draft') {
-            drafts = new Map(drafts).set(draftKey(event.nano_id, event.group_id), event.draft);
+            drafts = new Map(drafts).set(draftKey(event), event.draft);
             notify();
 
             return;
@@ -268,6 +268,7 @@ const LIVE_PROPS = [
     'approvalRules',
     'group',
     'groupChat',
+    'subagent',
     'pages',
     'page',
     'shown',
@@ -295,15 +296,30 @@ function subscribe(listener: () => void): () => void {
     return () => listeners.delete(listener);
 }
 
-function draftKey(nanoId: number, groupId: number | null): string {
-    return `${nanoId}/${groupId ?? ''}`;
+interface Writer {
+    nano_id: number;
+    group_id: number | null;
+    subagent_id: number | null;
+}
+
+function draftKey({ nano_id: nano, group_id: group, subagent_id: subagent }: Writer): string {
+    return subagent === null ? `${nano}/${group ?? ''}` : `subagent/${subagent}`;
+}
+
+function useDraftOf(key: string): Draft | undefined {
+    const read = useCallback(() => drafts.get(key), [key]);
+
+    return useSyncExternalStore(subscribe, read, () => undefined);
 }
 
 /** What a nano is writing in its own chat right now, as streamed to this page. */
 export function useDraft(nanoId: number): Draft | undefined {
-    const read = useCallback(() => drafts.get(draftKey(nanoId, null)), [nanoId]);
+    return useDraftOf(draftKey({ nano_id: nanoId, group_id: null, subagent_id: null }));
+}
 
-    return useSyncExternalStore(subscribe, read, () => undefined);
+/** The same for one subagent. */
+export function useSubagentDraft({ id, nano_id: nanoId }: Pick<Subagent, 'id' | 'nano_id'>) {
+    return useDraftOf(draftKey({ nano_id: nanoId, group_id: null, subagent_id: id }));
 }
 
 /** The same for everyone in a group. Returns a function that finds one nano's draft. */
@@ -314,5 +330,6 @@ export function useGroupDrafts(groupId: number): (nanoId: number) => Draft | und
         () => drafts,
     );
 
-    return (nanoId) => current.get(draftKey(nanoId, groupId));
+    return (nanoId) =>
+        current.get(draftKey({ nano_id: nanoId, group_id: groupId, subagent_id: null }));
 }

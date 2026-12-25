@@ -9,7 +9,7 @@ use laravel::time::Timestamp;
 
 use crate::actions::history;
 use crate::actions::transcripts::Transcript;
-use crate::models::{Group, Memory, Nano, Person, Routine};
+use crate::models::{ChatId, Group, Memory, Nano, Person, Routine};
 
 /// The name of a run's person, and which person that is.
 #[derive(Clone, Debug, PartialEq, Eq, db::FromRow)]
@@ -59,9 +59,9 @@ pub async fn others_since(nano: &Nano, person: Person, transcript: &Transcript) 
         .filter(|other| other.is_introduced_by_others(person))
         .map(|other| other.updated_at)
         .max();
-    let group = match transcript.group_id() {
-        Some(id) => Group::find(id).await?,
-        None => None,
+    let group = match transcript.chat() {
+        ChatId::Group(id) => Group::find(id).await?,
+        ChatId::Nano(_) | ChatId::Subagent(_) => None,
     };
     let group = group
         .filter(|group| group.name_by != Some(person.id()))

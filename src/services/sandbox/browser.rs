@@ -584,7 +584,7 @@ impl Sandbox {
     }
 
     async fn browse(&self, name: &str, commands: &[Value], options: &[&str]) -> laravel::Result<Vec<Answer>> {
-        self.start(name).await?;
+        let _on = self.keep_on(name).await?;
 
         let docker = self.with_browser().await?;
         let commands = serde_json::to_vec(commands)?;

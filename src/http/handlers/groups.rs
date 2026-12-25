@@ -59,7 +59,19 @@ pub async fn store(
     Ok(redirect!(show, &group))
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, group: Group) -> laravel::Result<Page> {
+/// Where the page is looking.
+#[laravel::query]
+pub struct Place {
+    /// The subagent that's open beside the chat.
+    pub subagent: Option<u64>,
+}
+
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    group: Group,
+    Query(place): Query<Place>,
+    request: Request,
+) -> laravel::Result<Page> {
     user.authorize(GroupPolicy::manage, &group).await?;
 
     spaces::open(&user, group.space_id).await?;
@@ -67,7 +79,16 @@ pub async fn show(Authenticated(user): Authenticated<User>, group: Group) -> lar
     let chat = actions::group_chats::load(&group, &user).await?;
     let services = actions::connections::labels(&user).await?;
     let members = actions::groups::members(&group).await?;
-    let nano_ids = members.iter().map(|(_, nano)| nano.id).collect();
+    let nano_ids: Vec<u64> = members.iter().map(|(_, nano)| nano.id).collect();
+    let subagent = match place.subagent {
+        Some(id) => actions::subagents::open(id, &nano_ids, Some(group.id), &user).await?,
+        None => None,
+    };
+    // An open page only reads again, and its subagent may be gone by now, so its panel just closes...
+    laravel::abort_if(
+        place.subagent.is_some() && subagent.is_none() && request.header("x-inertia-partial-data").is_none(),
+        404,
+    )?;
     let pages = actions::pages::list_carded(nano_ids, &chat.pages()).await?;
     let present: Vec<_> = members
         .into_iter()
@@ -81,6 +102,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, group: Group) -> lar
         props! {
             group => &group,
             groupChat => chat,
+            subagent => subagent,
             services => services,
             skills => skills,
             pages => pages,

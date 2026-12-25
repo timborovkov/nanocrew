@@ -42,6 +42,13 @@ pub struct SandboxConfig {
     pub command_timeout: u64,
 }
 
+#[derive(Debug, Clone, Section)]
+pub struct WorkConfig {
+    /// How many subagents of one nano may be at work at the same time. More wait in line.
+    #[env("SUBAGENTS_AT_ONCE", default = 4)]
+    pub subagents_at_once: usize,
+}
+
 #[derive(Clone, Section)]
 pub struct RailwayConfig {
     /// A project token. With one, each nano's container runs in a Railway Sandbox of its own instead
