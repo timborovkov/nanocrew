@@ -7,7 +7,7 @@ use crate::actions::approvals::Gate;
 use crate::actions::devices::Login;
 use crate::models::{Person, Run, SearchService, SearchSetting, User};
 use crate::services::addresses::Address;
-use crate::services::search::{Found, Lookup, ServicePage, firecrawl, keenable, monid, searxng, treg};
+use crate::services::search::{Found, Lookup, ServicePage, built_in, firecrawl, keenable, monid, searxng, treg};
 
 /// How many searches and pages one request may pay for, with everything it leads to.
 pub const MAX_PAID: u32 = 10;
@@ -37,6 +37,7 @@ pub struct Current {
 
 /// What's wrong with a choice, by the field it's about.
 pub enum BadChoice {
+    Service(String),
     Address(String),
     Key(String),
 }
@@ -50,16 +51,16 @@ pub async fn current() -> laravel::Result<Current> {
             encrypted_key: setting.encrypted_key,
             shared: setting.shared,
         })
-        .unwrap_or_default())
+        .unwrap_or_else(Current::unchosen))
 }
 
 /// Where this person's searches go. What costs money is only for whoever pays, unless they said
-/// otherwise. The others can't search then, because nobody chose another service for them.
+/// otherwise. For the others it's as if nobody had chosen.
 pub async fn current_for(person: Person) -> laravel::Result<Current> {
     let current = current().await?;
     let may_use = !current.costs() || current.shared || User::runs_install(person.id()).await?;
 
-    Ok(if may_use { current } else { Current::default() })
+    Ok(if may_use { current } else { Current::unchosen() })
 }
 
 /// Whether this person's nanos can search at all.
@@ -81,7 +82,12 @@ pub async fn choose(
     let mut encrypted_key = None;
 
     match service {
-        SearchService::Off | SearchService::Keenable => {}
+        SearchService::BuiltIn if !built_in::is_here() => {
+            return Ok(Err(BadChoice::Service(
+                "Only Nanocrew’s own image comes with it.".to_owned(),
+            )));
+        }
+        SearchService::Off | SearchService::BuiltIn | SearchService::Keenable => {}
         SearchService::Searxng => {
             let server = match own_server(address.unwrap_or_default()) {
                 Ok(server) => server,
@@ -142,6 +148,11 @@ pub async fn choose(
         })
         .await?;
 
+    // If someone else's searches still go there, the next one starts it again...
+    if service != SearchService::BuiltIn {
+        built_in::stop().await;
+    }
+
     Ok(Ok(()))
 }
 
@@ -173,6 +184,7 @@ pub async fn search(gate: &Gate, query: &str) -> laravel::Result<Results> {
     let free = |found| Lookup { found, cost: None };
     let answer = match service {
         SearchService::Off => Err(OFF.to_owned()),
+        SearchService::BuiltIn => built_in::search(query).await.map(free),
         SearchService::Keenable => keenable::search(query).await.map(free),
         SearchService::Searxng => match own_server(&current.address.unwrap_or_default()) {
             Ok(server) => searxng::search(&server, query).await.map(free),
@@ -268,6 +280,19 @@ async fn pay(gate: &Gate) -> laravel::Result<()> {
 }
 
 impl Current {
+    /// Before anyone chose. The search in Nanocrew's image keeps nothing and says nothing about who asks.
+    /// Without that image they're off, because any other service would get the words.
+    fn unchosen() -> Self {
+        Self {
+            service: if built_in::is_here() {
+                SearchService::BuiltIn
+            } else {
+                SearchService::Off
+            },
+            ..Self::default()
+        }
+    }
+
     /// Whether someone pays for each search.
     fn costs(&self) -> bool {
         self.encrypted_key.is_some() || self.service.needs_key()
@@ -278,7 +303,7 @@ impl Current {
         match self.service {
             SearchService::Firecrawl => true,
             SearchService::Treg | SearchService::Monid => self.encrypted_key.is_some(),
-            SearchService::Off | SearchService::Keenable | SearchService::Searxng => false,
+            SearchService::Off | SearchService::BuiltIn | SearchService::Keenable | SearchService::Searxng => false,
         }
     }
 

@@ -25,7 +25,7 @@ On Never ask, they aren't. A page could then plant something for later chats and
 ## The web
 
 - Web pages are written by strangers, and one may try to talk a nano into something. Pages reach the model marked as untrusted, but that isn't a guarantee. So think twice before letting a nano work without asking.
-- A web address and the words of a search can carry something out. Search is off until you choose a service, which then gets the words and usually your server's address. [Web search and reading pages](web-search.md) says what each service does with them, and when a nano asks first.
+- A web address and the words of a search can carry something out. The search that comes with Nanocrew passes the words on to Google and DuckDuckGo, with your server's address but not who asks. You can choose another service or turn search off. [Web search and reading pages](web-search.md) says what each service does with them, and when a nano asks first.
 - Blocking a site covers the sites under it too. Nanos can't read it, and searches leave it out. Their browser can't reach it at all, not even through a redirect or a picture on another page. When you change which sites are blocked, a nano's browser restarts the next time it's used. That closes its page, and can sign it out of some sites.
 - A command can still reach a blocked site when the computer has internet access.
 

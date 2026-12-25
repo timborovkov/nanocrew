@@ -28,7 +28,7 @@ When computers run [at a provider](places.md), name the published one instead: `
 
 ## Internet access
 
-A computer starts out offline, so a nano can't install anything on it. Nanos can still [read pages, and search the web once you choose a service](web-search.md), because Nanocrew does that for them.
+A computer starts out offline, so a nano can't install anything on it. Nanos can still [search the web and read pages](web-search.md), because Nanocrew does that for them.
 
 `SANDBOX_NETWORK=bridge` gives every command a nano runs internet access, not only the browser.
 

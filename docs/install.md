@@ -44,4 +44,4 @@ Install it once per machine. A second folder with the same `compose.yaml` contro
 
 ## Next
 
-Nanos start with a plain computer without internet access. They can't search the web until you choose a service in Settings, under Web search. [Web search](web-search.md) says who gets the words with each. [Give them more tools, a browser or a desktop](computers.md) when they need it.
+Nanos start with a plain computer without internet access. They can already search the web: Nanocrew comes with a search of its own, which asks Google and DuckDuckGo without saying who asks. [Web search](web-search.md) says what they get, and how to choose another service or turn search off. [Give them more tools, a browser or a desktop](computers.md) when they need it.

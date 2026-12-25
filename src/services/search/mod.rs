@@ -1,6 +1,7 @@
 //! Where web searches go. Each service has a file of its own, with what it's asked and how its answer
 //! is read. None of them is ever asked twice for one search, and none stands in for another.
 
+pub mod built_in;
 pub mod firecrawl;
 pub mod keenable;
 pub mod monid;
@@ -46,7 +47,12 @@ impl Found {
     /// Nothing without a normal web address.
     fn new(title: &str, address: &str, text: &str, date: Option<&str>) -> Option<Self> {
         let address = address.trim();
-        let is_usual = address.starts_with("https://") || address.starts_with("http://");
+        // SearXNG may give one without a site in it, which a browser would read as another site...
+        let is_usual = ["https://", "http://"].iter().any(|scheme| {
+            address
+                .strip_prefix(scheme)
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_alphanumeric() || c == '['))
+        });
         let short = |text: &str, chars| text.trim().chars().take(chars).collect::<String>();
 
         (is_usual && address.len() <= MAX_ADDRESS_CHARS).then(|| Self {

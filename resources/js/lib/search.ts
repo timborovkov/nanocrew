@@ -1,4 +1,5 @@
-export type SearchService = 'off' | 'searxng' | 'keenable' | 'firecrawl' | 'treg' | 'monid';
+export type SearchService =
+    'built_in' | 'off' | 'searxng' | 'keenable' | 'firecrawl' | 'treg' | 'monid';
 
 interface Service {
     id: SearchService;
@@ -13,9 +14,14 @@ interface Service {
 
 export const SERVICES: [Service, ...Service[]] = [
     {
+        id: 'built_in',
+        label: 'Built-in search (free)',
+        about: 'Runs on this server and keeps nothing. It passes searches on to Google and DuckDuckGo. They get the words and this server’s address, but not who asks. They refuse a server that searches a lot, sooner at a cloud provider. Then nanos hear that the search failed, and nothing else takes over. If that happens often, choose another service.',
+    },
+    {
         id: 'off',
         label: 'Off',
-        about: 'Nanos can’t search the web, so no words go anywhere. This is how Nanocrew starts, until you choose who gets them. They can still read a page when they have its address. To stop that too, block it in Approvals.',
+        about: 'Nanos can’t search the web, so no words go anywhere. They can still read a page when they have its address. To stop that too, block it in Approvals.',
     },
     {
         id: 'searxng',
@@ -26,7 +32,7 @@ export const SERVICES: [Service, ...Service[]] = [
     {
         id: 'keenable',
         label: 'Keenable (free)',
-        about: 'Works without a key or an account. Keenable gets the words of every search and this server’s address. It keeps them for as long as it likes and may use them to improve its service. If you don’t want that, use your own SearXNG or leave search off.',
+        about: 'Works without a key or an account. Keenable gets the words of every search and this server’s address. It keeps them for as long as it likes and may use them to improve its service. If you don’t want that, choose something else.',
     },
     {
         id: 'firecrawl',

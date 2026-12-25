@@ -37,7 +37,7 @@ They also:
 - write documents and code, and make drawings, which open beside the chat
 - keep lists you work in, such as a small CRM or an expense tracker
 - use your other services, such as Google Calendar, Slack, GitHub and Notion
-- search the web through [a service you choose](docs/web-search.md), such as your own SearXNG
+- search the web without a key or an account, through [a search that comes with Nanocrew](docs/web-search.md)
 - reach you in Telegram, [by email](docs/mail.md) or with a notification
 
 You and the people you share a space with also have a board for what there is to do. Nanos don't see it yet.

@@ -15,6 +15,8 @@ import type { SearchService } from '@/lib/search';
 
 interface Props {
     service: SearchService;
+    /** Whether this Nanocrew comes with a search of its own, as its image does. */
+    hasBuiltIn: boolean;
     /** Only for whoever can change it. */
     address: string | null;
     /** Whether the service has one. It never comes back here. */
@@ -25,8 +27,6 @@ interface Props {
     paidLookups: number | null;
     manages: boolean;
 }
-
-const OPTIONS = SERVICES.map(({ id, label }) => ({ value: id, label }));
 
 export default function Search({ manages, ...current }: Props) {
     return (
@@ -55,7 +55,14 @@ export default function Search({ manages, ...current }: Props) {
     );
 }
 
-function SearchForm({ service, address, hasKey, shared, paidLookups }: Omit<Props, 'manages'>) {
+function SearchForm({
+    service,
+    hasBuiltIn,
+    address,
+    hasKey,
+    shared,
+    paidLookups,
+}: Omit<Props, 'manages'>) {
     const [offline, setOffline] = useState<string>();
     const {
         data,
@@ -69,6 +76,9 @@ function SearchForm({ service, address, hasKey, shared, paidLookups }: Omit<Prop
         recentlySuccessful,
     } = useForm({ service, address: address ?? '', key: '', shared });
     const keepsKey = hasKey && data.service === service;
+    const options = SERVICES.filter(
+        ({ id }) => id !== 'built_in' || hasBuiltIn || service === id,
+    ).map(({ id, label }) => ({ value: id, label }));
     const chosen = SERVICES.find(({ id }) => id === data.service);
 
     function save(event: FormEvent) {
@@ -89,7 +99,7 @@ function SearchForm({ service, address, hasKey, shared, paidLookups }: Omit<Prop
                     <Choice
                         {...control}
                         value={data.service}
-                        options={OPTIONS}
+                        options={options}
                         onChange={(next) =>
                             // A key and a yes are about one service...
                             setData({

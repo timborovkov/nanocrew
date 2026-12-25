@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-/// Where this install's web searches go. There's at most one, and none means they're off.
+/// Where this install's web searches go. There's at most one, and none means the search in Nanocrew's image.
 #[model]
 pub struct SearchSetting {
     pub id: u64,
@@ -23,9 +23,10 @@ pub struct SearchSetting {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchService {
-    /// Until someone chose who gets the words, nobody does.
     #[default]
     Off,
+    /// The SearXNG in Nanocrew's image, where searches go until someone chose something else.
+    BuiltIn,
     /// Free, and wants no key. It keeps the words.
     Keenable,
     /// One that whoever installed Nanocrew runs.
@@ -42,6 +43,7 @@ impl SearchService {
     pub fn label(self) -> &'static str {
         match self {
             Self::Off => "Off",
+            Self::BuiltIn => "Built-in search",
             Self::Keenable => "Keenable",
             Self::Searxng => "SearXNG",
             Self::Firecrawl => "Firecrawl",

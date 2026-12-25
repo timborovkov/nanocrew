@@ -49,6 +49,13 @@ pub struct WorkConfig {
     pub subagents_at_once: usize,
 }
 
+#[derive(Debug, Clone, Section)]
+pub struct SearchConfig {
+    /// The pipe that starts the search in Nanocrew's image. Only that image sets it. See `docker/start.sh`.
+    #[env("BUILT_IN_SEARCH")]
+    pub built_in: Option<String>,
+}
+
 #[derive(Clone, Section)]
 pub struct RailwayConfig {
     /// A project token. With one, each nano's container runs in a Railway Sandbox of its own instead

@@ -109,7 +109,9 @@ fn found() -> Value {
 }
 
 #[laravel::test]
-async fn nothing_is_searched_until_someone_chooses_a_service(app: Application) -> laravel::Result<()> {
+async fn without_the_built_in_search_nothing_is_searched_until_someone_chooses(
+    app: Application,
+) -> laravel::Result<()> {
     let _sandbox = app.swap(Sandbox::fake_with_browser());
     let (user, nano) = nano(ApprovalMode::Never).await?;
     let http = client::fake().with("*", found());
@@ -122,6 +124,70 @@ async fn nothing_is_searched_until_someone_chooses_a_service(app: Application) -
         .acting_as(&user)
         .await
         .assert_see("\"service\":\"off\"");
+    app.put("/settings/search")
+        .acting_as(&user)
+        .json(json!({ "service": "built_in" }))
+        .await
+        .assert_invalid(&["service"]);
+
+    Ok(())
+}
+
+/// As in Nanocrew's image. What stands in for the pipe is any file, since nobody reads it here.
+fn with_built_in_search() -> Application {
+    app::testing::configure()
+        .with_env("BUILT_IN_SEARCH", concat!(env!("CARGO_TARGET_TMPDIR"), "/search"))
+        .create()
+}
+
+#[laravel::test(app = with_built_in_search)]
+async fn the_built_in_search_works_from_the_start(app: Application) -> laravel::Result<()> {
+    std::fs::write(concat!(env!("CARGO_TARGET_TMPDIR"), "/search"), "")?;
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (owner, nano) = nano(ApprovalMode::Never).await?;
+    let http = client::fake().with("127.0.0.1:18088/healthz", "OK").with(
+        "127.0.0.1:18088/search*",
+        json!({ "results": [
+                { "title": "Nowhere", "url": "http:///url?q=oats", "content": "Lost." },
+                { "title": "Oats", "url": "https://oats.test/", "content": "Kept." },
+            ] }),
+    );
+    let searched = async || -> laravel::Result<Value> {
+        let chat = work(&nano, vec![search("oats")]).await?;
+
+        Ok(answers(&chat).pop().expect("an answer"))
+    };
+
+    let answer = searched().await?;
+    assert_eq!(
+        (&answer["service"], &answer["results"][0]["text"]),
+        (&json!("Built-in search"), &json!("Kept."))
+    );
+    app.get("/settings/search")
+        .acting_as(&owner)
+        .await
+        .assert_see("\"service\":\"built_in\"");
+
+    // Someone who doesn't get to use what another pays for still has it...
+    create!(SearchSetting {
+        service: SearchService::Firecrawl,
+        encrypted_key: encrypt_string("fc-not-a-key")?,
+    })
+    .await?;
+    let other = User::factory().create().await?;
+    app.get("/settings/search")
+        .acting_as(&other)
+        .await
+        .assert_see("\"service\":\"built_in\"");
+
+    // ...and off is off.
+    app.put("/settings/search")
+        .acting_as(&owner)
+        .json(json!({ "service": "off" }))
+        .await
+        .assert_redirect();
+    assert!(searched().await?.to_string().contains("Web search is turned off"));
+    http.assert_sent_count(2);
 
     Ok(())
 }
