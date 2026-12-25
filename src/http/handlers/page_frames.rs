@@ -22,16 +22,32 @@ const FRAME: &str = r#"<!doctype html>
                         return;
                     }
 
-                    const address = String(link.href.baseVal ?? link.href);
+                    // One that can't be read stays as it is, and the app ignores it...
+                    const address = link.href.baseVal ?? link.href;
+                    const href = URL.canParse(address, document.baseURI)
+                        ? new URL(address, document.baseURI).href
+                        : address;
 
-                    if (address.split('#')[0] !== location.href.split('#')[0]) {
+                    // Browsers don't run these in a sandbox, though any other script in here may do the same...
+                    if (href.startsWith('javascript:')) {
                         event.preventDefault();
-                        app.postMessage({ link: address }, '*');
+                        (0, eval)(decodeURIComponent(href.slice('javascript:'.length)));
+                    } else if (href.split('#')[0] !== location.href.split('#')[0]) {
+                        event.preventDefault();
+                        app.postMessage({ link: href }, '*');
                     }
                 };
 
                 // Only scripts handle a form. Sending it is blocked too, and would leave an empty page...
-                const stay = (event) => event.preventDefault();
+                const stay = (event) => {
+                    const method =
+                        event.submitter?.getAttribute('formmethod') ?? event.target.getAttribute('method');
+
+                    // This kind only closes a dialog...
+                    if (method?.toLowerCase() !== 'dialog') {
+                        event.preventDefault();
+                    }
+                };
 
                 const print = (event) => {
                     if (isFromApp(event) && event.data?.print) {

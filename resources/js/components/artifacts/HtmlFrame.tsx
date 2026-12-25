@@ -55,7 +55,8 @@ function Running({ id, source, title }: Props) {
                 // Its origin is nobody's, so there's none to name...
                 inside.postMessage({ source }, '*');
             } else if (said) {
-                setLink(said.address);
+                // Another one mustn't take its place just as someone presses the button...
+                setLink((shown) => shown ?? said.address);
             }
         };
 
