@@ -13,8 +13,57 @@ concurrency:
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+    # What a change can't break isn't tested. Any file that isn't named here runs everything.
+    changes:
+        name: What changed
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        outputs:
+            rust: ${{ steps.sort.outputs.rust }}
+            frontend: ${{ steps.sort.outputs.frontend }}
+            images: ${{ steps.sort.outputs.images }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+                  # A pull request is tested merged into main, so the commit before is main.
+                  fetch-depth: 2
+
+            - name: Sort the files
+              id: sort
+              run: |
+                  rust=false frontend=false images='["nanocrew-computer"]'
+                  if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+                      rust=true frontend=true
+                  else
+                      git diff --name-status --no-renames HEAD^1 HEAD > changed
+                      cat changed
+                      while IFS=$'\t' read -r status file; do
+                          case "$status $file" in
+                              # Rust's tests check that the page they get is there.
+                              [AD]' resources/js/pages/'*) rust=true frontend=true ;;
+                              ?' resources/js/'* | ?' resources/css/'* | ?' resources/brand/'* | ?' docs/images/make/'*) frontend=true ;;
+                              ?' package.json' | ?' bun.lock' | ?' bunfig.toml' | ?' tsconfig.json' | ?' vite.config.ts') frontend=true ;;
+                              ?' docs/'* | ?' .agents/'* | ?' .github/ISSUE_TEMPLATE/'* | ?' .github/pull_request_template.md') ;;
+                              ?' LICENSE' | ?' NOTICE') ;;
+                              # Those in other folders can be part of the app.
+                              ?' '*/*.md) rust=true frontend=true ;;
+                              ?' '*.md) ;;
+                              *) rust=true frontend=true ;;
+                          esac
+                          # The image with a desktop is tested as a computer too when either could behave differently.
+                          case "$file" in
+                              docker/computer/* | src/services/sandbox/* | tests/sandbox.rs | .github/workflows/ci.yml)
+                                  images='["nanocrew-computer", "nanocrew-desktop"]' ;;
+                          esac
+                      done < changed
+                  fi
+                  printf '%s\n' "rust=$rust" "frontend=$frontend" "images=$images" | tee -a "$GITHUB_OUTPUT"
+
     lint:
         name: Rust lint
+        needs: changes
+        if: needs.changes.outputs.rust == 'true'
         runs-on: ubuntu-latest
         timeout-minutes: 15
         env:
@@ -42,16 +91,19 @@ jobs:
     # The files in tests/ are dealt out, so a new one is in a part by itself.
     tests:
         name: Rust tests, ${{ matrix.part }}
+        needs: changes
+        if: github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true'
         runs-on: ubuntu-latest
         timeout-minutes: 30
         strategy:
             fail-fast: false
             matrix:
-                part: [sandbox, 1, 2, 3]
+                part: [1, 2, 3, 4, 5, 6]
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
             PART: ${{ matrix.part }}
+            PARTS: ${{ strategy.job-total }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -62,28 +114,63 @@ jobs:
 
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
               with:
-                  cache-on-failure: true
                   shared-key: tests
-                  save-if: ${{ matrix.part == 1 }}
+                  save-if: false
 
             - name: Pick the tests
               run: |
-                  if [[ "$PART" == sandbox ]]; then
-                      targets=(--test sandbox)
-                  else
-                      targets=()
-                      n=0
-                      for file in tests/*.rs; do
-                          name=$(basename "$file" .rs)
-                          [[ "$name" == sandbox ]] && continue
-                          if (( n % 3 == PART - 1 )); then targets+=(--test "$name"); fi
-                          n=$((n + 1))
-                      done
-                      if [[ "$PART" == 1 ]]; then targets+=(--lib --bins); fi
-                  fi
+                  targets=()
+                  n=0
+                  for file in tests/*.rs; do
+                      if (( n % PARTS == PART - 1 )); then targets+=(--test "$(basename "$file" .rs)"); fi
+                      n=$((n + 1))
+                  done
+                  if (( PART == PARTS )); then targets+=(--lib --bins); fi
                   echo "TARGETS=${targets[*]}" | tee -a "$GITHUB_ENV"
 
-            - name: Build the computer image and the tests
+            - name: Build
+              run: cargo test --locked --no-run $TARGETS
+
+            - name: Test
+              run: cargo test --locked --no-fail-fast $TARGETS
+
+            - name: Test the examples in the documentation
+              if: matrix.part == 1
+              run: cargo test --locked --doc
+
+    # The ignored tests, which run real containers or take long. Those of the sandbox are a job of their own.
+    ignored:
+        name: Rust tests, ignored
+        needs: changes
+        if: github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true'
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Install Rust
+              run: rustup toolchain install
+
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  shared-key: tests
+                  save-if: false
+
+            - name: Pick the tests
+              run: |
+                  targets=(--lib)
+                  for file in $(grep --files-with-matches '^#\[ignore' tests/*.rs); do
+                      name=$(basename "$file" .rs)
+                      [[ "$name" == sandbox ]] || targets+=(--test "$name")
+                  done
+                  echo "TARGETS=${targets[*]}" | tee -a "$GITHUB_ENV"
+
+            - name: Build the computer images and the tests
               run: |
                   images() {
                       docker build --tag nanocrew-computer docker/computer &&
@@ -93,38 +180,102 @@ jobs:
                   cargo test --locked --no-run $TARGETS
                   wait $! || { cat images.log; exit 1; }
 
-            # Includes the ignored tests, which run real containers.
             - name: Test
-              run: cargo test --locked --no-fail-fast $TARGETS -- --include-ignored
+              run: cargo test --locked --no-fail-fast $TARGETS -- --ignored
 
-            - name: Test the image with a desktop as a computer
-              if: matrix.part == 'sandbox'
-              env:
-                  TEST_COMPUTER_IMAGE: nanocrew-desktop
-              run: cargo test --locked --no-fail-fast $TARGETS -- --include-ignored
+    sandbox:
+        name: Rust tests, sandbox with ${{ matrix.image }}
+        needs: changes
+        if: github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true'
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        strategy:
+            fail-fast: false
+            matrix:
+                image: ${{ fromJSON(needs.changes.outputs.images) }}
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            TEST_COMPUTER_IMAGE: ${{ matrix.image }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
 
-            - name: Test the examples in the documentation
-              if: matrix.part == 1
-              run: cargo test --locked --doc
+            - name: Install Rust
+              run: rustup toolchain install
 
-    # The one name that main and a release ask for. It passes only if all of the above did.
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  shared-key: tests
+                  save-if: false
+
+            - name: Build the computer image and the tests
+              run: |
+                  target=()
+                  if [[ "$TEST_COMPUTER_IMAGE" == nanocrew-desktop ]]; then target=(--target desktop); fi
+                  docker build "${target[@]}" --tag "$TEST_COMPUTER_IMAGE" docker/computer > image.log 2>&1 &
+                  cargo test --locked --no-run --test sandbox
+                  wait $! || { cat image.log; exit 1; }
+
+            - name: Test
+              run: cargo test --locked --no-fail-fast --test sandbox -- --include-ignored
+
+    # A pull request has to be up to date with main, so main gets exactly what was tested there. All that's left is to
+    # build the dependencies when they changed, because pull requests can only use what main has cached.
+    cache:
+        name: Cache for the tests
+        if: github.event_name == 'push'
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Install Rust
+              run: rustup toolchain install
+
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              id: cache
+              with:
+                  shared-key: tests
+
+            - name: Build
+              if: steps.cache.outputs.cache-hit != 'true'
+              run: cargo test --locked --no-run --lib
+
+    # The one name that main and a release ask for. It passes only if all of the above did, or wasn't needed.
     rust:
         name: Rust
-        needs: [lint, tests]
+        needs: [changes, lint, tests, ignored, sandbox]
         if: always()
         runs-on: ubuntu-latest
         timeout-minutes: 5
         steps:
             - name: Check that all of it passed
               env:
+                  CHANGES: ${{ needs.changes.result }}
+                  NEEDED: ${{ needs.changes.outputs.rust }}
                   LINT: ${{ needs.lint.result }}
-                  TESTS: ${{ needs.tests.result }}
+                  TESTS: ${{ needs.tests.result }} ${{ needs.ignored.result }} ${{ needs.sandbox.result }}
               run: |
-                  echo "Lint: $LINT, tests: $TESTS"
-                  [[ "$LINT" == success && "$TESTS" == success ]]
+                  echo "Changes: $CHANGES, needed: $NEEDED, lint: $LINT, tests: $TESTS"
+                  [[ "$CHANGES" == success ]]
+                  lint=success tests='success success success'
+                  if [[ "$NEEDED" == false ]]; then lint=skipped; fi
+                  # On main, they ran in the pull request.
+                  if [[ "$NEEDED" == false || "$GITHUB_EVENT_NAME" == push ]]; then tests='skipped skipped skipped'; fi
+                  [[ "$LINT" == "$lint" && "$TESTS" == "$tests" ]]
 
     frontend:
         name: Frontend
+        needs: changes
+        # Also when that failed. Skipped would count as passed.
+        if: ${{ !cancelled() }}
         runs-on: ubuntu-latest
         timeout-minutes: 10
         steps:
@@ -139,22 +290,28 @@ jobs:
             - name: Install dependencies
               run: bun install --frozen-lockfile
 
+            # Also the guides.
             - name: Check formatting
               run: bun fmt --check
 
             - name: Lint
+              if: needs.changes.outputs.frontend != 'false'
               run: bun lint
 
             - name: Typecheck
+              if: needs.changes.outputs.frontend != 'false'
               run: bun check
 
             - name: React Doctor
+              if: needs.changes.outputs.frontend != 'false'
               run: bun run doctor
 
             - name: Test
+              if: needs.changes.outputs.frontend != 'false'
               run: bun test
 
             - name: Build
+              if: needs.changes.outputs.frontend != 'false'
               run: bun run build
 
     dependencies:
