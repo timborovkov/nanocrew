@@ -22,7 +22,9 @@ use crate::actions::spaces;
 use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::waiting::{self, Step};
-use crate::actions::{connections, delegation, groups, message_queue, people, subagents, unread_tools, uploads};
+use crate::actions::{
+    connections, delegation, groups, message_queue, people, subagents, unread_tools, uploads, web_search,
+};
 use crate::ai::memory::Shown;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, MAX_STEPS, NanoAgent, RunFailure, Team};
@@ -866,6 +868,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let earlier = history::Slot::default();
     let team = Team::of(&nano, run).await?;
     let in_routine = routine_runs::is_behind(run).await?;
+    let can_search = web_search::is_on_for((&*run).into()).await?;
     let agent = || {
         NanoAgent::new(nano.clone(), gate.clone(), browser)
             .connected_to(connections.clone())
@@ -876,6 +879,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .working_with(team.clone())
             .working_for(working_for.clone())
             .as_subagent(is_subagents)
+            .searching(can_search)
     };
     let tools = agent().tools();
     let begin = || {

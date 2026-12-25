@@ -36,9 +36,9 @@ export default function Search({ manages, ...current }: Props) {
                 Web search
             </h2>
             <p className="mb-4 text-body text-muted-foreground">
-                Nanos search the web and read pages without starting their computer. If it has no
-                internet access, they can’t read pages on Never ask, because nobody would see where
-                they go.{' '}
+                Nanos can search the web and read pages without starting their computer. If it has
+                no internet access, they can’t read pages on Never ask, because nobody would see
+                where they go.{' '}
                 {manages
                     ? 'You choose where searches on this install go.'
                     : 'This is where your nanos’ searches go.'}
@@ -197,7 +197,7 @@ function KeyFields({
             {(keepsKey || value !== '') && (
                 <SwitchField
                     label="Other people’s nanos may use this too, at your cost"
-                    hint="While this is off, their searches go to Keenable, which is free and keeps the words."
+                    hint="While this is off, their nanos can’t search the web."
                     checked={shared}
                     onChange={onShare}
                 />

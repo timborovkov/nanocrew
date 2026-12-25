@@ -1,13 +1,13 @@
 # Web search and reading pages
 
-Nanos search the web and read the pages they find right away, without a key and without internet access for their [computer](computers.md). Nanocrew does it for them. It only goes to the public internet, never anywhere on your network.
+Nanos can search the web and read pages without internet access for their [computer](computers.md). Nanocrew does it for them. It only goes to the public internet, never anywhere on your network.
 
-Whoever runs the install chooses the service in Settings, under Web search, or turns it off there.
+**Search is off until whoever runs the install chooses a service** in Settings, under Web search. Until then no words go to any search service, and nanos can only read pages whose address they know. For the most privacy, use [your own SearXNG](#your-own-searxng).
 
 | Service                                | Cost                                                                                | Who gets the words of a search                                                                                    |
 | -------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [Keenable](https://keenable.ai)        | Free, no key. This is where you start                                               | Keenable, with your server's address. It keeps them without a fixed limit and may use them to improve its service |
 | [Your own SearXNG](#your-own-searxng)  | Free                                                                                | Search engines, which see your server's address but not who asks                                                  |
+| [Keenable](https://keenable.ai)        | Free, no key                                                                        | Keenable, with your server's address. It keeps them without a fixed limit and may use them to improve its service |
 | [Firecrawl](https://www.firecrawl.dev) | Your account, or free without a key up to a limit a day that Firecrawl doesn't name | Firecrawl                                                                                                         |
 | [Treg](https://treg.to)                | Your account. Nanocrew allows one cent at most for one request                      | Treg, which hands each request on to one of many services                                                         |
 | [Monid](https://monid.ai)              | Your account. Nanocrew allows one cent at most for one request                      | Monid, which hands each request on to [Parallel](https://parallel.ai)                                             |
@@ -34,7 +34,7 @@ Each request gets up to 10 paid searches and pages, together with everything it 
 
 They also read pages that only let browsers in, and get the address of those. Left out are pages that want someone to sign in, and addresses that seem to have a key in them: a name such as `token`, `sig` or `code` in the query, or a long random part in the query or path.
 
-If others use your install, their searches don't cost you anything unless you say so in Settings. Until then they go to Keenable, also when you pay for Firecrawl, Treg or Monid yourself.
+If others use your install, their searches don't cost you anything unless you say so in Settings. Until then their nanos can't search.
 
 ### Monid
 

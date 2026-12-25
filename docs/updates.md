@@ -17,7 +17,7 @@ The last command waits until Nanocrew works, and fails if it doesn't.
 
 These count once, for an install from before that change:
 
-- **Web search.** Nanos search the web without anyone turning it on. The words of a search go to Keenable, along with your server's address. [Web search](web-search.md) says what it does with them. To use something else or to turn search off, open Settings, then Web search. Do that before you give a nano new work.
+- **Web search.** It's off until someone chooses a service in Settings, under Web search. Before, searches went to Keenable when nobody had chosen. If you never saved a choice, nanos stop searching with this update, and you can choose Keenable again there. When you pay for a service and don't share it, other people's nanos can't search any more, because theirs went to Keenable too. [Web search](web-search.md) has the services.
 - **Reading pages.** Nanos read pages without opening their browser, also when their computer has no internet access. [When a nano may read a page](web-search.md#when-a-nano-may-read-a-page) depends on your mode and your rules for opening pages and for sites. A rule that always allows opening pages doesn't count for a nano without internet access, because until now it couldn't go anywhere.
 - **Memory.** Memories saved before Nanocrew marked them aren't marked as unchecked, even if a nano saved them after reading something from outside. Look through shared memory once, because all your nanos read it.
 - **Computers.** They're [replaced once](computers.md#when-a-computer-is-replaced). With an older image, also read [what changes with a newer one](computers.md#if-you-have-an-older-image).

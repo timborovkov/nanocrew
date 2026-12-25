@@ -15,7 +15,8 @@ pub const MAX_PAID: u32 = 10;
 /// How far back the settings page counts.
 const LATELY: SignedDuration = SignedDuration::from_hours(30 * 24);
 
-const OFF: &str = "Web search is turned off. Whoever installed Nanocrew can turn it on in Settings, under Web search.";
+const OFF: &str = "Web search is turned off for your owner. Whoever installed Nanocrew can turn it on in Settings, under \
+    Web search.";
 
 /// What a search found, and who was asked.
 pub struct Results {
@@ -53,12 +54,17 @@ pub async fn current() -> laravel::Result<Current> {
 }
 
 /// Where this person's searches go. What costs money is only for whoever pays, unless they said
-/// otherwise, and the others get the default.
+/// otherwise. The others can't search then, because nobody chose another service for them.
 pub async fn current_for(person: Person) -> laravel::Result<Current> {
     let current = current().await?;
     let may_use = !current.costs() || current.shared || User::runs_install(person.id()).await?;
 
     Ok(if may_use { current } else { Current::default() })
+}
+
+/// Whether this person's nanos can search at all.
+pub async fn is_on_for(person: Person) -> laravel::Result<bool> {
+    Ok(current_for(person).await?.service != SearchService::Off)
 }
 
 /// Send searches somewhere else from now on, or say why that can't work. Without a key, a service keeps

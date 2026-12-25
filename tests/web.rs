@@ -35,6 +35,16 @@ async fn nano(mode: ApprovalMode) -> laravel::Result<(User, Nano)> {
     Ok((user, nano))
 }
 
+/// Off is where everyone starts, so most tests choose this first.
+async fn use_keenable() -> laravel::Result<()> {
+    create!(SearchSetting {
+        service: SearchService::Keenable,
+    })
+    .await?;
+
+    Ok(())
+}
+
 async fn settle(nano: &Nano) -> laravel::Result<()> {
     let runner = laravel::resolve::<Runner>().await?;
 
@@ -99,7 +109,26 @@ fn found() -> Value {
 }
 
 #[laravel::test]
+async fn nothing_is_searched_until_someone_chooses_a_service(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(ApprovalMode::Never).await?;
+    let http = client::fake().with("*", found());
+
+    let chat = work(&nano, vec![search("oats")]).await?;
+    let answer = answers(&chat).pop().expect("an answer").to_string();
+    assert!(answer.contains("Web search is turned off"), "{answer}");
+    http.assert_nothing_sent();
+    app.get("/settings/search")
+        .acting_as(&user)
+        .await
+        .assert_see("\"service\":\"off\"");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_nano_searches_and_reads_without_its_computer(app: Application) -> laravel::Result<()> {
+    use_keenable().await?;
     let sandbox = app.swap(Sandbox::fake_with_browser());
     let (user, nano) = nano(ApprovalMode::Never).await?;
     approvals::set_rule(&user, RuleKind::Site, "blocked.test", Effect::Block).await?;
@@ -156,6 +185,7 @@ async fn a_nano_searches_and_reads_without_its_computer(app: Application) -> lar
 
 #[laravel::test]
 async fn a_search_that_fails_says_so_and_is_not_repeated(app: Application) -> laravel::Result<()> {
+    use_keenable().await?;
     let _sandbox = app.swap(Sandbox::fake_with_browser());
 
     for (answer, reason) in [
@@ -195,6 +225,7 @@ async fn a_search_that_fails_says_so_and_is_not_repeated(app: Application) -> la
 
 #[laravel::test]
 async fn only_a_search_that_carries_something_asks(app: Application) -> laravel::Result<()> {
+    use_keenable().await?;
     let _sandbox = app.swap(Sandbox::fake_with_browser());
     let (_, nano) = nano(ApprovalMode::Ask).await?;
     let http = client::fake().with(KEENABLE, found());
@@ -319,6 +350,7 @@ async fn a_long_page_is_read_in_parts(app: Application) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn subagents_use_the_web_only_where_nothing_asks(app: Application) -> laravel::Result<()> {
+    use_keenable().await?;
     let _sandbox = app.swap(Sandbox::fake_with_browser());
 
     for (mode, sent) in [
@@ -395,7 +427,7 @@ async fn searches_go_where_the_installs_owner_says(app: Application) -> laravel:
         .acting_as(&other)
         .await
         .assert_ok()
-        .assert_see("keenable");
+        .assert_see("\"service\":\"off\"");
     app.put("/settings/search")
         .acting_as(&other)
         .json(json!({ "service": "off" }))
@@ -721,31 +753,32 @@ async fn others_only_search_at_the_owners_cost_if_they_may(app: Application) -> 
             .count()
     };
 
+    // Nobody chose another service for them, so nothing gets their words...
     choose(json!({ "service": "treg", "key": "treg-not-a-real-key" })).await;
     asked(vec![search("oats"), fetch("https://shut.test/a")]).await?;
-    assert_eq!((sent("treg.to"), sent(KEENABLE)), (0, 1));
+    assert_eq!((sent("treg.to"), sent(KEENABLE)), (0, 0));
     app.get("/settings/search")
         .acting_as(&member)
         .await
-        .assert_see("keenable")
+        .assert_see("\"service\":\"off\"")
         .assert_dont_see("treg");
 
     // The owner's own work goes on as they chose...
     work(&nano, vec![search("oats")]).await?;
-    assert_eq!((sent("treg.to"), sent(KEENABLE)), (1, 1));
+    assert_eq!((sent("treg.to"), sent(KEENABLE)), (1, 0));
 
     choose(json!({ "service": "treg", "shared": true })).await;
     asked(vec![search("oats")]).await?;
-    assert_eq!((sent("treg.to"), sent(KEENABLE)), (2, 1));
+    assert_eq!((sent("treg.to"), sent(KEENABLE)), (2, 0));
     app.get("/settings/search").acting_as(&member).await.assert_see("treg");
 
     // What costs nothing is for everyone, and a yes doesn't outlast the service it was about...
     choose(json!({ "service": "firecrawl" })).await;
     asked(vec![search("oats")]).await?;
-    assert_eq!((sent("firecrawl.dev"), sent(KEENABLE)), (1, 1));
+    assert_eq!((sent("firecrawl.dev"), sent(KEENABLE)), (1, 0));
     choose(json!({ "service": "firecrawl", "key": FIRECRAWL_KEY })).await;
     asked(vec![search("oats")]).await?;
-    assert_eq!((sent("firecrawl.dev"), sent(KEENABLE)), (1, 2));
+    assert_eq!((sent("firecrawl.dev"), sent(KEENABLE)), (1, 0));
 
     Ok(())
 }
@@ -791,13 +824,13 @@ async fn a_key_can_be_removed(app: Application) -> laravel::Result<()> {
         assert!(chat.to_string().contains(label), "{chat}");
     }
 
-    // Without a key, one that needs it gets nothing, and nobody else's searches stop...
+    // Without a key, one that needs it gets nothing, and no other service gets it instead...
     http.assert_not_sent(|request| request.url().contains("treg.to") || request.url().contains("monid.ai"));
     http.assert_not_sent(|request| request.header("authorization").is_some());
     let _fake = NanoAgent::fake().script([search("oats"), Reply::text("OK.")]);
     runs::enqueue(&nano, &member, Trigger::Message, "Go").await?;
     settle(&nano).await?;
-    http.assert_sent(|request: &Request| request.url().contains(KEENABLE));
+    http.assert_not_sent(|request| request.url().contains(KEENABLE));
 
     Ok(())
 }
@@ -1064,6 +1097,7 @@ async fn help(nano: &Nano) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn an_offline_nano_that_never_asks_searches_and_reads_no_pages(app: Application) -> laravel::Result<()> {
+    use_keenable().await?;
     let _sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(ApprovalMode::Never).await?;
     let http = client::fake().with(KEENABLE, found());

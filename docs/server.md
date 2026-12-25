@@ -51,7 +51,7 @@ If something on your network already uses `10.213.47.0/24`, change the addresses
 
 ## Nanos with internet access
 
-A nano's computer starts out offline, and nanos can still [search the web and read pages](web-search.md). If you connect their computers to the internet, they can also reach the server, everything on its private network, and on a cloud server addresses like `169.254.169.254`, which can hand out the server's credentials. So give them a network of their own first, and block those.
+A nano's computer starts out offline, and nanos can still [read pages, and search the web once you choose a service](web-search.md). If you connect their computers to the internet, they can also reach the server, everything on its private network, and on a cloud server addresses like `169.254.169.254`, which can hand out the server's credentials. So give them a network of their own first, and block those.
 
 1. Make the network. Nanos on it can't reach each other:
 

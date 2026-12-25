@@ -1441,7 +1441,7 @@ async fn servers_share_the_room_for_tools(app: Application) -> laravel::Result<(
     assert!((1..=6).contains(&of_big), "{of_big}");
     assert_eq!(names.len() - of_big, 20);
 
-    let guide = connections.guide().expect("a guide");
+    let guide = connections.guide(true).expect("a guide");
     assert!(guide.contains(&format!("Notes ({})", 150 - of_big)), "{guide}");
 
     // Their owner hears about it, only where it matters...
