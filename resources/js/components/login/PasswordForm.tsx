@@ -7,6 +7,7 @@ import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { orSay } from '@/lib/saves';
+import { withConfirm } from '@/lib/with-confirm';
 
 interface Props {
     /** Someone who came with single sign-on has none yet. */
@@ -20,17 +21,19 @@ export default function PasswordForm({ isFirst, confirm }: Props) {
     const [failure, setFailure] = useState<string>();
 
     function save() {
-        setFailure(undefined);
-        form.put('/settings/login/password', {
-            preserveScroll: true,
-            preserveState: true,
-            ...orSay(setFailure),
-            onSuccess: () => form.reset(),
-            onError: (errors) => {
-                if ('confirm' in errors) {
-                    confirm(save);
-                }
-            },
+        withConfirm(confirm, (ask) => {
+            setFailure(undefined);
+            form.put('/settings/login/password', {
+                preserveScroll: true,
+                preserveState: true,
+                ...orSay(setFailure),
+                onSuccess: () => form.reset(),
+                onError: (errors) => {
+                    if ('confirm' in errors) {
+                        ask();
+                    }
+                },
+            });
         });
     }
 

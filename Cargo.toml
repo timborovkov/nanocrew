@@ -82,6 +82,8 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt"
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 # Speaks the protocol of Slack's open line. Keep it at the version axum uses.
 tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["handshake"] }
+# Compresses what browsers load. Keep it at the version the framework uses.
+tower-http = { version = "0.7", default-features = false, features = ["compression-gzip"] }
 tracing = "0.1"
 url = "=2.5.9"
 ciborium = { version = "=0.2.2", default-features = false }

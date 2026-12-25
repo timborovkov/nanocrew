@@ -143,7 +143,7 @@ interface ToolStatusProps {
 }
 
 /** How it went, for a line's `status`. */
-export function ToolStatus({ text, busy = text === 'running' }: ToolStatusProps) {
+export function ToolStatus({ text, busy }: ToolStatusProps) {
     if (text === 'done') {
         return <span className="sr-only">done</span>;
     }
@@ -152,7 +152,7 @@ export function ToolStatus({ text, busy = text === 'running' }: ToolStatusProps)
         return text;
     }
 
-    return busy ? (
+    return (busy ?? text === 'running') ? (
         <span className="flex items-center gap-1.5">
             <Spinner className="size-3" /> {text}
         </span>

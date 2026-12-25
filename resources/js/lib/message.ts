@@ -148,12 +148,20 @@ export function useMessage(
             })),
         add,
         remove,
-        reply: (answers) => changeDraft(chat, () => ({ answers, problem: undefined })),
+        reply: (answers) => answerWith(chat, answers),
         keepAt: (isOn) =>
             changeDraft(chat, () => ({ keepsAt: isOn || undefined, problem: undefined })),
         refuse: (problem) => changeDraft(chat, () => ({ problem })),
         send,
     };
+}
+
+/**
+ * Have the message being written answer another one, or none any more. Apart from the form, which is another
+ * one with every key, so a chat that only needs this isn't drawn again while someone types.
+ */
+export function answerWith(chat: string, answers: Answered | undefined): void {
+    changeDraft(chat, () => ({ answers, problem: undefined }));
 }
 
 function isBlank({ text, picks }: Pick<MessageDraft, 'text' | 'picks'>): boolean {

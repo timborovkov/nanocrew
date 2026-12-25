@@ -14,6 +14,7 @@ import { passkeySupport } from '@/lib/passkeys';
 import { orSay } from '@/lib/saves';
 import { noPassword, people } from '@/lib/sso';
 import { useConfirm } from '@/lib/use-confirm';
+import { withConfirm } from '@/lib/with-confirm';
 
 const URL = '/settings/sso';
 
@@ -128,18 +129,20 @@ function ProviderForm({ setting, withoutPassword, confirm }: ProviderFormProps) 
         setting && (data.issuer !== setting.issuer || data.client_id !== setting.client_id);
 
     function save() {
-        setFailure(undefined);
-        form.transform((typed) => ({ ...typed, client_secret: typed.client_secret || null }));
-        form.put(URL, {
-            preserveScroll: true,
-            preserveState: true,
-            ...orSay(setFailure),
-            onSuccess: () => form.reset('client_secret'),
-            onError: (refused) => {
-                if ('confirm' in refused) {
-                    confirm(save);
-                }
-            },
+        withConfirm(confirm, (ask) => {
+            setFailure(undefined);
+            form.transform((typed) => ({ ...typed, client_secret: typed.client_secret || null }));
+            form.put(URL, {
+                preserveScroll: true,
+                preserveState: true,
+                ...orSay(setFailure),
+                onSuccess: () => form.reset('client_secret'),
+                onError: (refused) => {
+                    if ('confirm' in refused) {
+                        ask();
+                    }
+                },
+            });
         });
     }
 
@@ -257,13 +260,15 @@ function Requirement({ name, required, proved, unconnected, confirm }: Requireme
     const [failure, setFailure] = useState<string>();
 
     function change() {
-        setFailure(undefined);
-        router.visit(`${URL}/required`, {
-            method: required ? 'delete' : 'post',
-            preserveScroll: true,
-            preserveState: true,
-            ...orSay(setFailure),
-            onError: (errors) => (errors.confirm ? confirm(change) : setFailure(errors.required)),
+        withConfirm(confirm, (ask) => {
+            setFailure(undefined);
+            router.visit(`${URL}/required`, {
+                method: required ? 'delete' : 'post',
+                preserveScroll: true,
+                preserveState: true,
+                ...orSay(setFailure),
+                onError: (errors) => (errors.confirm ? ask() : setFailure(errors.required)),
+            });
         });
     }
 
@@ -386,11 +391,13 @@ function TurnOff({ name, withoutPassword, confirm }: TurnOffProps) {
     const [failure, setFailure] = useState<string>();
 
     function turnOff() {
-        setFailure(undefined);
-        router.delete(URL, {
-            preserveScroll: true,
-            ...orSay(setFailure),
-            onError: () => confirm(turnOff),
+        withConfirm(confirm, (ask) => {
+            setFailure(undefined);
+            router.delete(URL, {
+                preserveScroll: true,
+                ...orSay(setFailure),
+                onError: ask,
+            });
         });
     }
 

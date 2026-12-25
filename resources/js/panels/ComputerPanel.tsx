@@ -14,6 +14,16 @@ import { useLiveProp } from '@/lib/feed';
 import type { Computer, Nano } from '@/lib/types';
 import { isStarting, uploadProblem } from '@/lib/workspace';
 
+/** Send files one after another, for as long as `send` asks for the next. */
+function inOrder(
+    [file, ...rest]: File[],
+    send: (file: File, rest: File[], next: () => void) => void,
+): void {
+    if (file) {
+        send(file, rest, () => inOrder(rest, send));
+    }
+}
+
 export default function ComputerPanel({ nano }: { nano: Nano }) {
     const { props } = usePage<{ computer?: Computer }>();
     const [place, setPlace] = useState<Place>({ folder: '' });
@@ -61,15 +71,12 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
     const archived = nano.archived_at !== null;
     const starting = isStarting(computer);
 
-    /** Upload files one after another, until one fails. */
     function upload(files: File[]) {
-        const [file, ...rest] = files;
+        inOrder(files, uploadOne);
+    }
 
-        if (!file) {
-            return;
-        }
-
-        const problem = whyNoUpload(files);
+    function uploadOne(file: File, rest: File[], next: () => void) {
+        const problem = whyNoUpload([file, ...rest]);
 
         if (problem) {
             setError(problem);
@@ -98,7 +105,7 @@ export default function ComputerPanel({ nano }: { nano: Nano }) {
                     visit.onFinish();
 
                     if (saved) {
-                        upload(rest);
+                        next();
                     }
                 },
             },

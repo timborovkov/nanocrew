@@ -7,6 +7,7 @@ import { deviceName } from '@/lib/push';
 import { inBackground, orSay } from '@/lib/saves';
 import { shortDate, shortTime } from '@/lib/time';
 import type { LoggedInDevice } from '@/lib/types';
+import { withConfirm } from '@/lib/with-confirm';
 
 interface Props {
     devices: LoggedInDevice[];
@@ -20,11 +21,13 @@ export default function Devices({ devices, current, confirm }: Props) {
     const [failure, setFailure] = useState<string>();
 
     function endOthers() {
-        setFailure(undefined);
-        router.delete('/settings/login/devices', {
-            ...inBackground,
-            ...orSay(setFailure),
-            onError: () => confirm(endOthers),
+        withConfirm(confirm, (ask) => {
+            setFailure(undefined);
+            router.delete('/settings/login/devices', {
+                ...inBackground,
+                ...orSay(setFailure),
+                onError: ask,
+            });
         });
     }
 

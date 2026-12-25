@@ -84,7 +84,7 @@ export default function RecordForm({ spot, fields, record, onDone, onCancel }: P
 
         if (!record) {
             // The same key each time, so what got lost on the way back isn't added twice...
-            key.current ??= formKey();
+            key.current = key.current ?? formKey();
             router.post(`/pages/${spot.page}/records`, { ...body, key: key.current }, visit);
 
             return;

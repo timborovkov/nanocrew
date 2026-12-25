@@ -125,6 +125,27 @@ function Homes({ source, processing, onRead, onProblem }: HomesProps) {
     const [packing, setPacking] = useState(false);
     const isBusy = processing || packing;
 
+    async function send(problem: string, pack: () => Promise<File[]>) {
+        setPacking(true);
+        onProblem(undefined);
+
+        await pack()
+            .then(onRead)
+            .catch((error: unknown) =>
+                onProblem(error instanceof Refused ? error.message : problem),
+            )
+            .finally(() => setPacking(false));
+    }
+
+    /** A .zip is opened here, so its keys and chats stay here too. Anything else goes as it is. */
+    async function bring(files: File[]) {
+        await send('Your browser couldn’t open that .zip. Unpack it and choose the folder.', () =>
+            Promise.all(
+                files.map(async (file) => (isZip(file) ? packUp(await unzip(file), source) : file)),
+            ),
+        );
+    }
+
     async function choose(files: File[]) {
         if (files.length === 0) {
             return;
@@ -143,28 +164,6 @@ function Homes({ source, processing, onRead, onProblem }: HomesProps) {
                 source,
             ),
         ]);
-    }
-
-    /** A .zip is opened here, so its keys and chats stay here too. Anything else goes as it is. */
-    async function bring(files: File[]) {
-        await send('Your browser couldn’t open that .zip. Unpack it and choose the folder.', () =>
-            Promise.all(
-                files.map(async (file) => (isZip(file) ? packUp(await unzip(file), source) : file)),
-            ),
-        );
-    }
-
-    async function send(problem: string, pack: () => Promise<File[]>) {
-        setPacking(true);
-
-        try {
-            onProblem(undefined);
-            onRead(await pack());
-        } catch (error) {
-            onProblem(error instanceof Refused ? error.message : problem);
-        } finally {
-            setPacking(false);
-        }
     }
 
     return (

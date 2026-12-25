@@ -152,6 +152,23 @@
         }
     }
 
+    /*
+     * A nano's words that are far from the screen aren't laid out, so a long chat stays quick. Only the words,
+     * because what's outside of them, like the buttons, would be cut off. Where a browser can't keep its
+     * place when their real height comes, the chat would jump. `lib/jump.ts` has all of them laid out.
+     */
+    @supports (content-visibility: auto) and (overflow-anchor: auto) {
+        .chat-log > [data-from='nano'] .bubbles {
+            /* Also while it's jumping, or a browser wouldn't remember the real heights after. */
+            contain-intrinsic-height: auto 10rem;
+            overflow-clip-margin: 0.5rem;
+        }
+
+        [data-scroller]:not([data-jumping]) .chat-log > [data-from='nano'] .bubbles {
+            content-visibility: auto;
+        }
+    }
+
     /* What someone wrote. Only people have bubbles. */
     .bubble {
         @apply max-w-full rounded-3xl bg-chat-user px-4 py-2 text-body-lg wrap-anywhere text-chat-user-foreground;
