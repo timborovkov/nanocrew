@@ -102,6 +102,8 @@ In a nano's Computer panel, press Desktop under the screen, then Open desktop. T
 
 A nano gets a new container when its image or one of the settings above changes, and once after some updates. That happens the next time it uses its computer. If a command is still running there or someone controls the screen, it waits for that, unless `SANDBOX_NETWORK` changed. Files in `/workspace` are kept, and so is the nano's home folder, with the tools it installed and what they're signed in to. With another image than ours, only `/workspace` is.
 
+For a new image, it goes on with the old one while the new one downloads, and moves once nothing runs there any more, or after a day. Other settings count right away, and so does an image that [keeps commands and browser apart](#if-you-have-an-older-image) for the first time. A computer from before Nanocrew kept the home folder moves right away too.
+
 Resetting a computer, in its panel, deletes all of it.
 
 ## If you have an older image

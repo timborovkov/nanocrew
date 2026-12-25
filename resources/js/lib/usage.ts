@@ -37,13 +37,15 @@ export function tokens(figures: Figures): number {
     return figures.input_tokens + figures.output_tokens;
 }
 
-/** What a model read. One that only listened got minutes of sound instead of tokens. */
-export function input({ input_tokens, seconds }: Figures): string {
-    if (input_tokens > 0 || seconds === 0) {
+/** What a model read. One that listened got minutes of sound instead of tokens, and one that spoke got letters. */
+export function input({ input_tokens, seconds, characters }: Figures): string {
+    if (input_tokens > 0 || seconds + characters === 0) {
         return count(input_tokens);
     }
 
-    return `${count(Math.max(1, Math.round(seconds / 60)))} min`;
+    return seconds > 0
+        ? `${count(Math.max(1, Math.round(seconds / 60)))} min`
+        : `${count(characters)} letters`;
 }
 
 /** What it cost, with a + when the cost of some calls isn't known. */
@@ -130,6 +132,7 @@ const NOTHING: Figures = {
     plan_value: 0,
     unpriced: 0,
     seconds: 0,
+    characters: 0,
 };
 
 function plus(a: Figures, b: Figures): Figures {
@@ -142,6 +145,7 @@ function plus(a: Figures, b: Figures): Figures {
         plan_value: a.plan_value + b.plan_value,
         unpriced: a.unpriced + b.unpriced,
         seconds: a.seconds + b.seconds,
+        characters: a.characters + b.characters,
     };
 }
 

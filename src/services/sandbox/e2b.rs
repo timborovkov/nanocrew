@@ -26,6 +26,7 @@ use tokio::time::{Instant, sleep};
 
 use super::docker::{Exit, Input, MAX_ERROR_BYTES, Process, unavailable};
 use super::remote::{Build, docker_line, fits, quoted};
+use super::starting::Start;
 use frames::{Event, Frames};
 
 const API: &str = "https://api.e2b.app";
@@ -308,16 +309,21 @@ impl E2b {
     }
 
     /// Turn the machine on, creating it if there isn't one, and wait until Docker is ready.
-    pub async fn wake(self: &Arc<Self>, name: &str) -> laravel::Result<()> {
-        self.wake_up(name, true).await.map(drop)
+    pub async fn wake(self: &Arc<Self>, name: &str, start: &Start<'_>) -> laravel::Result<()> {
+        self.wake_up(name, true, Some(start)).await.map(drop)
     }
 
     /// `wake`, unless there's no machine. Then it returns false and makes none.
     pub async fn wake_existing(self: &Arc<Self>, name: &str) -> laravel::Result<bool> {
-        self.wake_up(name, false).await
+        self.wake_up(name, false, None).await
     }
 
-    async fn wake_up(self: &Arc<Self>, name: &str, may_create: bool) -> laravel::Result<bool> {
+    async fn wake_up(
+        self: &Arc<Self>,
+        name: &str,
+        may_create: bool,
+        start: Option<&Start<'_>>,
+    ) -> laravel::Result<bool> {
         let mut machine = self.machine(name).await;
 
         // Someone else may have done it while this waited...
@@ -336,6 +342,10 @@ impl E2b {
         machine.extended_at = Some(Instant::now());
         drop(machine);
 
+        if let Some(start) = start {
+            start.did("machine");
+        }
+
         // Docker is on already, unless the machine had to boot again...
         let mut ready = "for try in $(seq 120); do docker info >/dev/null 2>&1 && break; [ $try = 120 ] && exit 1; \
                          systemctl start docker >/dev/null 2>&1; sleep 0.5; done"
@@ -350,6 +360,10 @@ impl E2b {
         let exit = self.execute(name, ready, None, true).await?.end.await?;
 
         if exit.code == Some(0) {
+            if let Some(start) = start {
+                start.did("Docker");
+            }
+
             Ok(true)
         } else {
             *self.machine(name).await = Machine::default();

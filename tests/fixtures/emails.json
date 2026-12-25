@@ -1,0 +1,116 @@
+[
+    {
+        "it": "is an email",
+        "tool": "gmail__send_email",
+        "arguments": {
+            "to": "bo@example.org",
+            "subject": "Lunch",
+            "body": "Hi Bo,\nsee you at one."
+        },
+        "email": {
+            "does": "send",
+            "lines": [
+                ["To", "bo@example.org"],
+                ["Subject", "Lunch"]
+            ],
+            "text": "Hi Bo,\nsee you at one.",
+            "rest": {}
+        }
+    },
+    {
+        "it": "is one however its inputs are called, and keeps what else is in it",
+        "tool": "post__sendMail",
+        "arguments": {
+            "toRecipients": ["Bo <bo@example.org>", "cy@example.org"],
+            "cc": [],
+            "bcc": "di@example.org",
+            "subject": "",
+            "text_body": "Hi",
+            "html": "<p>Something else</p>",
+            "send_at": "2026-01-04"
+        },
+        "email": {
+            "does": "send",
+            "lines": [
+                ["To", "Bo <bo@example.org>, cy@example.org"],
+                ["Bcc", "di@example.org"],
+                ["Subject", ""]
+            ],
+            "text": "Hi",
+            "rest": { "html": "<p>Something else</p>", "send_at": "2026-01-04" }
+        }
+    },
+    {
+        "it": "is a draft",
+        "tool": "gmail__create_draft",
+        "arguments": { "to": ["bo@example.org"], "subject": "Lunch", "body": "Hi" },
+        "email": {
+            "does": "draft",
+            "lines": [
+                ["To", "bo@example.org"],
+                ["Subject", "Lunch"]
+            ],
+            "text": "Hi",
+            "rest": {}
+        }
+    },
+    {
+        "it": "keeps a copy to someone that isn't plainly an address",
+        "tool": "gmail__send_email",
+        "arguments": {
+            "to": "bo@example.org",
+            "cc": [{ "id": 7 }],
+            "subject": "Lunch",
+            "body": "Hi"
+        },
+        "email": {
+            "does": "send",
+            "lines": [
+                ["To", "bo@example.org"],
+                ["Subject", "Lunch"]
+            ],
+            "text": "Hi",
+            "rest": { "cc": [{ "id": 7 }] }
+        }
+    },
+    {
+        "it": "can't tell whether this sends anything",
+        "tool": "gmail__send_draft",
+        "arguments": { "to": "bo@example.org", "subject": "Lunch", "body": "Hi" },
+        "email": null
+    },
+    {
+        "it": "can't tell what this does",
+        "tool": "gmail__delete_email",
+        "arguments": { "to": "bo@example.org", "subject": "Lunch", "body": "Hi" },
+        "email": null
+    },
+    {
+        "it": "goes to no address",
+        "tool": "chat__send_message",
+        "arguments": { "to": "general", "subject": "Lunch", "body": "Hi" },
+        "email": null
+    },
+    {
+        "it": "could pass for more lines than it has",
+        "tool": "gmail__send_email",
+        "arguments": {
+            "to": "bo@example.org",
+            "subject": "Lunch\nTo: cy@example.org",
+            "body": "Hi"
+        },
+        "email": null
+    },
+    {
+        "it": "has no text",
+        "tool": "gmail__send_email",
+        "arguments": { "to": "bo@example.org", "subject": "Lunch", "body": { "id": 7 } },
+        "email": null
+    },
+    {
+        "it": "is one of our own tools",
+        "tool": "send_email",
+        "arguments": { "to": "bo@example.org", "subject": "Lunch", "body": "Hi" },
+        "email": null
+    }
+]

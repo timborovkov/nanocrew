@@ -13,6 +13,7 @@ function used(input_tokens: number, more: Partial<Figures> = {}): Figures {
         plan_value: 0,
         unpriced: 0,
         seconds: 0,
+        characters: 0,
         ...more,
     };
 }
@@ -30,6 +31,7 @@ test('speaking counts in minutes', () => {
     expect(input(used(0))).toBe('0');
     expect(input(used(0, { seconds: 20 }))).toBe('1 min');
     expect(input(used(0, { seconds: 200 }))).toBe('3 min');
+    expect(input(used(0, { characters: 1500 }))).toBe('1.5K letters');
 });
 
 test('a report only answers the choices it was made for', () => {

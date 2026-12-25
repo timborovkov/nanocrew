@@ -10,6 +10,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use laravel::http::StatusCode;
+use laravel::task;
 use laravel::time::Timestamp;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -18,7 +19,7 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout, timeout_at};
 
-use super::remote::Remote;
+use super::remote::{Build, Remote};
 use super::starting::{Stage, Start, Starts};
 use super::{CommandOutput, Halt, InUse, STOP_LIMIT};
 use crate::config::services::SandboxConfig;
@@ -106,6 +107,15 @@ const ANSWERS_WITHIN: Duration = Duration::from_mins(2);
 /// The same in a machine at a provider, which may have to wake first.
 const ANSWERS_FROM_AFAR_WITHIN: Duration = Duration::from_mins(10);
 const DOWNLOADS_WITHIN: Duration = Duration::from_hours(1);
+/// How long until a download beside a computer that goes on is tried again, after it failed.
+const RETRY_AFTER: Duration = Duration::from_mins(10);
+/// How long a computer that's never idle keeps its old image after there's a new one.
+const REPLACED_WITHIN: Duration = Duration::from_hours(24);
+
+/// How often to look whether there's a newer image to prepare for new computers.
+const LOOK_EVERY: Duration = Duration::from_hours(1);
+/// The same while another server is preparing it. After something went wrong, it's twice as long each time.
+const LOOK_AGAIN_AFTER: Duration = Duration::from_mins(1);
 
 /// Keeps a container for each nano.
 pub struct Docker {
@@ -122,6 +132,24 @@ pub struct Docker {
     downloads_within: Duration,
     /// Whether nothing done with this counts as using a computer.
     only_looks: bool,
+    meanwhile: Arc<Mutex<Meanwhile>>,
+    ahead: Arc<tokio::sync::Mutex<Ahead>>,
+}
+
+/// The computers that go on with an old image for now.
+#[derive(Default)]
+struct Meanwhile {
+    /// Where today's image is being downloaded, or until when that isn't tried again.
+    downloads: HashMap<String, Option<Instant>>,
+    /// Since when it's there, but something was still running.
+    busy: HashMap<String, Instant>,
+}
+
+/// When to see to the image for new computers again.
+#[derive(Default)]
+struct Ahead {
+    next: Option<Instant>,
+    failures: u32,
 }
 
 /// Where the containers are.
@@ -212,6 +240,8 @@ impl Docker {
             answers_within,
             downloads_within: DOWNLOADS_WITHIN,
             only_looks: false,
+            meanwhile: Arc::default(),
+            ahead: Arc::default(),
         }
     }
 
@@ -219,13 +249,21 @@ impl Docker {
     /// isn't kept on for that.
     pub fn for_looking(&self) -> Self {
         Self {
+            only_looks: true,
+            ..self.again()
+        }
+    }
+
+    fn again(&self) -> Self {
+        Self {
             config: self.config.clone(),
             host: self.host.clone(),
             lacks_browser: AtomicBool::new(self.lacks_browser.load(Ordering::Relaxed)),
             has_desktop: Arc::clone(&self.has_desktop),
             desktops: Arc::clone(&self.desktops),
             program: self.program.clone(),
-            only_looks: true,
+            meanwhile: Arc::clone(&self.meanwhile),
+            ahead: Arc::clone(&self.ahead),
             ..*self
         }
     }
@@ -269,15 +307,19 @@ impl Docker {
         in_use: Option<&InUse<'_>>,
     ) -> laravel::Result<()> {
         if let Host::Remote(remote) = &self.host
-            && !remote.is_awake(name, true).await?
+            && !remote.is_ready(name).await?
         {
             start.is(Stage::Starting);
-            remote.wake(name).await?;
+            remote.wake(name, start).await?;
         }
 
         let config = &self.config;
         // Before anything is removed, so a missing image never costs a nano the computer it has...
-        let Image { id: image, apart, user } = self.image(name, &config.image, start).await?;
+        let Image { id: image, apart, user } = match self.look_at_image(name, &config.image).await? {
+            Some(image) => image,
+            None if self.goes_on(name, start).await? => return Ok(()),
+            None => self.download(name, &config.image, start).await?,
+        };
         let processes = config.processes.to_string();
         let kind = match processes.as_str() {
             _ if apart => &format!("{processes} {KEEPS_HOME} {APART}"),
@@ -310,9 +352,13 @@ impl Docker {
                 {
                     return Ok(());
                 }
+                Some(("true", made_with)) if self.may_go_on(made_with) && self.is_busy(name).await? => {
+                    return self.note_labels(name).await;
+                }
                 Some((_, made_with)) if made_with == settings => {
                     start.is(Stage::Starting);
                     self.docker(name, &["start", name]).await?;
+                    start.did("container");
                     return Ok(());
                 }
                 _ => {
@@ -413,8 +459,180 @@ impl Docker {
         .concat();
 
         self.docker(name, &options).await?;
+        start.did("container");
+        self.meanwhile().busy.remove(name);
 
         Ok(())
+    }
+
+    /// Let a computer go on with its old image while today's is downloaded beside it, which takes minutes.
+    /// Returns false if it can't.
+    async fn goes_on(&self, name: &str, start: &Start<'_>) -> laravel::Result<bool> {
+        let format = r#"{{.State.Running}} {{index .Config.Labels "nanocrew.settings"}}"#;
+        let Ok(found) = self
+            .ask(name, &["container", "inspect", "--format", format, name])
+            .await?
+        else {
+            return Ok(false);
+        };
+
+        match found.trim().split_once(' ') {
+            Some((_, made_with)) if !self.may_go_on(made_with) => return Ok(false),
+            Some(("true", _)) => {}
+            Some(_) => {
+                start.is(Stage::Starting);
+
+                if self.ask(name, &["start", name]).await?.is_err() {
+                    return Ok(false);
+                }
+
+                start.did("container");
+            }
+            None => return Ok(false),
+        }
+
+        self.note_labels(name).await?;
+        self.download_beside(name);
+
+        Ok(true)
+    }
+
+    /// Whether a container only differs from today's settings in its image. A change to the others, like
+    /// its network, counts right away. So does a newer image if this one lets commands get to the browser,
+    /// or the computer would lose what it's signed in to.
+    fn may_go_on(&self, made_with: &str) -> bool {
+        let SandboxConfig {
+            network,
+            memory,
+            cpus,
+            processes,
+            ..
+        } = &self.config;
+        let rest = made_with.split_once(' ').map(|(_, rest)| rest);
+
+        rest == Some(&format!("{network} {memory} {cpus} {processes} {KEEPS_HOME} {APART}"))
+    }
+
+    fn download_beside(&self, name: &str) {
+        // On this machine, one download is for everyone...
+        let place = match self.host {
+            Host::Local => String::new(),
+            Host::Remote(_) => name.to_owned(),
+        };
+
+        {
+            let mut meanwhile = self.meanwhile();
+
+            match meanwhile.downloads.get(&place) {
+                Some(None) => return,
+                Some(Some(until)) if Instant::now() < *until => return,
+                _ => meanwhile.downloads.insert(place.clone(), None),
+            };
+        }
+
+        let docker = self.again();
+        let name = name.to_owned();
+
+        task::spawn(async move {
+            let since = Instant::now();
+            let downloaded = docker.pull(&name, &docker.config.image).await;
+
+            match downloaded {
+                Ok(()) => {
+                    docker.meanwhile().downloads.remove(&place);
+                    tracing::info!(
+                        seconds = since.elapsed().as_secs(),
+                        "downloaded a computer's newer image"
+                    );
+                }
+                Err(error) => {
+                    let until = Instant::now() + RETRY_AFTER;
+                    docker.meanwhile().downloads.insert(place, Some(until));
+                    tracing::warn!(%error, "couldn't download a computer's newer image, so it goes on with the old one");
+                }
+            }
+        });
+    }
+
+    /// Whether anything runs in a container but what keeps it on: its init, `sleep`, and the shell that
+    /// looks. One can't put a newer image off for good like that.
+    async fn is_busy(&self, name: &str) -> laravel::Result<bool> {
+        let count = ["exec", name, "sh", "-c", "set -- /proc/[0-9]*; echo $#"];
+        let count = self.ask(name, &count).await?.unwrap_or_default();
+
+        if count.trim().parse::<usize>().is_ok_and(|count| count <= 3) {
+            return Ok(false);
+        }
+
+        let since = *self
+            .meanwhile()
+            .busy
+            .entry(name.to_owned())
+            .or_insert_with(Instant::now);
+
+        Ok(since.elapsed() < REPLACED_WITHIN)
+    }
+
+    /// Know what this container's own image has, which isn't today's.
+    async fn note_labels(&self, name: &str) -> laravel::Result<()> {
+        let look = ["container", "inspect", "--format", "{{json .Config.Labels}}", name];
+        let labels = self.docker(name, &look).await?;
+        self.note(name, &serde_json::from_str(&labels).unwrap_or_default());
+
+        Ok(())
+    }
+
+    /// Whether a computer here goes on with an old image, because today's isn't here yet.
+    fn has_old_image(&self) -> bool {
+        self.meanwhile().downloads.contains_key("")
+    }
+
+    fn knows_browser(&self) -> bool {
+        !self.lacks_browser.load(Ordering::Relaxed)
+    }
+
+    fn meanwhile(&self) -> MutexGuard<'_, Meanwhile> {
+        self.meanwhile.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Get what new computers need before one waits for it. Does nothing if it isn't time for that yet.
+    pub async fn prepare(&self, with_disks: bool) {
+        // One that's still at it is enough...
+        let Ok(mut ahead) = self.ahead.try_lock() else {
+            return;
+        };
+
+        if ahead.next.is_some_and(|next| Instant::now() < next) {
+            return;
+        }
+
+        let prepared = match &self.host {
+            Host::Local => self.download_ahead().await.map(|()| Build::Ready),
+            Host::Remote(remote) => remote.prepare(&self.config.image, with_disks).await,
+        };
+        let wait = match prepared {
+            Ok(Build::Going) => LOOK_AGAIN_AFTER,
+            Ok(Build::Ready | Build::Failed(_)) => {
+                ahead.failures = 0;
+                LOOK_EVERY
+            }
+            Err(error) => {
+                tracing::warn!(%error, "couldn't prepare new computers, so they take longer to start");
+                ahead.failures = (ahead.failures + 1).min(8);
+                LOOK_AGAIN_AFTER * 2_u32.pow(ahead.failures)
+            }
+        };
+        ahead.next = Some(Instant::now() + wait);
+    }
+
+    async fn download_ahead(&self) -> laravel::Result<()> {
+        let image = &self.config.image;
+
+        // Whoever uses a computer hears what's wrong with Docker itself...
+        match self.look_at_image("", image).await {
+            Ok(None) => self.pull("", image).await,
+            Ok(Some(_)) | Err(_) => Ok(()),
+        }
     }
 
     /// Whether commands in this container are kept away from its browser. An older image doesn't do that.
@@ -510,38 +728,62 @@ impl Docker {
 
     /// Look at an image. Downloads it if it isn't here.
     async fn image(&self, name: &str, image: &str, start: &Start<'_>) -> laravel::Result<Image> {
-        let format = "{{.Id}} {{json .Config}}";
-        let inspect = ["image", "inspect", "--format", format, image];
+        match self.look_at_image(name, image).await? {
+            Some(image) => Ok(image),
+            None => self.download(name, image, start).await,
+        }
+    }
 
-        let found = match self.ask(name, &inspect).await? {
-            Err(error) if is_missing_image(&error) => {
-                start.is(Stage::Downloading);
-                timeout(self.downloads_within, self.wait_for(name, &["pull", "--quiet", image]))
-                    .await
-                    .map_err(|_| unavailable("its image took too long to download"))?
-                    .map_err(|error| self.no_image(error))?;
-                self.docker(name, &inspect).await?
-            }
+    async fn download(&self, name: &str, image: &str, start: &Start<'_>) -> laravel::Result<Image> {
+        start.is(Stage::Downloading);
+        self.pull(name, image).await?;
+        start.did("download");
+
+        self.look_at_image(name, image)
+            .await?
+            .ok_or_else(|| unavailable("its image is gone again"))
+    }
+
+    async fn pull(&self, name: &str, image: &str) -> laravel::Result<()> {
+        timeout(self.downloads_within, self.wait_for(name, &["pull", "--quiet", image]))
+            .await
+            .map_err(|_| unavailable("its image took too long to download"))?
+            .map_err(|error| self.no_image(error))?;
+
+        Ok(())
+    }
+
+    /// What an image is like, if it's here.
+    async fn look_at_image(&self, name: &str, image: &str) -> laravel::Result<Option<Image>> {
+        let format = "{{.Id}} {{json .Config}}";
+
+        let found = match self.ask(name, &["image", "inspect", "--format", format, image]).await? {
+            Err(error) if is_missing_image(&error) => return Ok(None),
             found => found?,
         };
 
         let (id, config) = found.trim().split_once(' ').unwrap_or((found.trim(), ""));
         // An image without labels leaves them out, and asking for one by name would then fail...
         let config: Value = serde_json::from_str(config).unwrap_or_default();
-        let has_browser = config["Labels"]["nanocrew.browser"] == "1";
+        self.note(name, &config["Labels"]);
+
+        Ok(Some(Image {
+            id: id.to_owned(),
+            apart: config["Labels"]["nanocrew.apart"] == "1",
+            user: config["User"].as_str().unwrap_or_default().to_owned(),
+        }))
+    }
+
+    /// Remember what a computer has, as the labels of its image say.
+    fn note(&self, name: &str, labels: &Value) {
+        let has_browser = labels["nanocrew.browser"] == "1";
         self.lacks_browser.store(!has_browser, Ordering::Relaxed);
-        let has_desktop = has_desktop(&config["Labels"]);
+        let has_desktop = has_desktop(labels);
         self.has_desktop.store(has_desktop, Ordering::Relaxed);
 
         if let Host::Remote(_) = self.host {
             self.desktops().insert(name.to_owned(), has_desktop);
         }
-
-        Ok(Image {
-            id: id.to_owned(),
-            apart: config["Labels"]["nanocrew.apart"] == "1",
-            user: config["User"].as_str().unwrap_or_default().to_owned(),
-        })
     }
 
     /// End everything that's running in the container.
@@ -661,11 +903,11 @@ impl Docker {
                 let inspect = ["image", "inspect", "--format", format, &self.config.image];
 
                 match self.docker("", &inspect).await {
-                    Err(error) if is_missing_image(&error) => Ok(false),
+                    Err(error) if is_missing_image(&error) => Ok(self.has_old_image() && self.knows_browser()),
                     label => Ok(label?.trim() == "1"),
                 }
             }
-            Host::Remote(_) => Ok(!self.lacks_browser.load(Ordering::Relaxed)),
+            Host::Remote(_) => Ok(self.knows_browser()),
         }
     }
 
@@ -677,7 +919,7 @@ impl Docker {
             let inspect = ["image", "inspect", "--format", format, &self.config.image];
 
             let found = match self.docker(name, &inspect).await {
-                Err(error) if is_missing_image(&error) => false,
+                Err(error) if is_missing_image(&error) => self.has_old_image() && self.had_desktop(name),
                 labels => has_desktop(&serde_json::from_str(&labels?).unwrap_or_default()),
             };
             self.has_desktop.store(found, Ordering::Relaxed);
@@ -1253,7 +1495,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(asked, ["image inspect", "pull --quiet"]);
+        assert_eq!(asked, ["image inspect", "container inspect", "pull --quiet"]);
         assert!(started.is_err_and(|error| error.to_string().contains("too long to download")));
         assert!(has_browser.is_ok_and(|has_browser| !has_browser));
     }
@@ -1273,7 +1515,40 @@ mod tests {
         .await;
 
         assert!(started.is_ok());
-        assert_eq!(asked[1..3], ["pull --quiet", "image inspect"]);
+        assert_eq!(asked[2..4], ["pull --quiet", "image inspect"]);
+    }
+
+    #[tokio::test]
+    async fn an_image_is_downloaded_before_someone_needs_it() {
+        let folder = std::env::temp_dir().join(laravel::str::uuid7().to_string());
+        std::fs::create_dir(&folder).expect("a folder");
+        let (program, asked) = (folder.join("docker"), folder.join("asked"));
+        let script = format!(
+            "#!/bin/sh\necho \"$1 $2\" >>'{}'\n[ \"$1\" = pull ] || {{ echo 'No such image: computer' >&2; exit 1; }}\n",
+            asked.display()
+        );
+        let written = std::process::Command::new("sh")
+            .args(["-c", "printf %s \"$1\" >\"$2\" && chmod +x \"$2\"", "sh", &script])
+            .arg(&program)
+            .status();
+        assert!(written.is_ok_and(|status| status.success()));
+        let config = SandboxConfig {
+            image: "computer".to_owned(),
+            network: "none".to_owned(),
+            memory: "1g".to_owned(),
+            cpus: "1".to_owned(),
+            processes: 256,
+            command_timeout: 5,
+        };
+        let docker = Docker::new(config, Host::Local).with_program(program);
+
+        // Nobody looks again a minute later...
+        docker.prepare(true).await;
+        docker.prepare(true).await;
+
+        let asked = std::fs::read_to_string(&asked).expect("what it was asked");
+        std::fs::remove_dir_all(&folder).expect("it goes");
+        assert_eq!(asked, "image inspect\npull --quiet\n");
     }
 
     #[tokio::test]

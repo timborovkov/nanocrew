@@ -5,6 +5,7 @@ import Files from '@/components/chat/Files';
 import Markdown from '@/components/chat/Markdown';
 import Message from '@/components/chat/Message';
 import QuoteLine from '@/components/chat/QuoteLine';
+import { readableIn } from '@/lib/aloud';
 import type { Outgoing } from '@/lib/drafts';
 import type { HiddenRuns as Hidden, Nano, Quote, Said, SentFile } from '@/lib/types';
 
@@ -18,6 +19,8 @@ export interface Actions {
     onJump?: (key: string) => void;
     /** Whether someone else, or something, comes right before it. */
     first?: boolean;
+    /** The chat's address. Left out where what's said can't be read aloud. */
+    place?: string;
 }
 
 interface BubbleProps extends Actions {
@@ -55,6 +58,7 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
                 heading={routine && <RoutineName name={routine} />}
                 // Until it's saved, there's nothing yet to answer...
                 onReply={at && onReply ? () => onReply(entry) : undefined}
+                place={readableIn(actions.place, entry)}
             >
                 {(text || files.length === 0) && <Markdown inBubbles text={text} streaming={!at} />}
                 {files.length > 0 && <Files files={files} />}

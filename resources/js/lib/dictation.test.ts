@@ -1,6 +1,7 @@
 import { http, HttpResponseError, router } from '@inertiajs/core';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 
+import { ALOUD } from '@/lib/aloud.fake';
 import {
     agreeToListen,
     cancelDictation,
@@ -18,11 +19,11 @@ import { currentWork, mayLeave, mayReload } from '@/lib/busy';
 import { changeDraft, forgetDrafts, readDraft } from '@/lib/drafts';
 import { fill } from '@/lib/message';
 import { chooseChat, drop, isSharing, receive } from '@/lib/share';
-import type { Listener, Voice } from '@/lib/types';
+import type { VoiceModel, Voice } from '@/lib/types';
 import { fakeMicrophone, refuseToRecognise } from '@/lib/microphone.fake';
 import type { FakeMicrophone } from '@/lib/microphone.fake';
 
-const OPENAI: Listener = {
+const OPENAI: VoiceModel = {
     id: 'openai',
     provider: 'open_ai',
     label: 'OpenAI',
@@ -32,7 +33,7 @@ const OPENAI: Listener = {
     connection_id: 1,
     picked: false,
 };
-const OPENROUTER: Listener = { ...OPENAI, id: 'openrouter', provider: 'open_router' };
+const OPENROUTER: VoiceModel = { ...OPENAI, id: 'openrouter', provider: 'open_router' };
 const CHROME = { isSecure: true, records: true, recognises: true, isIPhone: false };
 
 const client = spyOn(http, 'getClient');
@@ -66,13 +67,14 @@ afterEach(() => {
     client.mockReset();
 });
 
-function voice(listener: Listener | null, changes: Partial<Voice> = {}): Voice {
+function voice(listener: VoiceModel | null, changes: Partial<Voice> = {}): Voice {
     return {
         listens: 'model',
         listener,
         gone: null,
         told: false,
         sends_at_once: false,
+        aloud: ALOUD,
         ...changes,
     };
 }
@@ -171,7 +173,7 @@ test('a recording waits until it is sent or dismissed', async () => {
 });
 
 test('only the last place they agreed to counts', async () => {
-    const speakThrough = async (listener: Listener | null) => {
+    const speakThrough = async (listener: VoiceModel | null) => {
         press('/nanos/1', voice(listener));
         const asked = step() === 'notice';
         agreeToListen();
