@@ -4,7 +4,7 @@ import { useId, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { choicesOf, commandIn, isCommand } from '@/lib/commands';
+import { choicesOf, commandIn, isCommand, offered } from '@/lib/commands';
 import type { Command } from '@/lib/commands';
 import { afterMentions } from '@/lib/mentions';
 import type { MessageForm } from '@/lib/message';
@@ -21,7 +21,7 @@ type Choice = SkillChoice | Command;
  * a message of its own.
  */
 export function useSkillPicker(
-    { text, write }: MessageForm,
+    { text, write, refuse }: MessageForm,
     commands: Command[],
     nanos: { name: string }[] = [],
 ) {
@@ -40,14 +40,19 @@ export function useSkillPicker(
         setClosedAt(undefined);
     }
 
-    const found = query === undefined || text === closedAt ? [] : findChoices(choices, query);
+    const found =
+        query === undefined || text === closedAt ? [] : findChoices(offered(choices), query);
     // Typing more starts at the top again...
     const at = marked.query === query ? Math.min(marked.at, found.length - 1) : 0;
     const current = found[at];
 
     function run(command: Command) {
-        write('', 0);
-        command.run();
+        refuse(command.unavailable);
+
+        if (!command.unavailable) {
+            write('', 0);
+            command.run();
+        }
     }
 
     function pick(choice: Choice) {
