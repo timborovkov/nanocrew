@@ -44,7 +44,7 @@ struct Line {
     nano_id: Option<u64>,
     /// The nano's name when it said this. None for a person.
     author: Option<String>,
-    /// Who a person's message went to.
+    /// Who a person's message went to, or who a nano gave a turn by naming it.
     recipients: Vec<u64>,
     #[serde(flatten)]
     entry: Entry,

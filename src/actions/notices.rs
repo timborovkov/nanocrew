@@ -150,10 +150,16 @@ pub async fn ended(
     // What another nano told it to do is work of its own, and began there...
     let told = match run.exchange_id {
         Some(_) if delegation::is_open(run).await? => return Ok(()),
-        Some(id) => delegation::brought(id).await?,
-        None if delegation::goes_on(&run.chain).await? => return Ok(()),
+        // One that was named in a group goes on with what began there...
+        Some(id) => delegation::brought(id)
+            .await?
+            .filter(|told| told.trigger != Trigger::Mention),
         None => None,
     };
+
+    if told.is_none() && delegation::goes_on(&run.chain).await? {
+        return Ok(());
+    }
 
     let (failure, note) = if status == RunStatus::Completed {
         (None, error)

@@ -453,7 +453,10 @@ async fn nobody_buries_what_others_gave_a_group(app: Application) -> laravel::Re
     sandbox.write_file(&rex.sandbox, "map.csv", b"rex").await?;
     let (member, run) = at_work_in(&group, &rex).await?;
     give(&member, &run, &["map.csv"]).await?;
-    groups::reply(&run, &rex, "The hat is in the attic.").await?;
+    groups::reply(&run, &rex, "The hat is in the attic.", false)
+        .await?
+        .carry_out()
+        .await?;
 
     // Three turns, each with as many messages as it gets out of it...
     for turn in 0..3 {
@@ -816,7 +819,10 @@ async fn a_reply_counts_with_the_files_of_its_run(app: Application) -> laravel::
             let name = format!("{turns}-{turn}.txt");
             sandbox.write_file(&pip.sandbox, &name, name.as_bytes()).await?;
             give(&member, &run, &[&name]).await?;
-            groups::reply(&run, &pip, &format!("Done with {turns}-{turn}.")).await?;
+            groups::reply(&run, &pip, &format!("Done with {turns}-{turn}."), false)
+                .await?
+                .carry_out()
+                .await?;
         }
 
         say_in(&group, &user, "@Scout look").await?;
