@@ -21,6 +21,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use super::remote::{Build, Remote};
 use super::starting::{Stage, Start, Starts};
+use super::tailnet::TAILSCALE;
 use super::{CommandOutput, Halt, InUse, STOP_LIMIT};
 use crate::config::services::SandboxConfig;
 
@@ -38,8 +39,9 @@ const NOT_INSTALLED: &str = "Docker isn't installed on this machine. Install it 
 
 /// Marks a container whose commands run as `NANO`, away from the browser.
 const APART: &str = "apart";
-/// Marks one that keeps `NANO`'s home folder in a volume. One from before that is replaced once.
-const KEEPS_HOME: &str = "home";
+/// Marks one that keeps `NANO`'s home folder and its sign-in to Tailscale in volumes. One from before that is
+/// replaced once.
+const KEEPS_HOME: &str = "home tailscale";
 /// The user that commands run as, where the image has one for them.
 const NANO: &str = "nano";
 /// Its ID in `docker/computer/Dockerfile`, which files keep under any image.
@@ -358,7 +360,7 @@ impl Docker {
                 Some((_, made_with)) if made_with == settings => {
                     start.is(Stage::Starting);
                     self.docker(name, &["start", name]).await?;
-                    start.did("container");
+                    start.turned_on();
                     return Ok(());
                 }
                 _ => {
@@ -412,7 +414,10 @@ impl Docker {
         // Holds the tools a nano installed and what those are signed in to, also away from its files, which
         // are in backups and which everyone can browse...
         let home = format!("{}:/home/{NANO}", home_volume(name));
-        let as_nano = ["--volume", &home, "--user", NANO, "--env", NANO_PATH];
+        let tailnet = format!("{}:/home/{TAILSCALE}", tailnet_volume(name));
+        let as_nano = [
+            "--volume", &home, "--volume", &tailnet, "--user", NANO, "--env", NANO_PATH,
+        ];
         let user = if apart { as_nano.as_slice() } else { &[] };
         let settings = format!("nanocrew.settings={settings}");
         let browser_moved = format!("{BROWSER_MOVED}={browser_moved}");
@@ -459,7 +464,7 @@ impl Docker {
         .concat();
 
         self.docker(name, &options).await?;
-        start.did("container");
+        start.turned_on();
         self.meanwhile().busy.remove(name);
 
         Ok(())
@@ -486,7 +491,7 @@ impl Docker {
                     return Ok(false);
                 }
 
-                start.did("container");
+                start.turned_on();
             }
             None => return Ok(false),
         }
@@ -555,9 +560,15 @@ impl Docker {
     }
 
     /// Whether anything runs in a container but what keeps it on: its init, `sleep`, and the shell that
-    /// looks. One can't put a newer image off for good like that.
+    /// looks. Tailscale comes back by itself, so it doesn't count either. One can't put a newer image off for good like that.
     async fn is_busy(&self, name: &str) -> laravel::Result<bool> {
-        let count = ["exec", name, "sh", "-c", "set -- /proc/[0-9]*; echo $#"];
+        // It starts nothing to find that out, or it would count that too...
+        let script = r#"count=0
+            for program in /proc/[0-9]*/comm; do
+                read -r called 2>/dev/null <"$program" && [ "$called" != tailscaled ] && count=$((count + 1))
+            done
+            echo "$count""#;
+        let count = ["exec", name, "sh", "-c", script];
         let count = self.ask(name, &count).await?.unwrap_or_default();
 
         if count.trim().parse::<usize>().is_ok_and(|count| count <= 3) {
@@ -842,6 +853,7 @@ impl Docker {
                 &browser_volume(name),
                 &open_browser_volume(name),
                 &home_volume(name),
+                &tailnet_volume(name),
             ],
         )
         .await?;
@@ -1175,6 +1187,11 @@ pub(super) fn open_browser_volume(name: &str) -> String {
 /// The home folder of a nano's commands, where the image has a user for them.
 pub(super) fn home_volume(name: &str) -> String {
     format!("{name}-home")
+}
+
+/// What makes a computer the same device on someone's Tailscale network each time it starts.
+pub(super) fn tailnet_volume(name: &str) -> String {
+    format!("{name}-tailscale")
 }
 
 /// A script whose files only their owner can change. In a container with an init, `docker exec` would let every

@@ -59,6 +59,16 @@ If a nano uses the desktop, its model's provider gets a picture of all of it eac
 - Everyone in the space can use the account through the nano.
 - To end the access, revoke it at the service. On GitHub, that's in Settings, under Applications. Resetting the computer only deletes the nano's copy.
 
+## Your own machines
+
+- A nano that's [connected to your Tailscale network](computers.md#your-own-machines-and-servers) can reach whatever your access rules let its tag reach, whenever it runs a command. Allow only the machines and ports it needs.
+- On a server, give it a user of its own that isn't an administrator. What that user can do, the nano can do.
+- Keep it on Ask, so you see each command first. On Never ask, nothing looks at what it does there.
+- Everyone in the space can use the connection through the nano.
+- The nano can't read what signs its computer in, or change what's let in. That runs as another user. An SSH key that the nano made is in a file it can read.
+- Tailscale's servers see the names and addresses of the devices, as for your others. The connection between them is encrypted from end to end. Nanocrew sends Tailscale no logs.
+- To end it from anywhere, remove the device in Tailscale. That works at once, also when Nanocrew is off.
+
 ## Skills and connected services
 
 - A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.

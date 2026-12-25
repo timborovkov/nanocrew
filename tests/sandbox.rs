@@ -11,7 +11,9 @@ use app::actions::nanos;
 use app::config::services::SandboxConfig;
 use app::models::{ApprovalMode, Effect, Nano, RuleKind, User};
 use app::services::approvals::{Rule, Standing};
-use app::services::sandbox::{Act, BROWSER_MARK, Gesture, Halt, Keys, Kind, PageMark, Sandbox, Screen, Spot, Target};
+use app::services::sandbox::{
+    Act, BROWSER_MARK, Gesture, Halt, Keys, Kind, NotJoined, PageMark, Sandbox, Screen, Spot, Target,
+};
 use laravel::stream::{StreamExt, TryStreamExt};
 use laravel::testing::prelude::*;
 
@@ -2414,6 +2416,37 @@ async fn a_point_on_a_picture_can_be_used() -> laravel::Result<()> {
         let error = refused.expect_err(why).to_string();
         assert!(error.contains(why), "{why}: {error}");
     }
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn a_nano_cannot_get_at_what_signs_in_to_tailscale() -> laravel::Result<()> {
+    let sandbox = Sandbox::docker(config(&computer_image(), "512m", 30));
+    let name = new_name();
+    let look = sandbox
+        .run(
+            &name,
+            "stat -c '%U %a' /home/tailscale; ls /home/tailscale; touch /run/tailscale/x; tailscale version | head -1
+            /usr/local/lib/nanocrew/on-tailnet shop || echo 'not there'
+            ssh -G shop 2>/dev/null | grep -c '^proxycommand'; pgrep tailscaled",
+        )
+        .await?;
+
+    // Without a network nobody can answer, so nothing may be left of it...
+    let joined = sandbox.join_tailnet(&name, "nano-ada", "tskey-auth-nobody").await?;
+    let left = sandbox.run(&name, "pgrep tailscaled || echo none").await?;
+    sandbox.destroy(&name).await?;
+
+    let said: Vec<_> = look.output.lines().collect();
+    assert_eq!(said[0], "tailscale 700", "{said:?}");
+    assert!(said[1].contains("Permission denied"), "{said:?}");
+    assert!(said[2].contains("Permission denied"), "{said:?}");
+    assert!(said[3].starts_with("1."), "{said:?}");
+    assert_eq!(said[4..], ["not there", "0"]);
+    assert_eq!(joined.err(), Some(NotJoined::NoAnswer));
+    assert_eq!(left.output, "none\n");
 
     Ok(())
 }

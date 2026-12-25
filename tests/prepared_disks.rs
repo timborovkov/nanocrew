@@ -822,7 +822,7 @@ async fn a_computer_with_files_is_never_replaced_by_a_disk(_app: Application) {
         railway.fails = "any docker";
         railway.machines.push(Machine {
             status: "SLEEPING",
-            ..Machine::of_nano("sha256:old none 1g 1 512 home apart", true)
+            ..Machine::of_nano("sha256:old none 1g 1 512 home tailscale apart", true)
         });
     }
 
@@ -898,7 +898,7 @@ async fn a_new_image_gets_a_new_disk_and_only_our_old_ones_go(_app: Application)
 
 #[laravel::test]
 async fn a_working_computer_goes_on_while_its_new_image_downloads(_app: Application) -> laravel::Result<()> {
-    let old = "sha256:old none 1g 1 512 home apart";
+    let old = "sha256:old none 1g 1 512 home tailscale apart";
     let railway = railway();
     at(&railway).machines.push(Machine::of_nano(old, false));
     let _http = fake(&railway);
@@ -925,7 +925,7 @@ async fn a_working_computer_goes_on_while_its_new_image_downloads(_app: Applicat
     computers.start("nano-1").await?;
 
     let railway = at(&railway);
-    let settings = "sha256:new none 1g 1 512 home apart";
+    let settings = "sha256:new none 1g 1 512 home tailscale apart";
     assert_eq!(railway.machines[0].container, Some((true, settings.to_owned())));
     assert_eq!(railway.ran("nano-1", "'pull'"), 1);
 
@@ -936,8 +936,8 @@ async fn a_working_computer_goes_on_while_its_new_image_downloads(_app: Applicat
 async fn what_keeps_people_safe_does_not_wait_for_a_quiet_moment(_app: Application) -> laravel::Result<()> {
     for (made_with, has_image) in [
         // It had the internet, which was turned off...
-        ("sha256:old bridge 1g 1 512 home apart", false),
-        ("sha256:old bridge 1g 1 512 home apart", true),
+        ("sha256:old bridge 1g 1 512 home tailscale apart", false),
+        ("sha256:old bridge 1g 1 512 home tailscale apart", true),
         // From before the home folder was kept, so a sign-in there would be lost...
         ("sha256:old none 1g 1 512 apart", false),
         // Commands can get to its browser...
@@ -955,7 +955,7 @@ async fn what_keeps_people_safe_does_not_wait_for_a_quiet_moment(_app: Applicati
         computers().start("nano-1").await?;
 
         let railway = at(&railway);
-        let settings = "sha256:new none 1g 1 512 home apart";
+        let settings = "sha256:new none 1g 1 512 home tailscale apart";
         assert_eq!(
             railway.machines[0].container,
             Some((true, settings.to_owned())),

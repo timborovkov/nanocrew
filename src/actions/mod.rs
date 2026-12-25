@@ -71,6 +71,7 @@ pub mod sso;
 pub mod starter_skills;
 pub mod steering;
 pub mod subagents;
+pub mod tailnets;
 pub mod tasks;
 pub mod telegram;
 pub mod tool_places;

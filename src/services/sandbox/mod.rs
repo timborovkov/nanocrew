@@ -21,6 +21,7 @@ mod registry;
 mod remote;
 mod screen;
 mod starting;
+mod tailnet;
 mod workspaces;
 
 use std::collections::{HashMap, HashSet};
@@ -49,6 +50,7 @@ pub use places::{Build, Key};
 pub use pointing::{Gesture, Keys, Sight, Spot, View};
 pub use screen::{Screen, ScreenInput, ScreenOf};
 pub use starting::Stage;
+pub use tailnet::{Joined, NotJoined, Tailnet};
 pub use workspaces::{NotPacked, Unavailable, Unread, Workspaces};
 
 use crate::config::services::SandboxConfig;
@@ -553,7 +555,12 @@ impl Sandbox {
             return Err(refusal);
         }
 
-        let started = mode.start(name, &self.starts.begin(name), in_use).await;
+        let start = self.starts.begin(name);
+        let started = mode.start(name, &start, in_use).await;
+
+        if started.is_ok() && start.was_off() && self.recorded {
+            self.go_back_to_tailnet(mode, place, name).await?;
+        }
 
         // Without Docker nothing was made, and nothing could ever remove it...
         if is_new && started.as_ref().is_err_and(docker::is_not_installed) {

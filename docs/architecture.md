@@ -147,6 +147,7 @@ A nano's container is the wall between what a model wrote and everything else. F
 
 The home folder of its commands is a volume too, `{name}-home`, so tools stay installed and signed in. It's not part of `/workspace`, because everyone in the space can browse and download that, and it's in backups. Tokens belong in neither.
 
+- Tailscale runs beside a nano's commands as a user of its own, with its state in `{name}-tailscale`. So a nano can use the connection, but can't read its key, turn off its shields or stay in after someone disconnected it. It needs no rights of its own, because it only offers a proxy, which `ssh` finds through `tailnet.conf`. A key without a tag is refused, because that would make the nano's computer as trusted as its owner's own laptop.
 - Without a umask of our own, everyone in a container could change each other's files.
 - Switching places keeps all computers from starting. One that started meanwhile could stay on in an account nobody has a key for any more.
 - After a reset, files from an old computer don't come back. Otherwise anyone could undo it.

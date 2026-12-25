@@ -100,6 +100,7 @@ pub mod sso_settings;
 pub mod starter_skills;
 pub mod stops;
 pub mod subagent_stops;
+pub mod tailnets;
 pub mod task_comments;
 pub mod task_moves;
 pub mod tasks;

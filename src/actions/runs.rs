@@ -22,7 +22,7 @@ use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
-    computers, connections, delegation, goals, groups, meeting_settings, message_queue, people, subagents,
+    computers, connections, delegation, goals, groups, meeting_settings, message_queue, people, subagents, tailnets,
     unread_tools, uploads, web_search,
 };
 use crate::ai::memory::Shown;
@@ -922,6 +922,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let (shown, thinking, gate) = (Shown::default(), Thinking::default(), Gate::of(run));
     let has_desktop = !is_subagents && computers::has_desktop(&nano).await?;
     let can_see = (has_desktop || browser == Browser::Ready) && !is_subagents && model.can_see().await?;
+    let on_tailnet = tailnets::is_connected(&nano, &*laravel::resolve::<Sandbox>().await?).await?;
     let repeats = Repeats::default();
     let summarizer = Arc::new(Summarizer::new(Arc::clone(&model), nano.clone(), run.id));
     let gate = if is_subagents { gate.apart() } else { gate };
@@ -973,6 +974,7 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
             .continuing(shown.clone(), thinking.clone(), repeats.clone())
             .that_sees(can_see)
             .with_desktop(has_desktop)
+            .on_tailnet(on_tailnet)
             .summed_up_by(Arc::clone(&summarizer))
             .working_on(in_routine, earlier.clone())
             .working_with(team.clone())
