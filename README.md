@@ -5,11 +5,13 @@
   </picture>
 </h1>
 
-Nanocrew gives you AI teammates that do real work for you, on a computer or server of your own.
+Nanocrew gives you AI teammates that do real work for you, on a computer or server of your own. It's free and open source.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp"><img src="docs/images/chat-light.webp" alt="Mara asks what November cost. Ledger, one of three nanos in the list on the left, answers with a page that has a chart, and says in two points what went up." width="980"></picture>
 
 Each teammate is a **nano**. You give it a job, and write to it as you would to a colleague. It has a memory and a computer of its own, and thinks with the AI model you choose.
+
+[Try it](#try-it) · [What nanos can do](#what-nanos-can-do) · [What stays with you](#what-stays-with-you) · [Guides](docs/README.md)
 
 ## What nanos can do
 
@@ -48,26 +50,51 @@ You and the people you share a space with also have a board for what there is to
 
 Install it as an app [on your phone and computer](docs/phone.md), from the browser.
 
-Use a model from Anthropic, OpenAI, OpenRouter, Gemini or xAI, one of your own with Ollama, or your ChatGPT plan.
+Coming from Grok Bot, OpenClaw, Hermes, ChatGPT or Claude? [Bring your bots over](docs/import.md).
 
-It's early, so expect rough edges. There's no release yet, so for now you build it yourself.
+## What stays with you
+
+There's no Nanocrew account and no Nanocrew cloud, and it sends no analytics. Chats, files, memories and backups are on your machine, and saved keys and sign-ins are encrypted there.
+
+Some things do go out, and you decide about each:
+
+| What goes out                            | Who gets it                                                                       | How to keep it in                                                                          |
+| ---------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| What a nano reads and writes as it works | The provider of the model you choose                                              | Use [a model of your own](docs/models.md#ollama), with Ollama for example                  |
+| Web searches, and visits to web pages    | Google and DuckDuckGo, and the sites, with your server's address but not who asks | [Turn search off](docs/web-search.md) or choose another service, and block sites           |
+| What a nano sends, buys or changes       | Whoever it's for                                                                  | Nanos ask you first, until [you tell them not to](docs/security.md#when-nanos-ask-you)     |
+| What you use an app or a service for     | That service, such as Telegram or Google Calendar                                 | Nothing is connected until you do it                                                       |
+| Requests for new prices and images       | [models.dev](https://models.dev) and GitHub, with your server's address           | `MODEL_LIST_URL=off`, and [images of your own](docs/computers.md#build-the-image-yourself) |
+
+Each nano has a computer of its own, which starts without internet access on your machine. What it runs there can't get at what its browser is signed in to.
+
+Use a model from Anthropic, OpenAI, OpenRouter, Gemini or xAI, one of your own with Ollama, or your ChatGPT plan. You pay its provider, and can [set a limit](docs/costs.md#set-a-limit).
 
 ## Try it
 
-You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.24 or newer, 4 GB of free memory and 15 GB of disk space. The first start takes about 10 minutes on four cores. On Windows, use [WSL](https://docs.docker.com/desktop/features/wsl/).
+### On your computer
 
-Nanocrew controls Docker, which amounts to root on the machine, so run it only where that's fine.
+You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.24 or newer, and about 8 GB of disk space. On Windows, use [WSL](https://docs.docker.com/desktop/features/wsl/).
 
 ```sh
-git clone https://github.com/timborovkov/nanocrew && cd nanocrew
-printf 'COMPOSE_FILE=compose.yaml:compose.build.yaml\nCOMPOSE_PATH_SEPARATOR=:\n' >> .env
-chmod 600 .env
-docker compose up --build --detach --wait
+mkdir nanocrew && cd nanocrew
+curl --fail --location --remote-name https://github.com/timborovkov/nanocrew/releases/latest/download/compose.yaml
+docker compose up --detach --wait
 ```
 
-Open <http://localhost:8000>, sign up, and connect a model in Settings, under Models. The first account owns the install.
+Open <http://localhost:8000> and sign up. Nanocrew takes you through the rest, starting with a model. The first account owns the install.
 
-[The install guide](docs/install.md) has the details. You can also [run it on a server](docs/server.md) or [on Railway](docs/railway.md).
+Nanocrew controls Docker, which amounts to root on the machine, so run it only where that's fine. [The install guide](docs/install.md) has the details.
+
+### On Railway
+
+No server to look after, and each nano gets a virtual machine of its own, which costs nothing while it sleeps. You need Railway's Hobby or Pro plan. [Set it up on Railway](docs/railway.md).
+
+### On a server of your own
+
+[Run it on a server](docs/server.md) with your domain and HTTPS.
+
+It's early, so expect rough edges, and [make backups](docs/backups.md). [The changelog](CHANGELOG.md) says what's new.
 
 ## Guides
 

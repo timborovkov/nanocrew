@@ -19,8 +19,8 @@ body:
     - type: input
       id: version
       attributes:
-          label: Which commit?
-          description: '`git rev-parse HEAD` says it.'
+          label: Which version?
+          description: 'The name of a backup has it. If you built it yourself, `git rev-parse HEAD` says which commit.'
     - type: textarea
       id: log
       attributes:
