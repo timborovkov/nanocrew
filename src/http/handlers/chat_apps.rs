@@ -11,6 +11,7 @@ use crate::http::handlers::whatsapp;
 use crate::models::{ChatApp, ChatAppPolicy, ChatKind, User};
 use crate::services::chat_apps::Keys;
 use crate::services::slack::Tokens;
+use crate::services::twilio::Keys as TwilioKeys;
 use crate::services::whatsapp::Keys as WhatsappKeys;
 
 /// What the page shows of an app. Only whoever manages it sees what's wrong, and how to set it up.
@@ -21,12 +22,17 @@ pub async fn shown(kind: ChatKind, manages: bool) -> laravel::Result<Option<Valu
     let address = match kind {
         ChatKind::Slack => format!("https://slack.com/app_redirect?app={}&team={}", app.app, app.workspace),
         ChatKind::Whatsapp => format!("https://wa.me/{}", app.app),
+        ChatKind::Sms => format!("sms:{}", app.app),
     };
 
     Ok(Some(json!({
         "workspace": app.workspace_name,
         "address": address,
-        "number": (kind == ChatKind::Whatsapp).then(|| format!("+{}", app.app)),
+        "number": match kind {
+            ChatKind::Slack => None,
+            ChatKind::Whatsapp => Some(format!("+{}", app.app)),
+            ChatKind::Sms => Some(app.app.clone()),
+        },
         "callback": if manages { callback(&app) } else { None },
         "problem": app.problem.filter(|_| manages),
     })))
@@ -102,6 +108,45 @@ pub async fn whatsapp(session: Session, Valid(input): Valid<WhatsappSetup>) -> l
 
     if let Err(problem) = setup::save(&Login::of(&session), Keys::WhatsApp(keys)).await? {
         invalid!("app_secret" => problem);
+    }
+
+    Ok(redirect!(telegram_accounts::index))
+}
+
+#[laravel::input]
+#[validate(authorize(ChatAppPolicy::manage))]
+pub struct TwilioSetup {
+    #[validate(required, max_length(60))]
+    pub account_sid: String,
+    #[validate(required, max_length(100))]
+    pub auth_token: String,
+    #[validate(required, max_length(40))]
+    pub number: String,
+}
+
+pub async fn sms(session: Session, Valid(input): Valid<TwilioSetup>) -> laravel::Result<Redirect> {
+    // People write a number with all sorts of things between the digits...
+    let number: String = input
+        .number
+        .chars()
+        .filter(|char| !char.is_whitespace() && !"-()./".contains(*char))
+        .collect();
+    // What came while the token was wrong still counts, but nothing from before a number was ours...
+    let old = setup::current(ChatKind::Sms)
+        .await?
+        .and_then(|app| match setup::keys(&app) {
+            Some(Keys::Twilio(keys)) if keys.number == number => Some(keys.since),
+            _ => None,
+        });
+    let keys = TwilioKeys {
+        account: input.account_sid.trim().to_owned(),
+        token: input.auth_token.trim().to_owned(),
+        number,
+        since: old.unwrap_or_else(|| laravel::now().timestamp().as_second()),
+    };
+
+    if let Err(problem) = setup::save(&Login::of(&session), Keys::Twilio(keys)).await? {
+        invalid!("number" => problem);
     }
 
     Ok(redirect!(telegram_accounts::index))

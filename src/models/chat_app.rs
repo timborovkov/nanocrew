@@ -12,15 +12,18 @@ use super::{Nano, User};
 pub enum ChatKind {
     Slack,
     Whatsapp,
+    /// Text messages, through Twilio.
+    Sms,
 }
 
 impl ChatKind {
-    pub const ALL: [Self; 2] = [Self::Slack, Self::Whatsapp];
+    pub const ALL: [Self; 3] = [Self::Slack, Self::Whatsapp, Self::Sms];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::Slack => "Slack",
             Self::Whatsapp => "WhatsApp",
+            Self::Sms => "SMS",
         }
     }
 }

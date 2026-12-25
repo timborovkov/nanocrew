@@ -9,6 +9,7 @@ import LinkEmail from '@/components/messaging/LinkEmail';
 import LinkTelegram from '@/components/messaging/LinkTelegram';
 import Setup from '@/components/messaging/Setup';
 import SlackSetup from '@/components/messaging/SlackSetup';
+import SmsSetup from '@/components/messaging/SmsSetup';
 import TelegramBot from '@/components/messaging/TelegramBot';
 import type {
     Account,
@@ -29,6 +30,8 @@ interface Props {
     slackAccount: Account | null;
     whatsappApp: ChatApp | null;
     whatsappAccount: Account | null;
+    smsApp: ChatApp | null;
+    smsAccount: Account | null;
     mailbox: Mailbox | null;
     mailAccount: MailAccount | null;
     mailCode: MailCode | null;
@@ -44,6 +47,7 @@ export default function Messaging(props: Props) {
             <Telegram {...props} />
             <Slack {...props} />
             <Whatsapp {...props} />
+            <Sms {...props} />
             <Email {...props} />
         </div>
     );
@@ -59,7 +63,7 @@ function Telegram({ telegramBot: bot, telegramAccount, managesBot, webhookPossib
         >
             {bot && telegramAccount && (
                 <LinkedAccount
-                    where="Telegram"
+                    where="in Telegram"
                     url="/settings/messaging/account"
                     address={`https://t.me/${bot.username}`}
                     bot={`@${bot.username}`}
@@ -93,7 +97,7 @@ function Slack({ slackApp: app, slackAccount, managesBot }: Props) {
         >
             {app && slackAccount && (
                 <LinkedAccount
-                    where="Slack"
+                    where="in Slack"
                     url="/settings/messaging/apps/slack/account"
                     address={app.address}
                     bot={`the app in ${app.workspace}`}
@@ -127,7 +131,7 @@ function Whatsapp({ whatsappApp: app, whatsappAccount, managesBot }: Props) {
         >
             {app && whatsappAccount && (
                 <LinkedAccount
-                    where="WhatsApp"
+                    where="in WhatsApp"
                     url="/settings/messaging/apps/whatsapp/account"
                     address={app.address}
                     bot={app.number ?? app.workspace}
@@ -148,6 +152,40 @@ function Whatsapp({ whatsappApp: app, whatsappAccount, managesBot }: Props) {
                     open={app !== null && (app.problem !== null || app.callback?.works === false)}
                 >
                     <WhatsappSetup key={app?.number ?? 'none'} app={app} />
+                </Setup>
+            )}
+        </Channel>
+    );
+}
+
+function Sms({ smsApp: app, smsAccount, managesBot }: Props) {
+    return (
+        <Channel
+            name="SMS"
+            about="Text a nano when you have no internet. You get the start of its answer and a link to the rest. Your carrier and Twilio can read what you write. A sender can be faked, so a nano never does anything risky for a text message without a check."
+            isSetUp={app !== null}
+            managed={managesBot}
+        >
+            {app && smsAccount && (
+                <LinkedAccount
+                    where="by SMS"
+                    url="/settings/messaging/apps/sms/account"
+                    address={app.address}
+                    bot={app.number ?? app.workspace}
+                    account={smsAccount}
+                />
+            )}
+            {app && !smsAccount && (
+                <LinkChat
+                    url="/settings/messaging/apps/sms/code"
+                    open={(message) => `${app.address}?&body=${encodeURIComponent(message)}`}
+                    label="Write a text message"
+                    owner={app.number ?? app.workspace}
+                />
+            )}
+            {managesBot && (
+                <Setup title={app ? 'SMS number' : 'Set up SMS'} open={Boolean(app?.problem)}>
+                    <SmsSetup key={app?.number ?? 'none'} app={app} />
                 </Setup>
             )}
         </Channel>

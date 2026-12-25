@@ -16,6 +16,7 @@
 - [Telegram](telegram.md)
 - [Slack](slack.md)
 - [WhatsApp](whatsapp.md)
+- [SMS](sms.md)
 - [Email](mail.md)
 - [Notifications](notifications.md)
 - [Share a space with others](sharing.md)

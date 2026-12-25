@@ -110,6 +110,10 @@ pub fn configure() -> ApplicationBuilder {
                 .name("open-slack")
                 .when(|host| host.is_server());
             ticks
+                .every(10.seconds(), chat_apps::texts::read)
+                .name("read-texts")
+                .when(|host| host.is_server());
+            ticks
                 .every(1.second(), chat_apps::inbox::handle)
                 .name("handle-chat-apps")
                 .when(|host| host.is_server());

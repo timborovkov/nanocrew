@@ -6,7 +6,7 @@ export interface Bot {
     problem: string | null;
 }
 
-/** The app in a Slack workspace or the WhatsApp number that nanos answer through. */
+/** The app in a Slack workspace or the phone number that nanos answer through. */
 export interface ChatApp {
     /** What the workspace or business is called there. */
     workspace: string;

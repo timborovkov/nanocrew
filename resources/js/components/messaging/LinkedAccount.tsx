@@ -9,7 +9,7 @@ import { ifOffline, inBackground, inTurn } from '@/lib/saves';
 import type { SharedProps } from '@/lib/types';
 
 interface Props {
-    /** The app the account is in. */
+    /** Where the account is, such as “in Slack”. */
     where: string;
     /** Where their choices are saved. */
     url: string;
@@ -41,7 +41,7 @@ export default function LinkedAccount({ where, url, address, bot, account }: Pro
                 Linked to <span className="font-medium">{account.name}</span>. Write to{' '}
                 <a
                     href={address}
-                    target="_blank"
+                    target={address.startsWith('https:') ? '_blank' : undefined}
                     rel="noreferrer"
                     className="text-link hover:underline"
                 >
@@ -51,8 +51,7 @@ export default function LinkedAccount({ where, url, address, bot, account }: Pro
             </p>
             {account.blocked && (
                 <p role="status" className="text-body-sm text-warning">
-                    You blocked the bot in {where}, so nothing arrives there. Unblock it and send it
-                    a message.
+                    You blocked the bot, so nothing arrives there. Unblock it and send it a message.
                 </p>
             )}
             <NanoSelect
@@ -62,19 +61,19 @@ export default function LinkedAccount({ where, url, address, bot, account }: Pro
                 onPick={(nano_id) => save({ nano_id })}
             />
             <SwitchField
-                label={`Notify me in ${where}`}
-                hint={`About work you started here in the app, from any nano. Replies to what you write in ${where} always arrive.`}
+                label={`Notify me ${where}`}
+                hint={`About work you started here in the app, from any nano. Replies to what you write ${where} always arrive.`}
                 checked={account.notices}
                 onChange={(notices) => save({ notices })}
             />
             <ConfirmButton
                 label="Unlink"
-                title={`Unlink this ${where} account?`}
+                title="Unlink this account?"
                 action="Unlink"
                 size="sm"
                 onConfirm={() => router.delete(url, { ...inBackground, ...ifOffline(setError) })}
             >
-                Your nanos stop answering it. The chat stays here and in {where}.
+                Your nanos stop answering it. The chat stays here and there.
             </ConfirmButton>
         </div>
     );

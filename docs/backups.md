@@ -11,7 +11,7 @@ Whoever runs the install, which is the first account, has a page for them: Setti
 - Files are lost when a nano's volume is gone and nobody reset its computer or restored a backup, such as after `docker volume prune -a`. The backup is made with what's there. The page names the nano, also when it already has a new, empty volume, and you hear of each loss once. That's only if an earlier backup has the lost files.
 - If nothing comes from Docker for five minutes, the backup fails and says so.
 - It needs room for one more than you keep. It leaves a twentieth of the disk free, from 50 MB to 2 GB, and fails rather than fill it.
-- When one fails, the page says why. You also hear it once in notifications, Telegram, Slack and WhatsApp if you have those on, and again only after one has worked in between.
+- When one fails, the page says why. You also hear it once in notifications, Telegram, Slack, WhatsApp and SMS if you have those on, and again only after one has worked in between.
 
 > [!WARNING]
 > Backups are on the same disk as Nanocrew. They help when something was deleted or an update went wrong, but not when the disk breaks. Copy them to another machine now and then.
@@ -78,7 +78,7 @@ To look around first, add `--pause-routines` to `restore`. It switches every rou
 
 Automatic backups stay on if they were, also with `--pause-routines`. They only write to this machine, and it's worse to believe you have some. They go on at the next time you chose, and don't make up for what was missed. Backups are never inside a backup, so the new machine starts without any. The automatic ones that are in the folder when you restore are never deleted by themselves after that, because you may still need one of them. `restore` says where they are, and you delete them on the page.
 
-A Telegram bot, Slack app or WhatsApp number should also only be used by one, or each misses some of your messages. The same goes for a mailbox, where both would answer the same mail. A restored Nanocrew starts after the newest mail that's there then, and refuses older ones that come again. Only one Nanocrew can use a ChatGPT sign-in, because it changes whenever it's used. If nanos can't use it after a restore, sign in again in Settings, under Models.
+A Telegram bot, Slack app, WhatsApp number or SMS number should also only be used by one, or each misses some of your messages. The same goes for a mailbox, where both would answer the same mail. A restored Nanocrew starts after the newest mail that's there then, and refuses older ones that come again. Only one Nanocrew can use a ChatGPT sign-in, because it changes whenever it's used. If nanos can't use it after a restore, sign in again in Settings, under Models.
 
 ### Over an install that has data
 

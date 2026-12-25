@@ -1,3 +1,5 @@
+//! Answers in the way of writing that an app has.
+
 use std::cmp::Reverse;
 
 use crate::services::telegram::format::Rich;
@@ -8,13 +10,16 @@ const MOST_CHARS: usize = 4_096;
 /// What fits in a message before those signs are added.
 const MOST_UNITS: usize = 3_600;
 
+/// How much goes in a text message. Each part of about 150 characters costs, and Twilio takes ten of them.
+const MOST_IN_A_TEXT: usize = 1_500;
+
 /// Markdown as messages with WhatsApp's own signs, which are `*bold*`, `_italic_` and so on.
-pub fn pieces(markdown: &str) -> Vec<String> {
+pub fn whatsapp(markdown: &str) -> Vec<String> {
     Rich::markdown(markdown)
         .split_at(MOST_UNITS)
         .iter()
         .map(|piece| {
-            let marked = marked(piece);
+            let marked = written(piece, true);
 
             // So much formatting is no help to anyone...
             if marked.chars().count() > MOST_CHARS {
@@ -23,6 +28,22 @@ pub fn pieces(markdown: &str) -> Vec<String> {
                 marked
             }
         })
+        .collect()
+}
+
+/// Markdown as text messages, without any formatting. Curly quotes and the like would cost twice as much.
+pub fn sms(markdown: &str) -> Vec<String> {
+    let text = written(&Rich::markdown(markdown), false)
+        .replace(['‘', '’'], "'")
+        .replace(['“', '”', '„'], "\"")
+        .replace(['–', '—', '•'], "-")
+        .replace('…', "...")
+        .replace('\u{a0}', " ");
+
+    Rich::plain(&text)
+        .split_at(MOST_IN_A_TEXT)
+        .iter()
+        .map(Rich::text)
         .collect()
 }
 
@@ -36,7 +57,8 @@ struct Sign {
     text: String,
 }
 
-fn marked(piece: &Rich) -> String {
+/// Text with its links written out, and with signs around the rest or without.
+fn written(piece: &Rich, with_signs: bool) -> String {
     let units: Vec<u16> = piece.text().encode_utf16().collect();
     let mut signs = Vec::new();
 
@@ -55,7 +77,7 @@ fn marked(piece: &Rich) -> String {
         };
 
         match entity.kind() {
-            "pre" => around(range.start, range.end, "```", "```"),
+            "pre" if with_signs => around(range.start, range.end, "```", "```"),
             "text_link" => {
                 let words = String::from_utf16_lossy(&units[range.clone()]);
 
@@ -63,6 +85,7 @@ fn marked(piece: &Rich) -> String {
                     around(range.start, range.end, "", &format!(" ({url})"));
                 }
             }
+            _ if !with_signs => {}
             kind => {
                 let sign = match kind {
                     "bold" => "*",
@@ -144,17 +167,26 @@ mod tests {
             ("- a\n- b", "• a\n• b"),
             ("2 * 3 * 4", "2 * 3 * 4"),
         ] {
-            assert_eq!(pieces(markdown), [shown], "{markdown}");
+            assert_eq!(whatsapp(markdown), [shown], "{markdown}");
         }
+    }
+
+    #[test]
+    fn a_text_message_is_plain() {
+        assert_eq!(
+            sms("**It’s** done – see [this](https://a.test/x):\n\n- `ls`\n- “b”"),
+            ["It's done - see this (https://a.test/x):\n\n- ls\n- \"b\""]
+        );
+        assert_eq!(sms(&"word ".repeat(700)).len(), 3);
     }
 
     #[test]
     fn long_answers_become_several_messages() {
         let long = "**Word** after word. ".repeat(600);
-        let pieces = pieces(&long);
+        let pieces = whatsapp(&long);
 
         assert!(pieces.len() >= 3);
         assert!(pieces.iter().all(|piece| piece.chars().count() <= MOST_CHARS));
-        assert!(super::pieces("").is_empty());
+        assert!(whatsapp("").is_empty());
     }
 }

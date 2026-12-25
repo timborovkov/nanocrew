@@ -339,6 +339,7 @@ pub fn routes(route: &mut Router) {
         route.delete("/settings/messaging/bot", telegram_bots::destroy);
         route.put("/settings/messaging/apps/slack", chat_apps::slack);
         route.put("/settings/messaging/apps/whatsapp", chat_apps::whatsapp);
+        route.put("/settings/messaging/apps/sms", chat_apps::sms);
         route.delete("/settings/messaging/apps/{chat_app}", chat_apps::destroy);
         route.post("/settings/messaging/apps/{chat_app}/code", chat_accounts::store);
         route.patch("/settings/messaging/apps/{chat_app}/account", chat_accounts::update);

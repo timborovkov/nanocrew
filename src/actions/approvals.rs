@@ -373,7 +373,7 @@ pub async fn mode(nano: &Nano, person: Person, run: Option<&Run>) -> laravel::Re
             mode = mode.stricter(on_behalf.mode);
         }
 
-        if came_by_mail(run).await? {
+        if came_unproven(run).await? {
             mode = mode.stricter(ApprovalMode::Auto);
         }
     }
@@ -381,16 +381,16 @@ pub async fn mode(nano: &Nano, person: Person, run: Option<&Run>) -> laravel::Re
     Ok(mode)
 }
 
-/// Whether a mail set this off, through however many nanos. Someone always looks at what a nano does then,
-/// because whoever gets into a mail account isn't signed in here.
-pub async fn came_by_mail(run: &Run) -> laravel::Result<bool> {
-    if run.trigger == Trigger::Mail || run.chain.is_empty() {
-        return Ok(run.trigger == Trigger::Mail);
+/// Whether a mail or a text message set this off, through however many nanos. Someone always looks at what a
+/// nano does then, because whoever gets into a mail account or fakes a number isn't signed in here.
+pub async fn came_unproven(run: &Run) -> laravel::Result<bool> {
+    if run.trigger.is_unproven() || run.chain.is_empty() {
+        return Ok(run.trigger.is_unproven());
     }
 
     Run::query()
         .filter(Run::chain.eq(run.chain.as_str()))
-        .filter(Run::trigger.eq(Trigger::Mail))
+        .filter(Run::trigger.is_in([Trigger::Mail, Trigger::Sms]))
         .exists()
         .await
 }
@@ -947,13 +947,19 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
 /// The runs that a piece of work began with: the owner's message, or a routine. In a group, one
 /// message starts a run for each nano it's for.
 async fn origin(run: &Run) -> laravel::Result<Vec<Run>> {
-    if run.chain.is_empty() || run.trigger.is_owner() || matches!(run.trigger, Trigger::Mail | Trigger::Routine) {
+    if run.chain.is_empty() || run.trigger.is_owner() || run.trigger.is_unproven() || run.trigger == Trigger::Routine {
         return Ok(vec![run.clone()]);
     }
 
     Run::query()
         .filter(Run::chain.eq(run.chain.as_str()))
-        .filter(Run::trigger.is_in([Trigger::Message, Trigger::Mail, Trigger::Group, Trigger::Routine]))
+        .filter(Run::trigger.is_in([
+            Trigger::Message,
+            Trigger::Mail,
+            Trigger::Sms,
+            Trigger::Group,
+            Trigger::Routine,
+        ]))
         .order_by(Run::id.asc())
         .get()
         .await
