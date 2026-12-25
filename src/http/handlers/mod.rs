@@ -43,6 +43,7 @@ pub mod nanos;
 pub mod notifications;
 pub mod old_files;
 pub mod open_spaces;
+pub mod page_frames;
 pub mod page_links;
 pub mod page_records;
 pub mod page_versions;

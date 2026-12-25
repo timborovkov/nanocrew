@@ -13,6 +13,9 @@ use laravel::db::{self, Json};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
+#[path = "../database/migrations/2027_01_03_100000_show_html_that_was_kept_as_code.rs"]
+mod show_html;
+
 const LETTER: &str = "# Heating\n\nDear Ms Okonkwo,\n\nPlease come by **Tuesday**.\n";
 const CUP: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><path d=\"M0 0h9\"/></svg>";
 
@@ -479,6 +482,7 @@ async fn a_hostile_source_is_only_ever_data(app: Application) -> laravel::Result
         (PageKind::Drawing, svg),
         (PageKind::Document, markdown),
         (PageKind::Code, markdown),
+        (PageKind::Html, markdown),
     ] {
         let page = make(&nano, kind, source).await?;
         let link = share(&app, &user, &page, false).await?;
@@ -508,6 +512,97 @@ async fn a_hostile_source_is_only_ever_data(app: Application) -> laravel::Result
             app.get(path).acting_as(&user).await.assert_not_found();
         }
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn html_shows_as_a_page_and_not_as_code(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let slides = "<!doctype html><script src=\"https://cdn.test/a.js\"></script><h1>Slides</h1>";
+
+    // Also when a model still calls it code...
+    for how in [
+        json!({ "kind": "html" }),
+        json!({ "kind": "code", "language": " HTML " }),
+    ] {
+        let mut arguments = json!({ "title": "Slides", "source": slides });
+        arguments
+            .as_object_mut()
+            .expect("an object")
+            .extend(how.as_object().expect("an object").clone());
+        let made = call(&nano, "make_artifact", arguments).await?;
+        let note = made["note"].as_str().expect("a note");
+        assert!(note.contains("another site"), "{note}");
+
+        let page = Page::find_or_fail(made["page"].as_u64().expect("an id")).await?;
+        assert_eq!((page.kind, page.language), (PageKind::Html, None));
+
+        let fixed = call(
+            &nano,
+            "change_artifact",
+            json!({ "id": page.id, "revision": 1, "source": "<h1>Slides</h1>" }),
+        )
+        .await?;
+        assert_eq!((&fixed["revision"], &fixed["note"]), (&json!(2), &Value::Null));
+    }
+
+    // It may run scripts, so nothing of it is in the chat until someone opens it...
+    let chat = open(&app, &user, &format!("/nanos/{}", nano.id)).await;
+    assert_eq!(chat["pages"][0]["preview"], json!([]));
+    assert_eq!(chat["pages"][0]["kind"], "html");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn html_runs_where_it_gets_to_nothing(app: Application) -> laravel::Result<()> {
+    let frame = app.get("/p/frame").await;
+    frame.assert_ok();
+    let policy = frame.header("content-security-policy").expect("a policy");
+
+    for part in [
+        "sandbox allow-scripts allow-forms allow-modals;",
+        "default-src 'none';",
+        "form-action 'none'",
+        "frame-ancestors 'self'",
+    ] {
+        assert!(policy.contains(part), "{part}");
+    }
+
+    // With it, a script in there could do anything the person looking at it can...
+    assert!(!policy.contains("allow-same-origin") && !policy.contains("http"));
+    assert!(frame.header("set-cookie").is_none());
+    // One policy each, and whatever is around it keeps it from going to another site...
+    app.get("/login")
+        .await
+        .assert_header("content-security-policy", "frame-src 'self'");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn html_that_was_kept_as_code_shows(_app: Application) -> laravel::Result<()> {
+    let (_, nano) = nano().await?;
+    let make = async |language| {
+        pages::make_source(
+            &nano,
+            PageKind::Code,
+            Some(language),
+            "Old",
+            "<h1>Hi</h1>".to_owned(),
+            false,
+        )
+        .await
+    };
+    let (html, css) = (make("html").await?, make("css").await?);
+
+    db::transaction(async |tx| show_html::migrate(tx).await).await?;
+
+    let html = Page::find_or_fail(html.id).await?;
+    assert_eq!((html.kind, html.language), (PageKind::Html, None));
+    assert_eq!(Page::find_or_fail(css.id).await?.kind, PageKind::Code);
 
     Ok(())
 }

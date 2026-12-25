@@ -632,7 +632,7 @@ async fn a_shared_page_runs_and_loads_nothing_from_elsewhere(app: Application) -
         policy,
         format!(
             "default-src 'none'; script-src 'nonce-{nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; \
-             img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
+             img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; \
              frame-ancestors 'none'"
         )
     );
@@ -664,9 +664,11 @@ async fn a_shared_page_runs_and_loads_nothing_from_elsewhere(app: Application) -
     let gone = app.get("/p/nothing").acting_as(&user).await.assert_not_found().text();
     assert!(!gone.contains(&nano.name) && !gone.contains(&user.name), "{gone}");
 
-    // The rest of the app doesn't get any of this...
-    let own = app.get(format!("/pages/{}", page.id)).acting_as(&user).await;
-    assert!(own.header("content-security-policy").is_none());
+    // The rest of the app only keeps what it frames from going elsewhere...
+    app.get(format!("/pages/{}", page.id))
+        .acting_as(&user)
+        .await
+        .assert_header("content-security-policy", "frame-src 'self'");
 
     Ok(())
 }

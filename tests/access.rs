@@ -145,6 +145,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /pages/{page}/versions", MakerOrOwners),
     ("PUT /pages/{page}/link", MakerOrOwners),
     ("DELETE /pages/{page}/link", MakerOrOwners),
+    ("GET /p/frame", Anyone),
     ("GET /p/{key}", Anyone),
     ("GET /p/{key}/pictures/{picture}", Anyone),
     ("GET /settings", SignedIn),
