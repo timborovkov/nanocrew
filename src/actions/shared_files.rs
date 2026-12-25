@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use laravel::db::{self, Json};
+use laravel::db::{self, FromRow, Json};
 use laravel::model::{create, update};
 use laravel::time::SignedDuration;
 
@@ -14,12 +14,14 @@ use crate::actions::marks::Mark;
 use crate::actions::places;
 use crate::actions::uploads::{self, Kept, Sent};
 use crate::actions::{deliveries, groups};
-use crate::models::{Exchange, ExchangeStatus, GroupMessage, Nano, Run, RunStatus, SharedFile, Trigger, Upload};
+use crate::models::{
+    ChatId, Exchange, ExchangeStatus, GroupMessage, Nano, Run, RunStatus, SharedFile, Trigger, Upload,
+};
 use crate::services::feed::Feed;
 use crate::services::hidden;
 use crate::services::sandbox::{Sandbox, plain_path};
 
-/// How many files go along with one request or answer, and how many one run gives a group.
+/// How many files go along with one request or answer, and how many a nano gives a group for one request.
 pub const MAX_FILES: usize = 10;
 
 /// How large they may be together. One can be as large as whatever a nano can save.
@@ -326,7 +328,7 @@ async fn give_to_group(
     message: Option<&str>,
 ) -> laravel::Result<Given> {
     let mut copies = copy(nano, paths, &Shelf::of_group(group_id).await?).await?;
-    let again = given_before(run_id, &copies).await?;
+    let again = given_before(&Run::find_or_fail(run_id).await?, &copies).await?;
 
     // After a restart it may not know that it did...
     for copy in copies.0.extract_if(.., |copy| again.contains(&copy.source)) {
@@ -344,20 +346,20 @@ async fn give_to_group(
     let saved = db::transaction(async |_tx| {
         let run = still_running(run_id).await?;
 
-        if groups::present(nano, Some(group_id)).await?.is_none() {
+        if groups::present(nano, ChatId::Group(group_id)).await?.is_none() {
             return Err(laravel::abort_with(410, "You aren't in this group any more."));
         }
 
         // Counted here, where no other call can come in between...
-        let before = given_in(run_id).await?;
+        let before = given_for(&run).await?;
         let bytes: u64 = before.iter().map(|file| file.size).sum();
 
         if before.len() + copies.0.len() > MAX_FILES || bytes + copies.bytes() > MAX_TOGETHER {
             return Err(laravel::abort_with(
                 422,
                 format!(
-                    "In one turn, you can give a group at most {MAX_FILES} files and {} MB together. You gave {} so \
-                     far, with {} MB. Pack the rest into one file if it fits, or leave it for your next turn.",
+                    "For one request, you can give a group at most {MAX_FILES} files and {} MB together. You gave {} so \
+                     far, with {} MB. Pack the rest into one file if it fits, or leave it for the next request.",
                     MAX_TOGETHER >> 20,
                     before.len(),
                     bytes.div_ceil(1 << 20)
@@ -383,6 +385,7 @@ async fn give_to_group(
             group_id: group_id,
             user_id: Some(run.user_id),
             nano_id: Some(nano.id),
+            run_id: Some(run.id),
             author: Some(nano.name.clone()),
             text: text,
             recipients: Vec::<u64>::new(),
@@ -413,31 +416,53 @@ pub fn listed<'a>(names: impl Iterator<Item = &'a str>) -> String {
     names.collect::<Vec<_>>().join(", ")
 }
 
-/// What a run gave its group so far.
-async fn given_in(run_id: u64) -> laravel::Result<Vec<SharedFile>> {
+/// What a nano gave its group so far for the request that a run belongs to. Each report of a subagent is a run of
+/// its own, so starting some doesn't get around the limit.
+async fn given_for(run: &Run) -> laravel::Result<Vec<SharedFile>> {
+    let mut run_ids = vec![run.id];
+
+    if !run.chain.is_empty() {
+        run_ids = Run::query()
+            .filter(Run::nano_id.eq(run.nano_id))
+            .filter(Run::chain.eq(run.chain.clone()))
+            .filter(Run::group_id.eq(run.group_id))
+            .pluck(Run::id)
+            .await?;
+    }
+
     SharedFile::query()
-        .filter(SharedFile::run_id.eq(run_id))
+        .filter(SharedFile::run_id.is_in(run_ids))
         .filter(SharedFile::group_message_id.is_not_null())
         .order_by(SharedFile::id.asc())
         .get()
         .await
 }
 
-/// Which run gave the files of these messages in a group, by message.
-pub async fn runs_of(messages: Vec<u64>) -> laravel::Result<HashMap<u64, u64>> {
+/// Which nano gave the files of these messages in a group, and for which request, by run.
+pub async fn requests_of(messages: Vec<u64>) -> laravel::Result<HashMap<u64, (u64, String)>> {
     let files = of_messages(messages).await?;
+    let ids: Vec<u64> = files.iter().filter_map(|file| file.run_id).collect();
+    let runs = Run::query().filter(Run::id.is_in(ids)).get().await?;
 
-    Ok(files
+    Ok(runs
         .into_iter()
-        .filter_map(|file| Some((file.group_message_id?, file.run_id?)))
+        .map(|run| {
+            let chain = if run.chain.is_empty() {
+                run.id.to_string()
+            } else {
+                run.chain
+            };
+
+            (run.id, (run.nano_id, chain))
+        })
         .collect())
 }
 
-/// Which of these a run already gave the group as they are.
-async fn given_before(run_id: u64, copies: &Copies) -> laravel::Result<HashSet<String>> {
+/// Which of these a nano already gave the group as they are, for this request.
+async fn given_before(run: &Run, copies: &Copies) -> laravel::Result<HashSet<String>> {
     let mut latest: HashMap<String, SharedFile> = HashMap::new();
 
-    for file in given_in(run_id).await? {
+    for file in given_for(run).await? {
         latest.insert(file.source.clone(), file);
     }
 
@@ -618,6 +643,13 @@ pub async fn forget_unsent() -> laravel::Result<()> {
     Ok(())
 }
 
+/// Which nano wrote a message in a group.
+#[derive(FromRow)]
+struct Giver {
+    id: u64,
+    nano_id: Option<u64>,
+}
+
 /// Stop keeping older files for each nano and group once there are many. Their names stay in the chat, and
 /// so does what's on the nanos' computers. The next sweep removes them from the disk.
 pub async fn forget_old() -> laravel::Result<()> {
@@ -634,9 +666,8 @@ pub async fn forget_old() -> laravel::Result<()> {
             .order_by(Upload::id.desc())
             .get()
             .await?;
-        let run_ids: Vec<u64> = files.iter().map(|file| file.run_id).collect();
         let unread: HashSet<u64> = Run::query()
-            .filter(Run::id.is_in(run_ids))
+            .filter(Run::nano_id.eq(nano_id))
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running, RunStatus::Waiting]))
             .pluck(Run::id)
             .await?
@@ -652,37 +683,41 @@ pub async fn forget_old() -> laravel::Result<()> {
         }
     }
 
+    // There can be more files than a query takes values, so none goes by a list of them...
     let given = SharedFile::query()
-        .filter(SharedFile::group_message_id.is_not_null())
         .filter(SharedFile::path.ne(""))
-        .order_by(SharedFile::id.desc())
-        .get()
-        .await?;
-    let ids: Vec<u64> = given.iter().filter_map(|file| file.group_message_id).collect();
-    let messages = GroupMessage::query().filter(GroupMessage::id.is_in(ids)).get().await?;
-    let messages: HashMap<u64, GroupMessage> = messages.into_iter().map(|message| (message.id, message)).collect();
-    let mut groups: HashMap<u64, Vec<(SharedFile, &GroupMessage)>> = HashMap::new();
+        .select_column(SharedFile::group_message_id);
+    let groups = GroupMessage::query().filter(GroupMessage::id.is_in(given));
+    let groups: HashSet<u64> = groups.pluck(GroupMessage::group_id).await?.into_iter().collect();
 
-    for file in given {
-        if let Some(message) = file.group_message_id.and_then(|id| messages.get(&id)) {
-            groups.entry(message.group_id).or_default().push((file, message));
-        }
-    }
-
-    for (group_id, files) in groups {
+    for group_id in groups {
+        let messages = GroupMessage::query().filter(GroupMessage::group_id.eq(group_id));
+        let givers: Vec<Giver> = db::table("group_messages")
+            .select(["id", "nano_id"])
+            .filter(db::col("group_id").eq(group_id))
+            .get()
+            .await?;
+        let givers: HashMap<u64, Option<u64>> = givers.into_iter().map(|giver| (giver.id, giver.nano_id)).collect();
+        let files = SharedFile::query()
+            .filter(SharedFile::group_message_id.is_in(messages.select_column(GroupMessage::id)))
+            .filter(SharedFile::path.ne(""))
+            .order_by(SharedFile::id.desc())
+            .get()
+            .await?;
         let readers = groups::readers(group_id).await?;
         let waits_since = laravel::now().timestamp() - SignedDuration::from_hours(WAITS_FOR_DAYS * 24);
         // Whoever came later may still read it, but nothing waits for them...
-        let is_unread = |(file, message): &(SharedFile, &GroupMessage)| {
+        let is_unread = |file: &SharedFile| {
+            let message_id = file.group_message_id.unwrap_or_default();
+            let giver = givers.get(&message_id).copied().flatten();
+
             file.created_at > waits_since
                 && readers.iter().any(|reader| {
-                    message.nano_id != Some(reader.nano_id)
-                        && reader.since <= file.created_at
-                        && reader.read < message.id
+                    giver != Some(reader.nano_id) && reader.since <= file.created_at && reader.read < message_id
                 })
         };
 
-        for (mut file, _) in past(files, STAYS, |(file, _)| file.size, is_unread) {
+        for mut file in past(files, STAYS, |file| file.size, is_unread) {
             db::transaction(async |_tx| {
                 deliveries::forget_image(&file.path).await?;
                 update!(file { path: "" }).await

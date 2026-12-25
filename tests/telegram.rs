@@ -14,7 +14,7 @@ use app::models::{
 use app::services::api::Operation;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, owner, space_of};
+use app::testing::{hand_off, join, owner, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
 use laravel::db::{self, Json};
@@ -342,8 +342,8 @@ async fn an_old_or_replaced_code_does_not_link(app: Application) -> laravel::Res
     let telegram = Telegram::start();
     let (user, nano) = install(true).await?;
 
-    let replaced = accounts::offer(&user, &nano).await?.code;
-    let expired = accounts::offer(&user, &nano).await?.code;
+    let replaced = accounts::offer(&user, &app::testing::login(), &nano).await?.code;
+    let expired = accounts::offer(&user, &app::testing::login(), &nano).await?.code;
 
     hear(&app, &nano, telegram.text(ADA, &format!("/start {replaced}"))).await?;
     app.travel(11.minutes());
@@ -359,7 +359,7 @@ async fn an_old_or_replaced_code_does_not_link(app: Application) -> laravel::Res
 async fn guessing_codes_stops_working(app: Application) -> laravel::Result<()> {
     let telegram = Telegram::start();
     let (user, nano) = install(true).await?;
-    let code = accounts::offer(&user, &nano).await?.code;
+    let code = accounts::offer(&user, &app::testing::login(), &nano).await?.code;
 
     for _ in 0..10 {
         hear(&app, &nano, telegram.text(STRANGER, "/start WRONG")).await?;
@@ -381,7 +381,7 @@ async fn a_linked_account_cannot_be_taken_over(app: Application) -> laravel::Res
 
     let other = User::factory().create().await?;
     let theirs = add_nano(&other, "Bo", true).await?;
-    let code = accounts::offer(&other, &theirs).await?.code;
+    let code = accounts::offer(&other, &app::testing::login(), &theirs).await?.code;
 
     hear(&app, &nano, telegram.text(ADA, &format!("/start {code}"))).await?;
 
@@ -469,6 +469,82 @@ async fn a_message_gets_its_reply_once(app: Application) -> laravel::Result<()> 
     assert_eq!(chat(&nano).await?["entries"][0]["text"], json!("Hi there"));
 
     Ok(())
+}
+
+#[laravel::test]
+async fn what_subagents_found_comes_as_a_second_message(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let start = |name: &str| ("start_subagent".to_owned(), json!({ "name": name, "task": "Look" }));
+    let _model = NanoAgent::fake()
+        .script([Reply::calls(vec![start("one")]), Reply::text("On it.")])
+        .reply("It's in May.")
+        .reply("The party is in May.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "When is the party?")).await?;
+    send_all(&app).await?;
+    assert_eq!(telegram.texts(), ["On it.", "The party is in May."]);
+
+    // A nano that has nothing to add sends nothing...
+    let _model = NanoAgent::fake()
+        .script([Reply::calls(vec![start("two")]), Reply::text("On it again.")])
+        .reply("Nothing new.")
+        .reply("NO_RESPONSE");
+    hear(&app, &nano, telegram.text(ADA, "And now?")).await?;
+    send_all(&app).await?;
+    assert_eq!(telegram.texts()[2..], ["On it again."]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_subagent_that_fails_is_no_answer(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let start = Reply::call("start_subagent", json!({ "name": "one", "task": "Look" }));
+    // Nothing is lined up for the subagent, nor for the turn in which the nano reads about it...
+    let _model = NanoAgent::fake()
+        .script([start, Reply::text("On it.")])
+        .prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "When is the party?")).await?;
+    send_all(&app).await?;
+    assert_eq!(all_failed(&nano).await?, 2);
+    let texts = telegram.texts();
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert_eq!(texts[0], "On it.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nothing_to_say_is_no_message(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let start = Reply::call("start_subagent", json!({ "name": "one", "task": "Look" }));
+    let _model = NanoAgent::fake()
+        .script([start, Reply::text("On it.")])
+        .reply("Nothing new.")
+        .reply("NO_RESPONSE")
+        .prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+
+    hear(&app, &nano, telegram.text(ADA, "Is there news?")).await?;
+    send_all(&app).await?;
+    let texts = telegram.texts();
+    assert!(texts.iter().all(|text| !text.contains("NO_RESPONSE")), "{texts:?}");
+    assert_eq!(texts[0], "On it.");
+
+    Ok(())
+}
+
+async fn all_failed(nano: &Nano) -> laravel::Result<usize> {
+    let runs = runs_of(nano).await?;
+
+    Ok(runs.iter().filter(|run| run.status == RunStatus::Failed).count())
 }
 
 #[laravel::test]
@@ -720,6 +796,41 @@ async fn a_stop_ends_what_runs(app: Application) -> laravel::Result<()> {
     assert_eq!(telegram.last_text(), "Ada stopped.");
     assert_eq!(runs_of(&nano).await?[0].status, RunStatus::Stopped);
     assert!(sandbox.was_interrupted());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stop_ends_what_only_subagents_still_do(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    let _model = NanoAgent::fake().script([command("ls")]).prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano, ADA).await?;
+    let ben = User::factory().create().await?;
+    join(&ben, nano.space_id).await?;
+    let mut subagent = hand_off(&nano, "Research", "Look").await?;
+
+    while sandbox.commands().is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // One that works for someone else isn't hers to stop...
+    let mut run = runs_of(&nano).await?.pop().expect("a run");
+    let owner = run.user_id;
+    update!(run { user_id: ben.id }).await?;
+    update!(subagent { user_id: ben.id }).await?;
+    deliver(&app, &telegram.text(ADA, "/stop")).await;
+    take_in(&app).await?;
+    send_all(&app).await?;
+    assert_eq!(telegram.last_text(), "Ada isn’t doing anything right now.");
+    assert_eq!(runs_of(&nano).await?.pop().expect("a run").status, RunStatus::Running);
+
+    update!(run { user_id: owner }).await?;
+    update!(subagent { user_id: owner }).await?;
+    hear(&app, &nano, telegram.text(ADA, "/stop")).await?;
+    assert_eq!(telegram.last_text(), "Ada stopped.");
+    assert_eq!(runs_of(&nano).await?.pop().expect("a run").status, RunStatus::Stopped);
 
     Ok(())
 }
@@ -1313,7 +1424,7 @@ async fn a_reply_says_where_to_read_a_page(app: Application) -> laravel::Result<
 
     // Never where everyone can read it...
     let page = Page::find_or_fail(1).await?;
-    page_links::share(&page, 1, true).await?;
+    page_links::share(&page, &app::testing::login(), 1, true).await?;
     hear(&app, &nano, telegram.text(ADA, "Rename it")).await?;
     assert_eq!(telegram.last_text(), format!("{address}\n“Kitchen report”"));
 

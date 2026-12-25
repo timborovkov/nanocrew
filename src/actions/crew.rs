@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::{previews, runs};
-use crate::models::{Color, Nano, Person, Run, RunStatus};
+use crate::models::{Nano, Person, Run, RunStatus};
 
 const PREVIEW_CHARS: usize = 120;
 
@@ -18,8 +18,9 @@ pub struct Member {
     id: u64,
     name: String,
     role: String,
-    color: Color,
+    color: String,
     glyph: u32,
+    picture: Option<String>,
     status: Status,
     /// The start of the latest message.
     preview: String,
@@ -32,8 +33,9 @@ pub struct Member {
 pub struct Archived {
     id: u64,
     name: String,
-    color: Color,
+    color: String,
     glyph: u32,
+    picture: Option<String>,
 }
 
 /// What a chat in the sidebar is up to.
@@ -128,7 +130,8 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
             SELECT (
                 SELECT messages.id FROM agent_conversation_messages AS messages
                 WHERE messages.conversation_id = nanos.conversation_id
-                    AND messages.role IN ('user', 'assistant') AND messages.content != ''
+                    AND messages.role IN ('user', 'assistant')
+                    AND TRIM(messages.content, ' .*_`~#>' || char(10)) NOT IN ('', 'NO_RESPONSE')
                 ORDER BY messages.id DESC LIMIT 1
             ) FROM nanos WHERE nanos.space_id = {space_id}
         )"
@@ -147,7 +150,7 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
             // A group shows what waits for the owner there...
             let runs = unfinished
                 .iter()
-                .filter(|run| run.nano_id == nano.id)
+                .filter(|run| run.nano_id == nano.id && run.subagent_id.is_none())
                 .filter(|run| run.group_id.is_none() || run.status != RunStatus::Waiting);
 
             Member {
@@ -156,6 +159,7 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
                 role: nano.role,
                 color: nano.color,
                 glyph: nano.glyph,
+                picture: nano.picture,
                 status: Status::of(runs, viewer),
                 at: latest.as_ref().map(|message| message.created_at),
                 preview: latest.map_or_else(String::new, |message| message.preview()),
@@ -179,6 +183,7 @@ pub async fn archived(space_id: u64) -> laravel::Result<Vec<Archived>> {
             name: nano.name,
             color: nano.color,
             glyph: nano.glyph,
+            picture: nano.picture,
         })
         .collect())
 }

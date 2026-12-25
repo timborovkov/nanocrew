@@ -1,0 +1,27 @@
+import { Link, usePage } from '@inertiajs/react';
+import type { ComponentProps } from 'react';
+
+import { besideChat, fullScreen } from '@/lib/artifacts';
+import type { Nano } from '@/lib/types';
+
+interface Props extends Omit<ComponentProps<typeof Link>, 'href' | 'id'> {
+    id: number;
+}
+
+/** Opens an artifact beside its nano's chat if that's on the screen, and otherwise on its own. */
+export default function ArtifactLink({ id, ...rest }: Props) {
+    const { component, props } = usePage<{ nano?: Nano }>();
+
+    return component === 'Nanos/Show' && props.nano ? (
+        <Link
+            {...rest}
+            href={besideChat(props.nano.id, id)}
+            // It takes the place of a subagent...
+            only={['artifact', 'views', 'subagent']}
+            preserveState
+            preserveScroll
+        />
+    ) : (
+        <Link {...rest} href={fullScreen(id)} />
+    );
+}

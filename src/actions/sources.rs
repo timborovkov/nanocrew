@@ -1,0 +1,227 @@
+//! What everything a nano makes is made of, unless it's a page: Markdown, code or SVG.
+
+use crate::actions::drawings::{self, Drawing};
+use crate::models::{Block, PageKind};
+
+pub const MAX_BYTES: usize = 200 * 1024;
+const MAX_LANGUAGE: usize = 30;
+
+/// How much of a source goes along with a chat, for a card. Half a drawing shows nothing, so that's all of
+/// a small one or none of it.
+const PREVIEW_CHARS: usize = 600;
+const PREVIEW_DRAWING: usize = 10 * 1024;
+
+const SVG: &str = "http://www.w3.org/2000/svg";
+
+/// What to do with a source.
+pub enum Rewrite {
+    Same,
+    Whole(String),
+    Edits(Vec<Replacement>),
+}
+
+pub struct Replacement {
+    pub find: String,
+    pub replace: String,
+}
+
+/// Browsers show nothing of a drawing with a line break before its XML declaration.
+pub fn tidy(kind: PageKind, source: String) -> String {
+    match kind {
+        PageKind::Drawing => source.trim().to_owned(),
+        PageKind::Page | PageKind::Document | PageKind::Code => source,
+    }
+}
+
+/// Whether it can be kept, or what its nano should do about it.
+pub fn check(kind: PageKind, source: &str) -> Result<(), String> {
+    if source.trim().is_empty() {
+        return Err("The source is empty.".to_owned());
+    }
+
+    if source.len() > MAX_BYTES {
+        return Err(format!(
+            "That's too long. An artifact holds up to {} KB. Split it up.",
+            MAX_BYTES / 1024
+        ));
+    }
+
+    if source.contains('\0') {
+        return Err("There's a NUL character in it, which isn't text.".to_owned());
+    }
+
+    match kind {
+        PageKind::Drawing => check_drawing(source),
+        PageKind::Page | PageKind::Document | PageKind::Code => Ok(()),
+    }
+}
+
+/// Browsers show nothing of a drawing with a mistake in it, so its nano has to know. That it's only ever
+/// shown as an image is why it can't do anything, and that it's counted is why it can't freeze a browser.
+fn check_drawing(source: &str) -> Result<(), String> {
+    let document = drawings::parse(source)?;
+    let root = document.root_element().tag_name();
+
+    if root.name() != "svg" || root.namespace() != Some(SVG) {
+        return Err(format!(
+            "A drawing is one <svg xmlns=\"{SVG}\"> element, with everything in it."
+        ));
+    }
+
+    drawings::count(&document).map(|_| ())
+}
+
+/// What code is written in, as people and the highlighter would call it.
+pub fn language(kind: PageKind, language: Option<&str>) -> Result<Option<String>, String> {
+    let language = language.map(str::trim).filter(|language| !language.is_empty());
+
+    let Some(language) = language.filter(|_| kind == PageKind::Code) else {
+        return Ok(None);
+    };
+
+    let is_plain = |char: char| char.is_ascii_alphanumeric() || "+#-._ ".contains(char);
+
+    if language.len() > MAX_LANGUAGE || !language.chars().all(is_plain) {
+        return Err("Give the language by its plain name, such as python.".to_owned());
+    }
+
+    Ok(Some(language.to_lowercase()))
+}
+
+/// Make changes one after the other. Each has to name exactly one place, or it might land elsewhere.
+pub fn edit(mut source: String, edits: &[Replacement]) -> Result<String, String> {
+    if edits.is_empty() {
+        return Err("Say what to change in `edits`.".to_owned());
+    }
+
+    for (index, Replacement { find, replace }) in edits.iter().enumerate() {
+        let explain = |reason: &str| format!("Edit {}: {reason} Nothing was saved.", index + 1);
+        let first = find.chars().next().ok_or_else(|| explain("`find` is empty."))?;
+        let at = source
+            .find(find.as_str())
+            .ok_or_else(|| explain("That text isn't there. Copy it exactly from look_at_page."))?;
+
+        // One that overlaps itself is there twice too...
+        if source[at + first.len_utf8()..].contains(find.as_str()) {
+            return Err(explain("That text is there more than once. Include more around it."));
+        }
+
+        source.replace_range(at..at + find.len(), replace);
+
+        // Later edits may shorten it again, but it can't grow without end until then...
+        if source.len() > MAX_BYTES * 2 {
+            return Err(explain("That gets too long."));
+        }
+    }
+
+    Ok(source)
+}
+
+/// The start of it, as the one text of a preview.
+pub fn preview(kind: PageKind, source: &str) -> Vec<Block> {
+    let text = match kind {
+        PageKind::Drawing if source.len() > PREVIEW_DRAWING || Drawing::of(source) != Drawing::Easy => {
+            return Vec::new();
+        }
+        PageKind::Drawing => source.to_owned(),
+        PageKind::Page | PageKind::Document | PageKind::Code => source.chars().take(PREVIEW_CHARS).collect(),
+    };
+
+    vec![Block::Text { text }]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn replacement(find: &str, replace: &str) -> Replacement {
+        Replacement {
+            find: find.to_owned(),
+            replace: replace.to_owned(),
+        }
+    }
+
+    #[test]
+    fn an_edit_needs_exactly_one_place() {
+        let edit = |find, replace| edit("one two two aaa".to_owned(), &[replacement(find, replace)]);
+
+        assert_eq!(edit("one", "1").as_deref(), Ok("1 two two aaa"));
+        assert_eq!(edit("two two", "2").as_deref(), Ok("one 2 aaa"));
+        assert!(edit("two", "2").expect_err("twice").contains("more than once"));
+        assert!(edit("aa", "b").expect_err("overlaps").contains("more than once"));
+        assert!(edit("three", "3").expect_err("missing").contains("isn't there"));
+        assert!(edit("", "3").expect_err("empty").contains("empty"));
+    }
+
+    #[test]
+    fn edits_go_one_after_the_other() {
+        let edits = [replacement("a", "b c"), replacement("c", "é"), replacement("é", "")];
+
+        assert_eq!(edit("a".to_owned(), &edits).as_deref(), Ok("b "));
+        assert!(edit("a".to_owned(), &[]).is_err());
+
+        let grows = [replacement("a", &"b".repeat(MAX_BYTES * 3))];
+        assert!(edit("a".to_owned(), &grows).is_err());
+    }
+
+    #[test]
+    fn a_drawing_has_to_be_one_that_browsers_show() {
+        let check = |source: &str| check(PageKind::Drawing, source);
+        let svg = |inside: &str| format!("<svg xmlns=\"{SVG}\" viewBox=\"0 0 9 9\">{inside}</svg>");
+
+        assert_eq!(check(&svg("<path d='M0 0h9'/>")), Ok(()));
+        let spaced = format!("\n<?xml version=\"1.0\"?>\n{}\n", svg(""));
+        assert!(check(&spaced).is_err());
+        assert_eq!(check(&tidy(PageKind::Drawing, spaced)), Ok(()));
+        // Nothing in it runs, because it's only shown as an image...
+        assert_eq!(check(&svg("<script>alert(1)</script>")), Ok(()));
+
+        for wrong in [
+            svg("<path>"),
+            svg("<use xlink:href='#a'/>"),
+            "<svg/>".to_owned(),
+            "<html xmlns='http://www.w3.org/1999/xhtml'/>".to_owned(),
+            "A cup of tea".to_owned(),
+            format!(
+                "<!DOCTYPE svg [<!ENTITY a \"aaaa\"><!ENTITY b \"&a;&a;\">]>{}",
+                svg("&b;")
+            ),
+            format!("<!DOCTYPE svg>{}", svg("")),
+        ] {
+            assert!(check(&wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_very_deep_drawing_does_no_harm() {
+        let depth = MAX_BYTES / 7 - 20;
+        let deep = format!(
+            "<svg xmlns=\"{SVG}\">{}{}</svg>",
+            "<g>".repeat(depth),
+            "</g>".repeat(depth)
+        );
+
+        assert!(deep.len() <= MAX_BYTES);
+        // Whether it's fine or refused, it mustn't use up the stack...
+        let _ = check(PageKind::Drawing, &deep);
+    }
+
+    #[test]
+    fn only_code_has_a_language_and_only_a_plain_one() {
+        let of = |name| language(PageKind::Code, Some(name));
+
+        assert_eq!(of(" C++ "), Ok(Some("c++".to_owned())));
+        assert_eq!(of(""), Ok(None));
+        assert!(of("<b>python</b>").is_err());
+        assert!(of(&"a".repeat(MAX_LANGUAGE + 1)).is_err());
+        assert_eq!(language(PageKind::Document, Some("python")), Ok(None));
+    }
+
+    #[test]
+    fn a_source_is_text_of_a_certain_length() {
+        assert!(check(PageKind::Code, " \n").is_err());
+        assert!(check(PageKind::Code, "a\0b").is_err());
+        assert!(check(PageKind::Code, &"a".repeat(MAX_BYTES + 1)).is_err());
+        assert_eq!(check(PageKind::Code, &"a".repeat(MAX_BYTES)), Ok(()));
+    }
+}

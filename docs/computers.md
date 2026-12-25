@@ -76,7 +76,7 @@ In a nano's Computer panel, choose Desktop, then Open desktop. The nano waits un
 
 ## When a computer is replaced
 
-A nano gets a new container when its image or one of the settings above changes, and once after some updates. Files in `/workspace` are kept. Anything a nano installed elsewhere is lost.
+A nano gets a new container when its image or one of the settings above changes, and once after some updates. That happens the next time it uses its computer. If a command is still running there or someone controls the screen, it waits for that, unless `SANDBOX_NETWORK` changed. Files in `/workspace` are kept. Anything a nano installed elsewhere is lost.
 
 For a new image, it goes on with the old one while the new one downloads, and moves once nothing runs there any more, or after a day. Other settings count right away, and so does an image that [keeps commands and browser apart](#if-you-have-an-older-image) for the first time.
 

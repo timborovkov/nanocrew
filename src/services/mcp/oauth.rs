@@ -89,8 +89,9 @@ pub struct Callback {
     pub error: Option<String>,
 }
 
-struct Answer {
-    status: u16,
+/// What a server answered, as far as it was read.
+pub struct Answer {
+    pub status: u16,
     challenge: Option<String>,
     body: Vec<u8>,
 }
@@ -641,7 +642,8 @@ fn follow(server: &Address, address: &str) -> Result<Address, Problem> {
         .map_err(|_| Problem::other("This server points to a sign-in address that Nanocrew can't use."))
 }
 
-async fn send(request: PendingRequest, address: &Address) -> Result<Answer, Failure> {
+/// Send a request to an address that was checked, and read a limited part of what comes back.
+pub async fn send(request: PendingRequest, address: &Address) -> Result<Answer, Failure> {
     let (name, value) = address.guard();
     let sent = async {
         let response = request.header(name, value).stream().await.map_err(read_failure)?;
@@ -688,12 +690,12 @@ fn read_failure(error: client::Error) -> Failure {
 }
 
 impl Answer {
-    fn json(&self) -> Result<Value, Problem> {
+    pub fn json(&self) -> Result<Value, Problem> {
         serde_json::from_slice(&self.body)
             .map_err(|_| Problem::other("This server's sign-in sent back something unexpected."))
     }
 
-    fn refuses_client(&self) -> bool {
+    pub fn refuses_client(&self) -> bool {
         self.json()
             .is_ok_and(|body| body["error"] == "invalid_client" || body["error"] == "unauthorized_client")
     }
@@ -732,7 +734,7 @@ fn read_secret(body: &Value, name: &str) -> Result<Option<String>, Problem> {
     }
 }
 
-fn list(value: &Value, name: &str) -> Vec<String> {
+pub fn list(value: &Value, name: &str) -> Vec<String> {
     let items = value.get(name).and_then(Value::as_array);
 
     items
@@ -766,7 +768,7 @@ fn read_param(challenge: &str, name: &str) -> Option<String> {
     }
 }
 
-fn form_encoded(text: &str) -> String {
+pub fn form_encoded(text: &str) -> String {
     // The specification wants both halves encoded before they're joined...
     Url::parse_with_params("http://x", [("k", text)])
         .ok()

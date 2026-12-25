@@ -13,10 +13,56 @@ export interface SharedProps {
     groups: ListedGroup[];
     archived: Archived[];
     mainModel: MainModel | null;
+    voice: Voice | null;
     /** Empty until the browser has said where they are. */
     timezone: string | null;
     /** Whether they may change what counts for everyone, like where computers run. */
     runsInstall: boolean;
+}
+
+/** How someone wants to speak to their nanos. */
+export interface Voice {
+    listens: 'model' | 'browser' | 'off';
+    /** The model that listens. Empty if nothing connected can, and then it's up to their browser. */
+    listener: Listener | null;
+    /** The model they picked, if its connection is gone. Nothing else listens until they pick again. */
+    gone: string | null;
+    /** Whether they know that their voice goes there. */
+    told: boolean;
+    sends_at_once: boolean;
+}
+
+/** A model that turns speech into text, and who gets the sound. */
+export interface Listener {
+    /** Changes when the sound would go somewhere else. */
+    id: string;
+    provider: Provider;
+    /** The provider's name, or the host of their own server. */
+    label: string;
+    /** Whether that's a host nobody here knows anything about. */
+    is_elsewhere: boolean;
+    model: string;
+    name: string;
+    /** Empty for the server's own key. */
+    connection_id: number | null;
+    /** Whether they picked it. */
+    picked: boolean;
+}
+
+/** Someone's own login at the provider this install uses. */
+export interface SsoCard {
+    name: string;
+    /** Whether it's the only way in. */
+    required: boolean;
+    connected: boolean;
+    /** What the provider calls them. */
+    email: string | null;
+}
+
+/** What pages for guests know about single sign-on. */
+export interface SsoOffer {
+    name: string;
+    required: boolean;
 }
 
 export type Place = 'local' | 'railway' | 'e2b' | 'daytona';
@@ -169,6 +215,8 @@ export interface Question {
     entry: MemoryEntry | null;
     /** The skill it changes, as the nano loaded it. */
     skill?: SkillBefore | null;
+    /** What the artifact is called that it changes. */
+    artifact?: string | null;
     /** What it would do to a list. */
     list?: ListChange | null;
     /** Whether it can't go ahead, whatever the answer is, because its tool changed or is gone. */
@@ -205,22 +253,28 @@ export interface SkillBefore {
 
 export type Status = 'ready' | 'working' | 'waiting' | 'takeover';
 
-export type Color = 'orange' | 'teal' | 'blue' | 'amber' | 'pink' | 'green';
+/** How a nano looks. */
+export interface Look {
+    /** Like `#3aa58c`. */
+    color: string;
+    /** Which pattern its face is, while it has no picture. */
+    glyph: number;
+    /** The name of a drawn one, or the key of one someone gave it. */
+    picture: string | null;
+}
 
 /** One nano in the sidebar. */
-export interface Member {
+export interface Member extends Look {
     id: number;
     name: string;
     role: string;
-    color: Color;
-    glyph: number;
     status: Status;
     preview: string;
     at: string | null;
 }
 
 /** The parts of a nano that say who it is. */
-export type Face = Pick<Member, 'id' | 'name' | 'color' | 'glyph'>;
+export type Face = Pick<Member, 'id' | 'name' | keyof Look>;
 
 /** One group in the sidebar. */
 export interface ListedGroup {
@@ -237,7 +291,7 @@ export interface ListedGroup {
 /** One nano set aside. */
 export type Archived = Face;
 
-export interface Nano {
+export interface Nano extends Look {
     id: number;
     name: string;
     role: string;
@@ -245,8 +299,6 @@ export interface Nano {
     job: string;
     /** How other nanos see it, in one line. */
     introduction: string;
-    color: Color;
-    glyph: number;
     /** When it asks first, or null to follow the account. */
     approval_mode: ApprovalMode | null;
     /** What you hear while you're not looking. */
@@ -326,7 +378,8 @@ export interface Said {
     /** Who wrote it, if that's someone else. */
     writer?: string | null;
     text: string;
-    trigger: 'message' | 'recovery' | 'group' | 'request' | 'answer' | 'routine';
+    trigger:
+        'message' | 'recovery' | 'group' | 'request' | 'answer' | 'routine' | 'subagent' | 'report';
     /** The exchange with another nano that this is part of. */
     exchange_id?: number | null;
     /** The routine it belongs to. */
@@ -398,15 +451,34 @@ export interface Exchange {
     answer_files: SentFile[];
 }
 
-/** A short-lived copy of a nano that does one part of a job. */
-export interface Helper {
+/** A copy of a nano that works on one task by itself. */
+export interface Subagent {
     id: number;
-    run_id: number;
+    nano_id: number;
+    /** The run that started it, and the call. */
+    run_id: number | null;
     call_id: string;
     name: string;
     task: string;
-    status: 'running' | 'done' | 'unfinished' | 'failed' | 'stopped';
+    state: 'in_line' | 'working' | 'done' | 'unfinished' | 'failed' | 'stopped';
     result: string | null;
+    error: string | null;
+    /** Whether it works for whoever is looking, so they can stop it. */
+    is_own: boolean;
+    /** What it's doing right now, if it's theirs. */
+    now: ToolUse | null;
+    /** How long it has worked so far. */
+    worked_ms: number;
+}
+
+/** One with all it did, for the panel beside a chat. */
+export interface OpenedSubagent extends Subagent {
+    /** Empty if it isn't theirs, or once its steps are deleted. */
+    entries: Entry[];
+    runs: Record<string, Work>;
+    draft: Draft;
+    /** Why its steps aren't there: they were too old, or it's from before they were kept. */
+    gone: 'deleted' | 'never_saved' | null;
 }
 
 export interface Teamwork {
@@ -468,7 +540,10 @@ export interface Chat {
     /** What waits for an answer, oldest first. The nano may have moved on to something else. */
     cards: Card[];
     teamwork: Teamwork;
-    helpers: Helper[];
+    /** The ones that calls in it started, and all that are still at work. */
+    subagents: Subagent[];
+    /** What a nano writes when it has nothing to say. */
+    pass: string;
     queued: {
         id: number;
         key: string;
@@ -518,7 +593,7 @@ export interface GroupChat {
     runs: Record<string, Work>;
     members: Seated[];
     teamwork: Teamwork;
-    helpers: Helper[];
+    subagents: Subagent[];
     /** The nano whose question the next message answers. */
     asking: number | null;
     quiet: boolean;
@@ -785,14 +860,42 @@ export type Looked =
     | { kind: 'several'; folders: string[] }
     | { kind: 'nothing'; problem: string };
 
+/** Something that lets its owner log in without a password. */
+export interface SavedPasskey {
+    id: number;
+    name: string;
+    /** The host it was made for, if that's not this one. */
+    elsewhere: string | null;
+    /** Its device said something only a copy would. */
+    copied: boolean;
+    last_used_at: string | null;
+    created_at: string;
+}
+
+/** A browser someone is logged in with. */
+export interface LoggedInDevice {
+    id: number;
+    user_agent: string;
+    last_seen_at: string;
+    created_at: string;
+}
+
 export type FeedEvent =
     | { type: 'connected' }
     | { type: 'changed'; nano_id: number }
     | { type: 'shared_changed' }
     | { type: 'list_changed'; list_id: number }
     | { type: 'page_changed'; page_id: number }
+    | { type: 'tasks_changed'; space_id: number }
     | { type: 'moved' }
-    | { type: 'draft'; nano_id: number; group_id: number | null; draft: Draft };
+    | { type: 'logged_out' }
+    | {
+          type: 'draft';
+          nano_id: number;
+          group_id: number | null;
+          subagent_id: number | null;
+          draft: Draft;
+      };
 
 /** What some calls to models took. */
 export interface Figures {
@@ -807,6 +910,8 @@ export interface Figures {
     plan_value: number;
     /** Calls outside a plan whose cost isn't known. */
     unpriced: number;
+    /** How long someone spoke. */
+    seconds: number;
 }
 
 export type UsageRange = 'today' | 'week' | 'month' | 'all';
@@ -827,7 +932,7 @@ export interface UsageReport {
     /** Only the days with something on them. */
     days: (Figures & { date: string })[];
     models: (Figures & { key: string; model: string; provider: string; on_plan: boolean })[];
-    nanos: (Figures & { id: number; name: string })[];
+    nanos: (Figures & { id: number | null; name: string })[];
     nano_choices: UsageChoice[];
     model_choices: UsageChoice[];
 }

@@ -4,6 +4,9 @@ import {
     changeDraft,
     finishSending,
     forgetDrafts,
+    FILES_GONE,
+    holdsFiles,
+    land,
     leaveDraft,
     readDraft,
     returnSending,
@@ -13,6 +16,23 @@ import { pick } from '@/lib/files';
 
 const file = (name: string) => pick(new File(['x'], name));
 const names = (chat: string) => readDraft(chat).picks.map((picked) => picked.file.name);
+
+test('files are held while they are picked, get ready or are sent', () => {
+    forgetDrafts();
+    expect(holdsFiles()).toBe(false);
+
+    changeDraft('/nanos/20', () => ({ preparing: 1 }));
+    expect(holdsFiles()).toBe(true);
+
+    changeDraft('/nanos/20', () => ({ preparing: 0, picks: [file('a.txt')] }));
+    expect(holdsFiles()).toBe(true);
+
+    startSending('/nanos/20');
+    expect(holdsFiles()).toBe(true);
+
+    finishSending('/nanos/20');
+    expect(holdsFiles()).toBe(false);
+});
 
 test('each nano has its own draft', () => {
     changeDraft('/nanos/1', () => ({ text: 'One' }));
@@ -55,6 +75,33 @@ test('leaving keeps the text, and a message on its way', () => {
 
     returnSending('/nanos/5', 'No connection.');
     expect(names('/nanos/5')).toEqual(['sent.txt']);
+});
+
+test('a sent message shows until the chat has it', () => {
+    changeDraft('/nanos/20', () => ({ text: 'Sent' }));
+    const sent = startSending('/nanos/20', 'before');
+
+    expect(readDraft('/nanos/20').outgoing).toMatchObject({ text: 'Sent', after: 'before' });
+
+    finishSending('/nanos/20');
+    expect(readDraft('/nanos/20').outgoing).toBeDefined();
+
+    changeDraft('/nanos/20', () => ({ text: 'Another' }));
+    const next = startSending('/nanos/20', 'sent');
+    // The first one coming to rest doesn't take the second one away...
+    land('/nanos/20', sent);
+    expect(readDraft('/nanos/20').outgoing?.text).toBe('Another');
+
+    land('/nanos/20', next);
+    expect(readDraft('/nanos/20').outgoing).toBeUndefined();
+});
+
+test('a message that did not arrive no longer shows in the chat', () => {
+    changeDraft('/nanos/21', () => ({ text: 'Sent' }));
+    startSending('/nanos/21');
+    returnSending('/nanos/21', 'No connection.');
+
+    expect(readDraft('/nanos/21').outgoing).toBeUndefined();
 });
 
 test('picked mentions go with their message', () => {
@@ -117,6 +164,15 @@ describe('a reload of the page', () => {
         expect(readDraft('/nanos/6')).toMatchObject({ text: 'Yes', answers, picks: [] });
         changeDraft('/nanos/6', () => ({ answers: undefined }));
         expect(reloaded('/nanos/6')).toEqual({ text: 'Yes', mentions: [] });
+    });
+
+    test('says that picked files are gone, unless they were let go before', () => {
+        changeDraft('/nanos/10', () => ({ picks: [file('a.txt')] }));
+        kept.set('draft-/nanos/11', kept.get('draft-/nanos/10') ?? '');
+
+        expect(readDraft('/nanos/11')).toMatchObject({ picks: [], problem: FILES_GONE });
+        leaveDraft('/nanos/10');
+        expect(reloaded('/nanos/10')).toEqual({});
     });
 
     test('keeps a message until the server has it', () => {

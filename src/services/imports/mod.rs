@@ -4,6 +4,7 @@
 
 mod documents;
 pub mod grok_bot;
+mod homes;
 mod raw;
 mod schedules;
 mod secrets;
@@ -12,9 +13,10 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::time::{Duration, Instant};
 
+use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub use self::documents::MAX_BYTES;
@@ -37,6 +39,8 @@ const MAX_LINES: usize = 50;
 
 const MAX_NAME: usize = 60;
 const MAX_ROLE: usize = 80;
+/// For one line about what's left to do, which can have names from the files in it.
+const MAX_LINE: usize = 500;
 pub const MAX_JOB: usize = 20_000;
 /// The same as on the page where people write one themselves.
 const MAX_MEMORY: usize = 1_000;
@@ -45,20 +49,54 @@ const MAX_INSTRUCTION: usize = 10_000;
 /// How much a text about what's left to do quotes.
 const MAX_QUOTE: usize = 300;
 
-const NOTHING: &str =
-    "There are no bots in this. Send the prompt to one of your bots, then use the file or reply you get back.";
+/// What to send to any other assistant, so that it writes down what it knows in the same form.
+pub const ASSISTANT_PROMPT: &str = include_str!("assistant.md");
+
 const TOO_SLOW: &str = "This import takes too long to read. Import it in parts.";
 const TOO_MANY: &str = "An import can have up to 100 bots and 100 groups. Import them in parts.";
 
 /// How long reading one may take. It's far more than any real one needs.
 const MAX_TIME: Duration = Duration::from_secs(30);
 
-/// How much text may be looked through for keys. No text needs that more than twice, so only a mistake here
-/// could take more.
-const MAX_CLEANED: usize = MAX_BYTES * 3;
+/// The app an import is from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    GrokBot,
+    Openclaw,
+    Hermes,
+    /// Any other assistant that can answer a prompt.
+    Assistant,
+}
+
+impl Source {
+    /// What's said about an import with nobody in it.
+    fn nothing(self) -> &'static str {
+        match self {
+            Self::GrokBot => {
+                "There are no bots in this. Send the prompt to one of your bots, then use the file or reply you get back."
+            }
+            Self::Openclaw => {
+                "There’s no OpenClaw agent in this. Choose the .openclaw folder, or an agent’s workspace, which has a \
+                 SOUL.md."
+            }
+            Self::Hermes => "There’s no Hermes agent in this. Choose the .hermes folder, which has a SOUL.md.",
+            Self::Assistant => {
+                "There’s no assistant in this. Send it the prompt, then use the whole reply you get back."
+            }
+        }
+    }
+}
+
+/// How much text may be looked through for keys. It's more than all agents of a folder can have together, with
+/// what they share, so only a mistake here could take more.
+const MAX_CLEANED: usize = MAX_BYTES * 5;
 /// How much may be kept of what was read, with the names of its fields, which take the most room in a long list of
 /// short things.
 const MAX_READ: usize = MAX_CLEANED + documents::MAX_VALUES * 100;
+
+/// Shorter texts are cleaned faster than they're looked up.
+const MIN_KNOWN: usize = 1_000;
 
 /// How much of a bot's instructions the page shows by itself.
 const SHOWN_CHARS: usize = 600;
@@ -164,11 +202,84 @@ impl Found {
 }
 
 /// Read everything someone sent, or say what's wrong with it. Times are in their timezone.
-pub fn read(files: &[File], zone: &TimeZone, now: Timestamp) -> Result<Found, &'static str> {
-    read_until(files, zone, now, Instant::now() + MAX_TIME)
+pub fn read(files: &[File], from: Source, zone: &TimeZone, now: Timestamp) -> Result<Found, &'static str> {
+    read_until(files, from, zone, now, Instant::now() + MAX_TIME)
 }
 
-fn read_until(files: &[File], zone: &TimeZone, now: Timestamp, until: Instant) -> Result<Found, &'static str> {
+fn read_until(
+    files: &[File],
+    from: Source,
+    zone: &TimeZone,
+    now: Timestamp,
+    until: Instant,
+) -> Result<Found, &'static str> {
+    let all = match from {
+        Source::GrokBot | Source::Assistant => exported(files, until)?,
+        Source::Openclaw | Source::Hermes => {
+            let (bots, skipped) = homes::read(files, from, until)?;
+            let mut room = raw::Room(MAX_READ);
+
+            if !bots.iter().all(|bot| room.takes(bot)) {
+                return Err(TOO_SLOW);
+            }
+
+            Everything {
+                bots,
+                skipped,
+                ..Everything::default()
+            }
+        }
+    };
+
+    if all.bots.is_empty() {
+        let why = all.skipped.iter().map(|file| file.reason);
+
+        return Err(why
+            .into_iter()
+            .find(|reason| !documents::NOT_FOR_US.contains(reason))
+            .unwrap_or(from.nothing()));
+    }
+
+    let mut cleaner = Cleaner::new(until);
+    let groups = place(&all.groups, &all.bots, &mut cleaner);
+    let long = std::mem::take(&mut cleaner.cut).into_iter().map(|name| Skipped {
+        name,
+        reason: "It’s too long, so its end is missing.",
+    });
+    let skipped = skipped(all.skipped.into_iter().chain(long).collect(), &mut cleaner);
+    let secrets = std::mem::take(&mut cleaner.secrets);
+    let mut room = raw::Room(MAX_CLEANED);
+    let mut found = Vec::new();
+
+    for (index, bot) in all.bots.into_iter().enumerate() {
+        let bot = tidy(format!("b{index}"), bot, &mut cleaner, zone, now);
+
+        if cleaner.is_late || !room.takes(&bot) {
+            return Err(TOO_SLOW);
+        }
+
+        found.push(bot);
+    }
+
+    Ok(Found {
+        bots: found,
+        groups,
+        skipped,
+        had_hidden: cleaner.had_hidden,
+        secrets,
+    })
+}
+
+/// What an import says, before any of it is checked.
+#[derive(Default)]
+struct Everything {
+    bots: Vec<raw::Bot>,
+    groups: Vec<raw::Group>,
+    skipped: Vec<Skipped>,
+}
+
+/// Put together what's in the files that bots wrote.
+fn exported(files: &[File], until: Instant) -> Result<Everything, &'static str> {
     let documents = documents::read(files, until)?;
     let mut parts: HashMap<(String, String), usize> = HashMap::new();
     let mut others = Vec::new();
@@ -218,49 +329,15 @@ fn read_until(files: &[File], zone: &TimeZone, now: Timestamp, until: Instant) -
         }
     }
 
-    if bots.is_empty() {
-        let why = documents.skipped.iter().map(|file| file.reason);
-
-        return Err(why
-            .into_iter()
-            .find(|reason| !documents::NOT_FOR_US.contains(reason))
-            .unwrap_or(NOTHING));
-    }
-
-    let mut cleaner = Cleaner::new(until);
-    let groups = place(&groups, &bots, &mut cleaner);
-    let long = std::mem::take(&mut cleaner.cut).into_iter().map(|name| Skipped {
-        name,
-        reason: "It’s too long, so its end is missing.",
-    });
     let others = others.into_iter().map(|name| Skipped {
         name,
         reason: "Nanocrew doesn’t know what this is.",
     });
-    let skipped = skipped(
-        documents.skipped.into_iter().chain(long).chain(others).collect(),
-        &mut cleaner,
-    );
-    let secrets = std::mem::take(&mut cleaner.secrets);
-    let mut room = raw::Room(MAX_CLEANED);
-    let mut found = Vec::new();
 
-    for (index, bot) in bots.into_iter().enumerate() {
-        let bot = tidy(format!("b{index}"), bot, &mut cleaner, zone, now);
-
-        if cleaner.is_late || !room.takes(&bot) {
-            return Err(TOO_SLOW);
-        }
-
-        found.push(bot);
-    }
-
-    Ok(Found {
-        bots: found,
+    Ok(Everything {
+        bots,
         groups,
-        skipped,
-        had_hidden: cleaner.had_hidden,
-        secrets,
+        skipped: documents.skipped.into_iter().chain(others).collect(),
     })
 }
 
@@ -295,6 +372,15 @@ struct Cleaner {
     /// How much more it may go through.
     room: usize,
     is_late: bool,
+    /// Long texts it went through already. A hundred agents can share one.
+    known: HashMap<[u8; 32], Cleaned>,
+}
+
+#[derive(Clone)]
+struct Cleaned {
+    text: String,
+    found: Vec<&'static str>,
+    had_hidden: bool,
 }
 
 impl Cleaner {
@@ -306,6 +392,7 @@ impl Cleaner {
             until,
             room: MAX_CLEANED,
             is_late: false,
+            known: HashMap::new(),
         }
     }
 
@@ -319,16 +406,26 @@ impl Cleaner {
 
         self.room -= text.len();
 
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        // First, because they could hide a key from what looks for it...
-        let mut clean = hidden::strip(&text);
-        self.had_hidden |= clean != text;
+        let key = (text.len() > MIN_KNOWN).then(|| Sha256::digest(text.as_bytes()).into());
+        let known = key.and_then(|key: [u8; 32]| self.known.get(&key)).cloned();
 
-        for kind in distinct(secrets::leave_out(&mut clean)) {
+        let Some(clean) = known.or_else(|| Cleaned::of(text, self.until)) else {
+            self.is_late = true;
+
+            return String::new();
+        };
+
+        if let Some(key) = key {
+            self.known.entry(key).or_insert_with(|| clean.clone());
+        }
+
+        self.had_hidden |= clean.had_hidden;
+
+        for kind in clean.found {
             note(&mut self.secrets, &format!("{kind} in {place}"));
         }
 
-        without_gaps(clean.trim())
+        clean.text
     }
 
     /// A text on one line. If its end has to go, that gets said.
@@ -341,6 +438,23 @@ impl Cleaner {
         }
 
         short
+    }
+}
+
+impl Cleaned {
+    /// None if there isn't enough time.
+    fn of(text: &str, until: Instant) -> Option<Self> {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        // First, because they could hide a key from what looks for it...
+        let mut clean = hidden::strip(&text);
+        let had_hidden = clean != text;
+        let found = distinct(secrets::leave_out(&mut clean, until)?);
+
+        Some(Self {
+            text: without_gaps(clean.trim()),
+            found,
+            had_hidden,
+        })
     }
 }
 
@@ -374,8 +488,8 @@ fn note(places: &mut Vec<String>, place: &str) {
 }
 
 fn tidy(id: String, bot: raw::Bot, cleaner: &mut Cleaner, zone: &TimeZone, now: Timestamp) -> NewBot {
-    let mut left_out = Vec::new();
-    let mut to_do = Vec::new();
+    let mut left_out = bot.left_out;
+    let mut to_do = bot.to_do;
 
     let name = cleaner.line(&bot.name, "its name", MAX_NAME);
     let title = cleaner.line(&bot.title, "its role", MAX_ROLE);
@@ -414,6 +528,10 @@ fn tidy(id: String, bot: raw::Bot, cleaner: &mut Cleaner, zone: &TimeZone, now: 
         left_out.push(format!("What Nanocrew doesn’t know: {fields}."));
     }
 
+    let to_do = shorten(to_do)
+        .iter()
+        .map(|task| cleaner.line(task, "what’s left to do", MAX_LINE))
+        .collect();
     let cut = std::mem::take(&mut cleaner.cut);
 
     if !cut.is_empty() {
@@ -428,7 +546,7 @@ fn tidy(id: String, bot: raw::Bot, cleaner: &mut Cleaner, zone: &TimeZone, now: 
         memories,
         skills,
         routines,
-        to_do: shorten(to_do),
+        to_do,
         left_out: shorten(left_out),
         secrets: std::mem::take(&mut cleaner.secrets),
     }
@@ -669,6 +787,7 @@ fn routines(
                     cleaner.line(&start.timezone, &about, MAX_NAME)
                 },
                 details: cleaner.line(&start.details, &about, MAX_QUOTE),
+                minutes: start.minutes,
                 trigger: cleaner.line(&start.trigger, &about, MAX_NAME),
             })
             .collect();

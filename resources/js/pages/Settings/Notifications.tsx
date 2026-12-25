@@ -1,6 +1,7 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import InstallApp from '@/components/InstallApp';
 import SwitchField from '@/components/SwitchField';
 import { Button } from '@/components/ui/button';
 import { pushSupport, subscribe, unsubscribe } from '@/lib/push';
@@ -13,6 +14,8 @@ const FAILED = 'This browser couldn’t turn them on. Try again, or use another 
 const PROBLEMS: Record<Exclude<Support, 'ready'>, string> = {
     denied: 'Notifications are blocked for this site. Allow them in your browser’s settings, then reload this page.',
     insecure: 'Browsers only allow notifications over HTTPS or on localhost.',
+    install:
+        'An iPhone or iPad only allows notifications from an app on its Home Screen. Add Nanocrew there, open it, and turn them on here.',
     missing: 'This browser can’t show notifications from a website.',
 };
 
@@ -127,7 +130,10 @@ function Devices({ pushKey, pushDevices, thisDevice }: Props) {
                         Turn on in this browser
                     </Button>
                 ) : (
-                    <p className="text-body text-muted-foreground">{PROBLEMS[support]}</p>
+                    <div className="space-y-2">
+                        <p className="text-body text-muted-foreground">{PROBLEMS[support]}</p>
+                        {support === 'install' && <InstallApp />}
+                    </div>
                 ))}
             {error && (
                 <p role="alert" className="mt-2 text-body-sm text-destructive">

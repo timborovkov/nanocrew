@@ -3,21 +3,26 @@ use laravel::http::middleware::{LimitBody, LimitUploads, PreventRequestForgery, 
 use laravel::prelude::*;
 use laravel::session::StartSession;
 
-use crate::actions::sign_ins;
+use crate::actions::{sign_ins, sso};
 use crate::http::handlers::{
     apis, approval_rules, approval_settings, approvals, archives, backup_downloads, backups, chatgpt_sign_ins,
-    computer_places, computers, connection_checks, connection_sign_ins, connection_tests, connection_tools,
-    connections, feed, files, group_files, group_messages, group_stops, groups, images, imports, invited_accounts,
-    invites, joins, list_exports, list_imports, lists, memories, messages, model_choices, model_connections, nanos,
-    notifications, old_files, open_spaces, page_links, page_records, page_versions, pages, place_computers,
-    place_files, place_keys, place_tests, push_subscriptions, registrations, restored_records, routine_github,
-    routine_owners, routine_runs, routine_webhooks, routines, screens, screenshots, search_settings, sessions,
-    settings, shared_memories, skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites,
-    space_members, spaces, starter_skills, stops, telegram_accounts, telegram_bots, telegram_codes, timezones, uploads,
-    usage, vouches, watches,
+    computer_places, computers, confirmations, connection_checks, connection_sign_ins, connection_tests,
+    connection_tools, connections, devices, dictations, feed, files, group_files, group_messages, group_stops, groups,
+    images, imports, invited_accounts, invites, joins, list_exports, list_imports, lists, memories, messages,
+    model_choices, model_connections, nano_pictures, nanos, notifications, old_files, open_spaces, page_links,
+    page_records, page_versions, pages, passkey_logins, passkeys, passwords, place_computers, place_files, place_keys,
+    place_tests, push_subscriptions, registrations, restored_records, restored_tasks, routine_github, routine_owners,
+    routine_runs, routine_webhooks, routines, screens, screenshots, search_settings, sessions, settings,
+    shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites,
+    space_members, spaces, sso_accounts, sso_confirmations, sso_logins, sso_settings, starter_skills, stops,
+    subagent_stops, task_comments, task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes, timezones,
+    uploads, usage, voice_settings, vouches, watches,
 };
-use crate::http::middleware::{limit_pictures, limit_visits, refuse_nanos_browser};
+use crate::http::middleware::{
+    limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
+};
 use crate::services::chatgpt::CALLBACK_PATH;
+use crate::services::voice::listen::MAX_MEGABYTES;
 
 pub fn routes(route: &mut Router) {
     route.get("/invite", invites::show);
@@ -25,9 +30,23 @@ pub fn routes(route: &mut Router) {
         .post("/invite", invites::store)
         .middleware(Throttle::per_minute(30).bucket("invites"));
 
+    // For guests, and for people who connect it to their account...
+    route
+        .get(sso::CALLBACK_PATH, sso_logins::show)
+        .middleware(Throttle::per_minute(30).bucket("sso-answers"));
+
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", sessions::create);
         route.post("/login", sessions::store);
+        route
+            .middleware(Throttle::per_minute(30).bucket("passkey-logins"))
+            .group(|route| {
+                route.post("/login/passkey/challenge", passkey_logins::create);
+                route.post("/login/passkey", passkey_logins::store);
+            });
+        route
+            .post("/login/sso", sso_logins::store)
+            .middleware(Throttle::per_minute(30).bucket("sso"));
         route.get("/register", registrations::create);
         route.post("/register", registrations::store);
         route
@@ -40,8 +59,11 @@ pub fn routes(route: &mut Router) {
         route.post("/invite/join", joins::store);
 
         route.get("/", nanos::index);
+        route.get("/share", shares::create);
         route.get("/nanos/new", nanos::create);
-        route.post("/nanos", nanos::store);
+        route
+            .post("/nanos", nanos::store)
+            .middleware(LimitUploads::megabytes(nano_pictures::MAX_REQUEST_MEGABYTES));
         route.get("/import", imports::create);
         route
             .middleware(Timeout::after(2.minutes()))
@@ -53,6 +75,10 @@ pub fn routes(route: &mut Router) {
             });
         route.get("/nanos/{nano}", nanos::show);
         route.patch("/nanos/{nano}", nanos::update);
+        route
+            .post("/nanos/{nano}/picture", nano_pictures::store)
+            .middleware(LimitUploads::megabytes(nano_pictures::MAX_REQUEST_MEGABYTES));
+        route.get("/nanos/{nano}/pictures/{picture}", nano_pictures::show);
         // Removing a container and its files can be slow...
         route
             .delete("/nanos/{nano}", nanos::destroy)
@@ -64,7 +90,15 @@ pub fn routes(route: &mut Router) {
         route.get("/nanos/{nano}/uploads/{upload}", uploads::show);
         route.post("/nanos/{nano}/approvals", approvals::store);
         route.post("/nanos/{nano}/stop", stops::store);
+        route.post("/subagents/{subagent}/stop", subagent_stops::store);
         route.put("/nanos/{nano}/model", model_choices::nano);
+
+        // The provider gets a minute and a half, and the sound has to get there first...
+        route
+            .post("/dictation", dictations::store)
+            .middleware(LimitUploads::megabytes(MAX_MEGABYTES))
+            .middleware(Timeout::after(3.minutes()))
+            .middleware(Throttle::per_minute(20).bucket("dictation"));
 
         // The first start may have to download the image...
         route
@@ -133,6 +167,19 @@ pub fn routes(route: &mut Router) {
                     restored_records::store_all,
                 );
                 route.delete("/lists/{list}/imports/{import}", list_imports::destroy);
+            });
+
+        route.get("/spaces/{space}/tasks", tasks::index);
+        route
+            .middleware(Throttle::per_minute(120).bucket("tasks"))
+            .group(|route| {
+                route.post("/spaces/{space}/tasks", tasks::store);
+                route.patch("/tasks/{task}", tasks::update);
+                route.delete("/tasks/{task}", tasks::destroy);
+                route.post("/tasks/{task}/restore", restored_tasks::store);
+                route.post("/tasks/{task}/comments", task_comments::store);
+                route.delete("/comments/{task_comment}", task_comments::destroy);
+                route.delete("/moves/{task_change}", task_moves::destroy);
             });
 
         route.get("/lists/{list}", lists::show);
@@ -207,6 +254,39 @@ pub fn routes(route: &mut Router) {
             .post("/settings/backups/{backup}/download", backup_downloads::store)
             .middleware(Throttle::per_minute(5).bucket("backup-downloads"));
         route.get("/settings/backups/{backup}/download", backup_downloads::show);
+        route.get("/settings/login", passkeys::index);
+        route
+            .post("/settings/login/confirm", confirmations::store)
+            .middleware(limit_confirmations);
+        route
+            .post(
+                "/settings/login/confirm/passkey/challenge",
+                confirmations::create_passkey,
+            )
+            .middleware(limit_challenges);
+        // Without a limit of its own, because nobody can guess what a device signs...
+        route.post("/settings/login/confirm/passkey", confirmations::store_passkey);
+        route
+            .middleware(Throttle::per_minute(30).bucket("passkeys"))
+            .group(|route| {
+                route.post("/settings/passkeys/challenge", passkeys::create);
+                route.post("/settings/passkeys", passkeys::store);
+            });
+        route.middleware(Throttle::per_minute(30).bucket("sso")).group(|route| {
+            route.post("/settings/login/confirm/sso", sso_confirmations::store);
+            route.post("/settings/login/sso", sso_accounts::store);
+        });
+        route.delete("/settings/login/sso", sso_accounts::destroy);
+        route.get("/settings/sso", sso_settings::show);
+        route.put("/settings/sso", sso_settings::update);
+        route.delete("/settings/sso", sso_settings::destroy);
+        route.delete("/settings/sso/accounts/{sso_account}", sso_settings::disconnect);
+        route.post("/settings/sso/required", sso_settings::require);
+        route.delete("/settings/sso/required", sso_settings::stop_requiring);
+        route.patch("/settings/passkeys/{passkey}", passkeys::update);
+        route.delete("/settings/passkeys/{passkey}", passkeys::destroy);
+        route.put("/settings/login/password", passwords::update);
+        route.delete("/settings/login/devices", devices::destroy);
         route.get("/settings/timezone", timezones::show);
         route.put("/settings/timezone", timezones::update);
         route.get("/settings/approvals", approval_settings::index);
@@ -219,6 +299,9 @@ pub fn routes(route: &mut Router) {
         route.get("/settings/search", search_settings::show);
         route.put("/settings/search", search_settings::update);
         route.delete("/settings/search/key", search_settings::forget_key);
+        route.get("/settings/voice", voice_settings::show);
+        route.patch("/settings/voice", voice_settings::update);
+        route.put("/settings/voice/model", voice_settings::model);
         route.get("/settings/messaging", telegram_accounts::index);
         route.patch("/settings/messaging/account", telegram_accounts::update);
         route.delete("/settings/messaging/account", telegram_accounts::destroy);

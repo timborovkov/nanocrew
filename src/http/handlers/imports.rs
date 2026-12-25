@@ -5,10 +5,11 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use crate::actions::devices::Login;
 use crate::actions::imports::{self, Outcome, Preview};
 use crate::actions::spaces;
 use crate::models::User;
-use crate::services::imports::{File, Found, grok_bot};
+use crate::services::imports::{ASSISTANT_PROMPT, File, Found, Source, grok_bot};
 
 /// Room for the largest files, and what comes with them.
 pub const MAX_REQUEST_MEGABYTES: usize = 21;
@@ -19,6 +20,7 @@ pub const MAX_REQUEST_MEGABYTES: usize = 21;
 pub struct Sent {
     /// The space the page was showing, which may not be the one they opened last.
     pub space_id: u64,
+    pub from: Source,
     #[validate(
         required,
         max_items(20).message("Send up to 20 files at a time, or one .zip with all of them."),
@@ -31,6 +33,7 @@ pub struct Sent {
 #[validate(authenticated)]
 pub struct NewImport {
     pub space_id: u64,
+    pub from: Source,
     #[validate(
         required,
         max_items(20).message("Send up to 20 files at a time, or one .zip with all of them."),
@@ -51,7 +54,12 @@ pub struct NewImport {
 }
 
 pub async fn create() -> laravel::Result<Page> {
-    Ok(inertia::render("Nanos/Import", props! { prompt => grok_bot::PROMPT }))
+    Ok(inertia::render(
+        "Nanos/Import",
+        props! {
+            prompts => serde_json::json!({ "grok_bot": grok_bot::PROMPT, "assistant": ASSISTANT_PROMPT }),
+        },
+    ))
 }
 
 /// Show what's in some files. Nothing is saved.
@@ -61,7 +69,7 @@ pub async fn preview(
 ) -> laravel::Result<Json<Preview>> {
     laravel::abort_unless(spaces::role(&user, input.space_id).await?.is_some(), 404)?;
 
-    let found = read(&user, &input.files).await?;
+    let found = read(&user, &input.files, input.from).await?;
 
     Ok(Json(imports::preview(input.space_id, found).await?))
 }
@@ -69,11 +77,12 @@ pub async fn preview(
 /// Make nanos of what they chose. The page keeps the files, so they're sent and read again.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     Valid(input): Valid<NewImport>,
 ) -> laravel::Result<Json<Outcome>> {
     laravel::abort_unless(spaces::role(&user, input.space_id).await?.is_some(), 404)?;
 
-    let found = read(&user, &input.files).await?;
+    let found = read(&user, &input.files, input.from).await?;
 
     if found.fingerprint() != input.seen {
         invalid!(files => "Something changed since you looked at this. Start over and read the files again.");
@@ -92,13 +101,13 @@ pub async fn store(
         invalid!(files => format!("Open all instructions of {} first.", bot.name));
     }
 
-    let outcome = imports::make(&user, input.space_id, found, chosen, input.key).await?;
+    let outcome = imports::make(&user, Login::of(&session), input.space_id, found, chosen, input.key).await?;
 
     Ok(Json(outcome))
 }
 
-async fn read(user: &User, uploads: &[UploadedFile]) -> laravel::Result<Found> {
-    match imports::read(user, load(uploads)).await? {
+async fn read(user: &User, uploads: &[UploadedFile], from: Source) -> laravel::Result<Found> {
+    match imports::read(user, load(uploads), from).await? {
         Ok(found) => Ok(found),
         Err(reason) => invalid!(files => reason),
     }

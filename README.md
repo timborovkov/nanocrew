@@ -34,10 +34,17 @@ They also:
 - run commands, and make files such as spreadsheets and slides
 - remember what they learn, and follow steps you wrote down for them
 - work by themselves, on a schedule or when another app calls
+- write documents and code, and make drawings, which open beside the chat
 - keep lists you work in, such as a small CRM or an expense tracker
 - use your other services, such as Google Calendar, Slack, GitHub and Notion
 - search the web without a key, through Keenable or [a service you choose](docs/web-search.md)
 - reach you in Telegram or with a notification
+
+You and the people you share a space with also have a board for what there is to do. Nanos don't see it yet.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/tasks-dark.webp"><img src="docs/images/tasks-light.webp" alt="The board of Halden Coffee, with the columns To do, Doing, Review and Done. Each card says what to do and who does it, and some have a date." width="980"></picture>
+
+Install it as an app [on your phone and computer](docs/phone.md), from the browser.
 
 Use a model from Anthropic, OpenAI, OpenRouter, Gemini or xAI, one of your own with Ollama, or your ChatGPT plan.
 

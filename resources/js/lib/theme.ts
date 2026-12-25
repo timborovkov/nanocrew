@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 
 import { keep, kept } from '@/lib/kept';
 
@@ -18,7 +18,11 @@ function apply(): void {
     const theme = read();
     const system = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 
-    document.documentElement.dataset.theme = theme === 'system' ? system : theme;
+    const shown = theme === 'system' ? system : theme;
+
+    document.documentElement.dataset.theme = shown;
+    colorBar();
+
     listeners.forEach((listener) => listener());
 }
 
@@ -34,6 +38,21 @@ function subscribe(listener: () => void): () => void {
         system.removeEventListener('change', apply);
         window.removeEventListener('storage', apply);
     };
+}
+
+/** The bar on top of the installed app goes with the page under it. */
+function colorBar(): void {
+    const bar = document.querySelector<HTMLMetaElement>('meta[name=theme-color]');
+    const screen = document.querySelector('.app-screen');
+
+    if (bar && screen) {
+        bar.content = getComputedStyle(screen).backgroundColor;
+    }
+}
+
+/** Do that again when the page takes on another nano's colour. */
+export function useBar(color?: string): void {
+    useEffect(colorBar, [color]);
 }
 
 /** The chosen theme. The layout uses this too, so the page follows the system as it changes. */

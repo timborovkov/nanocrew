@@ -13,6 +13,8 @@ export interface ToolView {
     title: string;
     /** The exact name of a connected tool, because others can have the same title. */
     call?: string;
+    /** The app from our list that it goes to. */
+    app?: string | null;
     /** Whether the title is a shell command. */
     command?: boolean;
     /** What it wants to write, so its owner can check before saying yes. */
@@ -41,21 +43,26 @@ export interface Source {
 }
 
 /** What's known about a call that waits for an answer. */
-type Asked = Partial<Pick<Question, 'entry' | 'skill' | 'list' | 'request'>>;
+type Asked = Partial<
+    Pick<Question, 'arguments' | 'artifact' | 'entry' | 'skill' | 'list' | 'request'>
+>;
 
 /** What a tool did for someone else, where its name alone wouldn't say much. */
 const FOR_OTHERS: Record<string, string> = {
     ask_nano: 'Message another nano',
     give_files: 'Give files',
     request_takeover: 'Ask for help in its browser',
-    split_off: 'Split off helpers',
+    start_subagent: 'Start a subagent',
+    message_subagent: 'Write to a subagent',
+    stop_subagent: 'Stop a subagent',
+    split_off: 'Split off work',
 };
 
 /** Describe a tool call for the chat. A model writes the arguments, so they can be anything. */
 export function describeTool(
     use: ToolUse,
     services: Service[] = [],
-    { entry, skill, list, request }: Asked = {},
+    { arguments: whole, artifact, entry, skill, list, request }: Asked = {},
 ): ToolView {
     if (use.offered) {
         return { title: `Asked ${use.offered.person} to connect ${use.offered.name}` };
@@ -80,6 +87,7 @@ export function describeTool(
         return {
             title: `${service.name}: ${service.tool}`,
             call: service.call,
+            app: service.app,
             input: [request ?? requestOf(use), readable(use.arguments)].filter(Boolean).join('\n'),
             output: reveal(returned || plain),
         };
@@ -211,8 +219,24 @@ export function describeTool(
                 output: given.length > 0 ? '' : asText(result.note) || plain,
             };
         }
+        case 'start_subagent':
+            return {
+                title: `Gave ${text('name') || 'a subagent'} a task`,
+                input: text('task'),
+                output: result.id === undefined ? plain : '',
+            };
+        case 'message_subagent':
+            return {
+                title: `Wrote to ${asText(result.name) || 'a subagent'}`,
+                input: text('text'),
+                output: result.id === undefined ? plain : '',
+            };
+        case 'look_at_subagents':
+            return { title: 'Check on its subagents', output: plain };
+        case 'stop_subagent':
+            return { title: `Stop ${asText(result.name) || 'a subagent'}`, output: plain };
         case 'split_off':
-            return { title: 'Split off helpers', output: plain };
+            return { title: 'Split off work', output: plain };
         case 'request_takeover':
             return { title: 'Ask you to use its browser', input: text('reason'), output: plain };
         case 'create_routine':
@@ -244,7 +268,8 @@ export function describeTool(
         case 'make_page':
         case 'change_page': {
             const { title: _, ...rest } = use.arguments;
-            const doing = use.tool === 'make_page' ? 'Make a page' : 'Change a page';
+            const which = artifact ? `the page “${reveal(artifact)}”` : 'a page';
+            const doing = use.tool === 'make_page' ? 'Make a page' : `Change ${which}`;
 
             return {
                 title: text('title') ? `${doing}: ${text('title')}` : doing,
@@ -252,14 +277,25 @@ export function describeTool(
                 output: plain,
             };
         }
+        // Once they're answered the server only sends how long their texts are, because the artifact has them...
+        case 'make_artifact':
+            return {
+                title: `Make ${madeOf(text('kind'))}${text('title') && `: ${text('title')}`}`,
+                input: whole && sourceChange(whole),
+                output: plain,
+            };
+        case 'change_artifact':
+            return {
+                title: `Change ${artifact ? `“${reveal(artifact)}”` : 'an artifact'}${text('title') && `: ${text('title')}`}`,
+                input: whole && sourceChange(whole),
+                output: plain,
+            };
         case 'list_pages':
-            return { title: 'Look at which pages there are', output: plain };
+            return { title: 'Look at which artifacts there are', output: plain };
         case 'look_at_page':
             return {
-                title: result.title
-                    ? `Read the page “${reveal(asText(result.title))}”`
-                    : 'Read a page',
-                output: plain,
+                title: result.title ? `Read “${reveal(asText(result.title))}”` : 'Read an artifact',
+                output: result.source === undefined ? plain : undefined,
             };
         case 'make_list': {
             const { name: _, ...rest } = use.arguments;
@@ -384,6 +420,7 @@ export function serviceCall(name: string, services: Service[]) {
         // One that was removed since is only known by the name in the call...
         name: reveal(service?.name ?? slug),
         id: service?.id,
+        app: service?.app,
         call: reveal(name),
         tool: toolLabel(name.slice(at + 2)),
         review: service?.to_review[name],
@@ -567,6 +604,31 @@ export function lineCount(text: string): string | null {
     const lines = text.replace(/\n$/, '').split('\n').length;
 
     return lines > LINES_ON_SCREEN ? `${lines.toLocaleString('en')} lines` : null;
+}
+
+const MADE = new Map([
+    ['document', 'a document'],
+    ['code', 'code'],
+    ['drawing', 'a drawing'],
+]);
+
+/** What a nano makes, in words. */
+function madeOf(kind: string): string {
+    return MADE.get(kind) ?? 'an artifact';
+}
+
+/** All that a call writes into an artifact, for whoever decides about it. */
+function sourceChange({ language, source, edits }: Record<string, unknown>): string {
+    const written = Object.entries({ language, source }).filter(([, value]) => asText(value));
+    const changes = (Array.isArray(edits) ? edits : [])
+        .map(asRecord)
+        .map(({ find, replace }) =>
+            [...marked('- ', reveal(asText(find))), ...marked('+ ', reveal(asText(replace)))].join(
+                '\n',
+            ),
+        );
+
+    return [readable(Object.fromEntries(written)), ...changes].filter(Boolean).join('\n\n');
 }
 
 function page(value: unknown): string {

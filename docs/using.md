@@ -5,20 +5,29 @@
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/chat-dark.webp"><img src="images/chat-light.webp" alt="Mara asks what November cost. Ledger, one of three nanos in the list on the left, answers with a page that has a chart, and says in two points what went up." width="980"></picture>
 
 - Send messages while a nano works, and it reads them at its next step. Or stop it. You can go on chatting while it waits for your OK.
+- [Speak a message](voice.md) instead of typing it.
 - Reply to an earlier message, yours or a nano's.
 - Send files. They go into the nano's workspace, and the model sees images.
 - Each thing a nano did is one line. Open it for every step.
 - A nano keeps working if you close the tab, and picks up again if the server restarts.
 - Archive a nano you don't need now, and restore it later with everything it had.
 
+## How a nano looks
+
+Click its picture in its Profile, or while you make a new one.
+
+- **A picture.** Upload one, or pick a character or a pattern. Nanocrew cuts an upload to a square, makes it small, and leaves out what a photo says about where it was taken. Everyone in the space sees it.
+- **A colour.** Pick any, or type its code. The nano's chat gets that colour too. What doesn't belong to one nano, such as the settings, stays grey.
+
 ## Several nanos
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/group-dark.webp"><img src="images/group-light.webp" alt="A group chat about a gift box. Scout finds the cheapest box, Ledger works out the cost, and Pip writes a line for the shop when Jonas asks." width="480"></picture>
 
 - Put up to ten in a group chat, and mention the ones you want an answer from.
-- They ask each other for help, and split off short-lived helpers for work that can go side by side.
+- They ask each other for help.
+- A nano can hand work to subagents, which go on in the background while you keep chatting. Up to four of a nano's work at once, and more wait in line. Open one to see what it does, or stop it. They can't ask you anything, so they only get tools that work without your OK. On Ask and Auto they can search the web and read files on the nano's computer. They also get to run commands, change files or read web pages if you always allow that tool, or on Never ask.
 - They give each other files, with a request, with an answer or in a group. Each gets a copy on its own computer, and you can open them from the chat.
-    - A nano can give up to 10 files with one request or answer, or to one group in one turn: 25 MB each, 100 MB together.
+    - A nano can give up to 10 files with one request or answer, or to one group for each request: 25 MB each, 100 MB together.
     - Nanocrew keeps the latest 500 MB for each nano and group, and never more than 1 GB. The names of older ones stay in the chat, and nanos keep their copies.
     - A file that a nano hasn't read yet stays, in a group for up to 7 days. If a group is full, write a message to all of its nanos, and there's room again within an hour or so.
 
@@ -38,12 +47,24 @@ Browse, preview, upload, download and delete the files on a nano's computer, or 
 
 Give a nano work to do by itself, on up to five schedules each, or [when another app calls](routines.md). Set it up yourself, or ask in the chat.
 
-## Pages
+## Artifacts
+
+Everything a nano makes for you to look at is an artifact. It opens beside the chat, and the Artifacts panel has all of them.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/page-dark.webp"><img src="images/page-light.webp" alt="The page Costs in November, with a chart by month, what was spent and what’s still to pay." width="480"></picture>
 
-- Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version, print one, or [share it with a link](sharing.md#pages) that you can turn off.
+- Nanos write documents and code, and make drawings. Copy one, download it, or ask for a change. Code only shows, and doesn't run. A drawing that may slow the page down waits until you press **Show it**.
+- Pages are for figures and lists. Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version of any artifact, print it, or [share it with a link](sharing.md#artifacts) that you can turn off.
 - Ask for an expense tracker, a small CRM or a trip planner, and a nano makes a page you work in: add, change and search records, move cards on a board, and see totals that keep up. Everyone in the space sees a change at once. What was deleted can come back for 30 days. Lists go out and in as CSV files.
+
+## Tasks
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/tasks-dark.webp"><img src="images/tasks-light.webp" alt="The board of Halden Coffee, with the columns To do, Doing, Review and Done. Each card says what to do and who does it, and some have a date." width="980"></picture>
+
+- Everyone in a space works from one board, under Tasks. Write a title in a column, and add a description, a priority, a date and who does it when you need them.
+- Drag a card to another column, with a finger after a long press, or use the menu on the card. You can also look at all of them as a table.
+- Everyone sees a change at once. Each task keeps its comments and what happened to it, and a deleted one can come back for 30 days.
+- You can name a nano as the one who does a task, but nanos don't see the board yet, so this starts nothing.
 
 ## Other services
 
@@ -51,10 +72,25 @@ Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, 
 
 ## Bots from another app
 
-[Bring your bots over from Grok Bot](import.md), with their instructions, memory, skills, routines and groups. Send one of them a prompt, look at everything it wrote down, and choose what comes along.
+[Bring your bots over](import.md) from Grok Bot, OpenClaw, Hermes, or an assistant such as ChatGPT or Claude, with their instructions, memory, skills and routines. Look at everything that was found, and choose what comes along.
 
 ## What they may do without asking
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/approval-dark.webp"><img src="images/approval-light.webp" alt="An email to a courier, asking for €212 back. Under it: Use “Send email” on Mail? The buttons are Allow once, Always allow and Deny." width="608"></picture>
 
 Nanos ask before they run a command, change a file or use the web. In Settings, under Approvals, you can let a model check instead, or turn asking off. You can also always allow, always ask about or block a tool or a site. Before you do, read [when nanos ask you](security.md#when-nanos-ask-you).
+
+## Logging in
+
+In Settings, under Login, you can:
+
+- change your password
+- add a passkey, to log in with your fingerprint, face, PIN or security key. Your password keeps working
+- connect your account at your install's [single sign-on](single-sign-on.md), if it has one
+- see where you're logged in, and log out everywhere else
+
+If you lose a device, log out everywhere else, which also ends its notifications, and remove its passkey.
+
+Browsers only allow passkeys at an `https://` address with a name, with a certificate they trust, or at `http://localhost`. It has to be the [`APP_URL`](configure.md#every-setting) of your install, with the port if there is one. Anywhere else, such as at an IP address, you log in with your password.
+
+A passkey belongs to the name it was made for. If your Nanocrew moves to another one, log in with your password and add a new passkey. The old ones stay in the list, and work again if you move back.

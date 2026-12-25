@@ -73,9 +73,12 @@ fn fake_with(status: &'static str, logs: impl Into<client::FakeHandler>) -> clie
 async fn nanos_have_a_browser_until_their_image_turns_out_to_lack_one(_app: Application) {
     let http = fake(
         "RUNNING",
-        client::sequence().push(client::response().body(
-            "{\"type\":\"stdout\",\"seq\":1,\"data\":\"c2hhMjU2OmFiYyB7fQ==\"}\n{\"type\":\"exit\",\"exitCode\":0}\n",
-        )),
+        client::sequence()
+            // Docker is ready...
+            .push(client::response().body("{\"type\":\"exit\",\"exitCode\":0}\n"))
+            .push(client::response().body(
+                "{\"type\":\"stdout\",\"seq\":1,\"data\":\"c2hhMjU2OmFiYyB7fQ==\"}\n{\"type\":\"exit\",\"exitCode\":0}\n",
+            )),
     );
     let offline = railway();
     let online = railway_on("bridge");
@@ -188,6 +191,24 @@ fn fake_with_a_screen() -> client::HttpFake {
 
         client::response().json(json!({}))
     })
+}
+
+#[laravel::test]
+async fn a_command_says_which_run_it_belongs_to(_app: Application) -> laravel::Result<()> {
+    let http = fake_with("RUNNING", |_: &Request| {
+        client::response()
+            .body("{\"type\":\"stdout\",\"seq\":1,\"data\":\"YWJj\"}\n{\"type\":\"exit\",\"exitCode\":0}\n")
+    });
+
+    railway().run_for("nano-1", "make noise", Some(7)).await?;
+
+    http.assert_sent(|request| {
+        request.data()["command"]
+            .as_str()
+            .is_some_and(|command| command.contains("--env") && command.contains("NANOCREW_RUN=[7]"))
+    });
+
+    Ok(())
 }
 
 #[laravel::test]

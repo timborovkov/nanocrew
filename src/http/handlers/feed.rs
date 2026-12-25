@@ -2,8 +2,10 @@ use std::time::Duration;
 
 use laravel::http::sse::{Event, EventStream};
 use laravel::prelude::*;
+use laravel::session::Session;
 use tokio::time::{Instant, timeout_at};
 
+use crate::actions::devices;
 use crate::models::User;
 use crate::services::feed::{Feed, FeedEvent};
 
@@ -11,25 +13,43 @@ use crate::services::feed::{Feed, FeedEvent};
 const LIFETIME: Duration = Duration::from_mins(5);
 
 /// Stream the signed-in person's events. Pages read everything again whenever this connects.
-pub async fn show(user: Option<Authenticated<User>>, feed: Inject<Feed>) -> laravel::Result<EventStream> {
+pub async fn show(
+    user: Option<Authenticated<User>>,
+    session: Session,
+    feed: Inject<Feed>,
+) -> laravel::Result<EventStream> {
     let Some(Authenticated(user)) = user else {
         return Err(laravel::abort(401));
     };
 
+    stream(user, devices::current(&session), &feed).await
+}
+
+/// The same, until they're logged out on that device.
+pub async fn stream(user: User, device_id: Option<u64>, feed: &Feed) -> laravel::Result<EventStream> {
     let mut events = feed.follow(&user).await?;
     let deadline = Instant::now() + LIFETIME;
 
     Ok(EventStream::channel(async move |sender| {
         sender.send(Event::new("feed", Json(FeedEvent::Connected))).await?;
 
-        while let Ok(event) = timeout_at(deadline, events.next()).await {
-            let Some(event) = event? else {
-                break;
-            };
+        let pass_on = async {
+            while let Ok(event) = timeout_at(deadline, events.next()).await {
+                let Some(event) = event? else {
+                    break;
+                };
 
-            sender.send(Event::new("feed", Json(event))).await?;
+                sender.send(Event::new("feed", Json(event))).await?;
+            }
+
+            Ok(())
+        };
+
+        tokio::select! {
+            // First, so nothing more is passed on...
+            biased;
+            ended = devices::until_logged_out(&user, device_id) => ended,
+            ended = pass_on => ended,
         }
-
-        Ok(())
     }))
 }

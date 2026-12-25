@@ -3,8 +3,9 @@ use laravel::model::{create, update};
 use serde::Serialize;
 
 use super::chatgpt;
+use crate::actions::devices::Login;
 use crate::ai::chosen_model::{self, access};
-use crate::models::{ListedModel, ModelConnection, NanoChoice, Provider, User};
+use crate::models::{ListedModel, ModelConnection, NanoChoice, Provider, User, VoiceChoice};
 use crate::services::addresses::Address;
 use crate::services::providers::{Access, Connected, Refusal};
 
@@ -26,9 +27,9 @@ pub struct ConnectionCard {
 /// The models one connection offers in the picker.
 #[derive(Serialize)]
 pub struct ModelGroup {
-    connection_id: u64,
-    label: String,
-    models: Vec<ListedModel>,
+    pub connection_id: u64,
+    pub label: String,
+    pub models: Vec<ListedModel>,
 }
 
 /// A model someone picked for all of their nanos.
@@ -107,11 +108,15 @@ pub async fn cards(user_id: u64) -> laravel::Result<Vec<ConnectionCard>> {
 }
 
 pub async fn groups(user_id: u64) -> laravel::Result<Vec<ModelGroup>> {
-    let connections = connections(user_id).await?;
+    Ok(group(&connections(user_id).await?))
+}
+
+/// Each connection with the models it was saved with.
+pub fn group(connections: &[ModelConnection]) -> Vec<ModelGroup> {
     let labels: Vec<String> = connections.iter().map(label).collect();
 
-    Ok(connections
-        .into_iter()
+    connections
+        .iter()
         .zip(&labels)
         .map(|(connection, label)| ModelGroup {
             connection_id: connection.id,
@@ -120,12 +125,12 @@ pub async fn groups(user_id: u64) -> laravel::Result<Vec<ModelGroup>> {
                 Some(hint) if labels.iter().filter(|other| *other == label).count() > 1 => format!("{label} ({hint})"),
                 _ => label.clone(),
             },
-            models: connection.models.0,
+            models: connection.models.0.clone(),
         })
-        .collect())
+        .collect()
 }
 
-async fn connections(user_id: u64) -> laravel::Result<Vec<ModelConnection>> {
+pub async fn connections(user_id: u64) -> laravel::Result<Vec<ModelConnection>> {
     ModelConnection::query()
         .filter(ModelConnection::user_id.eq(user_id))
         .order_by(ModelConnection::id.asc())
@@ -180,44 +185,45 @@ pub async fn read_access(
 }
 
 /// Save a provider that answered. Someone's first one becomes their main model.
-pub async fn save(user: &User, connected: Connected) -> laravel::Result<ModelConnection> {
+pub async fn save(user: &User, login: &Login, connected: Connected) -> laravel::Result<ModelConnection> {
     let Connected { access, models } = connected;
     let checked = models.is_some();
     let models = models.unwrap_or_default();
     let first_model = first_model(&access, &models);
     let secret = Secret::of(&access)?;
 
-    db::transaction(async |_tx| {
-        let connection = create!(ModelConnection {
-            user: user,
-            provider: access.provider,
-            address: access.address.map(|address| address.url),
-            encrypted_key: secret.encrypted,
-            key_hint: secret.hint,
-            models: models,
-            checked: checked,
-            version: new_version(),
-        })
-        .await?;
-
-        let mut user = User::find_or_fail(user.id).await?;
-
-        if let (None, Some(model)) = (user.model_connection_id, first_model) {
-            update!(user {
-                model_connection_id: Some(connection.id),
-                model_name: Some(model),
+    login
+        .transaction(async || {
+            let connection = create!(ModelConnection {
+                user: user,
+                provider: access.provider,
+                address: access.address.map(|address| address.url),
+                encrypted_key: secret.encrypted,
+                key_hint: secret.hint,
+                models: models,
+                checked: checked,
+                version: new_version(),
             })
             .await?;
-        }
 
-        Ok(connection)
-    })
-    .await
+            let mut user = User::find_or_fail(user.id).await?;
+
+            if let (None, Some(model)) = (user.model_connection_id, first_model) {
+                update!(user {
+                    model_connection_id: Some(connection.id),
+                    model_name: Some(model),
+                })
+                .await?;
+            }
+
+            Ok(connection)
+        })
+        .await
 }
 
 /// Use a new key or address. Returns false if someone else changed the connection in the meantime,
 /// because the key that was kept might belong to an address that's gone.
-pub async fn replace(connection: &ModelConnection, connected: Connected) -> laravel::Result<bool> {
+pub async fn replace(connection: &ModelConnection, login: &Login, connected: Connected) -> laravel::Result<bool> {
     let Connected { access, models } = connected;
     let secret = Secret::of(&access)?;
     let address = access.address.map(|address| address.url);
@@ -229,16 +235,20 @@ pub async fn replace(connection: &ModelConnection, connected: Connected) -> lara
     };
 
     // Every column each time, so a key can't end up beside another edit's address...
-    let updated = ModelConnection::query()
-        .filter(ModelConnection::id.eq(connection.id))
-        .filter(ModelConnection::version.eq(&connection.version))
-        .update()
-        .address(address)
-        .encrypted_key(secret.encrypted)
-        .key_hint(secret.hint)
-        .models(models.unwrap_or(kept))
-        .checked(checked)
-        .version(new_version())
+    let updated = login
+        .transaction(async || {
+            ModelConnection::query()
+                .filter(ModelConnection::id.eq(connection.id))
+                .filter(ModelConnection::version.eq(&connection.version))
+                .update()
+                .address(address)
+                .encrypted_key(secret.encrypted)
+                .key_hint(secret.hint)
+                .models(models.unwrap_or(kept))
+                .checked(checked)
+                .version(new_version())
+                .await
+        })
         .await?;
 
     Ok(updated == 1)
@@ -313,6 +323,13 @@ async fn forget(connection: ModelConnection) -> laravel::Result<()> {
             .update()
             .model_connection_id(None::<u64>)
             .model_name(None::<String>)
+            .await?;
+
+        // The model stays, so they hear that it's gone instead of someone else listening...
+        VoiceChoice::query()
+            .filter(VoiceChoice::listen_connection_id.eq(connection.id))
+            .update()
+            .listen_connection_id(None::<u64>)
             .await?;
 
         connection.delete().await

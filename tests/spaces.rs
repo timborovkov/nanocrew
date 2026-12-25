@@ -1,11 +1,12 @@
 use std::time::Duration;
 
+use app::actions::marks::Mark;
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, group_chats, members, memories, spaces};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, GithubEvent, Group, Memory, Nano, NanoChoice, Notify, Role, Routine, Run, RunStatus, Space,
-    SpaceMember, User,
+    ApprovalMode, GithubEvent, Group, Memory, Nano, NanoChoice, Notify, Outcome, Role, Routine, Run, RunStatus, Space,
+    SpaceMember, Subagent, User,
 };
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
@@ -439,7 +440,10 @@ async fn spaces_can_come_after_newer_changes(app: Application) -> laravel::Resul
 #[laravel::test(app = with_a_database_with_groups)]
 async fn groups_move_to_where_their_nanos_are(app: Application) -> laravel::Result<()> {
     fill(&[include_str!("fixtures/before-spaces-groups.sql")]).await?;
-    let tables = ["groups", "seats", "group_messages", "exchanges", "helpers"];
+    db::query!("INSERT INTO approval_rules (user_id, kind, value, effect) VALUES (2, 'tool', 'split_off', 'block')")
+        .insert()
+        .await?;
+    let tables = ["groups", "seats", "group_messages", "exchanges"];
     let mut before = Vec::new();
 
     for table in tables {
@@ -464,7 +468,28 @@ async fn groups_move_to_where_their_nanos_are(app: Application) -> laravel::Resu
     }
 
     assert_eq!(after, before);
-    assert_eq!(before, [2, 4, 3, 1, 1]);
+    assert_eq!(before, [2, 4, 3, 1]);
+
+    // What a helper did is still there as a subagent's, and so is the rule about them...
+    let old = Subagent::find_or_fail(1).await?;
+    let run = Run::find_or_fail(20).await?;
+    assert_eq!(
+        (old.nano_id, old.user_id, old.run_id),
+        (run.nano_id, run.user_id, Some(20))
+    );
+    assert_eq!((old.call_id.as_str(), old.task.as_str()), ("call-1", "Look"));
+    assert_eq!(
+        (old.outcome, old.result.as_deref()),
+        (Some(Outcome::Done), Some("Found"))
+    );
+    let mark = old.mark.expect("a mark").0;
+    assert!(!mark.is_empty());
+    assert_eq!(mark, Mark::default().and_since(old.ended_at.expect("an end")));
+    let rules: Vec<String> = db::table("approval_rules")
+        .filter(col("user_id").eq(2))
+        .pluck("value")
+        .await?;
+    assert_eq!(rules, ["run_command", "start_subagent"]);
     assert_eq!(Nano::find_or_fail(8).await?.introduction_by, Some(5));
 
     let (ann, ben) = (User::find_or_fail(2).await?, User::find_or_fail(5).await?);
@@ -552,6 +577,8 @@ async fn move_into_spaces(app: &Application, chosen: &[Chosen]) -> laravel::Resu
         assert_eq!(nano.creator_id, user_id);
         assert_eq!([nano.name_by, nano.role_by, nano.job_by], [Some(user_id); 3]);
         assert_eq!((nano.name, nano.job), (name, job));
+        // By its name in the old database, and as it is since...
+        assert_eq!(nano.color, "#e0643c");
         assert_eq!(
             nano.space_id,
             spaces::of(&User::find_or_fail(user_id).await?).await?[0].id

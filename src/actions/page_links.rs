@@ -1,9 +1,9 @@
-use laravel::db;
 use laravel::model::update;
 
 use super::pages::{self, announce};
+use crate::actions::devices::Login;
 use crate::actions::spaces;
-use crate::models::{Block, Nano, Page, PagePicture, PageRevision};
+use crate::models::{Block, Nano, Page, PageKind, PagePicture, PageRevision};
 
 /// Where people with a link read a page. The key comes after it.
 pub const PATH: &str = "/p";
@@ -14,34 +14,37 @@ const KEY_CHARS: usize = 43;
 /// What someone with the link gets to see. There's never anything of a list in it.
 pub struct Shared {
     pub title: String,
+    pub kind: PageKind,
+    pub language: Option<String>,
     pub revision: PageRevision,
 }
 
 /// Let anyone with the link read a page. They see this revision until its owner shares another one, or
 /// always the newest one if its owner wants that. Only a person's request may call this, never a tool.
-pub async fn share(page: &Page, number: u32, follows: bool) -> laravel::Result<()> {
-    db::transaction(async |_tx| {
-        let mut page = Page::find(page.id).await?.ok_or_else(|| laravel::abort(404))?;
+pub async fn share(page: &Page, login: &Login, number: u32, follows: bool) -> laravel::Result<()> {
+    login
+        .transaction(async || {
+            let mut page = Page::find(page.id).await?.ok_or_else(|| laravel::abort(404))?;
 
-        pages::revision(&page, number)
-            .await?
-            .ok_or_else(|| laravel::abort_with(409, "That version is gone. Open the page again."))?;
+            pages::revision(&page, number)
+                .await?
+                .ok_or_else(|| laravel::abort_with(409, "That version is gone. Open the page again."))?;
 
-        // A link that was turned off never works again, so every time it's a new one...
-        let key = page
-            .share_key
-            .clone()
-            .unwrap_or_else(|| laravel::str::random(KEY_CHARS));
-        let title = (!follows).then(|| page.title.clone());
+            // A link that was turned off never works again, so every time it's a new one...
+            let key = page
+                .share_key
+                .clone()
+                .unwrap_or_else(|| laravel::str::random(KEY_CHARS));
+            let title = (!follows).then(|| page.title.clone());
 
-        update!(page {
-            share_key: Some(key),
-            shared_revision: (!follows).then_some(number),
-            shared_title: title,
+            update!(page {
+                share_key: Some(key),
+                shared_revision: (!follows).then_some(number),
+                shared_title: title,
+            })
+            .await
         })
-        .await
-    })
-    .await?;
+        .await?;
 
     announce(page).await
 }
@@ -97,6 +100,8 @@ pub async fn open(key: &str) -> laravel::Result<Shared> {
         .dedup_by(|one, other| *one == Block::Private && *other == Block::Private);
 
     Ok(Shared {
+        kind: page.kind,
+        language: page.language,
         title: page.shared_title.unwrap_or(page.title),
         revision,
     })

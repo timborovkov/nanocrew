@@ -3,11 +3,11 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{chatgpt, chats};
-use app::models::{ModelConnection, Nano, User};
+use app::models::{Device, ModelConnection, Nano, User};
 use app::services::runner::Runner;
 use laravel::http::client;
 use laravel::http::client::reqwest::Url;
-use laravel::model::update;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -409,7 +409,7 @@ async fn a_nano_works_on_the_plan(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn nanos_and_helpers_work_together_on_the_plan(app: Application) -> laravel::Result<()> {
+async fn nanos_and_subagents_work_together_on_the_plan(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     signed_in(&app, &user, 3600).await?;
     let (pip, scout) = (crew_of(&user).await?, crew_of(&user).await?);
@@ -423,11 +423,7 @@ async fn nanos_and_helpers_work_together_on_the_plan(app: Application) -> larave
         .with(
             "api.openai.com/v1/responses",
             client::sequence()
-                .push(call(
-                    "one",
-                    "split_off",
-                    json!({ "parts": [{ "name": "a", "task": "Add it up." }] }),
-                ))
+                // The subagent, and then Pip with its report...
                 .push(says(&[text("Added up.")]))
                 .push(call(
                     "two",
@@ -441,10 +437,10 @@ async fn nanos_and_helpers_work_together_on_the_plan(app: Application) -> larave
         )
         .prevent_stray_requests();
 
-    assert_eq!(send(&app, &user, &pip).await?, None);
+    app::testing::hand_off(&pip, "a", "Add it up.").await?;
 
     for _ in 0..500 {
-        if http.sent().len() == 6 {
+        if http.sent().len() == 5 {
             break;
         }
 
@@ -452,7 +448,7 @@ async fn nanos_and_helpers_work_together_on_the_plan(app: Application) -> larave
     }
 
     let sent: Vec<Value> = http.sent().iter().map(client::Request::data).collect();
-    assert_eq!(sent.len(), 6);
+    assert_eq!(sent.len(), 5);
 
     for request in &sent {
         assert_eq!(
@@ -472,10 +468,10 @@ async fn nanos_and_helpers_work_together_on_the_plan(app: Application) -> larave
         let tools = request["tools"][0]["tools"].as_array().expect("the tools");
         tools.iter().any(|tool| tool["name"] == name)
     };
-    assert!(offers(&sent[0], "split_off") && offers(&sent[0], "ask_nano"));
-    assert!(!offers(&sent[1], "split_off") && !offers(&sent[1], "ask_nano"));
-    assert!(sent[2]["input"].to_string().contains("Added up."));
-    assert!(sent[5]["input"].to_string().contains("Fine."));
+    assert!(!offers(&sent[0], "start_subagent") && !offers(&sent[0], "ask_nano"));
+    assert!(offers(&sent[1], "start_subagent") && offers(&sent[1], "ask_nano"));
+    assert!(sent[1]["input"].to_string().contains("Added up."));
+    assert!(sent[4]["input"].to_string().contains("Fine."));
 
     Ok(())
 }
@@ -649,6 +645,49 @@ async fn a_refused_token_is_renewed_once(app: Application) -> laravel::Result<()
 
     assert!(error.contains("Sign in again"), "{error}");
     assert!(!ModelConnection::find_or_fail(connection.id).await?.checked);
+
+    Ok(())
+}
+
+/// Whoever was logged out since may have begun it, with an account of their own.
+#[laravel::test]
+async fn only_the_login_that_began_a_sign_in_ends_it(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let mut devices = Vec::new();
+
+    for name in ["here", "there"] {
+        let device = create!(Device {
+            user_id: user.id,
+            token_hash: name,
+            user_agent: name,
+            remember_hash: None,
+            last_seen_at: laravel::now().timestamp(),
+        })
+        .await?;
+        devices.push(json!({ "device": device.id }));
+    }
+
+    let begun = app
+        .get("/settings/chatgpt/sign-in")
+        .header("host", "localhost:8000")
+        .acting_as(&user)
+        .with_session(devices[1].clone())
+        .await;
+    let started = Started {
+        asked: Url::parse(begun.header("location").expect("a redirect"))?,
+    };
+    let http = openai(tokens(&started.id_token("me"), "1", 3600));
+
+    for (device, saved) in [(&devices[0], 0), (&devices[1], 1)] {
+        app.get(started.answer())
+            .header("host", "localhost:8000")
+            .acting_as(&user)
+            .with_session(device.clone())
+            .await
+            .assert_redirect();
+        assert_eq!(ModelConnection::query().count().await?, saved);
+        assert_eq!(http.sent().is_empty(), saved == 0);
+    }
 
     Ok(())
 }

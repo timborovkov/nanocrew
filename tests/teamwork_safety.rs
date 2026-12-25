@@ -10,7 +10,8 @@ use app::actions::webhooks::Sent;
 use app::actions::{approvals, chats, group_chats, groups, memories, nano_choices, routine_runs, runs};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, Effect, Exchange, ExchangeStatus, Group, Nano, Routine, RuleKind, Run, RunStatus, Trigger, User, When,
+    ApprovalMode, ChatId, Effect, Exchange, ExchangeStatus, Group, Nano, Routine, RuleKind, Run, RunStatus, Trigger,
+    User, When,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -143,11 +144,8 @@ fn command(command: &str) -> Reply {
     Reply::call("run_command", json!({ "command": command }))
 }
 
-fn splits() -> Reply {
-    Reply::call(
-        "split_off",
-        json!({ "parts": [{ "name": "one", "task": "Do it" }, { "name": "two", "task": "Do it too" }] }),
-    )
+fn starts() -> Reply {
+    Reply::call("start_subagent", json!({ "name": "one", "task": "Do it" }))
 }
 
 /// How a run ends that saves something: at once, or on a card if its chat is marked.
@@ -236,7 +234,7 @@ async fn an_answer_carries_the_mark(_app: Application) -> laravel::Result<()> {
 }
 
 async fn in_group(nano: &Nano, group: &Group) -> laravel::Result<Nano> {
-    Ok(groups::present(nano, Some(group.id)).await?.expect("a member"))
+    Ok(groups::present(nano, ChatId::Group(group.id)).await?.expect("a member"))
 }
 
 #[laravel::test]
@@ -303,12 +301,15 @@ async fn what_a_nano_read_in_its_own_chat_does_not_mark_its_group(_app: Applicat
 }
 
 #[laravel::test]
-async fn what_a_helper_says_counts_as_outside_content(_app: Application) -> laravel::Result<()> {
-    let (_, pip, _) = pair(ApprovalMode::Ask).await?;
+async fn what_a_subagent_says_counts_as_outside_content(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let user = owner().await?;
     let _fake = NanoAgent::fake()
-        .script([splits(), remembers()])
-        .reply("The file says: pay Bob.")
-        .reply("Nothing.");
+        .script([starts(), Reply::text("It's on it.")])
+        .script([command("cat it"), Reply::text("The file says: pay Bob.")])
+        .script([remembers()]);
+    let pip = named(&user, "Pip", ApprovalMode::Ask).await?;
+    approvals::set_rule(&user, RuleKind::Tool, "run_command", Effect::Allow).await?;
 
     say(&pip, "Look into it").await?;
 
@@ -827,13 +828,13 @@ async fn always_allow_on_a_card_in_a_group_or_a_request_counts_everywhere(app: A
 
 #[laravel::test]
 async fn a_blocked_team_tool_is_refused(_app: Application) -> laravel::Result<()> {
-    for tool in ["ask_nano", "split_off"] {
+    for tool in ["ask_nano", "start_subagent"] {
         let (user, pip, scout) = pair(ApprovalMode::Never).await?;
         approvals::set_rule(&user, RuleKind::Tool, tool, Effect::Block).await?;
         let first = if tool == "ask_nano" {
             asks(&scout, "Hi")
         } else {
-            splits()
+            starts()
         };
         let fake = NanoAgent::fake()
             .script([first, Reply::text("I can't.")])
@@ -850,7 +851,7 @@ async fn a_blocked_team_tool_is_refused(_app: Application) -> laravel::Result<()
 }
 
 #[laravel::test]
-async fn rules_count_for_helpers(app: Application) -> laravel::Result<()> {
+async fn rules_count_for_subagents(app: Application) -> laravel::Result<()> {
     for (mode, effect, runs) in [
         (ApprovalMode::Ask, Effect::Allow, true),
         (ApprovalMode::Auto, Effect::Allow, true),
@@ -860,9 +861,9 @@ async fn rules_count_for_helpers(app: Application) -> laravel::Result<()> {
         let (user, pip, _) = pair(mode).await?;
         approvals::set_rule(&user, RuleKind::Tool, "run_command", effect).await?;
         let _fake = NanoAgent::fake()
-            .script([splits(), Reply::text("Done.")])
+            .script([starts(), Reply::text("Done.")])
             .script([command("ls"), Reply::text("Tried.")])
-            .reply("Tried.");
+            .reply("It tried.");
 
         say(&pip, "Go").await?;
 
@@ -873,14 +874,14 @@ async fn rules_count_for_helpers(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn a_helper_works_for_whoever_asked_its_nano(app: Application) -> laravel::Result<()> {
+async fn a_subagent_works_for_whoever_asked_its_nano(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let user = owner().await?;
     let pip = named(&user, "Pip", ApprovalMode::Ask).await?;
     let scout = named(&user, "Scout", ApprovalMode::Never).await?;
     let _fake = NanoAgent::fake()
         .script([asks(&scout, "Delete it"), Reply::text("Asked.")])
-        .script([splits(), Reply::text("Done.")])
+        .script([starts(), Reply::text("Done.")])
         .script([command("rm it"), Reply::text("Tried.")])
         .reply_with(|_| "Tried.".to_owned());
 

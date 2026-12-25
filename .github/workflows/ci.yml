@@ -13,10 +13,10 @@ concurrency:
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-    rust:
-        name: Rust
+    lint:
+        name: Rust lint
         runs-on: ubuntu-latest
-        timeout-minutes: 30
+        timeout-minutes: 15
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
@@ -39,19 +39,89 @@ jobs:
             - name: Lint
               run: cargo clippy --locked --all-targets -- -D warnings
 
-            - name: Build the computer image
+    # The files in tests/ are dealt out, so a new one is in a part by itself.
+    tests:
+        name: Rust tests, ${{ matrix.part }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        strategy:
+            fail-fast: false
+            matrix:
+                part: [sandbox, 1, 2, 3]
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            PART: ${{ matrix.part }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Install Rust
+              run: rustup toolchain install
+
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  cache-on-failure: true
+                  shared-key: tests
+                  save-if: ${{ matrix.part == 1 }}
+
+            - name: Pick the tests
               run: |
-                  docker build --tag nanocrew-computer docker/computer
-                  docker build --target desktop --tag nanocrew-desktop docker/computer
+                  if [[ "$PART" == sandbox ]]; then
+                      targets=(--test sandbox)
+                  else
+                      targets=()
+                      n=0
+                      for file in tests/*.rs; do
+                          name=$(basename "$file" .rs)
+                          [[ "$name" == sandbox ]] && continue
+                          if (( n % 3 == PART - 1 )); then targets+=(--test "$name"); fi
+                          n=$((n + 1))
+                      done
+                      if [[ "$PART" == 1 ]]; then targets+=(--lib --bins); fi
+                  fi
+                  echo "TARGETS=${targets[*]}" | tee -a "$GITHUB_ENV"
+
+            - name: Build the computer image and the tests
+              run: |
+                  images() {
+                      docker build --tag nanocrew-computer docker/computer &&
+                          docker build --target desktop --tag nanocrew-desktop docker/computer
+                  }
+                  images > images.log 2>&1 &
+                  cargo test --locked --no-run $TARGETS
+                  wait $! || { cat images.log; exit 1; }
 
             # Includes the ignored tests, which run real containers.
             - name: Test
-              run: cargo test --locked --no-fail-fast -- --include-ignored
+              run: cargo test --locked --no-fail-fast $TARGETS -- --include-ignored
 
             - name: Test the image with a desktop as a computer
+              if: matrix.part == 'sandbox'
               env:
                   TEST_COMPUTER_IMAGE: nanocrew-desktop
-              run: cargo test --locked --no-fail-fast --test sandbox -- --include-ignored
+              run: cargo test --locked --no-fail-fast $TARGETS -- --include-ignored
+
+            - name: Test the examples in the documentation
+              if: matrix.part == 1
+              run: cargo test --locked --doc
+
+    # The one name that main and a release ask for. It passes only if all of the above did.
+    rust:
+        name: Rust
+        needs: [lint, tests]
+        if: always()
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            - name: Check that all of it passed
+              env:
+                  LINT: ${{ needs.lint.result }}
+                  TESTS: ${{ needs.tests.result }}
+              run: |
+                  echo "Lint: $LINT, tests: $TESTS"
+                  [[ "$LINT" == success && "$TESTS" == success ]]
 
     frontend:
         name: Frontend

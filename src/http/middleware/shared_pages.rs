@@ -46,10 +46,11 @@ pub async fn guard_shared_pages(request: Request, next: Next) -> Response {
 
 fn policy(nonce: &str) -> String {
     // The components set styles on elements, which has no nonce. Styles can't load anything from
-    // elsewhere here, because of the rest...
+    // elsewhere here, because of the rest. A drawing is an image with the drawing in its address, and
+    // browsers run nothing in one and load nothing for it...
     format!(
         "default-src 'none'; script-src 'nonce-{nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; \
-         img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
+         img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
          frame-ancestors 'none'"
     )
 }

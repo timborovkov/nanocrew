@@ -1,18 +1,13 @@
 use std::time::Duration;
 
-use app::actions::approvals::Gate;
 use app::actions::delegation::{MAX_ASKS, MAX_DEPTH};
-use app::actions::helpers::{self, MAX_PER_REQUEST, Part};
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, group_chats, groups, nano_choices, runs};
 use app::ai::NanoAgent;
-use app::models::{
-    ApprovalMode, Exchange, ExchangeStatus, Helper, HelperStatus, Nano, Run, RunStatus, Skill, Trigger, User,
-};
+use app::models::{ApprovalMode, Exchange, ExchangeStatus, Nano, Run, RunStatus, Skill, Trigger, User};
 use app::services::runner::Runner;
-use app::services::sandbox::{Browser, Sandbox};
+use app::services::sandbox::Sandbox;
 use app::testing::{owner, space_of};
-use futures_util::future::join_all;
 use laravel::ai::{Agent, Reply};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -566,104 +561,6 @@ async fn work_for_a_nano_that_went_away_ends(app: Application) -> laravel::Resul
     Ok(())
 }
 
-fn splits(names: &[&str]) -> Reply {
-    let parts: Vec<_> = names
-        .iter()
-        .map(|name| json!({ "name": name, "task": format!("Do {name}") }))
-        .collect();
-
-    Reply::call("split_off", json!({ "parts": parts }))
-}
-
-#[laravel::test]
-async fn helpers_do_parts_and_report_back(_app: Application) -> laravel::Result<()> {
-    let (_, pip, _) = pair().await?;
-    let fake = NanoAgent::fake()
-        .script([splits(&["one", "two"]), Reply::text("Both done.")])
-        .reply_with(|prompt| format!("Did it: {}", prompt.text))
-        .prevent_stray_prompts();
-
-    runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Do both").await?;
-    settle().await?;
-
-    let chat = chat(&pip).await?;
-    assert_eq!(chat["helpers"][0]["status"], "done");
-    assert_eq!(chat["helpers"][1]["result"], "Did it: Do two");
-    assert_eq!(chat["helpers"][1]["call_id"], chat["entries"][1]["id"]);
-    assert_eq!(chat["entries"].as_array().map(Vec::len), Some(3));
-
-    // They start from nothing...
-    assert_eq!(fake.recorded()[1].messages.len(), 1);
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_helper_never_does_what_its_nano_would_ask_for(app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
-
-    for trusted in [false, true] {
-        let pip = named(&user, "Pip", trusted).await?;
-        let sandbox = app.swap(Sandbox::fake());
-        let _fake = NanoAgent::fake()
-            .script([splits(&["one"]), Reply::text("Done.")])
-            .script([runs_ls(), Reply::text("Tried.")])
-            .prevent_stray_prompts();
-
-        runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Go").await?;
-        settle().await?;
-
-        assert_eq!(sandbox.commands().len(), usize::from(trusted));
-        assert_eq!(chat(&pip).await?["cards"], json!([]));
-    }
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn too_many_helpers_are_refused(_app: Application) -> laravel::Result<()> {
-    let (_, pip, _) = pair().await?;
-    let _fake = NanoAgent::fake()
-        .script([splits(&["1", "2", "3", "4", "5"]), Reply::text("Too many.")])
-        .prevent_stray_prompts();
-
-    runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Go").await?;
-    settle().await?;
-
-    assert_eq!(Helper::query().count().await?, 0);
-    assert_eq!(chat(&pip).await?["entries"][1]["failed"], true);
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn helpers_end_with_their_nano(app: Application) -> laravel::Result<()> {
-    let (user, pip, _) = pair().await?;
-    let _sandbox = app.swap(Sandbox::fake_that_never_finishes());
-    let _fake = NanoAgent::fake()
-        .script([splits(&["one", "two"])])
-        .script([runs_ls()])
-        .script([runs_ls()])
-        .prevent_stray_prompts();
-
-    runs::enqueue(&pip, owner(&pip).await?, Trigger::Message, "Go").await?;
-
-    while Helper::query().count().await? < 2 {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-
-    app.post(format!("/nanos/{}/stop", pip.id))
-        .acting_as(&user)
-        .await
-        .assert_redirect();
-    settle().await?;
-
-    let helpers = Helper::query().get().await?;
-    assert!(helpers.iter().all(|helper| helper.status == HelperStatus::Stopped));
-
-    Ok(())
-}
-
 #[laravel::test]
 async fn a_restart_leaves_nobody_waiting(app: Application) -> laravel::Result<()> {
     let (_, pip, scout) = pair().await?;
@@ -689,94 +586,14 @@ async fn a_restart_leaves_nobody_waiting(app: Application) -> laravel::Result<()
         answer: None::<String>
     })
     .await?;
-    let helper = create!(Helper {
-        run_id: work.id,
-        call_id: "call",
-        name: "One",
-        task: "Do one",
-        status: HelperStatus::Running,
-    })
-    .await?;
 
     let fake = NanoAgent::fake().reply("Scout broke off.").prevent_stray_prompts();
     app.tick("recover-runs").await?;
     settle().await?;
 
     assert_eq!(statuses().await?, [ExchangeStatus::Failed]);
-    assert_eq!(Helper::find_or_fail(helper.id).await?.status, HelperStatus::Failed);
     assert_eq!(last_text(&pip).await?, "Scout broke off.");
     fake.assert_prompted_times(1);
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn helpers_of_a_nano_archived_after_a_restart_end(app: Application) -> laravel::Result<()> {
-    let (user, pip, _) = pair().await?;
-    let work = create!(Run {
-        nano: &pip,
-        user_id: pip.creator_id,
-        trigger: Trigger::Message,
-        status: RunStatus::Running,
-        prompt: "Go",
-        prompt_saved: true,
-        chain: "one",
-        attempts: 1,
-    })
-    .await?;
-    let helper = create!(Helper {
-        run_id: work.id,
-        call_id: "call",
-        name: "One",
-        task: "Do one",
-        status: HelperStatus::Running,
-    })
-    .await?;
-
-    app.post(format!("/nanos/{}/archive", pip.id))
-        .acting_as(&user)
-        .await
-        .assert_redirect();
-
-    assert_eq!(Helper::find_or_fail(helper.id).await?.status, HelperStatus::Stopped);
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_group_shares_one_supply_of_helpers(_app: Application) -> laravel::Result<()> {
-    let user = User::factory().create().await?;
-    let mut nanos = Vec::new();
-
-    for number in 0..10 {
-        nanos.push(named(&user, &format!("Nano {number}"), true).await?);
-    }
-
-    let _fake = NanoAgent::fake().reply_with(|_| "Did it.".to_owned());
-    let work = nanos.iter().map(|nano| async move {
-        let run = create!(Run {
-            nano: nano,
-            user_id: nano.creator_id,
-            trigger: Trigger::Group,
-            status: RunStatus::Running,
-            prompt: "Split it",
-            prompt_saved: true,
-            chain: "one",
-            attempts: 1,
-        })
-        .await?;
-        let agent = NanoAgent::new(nano.clone(), Gate::new(owner(nano).await?), Browser::Offline);
-        let parts = (0..4).map(|number| Part {
-            name: format!("Part {number}"),
-            task: "Do it".to_owned(),
-        });
-
-        helpers::split(&agent, &run, "call", parts.collect()).await
-    });
-    let refused = join_all(work).await.into_iter().filter(Result::is_err).count();
-
-    assert_eq!(refused, 4);
-    assert_eq!(Helper::query().count().await?, MAX_PER_REQUEST);
 
     Ok(())
 }

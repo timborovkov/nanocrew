@@ -2,6 +2,7 @@
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
 import type { ComponentProps } from 'react';
 
+import { DialogBack } from '@/components/BackCloses';
 import { cn } from '@/lib/utils';
 
 function Popover({ ...props }: PopoverPrimitive.Root.Props) {
@@ -18,6 +19,7 @@ function PopoverContent({
     alignOffset = 0,
     side = 'bottom',
     sideOffset = 4,
+    children,
     ...props
 }: PopoverPrimitive.Popup.Props &
     Pick<PopoverPrimitive.Positioner.Props, 'align' | 'alignOffset' | 'side' | 'sideOffset'>) {
@@ -37,7 +39,10 @@ function PopoverContent({
                         className,
                     )}
                     {...props}
-                />
+                >
+                    <DialogBack />
+                    {children}
+                </PopoverPrimitive.Popup>
             </PopoverPrimitive.Positioner>
         </PopoverPrimitive.Portal>
     );

@@ -1,14 +1,19 @@
 use std::time::Duration;
 
-use app::actions::{approvals, computers, members};
-use app::http::handlers::screens::{Purpose, attend, limited};
-use app::models::{Effect, Nano, Place, RuleKind, Run, RunStatus, Screenshot, SpaceMember, Trigger, User};
+use app::actions::nanos::open_conversation;
+use app::actions::{approvals, computers, members, nano_choices, runs};
+use app::ai::NanoAgent;
+use app::http::handlers::screens::{Purpose, Viewer, attend, limited};
+use app::models::{
+    ApprovalMode, Effect, Nano, Place, RuleKind, Run, RunStatus, Screenshot, SpaceMember, Subagent, Trigger, User,
+};
 use app::services::runner::Runner;
 use app::services::sandbox::{Desktop, Sandbox, ScreenOf};
 use app::testing::{join, space_of};
 use axum::Router;
 use axum::extract::ws::{WebSocket, WebSocketUpgrade};
 use axum::routing::any;
+use laravel::ai::{Agent, Reply};
 use laravel::model::create;
 use laravel::task;
 use laravel::testing::prelude::*;
@@ -16,6 +21,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
+
+/// Someone whose login isn't on any device.
+fn by(user: &User) -> Viewer<'_> {
+    Viewer { user, device_id: None }
+}
 
 /// What a browser sends to open the screen, except for what each test is about.
 async fn open(app: &Application, user: &User, nano: &Nano, origin: Option<&str>) -> laravel::testing::TestResponse {
@@ -173,7 +183,7 @@ async fn show_as(
     let (person, nano) = (person.clone(), nano.clone());
     let (mut socket, page) = connection(purpose.control).await;
     let shown = task::spawn(async move {
-        let ended = attend(&mut socket, &person, &nano, &runner, &sandbox, &purpose).await;
+        let ended = attend(&mut socket, by(&person), &nano, &runner, &sandbox, &purpose).await;
 
         ended.err().map(|error| error.to_string())
     });
@@ -303,7 +313,7 @@ async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Applicat
 
         // The fake has no screen, so that's as far as it gets...
         assert!(
-            attend(&mut socket, &user, &nano, &runner, &sandbox, &purpose(control))
+            attend(&mut socket, by(&user), &nano, &runner, &sandbox, &purpose(control))
                 .await
                 .is_err()
         );
@@ -360,7 +370,7 @@ async fn a_watcher_who_sends_a_lot_at_once_is_cut_off(app: Application) -> larav
     page.write_all(&framed(BINARY, START)).await?;
     page.write_all(&framed(BINARY, &ASK.repeat(2_048))).await?;
     let watching = purpose(false);
-    let attended = attend(&mut socket, &user, &nano, &runner, &sandbox, &watching);
+    let attended = attend(&mut socket, by(&user), &nano, &runner, &sandbox, &watching);
     let ended = timeout(SOON, attended).await;
 
     assert!(ended.expect("it ends").is_ok());
@@ -378,7 +388,7 @@ async fn with_an_older_image_everyone_is_told_before_they_take_control(app: Appl
 
     for person in [ann, ben] {
         let (mut socket, mut page) = connection(true).await;
-        let told = attend(&mut socket, &person, &nano, &runner, &sandbox, &purpose(true)).await?;
+        let told = attend(&mut socket, by(&person), &nano, &runner, &sandbox, &purpose(true)).await?;
         assert_eq!(told, 4002);
         until_free(&runner, &nano).await;
 
@@ -388,10 +398,92 @@ async fn with_an_older_image_everyone_is_told_before_they_take_control(app: Appl
             ..purpose(true)
         };
         page.write_all(&framed(CLOSE, &[])).await?;
-        let ended = attend(&mut socket, &person, &nano, &runner, &sandbox, &agreed).await?;
+        let ended = attend(&mut socket, by(&person), &nano, &runner, &sandbox, &agreed).await?;
         assert_eq!(ended, 1000);
         until_free(&runner, &nano).await;
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn control_waits_for_subagents_only_where_they_reach_the_browser(app: Application) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+    let sandbox = app.swap(Sandbox::fake_that_never_finishes());
+    sandbox.add_screen();
+    let (ann, _, nano) = shared(&sandbox).await?;
+    open_conversation(&nano).await?;
+    nano_choices::set_mode(&nano, &ann, Some(ApprovalMode::Never)).await?;
+    let subagent = create!(Subagent {
+        nano_id: nano.id,
+        user_id: ann.id,
+        conversation_id: nano.conversation_id.as_str(),
+        name: "Research",
+    })
+    .await?;
+    let run = create!(Run {
+        nano: &nano,
+        user_id: ann.id,
+        subagent_id: subagent.id,
+        trigger: Trigger::Recovery,
+        status: RunStatus::Queued,
+        prompt: "Look around",
+        prompt_saved: false,
+        attempts: 0_u32,
+    })
+    .await?;
+    let _fake = NanoAgent::fake()
+        .script([Reply::call("run_command", json!({ "command": "ls" }))])
+        .prevent_stray_prompts();
+    runs::start(&nano).await?;
+    timeout(Duration::from_secs(30), async {
+        while sandbox.commands().is_empty() {
+            task::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("its command");
+
+    // The nano itself looks for something to do now and then...
+    let nano_is_free = async || {
+        timeout(Duration::from_secs(30), async {
+            while runner.reserve_nano(nano.id).is_none() {
+                task::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a free nano");
+    };
+    let agreed = Purpose {
+        exposed: true,
+        ..purpose(true)
+    };
+    let (mut socket, mut page) = connection(true).await;
+    page.write_all(&framed(CLOSE, &[])).await?;
+    nano_is_free().await;
+    assert_eq!(
+        attend(&mut socket, by(&ann), &nano, &runner, &sandbox, &purpose(true)).await?,
+        1000
+    );
+
+    // With an older image, a command could move the browser while its owner uses it...
+    sandbox.expose_browser();
+    let (mut socket, _page) = connection(true).await;
+    nano_is_free().await;
+    let refused = attend(&mut socket, by(&ann), &nano, &runner, &sandbox, &agreed)
+        .await
+        .expect_err("its subagent is at work")
+        .to_string();
+    assert!(refused.contains("subagents"), "{refused}");
+
+    runner.stop(nano.id, run.id);
+    until_free(&runner, &nano).await;
+    let (mut socket, mut page) = connection(true).await;
+    page.write_all(&framed(CLOSE, &[])).await?;
+    assert_eq!(
+        attend(&mut socket, by(&ann), &nano, &runner, &sandbox, &agreed).await?,
+        1000
+    );
 
     Ok(())
 }
@@ -414,7 +506,7 @@ async fn only_someone_in_control_can_type(app: Application) -> laravel::Result<(
                 page.write_all(&framed(BINARY, message)).await?;
             }
             page.write_all(&framed(CLOSE, &[])).await?;
-            attend(&mut socket, &person, &nano, &runner, &sandbox, &purpose(control)).await?;
+            attend(&mut socket, by(&person), &nano, &runner, &sandbox, &purpose(control)).await?;
 
             assert_eq!(typed(&sandbox, expected.len()).await, expected);
         }
@@ -439,7 +531,7 @@ async fn a_watcher_never_keeps_a_computer_awake_that_the_nano_left(app: Applicat
     };
 
     let watching = purpose(false);
-    let attended = attend(&mut socket, &user, &nano, &runner, &sandbox, &watching);
+    let attended = attend(&mut socket, by(&user), &nano, &runner, &sandbox, &watching);
     let ended = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         tokio::join!(attended, moving).0
     })
@@ -448,7 +540,7 @@ async fn a_watcher_never_keeps_a_computer_awake_that_the_nano_left(app: Applicat
     assert!(ended.expect("it ends").is_ok());
     // In the new place it's asleep, and watching doesn't wake it...
     assert!(
-        attend(&mut socket, &user, &nano, &runner, &sandbox, &purpose(false))
+        attend(&mut socket, by(&user), &nano, &runner, &sandbox, &purpose(false))
             .await
             .is_err()
     );
@@ -470,7 +562,7 @@ async fn a_connection_that_a_program_ends_ends_control_too(app: Application) -> 
     for control in [true, false] {
         let (mut socket, mut page) = connection(control).await;
         let purpose = desktop(control);
-        let using = attend(&mut socket, &ann, &nano, &runner, &sandbox, &purpose);
+        let using = attend(&mut socket, by(&ann), &nano, &runner, &sandbox, &purpose);
         let dropping = async {
             sees_the_screen(&mut page).await;
             sandbox.drop_screen();
@@ -493,7 +585,7 @@ async fn a_connection_that_a_program_ends_ends_control_too(app: Application) -> 
     // Nor when nobody says whether it's on...
     let (mut socket, mut page) = connection(true).await;
     let purpose = desktop(true);
-    let using = attend(&mut socket, &ann, &nano, &runner, &sandbox, &purpose);
+    let using = attend(&mut socket, by(&ann), &nano, &runner, &sandbox, &purpose);
     let dropping = async {
         sees_the_screen(&mut page).await;
         sandbox.hang();
@@ -516,7 +608,7 @@ async fn only_someone_who_uses_the_desktop_opens_it(app: Application) -> laravel
     let looks = async |person: &User| {
         let (mut socket, mut page) = connection(false).await;
         page.write_all(&framed(CLOSE, &[])).await?;
-        attend(&mut socket, person, &nano, &runner, &sandbox, &desktop(false)).await
+        attend(&mut socket, by(person), &nano, &runner, &sandbox, &desktop(false)).await
     };
 
     assert_eq!(looks(&ann).await?, NOT_OPEN);
@@ -601,7 +693,7 @@ async fn only_the_desktop_draws_the_pointer_itself(app: Application) -> laravel:
             page.write_all(&framed(BINARY, message)).await?;
         }
         page.write_all(&framed(CLOSE, &[])).await?;
-        attend(&mut socket, &ann, &nano, &runner, &sandbox, &purpose).await?;
+        attend(&mut socket, by(&ann), &nano, &runner, &sandbox, &purpose).await?;
 
         let expected = [START, expected].concat();
         assert_eq!(typed(&sandbox, expected.len()).await, expected);
@@ -628,7 +720,7 @@ async fn only_someone_in_control_can_type_on_the_desktop(app: Application) -> la
             page.write_all(&framed(BINARY, message)).await?;
         }
         page.write_all(&framed(CLOSE, &[])).await?;
-        attend(&mut socket, &ann, &nano, &runner, &sandbox, &desktop(control)).await?;
+        attend(&mut socket, by(&ann), &nano, &runner, &sandbox, &desktop(control)).await?;
         until_free(&runner, &nano).await;
 
         expected.extend(passed);

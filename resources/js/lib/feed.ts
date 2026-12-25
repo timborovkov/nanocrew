@@ -2,24 +2,27 @@ import type { ReloadOptions } from '@inertiajs/core';
 import { router } from '@inertiajs/react';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
-import type { Draft, FeedEvent } from '@/lib/types';
+import { checkConnection } from '@/lib/online';
+import type { Draft, FeedEvent, Subagent } from '@/lib/types';
 
 const RELOAD_DELAY = 80;
 const RETRY_DELAY = 3000;
 
-/** What nanos are writing, by nano and chat. Replaced on every change, so React sees it. */
+/** What nanos and their subagents are writing, by who and where. Replaced on every change, so React sees it. */
 let drafts: ReadonlyMap<string, Draft> = new Map();
 const listeners = new Set<() => void>();
 
 /** What reloads the props that only some pages show, next to the ones that are always live. */
 const extras = new Set<Reloader>();
 
-/** Props that read lists. That can take a while, so they only load again when one of those changes. */
+/** Props that can take a while to read, so they only load again when what they show changes. */
 interface Watch {
     props: readonly string[];
     /** The lists they read. Without this, any. */
     lists?: readonly number[];
     page?: number;
+    /** The space whose tasks they read. */
+    tasks?: number;
 }
 
 const watches = new Set<Watch>();
@@ -43,7 +46,7 @@ function openFeed(): () => void {
         const event = JSON.parse(message.data) as FeedEvent;
 
         if (event.type === 'draft') {
-            drafts = new Map(drafts).set(draftKey(event.nano_id, event.group_id), event.draft);
+            drafts = new Map(drafts).set(draftKey(event), event.draft);
             notify();
 
             return;
@@ -65,11 +68,19 @@ function openFeed(): () => void {
             return;
         }
 
+        if (event.type === 'tasks_changed') {
+            [...watches]
+                .filter(({ tasks }) => tasks === event.space_id)
+                .forEach(({ props }) => live.request(props));
+
+            return;
+        }
+
         // Draft versions start over with the server, so old ones mean nothing now...
         if (event.type === 'connected') {
             drafts = new Map();
             notify();
-            readLists();
+            readWatched();
         }
 
         live.request(LIVE_PROPS);
@@ -80,6 +91,8 @@ function openFeed(): () => void {
         source = new EventSource('/feed');
         source.addEventListener('feed', receive);
         source.addEventListener('error', () => {
+            void checkConnection();
+
             // Browsers reconnect after a drop, but give up after an error response...
             if (source.readyState === EventSource.CLOSED) {
                 retry = setTimeout(connect, RETRY_DELAY);
@@ -91,7 +104,9 @@ function openFeed(): () => void {
     // Going back shows a page as it was then...
     const readAll = () => {
         live.request(LIVE_PROPS);
-        readLists();
+        // What was open beside the chat isn't on the screen yet, so nothing watches it...
+        live.request(BESIDE_CHAT);
+        readWatched();
     };
 
     window.addEventListener('popstate', readAll);
@@ -110,7 +125,7 @@ interface Reloader {
     stop: () => void;
 }
 
-function readLists(): void {
+function readWatched(): void {
     watches.forEach(({ props }) => live.request(props));
 }
 
@@ -211,6 +226,19 @@ export function useListProps(
     }, [props, ids, page]);
 }
 
+/** Load props that read the tasks of a space again once one of those changes. */
+export function useTaskProps(props: readonly string[], space: number): void {
+    useEffect(() => {
+        // No lists, or it would also load again for each of those...
+        const watch = { props, lists: [], tasks: space };
+        watches.add(watch);
+
+        return () => {
+            watches.delete(watch);
+        };
+    }, [props, space]);
+}
+
 /** Load a prop that only comes when it's asked for, and again once one of these lists changes. */
 export function useOptionalListProp(props: readonly string[], lists: readonly number[]): void {
     const isNeeded = lists.length > 0;
@@ -245,6 +273,8 @@ function notify(): void {
     listeners.forEach((listener) => listener());
 }
 
+const BESIDE_CHAT = ['artifact', 'views'];
+
 const LIVE_PROPS = [
     'space',
     'spaces',
@@ -265,6 +295,7 @@ const LIVE_PROPS = [
     'approvalRules',
     'group',
     'groupChat',
+    'subagent',
     'pages',
     'page',
     'shown',
@@ -277,6 +308,11 @@ const LIVE_PROPS = [
     'pushDevices',
     'thisDevice',
     'privateNotifications',
+    'passkeys',
+    'devices',
+    'currentDevice',
+    'hasPassword',
+    'sso',
     'connections',
     'nanoUsage',
     'plans',
@@ -292,15 +328,30 @@ function subscribe(listener: () => void): () => void {
     return () => listeners.delete(listener);
 }
 
-function draftKey(nanoId: number, groupId: number | null): string {
-    return `${nanoId}/${groupId ?? ''}`;
+interface Writer {
+    nano_id: number;
+    group_id: number | null;
+    subagent_id: number | null;
+}
+
+function draftKey({ nano_id: nano, group_id: group, subagent_id: subagent }: Writer): string {
+    return subagent === null ? `${nano}/${group ?? ''}` : `subagent/${subagent}`;
+}
+
+function useDraftOf(key: string): Draft | undefined {
+    const read = useCallback(() => drafts.get(key), [key]);
+
+    return useSyncExternalStore(subscribe, read, () => undefined);
 }
 
 /** What a nano is writing in its own chat right now, as streamed to this page. */
 export function useDraft(nanoId: number): Draft | undefined {
-    const read = useCallback(() => drafts.get(draftKey(nanoId, null)), [nanoId]);
+    return useDraftOf(draftKey({ nano_id: nanoId, group_id: null, subagent_id: null }));
+}
 
-    return useSyncExternalStore(subscribe, read, () => undefined);
+/** The same for one subagent. */
+export function useSubagentDraft({ id, nano_id: nanoId }: Pick<Subagent, 'id' | 'nano_id'>) {
+    return useDraftOf(draftKey({ nano_id: nanoId, group_id: null, subagent_id: id }));
 }
 
 /** The same for everyone in a group. Returns a function that finds one nano's draft. */
@@ -311,5 +362,6 @@ export function useGroupDrafts(groupId: number): (nanoId: number) => Draft | und
         () => drafts,
     );
 
-    return (nanoId) => current.get(draftKey(nanoId, groupId));
+    return (nanoId) =>
+        current.get(draftKey({ nano_id: nanoId, group_id: groupId, subagent_id: null }));
 }

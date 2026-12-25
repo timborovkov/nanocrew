@@ -1,5 +1,5 @@
 import type { Figures } from '@/lib/types';
-import { count, spend } from '@/lib/usage';
+import { count, input, spend } from '@/lib/usage';
 
 export interface UsageRow {
     key: string | number;
@@ -12,7 +12,7 @@ export interface UsageRow {
 
 const COLUMNS: { title: string; show: (row: UsageRow) => string }[] = [
     { title: 'Calls', show: ({ figures }) => count(figures.calls) },
-    { title: 'Input', show: ({ figures }) => count(figures.input_tokens) },
+    { title: 'Input', show: ({ figures }) => input(figures) },
     { title: 'Cached', show: ({ figures }) => count(figures.cached_tokens) },
     { title: 'Output', show: ({ figures }) => count(figures.output_tokens) },
     { title: 'Cost', show: ({ figures, onPlan }) => (onPlan ? 'On plan' : spend(figures)) },

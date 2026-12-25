@@ -3,12 +3,14 @@
 use std::collections::BTreeSet;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{groups, invites, lists, members, spaces};
+use app::actions::tasks::Change;
+use app::actions::{groups, invites, lists, members, spaces, tasks};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, McpServer, Memory, ModelConnection, Nano, Page,
-    PagePicture, PageRevision, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind, Run,
-    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, TelegramAccount, Trigger, Upload, User,
+    ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, McpServer, Memory, ModelConnection, Nano, NanoPicture,
+    Page, PagePicture, PageRevision, Passkey, Provider, PushSubscription, RecordsPart, RecordsView, Routine, RuleKind,
+    Run, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange,
+    TaskPart, TaskStatus, TelegramAccount, Trigger, Upload, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -48,6 +50,10 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /invite", Anyone),
     ("GET /login", Anyone),
     ("POST /login", Anyone),
+    ("POST /login/passkey/challenge", Anyone),
+    ("POST /login/passkey", Anyone),
+    ("POST /login/sso", Anyone),
+    ("GET /login/sso/callback", Anyone),
     ("GET /register", Anyone),
     ("POST /register", Anyone),
     ("POST /invite/account", Anyone),
@@ -55,6 +61,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /logout", SignedIn),
     ("POST /invite/join", SignedIn),
     ("GET /", SignedIn),
+    ("GET /share", SignedIn),
     ("GET /nanos/new", SignedIn),
     ("POST /nanos", SignedIn),
     ("GET /import", SignedIn),
@@ -62,10 +69,13 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /import", SignedIn),
     ("GET /nanos/{nano}", Members),
     ("PATCH /nanos/{nano}", Members),
+    ("POST /nanos/{nano}/picture", Members),
+    ("GET /nanos/{nano}/pictures/{picture}", Members),
     ("POST /nanos/{nano}/messages", Members),
     ("GET /nanos/{nano}/uploads/{upload}", Members),
     ("POST /nanos/{nano}/approvals", Members),
     ("POST /nanos/{nano}/stop", Members),
+    ("POST /subagents/{subagent}/stop", TheirsInSight),
     ("PUT /nanos/{nano}/model", Members),
     ("PUT /nanos/{nano}/computer", Members),
     ("DELETE /nanos/{nano}/computer", Members),
@@ -102,6 +112,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /groups/{group}/files/{shared_file}", Members),
     ("POST /groups/{group}/stop", Members),
     ("GET /groups/{group}/watch", Members),
+    ("POST /dictation", SignedIn),
     ("GET /pages/{page}", Members),
     ("PATCH /pages/{page}", Members),
     ("DELETE /pages/{page}", MakerOrOwners),
@@ -116,6 +127,14 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /lists/{list}/records/{record}/restore", Members),
     ("POST /lists/{list}/deletions/{deletion}/restore", Members),
     ("DELETE /lists/{list}/imports/{import}", Members),
+    ("GET /spaces/{space}/tasks", Members),
+    ("POST /spaces/{space}/tasks", Members),
+    ("PATCH /tasks/{task}", Members),
+    ("DELETE /tasks/{task}", MakerOrOwners),
+    ("POST /tasks/{task}/restore", Members),
+    ("POST /tasks/{task}/comments", Members),
+    ("DELETE /comments/{task_comment}", MakerOrOwners),
+    ("DELETE /moves/{task_change}", Members),
     ("POST /pages/{page}/versions", MakerOrOwners),
     ("PUT /pages/{page}/link", MakerOrOwners),
     ("DELETE /pages/{page}/link", MakerOrOwners),
@@ -173,12 +192,34 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /settings/connections/apis/preview", SignedIn),
     ("POST /settings/connections/apis", SignedIn),
     ("GET /nanos/{nano}/watch", Members),
+    ("GET /settings/voice", SignedIn),
+    ("PATCH /settings/voice", SignedIn),
+    ("PUT /settings/voice/model", SignedIn),
     ("GET /settings/messaging", SignedIn),
     ("POST /settings/messaging/code", SignedIn),
     ("PATCH /settings/messaging/account", Theirs),
     ("DELETE /settings/messaging/account", Theirs),
     ("PUT /settings/messaging/bot", Installer),
     ("DELETE /settings/messaging/bot", Installer),
+    ("GET /settings/login", SignedIn),
+    ("POST /settings/login/confirm", SignedIn),
+    ("POST /settings/login/confirm/passkey", SignedIn),
+    ("POST /settings/login/confirm/passkey/challenge", SignedIn),
+    ("PUT /settings/login/password", SignedIn),
+    ("DELETE /settings/login/devices", SignedIn),
+    ("POST /settings/login/confirm/sso", SignedIn),
+    ("POST /settings/login/sso", SignedIn),
+    ("DELETE /settings/login/sso", SignedIn),
+    ("GET /settings/sso", Installer),
+    ("PUT /settings/sso", Installer),
+    ("DELETE /settings/sso", Installer),
+    ("DELETE /settings/sso/accounts/{sso_account}", Installer),
+    ("POST /settings/sso/required", Installer),
+    ("DELETE /settings/sso/required", Installer),
+    ("POST /settings/passkeys", SignedIn),
+    ("POST /settings/passkeys/challenge", SignedIn),
+    ("PATCH /settings/passkeys/{passkey}", Theirs),
+    ("DELETE /settings/passkeys/{passkey}", Theirs),
     ("GET /settings/notifications", SignedIn),
     ("PUT /settings/notifications", SignedIn),
     ("POST /settings/notifications/devices", SignedIn),
@@ -298,6 +339,14 @@ impl World {
             status: app::models::RunStatus::Completed,
         })
         .await?;
+        let subagent = create!(Subagent {
+            nano_id: nano.id,
+            user_id: holder.id,
+            conversation_id: laravel::str::uuid7().to_string(),
+            name: "Research",
+            task: "Compare the prices",
+        })
+        .await?;
         let upload = create!(Upload {
             nano: &nano,
             run: &run,
@@ -386,6 +435,33 @@ impl World {
             image: vec![1_u8],
         })
         .await?;
+        let task = tasks::add(space.id, &holder, "Private task", TaskStatus::Todo, None, None)
+            .await?
+            .expect("a task");
+        let comment = tasks::comment(&task, &holder, "Hi", None).await?.expect("a comment");
+        let moved = tasks::change(
+            &task,
+            &holder,
+            1,
+            Change {
+                status: Some(TaskStatus::Doing),
+                ..Change::default()
+            },
+        )
+        .await?
+        .expect("a move");
+        let moved = TaskChange::query()
+            .filter(TaskChange::task_id.eq(moved.id))
+            .filter(TaskChange::part.eq(TaskPart::Status))
+            .first_or_fail()
+            .await?;
+        create!(NanoPicture {
+            nano_id: nano.id,
+            key: format!("{PICTURE}{}", page.id),
+            media_type: "image/png",
+            image: vec![1_u8],
+        })
+        .await?;
         let memory = create!(Memory {
             space_id: space.id,
             nano_id: Some(nano.id),
@@ -431,6 +507,33 @@ impl World {
             device: "Private laptop",
         })
         .await?;
+        let passkey = create!(Passkey {
+            user_id: holder.id,
+            name: "Private key ring",
+            site: "localhost",
+            credential_id: format!("credential-{}", holder.id),
+            user_handle: "handle",
+            public_key: "key",
+            transports: Json(vec![]),
+            can_be_synced: false,
+        })
+        .await?;
+        create!(SsoSetting {
+            name: "Example",
+            issuer: NOWHERE,
+            client_id: "private client",
+            encrypted_secret: None,
+            domains: Json(vec!["private.example.com".to_owned()]),
+        })
+        .await?;
+        let sso_account = create!(SsoAccount {
+            user_id: holder.id,
+            issuer: NOWHERE,
+            subject: format!("private subject {}", holder.id),
+            email: None,
+            last_used_at: laravel::now(),
+        })
+        .await?;
         create!(TelegramAccount {
             user_id: holder.id,
             telegram_id: i64::try_from(holder.id)?,
@@ -439,7 +542,7 @@ impl World {
             notices: true,
         })
         .await?;
-        invites::invite(&space, &owner, None).await?;
+        invites::invite(&space, &app::testing::login(), &owner, None).await?;
         let invite = SpaceInvite::query()
             .filter(SpaceInvite::space_id.eq(space.id))
             .first_or_fail()
@@ -465,11 +568,15 @@ impl World {
                 ("{nano}", nano.id),
                 ("{group}", group.id),
                 ("{shared_file}", shared_file.id),
+                ("{subagent}", subagent.id),
                 ("{upload}", upload.id),
                 ("{screenshot}", screenshot.id),
                 ("{page}", page.id),
                 ("{list}", list.id),
                 ("{record}", records[0].id),
+                ("{task}", task.id),
+                ("{task_comment}", comment.id),
+                ("{task_change}", moved.id),
                 ("{memory}", memory.id),
                 ("{routine}", routine.id),
                 ("{model_connection}", connection.id),
@@ -477,6 +584,8 @@ impl World {
                 ("{skill}", skill.id),
                 ("{approval_rule}", rule.id),
                 ("{push_subscription}", device.id),
+                ("{passkey}", passkey.id),
+                ("{sso_account}", sso_account.id),
                 ("{space_invite}", invite.id),
                 ("{space_member}", held.id),
                 ("{space}", space.id),
@@ -533,6 +642,7 @@ impl World {
 
                 request.json(record).await
             }
+            _ if path.starts_with("/tasks/") => request.json(json!({ "version": 1 })).await,
             _ if method == "GET" => request.await,
             _ => request.json(json!({})).await,
         }
@@ -665,6 +775,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
                 "Private notes",
                 "Private steps",
                 "Private laptop",
+                "Private key ring",
                 "@private",
                 "sk-ant",
                 "\"1234\"",
@@ -680,6 +791,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
         ("GET /settings/skills/{skill}", "Private steps"),
         ("GET /settings/models", "\"1234\""),
         ("GET /settings/notifications", "Private laptop"),
+        ("GET /settings/login", "Private key ring"),
         ("GET /settings/messaging", "@private"),
     ] {
         let page = world.visit(&app, route, Visitor::Holder).await;

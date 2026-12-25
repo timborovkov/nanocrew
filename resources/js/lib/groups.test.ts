@@ -6,13 +6,13 @@ import {
     goesTo,
     groupStatus,
     isBusy,
-    isPassing,
     nanosOf,
     reseat,
     seatedAfter,
     sentTo,
     thinking,
 } from '@/lib/groups';
+import { isPassing } from '@/lib/chat';
 import { linesOf } from '@/lib/activity';
 import type { Card, GroupChat, Line, Seated } from '@/lib/types';
 
@@ -26,7 +26,8 @@ const draft = (text: string, version = 1) => ({
 const member = (id: number, name: string, more: Partial<Seated> = {}): Seated => ({
     id,
     name,
-    color: 'teal',
+    color: '#0d7a64',
+    picture: null,
     glyph: id,
     archived: false,
     working: false,
@@ -76,7 +77,7 @@ const chat = (members: Seated[], lines: Line[] = []): GroupChat => ({
     runs: {},
     members,
     teamwork: { exchanges: [], waiting_for: [], is_own: false, stuck: null },
-    helpers: [],
+    subagents: [],
     asking: null,
     quiet: false,
     pass: 'NO_RESPONSE',

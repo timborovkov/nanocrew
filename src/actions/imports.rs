@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 
 use laravel::cache;
-use laravel::db;
 use laravel::prelude::*;
 use laravel::task;
 use laravel::time::Timestamp;
@@ -11,13 +10,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, MutexGuard, Semaphore};
 
+use crate::actions::devices::Login;
 use crate::actions::nanos::Profile;
 use crate::actions::routines::{self, Starts};
 use crate::actions::skills::{self, Contents};
 use crate::actions::{groups, memories, nanos, spaces};
-use crate::models::{Color, Group, Nano, User};
+use crate::models::{Group, Nano, User};
 use crate::services::feed::Feed;
-use crate::services::imports::{self, File, Found, NewBot, NewGroup, NewRoutine, NewSkill, free_name};
+use crate::services::imports::{self, File, Found, NewBot, NewGroup, NewRoutine, NewSkill, Source, free_name};
 
 /// What was said about a nano when it was made, in case the answer got lost.
 #[derive(Deserialize, Serialize)]
@@ -85,12 +85,14 @@ pub struct Made {
 pub async fn read(
     user: &User,
     files: impl Future<Output = laravel::Result<Vec<File>>>,
+    from: Source,
 ) -> laravel::Result<Result<Found, &'static str>> {
-    in_turn(files, user.zone(), laravel::now().timestamp()).await
+    in_turn(files, from, user.zone(), laravel::now().timestamp()).await
 }
 
 async fn in_turn(
     files: impl Future<Output = laravel::Result<Vec<File>>>,
+    from: Source,
     zone: TimeZone,
     now: Timestamp,
 ) -> laravel::Result<Result<Found, &'static str>> {
@@ -101,7 +103,7 @@ async fn in_turn(
     Ok(task::spawn_blocking(move || {
         let _room = room;
 
-        imports::read(&files, &zone, now)
+        imports::read(&files, from, &zone, now)
     })
     .await?)
 }
@@ -126,9 +128,10 @@ pub async fn preview(space_id: u64, found: Found) -> laravel::Result<Preview> {
 /// Make nanos of what someone chose, by the IDs in `chosen`. One that fails doesn't stop the others.
 ///
 /// Every routine is paused, and nothing is connected. With the same `key`, a nano that's there already stays
-/// as it is, and the answer is the one from the first time.
+/// as it is, and the answer is the one from the first time. If they're logged out meanwhile, it stops there.
 pub async fn make(
     user: &User,
+    login: Login,
     space_id: u64,
     found: Found,
     chosen: HashSet<String>,
@@ -140,13 +143,17 @@ pub async fn make(
     task::spawn(async move {
         let _one_at_a_time = hold().await;
 
-        make_all(&user, space_id, &found, &chosen, &key).await
+        let outcome = make_all(&user, &login, space_id, &found, &chosen, &key).await;
+        laravel::resolve::<Feed>().await?.space_changed(space_id);
+
+        outcome
     })
     .await?
 }
 
 async fn make_all(
     user: &User,
+    login: &Login,
     space_id: u64,
     found: &Found,
     chosen: &HashSet<String>,
@@ -162,7 +169,7 @@ async fn make_all(
         }
 
         let conversation_id = conversation_id(user, space_id, key, &bot.id);
-        let (id, problem, to_do) = match make_one(user, space_id, bot, index, chosen, &conversation_id).await {
+        let (id, problem, to_do) = match make_one(user, login, space_id, bot, index, chosen, &conversation_id).await {
             Ok(Err(refusal)) => (None, Some(refusal.to_owned()), Vec::new()),
             Ok(Ok((nano, to_do))) => {
                 feed.changed(&nano);
@@ -171,6 +178,8 @@ async fn make_all(
                 (Some(nano.id), None, to_do)
             }
             Err(error) => {
+                // Nothing else can be made either...
+                login.ensure().await?;
                 laravel::report(error);
 
                 let problem = "Something went wrong on the server, so nothing of it was made. Try again.";
@@ -190,10 +199,12 @@ async fn make_all(
     let mut made_groups = Vec::new();
 
     for group in found.groups.iter().filter(|group| chosen.contains(&group.id)) {
-        let (id, problem) = match make_group(user, space_id, group, &ids).await {
+        let (id, problem) = match make_group(user, login, space_id, group, &ids).await {
             Ok(Ok(id)) => (Some(id), None),
             Ok(Err(refusal)) => (None, Some(refusal)),
             Err(error) => {
+                // Nothing else can be made either...
+                login.ensure().await?;
                 laravel::report(error);
 
                 (None, Some("Something went wrong on the server. Try again.".to_owned()))
@@ -209,8 +220,6 @@ async fn make_all(
         });
     }
 
-    feed.space_changed(space_id);
-
     Ok(Outcome {
         nanos: made,
         groups: made_groups,
@@ -220,99 +229,102 @@ async fn make_all(
 /// One nano with everything it brings, or nothing of it. Returns what its owner still has to do.
 async fn make_one(
     user: &User,
+    login: &Login,
     space_id: u64,
     bot: &NewBot,
     index: usize,
     chosen: &HashSet<String>,
     conversation_id: &str,
 ) -> laravel::Result<Result<(Nano, Vec<String>), &'static str>> {
-    db::transaction(async |_tx| {
-        // They may have left while the others were made...
-        if spaces::role(user, space_id).await?.is_none() {
-            return Ok(Err(NOT_THERE));
-        }
+    login
+        .transaction(async || {
+            // They may have left while the others were made...
+            if spaces::role(user, space_id).await?.is_none() {
+                return Ok(Err(NOT_THERE));
+            }
 
-        let ticked = ticked(bot, chosen);
-        let answer = format!("import-{conversation_id}");
-        let made_before = Nano::query()
-            .filter(Nano::conversation_id.eq(conversation_id))
-            .first()
-            .await?;
+            let ticked = ticked(bot, chosen);
+            let answer = format!("import-{conversation_id}");
+            let made_before = Nano::query()
+                .filter(Nano::conversation_id.eq(conversation_id))
+                .first()
+                .await?;
 
-        // Its owner may have changed it since, so nothing is added to it...
-        if let Some(nano) = made_before {
-            let to_do = match cache::get::<Earlier>(&answer).await? {
-                Some(earlier) if earlier.ticked == ticked => earlier.to_do,
-                Some(earlier) => [vec![ALREADY.to_owned()], earlier.to_do].concat(),
-                None => vec![ALREADY.to_owned()],
+            // Its owner may have changed it since, so nothing is added to it...
+            if let Some(nano) = made_before {
+                let to_do = match cache::get::<Earlier>(&answer).await? {
+                    Some(earlier) if earlier.ticked == ticked => earlier.to_do,
+                    Some(earlier) => [vec![ALREADY.to_owned()], earlier.to_do].concat(),
+                    None => vec![ALREADY.to_owned()],
+                };
+
+                return Ok(Ok((nano, to_do)));
+            }
+
+            let (color, glyph) = look(index);
+            let profile = Profile {
+                name: bot.name.clone(),
+                role: bot.role.clone(),
+                job: bot.job.clone(),
+                color: color.to_owned(),
+                glyph,
+                picture: None,
             };
+            let nano = nanos::hire_into(user, space_id, profile, conversation_id).await?;
+            let mut to_do = bot.to_do.clone();
+            let texts: Vec<&str> = bot
+                .memories
+                .iter()
+                .filter(|memory| chosen.contains(&memory.id))
+                .map(|memory| memory.text.as_str())
+                .collect();
+            let without_room = memories::bring(&nano, user, &texts).await?;
 
-            return Ok(Ok((nano, to_do)));
-        }
-
-        let (color, glyph) = look(index);
-        let profile = Profile {
-            name: bot.name.clone(),
-            role: bot.role.clone(),
-            job: bot.job.clone(),
-            color,
-            glyph,
-        };
-        let nano = nanos::hire_into(user, space_id, profile, conversation_id).await?;
-        let mut to_do = bot.to_do.clone();
-        let texts: Vec<&str> = bot
-            .memories
-            .iter()
-            .filter(|memory| chosen.contains(&memory.id))
-            .map(|memory| memory.text.as_str())
-            .collect();
-        let without_room = memories::bring(&nano, user, &texts).await?;
-
-        if without_room > 0 {
-            to_do.push(format!(
-                "Its memory is full, so {without_room} of {} didn’t fit. Put them in its instructions or a file if \
+            if without_room > 0 {
+                to_do.push(format!(
+                    "Its memory is full, so {without_room} of {} didn’t fit. Put them in its instructions or a file if \
                  it needs them.",
-                texts.len()
-            ));
-        }
-
-        let mut names = HashMap::new();
-
-        for skill in bot.skills.iter().filter(|skill| chosen.contains(&skill.id)) {
-            match bring_skill(user, &nano, skill).await? {
-                Ok(name) => {
-                    names.insert(skill.name.as_str(), name);
-                }
-                Err(reason) => to_do.push(format!("The skill “{}” didn’t come over. {reason}", skill.name)),
+                    texts.len()
+                ));
             }
-        }
 
-        let mut has_routines = false;
+            let mut names = HashMap::new();
 
-        for routine in bot.routines.iter().filter(|routine| chosen.contains(&routine.id)) {
-            match bring_routine(user, &nano, routine, &names).await? {
-                Ok(tasks) => {
-                    has_routines = true;
-                    to_do.extend(tasks.iter().map(|task| format!("“{}”: {task}", routine.name)));
+            for skill in bot.skills.iter().filter(|skill| chosen.contains(&skill.id)) {
+                match bring_skill(user, &nano, skill).await? {
+                    Ok(name) => {
+                        names.insert(skill.name.as_str(), name);
+                    }
+                    Err(reason) => to_do.push(format!("The skill “{}” didn’t come over. {reason}", skill.name)),
                 }
-                Err(reason) => to_do.push(format!("The routine “{}” didn’t come over. {reason}", routine.name)),
             }
-        }
 
-        if has_routines {
-            to_do.push(READ_ROUTINES.to_owned());
-        }
+            let mut has_routines = false;
 
-        // Two routines can have the same name...
-        let mut said = HashSet::new();
-        to_do.retain(|task| said.insert(task.clone()));
+            for routine in bot.routines.iter().filter(|routine| chosen.contains(&routine.id)) {
+                match bring_routine(user, &nano, routine, &names).await? {
+                    Ok(tasks) => {
+                        has_routines = true;
+                        to_do.extend(tasks.iter().map(|task| format!("“{}”: {task}", routine.name)));
+                    }
+                    Err(reason) => to_do.push(format!("The routine “{}” didn’t come over. {reason}", routine.name)),
+                }
+            }
 
-        let earlier = Earlier { ticked, to_do };
-        cache::put(&answer, &earlier, 1.day()).await?;
+            if has_routines {
+                to_do.push(READ_ROUTINES.to_owned());
+            }
 
-        Ok(Ok((nano, earlier.to_do)))
-    })
-    .await
+            // Two routines can have the same name...
+            let mut said = HashSet::new();
+            to_do.retain(|task| said.insert(task.clone()));
+
+            let earlier = Earlier { ticked, to_do };
+            cache::put(&answer, &earlier, 1.day()).await?;
+
+            Ok(Ok((nano, earlier.to_do)))
+        })
+        .await
 }
 
 /// The parts of a bot that come over.
@@ -418,6 +430,7 @@ async fn bring_routine(
 /// Make a group with all its members, or say why not.
 async fn make_group(
     user: &User,
+    login: &Login,
     space_id: u64,
     group: &NewGroup,
     ids: &HashMap<&str, u64>,
@@ -436,32 +449,33 @@ async fn make_group(
         return Ok(Err(refusal));
     }
 
-    db::transaction(async |_tx| {
-        if spaces::role(user, space_id).await?.is_none() {
-            return Ok(Err(NOT_THERE.to_owned()));
-        }
-
-        let wanted: HashSet<u64> = members.iter().copied().collect();
-        let same_name = Group::query()
-            .filter(Group::space_id.eq(space_id))
-            .filter(Group::name.eq(group.name.as_str()))
-            .get()
-            .await?;
-
-        // These nanos are new, so it can only be from an earlier try...
-        for known in same_name {
-            let there = groups::members(&known).await?;
-
-            if there.iter().map(|(_, nano)| nano.id).collect::<HashSet<_>>() == wanted {
-                return Ok(Ok(known.id));
+    login
+        .transaction(async || {
+            if spaces::role(user, space_id).await?.is_none() {
+                return Ok(Err(NOT_THERE.to_owned()));
             }
-        }
 
-        Ok(groups::start(space_id, user, &group.name, &members)
-            .await?
-            .map(|group| group.id))
-    })
-    .await
+            let wanted: HashSet<u64> = members.iter().copied().collect();
+            let same_name = Group::query()
+                .filter(Group::space_id.eq(space_id))
+                .filter(Group::name.eq(group.name.as_str()))
+                .get()
+                .await?;
+
+            // These nanos are new, so it can only be from an earlier try...
+            for known in same_name {
+                let there = groups::members(&known).await?;
+
+                if there.iter().map(|(_, nano)| nano.id).collect::<HashSet<_>>() == wanted {
+                    return Ok(Ok(known.id));
+                }
+            }
+
+            Ok(groups::start(space_id, user, &group.name, &members)
+                .await?
+                .map(|group| group.id))
+        })
+        .await
 }
 
 /// The conversation a bot gets, which says whether it was made before. No two nanos can have the same.
@@ -473,17 +487,10 @@ fn conversation_id(user: &User, space_id: u64, key: &str, bot: &str) -> String {
 }
 
 /// A face for each, so they're easy to tell apart.
-fn look(index: usize) -> (Color, u32) {
-    let colors = [
-        Color::Orange,
-        Color::Teal,
-        Color::Blue,
-        Color::Amber,
-        Color::Pink,
-        Color::Green,
-    ];
+fn look(index: usize) -> (&'static str, u32) {
+    const COLORS: [&str; 6] = ["#4a5fd0", "#0d7a64", "#c2356b", "#c98a1b", "#8b5cf6", "#74a83f"];
 
-    (colors[index % colors.len()], index as u32 + 1)
+    (COLORS[index % COLORS.len()], index as u32 + 1)
 }
 
 #[cfg(test)]
@@ -502,7 +509,7 @@ mod tests {
             std::future::pending().await
         };
         let other = READING.acquire().await.expect("its turn");
-        let mut read = Box::pin(in_turn(load, TimeZone::UTC, Timestamp::UNIX_EPOCH));
+        let mut read = Box::pin(in_turn(load, Source::GrokBot, TimeZone::UTC, Timestamp::UNIX_EPOCH));
 
         // As far as each gets without waiting...
         tokio::select! { biased; _ = &mut read => {}, () = async {} => {} }

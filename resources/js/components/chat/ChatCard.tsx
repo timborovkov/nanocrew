@@ -5,6 +5,8 @@ interface Props {
     id?: string;
     label: string;
     title: ReactNode;
+    /** The logo of what it's about. */
+    logo?: ReactNode;
     /** The buttons or links under it. */
     actions?: ReactNode;
     /** What to know before pressing one. */
@@ -12,16 +14,20 @@ interface Props {
 }
 
 /** Something in a chat that waits for someone, or that they can open. */
-export default function ChatCard({ id, label, title, actions, children }: Props) {
+export default function ChatCard({ id, label, title, logo, actions, children }: Props) {
     return (
         <section
             id={id}
             tabIndex={id ? -1 : undefined}
             aria-label={label}
             data-from="card"
+            data-enter
             className="chat-card"
         >
-            <p className="font-medium wrap-anywhere">{title}</p>
+            <div className="flex items-center gap-3">
+                {logo}
+                <p className="min-w-0 flex-1 font-medium wrap-anywhere">{title}</p>
+            </div>
             {children && (
                 <div className="mt-0.5 space-y-0.5 text-body-sm wrap-anywhere text-muted-foreground empty:hidden">
                     {children}

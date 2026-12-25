@@ -14,7 +14,7 @@ use crate::actions::people::Writer;
 use crate::actions::replies::{self, Quote};
 use crate::actions::uploads::Sent;
 use crate::ai::skills::sent_with;
-use crate::models::{Nano, Person, Trigger};
+use crate::models::{ChatId, Nano, Person, Run, Trigger};
 use crate::services::approvals::{Declared, is_connected};
 use crate::services::mcp::schemas::SEPARATOR;
 
@@ -96,15 +96,21 @@ pub struct Offered {
 }
 
 impl ToolUse {
-    /// The page this made, which the chat shows a card for.
+    /// The page or other artifact this made, which the chat shows a card for.
     pub fn made_page(&self) -> Option<u64> {
-        let output = self.output.as_ref().filter(|_| self.tool == "make_page")?;
+        let makes = matches!(self.tool.as_str(), "make_page" | "make_artifact");
+        let output = self.output.as_ref().filter(|_| makes)?;
 
         page_in(output)
     }
 }
 
-/// The page that `make_page` and `change_page` say they saved.
+/// Whether a tool makes or changes a page or another artifact.
+pub fn saves_page(tool: &str) -> bool {
+    matches!(tool, "make_page" | "change_page" | "make_artifact" | "change_artifact")
+}
+
+/// The one that those say they saved.
 pub fn page_in(output: &ToolOutput) -> Option<u64> {
     match output {
         ToolOutput::Json(output) => output["page"].as_u64(),
@@ -123,6 +129,9 @@ pub struct Draft {
     /// Who the nano is working for.
     #[serde(skip)]
     pub person: Option<Person>,
+    /// Whether one of its subagents writes it.
+    #[serde(skip)]
+    pub is_subagents: bool,
 }
 
 #[derive(db::FromRow)]
@@ -179,6 +188,24 @@ struct Saved {
 }
 
 impl Saved {
+    /// Whether a page leaves it out: what the nano read about its subagents, which have lines of their own,
+    /// and a reply that says there's nothing to say yet.
+    fn is_quiet_report(&self, may_pass: &HashSet<u64>) -> bool {
+        self.trigger == Trigger::Report
+            && match self.message.role {
+                Role::User => true,
+                Role::Assistant => {
+                    let text = self.message.text();
+                    // Only one that broke off can be the beginning of a pass. "NO" may be all there is to say...
+                    let broke_off = self.cut_short && self.run_id.is_some_and(|id| may_pass.contains(&id));
+
+                    self.message.tool_calls().next().is_none()
+                        && (groups::is_pass(&text) || broke_off && groups::may_be_a_pass(&text))
+                }
+                _ => false,
+            }
+    }
+
     /// Whose work it belongs to, and their name if it's known.
     fn person<'a>(&self, writers: &'a HashMap<u64, Writer>) -> Option<(u64, Option<&'a str>)> {
         match self.run_id.and_then(|run_id| writers.get(&run_id)) {
@@ -321,18 +348,41 @@ pub struct Part {
     pub gap_after: bool,
 }
 
+/// See `Transcript::subagent_calls`.
+#[derive(Default)]
+pub struct SubagentCalls {
+    pub started: Vec<String>,
+    pub written_to: Vec<u64>,
+}
+
+impl SubagentCalls {
+    pub fn add(&mut self, others: Self) {
+        self.started.extend(others.started);
+        self.written_to.extend(others.written_to);
+    }
+}
+
 pub struct Transcript {
     messages: Vec<Saved>,
-    /// The group this is a nano's part in, or None for its own chat.
-    group_id: Option<u64>,
+    /// Whose conversation it is.
+    chat: ChatId,
     awaiting_approval: bool,
+    /// The reports here that broke off and might have had nothing to say.
+    may_pass: HashSet<u64>,
 }
 
 static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 /// A skill is its owner's, so its steps are too. Only whoever was offered an app can connect it, and the
-/// answer to that may say what they have connected.
-const PERSONAL_TOOLS: [&str; 4] = ["use_skill", "save_skill", "change_skill", "offer_app"];
+/// answer to that may say what they have connected. The steps of a subagent are for its person.
+const PERSONAL_TOOLS: [&str; 6] = [
+    "use_skill",
+    "save_skill",
+    "change_skill",
+    "offer_app",
+    "look_at_subagents",
+    "stop_subagent",
+];
 
 /// Whether everyone who uses a nano may see what one call was given and what came of it, and not only
 /// the person it worked for.
@@ -346,7 +396,17 @@ pub fn name_for_others(tool: &str) -> &str {
 }
 
 impl ToolUse {
-    fn new(key: String, run_id: Option<u64>, call: ToolCall) -> Self {
+    fn new(key: String, run_id: Option<u64>, mut call: ToolCall) -> Self {
+        // The artifact has these, and a chat with every version of one in it would take long to load...
+        if matches!(call.name.as_str(), "make_artifact" | "change_artifact") {
+            shorten(&mut call.arguments, "source");
+
+            for edit in call.arguments["edits"].as_array_mut().into_iter().flatten() {
+                shorten(edit, "find");
+                shorten(edit, "replace");
+            }
+        }
+
         Self {
             key,
             run_id,
@@ -385,9 +445,26 @@ impl ToolUse {
     }
 
     fn finish(&mut self, result: &ToolResult) {
-        self.output = Some(result.output.clone());
+        let mut output = result.output.clone();
+
+        if let ToolOutput::Json(value) = &mut output
+            && self.tool == "look_at_page"
+        {
+            shorten(value, "source");
+        }
+
+        self.output = Some(output);
         self.failed = result.failed;
         self.denied = result.denied;
+    }
+}
+
+/// Say only how many characters a text has.
+fn shorten(value: &mut Value, field: &str) {
+    if let Some(text) = value.get_mut(field)
+        && let Some(length) = text.as_str().map(|text| text.chars().count())
+    {
+        *text = json!(length);
     }
 }
 
@@ -433,6 +510,11 @@ impl Draft {
     /// The part of it that this person may see.
     pub fn seen_by(mut self, person: Person) -> Self {
         if self.person != Some(person) {
+            if self.is_subagents {
+                // It's a step like any other until it's the result...
+                self.text.clear();
+            }
+
             self.tools = self.tools.into_iter().map(|used| used.for_others(None)).collect();
         }
 
@@ -568,8 +650,24 @@ impl Transcript {
     }
 
     async fn of(nano: &Nano, messages: Vec<Saved>) -> laravel::Result<Self> {
+        let broke_off: Vec<u64> = messages
+            .iter()
+            .filter(|saved| saved.cut_short && saved.trigger == Trigger::Report)
+            .filter_map(|saved| saved.run_id)
+            .collect();
+        let may_pass = if broke_off.is_empty() {
+            Vec::new()
+        } else {
+            Run::query()
+                .filter(Run::id.is_in(broke_off))
+                .filter(Run::may_pass.eq(true))
+                .get()
+                .await?
+        };
+
         Ok(Self {
-            group_id: groups::chat_of(nano).await?,
+            may_pass: may_pass.into_iter().map(|run| run.id).collect(),
+            chat: groups::chat_of(nano).await?,
             awaiting_approval: messages
                 .iter()
                 .rfind(|saved| saved.message.role == Role::Assistant)
@@ -684,8 +782,8 @@ impl Transcript {
             })
     }
 
-    pub fn group_id(&self) -> Option<u64> {
-        self.group_id
+    pub fn chat(&self) -> ChatId {
+        self.chat
     }
 
     /// The skills their owner picked, each with the run it was for.
@@ -753,7 +851,11 @@ impl Transcript {
         let mut entries = Vec::new();
         let mut of_others = HashMap::new();
 
-        for saved in self.messages.iter().filter(|saved| !saved.set_aside) {
+        for saved in self
+            .messages
+            .iter()
+            .filter(|saved| !saved.set_aside && !saved.is_quiet_report(&self.may_pass))
+        {
             while let Some(runs) = hidden.next_if(|runs| saved.asked_by().is_some_and(|run_id| run_id > runs.newest)) {
                 entries.push(runs.entry());
             }
@@ -835,16 +937,23 @@ impl Transcript {
             .collect()
     }
 
-    /// The calls that split off helpers.
-    pub fn helper_calls(&self) -> Vec<String> {
+    /// What its calls say about subagents: the IDs of those that started one, and of each subagent the nano
+    /// wrote to later. In older chats `split_off` started them.
+    pub fn subagent_calls(&self) -> SubagentCalls {
         let parts = self.messages.iter().flat_map(|saved| &saved.message.content);
+        let mut calls = SubagentCalls::default();
 
-        parts
-            .filter_map(|part| match part {
-                ContentPart::ToolCall(call) if call.name == "split_off" => Some(call.id.clone()),
-                _ => None,
-            })
-            .collect()
+        for part in parts {
+            if let ContentPart::ToolCall(call) = part {
+                match call.name.as_str() {
+                    "start_subagent" | "split_off" => calls.started.push(call.id.clone()),
+                    "message_subagent" => calls.written_to.extend(call.arguments["id"].as_u64()),
+                    _ => {}
+                }
+            }
+        }
+
+        calls
     }
 
     /// The ID of the nano's latest message, which is the one its waiting calls are in.

@@ -1,19 +1,19 @@
 import { UsersIcon } from 'lucide-react';
 
-import Glyph from '@/components/Glyph';
-import type { Face } from '@/lib/types';
+import Face from '@/components/Face';
+import type { Face as Nano } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 const TILES = 4;
 
 interface Props {
-    members: Face[];
+    members: Nano[];
     className?: string;
     busy?: boolean;
 }
 
 /** A small tile for each member, two by two. When they don't all fit, the last one counts the rest. */
-export default function GroupFace({ members, className = 'size-8', busy }: Props) {
+export default function GroupFace({ members, className = 'size-10', busy }: Props) {
     if (members.length === 0) {
         return <UsersIcon aria-hidden="true" className={cn('text-muted-foreground', className)} />;
     }
@@ -31,14 +31,8 @@ export default function GroupFace({ members, className = 'size-8', busy }: Props
                 className,
             )}
         >
-            {shown.map(({ id, glyph, color }) => (
-                <Glyph
-                    key={id}
-                    seed={glyph}
-                    color={color}
-                    className="size-full min-h-0"
-                    busy={busy}
-                />
+            {shown.map((nano) => (
+                <Face key={nano.id} nano={nano} className="aspect-square w-full" busy={busy} />
             ))}
             {rest > 0 && <span className="text-label leading-none font-medium">{rest}</span>}
         </span>

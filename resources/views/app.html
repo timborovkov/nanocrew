@@ -2,10 +2,20 @@
 <html lang="en" data-theme="dark">
     <head>
         <meta charset="utf-8" />
+        {% if page.url is startingwith("/p/") %}
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        {% else %} {# Whoever only has a link to a page isn't offered the app... #}
+        <meta
+            name="viewport"
+            content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+        />
+        <meta name="theme-color" content="#0f1012" data-light="#ffffff" data-dark="#0f1012" />
+        <meta name="apple-mobile-web-app-title" content="Nanocrew" />
+        <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+        <link rel="apple-touch-icon" href="/icons/apple-touch.png" />
+        {% endif %}
         <link rel="icon" href="/favicon.ico" sizes="32x32" />
         <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
-        <link rel="apple-touch-icon" href="/icons/apple-touch.png" />
 
         <script nonce="{{ csp_nonce() }}">
             // Runs before the first paint, so a light page never flashes dark...
@@ -19,8 +29,10 @@
                 }
 
                 const light = matchMedia('(prefers-color-scheme: light)').matches;
-                document.documentElement.dataset.theme =
-                    choice === 'system' ? (light ? 'light' : 'dark') : choice;
+                const theme = choice === 'system' ? (light ? 'light' : 'dark') : choice;
+                const color = document.querySelector('meta[name=theme-color]');
+                document.documentElement.dataset.theme = theme;
+                color?.setAttribute('content', color.dataset[theme]);
             })();
         </script>
 

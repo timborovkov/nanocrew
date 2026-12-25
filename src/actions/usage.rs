@@ -75,7 +75,7 @@ impl Meter {
 
             create!(UsageRecord {
                 user_id: self.person.id(),
-                nano_id: self.nano_id,
+                nano_id: Some(self.nano_id),
                 nano_name: self.nano_name,
                 connection_id: self.connection.map(|(id, _)| id),
                 provider: provider,
@@ -86,6 +86,7 @@ impl Meter {
                 cached_tokens: usage.cache_read_input_tokens.unwrap_or_default(),
                 cache_write_tokens: usage.cache_write_input_tokens.unwrap_or_default(),
                 output_tokens: usage.output_tokens,
+                seconds: None::<u32>,
                 cost: None::<f64>,
                 price_after: prices::may_know(provider).then(|| Timestamp::from(laravel::now())),
             })
@@ -218,6 +219,8 @@ pub struct Figures {
     pub plan_value: f64,
     /// How many of the calls that aren't on a plan have no known cost.
     pub unpriced: i64,
+    /// How much was said, in seconds.
+    pub seconds: i64,
 }
 
 #[derive(Serialize)]
@@ -239,7 +242,8 @@ pub struct ModelUsage {
 
 #[derive(Serialize)]
 pub struct NanoUsage {
-    pub id: u64,
+    /// Empty for what someone said, before a nano got it.
+    pub id: Option<u64>,
     pub name: String,
     #[serde(flatten)]
     pub figures: Figures,
@@ -272,7 +276,7 @@ pub struct Report {
 #[derive(FromRow)]
 struct Row {
     day: Date,
-    nano_id: u64,
+    nano_id: Option<u64>,
     nano_name: String,
     provider: Option<Provider>,
     model: String,
@@ -280,6 +284,7 @@ struct Row {
     input_tokens: i64,
     cached_tokens: i64,
     output_tokens: i64,
+    seconds: Option<i64>,
     cost: Option<f64>,
     with_cost: i64,
 }
@@ -306,6 +311,7 @@ impl Figures {
         self.input_tokens += row.input_tokens;
         self.cached_tokens += row.cached_tokens;
         self.output_tokens += row.output_tokens;
+        self.seconds += row.seconds.unwrap_or_default();
 
         if row.on_plan() {
             self.plan_value += cost;
@@ -331,16 +337,22 @@ pub async fn report(user: &User, selection: Selection) -> laravel::Result<Report
         .collect();
     // One in a space they left is still there, but its name now is none of their business...
     let there: BTreeSet<u64> = Nano::query()
-        .filter(Nano::id.is_in(rows.iter().map(|row| row.nano_id).collect::<BTreeSet<_>>()))
+        .filter(Nano::id.is_in(rows.iter().filter_map(|row| row.nano_id).collect::<BTreeSet<_>>()))
         .get()
         .await?
         .into_iter()
         .map(|nano| nano.id)
         .collect();
-    let name = |row: &Row| match names.get(&row.nano_id) {
-        Some(name) => name.clone(),
-        None if there.contains(&row.nano_id) => row.nano_name.clone(),
-        None => format!("{} (deleted)", row.nano_name),
+    let name = |row: &Row| {
+        let Some(id) = row.nano_id else {
+            return "Dictation".to_owned();
+        };
+
+        match names.get(&id) {
+            Some(name) => name.clone(),
+            None if there.contains(&id) => row.nano_name.clone(),
+            None => format!("{} (deleted)", row.nano_name),
+        }
     };
 
     let mut nano_choices = BTreeMap::new();
@@ -348,15 +360,18 @@ pub async fn report(user: &User, selection: Selection) -> laravel::Result<Report
     let mut totals = Figures::default();
     let mut days: BTreeMap<Date, Figures> = BTreeMap::new();
     let mut models: BTreeMap<String, ModelUsage> = BTreeMap::new();
-    let mut nanos: BTreeMap<u64, NanoUsage> = BTreeMap::new();
+    let mut nanos: BTreeMap<Option<u64>, NanoUsage> = BTreeMap::new();
 
     for row in &rows {
         let key = row.model_key();
 
-        nano_choices.insert(row.nano_id, name(row));
+        if let Some(id) = row.nano_id {
+            nano_choices.insert(id, name(row));
+        }
+
         model_choices.insert(key.clone(), format!("{} ({})", row.model, row.provider_label()));
 
-        let wanted = selection.nano_id.is_none_or(|id| id == row.nano_id)
+        let wanted = selection.nano_id.is_none_or(|id| Some(id) == row.nano_id)
             && selection.model.as_ref().is_none_or(|model| *model == key);
 
         if !wanted {
@@ -453,6 +468,7 @@ async fn rows(user_id: u64, nano_id: Option<u64>, from: Option<Date>) -> laravel
             col("input_tokens").sum().alias("input_tokens"),
             col("cached_tokens").sum().alias("cached_tokens"),
             col("output_tokens").sum().alias("output_tokens"),
+            col("seconds").sum().alias("seconds"),
             col("cost").sum().alias("cost"),
             col("cost").count().alias("with_cost"),
         ))

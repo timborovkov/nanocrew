@@ -18,11 +18,12 @@ Everything saved is in one SQLite database and in files under `storage/`. The ru
 
 A run is one piece of work for one nano and one person. A message starts one, and so does a routine, a webhook or another nano.
 
-- **Two chats at once.** A nano has a conversation of its own and one per group (`Seat`). A run with a `group_id` belongs to that group's chat, and `groups::present` loads the nano for it.
+- **Several chats at once.** A nano has a conversation of its own, one per group (`Seat`) and one per `Subagent`. `Run::conversation` says which one a run is in, and `groups::present` loads the nano for it. `Run::chat` says where people see the run, so a subagent's gives the chat it was started in.
 - **A call that needs an answer.** Blocked calls are refused, the checking model answers on Auto, and the rest make the run `waiting`. It doesn't hold up the others: `actions::waiting` sets its open step aside while the nano does something else in that chat, and brings it back once it's answered.
 - **Messages meanwhile.** Between steps, `actions::steering` adds what the owner sent. Those messages' runs become `steered`, and go back to `queued` if the run ends before it says something to the owner.
 - **The last step.** A run gets `MAX_STEPS` steps. On the last one no calls run, so the nano can say how far it got, and the run has `reached_limit`.
 - **Work for others.** `actions::delegation` carries requests and answers between nanos, as runs of their own, so nobody waits inside a run. Every run remembers its `chain`: all that one message from the owner, or one run of a routine, set off.
+- **Subagents.** A nano starts them with its tools in `ai/team.rs`, and `actions::subagents` does the rest. Each works in the background, as a run with `Trigger::Subagent`. What it found comes back in a run with `Trigger::Report`. If the nano needs a result first, it ends its turn and goes on then. A subagent can't ask anyone, so it isn't offered a tool that would ask. On Auto that means the checking model never sees its calls. So on Ask and Auto it can search the web and look at files, and the rest needs a rule that always allows the tool. A search that could carry something private is turned down. Its nano is told what a subagent can use, so it doesn't hand out work that can't be done.
 - **After a crash.** The `recover-runs` tick queues whatever was cut off. `services::server_lock` keeps a second server out when `serve` starts, and any server while `restore` runs.
 
 A provider refuses a whole chat when a call in it has no result. Anthropic also refuses thinking that comes back after something before it changed. Both would leave a chat broken for good, so the rules about unfinished steps and `Thinking::keep_valid` have no exceptions.
@@ -58,9 +59,9 @@ The mark goes along when a nano tells another what it read. A copy keeps the tim
 
 A skill is the longest-lasting way to steer a nano, and its files can hold scripts. That's why its owner reads all of one from GitHub first, and why what's saved has to match exactly what they read.
 
-## Pages and lists
+## Artifacts and lists
 
-A page is data, so nothing in it can run or load something in the browser of whoever opens it. Pages can be public. A list never is.
+Everything a nano makes to look at is an artifact, and the code calls all of them pages, because those came first. Nothing in one can run or load something in the browser of whoever opens it: a page is data, a document is Markdown that we draw, code is text, and a drawing is only shown as an image. Artifacts can be public. A list never is.
 
 Several people work in a list at once. A version on each record keeps one from overwriting what another just wrote. Deleting can be undone and changing can't, so the rules are stricter for changes.
 
@@ -73,6 +74,15 @@ An address can point anywhere, also at your own network. That's why every addres
 ## Telegram and notices
 
 Telegram may send an update twice, so what it did and that it was handled are saved together. A file can take minutes to arrive, and someone who writes "stop" can't wait for that, so files come in a tick of their own.
+
+## Voice
+
+- What listens is worked out for every recording: the model someone picked, or else the first of their connections that can. If their pick is gone, nothing listens, because the sound would go to someone they didn't choose.
+- Each recording comes with where the person was told it goes, which also says whose key it is. If that has changed meanwhile, the server refuses it, says who would get it now, and sends nothing. The browser keeps the recording and asks.
+- The framework writes an upload to a temporary file while it comes in. `dictations.rs` deletes it as soon as it has read it, before a provider gets anything. From then on the sound is only in memory. A provider's own error is never shown or logged, since it can repeat what was said. The debug log says how long listening took, and nothing else.
+- One person can have two recordings written down at once, because each is in memory more than once (`Turns` in `services/voice/mod.rs`). The server limits the size to 14 MB, but doesn't measure the length: the browser stops after ten minutes. Where a provider doesn't say how long it was, Usage goes by what the browser says, up to ten minutes.
+- Models make words up when they hear nothing, so the browser doesn't send silence, and an answer without a letter or a digit counts as nothing.
+- `Permissions-Policy` keeps the microphone from shared pages and from anything a page embeds.
 
 ## Backups
 
@@ -89,6 +99,8 @@ A nano's container is the wall between what a model wrote and everything else. F
 - Without a umask of our own, everyone in a container could change each other's files.
 - Switching places keeps all computers from starting. One that started meanwhile could stay on in an account nobody has a key for any more.
 - After a reset, files from an old computer don't come back. Otherwise anyone could undo it.
+- A nano and its subagents share one computer. What one run started is found by `NANOCREW_RUN` in its environment, so stopping that run leaves the others' commands alone. A program that clears or overwrites its environment, as some servers do, and outlives its command goes on until the computer stops. So does one that keeps replacing itself faster than it can be found. And a program that one run left there, such as a server or a queue, keeps that run's mark. What it does later for another run isn't found when that other one is stopped.
+- Changes to files with the nano's file tools wait for each other (`Sandbox::hold_edits`), or two at once could lose one. That's one lock for the whole computer, because a file can have many paths. A command that changes a file doesn't wait for it.
 - A provider charges while a machine is awake, so looking at one never wakes it or keeps it on.
 - A copy of a disk has everything that was on it. So the one that new machines on Railway start from is only made on a machine nobody used, or one nano's files and sign-ins would end up with all others.
 

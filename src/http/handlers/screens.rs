@@ -5,15 +5,16 @@ use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::http::HeaderMap;
 use laravel::prelude::*;
+use laravel::session::Session;
 use laravel::{task, url};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, interval, sleep, sleep_until, timeout};
 
-use crate::actions::{approvals, places, routine_runs, spaces, waiting};
+use crate::actions::{approvals, devices, places, routine_runs, spaces, waiting};
 use crate::models::{Nano, NanoPolicy, User};
 use crate::services::controls::Controls;
 use crate::services::feed::Feed;
-use crate::services::runner::Runner;
+use crate::services::runner::{Runner, Worker};
 use crate::services::sandbox::{Desktop, FromPage, Sandbox, ScreenOf};
 
 /// How long someone can watch in one go. A machine on Railway can't sleep meanwhile.
@@ -60,6 +61,7 @@ pub struct Purpose {
 #[expect(clippy::too_many_arguments, reason = "each is something the framework hands over")]
 pub async fn show(
     Authenticated(user): Authenticated<User>,
+    session: Session,
     nano: Nano,
     runner: Inject<Runner>,
     sandbox: Inject<Sandbox>,
@@ -79,10 +81,13 @@ pub async fn show(
     };
     let (opened, socket) = oneshot::channel();
     let control = purpose.control;
+    let device_id = devices::current(&session);
 
     task::spawn(async move {
         let Ok(mut socket) = socket.await else { return };
-        let (code, reason) = match attend(&mut socket, &user, &nano, &runner, &sandbox, &purpose).await {
+        let viewer = Viewer { user: &user, device_id };
+        let attended = attend(&mut socket, viewer, &nano, &runner, &sandbox, &purpose).await;
+        let (code, reason) = match attended {
             Ok(code) => (code, String::new()),
             Err(error) => (REFUSED, places::told(error, &user).await.to_string()),
         };
@@ -135,10 +140,17 @@ fn is_from_here(headers: &HeaderMap) -> bool {
     origin.is_some() && (origin == host(&url::to("/")) || origin == host(&laravel::config().app.url))
 }
 
+/// Who looks at a screen, and where they're logged in.
+#[derive(Clone, Copy)]
+pub struct Viewer<'a> {
+    pub user: &'a User,
+    pub device_id: Option<u64>,
+}
+
 /// Show someone a screen, or let them use it. Returns what to close the connection with.
 pub async fn attend(
     socket: &mut WebSocket,
-    user: &User,
+    viewer: Viewer<'_>,
     nano: &Nano,
     runner: &Runner,
     sandbox: &Sandbox,
@@ -154,16 +166,17 @@ pub async fn attend(
             return Ok(NOT_OPEN);
         }
 
-        return pass_on(socket, user, nano, sandbox, purpose).await;
+        return pass_on(socket, viewer, nano, sandbox, purpose).await;
     }
 
-    let Some(worker) = runner.reserve(nano.id) else {
+    // Its subagents have no browser, so they go on...
+    let Some(mut worker) = runner.reserve_nano(nano.id) else {
         return Err(laravel::abort_with(
             409,
             "It’s busy, or someone is using its computer already. Try again when that’s done.",
         ));
     };
-    let ended = use_screen(socket, user, nano, sandbox, purpose).await;
+    let ended = use_screen(socket, viewer, nano, &mut worker, sandbox, purpose).await;
     // Before anything can expire. They may still have to say that they're done...
     let kept = routine_runs::wait_again(nano).await;
 
@@ -177,8 +190,9 @@ pub async fn attend(
 
 async fn use_screen(
     socket: &mut WebSocket,
-    user: &User,
+    viewer: Viewer<'_>,
     nano: &Nano,
+    worker: &mut Worker,
     sandbox: &Sandbox,
     purpose: &Purpose,
 ) -> laravel::Result<u16> {
@@ -186,17 +200,28 @@ async fn use_screen(
         return Err(laravel::abort_with(409, "This nano is archived. Restore it first."));
     }
 
+    let user = viewer.user;
     let _control = laravel::resolve::<Controls>().await?.take(nano, user);
     laravel::resolve::<Feed>().await?.changed(nano);
 
     // Otherwise the browser would start again without them, and once more for the nano's next step...
     sandbox.block_hosts(&nano.sandbox, approvals::blocked_hosts(nano, user).await?);
-    sandbox.start(&nano.sandbox).await?;
+    let _on = sandbox.keep_on(&nano.sandbox).await?;
 
     match purpose.screen {
         ScreenOf::Browser => {
-            if !purpose.exposed && !sandbox.keeps_browser_apart(&nano.sandbox).await? {
-                return Ok(EXPOSED);
+            if !sandbox.keeps_browser_apart(&nano.sandbox).await? {
+                if !purpose.exposed {
+                    return Ok(EXPOSED);
+                }
+
+                // Any command can reach the browser there...
+                if !worker.take_all() {
+                    return Err(laravel::abort_with(
+                        409,
+                        "Its subagents are using its computer. Try again when they’re done.",
+                    ));
+                }
             }
 
             waiting::browser_taken(nano).await?;
@@ -213,14 +238,14 @@ async fn use_screen(
         },
     }
 
-    pass_on(socket, user, nano, sandbox, purpose).await
+    pass_on(socket, viewer, nano, sandbox, purpose).await
 }
 
 /// Connect someone to the screen for as long as they may use the nano. Watching ends when someone else
 /// takes control.
 async fn pass_on(
     socket: &mut WebSocket,
-    user: &User,
+    Viewer { user, device_id }: Viewer<'_>,
     nano: &Nano,
     sandbox: &Sandbox,
     purpose: &Purpose,
@@ -237,6 +262,12 @@ async fn pass_on(
             left?;
 
             Err(laravel::abort_with(404, "You can’t use this nano any more."))
+        }
+        ended = devices::until_logged_out(user, device_id) => {
+            ended?;
+
+            // Their own browser may just have a new login, and its page connects again by itself...
+            Ok(LOST)
         }
         ended = relay(socket, nano, sandbox, purpose) => ended,
     }

@@ -1,7 +1,7 @@
 /*
  * The parts of a chat. What goes in a `chat-log` says who it's from in `data-from`: `nano`, `owner`,
  * `peer` for another nano's words, `tool` or `card`. A `speaker` names whose words follow, and a `note`
- * belongs to what's above it. The space around it and the corners of its bubbles follow from that.
+ * belongs to what's above it. A `face` stands beside the turn that follows, and `thinking` where it will. The space around it and the corners of its bubbles follow from that.
  */
 @utility chat-column {
     @apply mx-auto w-full max-w-(--chat-column) px-4;
@@ -26,6 +26,19 @@
             @apply mt-1;
         }
 
+        /* It takes no height, so its turn begins right beside it. */
+        > [data-from='face'] {
+            @apply relative h-0 w-8 max-sm:invisible;
+
+            + * {
+                @apply mt-0;
+            }
+        }
+
+        > [data-from='thinking'] {
+            @apply flex min-h-9 items-center gap-2 text-muted-foreground;
+        }
+
         > [data-from='speaker'] + *,
         > * + [data-from='note'] {
             @apply mt-1;
@@ -35,6 +48,22 @@
     /* Leaves room beside it for its buttons: two small ones, or a single larger one. */
     .chat-message {
         @apply max-w-[min(100%-4.25rem,var(--chat-measure))] outline-none pointer-coarse:max-w-[min(100%-2.75rem,var(--chat-measure))];
+    }
+
+    /* Room for the nano's face beside its own side. A phone has none to spare. */
+    .chat-log[data-faces]
+        > :is(
+            [data-from='nano'],
+            [data-from='tool'],
+            [data-from='card'],
+            [data-from='peer'],
+            [data-continues]
+        ) {
+        @apply sm:ml-10 sm:max-w-[min(100%-6.75rem,var(--chat-measure))];
+    }
+
+    .chat-log[data-faces] > :is([data-from='tool'], [data-from='card']) {
+        @apply sm:w-[calc(100%-2.5rem)] sm:max-w-(--chat-measure);
     }
 
     /* What someone jumped to, until they've seen it. */
@@ -101,7 +130,7 @@
     }
 
     .bubble {
-        @apply max-w-full rounded-2xl bg-chat-nano px-3 py-2 text-body wrap-anywhere;
+        @apply max-w-full rounded-2xl bg-chat-nano px-3.5 py-2 text-body wrap-anywhere;
 
         [data-from='owner'] & {
             @apply bg-chat-user text-chat-user-foreground;
@@ -128,6 +157,15 @@
         @apply rounded-br-sm;
     }
 
+    /* The last one of a row points at whoever says it. */
+    [data-from='nano']:not(:has(+ [data-from='nano'])) .bubble:last-child {
+        @apply rounded-bl-xs;
+    }
+
+    [data-from='owner']:not(:has(+ [data-from='owner']:not([data-first]))) .bubble:last-child {
+        @apply rounded-br-xs;
+    }
+
     /* A line in the middle that nobody said: a day, or something that happened. */
     .chat-note {
         @apply w-full py-1 text-center text-label wrap-anywhere text-muted-foreground;
@@ -142,12 +180,12 @@
     }
 
     .chat-card {
-        @apply outline-none w-full max-w-(--chat-measure) rounded-2xl border p-3 text-body;
+        @apply outline-none w-full max-w-(--chat-measure) rounded-2xl border bg-card p-3.5 text-body;
     }
 
     /* Where a message is written, or why it can't be. */
     .chat-box {
-        @apply rounded-2xl border border-input p-1.5 dark:bg-card;
+        @apply rounded-2xl border border-input bg-popover p-1.5 transition-shadow focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/20;
     }
 }
 

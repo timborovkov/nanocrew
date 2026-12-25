@@ -1,7 +1,9 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::session::Session;
 
 use super::memories::reply;
+use crate::actions::devices::Login;
 use crate::actions::{memories, spaces};
 use crate::models::{Space, SpacePolicy, User};
 
@@ -27,7 +29,12 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     space: Space,
+    session: Session,
     Valid(input): Valid<NewSharedMemory>,
 ) -> laravel::Result<Redirect> {
-    reply(memories::save(space.id, None, &user, &input.text).await?)
+    reply(
+        Login::of(&session)
+            .transaction(async || memories::save(space.id, None, &user, &input.text).await)
+            .await?,
+    )
 }

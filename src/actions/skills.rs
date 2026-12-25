@@ -492,10 +492,13 @@ async fn own_nanos(user_id: u64, nano_ids: &[u64]) -> laravel::Result<Vec<u64>> 
 }
 
 async fn tell(user_id: u64) -> laravel::Result<()> {
-    let user = User::find_or_fail(user_id).await?;
-    laravel::resolve::<Feed>().await?.person_changed(&user);
+    db::after_commit(async move || {
+        let user = User::find_or_fail(user_id).await?;
+        laravel::resolve::<Feed>().await?.person_changed(&user);
 
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 /// A skill with its files where a nano can run them.

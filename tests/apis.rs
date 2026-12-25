@@ -116,7 +116,7 @@ async fn connect(app: &Application, user: &User, new: Value) -> laravel::Result<
 async fn look_at_all(server: &McpServer) -> laravel::Result<()> {
     let tools = connections::tools_of(server).await?;
     let seen: Vec<_> = tools.into_iter().map(|tool| (tool.id, tool.fingerprint)).collect();
-    assert!(connections::review(server, &seen, None).await?);
+    assert!(connections::review(server, &app::testing::login(), &seen, None).await?);
 
     Ok(())
 }
@@ -1053,7 +1053,9 @@ async fn an_api_asks_in_every_mode_once_someone_else_was_there(app: Application)
 
     // Even after he left, since what he wrote may still be there...
     let space = Space::find_or_fail(nano.space_id).await?;
-    let (_, token) = invites::invite(&space, &ann, None).await?.expect("an invite");
+    let (_, token) = invites::invite(&space, &app::testing::login(), &ann, None)
+        .await?
+        .expect("an invite");
     invites::claim(&invites::hash(&token)).await?;
     join(&ben, nano.space_id).await?;
     leave(&ben, &nano, &ann).await?;
@@ -1064,7 +1066,15 @@ async fn an_api_asks_in_every_mode_once_someone_else_was_there(app: Application)
 
     let nano = nano_of(&ann, true).await?;
     let tool = &connections::tools_of(&api).await?[0];
-    assert!(connections::review(&api, &[(tool.id, tool.fingerprint.clone())], Some(ToolRule::Allow)).await?);
+    assert!(
+        connections::review(
+            &api,
+            &app::testing::login(),
+            &[(tool.id, tool.fingerprint.clone())],
+            Some(ToolRule::Allow)
+        )
+        .await?
+    );
     use_tool(&app, &ann, &nano, "pets__getPet", wanted).await?;
     assert_eq!(status(&nano).await?, RunStatus::Completed);
     assert_eq!(server.requests("/v1/pets/7").len(), 2);
@@ -1123,6 +1133,43 @@ async fn settle(nano: &Nano) -> laravel::Result<()> {
     while runner.is_active(nano.id) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn the_api_of_an_app_that_costs_money_asks_too(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let described = json!({
+        "openapi": "3.1.0",
+        "info": { "title": "Monid", "version": "1" },
+        "servers": [{ "url": "https://api.monid.ai" }],
+        "paths": {
+            "/v1/run": { "post": { "requestBody": { "content": { "application/json": { "schema": {
+                "type": "object",
+            } } } } } },
+        },
+    });
+    let api = connect(
+        &app,
+        &user,
+        json!({
+            "text": described.to_string(),
+            "name": "Monid",
+            "address": "https://api.monid.ai",
+            "sign_in": "token",
+            "secret": KEY,
+        }),
+    )
+    .await?;
+    look_at_all(&api).await?;
+
+    let tools = connections::tools_of(&api).await?;
+    let rules: Vec<_> = tools
+        .iter()
+        .map(|tool| (tool.name.as_str(), connections::connected_tool(&api, tool).rule))
+        .collect();
+    assert_eq!(rules, [("post_v1_run", ToolRule::Ask)]);
 
     Ok(())
 }

@@ -43,13 +43,19 @@ pub enum FeedEvent {
     ListChanged { list_id: u64 },
     /// A page has another version, so what it shows of lists may be others.
     PageChanged { page_id: u64 },
+    /// Something on a space's board changed.
+    TasksChanged { space_id: u64 },
     /// The spaces this person is in are others now.
     Moved,
+    /// They logged out somewhere, or everywhere else. What's open there has to end.
+    LoggedOut,
     /// What a nano is writing right now, before it's saved.
     Draft {
         nano_id: u64,
         /// The group it writes in, or None for its own chat.
         group_id: Option<u64>,
+        /// Its subagent that writes it, or None for the nano itself.
+        subagent_id: Option<u64>,
         draft: Draft,
     },
 }
@@ -77,6 +83,11 @@ impl Feed {
 
     pub fn page_changed(&self, space_id: u64, page_id: u64) {
         self.publish(Audience::Space(space_id), FeedEvent::PageChanged { page_id });
+    }
+
+    /// Only an open board has to read it again.
+    pub fn tasks_changed(&self, space_id: u64) {
+        self.publish(Audience::Space(space_id), FeedEvent::TasksChanged { space_id });
     }
 
     /// Something changed that's only this person's.
@@ -160,10 +171,12 @@ impl Following {
                 FeedEvent::Draft {
                     nano_id,
                     group_id,
+                    subagent_id,
                     draft,
                 } => FeedEvent::Draft {
                     nano_id,
                     group_id,
+                    subagent_id,
                     draft: draft.seen_by(self.person),
                 },
                 event => event,
