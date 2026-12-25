@@ -127,10 +127,12 @@ Look here before you make one. Controls are in `components/ui/`, the others besi
 | -------------- | -------------------------------------------------------------------------- |
 | `Message`      | One message, its bubbles and its copy button                               |
 | `ToolLine`     | One line for something done, which opens to show the rest                  |
-| `ChatCard`     | Something that waits for its owner, or a page that was made                |
+| `ChatCard`     | Something that waits for its owner, or an artifact                         |
 | `SubagentLine` | A subagent, what it does now, and how to stop it. It opens beside the chat |
 | `Speaker`      | Whose words follow, where more than one nano talks                         |
 | `Timeline`     | The part that scrolls                                                      |
+
+The card of an artifact shows how it starts. While that artifact is open beside the chat, it's only its title and a line, so nothing is there twice.
 
 When the words of a link name another site than the one it goes to, that one follows in `text-label`, in brackets (`SiteOf`).
 
@@ -157,9 +159,11 @@ Build for 1280 px and 390 px, and look at both. Nothing may scroll sideways but 
 
 | Layout           | At 1280 px                                                                         | At 390 px                                            |
 | ---------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `AppLayout`      | The sidebar, 288 px, beside a chat, and maybe a panel of 384 px                    | One of them at a time. The start page is the sidebar |
+| `AppLayout`      | The sidebar, 288 px, beside a chat, and maybe a panel of 384 px, or a wide one     | One of them at a time. The start page is the sidebar |
 | `SettingsLayout` | The list of settings beside one column of at most 576 px                           | The list becomes tabs in a row, above the column     |
 | `PageLayout`     | One thing over the whole screen, like a page, maybe with its nano's chat beside it | Only that one thing, with a way back                 |
+
+A wide panel (`SidePanel` with `wide`) is for something to read or work on, like an artifact, and takes 55 % of the room beside the sidebar. Its bar has the title and one line under it, a few buttons, and a menu with the rest. On a phone the title comes first, so all but the menu and the way out goes in there.
 
 The app also runs in a window of its own, up to the edges of a phone. What reaches an edge uses `app-bar`, `app-cover` or the `--safe-*` values, which keep clear of a notch and the bar at the bottom. What fills the screen uses `--visible`, which leaves out the keyboard. A line about the app itself goes in `AppNotice`, above everything, and never covers a page.
 

@@ -1,7 +1,7 @@
 import { router } from '@inertiajs/react';
 import { EllipsisIcon, PencilIcon, PinIcon, PinOffIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 
 import Field from '@/components/Field';
 import {
@@ -26,6 +26,7 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
@@ -37,10 +38,12 @@ interface Props {
     /** Whether this person may do more than pin it. */
     mayManage: boolean;
     onError: (problem?: string) => void;
+    /** What else can be done with it, on top. */
+    children?: ReactNode;
 }
 
-/** Rename, pin or delete a page. */
-export default function PageMenu({ page, mayManage, onError }: Props) {
+/** Rename, pin or delete what a nano made. */
+export default function PageMenu({ page, mayManage, onError, children }: Props) {
     const [open, setOpen] = useState<'rename' | 'delete' | null>(null);
 
     function pin() {
@@ -67,6 +70,12 @@ export default function PageMenu({ page, mayManage, onError }: Props) {
                     <EllipsisIcon />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-40">
+                    {children && (
+                        <>
+                            {children}
+                            <DropdownMenuSeparator />
+                        </>
+                    )}
                     {mayManage && (
                         <DropdownMenuItem onClick={() => setOpen('rename')}>
                             <PencilIcon /> Rename
@@ -111,7 +120,7 @@ export default function PageMenu({ page, mayManage, onError }: Props) {
                                 });
                             }}
                         >
-                            Delete page
+                            Delete it
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
@@ -141,7 +150,7 @@ function RenameForm({ page, onDone }: { page: Props['page']; onDone: () => void 
     return (
         <form autoComplete="off" onSubmit={save} className="space-y-4">
             <DialogHeader>
-                <DialogTitle>Rename page</DialogTitle>
+                <DialogTitle>Rename</DialogTitle>
             </DialogHeader>
             <Field label="Title" error={error}>
                 {(control) => (

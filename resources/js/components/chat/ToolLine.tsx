@@ -33,8 +33,13 @@ interface Props {
 /** Whether the line is folded, so that code nobody looks at needs no colour. */
 const Folded = createContext(false);
 
-/** More of a title than this may not fit on one line. */
-const LONG = 48;
+/** More of a title than this may not fit on one line. Code is wider. */
+const LONG = 60;
+const LONG_CODE = 48;
+
+function fitsLine(title: string, code: boolean): boolean {
+    return title.length <= (code ? LONG_CODE : LONG) && !title.includes('\n');
+}
 
 /** One quiet line for something a nano did, which unfolds if there's more to see. */
 export default function ToolLine({
@@ -70,7 +75,7 @@ export default function ToolLine({
         );
     }
 
-    if (!children && title.length <= LONG && !title.includes('\n')) {
+    if (!children && fitsLine(title, code)) {
         return (
             <p data-from="tool" data-enter={running || undefined} className="chat-tool flex gap-2">
                 <Sign icon={icon} logo={logo} />

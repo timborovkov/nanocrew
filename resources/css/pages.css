@@ -11,6 +11,31 @@
     font-size: var(--text-body-lg);
 }
 
+/* A letter or a report on its own, with room between its parts. */
+.page-text.whole .markdown {
+    @apply space-y-4;
+
+    :is(h2, h3, h4, h5, h6):not(:first-child) {
+        @apply pt-3;
+    }
+
+    h2 {
+        @apply text-heading2;
+    }
+
+    .title {
+        @apply text-heading1;
+    }
+
+    h3 {
+        @apply text-heading3;
+    }
+
+    :is(ul, ol) {
+        @apply space-y-1.5;
+    }
+}
+
 @page {
     margin: 16mm;
 }

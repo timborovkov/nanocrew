@@ -34,6 +34,8 @@ describe('a page in the chat', () => {
     test('has a card once it was saved', () => {
         expect(savedPage(use('make_page', { page: 3 }))).toBe(3);
         expect(savedPage(use('change_page', { page: 3 }))).toBe(3);
+        expect(savedPage(use('make_artifact', { page: 3 }))).toBe(3);
+        expect(savedPage(use('change_artifact', { page: 3 }))).toBe(3);
     });
 
     test('has none if nothing was saved, or another tool says so', () => {
@@ -175,5 +177,8 @@ describe('characters that can’t be seen', () => {
 
 test('a long title still fits on one line', () => {
     expect(shortTitle('Weekly\nreport')).toBe('Weekly report');
-    expect([...shortTitle('🍋'.repeat(60))]).toHaveLength(34);
+    expect([...shortTitle('🍋'.repeat(60))]).toHaveLength(48);
+    expect(shortTitle('Letter to the landlord about the heating and the broken window')).toBe(
+        'Letter to the landlord about the heating and…',
+    );
 });

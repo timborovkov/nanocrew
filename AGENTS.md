@@ -184,9 +184,13 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 - Whoever may delete or archive a nano, or take it out of a group, can do that while its subagents work for others, whom they can't stop in the chat. `subagents::make_way` ends those first, once nothing else can refuse it, and `subagents::hold` also keeps the nano then.
 - Their steps go 30 days after their last work (`subagents::forget_old_steps`). The task and the result stay.
 
-### Pages
+### Artifacts
 
-- A page is data that our components draw (`models::Block`), never HTML. No part of one may hold markup, a style or an address that loads something. A new kind of block needs its limits in `NewBlock::check`.
+- What people know as artifacts are `Page`s of several kinds (`PageKind`), which share their versions, links and rules. A page has blocks, and any other kind has a `source`. The kind never changes. What's said about a page here goes for all of them.
+- Whoever opens a chat must always get to its artifacts' menu. Nobody can tell what every SVG costs, so only one that `Plain` in `actions/drawings.rs` knows all of is drawn by itself, and that's decided whenever it's read. Everything else waits for a press, everywhere, and nothing remembers that press. A tab that froze may not even reload, so the words by the button say to close it and open the artifact again. Put something on its lists only if it can't draw anything twice, or if that's counted, and time the worst case in a browser.
+- Our own screens never draw a nano's markup. A document goes through `Markdown`, and a drawing is only ever shown as an image (`asImage`), also on a shared page. Nothing serves a source as a file, and nothing a nano wrote runs.
+- A chat doesn't get the sources, only how long they are (`ToolUse::new`). The artifact has them.
+- What's on a page is data that our components draw (`models::Block`), never HTML. No part of one may hold markup, a style or an address that loads something. A new kind of block needs its limits in `NewBlock::check`.
 - A page belongs to its nano's space, and everyone there may read and pin it (`PagePolicy::view`). Only whoever hired the nano and the space's owners may share, rename, restore or delete it (`PagePolicy::manage`), because the public may be reading it.
 - A page doesn't say who asked for what's on it. So once a space has had a second person, every page a nano looks at counts as outside content.
 - Showing a nano a page or a title that's marked `outside` brings in outside content, so its tool calls `Gate::saw_outside`.

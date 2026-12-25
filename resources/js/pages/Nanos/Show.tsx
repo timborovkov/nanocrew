@@ -1,39 +1,65 @@
-import { Head } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { useState } from 'react';
 
+import ArtifactPanel from '@/components/artifacts/ArtifactPanel';
 import Chat from '@/components/chat/Chat';
 import SubagentPanel from '@/components/chat/SubagentPanel';
 import SidePanel from '@/components/SidePanel';
+import type { Opened } from '@/lib/artifacts';
 import { useListProps } from '@/lib/feed';
+import type { ListedPage } from '@/lib/pages';
+import type { ListView } from '@/lib/records';
 import { useSubagent } from '@/lib/subagent-panel';
 import type { Chat as ChatData, Nano, OpenedSubagent, Service } from '@/lib/types';
 import { useWatching } from '@/lib/watching';
 import { PANELS } from '@/panels';
 
-/** How many records each one has, for the panel with the pages. */
+/** How many records each one has, for the panel with the artifacts. */
 const LISTS = ['lists'];
 
-export default function Show({
-    nano,
-    chat,
-    services,
-    subagent,
-}: {
+interface Props {
     nano: Nano;
     chat: ChatData;
     services: Service[];
+    pages: ListedPage[];
+    /** The one that the address says is open. */
+    artifact: Opened | null;
+    /** What's in the lists on it, by block. */
+    views: ListView[];
     /** The one that's open beside the chat. */
     subagent: OpenedSubagent | null;
-}) {
+}
+
+export default function Show(props: Props) {
+    const { nano, chat, services, pages, artifact, views, subagent } = props;
     const [openPanel, setOpenPanel] = useState<string | null>(null);
+    const [openedFirst] = useState(() =>
+        new URLSearchParams(window.location.search).get('artifact'),
+    );
     useWatching(`/nanos/${nano.id}`);
     useListProps(LISTS);
     const closeSubagent = useSubagent(subagent);
-    const panel = subagent ? undefined : PANELS.find(({ id }) => id === openPanel);
+    // Someone may delete it while it's open...
+    const opened = artifact && pages.some(({ id }) => id === artifact.page.id) ? artifact : null;
+    // There's one at a time...
+    const panel = opened || subagent ? undefined : PANELS.find(({ id }) => id === openPanel);
+
+    /** Back to the chat, or to the list it was opened from. */
+    function closeArtifact() {
+        router.get(
+            `/nanos/${nano.id}`,
+            {},
+            { only: ['artifact', 'views'], preserveState: true, preserveScroll: true },
+        );
+    }
 
     function open(id: string | null) {
         closeSubagent();
         setOpenPanel(id);
+
+        if (opened) {
+            closeArtifact();
+        }
     }
 
     return (
@@ -44,9 +70,20 @@ export default function Show({
                 nano={nano}
                 chat={chat}
                 services={services}
-                openPanel={panel?.id ?? null}
+                // The button of what's open opens the list again...
+                openPanel={opened ? 'artifact' : (panel?.id ?? null)}
                 onOpenPanel={open}
             />
+            {opened && (
+                <ArtifactPanel
+                    key={opened.page.id}
+                    nano={nano}
+                    artifact={opened}
+                    views={views}
+                    wasOpen={String(opened.page.id) === openedFirst}
+                    onClose={closeArtifact}
+                />
+            )}
             {subagent && (
                 <SubagentPanel
                     key={subagent.id}

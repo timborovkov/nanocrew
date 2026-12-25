@@ -13,21 +13,22 @@ import {
     PaperclipIcon,
     PlugIcon,
     SearchIcon,
+    ShapesIcon,
     SplitIcon,
     SquareTerminalIcon,
     WrenchIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
+import ArtifactCard from '@/components/artifacts/ArtifactCard';
 import OfferCard from '@/components/chat/OfferCard';
 import Sources from '@/components/chat/Sources';
 import ToolInput from '@/components/chat/ToolInput';
 import ToolLine, { ToolStatus, ToolText } from '@/components/chat/ToolLine';
-import PageCard from '@/components/pages/PageCard';
 import Screenshot from '@/components/Screenshot';
 import { logoOf } from '@/lib/appLogos';
 import { offeredApp } from '@/lib/offers';
-import { savedPage } from '@/lib/pages';
+import { MAKING, savedPage } from '@/lib/pages';
 import {
     describeTool,
     lineCount,
@@ -62,6 +63,8 @@ const ICONS: Record<string, LucideIcon> = {
     change_routine: ClockIcon,
     delete_routine: ClockIcon,
     list_routines: ClockIcon,
+    make_artifact: ShapesIcon,
+    change_artifact: ShapesIcon,
     make_page: FileChartColumnIcon,
     change_page: FileChartColumnIcon,
     make_list: ListIcon,
@@ -108,7 +111,7 @@ export default function ToolBlock(props: Props) {
     }
 
     return page ? (
-        <PageCard id={page} made={props.use.tool === 'make_page'} />
+        <ArtifactCard id={page} made={MAKING.includes(props.use.tool)} />
     ) : (
         <Call {...props} />
     );

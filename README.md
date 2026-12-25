@@ -34,6 +34,7 @@ They also:
 - run commands, and make files such as spreadsheets and slides
 - remember what they learn, and follow steps you wrote down for them
 - work by themselves, on a schedule or when another app calls
+- write documents and code, and make drawings, which open beside the chat
 - keep lists you work in, such as a small CRM or an expense tracker
 - use your other services, such as Google Calendar, Slack, GitHub and Notion
 - search the web without a key, through Keenable or [a service you choose](docs/web-search.md)
