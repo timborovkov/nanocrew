@@ -17,7 +17,7 @@ use crate::actions::skills::{self, Contents};
 use crate::actions::{groups, memories, nanos, spaces};
 use crate::models::{Color, Group, Nano, User};
 use crate::services::feed::Feed;
-use crate::services::imports::{self, File, Found, NewBot, NewGroup, NewRoutine, NewSkill, free_name};
+use crate::services::imports::{self, File, Found, NewBot, NewGroup, NewRoutine, NewSkill, Source, free_name};
 
 /// What was said about a nano when it was made, in case the answer got lost.
 #[derive(Deserialize, Serialize)]
@@ -85,12 +85,14 @@ pub struct Made {
 pub async fn read(
     user: &User,
     files: impl Future<Output = laravel::Result<Vec<File>>>,
+    from: Source,
 ) -> laravel::Result<Result<Found, &'static str>> {
-    in_turn(files, user.zone(), laravel::now().timestamp()).await
+    in_turn(files, from, user.zone(), laravel::now().timestamp()).await
 }
 
 async fn in_turn(
     files: impl Future<Output = laravel::Result<Vec<File>>>,
+    from: Source,
     zone: TimeZone,
     now: Timestamp,
 ) -> laravel::Result<Result<Found, &'static str>> {
@@ -101,7 +103,7 @@ async fn in_turn(
     Ok(task::spawn_blocking(move || {
         let _room = room;
 
-        imports::read(&files, &zone, now)
+        imports::read(&files, from, &zone, now)
     })
     .await?)
 }
@@ -502,7 +504,7 @@ mod tests {
             std::future::pending().await
         };
         let other = READING.acquire().await.expect("its turn");
-        let mut read = Box::pin(in_turn(load, TimeZone::UTC, Timestamp::UNIX_EPOCH));
+        let mut read = Box::pin(in_turn(load, Source::GrokBot, TimeZone::UTC, Timestamp::UNIX_EPOCH));
 
         // As far as each gets without waiting...
         tokio::select! { biased; _ = &mut read => {}, () = async {} => {} }

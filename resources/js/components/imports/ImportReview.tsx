@@ -15,11 +15,12 @@ import {
     readAlready,
     whyNoGroup,
 } from '@/lib/imports';
-import type { Chosen, ImportPreview, NewGroup, Outcome } from '@/lib/imports';
+import type { Chosen, ImportPreview, NewGroup, Outcome, Source } from '@/lib/imports';
 import { reveal } from '@/lib/reveal';
 import type { SharedProps } from '@/lib/types';
 
 interface Props {
+    source: Source;
     /** The files it was read from. They're only here, so they go along again. */
     files: File[];
     preview: ImportPreview;
@@ -29,6 +30,7 @@ interface Props {
 
 interface NewImport {
     space_id: number;
+    from: Source;
     files: File[];
     chosen: string;
     read: string;
@@ -37,7 +39,7 @@ interface NewImport {
 }
 
 /** Everything that was found, to pick from. */
-export default function ImportReview({ files, preview, onDone, onStartOver }: Props) {
+export default function ImportReview({ source, files, preview, onDone, onStartOver }: Props) {
     const { space, spaces } = usePage<SharedProps>().props;
     const { bots, groups, skipped, already, seen, key } = preview;
     // Someone may open another space elsewhere in the meantime...
@@ -47,6 +49,7 @@ export default function ImportReview({ files, preview, onDone, onStartOver }: Pr
     const [problem, setProblem] = useState<string>();
     const form = useHttp<NewImport, Outcome>({
         space_id: into.id,
+        from: source,
         files,
         chosen: '',
         read: '',

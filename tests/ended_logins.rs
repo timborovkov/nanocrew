@@ -74,8 +74,6 @@ impl Drop for OnDisk {
     }
 }
 
-/// Send something that's all there while its sender is still logged in, and log them out before it can be
-/// saved.
 async fn begin(browser: &Browser<'_>, method: &str, url: &str, body: &Value) -> Unfinished {
     if body.is_null() {
         browser.ready(method, url).await
@@ -84,6 +82,8 @@ async fn begin(browser: &Browser<'_>, method: &str, url: &str, body: &Value) -> 
     }
 }
 
+/// Send something that's all there while its sender is still logged in, and log them out before it can be
+/// saved.
 async fn send_and_log_out(browser: &Browser<'_>, method: &str, url: &str, body: &Value) -> laravel::Result<u16> {
     let request = begin(browser, method, url, body).await;
     let answer = db::transaction(async |_tx| {

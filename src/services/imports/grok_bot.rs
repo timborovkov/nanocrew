@@ -256,6 +256,7 @@ fn bot(name: Option<&str>, value: &Value) -> Bot {
             .collect(),
         files: named(bot, FILES, &["path", "name", "archive_path"]),
         unknown: unknown(bot, &BOT_FIELDS),
+        ..Bot::default()
     }
 }
 
@@ -316,6 +317,7 @@ fn routine(routine: Cow<Fields>) -> Routine {
         said: first(&routine, SAID),
         timezone: first(&routine, TIMEZONE),
         details: first(&routine, DETAILS),
+        ..Start::default()
     };
 
     let timezone = own.timezone.clone();
@@ -392,6 +394,7 @@ fn start(name: Option<&str>, value: &Value) -> Start {
         said: first(start, &said),
         timezone: first(start, TIMEZONE),
         details: details.join(", "),
+        ..Start::default()
     }
 }
 
