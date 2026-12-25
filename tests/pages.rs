@@ -15,6 +15,7 @@ use laravel::ai::{Agent, Reply};
 use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 use serde_json::Value;
 
 async fn nano(trusted: bool) -> laravel::Result<(User, Nano)> {
@@ -28,6 +29,8 @@ async fn nano_of(user: &User, trusted: bool) -> laravel::Result<Nano> {
     let factory = Nano::factory().of(user);
     let nano = if trusted { factory.trusted() } else { factory }.create().await?;
     open_conversation(&nano).await?;
+    // So nothing asks for the list of models, and only what's on the web is counted...
+    laravel::cache::put("model-prices-failed", &true, 1.hour()).await?;
 
     Ok(nano)
 }
@@ -590,7 +593,7 @@ async fn a_link_shows_the_page_and_nothing_else(app: Application) -> laravel::Re
         assert_eq!(
             names,
             [
-                "appName", "blocks", "drawing", "errors", "head", "kind", "language", "savedAt", "source", "title"
+                "appName", "blocks", "can_show", "errors", "head", "kind", "language", "savedAt", "source", "title"
             ],
             "{props}"
         );
@@ -632,7 +635,7 @@ async fn a_shared_page_runs_and_loads_nothing_from_elsewhere(app: Application) -
         policy,
         format!(
             "default-src 'none'; script-src 'nonce-{nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; \
-             img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
+             img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; \
              frame-ancestors 'none'"
         )
     );
@@ -664,9 +667,11 @@ async fn a_shared_page_runs_and_loads_nothing_from_elsewhere(app: Application) -
     let gone = app.get("/p/nothing").acting_as(&user).await.assert_not_found().text();
     assert!(!gone.contains(&nano.name) && !gone.contains(&user.name), "{gone}");
 
-    // The rest of the app doesn't get any of this...
-    let own = app.get(format!("/pages/{}", page.id)).acting_as(&user).await;
-    assert!(own.header("content-security-policy").is_none());
+    // The rest of the app only keeps what it frames from going elsewhere...
+    app.get(format!("/pages/{}", page.id))
+        .acting_as(&user)
+        .await
+        .assert_header("content-security-policy", "frame-src 'self'");
 
     Ok(())
 }

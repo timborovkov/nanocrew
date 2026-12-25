@@ -11,15 +11,20 @@ import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { Input } from '@/components/ui/input';
 import { toolCount } from '@/lib/connections';
+import type { Registrar } from '@/lib/registrars';
 import type { Server, ServerTool } from '@/lib/types';
 
 interface Props {
     server: Server;
     tools: ServerTool[];
     redirectAddress: string;
+    /** The company it's from, if that only lets in registered apps. */
+    registrar: Registrar | null;
+    /** Whether nobody else has an account here. */
+    isAlone: boolean;
 }
 
-export default function Connection({ server, tools, redirectAddress }: Props) {
+export default function Connection({ server, tools, ...signIn }: Props) {
     return (
         <div className="space-y-8">
             <Head title={server.name} />
@@ -35,9 +40,12 @@ export default function Connection({ server, tools, redirectAddress }: Props) {
                     <ArrowLeftIcon /> Connections
                 </Link>
                 <Name key={server.name} server={server} />
-                <p className="text-body-sm break-all text-muted-foreground">{server.address}</p>
+                <p className="text-body-sm break-all text-muted-foreground">
+                    {server.sign_in === 'managed' && 'Through Composio, at '}
+                    {server.address}
+                </p>
                 {server.kind === 'api' && <Described address={server.description_address} />}
-                <Actions server={server} redirectAddress={redirectAddress} />
+                <Actions server={server} signIn={signIn} />
             </section>
             <ServerAccess server={server} />
             <ServerTools serverId={server.id} tools={tools} />
@@ -89,7 +97,12 @@ function Name({ server }: { server: Server }) {
     );
 }
 
-function Actions({ server, redirectAddress }: { server: Server; redirectAddress: string }) {
+interface ActionsProps {
+    server: Server;
+    signIn: Omit<Props, 'server' | 'tools'>;
+}
+
+function Actions({ server, signIn }: ActionsProps) {
     const test = useForm<{ check?: string }>({});
     const isApi = server.kind === 'api';
     const problem = test.errors.check ?? server.problem;
@@ -120,9 +133,7 @@ function Actions({ server, redirectAddress }: { server: Server; redirectAddress:
                         {checkLabel(isApi, test.processing)}
                     </Button>
                 )}
-                {server.sign_in !== 'none' && (
-                    <SignInAgain server={server} redirectAddress={redirectAddress} />
-                )}
+                {server.sign_in !== 'none' && <SignInAgain server={server} {...signIn} />}
                 <Remove server={server} />
             </div>
         </div>
@@ -152,6 +163,8 @@ function Remove({ server }: { server: Server }) {
             onConfirm={() => router.delete(`/settings/connections/${server.id}`)}
         >
             Your nanos lose its tools, and what you signed in with is deleted here.
+            {server.sign_in === 'managed' &&
+                ' Composio is told to end the sign-in and forget it too.'}
             {(server.sign_in === 'token' || server.sign_in === 'header') &&
                 ' To stop it from working anywhere, also delete it at the service.'}
         </ConfirmButton>

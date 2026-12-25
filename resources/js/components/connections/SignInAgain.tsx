@@ -2,26 +2,73 @@ import { useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
+import RegisterApp from '@/components/connections/RegisterApp';
 import { ClientFields, SecretField } from '@/components/connections/SecretFields';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
+import type { Registrar } from '@/lib/registrars';
 import type { Server } from '@/lib/types';
 
 interface Props {
     server: Server;
     redirectAddress: string;
+    /** The company it's from, if that only lets in registered apps. */
+    registrar: Registrar | null;
+    /** Whether nobody else has an account here. */
+    isAlone: boolean;
 }
 
 /** Replaces what a server knows its owner by. */
-export default function SignInAgain({ server, redirectAddress }: Props) {
-    return server.sign_in === 'oauth' ? (
-        <SignIn server={server} redirectAddress={redirectAddress} />
-    ) : (
-        <ReplaceSecret server={server} />
+export default function SignInAgain(props: Props) {
+    const { server, redirectAddress, registrar, isAlone } = props;
+
+    if (server.sign_in === 'managed') {
+        return <ThroughComposio server={server} />;
+    }
+
+    if (server.sign_in !== 'oauth') {
+        return <ReplaceSecret server={server} />;
+    }
+
+    if (registrar && !registrar.ready) {
+        return <SetUp registrar={registrar} redirectAddress={redirectAddress} isAlone={isAlone} />;
+    }
+
+    return <SignIn {...props} />;
+}
+
+function ThroughComposio({ server }: { server: Server }) {
+    const { post, processing, errors } = useForm({ address: '' });
+
+    return (
+        <div className="space-y-3">
+            <Button
+                variant={server.needs_sign_in ? 'default' : 'outline'}
+                disabled={processing}
+                onClick={() =>
+                    post(`/settings/connections/${server.id}/sign-in`, { preserveScroll: true })
+                }
+            >
+                Sign in again
+            </Button>
+            <Problem text={errors.address} />
+        </div>
     );
 }
 
-function SignIn({ server, redirectAddress }: Props) {
+function SetUp(props: { registrar: Registrar; redirectAddress: string; isAlone: boolean }) {
+    const [open, setOpen] = useState(false);
+
+    return open ? (
+        <section aria-label="Set up signing in" className="w-full rounded-xl border p-4">
+            <RegisterApp {...props} onCancel={() => setOpen(false)} />
+        </section>
+    ) : (
+        <Button onClick={() => setOpen(true)}>Set up signing in</Button>
+    );
+}
+
+function SignIn({ server, redirectAddress, registrar }: Props) {
     const { data, setData, post, processing, errors } = useForm({
         address: '',
         secret: '',
@@ -29,8 +76,8 @@ function SignIn({ server, redirectAddress }: Props) {
         client_secret: '',
     });
     const [ownApp, setOwnApp] = useState(false);
-    const withApp = ownApp || errors.client_id !== undefined;
-    const problem = errors.address ?? errors.secret;
+    const withApp = !registrar && (ownApp || errors.client_id !== undefined);
+    const problem = errors.address ?? errors.secret ?? (registrar ? errors.client_id : undefined);
 
     function submit(event: FormEvent) {
         event.preventDefault();
@@ -58,7 +105,7 @@ function SignIn({ server, redirectAddress }: Props) {
                 >
                     Sign in again
                 </Button>
-                {!withApp && (
+                {!withApp && !registrar && (
                     <Button type="button" variant="ghost" onClick={() => setOwnApp(true)}>
                         Use my own app
                     </Button>

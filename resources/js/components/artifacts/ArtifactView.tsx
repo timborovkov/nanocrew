@@ -1,4 +1,5 @@
 import DrawingImage from '@/components/artifacts/DrawingImage';
+import HtmlFrame from '@/components/artifacts/HtmlFrame';
 import SourceText from '@/components/artifacts/SourceText';
 import PageArticle from '@/components/pages/PageArticle';
 import PageHeading from '@/components/pages/PageHeading';
@@ -15,15 +16,19 @@ interface Props {
     /** Where a page's pictures are, with a slash at the end. */
     pictures: string;
     lists?: PageLists;
-    /** Whether to show what a document or a drawing is made of. */
+    /** Whether to show what a document, a drawing or HTML is made of. */
     asCode?: boolean;
     /** Whether the title isn't anywhere else on the screen. */
     alone?: boolean;
 }
 
+/** What there is to see when someone asks for the code. */
+const MADE_OF = { document: 'markdown', drawing: 'svg', html: 'html' };
+
 /**
  * What a nano made, for people with its nano and for whoever has the link. Nothing here ever puts a
- * nano's markup on the page: text goes through `PageText`, and a drawing is only shown as an image.
+ * nano's markup on the page: text goes through `PageText`, and a drawing is only shown as an image, and HTML
+ * only in a frame that keeps it apart.
  */
 export default function ArtifactView(props: Props) {
     const { kind, title, language, shown, pictures, lists, asCode = false, alone = false } = props;
@@ -50,18 +55,23 @@ export default function ArtifactView(props: Props) {
                 {heading && <div className="px-5 pt-8 md:px-8">{heading}</div>}
                 <SourceText
                     source={text}
-                    language={kind === 'code' ? language : kind === 'drawing' ? 'svg' : 'markdown'}
-                    wraps={kind !== 'code'}
+                    language={kind === 'code' ? language : MADE_OF[kind]}
+                    wraps={kind !== 'code' && kind !== 'html'}
                 />
             </>
         );
+    }
+
+    if (kind === 'html') {
+        // Another version starts afresh. It has a title of its own...
+        return <HtmlFrame key={text} id={pictures} source={text} title={title} />;
     }
 
     if (kind === 'drawing') {
         return (
             <div className="mx-auto flex min-h-full max-w-5xl flex-col gap-7 p-5 md:p-8 print:p-0">
                 {heading}
-                <DrawingImage key={savedAt} source={text} title={title} cost={shown.drawing} />
+                <DrawingImage source={text} title={title} canShow={shown.can_show} />
             </div>
         );
     }

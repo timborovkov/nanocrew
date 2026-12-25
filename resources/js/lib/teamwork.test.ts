@@ -12,6 +12,7 @@ const exchange: Exchange = {
     status: 'open',
     request: 'Where is it?',
     answer: null,
+    awaits_answer: true,
     problem: null,
     files: [{ id: 1, name: 'hat.png', size: 5, image: true, href: '/nanos/2/uploads/1' }],
     answer_files: [{ id: 2, name: 'map.csv', size: 5, image: false, href: '/nanos/1/uploads/2' }],
@@ -43,6 +44,11 @@ test('each side of an exchange names the other nano', () => {
     const part = (entry: Entry, change = {}) => exchangeIn(entry, [{ ...exchange, ...change }]);
     const call: Entry = { kind: 'used', ...use('ask_nano', { exchange: 5 }) };
 
+    const told: Entry = { kind: 'used', ...use('tell_nano', { exchange: 5 }) };
+
+    // Nothing comes back from one that was only told...
+    expect(part(told, { awaits_answer: false })?.status).toBe('done');
+    expect(part(told, { awaits_answer: false, status: 'failed' })?.status).toBe('failed');
     expect(part(call)).toEqual({
         kind: 'sent',
         name: 'Scout',

@@ -5,8 +5,10 @@ pub mod computer;
 pub mod device;
 pub mod exchange;
 pub mod github_event;
+pub mod goal;
 pub mod group;
 
+pub mod chat_app;
 pub mod list;
 pub mod list_block;
 pub mod mail;
@@ -22,6 +24,7 @@ pub mod passkey;
 pub mod person;
 pub mod push_subscription;
 pub mod queued_message;
+mod registered_app;
 pub mod routine;
 pub mod run;
 pub mod schedule;
@@ -43,10 +46,14 @@ pub mod words;
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
 pub use backup::{BackupRun, BackupSchedule, BackupStatus, NanoFiles};
 pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSource, Series, Tone};
+mod composio_setting;
+pub use chat_app::{ChatAccount, ChatApp, ChatAppPolicy, ChatCode, ChatKind, ChatOutgoing};
+pub use composio_setting::ComposioSetting;
 pub use computer::{Brought, Computer, ComputerPlace, Place};
 pub use device::Device;
 pub use exchange::{Exchange, ExchangeStatus};
 pub use github_event::{GithubEvent, GithubEvents};
+pub use goal::{Goal, GoalPolicy, GoalStatus};
 pub use group::{Group, GroupMessage, GroupPolicy, Seat};
 pub use list::{Field, FieldKind, List, ListPolicy, Record};
 pub use list_block::{BreakdownPart, Can, Measure, Period, RecordsPart, RecordsView, Total, TotalsPart};
@@ -65,8 +72,12 @@ pub use passkey::{Passkey, PasskeyPolicy};
 pub use person::Person;
 pub use push_subscription::{PushKey, PushMessage, PushSubscription, PushSubscriptionPolicy};
 pub use queued_message::{Pause, QueuedMessage, QueuedMessagePolicy};
+pub use registered_app::{RegisteredApp, RegisteredAppPolicy};
 pub use routine::{OnBehalf, Routine, RoutinePolicy};
-pub use run::{ChatId, Entry, Finding, ListChange, Reviewed, Run, RunStatus, SkillBefore, Trigger, YesToList};
+pub use run::{
+    ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName, Reviewed, Run, RunStatus, SkillBefore, Trigger,
+    YesToList,
+};
 pub use schedule::{BadSchedule, Kind, MIN_MINUTES, Schedule, When};
 pub use screenshot::Screenshot;
 pub use search_setting::{SearchService, SearchSetting};

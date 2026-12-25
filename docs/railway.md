@@ -53,6 +53,8 @@ The disk is a checkpoint in the same environment, called `nanocrew-image-…`. N
 
 `RAILWAY_PREPARED_DISKS=false` turns this off and deletes every disk this Nanocrew made, also those of earlier images.
 
+After `APP_KEY` changes, or once computers run in another place, Nanocrew no longer finds or deletes the disks it made here. Delete the old `nanocrew-image-…` checkpoints in Railway yourself, unless another Nanocrew in the same environment made them.
+
 After `started a computer`, the log says how long each part of a start took, whether it used a prepared disk, and if not, why.
 
 ## A newer image

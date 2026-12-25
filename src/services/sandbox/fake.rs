@@ -44,6 +44,7 @@ pub struct Fake {
     screen_dropped: Arc<Notify>,
     desktop: Mutex<Desktop>,
     desktop_open: AtomicBool,
+    done_on_desktop: Mutex<Vec<super::Action>>,
 }
 
 impl Fake {
@@ -351,6 +352,15 @@ impl Fake {
         self.desktop_open.store(true, Ordering::Relaxed);
     }
 
+    pub fn use_desktop(&self, action: &super::Action) {
+        lock(&self.done_on_desktop).push(action.clone());
+    }
+
+    /// What a nano did on its desktop.
+    pub fn done_on_desktop(&self) -> Vec<super::Action> {
+        lock(&self.done_on_desktop).clone()
+    }
+
     pub fn is_desktop_open(&self) -> bool {
         self.desktop_open.load(Ordering::Relaxed)
     }
@@ -403,6 +413,10 @@ impl Fake {
 
     pub fn show_page(&self, page: Page) {
         *lock(&self.page) = Some(page);
+    }
+
+    pub fn sight(&self) -> super::Sight {
+        super::pointing::blank(&self.page().address)
     }
 
     pub fn page(&self) -> Page {

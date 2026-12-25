@@ -73,6 +73,8 @@ struct Machine {
     was_ready: bool,
     awake_until: Option<Instant>,
     gateway: Option<(Gateway, Instant)>,
+    /// The machine that failed before it was ever on, if it couldn't be deleted. So it holds nobody's files.
+    never_on: Option<String>,
 }
 
 impl Machine {
@@ -233,6 +235,8 @@ impl Railway {
             return Ok(());
         }
 
+        self.clear_up(name).await?;
+
         let mut from_disk = FromDisk::default();
         let result = match self.disks.current() {
             Ok(disk) => {
@@ -275,6 +279,28 @@ impl Railway {
         self.wake_up(name, true, None, Some((start, reason))).await.map(drop)
     }
 
+    /// Try again to delete a machine that failed before it was ever on, because it's in the way of a new one.
+    async fn clear_up(&self, name: &str) -> laravel::Result<()> {
+        let machine = self.machine(name);
+        let mut machine = machine.lock().await;
+        let Some(id) = machine.never_on.clone() else {
+            return Ok(());
+        };
+
+        // It can also be gone by now, or be on after all...
+        if let Some(found) = self.find(name, &mut machine).await?
+            && found.id == id
+            && found.status == Status::Failed
+        {
+            self.delete_surely(&id).await?;
+            *machine = Machine::default();
+        }
+
+        machine.never_on = None;
+
+        Ok(())
+    }
+
     /// Start a machine, from this disk if it's a new one, and give up soon in that case.
     async fn wake_from(
         self: &Arc<Self>,
@@ -304,12 +330,13 @@ impl Railway {
 
     /// The machine with this name, if it was made from a prepared disk and no nano has had files on it. Those
     /// are in one of Docker's volumes, and the disk says where Docker keeps them. Any doubt means none. The
-    /// one `made` in this start has none either as long as it was never on.
+    /// one `made` in this start has none either as long as it was never on, or nothing ever answered there.
     async fn unused(self: &Arc<Self>, name: &str, made: Option<&str>) -> Option<String> {
         let machine = self.machine(name);
         let Found { id, status, .. } = self.find(name, &mut *machine.lock().await).await.ok()??;
+        let is_ours = made == Some(&id);
 
-        if matches!(status, Status::Creating | Status::Failed) && made == Some(&id) {
+        if is_ours && matches!(status, Status::Creating | Status::Failed) {
             return Some(id);
         }
 
@@ -321,7 +348,13 @@ impl Railway {
         })
         .await;
 
-        matches!(looked, Ok(Ok(exit)) if exit.code == Some(0)).then_some(id)
+        let is_unused = match looked {
+            Ok(Ok(exit)) => exit.code == Some(0),
+            // Unless Docker answered someone else who uses it...
+            _ => is_ours && !machine.lock().await.was_ready,
+        };
+
+        is_unused.then_some(id)
     }
 
     /// Delete a machine that costs money and is no use.
@@ -404,6 +437,7 @@ impl Railway {
             if found.status == Status::Failed {
                 // It was never on, and would only be in the way of the next try...
                 if is_new {
+                    machine.never_on = Some(found.id.clone());
                     self.delete_surely(&found.id).await?;
                     *machine = Machine::default();
                 }

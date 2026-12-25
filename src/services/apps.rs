@@ -38,13 +38,14 @@ pub struct App {
     pub sign_in: SignIn,
     /// Where to get a token, for [`SignIn::Token`].
     pub token_page: Option<&'static str>,
-    /// How to make an app there, for a service that doesn't take new ones by itself.
-    pub own_app: Option<&'static str>,
+    /// Who someone has to register an app with first, for a service that doesn't take new ones by itself.
+    /// It's the ID of a [`Registrar`](super::registrars::Registrar).
+    pub registrar: Option<&'static str>,
     /// Other words people use for it.
     pub also: &'static [&'static str],
     /// What to ask for when someone signs in, where the service would otherwise suggest everything.
     #[serde(skip)]
-    scope: Option<&'static str>,
+    pub(super) scope: Option<&'static str>,
     /// For an app that costs its owner money, the tools that are known not to.
     #[serde(skip)]
     free: Option<&'static [&'static str]>,
@@ -71,7 +72,7 @@ impl App {
             read_only: None,
             sign_in: SignIn::Oauth,
             token_page: None,
-            own_app: None,
+            registrar: None,
             also: &[],
             scope: None,
             free: None,
@@ -101,9 +102,9 @@ impl App {
         }
     }
 
-    const fn with_own_app(self, guide: &'static str) -> Self {
+    const fn registered_with(self, registrar: &'static str) -> Self {
         Self {
-            own_app: Some(guide),
+            registrar: Some(registrar),
             ..self
         }
     }
@@ -150,7 +151,7 @@ pub static APPS: &[App] = &[
         "Look up, plan and change events.",
         "https://calendarmcp.googleapis.com/mcp/v1",
     )
-    .with_own_app("https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server")
+    .registered_with("google")
     .asks_for(
         "https://www.googleapis.com/auth/calendar.calendarlist.readonly \
          https://www.googleapis.com/auth/calendar.events.freebusy \
@@ -165,7 +166,7 @@ pub static APPS: &[App] = &[
         "Search and read mail, and write drafts.",
         "https://gmailmcp.googleapis.com/mcp/v1",
     )
-    .with_own_app("https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server")
+    .registered_with("google")
     .asks_for(
         "https://www.googleapis.com/auth/gmail.readonly \
          https://www.googleapis.com/auth/gmail.compose",
@@ -194,7 +195,7 @@ pub static APPS: &[App] = &[
         "Find and read files, and add new ones.",
         "https://drivemcp.googleapis.com/mcp/v1",
     )
-    .with_own_app("https://developers.google.com/workspace/drive/api/guides/configure-mcp-server")
+    .registered_with("google")
     .asks_for(
         "https://www.googleapis.com/auth/drive.readonly \
          https://www.googleapis.com/auth/drive.file",
@@ -256,7 +257,7 @@ pub static APPS: &[App] = &[
         "Find, create and change tasks and projects.",
         "https://mcp.asana.com/v2/mcp",
     )
-    .with_own_app("https://developers.asana.com/docs/integrating-with-asanas-mcp-server")
+    .registered_with("asana")
     .also(&["tasks"]),
     App::new(
         "clickup",
@@ -281,7 +282,7 @@ pub static APPS: &[App] = &[
         "Search and read messages, and send them.",
         "https://mcp.slack.com/mcp",
     )
-    .with_own_app("https://docs.slack.dev/ai/slack-mcp-server/")
+    .registered_with("slack")
     .asks_for(
         "search:read.public search:read.private search:read.mpim search:read.im search:read.files \
          search:read.users channels:history groups:history mpim:history im:history users:read chat:write",
@@ -294,7 +295,7 @@ pub static APPS: &[App] = &[
         "Look up and change contacts, companies and deals.",
         "https://mcp.hubspot.com/",
     )
-    .with_own_app("https://developers.hubspot.com/mcp")
+    .registered_with("hubspot")
     .also(&["crm"]),
     App::new(
         "attio",
@@ -611,7 +612,7 @@ mod tests {
                 assert_eq!(saved.as_deref(), Ok(address));
             }
 
-            for page in app.token_page.iter().chain(&app.own_app) {
+            if let Some(page) = &app.token_page {
                 assert!(page.starts_with("https://"), "{page}");
             }
         }

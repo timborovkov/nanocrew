@@ -3,21 +3,30 @@ import { useState } from 'react';
 
 import ConfirmButton from '@/components/ConfirmButton';
 import NanoSelect from '@/components/messaging/NanoSelect';
-import type { Account, Bot } from '@/components/messaging/types';
+import type { Account } from '@/components/messaging/types';
 import SwitchField from '@/components/SwitchField';
 import { ifOffline, inBackground, inTurn } from '@/lib/saves';
 import type { SharedProps } from '@/lib/types';
 
-const URL = '/settings/messaging/account';
+interface Props {
+    /** The app the account is in. */
+    where: string;
+    /** Where their choices are saved. */
+    url: string;
+    /** Where to write to the bot, and what it's called. */
+    address: string;
+    bot: string;
+    account: Account;
+}
 
-export default function LinkedAccount({ bot, account }: { bot: Bot; account: Account }) {
+export default function LinkedAccount({ where, url, address, bot, account }: Props) {
     const { crew } = usePage<SharedProps>().props;
     const [error, setError] = useState<string>();
 
     function save(choice: { nano_id: number } | { notices: boolean }) {
         setError(undefined);
         inTurn((done) =>
-            router.patch(URL, choice, {
+            router.patch(url, choice, {
                 ...inBackground,
                 ...ifOffline(setError),
                 onError: (errors) => setError(errors.nano_id),
@@ -31,19 +40,19 @@ export default function LinkedAccount({ bot, account }: { bot: Bot; account: Acc
             <p className="text-body wrap-anywhere">
                 Linked to <span className="font-medium">{account.name}</span>. Write to{' '}
                 <a
-                    href={`https://t.me/${bot.username}`}
+                    href={address}
                     target="_blank"
                     rel="noreferrer"
                     className="text-link hover:underline"
                 >
-                    @{bot.username}
+                    {bot}
                 </a>
                 .
             </p>
             {account.blocked && (
                 <p role="status" className="text-body-sm text-warning">
-                    You blocked the bot in Telegram, so nothing arrives there. Unblock it and send
-                    it a message.
+                    You blocked the bot in {where}, so nothing arrives there. Unblock it and send it
+                    a message.
                 </p>
             )}
             <NanoSelect
@@ -53,19 +62,19 @@ export default function LinkedAccount({ bot, account }: { bot: Bot; account: Acc
                 onPick={(nano_id) => save({ nano_id })}
             />
             <SwitchField
-                label="Notify me in Telegram"
-                hint="About work you started here in the app, from any nano. Replies to what you write in Telegram always arrive."
+                label={`Notify me in ${where}`}
+                hint={`About work you started here in the app, from any nano. Replies to what you write in ${where} always arrive.`}
                 checked={account.notices}
                 onChange={(notices) => save({ notices })}
             />
             <ConfirmButton
                 label="Unlink"
-                title="Unlink this Telegram account?"
+                title={`Unlink this ${where} account?`}
                 action="Unlink"
                 size="sm"
-                onConfirm={() => router.delete(URL, { ...inBackground, ...ifOffline(setError) })}
+                onConfirm={() => router.delete(url, { ...inBackground, ...ifOffline(setError) })}
             >
-                Your nanos stop answering it. The chat stays here and in Telegram.
+                Your nanos stop answering it. The chat stays here and in {where}.
             </ConfirmButton>
         </div>
     );

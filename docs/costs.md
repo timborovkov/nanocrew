@@ -6,7 +6,7 @@ Settings, under Usage, counts every answer from a model: which one, how many tok
 
 What you [dictate](voice.md) is listed in minutes, under Dictation. What you had [read aloud](voice.md#listen-to-an-answer) is listed in letters, under Reading aloud.
 
-**Costs are estimates.** Your provider's bill is what counts. Nanocrew gets the public price list from [models.dev](https://models.dev) at most once a day and keeps the price an answer got. A model that isn't on the list yet is tried again for two weeks. What a ChatGPT plan covers is shown apart from what you spend.
+**Costs are estimates.** Your provider's bill is what counts. Nanocrew gets the public price list from [models.dev](https://models.dev) at most once a day and keeps the price an answer got. A model that isn't on the list yet is tried again for two weeks. The same list says which models can look at pictures. What a ChatGPT plan covers is shown apart from what you spend.
 
 OpenRouter tells Nanocrew what's left on a key. The other providers don't tell a normal API key, and OpenAI doesn't let other apps see what's left of a ChatGPT plan. For those you see what your nanos used.
 
@@ -14,15 +14,15 @@ OpenRouter tells Nanocrew what's left on a key. The other providers don't tell a
 
 In Settings, under Usage, choose the most your nanos may spend in a month. You can also give one nano a limit of its own, in its profile. Neither is on by itself. In a shared space, they only count what nanos do for you.
 
-At the limit, your nanos stop, also in the middle of something. They tell you why when you write to them. Routines skip their turns, and a reminder waits. You hear about it once, where you have [notifications](notifications.md) on. Raise the limit to go on right away, or wait for the next month, which starts at midnight UTC.
+At the limit, your nanos stop, also in the middle of something. They tell you why when you write to them. Routines skip their turns. A reminder waits, and so does what a nano [keeps at](using.md). You hear about it once, where you have [notifications](notifications.md) on. Raise the limit to go on right away, or wait for the next month, which starts at midnight UTC.
 
 A limit goes by the same estimates, so set one at your provider too if you must not go over an amount. It also doesn't cover everything:
 
 - An answer that's under way when you reach the limit is still paid for, so you can end up a little over. If several nanos work at once, each may finish one.
-- A model without a known price never counts, such as one on your own server. A new price can take a minute or two to arrive after the server started.
+- A model without a known price never counts, such as one on your own server. A new price can take a minute or two to arrive after the server started. With `MODEL_LIST_URL=off` there are hardly any prices, so a limit can't stop your nanos.
 - What a ChatGPT plan covers doesn't count, and nanos on it go on at the limit.
 - Computers, paid web searches and other services you connected aren't in it.
 
 ## Pause everything
 
-**Pause all nanos**, also under Usage, stops all your nanos at once, whatever they're doing for you. Questions that wait for your answer end too. Until you press **Resume all nanos**, they don't answer you, your routines don't run, and events from webhooks and GitHub are refused. What they were doing doesn't start again by itself.
+**Pause all nanos**, also under Usage, stops all your nanos at once, whatever they're doing for you. Questions that wait for your answer end too. Until you press **Resume all nanos**, they don't answer you, your routines don't run, and events from webhooks and GitHub are refused. What they were doing doesn't start again by itself, and what a nano keeps at stays paused until you let it go on in its chat.

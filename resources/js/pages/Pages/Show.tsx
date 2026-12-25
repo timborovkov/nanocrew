@@ -14,6 +14,7 @@ import { buttonVariants } from '@/components/ui/button-variants';
 import { fullScreen, listsOf } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
 import { useListProps } from '@/lib/feed';
+import { printArtifact } from '@/lib/frames';
 import { RECORD_PROPS } from '@/lib/records';
 import type { ListView } from '@/lib/records';
 import { reveal } from '@/lib/reveal';
@@ -75,7 +76,7 @@ export default function Show(props: Props) {
                             size="icon"
                             aria-label="Print or save as PDF"
                             className="text-muted-foreground max-sm:hidden"
-                            onClick={() => window.print()}
+                            onClick={printArtifact}
                         >
                             <PrinterIcon />
                         </Button>

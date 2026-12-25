@@ -1,6 +1,6 @@
 # Speak to your nanos, and listen to them
 
-You can dictate a message, and have a nano's answers read aloud. Settings, under Voice, says which model does each, and lets you pick another. You don't have to pick anything first.
+You can dictate a message, have a nano's answers read aloud, or just talk with a nano. Settings, under Voice, says which model does each, and lets you pick another. You don't have to pick anything first.
 
 ## Dictate a message
 
@@ -43,16 +43,31 @@ If the model you picked is gone, nothing listens until you pick another one. Nan
 
 Shared pages, and whatever is embedded in a page, can't use the microphone.
 
+## Talk with a nano
+
+While the message box is empty, the button at its right starts a voice chat. Say something, and pause: your words are sent as soon as you've been quiet for about a second. The nano's answer is read aloud, and then it's your turn again. Everything is in the chat as text too.
+
+- It uses the two models from Settings, under Voice: the one that writes down what you say, and the one that reads. Before the first time it says where both go. Without such models, your browser listens and your device reads, where they can.
+- The nano knows that you're talking, so it keeps its answers short, and puts anything long in a file.
+- While it works you can go on talking. What you say joins the work, like a message you type. You also hear what it says on the way.
+- **Interrupt** stops an answer. The microphone waits while an answer is read, so the nano doesn't hear itself, and you can't stop it by speaking.
+- **Mute** closes your microphone for a while, **End** ends the voice chat. It also ends when you go to another chat, or when nobody says anything for three minutes, or fifteen while the nano works.
+- What needs your yes still needs a press on its button in the chat.
+
+An answer takes a few seconds, because it's written before it's read. What you pay is the same as for dictating and for reading aloud, and [Usage](costs.md) counts it there. Only sound that seems to be speech leaves your browser, so a silent room costs nothing. In a loud room it may take noise for speech, so mute it there while you don't talk.
+
+Voice chat is in a nano's own chat, not in groups. If your browser can't record, or doesn't say how loud it is, it tells you.
+
 ## Listen to an answer
 
 Press play beside an answer, in a nano's own chat or in a group. While it plays, the same button pauses it, and the square stops it. Only one thing is read at a time. It stops when you go to another chat or start to dictate.
 
-A nano reads its words. In place of code it only says "Code", and it reads the name of a link instead of its address.
+A nano reads its words. In place of code it only says "Code", and it reads the name of a link instead of its address. It leaves out what's crossed out. After about twenty minutes it says that the rest is on your screen.
 
 A nano's Profile has two more settings, which are only yours:
 
 - **Voice** gives that nano a voice of its own.
-- **Read answers aloud by itself** reads each new answer while that chat is open and in front of you. Browsers only allow sound after you tapped or typed something on the page.
+- **Read answers aloud by itself** reads each new answer while that chat is open and in front of you. If several come in, it reads them one after the other. Pressing stop, dictating or leaving the chat ends that. Browsers only allow sound after you tapped or typed something on the page.
 
 ### What reads
 
@@ -72,6 +87,6 @@ Without any of these, your phone or computer reads with a voice of its own. That
 
 Nanocrew tells you before the text of an answer goes to a model that reads it, and again when that changes. If the model you picked is gone, nothing reads until you pick another one.
 
-Your server sends the text a few sentences at a time, and passes the sound on to you as it comes in. It's kept in memory while you listen, and for ten minutes after that at most. It's never saved. One part is read ahead, so if you stop early, you may pay for a sentence or two that you didn't hear.
+Your server sends the text a few sentences at a time, and passes the sound on to you as it comes in. It's kept in memory while you listen, and for ten minutes after that at most. It's never saved. One part is read ahead, so if you stop early, you may pay for a sentence or two that you didn't hear. A part that breaks off is in Usage too, because its provider may charge for it.
 
 What each provider may do with the text is the same as [with your voice](#where-your-voice-goes).

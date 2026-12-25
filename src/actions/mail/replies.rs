@@ -1,9 +1,8 @@
 use super::{accounts, mailbox, outbox};
-use crate::actions::messaging::answers::{self, Answer, Origin};
-use crate::actions::messaging::{chat_address, connect_address, page_address};
-use crate::actions::pages::in_one_line;
+use crate::actions::messaging::answers::{self, Origin};
+use crate::actions::messaging::chat_address;
+use crate::actions::messaging::written::{self, escaped, link};
 use crate::models::{IncomingMail, MailAccount, Mailbox, MessageRequest, Nano, Run, RunStatus, User};
-use crate::services::hidden::reveal;
 
 /// How long an answer may be. The rest is in the app.
 const MAX_CHARS: usize = 20_000;
@@ -63,7 +62,7 @@ pub async fn answer(run: &Run, nano: &Nano, status: RunStatus, error: Option<&st
     let Some(answer) = answers::answer(run, nano, requests, status, error).await? else {
         return Ok(false);
     };
-    let text = written(&answer, nano, &chat_address(run.chat()));
+    let text = written::answer(&answer, nano, &chat_address(run.chat()), MAX_CHARS);
 
     // They stopped it themselves...
     if text.is_empty() {
@@ -87,66 +86,4 @@ async fn mails(requests: &[MessageRequest]) -> laravel::Result<Vec<IncomingMail>
         .order_by(IncomingMail::id.asc())
         .get()
         .await
-}
-
-/// An answer in Markdown, with a link to whatever a mail can't show.
-fn written(answer: &Answer, nano: &Nano, chat: &str) -> String {
-    let mut parts: Vec<String> = answer.said.iter().map(|said| said.content.trim().to_owned()).collect();
-    let said = parts.join("\n\n");
-
-    if let Some((end, _)) = said.char_indices().nth(MAX_CHARS) {
-        // It may end within code, where a link would be part of that...
-        let short = said[..end].rsplit_once('\n').map_or(&said[..end], |(start, _)| start);
-        let is_open = short
-            .lines()
-            .filter(|line| line.trim_start().starts_with("```"))
-            .count()
-            % 2
-            == 1;
-        let close = if is_open { "\n```" } else { "" };
-
-        parts = vec![
-            format!("{short}{close}"),
-            format!("The rest is in the app:\n{}", link(chat)),
-        ];
-    }
-
-    parts.extend(answer.made.pages.iter().map(|page| {
-        format!(
-            "Page “{}”:\n{}",
-            escaped(&in_one_line(&page.title)),
-            link(&page_address(page))
-        )
-    }));
-    parts.extend(
-        answer
-            .made
-            .apps
-            .iter()
-            .map(|app| format!("Connect {}:\n{}", app.name, link(&connect_address(app, nano)))),
-    );
-    parts.extend(answer.error.as_deref().map(escaped));
-
-    parts.retain(|part| !part.is_empty());
-    parts.join("\n\n")
-}
-
-/// An address that can be pressed in any mail program.
-fn link(address: &str) -> String {
-    format!("<{address}>")
-}
-
-/// Text that Markdown shows as it is.
-fn escaped(text: &str) -> String {
-    let mut plain = String::with_capacity(text.len());
-
-    for char in reveal(text).chars() {
-        if "\\`*_[]<".contains(char) {
-            plain.push('\\');
-        }
-
-        plain.push(char);
-    }
-
-    plain
 }

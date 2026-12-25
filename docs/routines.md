@@ -8,7 +8,7 @@ A routine is work a nano does by itself. It can have up to five schedules. It ca
 
 A routine can look often and only speak up when there's something to say. Tell it so in its instruction, such as “Check the site every hour, and only tell me when it's down”. A run that finds nothing then sends no notification and stays out of the chat. The routine's run history still lists it, as **Nothing to report**.
 
-You always hear about a run that failed, reached its limit or made an artifact. When you press the button to run it now, it always answers.
+You always hear about a run that failed, got stuck or made an artifact. When you press the button to run it now, it always answers.
 
 ## Webhook
 

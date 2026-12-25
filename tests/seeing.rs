@@ -1,0 +1,315 @@
+//! What a nano's model gets to see of the pages in its browser.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use app::actions::nanos::open_conversation;
+use app::actions::{nano_choices, runs};
+use app::ai::RunFailure;
+use app::models::{ModelConnection, Nano, Provider, Run, RunStatus, Screenshot, Trigger, User};
+use app::services::runner::Runner;
+use app::services::sandbox::{Action, Button, Desktop, Sandbox};
+use laravel::http::client::{self, Request};
+use laravel::testing::prelude::*;
+use serde_json::Value;
+
+const PICTURE_COMES: &str = "This is an automatic message";
+
+async fn settle(nano: &Nano) -> laravel::Result<()> {
+    let runner = laravel::resolve::<Runner>().await?;
+
+    for _ in 0..3000 {
+        if !runner.is_active(nano.id) {
+            return Ok(());
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    panic!("the nano never finished");
+}
+
+/// Reads the list of models, which most tests do without.
+fn with_list() -> Application {
+    app::testing::configure()
+        .with_env("MODEL_LIST_URL", "https://models.test/api.json")
+        .create()
+}
+
+async fn nano(provider: Provider, model: &str) -> laravel::Result<(User, Nano)> {
+    let user = User::factory().create().await?;
+    let nano = Nano::factory().of(&user).trusted().create().await?;
+    open_conversation(&nano).await?;
+    let connection = ModelConnection::factory()
+        .for_(ModelConnection::user, &user)
+        .state(move |connection, _| connection.provider(provider))
+        .create()
+        .await?;
+    nano_choices::set_model(&nano, &user, Some((connection.id, model.to_owned()))).await?;
+
+    Ok((user, nano))
+}
+
+fn event(event: &Value) -> String {
+    format!(
+        "event: {}\ndata: {event}\n\n",
+        event["type"].as_str().unwrap_or_default()
+    )
+}
+
+fn answer(block: Value, delta: Value, stop: &str) -> String {
+    [
+        json!({ "type": "message_start", "message": {
+            "id": "m", "type": "message", "role": "assistant", "content": [],
+            "usage": { "input_tokens": 1, "output_tokens": 1 }
+        } }),
+        json!({ "type": "content_block_start", "index": 0, "content_block": block }),
+        json!({ "type": "content_block_delta", "index": 0, "delta": delta }),
+        json!({ "type": "content_block_stop", "index": 0 }),
+        json!({ "type": "message_delta", "delta": { "stop_reason": stop }, "usage": { "output_tokens": 1 } }),
+        json!({ "type": "message_stop" }),
+    ]
+    .iter()
+    .map(event)
+    .collect()
+}
+
+fn says(text: &str) -> String {
+    answer(
+        json!({ "type": "text", "text": "" }),
+        json!({ "type": "text_delta", "text": text }),
+        "end_turn",
+    )
+}
+
+fn calls(id: usize, tool: &str, input: &Value) -> String {
+    answer(
+        json!({ "type": "tool_use", "id": format!("call_{id}"), "name": tool, "input": {} }),
+        json!({ "type": "input_json_delta", "partial_json": input.to_string() }),
+        "tool_use",
+    )
+}
+
+/// The list of models, with one that sees and one that doesn't.
+fn list() -> client::FakeResponse {
+    client::response().json(json!({ "anthropic": { "models": {
+        "claude-sees": { "cost": {}, "modalities": { "input": ["text", "image"] } },
+        "claude-blind": { "cost": {}, "modalities": { "input": ["text"] } },
+    } } }))
+}
+
+type Asked = Arc<Mutex<Vec<Value>>>;
+
+/// A model that does what `next` says, from the number of the request and the picture it saw last.
+fn model(next: impl Fn(usize, u64) -> String + Send + Sync + 'static) -> (client::HttpFake, Asked) {
+    let asked = Asked::default();
+    let kept = Arc::clone(&asked);
+    let fake = client::fake()
+        .with("https://models.test/*", list())
+        .with("*", move |request: &Request| {
+            let request = request.json::<Value>().expect("json");
+            let mut kept = kept.lock().expect("lock");
+            kept.push(request.clone());
+
+            client::response()
+                .header("content-type", "text/event-stream")
+                .body(next(kept.len(), last_picture(&request)))
+        });
+
+    (fake, asked)
+}
+
+fn last_picture(request: &Value) -> u64 {
+    let text = request["messages"].to_string();
+    let after = text.rsplit("Here's picture ").next().unwrap_or_default();
+
+    after.split(' ').next().and_then(|id| id.parse().ok()).unwrap_or(0)
+}
+
+fn pictures(request: &Value) -> usize {
+    request["messages"].to_string().matches(r#""type":"image""#).count()
+}
+
+fn tools(request: &Value) -> Vec<&str> {
+    let tools = request["tools"].as_array().expect("tools");
+
+    tools.iter().filter_map(|tool| tool["name"].as_str()).collect()
+}
+
+const SITE: &str = "https://example.com";
+
+#[laravel::test(app = with_list)]
+async fn it_sees_the_page_and_clicks_where_it_wants(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(Provider::Anthropic, "claude-sees").await?;
+    app.swap(Sandbox::fake_with_browser());
+    let (_http, asked) = model(|number, picture| match number {
+        1 => calls(1, "see_page", &json!({})),
+        2 => calls(
+            2,
+            "click_at",
+            &json!({ "site": SITE, "picture": picture, "x": 10, "y": 20, "what": "Play" }),
+        ),
+        // An older picture doesn't count...
+        3 => calls(
+            3,
+            "click_at",
+            &json!({ "site": SITE, "picture": picture - 1, "x": 10, "y": 20, "what": "Play" }),
+        ),
+        4 => calls(
+            4,
+            "press_keys",
+            &json!({ "site": SITE, "text": "hi", "keys": ["Control+v"] }),
+        ),
+        _ => says("Done."),
+    });
+
+    let run = runs::enqueue(&nano, &user, Trigger::Message, "Play the game").await?;
+    settle(&nano).await?;
+    runs::enqueue(&nano, &user, Trigger::Message, "Thanks").await?;
+    settle(&nano).await?;
+
+    assert_eq!(Run::find_or_fail(run.id).await?.status, RunStatus::Completed);
+    let asked = asked.lock().expect("lock").clone();
+    assert!(tools(&asked[0]).contains(&"see_page"));
+    // Each has its picture right after its result, and the next request begins just like it...
+    assert_eq!(asked.iter().map(pictures).collect::<Vec<_>>(), [0, 1, 2, 2, 2, 0]);
+    let (second, third) = (&asked[1]["messages"], &asked[2]["messages"]);
+    let sent = second.as_array().expect("messages");
+    assert_eq!(
+        sent[..sent.len() - 1],
+        third.as_array().expect("messages")[..sent.len() - 1]
+    );
+    assert!(second.to_string().contains(PICTURE_COMES));
+    let last = asked[4]["messages"].to_string();
+    assert!(
+        last.contains("isn't your last picture") && last.contains("isn't one of the keys"),
+        "{last}"
+    );
+    // None of it is kept with the conversation, and neither is the picture for its owner's panel...
+    assert_eq!(
+        Screenshot::query()
+            .filter(Screenshot::run_id.eq(Some(run.id)))
+            .count()
+            .await?,
+        2
+    );
+    assert!(!asked[5]["messages"].to_string().contains(PICTURE_COMES));
+
+    Ok(())
+}
+
+#[laravel::test(app = with_list)]
+async fn it_uses_its_desktop_by_what_it_sees(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(Provider::Anthropic, "claude-sees").await?;
+    let sandbox = app.swap(Sandbox::fake_with_browser());
+    sandbox.add_desktop(Desktop::Ready);
+    let (_http, asked) = model(|number, picture| match number {
+        1 => calls(1, "see_desktop", &json!({})),
+        // One of the page doesn't get in the way of the desktop's...
+        2 => calls(2, "see_page", &json!({})),
+        3 => calls(
+            3,
+            "use_desktop",
+            &json!({ "picture": picture - 1, "action": "double_click", "x": 10, "y": 20, "what": "Open it" }),
+        ),
+        // Pictures of one count for nothing on the other...
+        4 => calls(
+            4,
+            "click_at",
+            &json!({ "site": SITE, "picture": picture, "x": 10, "y": 20, "what": "Play" }),
+        ),
+        5 => calls(
+            5,
+            "use_desktop",
+            &json!({ "picture": picture, "action": "scroll", "x": 10, "y": 20, "what": "Go down" }),
+        ),
+        _ => says("Done."),
+    });
+
+    runs::enqueue(&nano, &user, Trigger::Message, "Open the budget").await?;
+    settle(&nano).await?;
+
+    assert!(matches!(
+        sandbox.done_on_desktop()[..],
+        [Action::Click {
+            at: (10, 20),
+            button: Button::Left,
+            times: 2,
+        }]
+    ));
+    let asked = asked.lock().expect("lock").clone();
+    assert_eq!(asked.iter().map(pictures).collect::<Vec<_>>(), [0, 1, 2, 3, 3, 3]);
+    let last = asked[5]["messages"].to_string();
+    assert!(
+        last.contains("isn't your last picture of the page") && last.contains("Say how far"),
+        "{last}"
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = with_list)]
+async fn a_model_that_cannot_see_is_not_offered_pictures(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(Provider::Anthropic, "claude-blind").await?;
+    app.swap(Sandbox::fake_with_browser()).add_desktop(Desktop::Ready);
+    let (_http, asked) = model(|_, _| says("Done."));
+
+    runs::enqueue(&nano, &user, Trigger::Message, "Look").await?;
+    settle(&nano).await?;
+
+    let asked = asked.lock().expect("lock");
+    let offered = tools(&asked[0]);
+    assert!(offered.contains(&"click") && !offered.contains(&"see_page") && !offered.contains(&"click_at"));
+    assert!(!offered.contains(&"see_desktop"));
+
+    Ok(())
+}
+
+#[laravel::test(app = with_list)]
+async fn a_provider_that_refuses_a_picture_gets_no_more(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(Provider::Anthropic, "claude-new").await?;
+    app.swap(Sandbox::fake_with_browser());
+    let asked = Asked::default();
+    let kept = Arc::clone(&asked);
+    let _http = client::fake()
+        .with("https://models.test/*", list())
+        .with("*", move |request: &Request| {
+            let request = request.json::<Value>().expect("json");
+            let mut kept = kept.lock().expect("lock");
+            kept.push(request.clone());
+
+            if pictures(&request) > 0 {
+                return client::response().status(400).json(json!({
+                    "type": "error",
+                    "error": { "type": "invalid_request_error", "message": "This model takes no image input." }
+                }));
+            }
+            let body = if kept.len() == 1 {
+                calls(1, "see_page", &json!({}))
+            } else {
+                says("Done.")
+            };
+
+            client::response()
+                .header("content-type", "text/event-stream")
+                .body(body)
+        });
+
+    let run = runs::enqueue(&nano, &user, Trigger::Message, "Look").await?;
+    settle(&nano).await?;
+    let failed = Run::find_or_fail(run.id).await?;
+    assert_eq!(failed.status, RunStatus::Failed);
+    assert_eq!(
+        failed.error.as_deref(),
+        Some(RunFailure::reason(&RunFailure::cannot_see().into()))
+    );
+
+    let again = runs::enqueue(&nano, &user, Trigger::Message, "go on").await?;
+    settle(&nano).await?;
+    assert_eq!(Run::find_or_fail(again.id).await?.status, RunStatus::Completed);
+    let asked = asked.lock().expect("lock");
+    let last = asked.last().expect("a request");
+    assert!(pictures(last) == 0 && !tools(last).contains(&"see_page"));
+
+    Ok(())
+}

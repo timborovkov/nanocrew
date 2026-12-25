@@ -178,7 +178,7 @@ export function howItWent({
     quiet,
 }: Pick<RoutineRun, 'status' | 'reached_limit' | 'quiet'>): string {
     if (atLimit && status === 'completed') {
-        return 'Reached its limit';
+        return 'Got stuck';
     }
 
     return quiet ? 'Nothing to report' : RUN_STATES[status];

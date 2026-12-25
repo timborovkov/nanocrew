@@ -128,6 +128,7 @@ pub enum Origin {
     /// Someone's account there, by its ID.
     Telegram(u64),
     Mail(u64),
+    Chat(u64),
 }
 
 /// The messages from one place that have no answer yet, or not all of it. A channel never gets another's,
@@ -135,6 +136,7 @@ pub enum Origin {
 pub async fn unanswered(origin: Origin) -> laravel::Result<Vec<MessageRequest>> {
     let from_there = match origin {
         Origin::Telegram(account_id) => MessageRequest::telegram_account_id.eq(Some(account_id)),
+        Origin::Chat(account_id) => MessageRequest::chat_account_id.eq(Some(account_id)),
         Origin::Mail(account_id) => {
             let mails = IncomingMail::query()
                 .filter(IncomingMail::mail_account_id.eq(Some(account_id)))

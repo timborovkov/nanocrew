@@ -25,12 +25,18 @@ pub struct Card<'a> {
     nano: &'a Nano,
     #[serde(flatten)]
     choice: Choice,
+    /// To say which texts someone looked at.
+    text_version: String,
 }
 
 pub async fn card(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Card<'_>> {
     let choice = of(nano, person).await?;
 
-    Ok(Card { nano, choice })
+    Ok(Card {
+        text_version: nano.text_version(),
+        nano,
+        choice,
+    })
 }
 
 pub async fn of(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Choice> {

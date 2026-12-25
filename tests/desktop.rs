@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use app::config::services::SandboxConfig;
-use app::services::sandbox::{Act, Desktop, Sandbox, Screen, Target};
+use app::services::sandbox::{Act, Action, Button, Chord, Desktop, Sandbox, Screen, Sight, Target};
 
 fn sandbox() -> (Sandbox, String) {
     let image = std::env::var("TEST_DESKTOP_IMAGE").unwrap_or_else(|_| "nanocrew-desktop".to_owned());
@@ -270,6 +270,102 @@ async fn someone_edits_a_file_on_the_desktop() -> laravel::Result<()> {
     assert_eq!(watcher.size, [5, 0, 3, 32]);
     assert_eq!((open, open_after), (true, false));
     again?;
+
+    Ok(())
+}
+
+/// Keep a picture to look at, if whoever runs the tests wants them.
+fn keep(name: &str, sight: &Sight) {
+    if let Ok(folder) = std::env::var("KEEP_PICTURES") {
+        std::fs::write(format!("{folder}/{name}.jpg"), &sight.image).expect("a picture is written");
+    }
+}
+
+fn chords(keys: &[&str]) -> Action {
+    Action::Press(keys.iter().map(|key| Chord::parse(key).expect("a key")).collect())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the image with a desktop"]
+async fn a_nano_uses_the_desktop_itself() -> laravel::Result<()> {
+    let (sandbox, name) = sandbox();
+    sandbox.start(&name).await?;
+
+    let worked: laravel::Result<_> = async {
+        sandbox.run(&name, "seq 300 >note.txt").await?;
+        let started = std::time::Instant::now();
+        let desktop = sandbox.see_desktop(&name).await?;
+        keep("1-desktop", &desktop);
+        let opened_in = started.elapsed();
+        let again = std::time::Instant::now();
+        sandbox.see_desktop(&name).await?;
+        let seen_in = again.elapsed();
+        println!("opened in {opened_in:?}, seen in {seen_in:?}");
+
+        let missing = sandbox
+            .use_desktop(&name, &desktop.view, &Action::Open("nothing.txt".into()), None)
+            .await;
+        let open = sandbox
+            .use_desktop(&name, &desktop.view, &Action::Open("note.txt".into()), None)
+            .await?;
+        keep("2-open", &open);
+
+        let act = async |view, action| sandbox.use_desktop(&name, view, &action, None).await;
+        let middle = (640, 400);
+        let scrolled = act(&open.view, Action::Scroll { at: middle, turns: 10 }).await?;
+        keep("3-scrolled", &scrolled);
+        let click = Action::Click {
+            at: middle,
+            button: Button::Left,
+            times: 1,
+        };
+        act(&open.view, click).await?;
+        act(&open.view, chords(&["Control+a"])).await?;
+        let written = act(&open.view, Action::Type("Grüße, 5 € & (more)\nżółw\n".into())).await?;
+        keep("4-written", &written);
+        act(&open.view, chords(&["Control+s"])).await?;
+        let saved = sandbox.run(&name, "sleep 1; cat note.txt").await?.output;
+
+        // What changed since someone said yes isn't used...
+        let stale = sandbox
+            .use_desktop(&name, &open.view, &chords(&["Control+a"]), Some(&desktop.image))
+            .await;
+        let fresh = sandbox.see_desktop(&name).await?;
+        let menu = Action::Click {
+            at: middle,
+            button: Button::Right,
+            times: 1,
+        };
+        let allowed = sandbox
+            .use_desktop(&name, &fresh.view, &menu, Some(&fresh.image))
+            .await?;
+        keep("5-menu", &allowed);
+        let outside = act(
+            &fresh.view,
+            Action::Drag {
+                from: middle,
+                to: (1280, 1),
+            },
+        )
+        .await;
+
+        Ok((
+            desktop,
+            missing.is_err(),
+            open.image != scrolled.image,
+            saved,
+            stale.is_err(),
+            allowed.image != fresh.image,
+            outside.is_err(),
+        ))
+    }
+    .await;
+    sandbox.destroy(&name).await?;
+    let (desktop, missing, scrolls, saved, stale, menu, outside) = worked?;
+
+    assert_eq!((desktop.view.width, desktop.view.height), (1280, 800));
+    assert!(missing && scrolls && stale && menu && outside);
+    assert_eq!(saved, "Grüße, 5 € & (more)\nżółw\n");
 
     Ok(())
 }

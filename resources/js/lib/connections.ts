@@ -1,3 +1,5 @@
+import { setUpOf } from '@/lib/registrars';
+import type { Registrar } from '@/lib/registrars';
 import { reveal } from '@/lib/reveal';
 import type { Server, ServerSignIn } from '@/lib/types';
 
@@ -13,8 +15,8 @@ export interface App {
     sign_in: ServerSignIn;
     /** Where to get a token. */
     token_page: string | null;
-    /** How to make an app there, if it doesn't take new ones by itself. */
-    own_app: string | null;
+    /** The company to register an app with first, if it doesn't take new ones by itself. */
+    registrar: string | null;
     also: string[];
 }
 
@@ -68,8 +70,15 @@ export function askedFor(apps: App[], url: string): Preset | null {
     return app ? presetOf(app) : null;
 }
 
-/** The apps someone may mean, by category, in the order of the list. */
-export function appsFor(apps: App[], search: string): [category: string, apps: App[]][] {
+/**
+ * The apps someone may mean, by category, in the order of the list. In each, the ones that only take
+ * a click come first.
+ */
+export function appsFor(
+    apps: App[],
+    search: string,
+    registrars: Registrar[],
+): [category: string, apps: App[]][] {
     const words = search.toLowerCase().split(/\s+/).filter(Boolean);
     const groups = new Map<string, App[]>();
 
@@ -81,7 +90,12 @@ export function appsFor(apps: App[], search: string): [category: string, apps: A
         }
     }
 
-    return [...groups];
+    const isEasy = (app: App) => setUpOf(app, registrars) === null;
+
+    return [...groups].map(([category, group]) => [
+        category,
+        [...group.filter(isEasy), ...group.filter((app) => !isEasy(app))],
+    ]);
 }
 
 export function isConnected(app: App, servers: Pick<Server, 'address'>[]): boolean {

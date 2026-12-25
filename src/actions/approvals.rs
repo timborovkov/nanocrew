@@ -9,21 +9,22 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::actions::goals;
 use crate::actions::history;
 use crate::actions::list_changes::Fields;
 use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
-    connections, delegation, list_changes, nano_choices, pages, people, spaces, unread_tools, uploads, web_pages,
-    web_search,
+    connections, delegation, list_changes, managing, nano_choices, pages, people, spaces, unread_tools, uploads,
+    web_pages, web_search,
 };
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, OwnerWords};
 use crate::ai::{ChosenModel, RunFailure};
 use crate::models::{
-    ApprovalMode, ApprovalRule, ChatId, Effect, Entry, Finding, ListChange, McpTool, Memory, Nano, Person, Review,
-    Reviewed, RuleKind, Run, SkillBefore, ToolRule, Trigger, User, YesToList,
+    ApprovalMode, ApprovalRule, ChatId, Effect, Entry, Finding, ListChange, McpTool, Memory, Nano, NanoChange, Person,
+    Review, Reviewed, RuleKind, Run, SkillBefore, ToolRule, Trigger, User, YesToList,
 };
 use crate::services::approvals::{
     Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, Verdict, Versions, is_connected, records_changed,
@@ -45,6 +46,8 @@ pub struct Gate {
     yes: Arc<Mutex<HashMap<String, Yes>>>,
     /// The fields of the list that such a call was about, as whoever said yes saw them.
     fields: Arc<Mutex<HashMap<String, Fields>>>,
+    /// What such a call would do to another nano, as whoever said yes saw it.
+    changes: Arc<Mutex<HashMap<String, NanoChange>>>,
     /// The connected tools the model was told about when the run started.
     told: Arc<OnceLock<Versions>>,
     /// Where its owner said yes to going. What a rule or the checking model let through doesn't count,
@@ -85,6 +88,7 @@ impl Gate {
             standing: Arc::default(),
             yes: Arc::default(),
             fields: Arc::default(),
+            changes: Arc::default(),
             visited: Arc::default(),
             told: Arc::default(),
             run_id: None,
@@ -126,6 +130,7 @@ impl Gate {
     pub async fn next_step(&self, nano: &Nano) -> laravel::Result<()> {
         self.yes.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.fields.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.changes.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.refresh(nano).await?;
 
         Ok(())
@@ -225,7 +230,15 @@ impl Gate {
         fields.remove(call).unwrap_or_default()
     }
 
-    fn said_yes(&self, call: &str, finding: &Finding, list: Option<&ListChange>) {
+    /// What a call would do to another nano, as it was on the card or as the checking model saw it. Nothing
+    /// if nobody had to say yes.
+    pub fn change_shown(&self, call: &str) -> Option<NanoChange> {
+        let mut changes = self.changes.lock().unwrap_or_else(PoisonError::into_inner);
+
+        changes.remove(call)
+    }
+
+    fn said_yes(&self, call: &str, finding: &Finding, list: Option<&ListChange>, nano: Option<&NanoChange>) {
         let yes = match finding {
             Finding::Asked(_) => Yes::Owner,
             Finding::Passed => Yes::Model,
@@ -243,6 +256,13 @@ impl Gate {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(call.to_owned(), list.fields.clone());
+        }
+
+        if let Some(nano) = nano {
+            self.changes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(call.to_owned(), nano.clone());
         }
     }
 
@@ -662,6 +682,17 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             Ok(list) => (list, None),
             Err(reason) => (None, Some(reason)),
         };
+        let other = match verdict {
+            Verdict::Ask | Verdict::Review => {
+                managing::of(nano, run, standing.mode, &call.tool, &call.arguments).await?
+            }
+            Verdict::Allow | Verdict::Refuse(_) => Ok(None),
+        };
+        let (other, why_not) = match other {
+            Ok(other) => (other, why_not),
+            Err(reason) => (None, Some(reason)),
+        };
+        let for_owner = other.as_ref().and_then(|change| change.for_owner.clone());
         let finding = match verdict {
             Verdict::Allow => Finding::Allowed,
             Verdict::Refuse(reason) => Finding::Refused(reason),
@@ -674,6 +705,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             // for their own request, and it's no reason to let a message count as their yes either...
             _ if !same.is_empty() => Finding::Asked(Some(ASKED_TWICE.into())),
             Verdict::Ask => Finding::Asked(why_now(&standing, &call)),
+            Verdict::Review if for_owner.is_some() => Finding::Asked(for_owner),
             Verdict::Review => {
                 let action = Action {
                     tool: &call.tool,
@@ -681,6 +713,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
                     entry: entry.as_ref(),
                     skill: skill.as_ref(),
                     list: list.as_ref(),
+                    nano: other.as_ref(),
                     connected: standing.connected.get(&call.tool),
                     changed: standing.changed,
                 };
@@ -699,6 +732,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             entry,
             skill,
             list,
+            nano: other,
         });
     }
 
@@ -724,7 +758,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
     Ok(Settled::Resume(reviewed.into_iter().fold(
         Decisions::new(),
         |decisions, item| {
-            gate.said_yes(&item.call, &item.finding, item.list.as_ref());
+            gate.said_yes(&item.call, &item.finding, item.list.as_ref(), item.nano.as_ref());
             let decision = match item.finding {
                 Finding::Allowed | Finding::Passed => Decision::approve(),
                 Finding::Refused(reason) => Decision::reject(reason),
@@ -736,8 +770,15 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
     )))
 }
 
+const PLANTED: &str = "This chat has content from outside or from someone else, and another nano would go by this from \
+                       now on. Check that this is something you want done.";
+
 /// Why a call that usually goes without asking doesn't this time.
 fn why_now(standing: &Standing, call: &PendingApproval) -> Option<String> {
+    if Declared::of(&call.tool).reach == Reach::Manages && standing.outside {
+        return Some(PLANTED.to_owned());
+    }
+
     let is_many = standing.changes_many(&call.tool, &call.arguments);
 
     (is_many && !standing.outside).then(|| match standing.changed {
@@ -796,7 +837,7 @@ async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhe
         }
     };
     let words = OwnerWords {
-        described_by_others: nano.is_described_by_others(run.into()),
+        described_by_others: !nano.is_in_words_of(run.into()),
         unanswered: elsewhere
             .iter()
             .map(|other| json!({ "tool": other.call.tool, "arguments": other.call.arguments }))
@@ -862,6 +903,11 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
                 words.now.push(source.prompt.clone());
             }
         }
+    }
+
+    // The nano went on by itself with something they asked for, maybe long ago...
+    if let Some(goal) = goals::words_behind(run).await? {
+        words.now.push(goal);
     }
 
     // What they added while that work went on, such as what to leave alone...
@@ -1015,7 +1061,12 @@ pub async fn resolve(
             Decision::Approve => {
                 let item = reviewed.and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id));
                 let finding = found(reviewed, call).unwrap_or(Finding::Allowed);
-                gate.said_yes(&call.id, &finding, item.and_then(|item| item.list.as_ref()));
+                gate.said_yes(
+                    &call.id,
+                    &finding,
+                    item.and_then(|item| item.list.as_ref()),
+                    item.and_then(|item| item.nano.as_ref()),
+                );
                 Decision::approve()
             }
             decision => decision,
@@ -1055,7 +1106,7 @@ async fn open_page(nano: &Nano, gate: &Gate) -> Option<OpenPage> {
 }
 
 fn mark(page: Option<&OpenPage>, arguments: &Value) -> Option<PageMark> {
-    page?.mark(arguments["target"].as_str()?)
+    page?.mark(arguments["target"].as_str())
 }
 
 /// What was found about a waiting call. Nothing if this isn't the call that was looked at.
@@ -1123,6 +1174,8 @@ pub struct Question {
     pub artifact: Option<String>,
     /// What it would do to a list, in words.
     pub list: Option<ListChange>,
+    /// What it would do to another nano.
+    pub nano: Option<NanoChange>,
     /// Whether it can't run any more, even with a yes, because its server's tool changed or went away.
     pub outdated: bool,
     /// Whether it uses a service for another nano that can't use it itself.
@@ -1195,6 +1248,7 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 skill: item.and_then(|item| item.skill.clone()),
                 artifact: changed(&call).and_then(|id| artifacts.get(&id).cloned()),
                 list: item.and_then(|item| item.list.clone()),
+                nano: item.and_then(|item| item.nano.clone()),
                 id: call.id,
                 tool: call.tool,
                 arguments: call.arguments,
@@ -1409,6 +1463,7 @@ mod tests {
             page: None,
             skill: None,
             list: None,
+            nano: None,
         }];
 
         for (mode, approves) in [

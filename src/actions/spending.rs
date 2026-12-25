@@ -12,7 +12,7 @@ use laravel::time::tz::Offset;
 use serde::Serialize;
 
 use crate::actions::devices::Login;
-use crate::actions::{delegation, notices, spaces, usage};
+use crate::actions::{delegation, goals, notices, spaces, usage};
 use crate::ai::chosen_model;
 use crate::models::{Nano, NanoChoice, Notify, Person, Provider, User};
 use crate::services::feed::Feed;
@@ -225,6 +225,9 @@ pub async fn pause(user: &User) -> laravel::Result<()> {
             nanos_paused_at: Some(since)
         })
         .await?;
+
+        // First, or the end of a run would have the nano go on with it...
+        goals::stop_all((&user).into()).await?;
 
         delegation::end_all_for((&user).into()).await
     })

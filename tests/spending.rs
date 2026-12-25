@@ -3,11 +3,11 @@
 use std::time::Duration;
 
 use app::actions::nanos::{open_conversation, retire};
-use app::actions::{routine_runs, routines, spending};
+use app::actions::{goals, routine_runs, routines, spending};
 use app::ai::NanoAgent;
 use app::models::{
-    ExchangeStatus, ModelConnection, Nano, Provider, Purpose, PushMessage, Routine, Run, RunStatus, TelegramAccount,
-    TelegramOutgoing, UsageRecord, User,
+    ExchangeStatus, Goal, GoalStatus, ModelConnection, Nano, Provider, Purpose, PushMessage, Routine, Run, RunStatus,
+    TelegramAccount, TelegramOutgoing, UsageRecord, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -25,6 +25,15 @@ fn server() -> Application {
     app::testing::configure()
         .with_env("ANTHROPIC_API_KEY", "sk-ant-from-the-server")
         .with_env("SHARE_SERVER_MODEL", "true")
+        .create()
+}
+
+/// The same, with a list of what models cost.
+fn server_with_prices() -> Application {
+    app::testing::configure()
+        .with_env("ANTHROPIC_API_KEY", "sk-ant-from-the-server")
+        .with_env("SHARE_SERVER_MODEL", "true")
+        .with_env("MODEL_LIST_URL", "https://models.test/api.json")
         .create()
 }
 
@@ -181,7 +190,7 @@ async fn nanos_stop_at_the_limit_and_go_on_once_it_is_raised(app: Application) -
     Ok(())
 }
 
-#[laravel::test(app = server)]
+#[laravel::test(app = server_with_prices)]
 async fn a_limit_stops_work_that_is_under_way(app: Application) -> laravel::Result<()> {
     let (user, nano) = payer(&app).await?;
     let _model = NanoAgent::fake()
@@ -195,7 +204,7 @@ async fn a_limit_stops_work_that_is_under_way(app: Application) -> laravel::Resu
         ])
         .prevent_stray_prompts();
     let _prices = client::fake().with(
-        "https://models.dev/*",
+        "https://models.test/*",
         client::response().json(json!({ "anthropic": { "models": {
                 "gpt-x": { "cost": { "input": 2.0, "output": 10.0 } },
                 "fake": { "cost": { "input": 2.0, "output": 10.0 } },
@@ -456,6 +465,109 @@ async fn a_limit_has_to_make_sense(app: Application) -> laravel::Result<()> {
     }
 
     assert_eq!(User::find_or_fail(user.id).await?.spending_limit, None);
+
+    Ok(())
+}
+
+async fn keep_at(app: &Application, user: &User, nano: &Nano) -> laravel::Result<()> {
+    app.post(format!("/nanos/{}/messages", nano.id))
+        .acting_as(user)
+        .json(json!({ "message": "Move the shop", "keep_at_it": true }))
+        .await
+        .assert_redirect();
+
+    settle(nano).await
+}
+
+async fn goal() -> laravel::Result<Goal> {
+    Goal::query().first_or_fail().await
+}
+
+fn wait() -> Reply {
+    Reply::call(
+        "wait_for",
+        json!({ "minutes": 10, "reason": "The address has to spread" }),
+    )
+}
+
+#[laravel::test(app = server)]
+async fn what_a_nano_keeps_at_waits_at_the_limit(app: Application) -> laravel::Result<()> {
+    let (user, nano) = payer(&app).await?;
+    let model = NanoAgent::fake()
+        .script([wait(), Reply::text("Waiting.")])
+        .script([wait(), Reply::text("Still waiting.")])
+        .prevent_stray_prompts();
+    keep_at(&app, &user, &nano).await?;
+    spend(&nano, Provider::Anthropic, Some(5.0)).await?;
+    set_limit(&app, &user, json!("5")).await;
+
+    app.travel(11.minutes());
+    goals::go_on_due().await?;
+    settle(&nano).await?;
+    assert_eq!(goal().await?.status, GoalStatus::Active);
+    assert_eq!(Run::query().count().await?, 1);
+    model.assert_prompted_times(1);
+
+    // It goes on by itself once there's room again...
+    set_limit(&app, &user, Value::Null).await;
+    goals::go_on_due().await?;
+    settle(&nano).await?;
+    model.assert_prompted_times(2);
+    assert_eq!(goal().await?.status, GoalStatus::Active);
+
+    Ok(())
+}
+
+#[laravel::test(app = server)]
+async fn pausing_also_pauses_what_a_nano_keeps_at(app: Application) -> laravel::Result<()> {
+    let (user, nano) = payer(&app).await?;
+    let _model = NanoAgent::fake()
+        .script([wait(), Reply::text("Waiting.")])
+        .prevent_stray_prompts();
+    keep_at(&app, &user, &nano).await?;
+    assert_eq!(goal().await?.status, GoalStatus::Active);
+
+    app.post("/settings/pause").acting_as(&user).await.assert_redirect();
+    assert_eq!(goal().await?.status, GoalStatus::Paused);
+
+    // It doesn't begin again by itself...
+    app.delete("/settings/pause").acting_as(&user).await.assert_redirect();
+    app.travel(11.minutes());
+    goals::go_on_due().await?;
+    settle(&nano).await?;
+    assert_eq!(Run::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = server)]
+async fn a_nano_that_reaches_the_limit_tries_again_later(app: Application) -> laravel::Result<()> {
+    let (user, nano) = payer(&app).await?;
+    let _model = NanoAgent::fake()
+        // The fake gives this one to the run that's held back, which says nothing of it...
+        .script([Reply::text("Never said.")])
+        .script([wait(), Reply::text("Waiting.")])
+        .prevent_stray_prompts();
+    spend(&nano, Provider::Anthropic, Some(5.0)).await?;
+    set_limit(&app, &user, json!("5")).await;
+
+    keep_at(&app, &user, &nano).await?;
+    let kept = goal().await?;
+    assert_eq!(kept.status, GoalStatus::Active);
+    assert!(kept.note.is_some_and(|note| note.contains("spending limit of $5.00")));
+
+    set_limit(&app, &user, json!("50")).await;
+    app.travel(2.minutes());
+    goals::go_on_due().await?;
+    settle(&nano).await?;
+    let again = latest(&nano).await?;
+    assert_eq!(again.status, RunStatus::Completed, "{:?}", again.error);
+    assert!(
+        goal()
+            .await?
+            .note
+            .is_some_and(|note| note == "The address has to spread")
+    );
 
     Ok(())
 }

@@ -1,23 +1,29 @@
-//! What models cost, from the public list at <https://models.dev>. Asking for it sends nothing
-//! about anyone.
+//! What models cost and whether they can see pictures, from the public list at <https://models.dev>. Asking for
+//! it sends nothing about anyone.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use laravel::cache;
 use laravel::http::client;
 use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 
+use crate::config::services::ModelList;
 use crate::models::{Provider, UsageRecord};
 
-const LIST: &str = "https://models.dev/api.json";
-const SAVED: &str = "model-prices";
+const SOON: Duration = Duration::from_secs(3);
+const SAVED: &str = "model-prices-and-sight";
 const FAILED: &str = "model-prices-failed";
 const PER: f64 = 1_000_000.0;
 
 /// Prices by provider, and then by model.
 #[derive(Clone, Default, Serialize, Deserialize)]
-pub struct Prices(HashMap<String, HashMap<String, Price>>);
+pub struct Prices {
+    costs: HashMap<String, HashMap<String, Price>>,
+    /// Whether each one takes pictures.
+    sees: HashMap<String, HashMap<String, bool>>,
+}
 
 /// In dollars for a million tokens.
 #[derive(Clone, Serialize, Deserialize)]
@@ -60,15 +66,21 @@ struct ListedPrice {
     /// Kept loose, so one odd entry doesn't lose the whole list.
     #[serde(default)]
     cost: serde_json::Value,
+    #[serde(default)]
+    modalities: serde_json::Value,
 }
 
-/// Today's prices, or nothing while the list can't be reached.
 /// The list if it's there already, for whoever can't wait for it.
 pub async fn saved() -> laravel::Result<Option<Prices>> {
     cache::get(SAVED).await
 }
 
+/// Today's prices, or nothing while the list can't be reached or is turned off.
 pub async fn load() -> laravel::Result<Option<Prices>> {
+    if laravel::config().section::<ModelList>().url == "off" {
+        return Ok(None);
+    }
+
     if let Some(prices) = cache::get::<Prices>(SAVED).await? {
         return Ok(Some(prices));
     }
@@ -90,31 +102,50 @@ pub async fn load() -> laravel::Result<Option<Prices>> {
     }
 }
 
+/// The same, for a run that's about to begin. When the list is slow, the next ones don't wait for it either.
+pub async fn load_soon() -> laravel::Result<Option<Prices>> {
+    if let Ok(prices) = tokio::time::timeout(SOON, load()).await {
+        return prices;
+    }
+
+    cache::put(FAILED, &true, 10.minutes()).await?;
+
+    Ok(None)
+}
+
 async fn fetch() -> laravel::Result<Prices> {
-    let response = client::get(LIST).total_timeout(30.seconds()).await?;
+    let response = client::get(&laravel::config().section::<ModelList>().url)
+        .total_timeout(30.seconds())
+        .await?;
 
     if !response.successful() {
         return Err(laravel::Error::msg(format!("the list answered {}", response.status())));
     }
 
     let mut listed: HashMap<String, serde_json::Value> = response.json()?;
-    let mut prices = HashMap::new();
+    let mut prices = Prices::default();
 
     for name in ["anthropic", "openai", "google", "xai", "openrouter"] {
         let Some(provider) = listed.remove(name) else {
             continue;
         };
         let provider: Listed = serde_json::from_value(provider)?;
-        let models = provider
+        let sees = provider.models.iter().filter_map(|(id, model)| {
+            let takes = model.modalities["input"].as_array()?;
+
+            Some((id.clone(), takes.iter().any(|kind| kind == "image")))
+        });
+        prices.sees.insert(name.to_owned(), sees.collect());
+
+        let costs = provider
             .models
             .into_iter()
             .filter_map(|(id, model)| Some((id, serde_json::from_value(model.cost).ok()?)))
             .collect();
-
-        prices.insert(name.to_owned(), models);
+        prices.costs.insert(name.to_owned(), costs);
     }
 
-    Ok(Prices(prices))
+    Ok(prices)
 }
 
 /// Whether the list could have a price for this. Your own server has none.
@@ -141,9 +172,19 @@ fn listed_as(provider: Provider) -> Option<&'static str> {
 }
 
 impl Prices {
+    /// Whether a model takes pictures, if the list says so.
+    pub fn sees(&self, provider: Provider, model: &str) -> Option<bool> {
+        let models = self.sees.get(listed_as(provider)?)?;
+
+        [model, plain_name(model)]
+            .into_iter()
+            .find_map(|name| models.get(name))
+            .copied()
+    }
+
     /// What an answer costs, in dollars.
     pub fn cost(&self, record: &UsageRecord) -> Option<f64> {
-        let models = self.0.get(listed_as(record.provider?)?)?;
+        let models = self.costs.get(listed_as(record.provider?)?)?;
         let price = models.get(&record.asked_model).or_else(|| {
             // It costs something else then, and nobody says what...
             if has_own_price(&record.asked_model) || has_own_price(&record.model) {

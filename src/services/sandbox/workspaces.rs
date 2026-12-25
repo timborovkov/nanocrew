@@ -431,12 +431,7 @@ mod tests {
     impl<F: FnMut(&str)> Write for Meanwhile<F> {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
             if let Some(mut action) = self.action.take() {
-                action(&real(&[
-                    "ps",
-                    "--quiet",
-                    "--filter",
-                    &format!("volume={}", self.volume),
-                ]));
+                action(&self.container());
             }
             self.bytes += bytes.len();
 
@@ -445,6 +440,24 @@ mod tests {
 
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
+        }
+    }
+
+    impl<F: FnMut(&str)> Meanwhile<F> {
+        /// What a container says can come before Docker lists it. It can't end until this reads the rest...
+        fn container(&self) -> String {
+            let filter = format!("volume={}", self.volume);
+            let start = Instant::now();
+
+            loop {
+                let container = real(&["ps", "--quiet", "--filter", &filter]);
+
+                if !container.is_empty() || start.elapsed() > Duration::from_secs(10) {
+                    return container;
+                }
+
+                thread::sleep(Duration::from_millis(50));
+            }
         }
     }
 

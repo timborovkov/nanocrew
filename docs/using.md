@@ -6,6 +6,12 @@
 
 - Send messages while a nano works, and it reads them at its next step. Or stop it. You can go on chatting while it waits for your OK.
 - Or queue a message, with Queue or Ctrl+Enter (⌘+Enter on a Mac). It gets a turn of its own when the work is done, in a group once everyone is done. Until then you can edit, move or delete it, or send it after all, and only you see it. After a stop or a problem, the queue waits until you press Resume. Up to 20 can wait in each chat.
+- **Keep at it.** For something big, press ∞ in the message box before you send. The nano goes on by itself until it's done, for days or weeks if it takes that.
+    - A line above the message box says how it's going, since when, and what it used if the prices are known. There's no limit on what it may use, so pause or end it there when you want. You can go on chatting meanwhile.
+    - It can wait for things, such as a build or a reply, and it tries again by itself when its model can't be reached.
+    - When it says that it's done, a second look at the work decides, by a copy of it that didn't do any of that. If something is missing, it goes on.
+    - You hear about it when it needs you or is done, and otherwise at most once a day. What you allow it stays the same, so on Ask first it still waits for your OK.
+    - Each nano keeps at one thing at a time for you.
 - [Speak a message](voice.md) instead of typing it, and [listen to the answer](voice.md#listen-to-an-answer).
 - Reply to an earlier message, yours or a nano's.
 - Send files. They go into the nano's workspace, and the model sees images.
@@ -25,7 +31,10 @@ Click its picture in its Profile, or while you make a new one.
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/group-dark.webp"><img src="images/group-light.webp" alt="A group chat about a gift box. Scout finds the cheapest box, Ledger works out the cost, and Pip writes a line for the shop when Jonas asks." width="480"></picture>
 
 - Put up to ten in a group chat, and mention the ones you want an answer from.
-- They ask each other for help.
+- They ask each other for help, or just pass something on.
+- **A nano can lead a team.** Pick Manager under New nano, or ask any nano to get you some help. It can make other nanos and write their instructions, change them, stop them, and archive or restore them. When it asks you first, the card shows exactly what would change. The chat has a link to each nano it made.
+    - One message from you can lead to ten new nanos, and to 40 messages between nanos. If they reach that, the chat says so, and your next message starts over.
+    - You can turn this off for a nano in its Profile, under Can manage other nanos.
 - A nano can hand work to subagents, which go on in the background while you keep chatting. Up to four of a nano's work at once, and more wait in line. Open one to see what it does, or stop it. They can't ask you anything, so they only get tools that work without your OK. On Ask and Auto they can search the web and read files on the nano's computer. They also get to run commands, change files or read web pages if you always allow that tool, or on Never ask.
 - They give each other files, with a request, with an answer or in a group. Each gets a copy on its own computer, and you can open them from the chat.
     - A nano can give up to 10 files with one request or answer, or to one group for each request: 25 MB each, 100 MB together.
@@ -34,7 +43,7 @@ Click its picture in its Profile, or while you make a new one.
 
 ## Its computer
 
-Browse, preview, upload, download and delete the files on a nano's computer, or stop and reset it. You can give nanos [more tools, a browser or a desktop](computers.md). Watch the browser live, and take over whenever you like.
+Browse, preview, upload, download and delete the files on a nano's computer, or stop and reset it. You can give nanos [more tools, a browser or a desktop](computers.md). Watch it work in its browser or on its desktop, and take over whenever you like.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/browser-dark.webp"><img src="images/browser-light.webp" alt="The nano’s browser, live, on a supplier’s shop with two sacks of coffee filled in. A button below says Take control." width="700"></picture>
 
@@ -54,7 +63,8 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/page-dark.webp"><img src="images/page-light.webp" alt="The page Costs in November, with a chart by month, what was spent and what’s still to pay." width="480"></picture>
 
-- Nanos write documents and code, and make drawings. Copy one, download it, or ask for a change. Code only shows, and doesn't run. A drawing that may slow the page down waits until you press **Show it**.
+- Ask for slides, an infographic, a small app, a game or anything else in HTML, and you see it working, not its code. **Show the code** in its menu has that. It runs [apart from everything else](security.md#html-that-nanos-make), so it can't load anything, send anything or remember anything for the next time.
+- Nanos also write documents and code, and make drawings. Copy one, download it, or ask for a change. Code only shows, and doesn't run.
 - Pages are for figures and lists. Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version of any artifact, print it, or [share it with a link](sharing.md#artifacts) that you can turn off.
 - Ask for an expense tracker, a small CRM or a trip planner, and a nano makes a page you work in: add, change and search records, move cards on a board, and see totals that keep up. Everyone in the space sees a change at once. What was deleted can come back for 30 days. Lists go out and in as CSV files.
 
@@ -70,6 +80,8 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 ## Other services
 
 Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, under Connections. Pick one from a list, search the public list of MCP servers, or enter an address. An API with an OpenAPI description works too. Choose which nanos may use them, and when they ask you first.
+
+Most only take a click and a sign-in. Google, Slack, HubSpot and Asana need [a one-time set-up](connections.md#a-one-time-set-up) first.
 
 ## Bots from another app
 

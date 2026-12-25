@@ -7,11 +7,11 @@ use app::actions::tasks::Change;
 use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, IncomingMail, MailAccount, McpServer, Memory,
-    ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, Provider, PushSubscription,
-    QueuedMessage, RecordsPart, RecordsView, Routine, RuleKind, Run, Screenshot, SharedFile, Skill, SpaceInvite,
-    SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount, Trigger, Upload,
-    User, WaitingMail,
+    ApprovalRule, Block, Can, ChatAccount, ChatKind, Effect, FieldKind, Goal, GroupMessage, IncomingMail, MailAccount,
+    McpServer, Memory, ModelConnection, Nano, NanoPicture, Page, PagePicture, PageRevision, Passkey, Pause, Provider,
+    PushSubscription, QueuedMessage, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, Screenshot,
+    SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus,
+    TelegramAccount, Trigger, Upload, User, WaitingMail,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -77,6 +77,9 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /nanos/{nano}/approvals", Members),
     ("POST /nanos/{nano}/stop", Members),
     ("POST /subagents/{subagent}/stop", TheirsInSight),
+    ("POST /goals/{goal}/pause", Theirs),
+    ("POST /goals/{goal}/resume", Theirs),
+    ("DELETE /goals/{goal}", Theirs),
     ("POST /nanos/{nano}/queue", Members),
     ("POST /groups/{group}/queue", Members),
     ("PATCH /queued-messages/{queued_message}", Theirs),
@@ -145,6 +148,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /pages/{page}/versions", MakerOrOwners),
     ("PUT /pages/{page}/link", MakerOrOwners),
     ("DELETE /pages/{page}/link", MakerOrOwners),
+    ("GET /p/frame", Anyone),
     ("GET /p/{key}", Anyone),
     ("GET /p/{key}/pictures/{picture}", Anyone),
     ("GET /settings", SignedIn),
@@ -201,6 +205,14 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /settings/connections/apis/new", SignedIn),
     ("POST /settings/connections/apis/preview", SignedIn),
     ("POST /settings/connections/apis", SignedIn),
+    ("POST /settings/registered-apps", SignedIn),
+    ("PUT /settings/registered-apps/{registered_app}", Theirs),
+    ("POST /settings/registered-apps/{registered_app}/share", Installer),
+    ("DELETE /settings/registered-apps/{registered_app}", Theirs),
+    ("PUT /settings/composio", Installer),
+    ("DELETE /settings/composio", Installer),
+    ("POST /settings/composio/apps", SignedIn),
+    ("GET /settings/composio/callback", SignedIn),
     ("GET /nanos/{nano}/watch", Members),
     ("GET /settings/voice", SignedIn),
     ("PATCH /settings/voice", SignedIn),
@@ -217,6 +229,11 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /settings/messaging/account", Theirs),
     ("PUT /settings/messaging/bot", Installer),
     ("DELETE /settings/messaging/bot", Installer),
+    ("PUT /settings/messaging/slack", Installer),
+    ("DELETE /settings/messaging/slack", Installer),
+    ("POST /settings/messaging/slack/code", SignedIn),
+    ("PATCH /settings/messaging/slack/account", Theirs),
+    ("DELETE /settings/messaging/slack/account", Theirs),
     ("PUT /settings/messaging/mailbox", Installer),
     ("DELETE /settings/messaging/mailbox", Installer),
     ("POST /settings/messaging/address/code", SignedIn),
@@ -383,6 +400,13 @@ impl World {
             path: FILE,
         })
         .await?;
+        let goal = create!(Goal {
+            nano_id: nano.id,
+            user_id: holder.id,
+            text: "Find a cheaper host",
+            told_at: laravel::now(),
+        })
+        .await?;
         let queued = create!(QueuedMessage {
             nano_id: Some(nano.id),
             user_id: holder.id,
@@ -542,6 +566,13 @@ impl World {
             effect: Effect::Ask,
         })
         .await?;
+        let registered = create!(RegisteredApp {
+            registrar: "google",
+            user_id: Some(holder.id),
+            client_id: "private client",
+            encrypted_secret: "",
+        })
+        .await?;
         let device = create!(PushSubscription {
             user_id: holder.id,
             endpoint: format!("https://push.example.com/{}", holder.id),
@@ -575,6 +606,17 @@ impl World {
             subject: format!("private subject {}", holder.id),
             email: None,
             last_used_at: laravel::now(),
+        })
+        .await?;
+        create!(ChatAccount {
+            kind: ChatKind::Slack,
+            user_id: holder.id,
+            sender: format!("U{}", holder.id),
+            chat: format!("D{}", holder.id),
+            name: "Theirs",
+            nano_id: None::<u64>,
+            notices: true,
+            read_up_to: "",
         })
         .await?;
         create!(TelegramAccount {
@@ -631,6 +673,7 @@ impl World {
             ids: vec![
                 ("{nano}", nano.id),
                 ("{group}", group.id),
+                ("{goal}", goal.id),
                 ("{queued_message}", queued.id),
                 ("{shared_file}", shared_file.id),
                 ("{subagent}", subagent.id),
@@ -648,6 +691,7 @@ impl World {
                 ("{mcp_server}", server.id),
                 ("{skill}", skill.id),
                 ("{approval_rule}", rule.id),
+                ("{registered_app}", registered.id),
                 ("{push_subscription}", device.id),
                 ("{waiting_mail}", waiting.id),
                 ("{passkey}", passkey.id),
@@ -803,6 +847,8 @@ async fn whoever_runs_the_install_gets_in(app: Application) -> laravel::Result<(
     app.swap(Sandbox::fake());
     let first = User::factory().create().await?;
     let world = World::new().await?;
+    // They can only share an app of their own...
+    RegisteredApp::query().update().user_id(Some(first.id)).await?;
     let mut wrong = Vec::new();
 
     for (route, _) in ROUTES.iter().filter(|(_, who)| *who == Installer) {
@@ -847,6 +893,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
                 "@private",
                 "private-mail@",
                 "Private words",
+                "private client",
                 "sk-ant",
                 "\"1234\"",
             ] {
@@ -858,6 +905,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
     // They're there to be found, by the one they belong to...
     for (route, secret) in [
         ("GET /settings/connections", "Private notes"),
+        ("GET /settings/connections", "private client"),
         ("GET /settings/skills/{skill}", "Private steps"),
         ("GET /settings/models", "\"1234\""),
         ("GET /settings/notifications", "Private laptop"),

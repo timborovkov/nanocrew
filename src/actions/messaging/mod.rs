@@ -7,7 +7,11 @@ pub const USAGE: &str = "/settings/usage";
 
 pub mod answers;
 pub mod asked;
+
 mod emails;
+pub mod pick;
+pub mod stops;
+pub mod written;
 
 /// Where to go on in the app. It's sent as text, because Telegram refuses buttons to a local address.
 pub fn chat_address(chat: ChatId) -> String {
