@@ -6,6 +6,7 @@ import PageLayout from '@/layouts/PageLayout';
 import SettingsLayout from '@/layouts/SettingsLayout';
 import { guardGoingBack } from '@/lib/goingBack';
 import { readRefusals } from '@/lib/refusals';
+import { tabTitle } from '@/lib/titles';
 import { showsWhatComes } from '@/lib/visiting';
 
 readRefusals();
@@ -13,6 +14,7 @@ readRefusals();
 if (guardGoingBack()) {
     void createInertiaApp({
         serverHead: true,
+        title: (title, page) => tabTitle(title, page.url),
         progress: { color: 'var(--foreground)' },
         defaults: {
             visitOptions: (href, { method = 'get' }) => ({

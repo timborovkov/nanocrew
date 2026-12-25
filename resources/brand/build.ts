@@ -8,6 +8,9 @@ const ORANGE = '#d4532a';
 const LIGHT_ORANGE = '#ee7549';
 const INK = '#241d19';
 const PAPER = '#fff8f2';
+// The icons go with the app, where the mark has the colour of the text.
+const ICON = '#15171a';
+const LIGHT_ICON = '#f1f2f4';
 
 const here = import.meta.dir;
 const icons = `${here}/../../public/icons`;
@@ -50,7 +53,7 @@ await Bun.write(
     `${icons}/icon.svg`,
     svg(
         '0 0 160 160',
-        `<style>path{fill:${ORANGE}}@media (prefers-color-scheme:dark){path{fill:${LIGHT_ORANGE}}}</style><path d="${mark}"/>`,
+        `<style>path{fill:${ICON}}@media (prefers-color-scheme:dark){path{fill:${LIGHT_ICON}}}</style><path d="${mark}"/>`,
     ),
 );
 
@@ -60,9 +63,14 @@ await Bun.write(`${icons}/512.png`, png(tile(512, 256, 112)));
 await Bun.write(`${icons}/maskable.png`, png(tile(512, 256)));
 await Bun.write(`${icons}/apple-touch.png`, png(tile(180, 96)));
 await Bun.write(`${icons}/badge.png`, png(square(96, 80, '#fff')));
+// It can't tell a dark tab from a light one, so it brings its own ground...
 await Bun.write(
     `${here}/../../public/favicon.ico`,
-    ico([16, 32, 48].map((size) => [size, png(square(size, size, ORANGE))])),
+    ico([
+        [16, png(tile(16, 12, 3))],
+        [32, png(tile(32, 16, 7))],
+        [48, png(tile(48, 32, 10))],
+    ]),
 );
 
 await Bun.write(
@@ -120,9 +128,9 @@ function square(size: number, inner: number, color: string, behind = ''): string
 
 /** An app's icon. Without rounded corners it fills the square, for systems that cut their own. */
 function tile(size: number, inner: number, radius = 0): string {
-    const ground = `<rect width="${size}" height="${size}" rx="${radius}" fill="${ORANGE}"/>`;
+    const ground = `<rect width="${size}" height="${size}" rx="${radius}" fill="${ICON}"/>`;
 
-    return square(size, inner, PAPER, ground);
+    return square(size, inner, LIGHT_ICON, ground);
 }
 
 function png(drawing: string): Buffer {

@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 
 export default function Login({ can_register }: { can_register: boolean }) {
     return (
-        <AuthPage title="Log in" tab="Log in to Nanocrew">
+        <AuthPage title="Log in">
             <Form action="/login" method="post" className="space-y-5">
                 {({ errors, processing }) => (
                     <>

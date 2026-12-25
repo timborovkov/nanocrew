@@ -95,7 +95,7 @@ It shows where something came from, or that someone is at work. `resources/css/m
 - A character has three colours and no more: the light, the deep and the ink of its nano. A new one goes in `Character.tsx`, `lib/characters.ts` and `PICTURES` in `src/models/nano.rs`.
 - Next to its nano's name a face is decoration, so it's hidden from screen readers.
 - Another app has its logo, in `AppLogo`, wherever it's named: in the list of apps, on a card and on the line of a tool. The files are in `public/apps/`, from [Simple Icons](https://simpleicons.org). An app without one gets its first letter. A server's logo goes by its address, never by the name someone gave it, or a stranger's could pass for one people trust.
-- Our logo comes from `resources/brand/`, in `components/Logo.tsx`: `Logo` where someone signs in, and `Mark` beside the name in the sidebar, on errors and on the first empty screen. In the app it has the colour of the text, so it goes with every nano. Only the icon files have their own orange. Never redraw it by hand: change the drawing there, and `bun run brand` makes the rest.
+- Our logo comes from `resources/brand/`, in `components/Logo.tsx`: `Logo` where someone signs in, and `Mark` beside the name in the sidebar, on errors and on the first empty screen. In the app it has the colour of the text, so it goes with every nano. So do the icon files: black, and white on dark. Only the logo files for use elsewhere are orange. Never redraw it by hand: change the drawing there, and `bun run brand` makes the rest.
 
 ## The parts, and when to use which
 
