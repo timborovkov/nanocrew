@@ -2,13 +2,23 @@
 
 Each nano has a computer: a Docker container of its own, with a folder called `/workspace` for its files. It starts out plain: Debian without extra tools, internet access or a browser. The steps here are for whoever runs the install. All settings go in [`.env`](configure.md).
 
-| What you want                                                                                                     | Image               | Memory | Internet access |
-| ----------------------------------------------------------------------------------------------------------------- | ------------------- | ------ | --------------- |
-| [Python, Node.js, Git, and libraries for Excel, Word, PowerPoint and PDF files, and charts](#an-image-with-tools) | `nanocrew-computer` | `512m` | not needed      |
-| [A web browser](#a-web-browser)                                                                                   | `nanocrew-computer` | `1g`   | needed          |
-| [A desktop for you to use](#a-desktop)                                                                            | `nanocrew-desktop`  | `2g`   | not needed      |
+| What you want                                                | Image               | Memory | Internet access |
+| ------------------------------------------------------------ | ------------------- | ------ | --------------- |
+| [Tools for code, documents and charts](#an-image-with-tools) | `nanocrew-computer` | `512m` | not needed      |
+| [A web browser](#a-web-browser)                              | `nanocrew-computer` | `1g`   | needed          |
+| [A desktop for you to use](#a-desktop)                       | `nanocrew-desktop`  | `2g`   | not needed      |
 
 ## An image with tools
+
+It has:
+
+- **For code:** Git, the GitHub CLI, Python, Node.js, nvm for other versions of it, Bun, a C and C++ compiler, and rustup, which gets Rust when a nano first needs it
+- **For files:** libraries for Excel, Word, PowerPoint and PDF files, and for charts
+- **For you and nanos:** the text editor `nano`, ripgrep, jq and SQLite
+
+Building larger projects takes more than the usual limits. Set `SANDBOX_MEMORY=2g` or more, and `SANDBOX_PROCESSES=512`.
+
+Docker doesn't work on a nano's computer, because it needs rights that nobody has there.
 
 Build it in your copy of this repository:
 
@@ -51,6 +61,20 @@ The browser stays signed in, also after the computer slept or stopped. Resetting
 
 Commands can't get to this browser. A script that needs one, with Playwright or `agent-browser` for example, has to start its own, which isn't signed in to anything. For two browsers to run at once, set `SANDBOX_PROCESSES=512`.
 
+## GitHub, GitLab and other tools
+
+With [a browser and internet access](#a-web-browser), a nano can work in your repositories. Git and the GitHub CLI are there, and it can install others, such as GitLab's.
+
+1. Ask for what you want: "Clone my shop repository and fix the footer."
+2. If the tool isn't signed in yet, the nano sends you an address and a code. Check that the address belongs to the service. Open it on your own phone or computer, enter the code, and allow it. The nano never sees your password.
+3. Say that you're done.
+
+Tools stay installed and signed in, also when the computer slept, stopped or was replaced. You sign in again only if you reset the computer, revoke the access, switch [where computers run](places.md), restore a backup, or if the service ends the login. Repositories are in `/workspace`, with the nano's other files.
+
+Not every tool has a sign-in with a code. For one that opens a page instead, the nano can ask you to sign in in its browser. Don't send a password or token in the chat. Before you sign in to anything, read [what a nano can do with that](security.md#tools-that-are-signed-in).
+
+This needs an image of `nanocrew-computer` from after commands and browser [were kept apart](#if-you-have-an-older-image). Build it again to get the tools above.
+
 ## A desktop
 
 The desktop is for you: a nano's files, a terminal, a text editor, and LibreOffice for documents, tables and slides. Nanos don't use it themselves yet. The image has everything `nanocrew-computer` has and is about 0.7 GB larger:
@@ -76,9 +100,9 @@ In a nano's Computer panel, press Desktop under the screen, then Open desktop. T
 
 ## When a computer is replaced
 
-A nano gets a new container when its image or one of the settings above changes, and once after some updates. That happens the next time it uses its computer. If a command is still running there or someone controls the screen, it waits for that, unless `SANDBOX_NETWORK` changed. Files in `/workspace` are kept. Anything a nano installed elsewhere is lost.
+A nano gets a new container when its image or one of the settings above changes, and once after some updates. That happens the next time it uses its computer. If a command is still running there or someone controls the screen, it waits for that, unless `SANDBOX_NETWORK` changed. Files in `/workspace` are kept, and so is the nano's home folder, with the tools it installed and what they're signed in to. With another image than ours, only `/workspace` is.
 
-Resetting a computer, in its panel, also deletes its files.
+Resetting a computer, in its panel, deletes all of it.
 
 ## If you have an older image
 

@@ -34,7 +34,7 @@ Click its picture in its Profile, or while you make a new one.
 
 ## Its computer
 
-Browse, preview, upload, download and delete the files on a nano's computer, or stop and reset it. You can give nanos [more tools, a browser or a desktop](computers.md). Watch the browser live, and take over whenever you like.
+Browse, preview, upload, download and delete the files on a nano's computer, or stop and reset it. You can give nanos [more tools, a browser or a desktop](computers.md), and let them [work in your repositories](computers.md#github-gitlab-and-other-tools). Watch the browser live, and take over whenever you like.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/browser-dark.webp"><img src="images/browser-light.webp" alt="The nano’s browser, live, on a supplier’s shop with two sacks of coffee filled in. A button below says Take control." width="700"></picture>
 

@@ -110,8 +110,8 @@ function Offered({ offer, sso }: { offer: Offer; sso: SsoOffer | null }) {
                         run and what those return. They can use its nanos and open their files.
                     </li>
                     <li>
-                        They can also use whatever the nanos’ browsers are signed in to, including
-                        what you sign in to there.
+                        They can also use whatever the nanos’ browsers and tools are signed in to,
+                        including what you sign in to there.
                     </li>
                     <li>What you write or upload there may go to other members’ AI providers.</li>
                     <li>

@@ -41,6 +41,14 @@ On Never ask, they aren't. A page could then plant something for later chats and
 
 [The desktop](computers.md#a-desktop) isn't kept from what a nano runs, as its browser is. Never type a password there.
 
+## Tools that are signed in
+
+- A tool such as [the GitHub CLI](computers.md#github-gitlab-and-other-tools) keeps its access in a file on the nano's computer. Unlike the browser's sign-ins, everything the nano runs can read that file, including code from a repository it cloned.
+- So a nano can do whatever that access allows. The GitHub CLI's usual sign-in covers all your repositories, private ones too. If that's too much, make the nano a GitHub account of its own and invite it only to the repositories it should work in.
+- On Ask you see each command first, and on Auto a model checks it. On Never ask, nothing looks at a push.
+- Everyone in the space can use the account through the nano.
+- To end the access, revoke it at the service. On GitHub, that's in Settings, under Applications. Resetting the computer only deletes the nano's copy.
+
 ## Skills and connected services
 
 - A skill from GitHub is a stranger's text that your nanos will follow, so read it and its files before you add it. It stays at the commit you saw until you update it. Its scripts run as ordinary commands, with the same questions as any other, but on Never ask nothing stops them.

@@ -9,6 +9,8 @@
 
 FROM node:24-trixie-slim AS node
 
+FROM oven/bun:1-slim AS bun
+
 FROM scratch AS agent-amd64
 ADD --chmod=755 --checksum=sha256:399c7e9f06bd29aa933fdf25c0bd958eea06927fc0ce6f536ba6347aabd64628 \
     https://github.com/vercel-labs/agent-browser/releases/download/v0.41.0/agent-browser-linux-x64 /agent-browser
@@ -18,6 +20,23 @@ ADD --chmod=755 --checksum=sha256:e196e9cabe6cb1b01bd5912973628361b9f40a332683a1
     https://github.com/vercel-labs/agent-browser/releases/download/v0.41.0/agent-browser-linux-arm64 /agent-browser
 
 FROM agent-${TARGETARCH} AS agent
+
+# Debian's own is too old for some of what GitHub does now.
+FROM scratch AS gh-amd64
+ADD --checksum=sha256:76a64c047e63e296c7dc193ec56918dd852b6da8f1dbeeab5e60eb1faed01b7f \
+    https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.deb /gh.deb
+
+FROM scratch AS gh-arm64
+ADD --checksum=sha256:dc79baf37de1cd59e48ea51176ab2e2f86822da14fc1f7aec7a9c5f6792843ac \
+    https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_arm64.deb /gh.deb
+
+FROM gh-${TARGETARCH} AS gh
+
+FROM scratch AS nvm
+ADD --chmod=644 --checksum=sha256:8c0bc6548cde57706635d080161aeb5c7bf90052a62f25f70e5a126a984d4280 \
+    https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/nvm.sh /nvm.sh
+ADD --chmod=755 --checksum=sha256:eda3c10d8bcff0d328d2cdd15235c7806f9797031631cfca34a2c26c64d5ed86 \
+    https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/nvm-exec /nvm-exec
 
 # For PowerPoint files. Debian only has what it needs, not the library itself.
 FROM scratch AS pptx
@@ -36,12 +55,13 @@ LABEL nanocrew.browser="1"
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
-        bzip2 ca-certificates chromium curl file fonts-dejavu-core fonts-liberation \
-        git jq less libatomic1 make matchbox-window-manager openssh-client patch poppler-utils procps python3 python3-bs4 \
+        bzip2 ca-certificates chromium curl file fonts-dejavu-core fonts-liberation g++ \
+        git jq less libatomic1 libssl-dev make matchbox-window-manager nano openssh-client patch pkg-config \
+        poppler-utils procps python3 python3-bs4 \
         python3-docx python3-httpx python3-lxml python3-matplotlib python3-numpy python3-openpyxl \
         python3-pandas python3-pil python3-pip python3-pypdf python3-pytest python3-reportlab \
         python3-requests python3-typing-extensions python3-venv python3-xlrd python3-xlsxwriter \
-        python3-yaml ripgrep rsync sqlite3 tigervnc-standalone-server tree unzip wget xvfb \
+        python3-yaml ripgrep rsync rustup sqlite3 tigervnc-standalone-server tree unzip wget xvfb \
         xz-utils zip \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 1000 browser \
@@ -52,6 +72,12 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -s bun /usr/local/bin/bunx
+COPY --from=nvm / /usr/local/lib/nvm
+COPY --chmod=755 nvm.sh /usr/local/bin/nvm
+RUN --mount=from=gh,target=/tmp/gh dpkg --install /tmp/gh/gh.deb
 
 COPY --from=pptx / /tmp/pptx
 RUN pip install --break-system-packages --no-cache-dir --no-deps --no-index --root-user-action ignore /tmp/pptx/*.whl \
@@ -68,8 +94,12 @@ COPY --chmod=644 pipe.py /usr/local/lib/nanocrew/pipe.py
 COPY --chmod=755 browser.sh /usr/local/lib/nanocrew/chromium
 COPY --from=ports --chmod=644 /no_ports.so /usr/local/lib/nanocrew/no_ports.so
 
-# With internet access, pip and npm install into the nano's own home folder.
+# With internet access, all of these install into the nano's own home folder. That's a volume, so what this
+# image puts there only reaches nanos whose computer is new. Rust itself comes from `rustup`, because it's
+# larger than most of what's here, and projects often want a version of their own.
 ENV LANG=C.UTF-8 \
+    BUN_INSTALL=/home/nano/.local \
+    CARGO_INSTALL_ROOT=/home/nano/.local \
     NPM_CONFIG_PREFIX=/home/nano/.local \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_ROOT_USER_ACTION=ignore

@@ -108,7 +108,9 @@ END
             &name,
             "git init --quiet app && cd app && npm init --yes >/dev/null && git add . \
              && node -p 'require(\"./package.json\").name' && git status --short \
-             && command -v curl jq rg sqlite3 unzip >/dev/null",
+             && command -v curl jq rg sqlite3 unzip nano rustup >/dev/null \
+             && gh --version >/dev/null && bun --version >/dev/null && nvm --version >/dev/null \
+             && echo 'int main() { return 0; }' >main.cc && g++ main.cc && ./a.out",
         )
         .await?;
     sandbox.destroy(&name).await?;
@@ -1470,6 +1472,46 @@ async fn a_browser_stays_signed_in_until_the_computer_is_reset() -> laravel::Res
     assert!(again.text.contains("Hello user=ana"), "{}", again.text);
     assert!(fresh.text.contains("Hello nobody"), "{}", fresh.text);
     assert!(left.stdout.is_empty());
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the computer's image"]
+async fn tools_stay_installed_and_signed_in_until_the_computer_is_reset() -> laravel::Result<()> {
+    const INSTALL: &str = "\
+        mkdir -p ~/.local/bin && printf '#!/bin/sh\\necho works' > ~/.local/bin/glab && chmod +x ~/.local/bin/glab
+        mkdir -p ~/.config/gh && echo token > ~/.config/gh/hosts.yml && git config --global user.name Ana";
+    const LOOK: &str = "glab; cat ~/.config/gh/hosts.yml; git config --global user.name; stat -c '%U %a' ~";
+
+    let name = new_name();
+    let sandbox = |memory| Sandbox::docker(config(&computer_image(), memory, 20));
+
+    let installed = sandbox("512m").run(&name, INSTALL).await?;
+    // Other settings mean another computer...
+    let kept = sandbox("600m").run(&name, LOOK).await?;
+    let theirs = docker(&[
+        "exec",
+        "--user",
+        "browser",
+        &name,
+        "sh",
+        "-c",
+        "ls /home/nano 2>&1 || true",
+    ]);
+    let in_files = sandbox("600m").run(&name, "ls -A /workspace").await?;
+
+    sandbox("600m").destroy(&name).await?;
+    let left = docker(&["volume", "ls", "--quiet", "--filter", &format!("name={name}")]);
+    let fresh = sandbox("600m").run(&name, "ls ~/.config/gh ~/.local/bin").await?;
+    sandbox("600m").destroy(&name).await?;
+
+    assert_eq!((installed.exit_code, installed.output.as_str()), (Some(0), ""));
+    assert_eq!(kept.output, "works\ntoken\nAna\nnano 700\n");
+    assert!(theirs.contains("Permission denied"), "{theirs}");
+    assert_eq!(in_files.output, "");
+    assert_eq!(left, "");
+    assert_ne!(fresh.exit_code, Some(0), "{}", fresh.output);
 
     Ok(())
 }

@@ -71,8 +71,9 @@ export default function Invites({ space, invites, canSend }: Props) {
                     wrote from your connections, such as your email.
                 </p>
                 <p className="text-body-sm text-muted-foreground">
-                    They can also open the nanos’ files, and use whatever the nanos’ browsers are
-                    signed in to. That includes what you signed in to before.
+                    They can also open the nanos’ files, and use whatever the nanos’ browsers and
+                    tools, such as the GitHub CLI, are signed in to. That includes what you signed
+                    in to before.
                 </p>
             </div>
             <form onSubmit={make} className="space-y-3">
