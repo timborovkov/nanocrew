@@ -173,24 +173,31 @@ impl<'a> Browser<'a> {
     /// Send a request for real, without its body. Returns once the server waits for that.
     pub async fn begin(&self, method: &str, url: &str, body: &Value) -> Unfinished {
         let body = body.to_string();
-        let head = format!("Content-Type: application/json\r\nContent-Length: {}", body.len());
+        let headers = format!("Content-Type: application/json\r\nContent-Length: {}", body.len());
 
-        self.begin_with(method, url, &head, body.into_bytes()).await
+        self.begin_with(method, url, &headers, body.into_bytes()).await
     }
 
-    /// The same for a form with one file in it.
-    pub async fn begin_upload(&self, url: &str, field: &str, file: &[u8]) -> Unfinished {
-        let start = format!(
-            "--edge\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"file\"\r\n\
+    /// The same for a form with a file.
+    pub async fn begin_upload(&self, url: &str, fields: &[(&str, &str)], file: (&str, &[u8])) -> Unfinished {
+        let mut body = String::new();
+
+        for (name, value) in fields {
+            body += &format!("--part\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n");
+        }
+
+        let (name, contents) = file;
+        body += &format!(
+            "--part\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"export.json\"\r\n\
              Content-Type: application/octet-stream\r\n\r\n"
         );
-        let body = [start.as_bytes(), file, b"\r\n--edge--\r\n"].concat();
-        let head = format!(
-            "Content-Type: multipart/form-data; boundary=edge\r\nContent-Length: {}",
+        let body = [body.as_bytes(), contents, b"\r\n--part--\r\n"].concat();
+        let headers = format!(
+            "Content-Type: multipart/form-data; boundary=part\r\nContent-Length: {}",
             body.len()
         );
 
-        self.begin_with("POST", url, &head, body).await
+        self.begin_with("POST", url, &headers, body).await
     }
 
     /// Send all of it, except for its end.

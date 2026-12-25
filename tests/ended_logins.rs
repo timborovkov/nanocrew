@@ -14,13 +14,14 @@ use app::actions::confirmations::{self, Purpose};
 use app::actions::devices::{self, Browser as Seen, Came};
 use app::actions::nanos::open_conversation;
 use app::actions::skills::Contents;
-use app::actions::{chats, groups, invites, members, memories, pages, runs, spaces, starter_skills};
+use app::actions::{chats, groups, imports, invites, members, memories, pages, runs, spaces, starter_skills};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, ModelConnection, Nano, NanoChoice, NanoPicture,
     PushSubscription, Routine, RuleKind, Run, RunStatus, SignIn, Skill, Space, SpaceMember, TelegramAccount,
     TelegramBot, TelegramCode, ToolRule, Trigger, User,
 };
+use app::services::imports::{File, Source};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::login;
@@ -224,14 +225,14 @@ async fn an_uploaded_face_is_not_saved_for_someone_who_is_logged_out_meanwhile()
 
         let mut there = Browser::new(app);
         there.log_in(&user).await;
-        let request = there.begin_upload(&url, "picture", &file).await;
+        let request = there.begin_upload(&url, &[], ("picture", file.as_slice())).await;
         assert_eq!(finish_logged_out(request).await?, 401);
         assert_eq!(NanoPicture::query().count().await?, 0);
         assert_eq!(Nano::find_or_fail(nano.id).await?.picture, None);
 
         let mut here = Browser::new(app);
         here.log_in(&user).await;
-        let request = here.begin_upload(&url, "picture", &file).await;
+        let request = here.begin_upload(&url, &[], ("picture", file.as_slice())).await;
         assert!(request.finish().await < 400);
         assert_eq!(NanoPicture::query().count().await?, 1);
 
@@ -281,6 +282,65 @@ async fn a_card_is_not_answered_by_someone_who_is_logged_out_meanwhile() -> lara
         assert!(here.begin("POST", &url, &body).await.finish().await < 400);
         until(&nano, RunStatus::Completed).await?;
         assert_eq!(ApprovalRule::query().count().await?, 1);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn an_import_makes_nothing_for_someone_who_is_logged_out_meanwhile() -> laravel::Result<()> {
+    let disk = OnDisk::new();
+    let app = disk.app();
+    app.command("migrate --force").await.assert_successful();
+    app.swap(Sandbox::fake());
+    let app = &app;
+
+    app.scope(async || {
+        let user = User::factory().create().await?;
+        let hired = Nano::factory().of(&user).create().await?;
+        let export = json!({
+            "format": "grok-bot-export", "version": 1,
+            "bots": [
+                { "export_id": "1", "name": "Ann", "instructions": "Write." },
+                { "export_id": "2", "name": "Ben", "instructions": "Check." },
+            ],
+        })
+        .to_string();
+        let files = async || {
+            Ok(vec![File {
+                name: "export.json".to_owned(),
+                bytes: export.clone().into_bytes(),
+            }])
+        };
+        let found = imports::read(&user, files(), Source::GrokBot).await?.expect("bots");
+        let chosen: Vec<&str> = found.bots.iter().map(|bot| bot.id.as_str()).collect();
+        let (space_id, chosen, seen) = (hired.space_id.to_string(), chosen.join(","), found.fingerprint());
+        let fields = [
+            ("space_id", space_id.as_str()),
+            ("from", "grok_bot"),
+            ("chosen", chosen.as_str()),
+            ("seen", seen.as_str()),
+            ("key", "a-key"),
+        ];
+        let file = ("files[]", export.as_bytes());
+
+        let mut there = Browser::new(app);
+        there.log_in(&user).await;
+        let request = there.begin_upload("/import", &fields, file).await;
+        // Only one is made at a time, so it can wait for long once all of it is there...
+        let turn = imports::hold().await;
+        let answer = tokio::spawn(request.finish());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        Device::query().delete().await?;
+        drop(turn);
+        assert_eq!(answer.await?, 401);
+        assert_eq!(Nano::query().count().await?, 1);
+
+        let mut here = Browser::new(app);
+        here.log_in(&user).await;
+        assert_eq!(here.begin_upload("/import", &fields, file).await.finish().await, 200);
+        assert_eq!(Nano::query().count().await?, 3);
 
         Ok(())
     })
