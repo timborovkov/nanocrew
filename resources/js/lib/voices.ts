@@ -69,3 +69,21 @@ function account(connectionId: number | null): string {
 export function voiceName(voice: string): string {
     return /^[a-z]+$/.test(voice) ? voice.charAt(0).toUpperCase() + voice.slice(1) : voice;
 }
+
+/** The voices of a model, once the server has said which it has. */
+export interface KnownVoices {
+    model: string | undefined;
+    voices: string[] | undefined;
+}
+
+/**
+ * The voices to choose from now. Every save answers with the page's props, and optional ones like
+ * the voices aren't in there, so a model keeps the ones it had.
+ */
+export function keepVoices(
+    known: KnownVoices,
+    model: string | undefined,
+    sent: string[] | undefined,
+): KnownVoices {
+    return { model, voices: sent ?? (known.model === model ? known.voices : undefined) };
+}
