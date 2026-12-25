@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::devices::{self, Login};
 use super::models::{self, ModelGroup};
-use super::spending;
+use super::{live_voice, spending};
 use crate::ai::chosen_model;
 use crate::config::ai::has_key;
 use crate::models::{Listens, ModelConnection, Person, Provider, Purpose, Speaks, UsageRecord, User, VoiceChoice};
@@ -33,6 +33,7 @@ pub struct Card {
     pub told: bool,
     pub sends_at_once: bool,
     pub aloud: Aloud,
+    pub live: live_voice::Card,
 }
 
 /// How someone hears what their nanos write.
@@ -98,6 +99,7 @@ pub async fn card(user: &User) -> laravel::Result<Card> {
         gone: choice.and_then(|choice| gone(Part::Listen, choice)).map(str::to_owned),
         listener,
         sends_at_once: choice.is_some_and(|choice| choice.sends_at_once),
+        live: live_voice::card(choice, &connections),
         aloud: Aloud {
             speaks: choice.map(|choice| choice.speaks).unwrap_or_default(),
             told: speaker.as_ref().is_some_and(|model| knows(choice, Part::Speak, model)),
@@ -664,7 +666,7 @@ pub(super) async fn saved(user_id: u64) -> laravel::Result<Option<VoiceChoice>> 
         .await
 }
 
-async fn ensure(user: &User) -> laravel::Result<VoiceChoice> {
+pub(super) async fn ensure(user: &User) -> laravel::Result<VoiceChoice> {
     VoiceChoice::first_or_create(
         VoiceChoice::user_id.eq(user.id),
         create!(VoiceChoice {

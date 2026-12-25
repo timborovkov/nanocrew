@@ -32,6 +32,11 @@ pub struct VoiceChoice {
     pub device_voice: Option<String>,
     /// Where they last heard that the text goes, like `told`.
     pub speaks_told: Option<String>,
+    /// The model that listens and speaks at the same time in a voice chat, if they picked one.
+    pub live_connection_id: Option<u64>,
+    pub live_model: Option<String>,
+    /// Where they last heard that their voice goes in one, like `told`.
+    pub live_told: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to]

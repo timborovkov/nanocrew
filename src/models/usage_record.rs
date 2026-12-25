@@ -27,7 +27,7 @@ pub struct UsageRecord {
     pub cached_tokens: u64,
     pub cache_write_tokens: u64,
     pub output_tokens: u64,
-    /// How long the sound was. Only for [`Purpose::Listen`] and [`Purpose::Call`].
+    /// How long the sound was. Only for [`Purpose::Listen`], [`Purpose::Call`] and [`Purpose::Talk`].
     pub seconds: Option<u32>,
     /// How much was read. Only for [`Purpose::Speak`].
     pub characters: Option<u32>,
@@ -56,4 +56,6 @@ pub enum Purpose {
     Speak,
     /// Speaking to someone on the phone.
     Call,
+    /// Talking with its person.
+    Talk,
 }

@@ -512,7 +512,7 @@ mod tests {
     use tokio_tungstenite::tungstenite::protocol::Role;
 
     use super::*;
-    use crate::services::voice::realtime::Setup;
+    use crate::services::voice::realtime::{Setup, Sound as Format};
 
     /// A call where the test is both the phone and the voice model.
     struct Call {
@@ -536,6 +536,7 @@ mod tests {
                 model: "openai/gpt-realtime-2.1",
                 instructions: "",
                 tools: tools(),
+                sound: Format::Phone,
             };
             let mut voice = Session::over(ours, &setup).await.expect("a session");
             let mut phone = Phone {

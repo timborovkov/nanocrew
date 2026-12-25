@@ -8,8 +8,8 @@ import SwitchField from '@/components/SwitchField';
 import VoicePicker from '@/components/VoicePicker';
 import { learnPlace } from '@/lib/transcribe';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
-import type { Aloud, SharedProps, Voice as VoiceCard } from '@/lib/types';
-import { whereSoundGoes, whereTextGoes } from '@/lib/voices';
+import type { Aloud, Live, SharedProps, Voice as VoiceCard } from '@/lib/types';
+import { whereSoundGoes, whereTalkGoes, whereTextGoes } from '@/lib/voices';
 
 const LISTENERS: { value: VoiceCard['listens']; label: string }[] = [
     { value: 'model', label: 'A model' },
@@ -58,6 +58,19 @@ export default function Voice() {
                     </p>
                 </div>
                 {voice && <ReadingAloud aloud={voice.aloud} />}
+            </section>
+            <section aria-labelledby="talking" className="space-y-4">
+                <div>
+                    <h2 id="talking" className="mb-1 text-heading3 font-medium">
+                        Voice chat
+                    </h2>
+                    <p className="text-body text-muted-foreground">
+                        Talk with a nano instead of typing. With the two models above it answers a
+                        few seconds after you pause. A real-time model answers at once and lets you
+                        interrupt it, and costs more.
+                    </p>
+                </div>
+                {voice && <Talking live={voice.live} />}
             </section>
         </div>
     );
@@ -200,6 +213,37 @@ function SpeakerChoice({ aloud: { speaker, gone } }: { aloud: Aloud }) {
                 <About>
                     None of your connections can speak, so your device reads. Connect OpenRouter,
                     xAI, Gemini or your own server in{' '}
+                    <Link href="/settings/models" className="text-link hover:underline">
+                        Models
+                    </Link>
+                    .
+                </About>
+            )}
+        </>
+    );
+}
+
+function Talking({ live: { model, gone } }: { live: Live }) {
+    return (
+        <>
+            <ModelPicker
+                label="Real-time model"
+                url="/settings/voice/live"
+                groups="liveGroups"
+                connectionId={model?.connection_id ?? null}
+                model={model?.model ?? gone}
+                fallback="None: use the two models above"
+            />
+            {model && <About>{whereTalkGoes(model)}</About>}
+            {gone && (
+                <p role="alert" className="rounded-xl border px-4 py-3 text-body">
+                    The connection for {gone} is gone, so you can’t start a voice chat. Pick another
+                    model, or none.
+                </p>
+            )}
+            {!model && !gone && (
+                <About>
+                    These models need OpenRouter, connected in{' '}
                     <Link href="/settings/models" className="text-link hover:underline">
                         Models
                     </Link>

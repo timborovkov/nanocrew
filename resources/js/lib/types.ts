@@ -43,6 +43,26 @@ export interface Voice {
     told: boolean;
     sends_at_once: boolean;
     aloud: Aloud;
+    live: Live;
+}
+
+/** The model that listens and speaks at the same time in a voice chat, if they picked one. */
+export interface Live {
+    model: LiveModel | null;
+    /** The one they picked, if its connection is gone. */
+    gone: string | null;
+    /** Whether they know where their voice goes with it. */
+    told: boolean;
+}
+
+export interface LiveModel {
+    /** Changes when their voice would go somewhere else. */
+    id: string;
+    /** The provider's name. */
+    label: string;
+    model: string;
+    name: string;
+    connection_id: number;
 }
 
 /** How someone hears what their nanos write. */
