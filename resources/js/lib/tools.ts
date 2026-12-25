@@ -274,39 +274,56 @@ export function describeTool(
             };
         }
         case 'open_page':
-            return { title: `Open ${text('address')}`, output: page(result.page) || plain };
+            return { title: `Open ${text('address')}`, output: page(result) || plain };
         case 'read_page':
-            return { title: 'Read the open page', output: page(result.page) || plain };
+            return { title: 'Read the open page', output: page(result) || plain };
         case 'click':
             return {
                 title: `On ${site(text('site'))}: click “${text('label')}”`,
-                output: page(result.page) || plain,
+                output: page(result) || plain,
             };
         case 'type_text':
             return {
                 title: `On ${site(text('site'))}: type in “${text('label')}”${use.arguments.submit === true ? ' and press Enter' : ''}`,
                 input: text('text'),
-                output: page(result.page) || plain,
+                output: page(result) || plain,
+            };
+        case 'choose':
+            return {
+                title: `On ${site(text('site'))}: choose in “${text('label')}”`,
+                input: texts(use.arguments.options).join('\n'),
+                output: page(result) || plain,
+            };
+        case 'upload_file':
+            return {
+                title: `On ${site(text('site'))}: upload to “${text('label')}”`,
+                input: texts(use.arguments.files).map(workspacePath).join('\n'),
+                output: page(result) || plain,
+            };
+        case 'use_tab':
+            return {
+                title: use.arguments.close === true ? 'Close a tab' : 'Go to another tab',
+                output: page(result) || plain,
             };
         case 'see_page':
         case 'scroll_page':
             return {
                 title: use.tool === 'see_page' ? 'Look at the page' : 'Scroll the page',
-                output: plain,
+                output: downloaded(result) || plain,
                 picture: seen(result.picture),
             };
         case 'click_at':
             return {
                 title: `On ${site(text('site'))}: click at a point`,
                 input: text('what'),
-                output: plain,
+                output: downloaded(result) || plain,
                 picture: seen(use.arguments.picture, [use.arguments.x, use.arguments.y]),
             };
         case 'drag_at':
             return {
                 title: `On ${site(text('site'))}: drag something`,
                 input: text('what'),
-                output: plain,
+                output: downloaded(result) || plain,
                 picture: seen(
                     use.arguments.picture,
                     [use.arguments.x, use.arguments.y],
@@ -324,7 +341,7 @@ export function describeTool(
                 ]
                     .filter(Boolean)
                     .join('\n'),
-                output: plain,
+                output: downloaded(result) || plain,
                 picture: seen(result.picture),
             };
         }
@@ -681,8 +698,22 @@ function gifts(names: string[], to: string): string {
 }
 
 /** The paths a nano gave of files on its computer. */
+/** What the browser downloaded on the way. */
+function downloaded(result: Record<string, unknown>): string {
+    const { saved, lost } = asRecord(result.downloads);
+
+    return [
+        ...texts(saved).map((path) => `Downloaded ${workspacePath(path)}`),
+        ...texts(lost).map((why) => `Not downloaded: ${why}`),
+    ].join('\n');
+}
+
+function texts(value: unknown): string[] {
+    return Array.isArray(value) ? value.map((one) => reveal(asText(one))) : [];
+}
+
 function filePaths(files: unknown): string {
-    const paths = Array.isArray(files) ? files.map((path) => reveal(asText(path))) : [];
+    const paths = texts(files);
 
     return paths.length > 0 ? `Files:\n${paths.join('\n')}` : '';
 }
@@ -849,13 +880,14 @@ function sourceChange({ language, source, edits }: Record<string, unknown>): str
     return [readable(Object.fromEntries(written)), ...changes].filter(Boolean).join('\n\n');
 }
 
-function page(value: unknown): string {
-    const { address, title, text, note, dismissed } = asRecord(value);
+function page(result: Record<string, unknown>): string {
+    const { address, title, text, note, dismissed } = asRecord(result.page);
 
     return [
         asText(address),
         asText(title),
         dismissed ? `Closed a pop-up: ${asText(dismissed)}` : '',
+        downloaded(result),
         asText(note),
         asText(text),
     ]
