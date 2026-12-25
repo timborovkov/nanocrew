@@ -20,7 +20,10 @@ export default function DrawingImage({ source, title, cost }: Props) {
             <div className="my-auto flex flex-col items-center gap-4 py-10 text-center text-body text-muted-foreground">
                 {cost === 'slow' ? (
                     <>
-                        <p>This drawing may slow the page down.</p>
+                        <p className="max-w-prose">
+                            This drawing may slow the page down. If this tab stops answering, close
+                            it and open the artifact again.
+                        </p>
                         <Button variant="secondary" onClick={() => setIsWanted(true)}>
                             Show it
                         </Button>

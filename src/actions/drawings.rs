@@ -27,6 +27,7 @@ const DASHES: f64 = 20.0;
 const FILTER: u64 = 200;
 
 const MAX_ATTRIBUTES: usize = 100;
+const MAX_NAMESPACES: usize = 50;
 const MAX_RULES: usize = 100;
 
 /// Whether a browser may draw it.
@@ -58,6 +59,13 @@ impl Drawing {
 /// Read it, or say why it can't be read. Nothing here takes longer than its length explains.
 pub fn parse(source: &str) -> Result<Document<'_>, String> {
     check_attributes(source)?;
+
+    // The parser copies all those of the elements around it for each new one...
+    if source.matches("xmlns").count() > MAX_NAMESPACES {
+        return Err(format!(
+            "A drawing can't declare more than {MAX_NAMESPACES} namespaces."
+        ));
+    }
 
     Document::parse(source).map_err(|error| match error {
         Error::DtdDetected => "Leave out the DOCTYPE. A drawing can't have one.".to_owned(),
@@ -115,9 +123,9 @@ enum By {
     Gradient,
 }
 
-struct Link<'a> {
+struct Link {
     from: usize,
-    to: &'a str,
+    to: String,
     by: By,
 }
 
@@ -128,7 +136,7 @@ struct Plain<'a, 'input> {
     /// In the order of the document, so everything in an element comes right after it.
     nodes: Vec<Node<'a, 'input>>,
     sizes: Vec<Size>,
-    links: Vec<Link<'a>>,
+    links: Vec<Link>,
     ids: HashMap<&'a str, usize>,
     /// The shortest round of dashes that each element gives itself and everything in it.
     dashes: Vec<Option<f64>>,
@@ -137,10 +145,12 @@ struct Plain<'a, 'input> {
 }
 
 /// Those that hold others. Nothing that's only for lines may be on one, because what's in it would inherit it.
-const GROUPS: [&str; 7] = ["svg", "g", "defs", "symbol", "use", "marker", "clipPath"];
+const GROUPS: [&str; 8] = ["svg", "g", "a", "defs", "symbol", "use", "marker", "clipPath"];
 const LINES: [&str; 4] = ["path", "line", "polyline", "polygon"];
 const SHAPES: [&str; 3] = ["rect", "circle", "ellipse"];
 const WORDS: [&str; 4] = ["text", "tspan", "title", "desc"];
+const XHTML: &str = "http://www.w3.org/1999/xhtml";
+
 const GRADIENTS: [&str; 2] = ["linearGradient", "radialGradient"];
 
 /// Attributes that say what something is, or where. A longer line or a larger number costs more.
@@ -263,16 +273,26 @@ impl<'a, 'input> Plain<'a, 'input> {
             || SHAPES.contains(&name)
             || WORDS.contains(&name)
             || GRADIENTS.contains(&name)
-            || matches!(name, "stop" | "style");
+            || matches!(name, "stop" | "style" | "metadata");
+
+        self.sizes[at].cost += 1;
+
+        // What drawing programs note down for themselves. Browsers draw nothing of it...
+        if self.is_note(at) {
+            let is_empty = node.descendants().all(|inside| {
+                !inside.is_element() || !matches!(inside.tag_name().namespace(), None | Some(SVG | XHTML))
+            });
+
+            // Something could still refer to it, and that isn't worth following...
+            return (is_empty && node.attribute("id").is_none_or(|id| self.ids.insert(id, at).is_none())).then_some(());
+        }
 
         // One in another isn't plain...
         if !is_known || node.tag_name().namespace() != Some(SVG) || (name == "svg") != (at == 0) {
             return None;
         }
 
-        self.sizes[at].cost += 1;
-
-        if WORDS.contains(&name) {
+        if WORDS.contains(&name) || name == "a" {
             let letters: usize = node
                 .children()
                 .filter(Node::is_text)
@@ -290,10 +310,13 @@ impl<'a, 'input> Plain<'a, 'input> {
                 (None | Some(XLINK), "href") if name == "use" => {
                     self.links.push(Link {
                         from: at,
-                        to: value.strip_prefix('#').filter(|id| is_plain_id(id))?,
+                        to: value.strip_prefix('#').filter(|id| is_plain_id(id))?.to_owned(),
                         by: By::Use,
                     });
                 }
+                // A link does nothing in an image...
+                (None | Some(XLINK), "href" | "target" | "rel" | "title") if name == "a" => {}
+                (Some(other), _) if !matches!(other, XML | XLINK) => {}
                 (None, "id") => {
                     // Which one counts isn't worth knowing...
                     if self.ids.insert(value, at).is_some() {
@@ -311,6 +334,11 @@ impl<'a, 'input> Plain<'a, 'input> {
         Some(())
     }
 
+    /// Whether it's from another program's own language.
+    fn is_note(&self, at: usize) -> bool {
+        !matches!(self.nodes[at].tag_name().namespace(), None | Some(SVG | XHTML))
+    }
+
     fn measure(&mut self, at: usize, key: &str, value: &str) -> Option<()> {
         let (count, largest) = numbers(value);
         let is_length = !matches!(key, "d" | "points" | "transform" | "viewBox");
@@ -318,11 +346,13 @@ impl<'a, 'input> Plain<'a, 'input> {
         // How long an em is depends on too much, and only words need it...
         if is_length && !WORDS.contains(&self.nodes[at].tag_name().name()) {
             let is_share = value.trim_end().ends_with('%');
-            let number: f64 = value.trim().trim_end_matches("px").trim_end_matches('%').parse().ok()?;
+            let number = pixels(value.trim().trim_end_matches('%'))?.abs();
 
-            if is_share && number.abs() > 100.0 {
+            if is_share && number > 100.0 {
                 return None;
             }
+
+            self.reach = self.reach.max(number);
         }
 
         self.reach = self.reach.max(largest);
@@ -335,7 +365,7 @@ impl<'a, 'input> Plain<'a, 'input> {
         Some(())
     }
 
-    fn declarations(&mut self, at: usize, style: &'a str) -> Option<()> {
+    fn declarations(&mut self, at: usize, style: &str) -> Option<()> {
         for declaration in style.split(';').map(str::trim).filter(|part| !part.is_empty()) {
             let (name, value) = declaration.split_once(':')?;
             self.property(at, name.trim(), value)?;
@@ -344,7 +374,7 @@ impl<'a, 'input> Plain<'a, 'input> {
         Some(())
     }
 
-    fn property(&mut self, at: usize, name: &str, value: &'a str) -> Option<()> {
+    fn property(&mut self, at: usize, name: &str, value: &str) -> Option<()> {
         let element = self.nodes[at].tag_name().name();
         let value = value.trim().trim_end_matches("!important").trim_end();
         let link = value
@@ -362,7 +392,7 @@ impl<'a, 'input> Plain<'a, 'input> {
 
             self.links.push(Link {
                 from: at,
-                to: id.strip_prefix('#').filter(|id| is_plain_id(id))?,
+                to: id.strip_prefix('#').filter(|id| is_plain_id(id))?.to_owned(),
                 by,
             });
 
@@ -398,17 +428,18 @@ impl<'a, 'input> Plain<'a, 'input> {
         let mut rules = 0;
 
         for at in 0..self.nodes.len() {
-            if self.nodes[at].tag_name().name() != "style" {
+            if self.nodes[at].tag_name().name() != "style" || self.is_note(at) {
                 continue;
             }
 
             let mut parts = self.nodes[at].children();
             let css = parts.next().and_then(|text| text.text()).unwrap_or_default();
 
-            // A comment could hide in a text, or a text in a comment...
-            if parts.next().is_some() || css.contains(['\\', '@']) || css.contains("/*") {
+            if parts.next().is_some() || css.contains(['\\', '@']) {
                 return None;
             }
+
+            let css = without_comments(css)?;
 
             for rule in css.split('}').filter(|rule| !rule.trim().is_empty()) {
                 let (selectors, declarations) = rule.split_once('{')?;
@@ -473,12 +504,16 @@ impl<'a, 'input> Plain<'a, 'input> {
 
         // What each one comes to that something refers to...
         let mut targets: HashMap<usize, Size> = HashMap::new();
-        // ...and all that's drawn by reference, which can inherit dashes from either place.
+        // ...all that's drawn by reference, and what of it can have dashes.
         let mut again = Size::default();
+        // Not from the line that a marker is on, or from what's clipped...
+        let mut dashed = Size::default();
 
         for Link { from, to, by } in &self.links {
             // Nothing is drawn for what isn't there...
-            let Some(&target) = self.ids.get(to) else { continue };
+            let Some(&target) = self.ids.get(to.as_str()) else {
+                continue;
+            };
             let name = self.nodes[target].tag_name().name();
             let fits = match by {
                 By::Gradient => GRADIENTS.contains(&name),
@@ -502,19 +537,35 @@ impl<'a, 'input> Plain<'a, 'input> {
                 }
             };
 
-            match by {
-                By::Gradient => total.cost = total.cost.saturating_add(size.cost / LAYER),
-                By::Marker => again.add(size, self.sizes[*from].corners + 2),
-                By::Clip => {
-                    again.add(size, 1);
-                    total.cost = total.cost.saturating_add(LAYER);
+            let times = match by {
+                By::Gradient => {
+                    total.cost = total.cost.saturating_add(size.cost / LAYER);
+                    continue;
                 }
-                By::Use => again.add(size, 1),
+                By::Marker => self.sizes[*from].corners + 2,
+                By::Clip => {
+                    total.cost = total.cost.saturating_add(LAYER);
+                    1
+                }
+                By::Use => 1,
+            };
+
+            again.add(size, times);
+
+            if *by == By::Use || self.has_dashes(target) {
+                dashed.add(size, times);
             }
         }
 
         total.add(again, 1);
-        total.cost.saturating_add(self.dashed(again))
+        total.cost.saturating_add(self.dashed(dashed))
+    }
+
+    /// Whether there are dashes on an element, on anything in it, or on anything around it.
+    fn has_dashes(&self, at: usize) -> bool {
+        self.dashes.iter().enumerate().any(|(other, length)| {
+            length.is_some() && (self.within(at).contains(&other) || self.within(other).contains(&at))
+        })
     }
 
     /// What's drawn once more with each reference, if nothing in there refers any further.
@@ -565,6 +616,54 @@ impl<'a, 'input> Plain<'a, 'input> {
 
 fn is_plain_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|char| char.is_alphanumeric() || "_-.:".contains(char))
+}
+
+/// A stylesheet as browsers read it. Nothing if a comment or a text in it could make the two differ about
+/// where a rule ends.
+fn without_comments(css: &str) -> Option<String> {
+    let mut plain = String::with_capacity(css.len());
+    let mut quote = None;
+    let mut rest = css;
+
+    while let Some(char) = rest.chars().next() {
+        if quote.is_none() && rest.starts_with("/*") {
+            // It parts two words, as a space does...
+            plain.push(' ');
+            rest = &rest[rest.find("*/").filter(|end| *end > 1)? + 2..];
+            continue;
+        }
+
+        match quote {
+            Some(open) if open == char => quote = None,
+            Some(_) if "{};:/\n\r\u{c}".contains(char) => return None,
+            None if matches!(char, '"' | '\'') => quote = Some(char),
+            _ => {}
+        }
+
+        plain.push(char);
+        rest = &rest[char.len_utf8()..];
+    }
+
+    quote.is_none().then_some(plain)
+}
+
+/// How long something is on the screen, if that depends on nothing else.
+fn pixels(length: &str) -> Option<f64> {
+    const UNITS: [(&str, f64); 6] = [
+        ("px", 1.0),
+        ("pt", 4.0 / 3.0),
+        ("pc", 16.0),
+        ("mm", 96.0 / 25.4),
+        ("cm", 96.0 / 2.54),
+        ("in", 96.0),
+    ];
+
+    let (number, unit) = UNITS
+        .iter()
+        .find_map(|(unit, size)| Some((length.strip_suffix(unit)?, *size)))
+        .unwrap_or((length, 1.0));
+
+    Some(number.parse::<f64>().ok()? * unit)
 }
 
 /// Whether it's only words, numbers and colours. Nothing that's kept elsewhere, and nothing from above.
@@ -839,7 +938,13 @@ mod tests {
         let icon = "<g fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round'>
                     <path d='M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'/><circle cx='12' cy='12' r='10'/></g>";
 
-        for typical in [&chart, &flowchart, logo, icon] {
+        let dashed = flowchart.replace("marker-end", "stroke-dasharray='6 4' marker-end");
+        let commented = "<style>/* Boxes: 'a' */ .a{fill:red} /**/ .b /* } */ {stroke:blue}</style>
+                         <rect class='a' width='20mm' height='12pt'/><a href='https://example.com'><text y='9'>More</text></a>";
+        let noted = "<metadata><n:RDF xmlns:n='urn:notes'><n:about n:id='a'>Me</n:about></n:RDF></metadata>
+                     <g xmlns:n='urn:notes' n:label='Layer 1'><n:view id='base'/><path d='M0 0h9'/></g>";
+
+        for typical in [&chart, &flowchart, &dashed, logo, icon, commented, noted] {
             assert_eq!(Drawing::of(&svg(typical)), Drawing::Easy, "{typical}");
         }
     }
@@ -925,6 +1030,19 @@ mod tests {
             style("svg{animation:a 1s infinite}@keyframes a{to{fill:red}}"),
             style("@import 'a.css';"),
             style("/*'*/path{filter:blur(9px)}/*'*/"),
+            style("text{font-family:'/*'} path{filter:blur(9px)} g{font-family:'*/'}"),
+            style("path{font-family:'} nobody{fill:'; filter:blur(9px)}"),
+            style("path{fill:red} /* open"),
+            style("path{fi/**/lter:blur(9px)}"),
+            style("/*/path{filter:blur(9px)}/*/"),
+            "<n:a xmlns:n='urn:notes'><style>path{filter:blur(9px)}</style></n:a>".to_owned(),
+            "<n:a xmlns:n='urn:notes' id='a'/><use href='#a'/>".to_owned(),
+            "<circle r='900in' stroke='red' stroke-dasharray='9'/>".to_owned(),
+            format!(
+                "<g stroke-dasharray='.01'><marker id='m'><path d='M0 0h9'/></marker></g>
+                 <path marker-mid='url(#m)' d='M0 0{}'/>",
+                "h9".repeat(99)
+            ),
             style(&"path{fill:red}".repeat(MAX_RULES + 1)),
             format!("{FULL}<g style='mix-blend-mode:difference'>{FULL}</g>"),
             "<g style='fill:red;filter:blur(9px)'/>".to_owned(),
@@ -1013,6 +1131,8 @@ mod tests {
         assert!(parse(&svg(&format!("<g{attributes}/>"))).is_err());
         // An apostrophe in a comment hides nothing...
         assert!(parse(&svg(&format!("<!-- don't --><g{attributes}/>"))).is_err());
+        let named = many(7_000, |at| format!("<g xmlns:a{at}='b{at}'>"));
+        assert!(parse(&svg(&(named + &"</g>".repeat(7_000)))).is_err());
 
         for long in [
             many(4_000, |at| format!("<g id='a{at}'><use href='#a{}'/></g>", at + 1)),
