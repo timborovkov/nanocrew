@@ -22,11 +22,11 @@ use crate::actions::spaces;
 use crate::actions::steering::{self, Steering};
 use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::waiting::{self, Step};
-use crate::actions::{connections, delegation, groups, people, subagents, unread_tools, uploads};
+use crate::actions::{connections, delegation, groups, message_queue, people, subagents, unread_tools, uploads};
 use crate::ai::memory::Shown;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, MAX_STEPS, NanoAgent, RunFailure, Team};
-use crate::models::{ChatId, Group, Nano, Person, Purpose, Reviewed, Run, RunStatus, Trigger, User};
+use crate::models::{ChatId, Group, Nano, Pause, Person, Purpose, Reviewed, Run, RunStatus, Trigger, User};
 use crate::services::approvals::Declared;
 use crate::services::feed::Feed;
 use crate::services::runner::{Progress, Runner};
@@ -248,7 +248,7 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
 }
 
 async fn queue(nano: &Nano, work: &Work<'_>, files: &[UploadedFile]) -> laravel::Result<Run> {
-    let kept = uploads::keep(nano, files).await?;
+    let kept = uploads::keep(nano.id, files).await?;
     let queued = db::transaction(async |_tx| save(nano, work, &kept).await).await;
 
     if queued.is_err() {
@@ -458,6 +458,7 @@ pub async fn record_stop(nano: &Nano, person: Person) -> laravel::Result<Afterma
     db::transaction(async |_tx| {
         // These may have joined a run that a restart put back in the queue...
         steering::let_go_of(nano, person).await?;
+        message_queue::pause(ChatId::Nano(nano.id), Some(person), Pause::Stopped).await?;
 
         for run in unfinished(vec![nano.id]).await? {
             if Person::from(&run) == person && run.trigger == Trigger::Message && run.status != RunStatus::Running {
@@ -512,6 +513,8 @@ pub async fn end_stopped(nano: &Nano, aftermath: Aftermath) -> laravel::Result<(
 pub async fn stop_group(group: &Group, person: impl Into<Person>) -> laravel::Result<()> {
     let person = person.into();
     let aftermath = db::transaction(async |_tx| {
+        message_queue::pause(ChatId::Group(group.id), Some(person), Pause::Stopped).await?;
+
         let mut chains: Vec<_> = groups::unfinished(group)
             .await?
             .into_iter()
@@ -644,6 +647,7 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
             .await?;
 
         routine_runs::ended(run, status).await?;
+        message_queue::ended(run, status).await?;
 
         if steering::takes_in(run) {
             if stopping || status == RunStatus::Stopped {

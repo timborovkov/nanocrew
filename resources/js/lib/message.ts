@@ -46,6 +46,8 @@ export interface MessageForm {
     outgoing?: Outgoing;
     /** Why files were left out, or why the last send failed. */
     problem?: string;
+    /** Whether there is nothing to send yet. */
+    isEmpty: boolean;
     canSend: boolean;
     /** `cursor` is where the change ended. A mention picked just now comes with it. */
     write: (text: string, cursor: number, mention?: Mention) => void;
@@ -53,7 +55,8 @@ export interface MessageForm {
     remove: (pick: Picked) => void;
     /** Answer a message, or nothing in particular any more. */
     reply: (answers: Answered | undefined) => void;
-    send: () => void;
+    /** A queued one waits until the work that's going on is done. */
+    send: (options?: { queued: boolean }) => void;
 }
 
 /** How long a sent message takes to get to its place in the chat. The same as in motion.css. */
@@ -100,7 +103,7 @@ export function useMessage(
         }));
     }
 
-    function send() {
+    function send({ queued = false }: { queued?: boolean } = {}) {
         // Words can have been put in since this was drawn...
         const latest = read();
 
@@ -113,9 +116,12 @@ export function useMessage(
         if (problem) {
             changeDraft(chat, () => ({ problem }));
         } else {
-            post(chat, newest);
-            // Once it's on the page...
-            requestAnimationFrame(onSent);
+            post(chat, newest, queued);
+
+            // Once it's on the page, where a queued one doesn't go yet...
+            if (!queued) {
+                requestAnimationFrame(onSent);
+            }
         }
     }
 
@@ -127,6 +133,7 @@ export function useMessage(
         sending: draft.sending && (draft.sending.text || fileCount(draft.sending.picks.length)),
         outgoing: draft.outgoing,
         problem: draft.problem,
+        isEmpty: isBlank(draft),
         canSend,
         write: (text, cursor, mention) =>
             changeDraft(chat, (draft) => ({
@@ -140,8 +147,12 @@ export function useMessage(
     };
 }
 
+function isBlank({ text, picks }: Pick<MessageDraft, 'text' | 'picks'>): boolean {
+    return text.trim() === '' && picks.length === 0;
+}
+
 function isReady({ text, picks, sending, preparing }: MessageDraft): boolean {
-    return (text.trim() !== '' || picks.length > 0) && !sending && preparing === 0;
+    return !isBlank({ text, picks }) && !sending && preparing === 0;
 }
 
 /** Put what was shared with a chat in its message, after what's there. Only someone who presses Send sends it. */
@@ -171,8 +182,8 @@ function whyTooMuch({ text, picks }: { text: string; picks: Picked[] }): string 
 }
 
 /** Send the draft. It carries on if they open another page, and ends in exactly one way. */
-function post(chat: string, newest: string | undefined): void {
-    const sent = startSending(chat, newest);
+function post(chat: string, newest: string | undefined, queued: boolean): void {
+    const sent = startSending(chat, queued ? undefined : { after: newest });
     const { text, picks, mentions, answers } = sent;
     const start = performance.now();
     let isOver = false;
@@ -202,6 +213,7 @@ function post(chat: string, newest: string | undefined): void {
                 mentions: [...new Set(mentions.map(({ id }) => id))],
             }),
             ...(answers && { reply_to: answers.key }),
+            ...(queued && { queued }),
         },
         {
             async: true,

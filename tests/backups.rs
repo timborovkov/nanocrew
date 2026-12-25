@@ -295,6 +295,56 @@ async fn files_that_nanos_gave_each_other_come_back() -> laravel::Result<()> {
 }
 
 #[tokio::test]
+async fn queued_messages_come_back_on_hold_with_their_files() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    let nano = fill(&old).await?;
+    old.app
+        .scope(async || {
+            laravel::storage::disk("local")?
+                .put("uploads/1/0194-ef", "queued")
+                .await?;
+            let file = json!([{ "name": "a.txt", "media_type": "text/plain", "size": 6, "path": "uploads/1/0194-ef" }]);
+
+            db::table("queued_messages")
+                .insert(db::values! {
+                    nano_id: nano.id,
+                    user_id: nano.creator_id,
+                    text: "Next",
+                    files: file.to_string(),
+                    mentions: "[]",
+                    position: 0,
+                    created_at: laravel::now(),
+                    updated_at: laravel::now(),
+                })
+                .await
+        })
+        .await?;
+
+    old.app.command("backup --without-workspaces").await.assert_successful();
+
+    let backup = old.only_backup().to_string_lossy().into_owned();
+    let new = Install::new().await?;
+    new.app.command_args(["restore", &backup]).await.assert_successful();
+    // This clears the files that nothing in the backup names...
+    old.app
+        .command_args(["restore", &backup, "--replace"])
+        .await
+        .assert_successful();
+
+    for install in [&new, &old] {
+        assert_eq!(fs::read(install.at("app/private/uploads/1/0194-ef"))?, b"queued");
+    }
+
+    // The old install may have sent it since...
+    let paused: Option<String> = db::query!(new.database().await?, "SELECT paused FROM queued_messages")
+        .scalar()
+        .await?;
+    assert_eq!(paused.as_deref(), Some("stopped"));
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn pages_come_back_with_their_versions_and_pictures() -> laravel::Result<()> {
     let old = Install::new().await?;
     let nano = fill(&old).await?;
