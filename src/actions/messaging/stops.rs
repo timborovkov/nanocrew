@@ -1,5 +1,5 @@
 use crate::actions::delegation::Aftermath;
-use crate::actions::{delegation, goals, message_queue, runs};
+use crate::actions::{awaited_commands, delegation, goals, message_queue, runs};
 use crate::models::{ChatId, Nano, Person, RunStatus, Trigger};
 use crate::services::hidden::reveal;
 
@@ -17,7 +17,7 @@ pub async fn stop(nano: &Nano, person: Person, is_dropped: bool) -> laravel::Res
         RunStatus::Waiting => runs::asks_for_owner(run),
         RunStatus::Queued => matches!(
             run.trigger,
-            Trigger::Message | Trigger::Answer | Trigger::Report | Trigger::Goal
+            Trigger::Message | Trigger::Answer | Trigger::Report | Trigger::Goal | Trigger::Command
         ),
         _ => run.group_id.is_none(),
     });
@@ -25,6 +25,7 @@ pub async fn stop(nano: &Nano, person: Person, is_dropped: bool) -> laravel::Res
     let is_stopped = is_stopped || !delegation::open_for(nano, None, person).await?.is_empty();
     // Or keep at something that waits right now...
     let is_stopped = is_stopped || goals::is_active(nano, person).await?;
+    let is_stopped = is_stopped || awaited_commands::has_any(nano, person).await?;
     let aftermath = Box::pin(runs::record_stop(nano, person, None)).await?;
     let still_waits = runs::unfinished(vec![nano.id])
         .await?

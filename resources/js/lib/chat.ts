@@ -1,7 +1,15 @@
 import { wantsTakeover } from '@/lib/screen';
 import type { Line } from '@/lib/activity';
 import { subagentStatus } from '@/lib/subagents';
-import type { Card, Chat, Draft, Entry, ToolUse } from '@/lib/types';
+import type { Card, Chat, Draft, Entry, Said, ToolUse } from '@/lib/types';
+
+/** What Nanocrew says itself, so that the nano goes on. */
+const BY_ITSELF = new Set<Said['trigger']>(['call', 'command', 'goal', 'meeting', 'recovery']);
+
+/** Whether nobody wrote this, neither a person nor a nano. */
+export function isByItself(trigger: Said['trigger']): boolean {
+    return BY_ITSELF.has(trigger);
+}
 
 /** Everything to show in a chat: what's saved, then what the nano is writing right now. */
 export function currentEntries(
@@ -95,10 +103,7 @@ export function newestOwn(
             entry.by === 'user' &&
             !entry.writer &&
             !entry.routine &&
-            entry.trigger !== 'recovery' &&
-            entry.trigger !== 'goal' &&
-            entry.trigger !== 'meeting' &&
-            entry.trigger !== 'call',
+            !isByItself(entry.trigger),
     );
 
     return (queued.findLast(({ writer }) => !writer) ?? own)?.key;

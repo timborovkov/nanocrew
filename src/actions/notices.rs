@@ -272,7 +272,7 @@ async fn nano_done(
     };
 
     // It began long before the run did...
-    let is_expected = is_routine || matches!(first.trigger, Trigger::Meeting | Trigger::Call);
+    let is_expected = is_routine || matches!(first.trigger, Trigger::Meeting | Trigger::Call | Trigger::Command);
 
     if !(is_expected || is_long(first)) || notify(first, nano).await? != Notify::Everything {
         return Ok(());
