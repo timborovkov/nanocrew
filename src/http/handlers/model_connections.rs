@@ -1,11 +1,13 @@
+use axum::http::HeaderMap;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::InvalidInput;
 
 use crate::actions::devices::Login;
+use crate::actions::welcome::Step;
 use crate::actions::{models, usage};
-use crate::http::handlers::chatgpt_sign_ins;
+use crate::http::handlers::{chatgpt_sign_ins, welcome};
 use crate::models::{ModelConnection, ModelConnectionPolicy, Provider, User};
 use crate::services::providers::{Access, Connected, Refusal};
 
@@ -58,6 +60,7 @@ const NOT_SIGNED_OUT: &str = "It's removed here, but OpenAI didn't confirm that 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     session: Session,
+    headers: HeaderMap,
     Valid(input): Valid<NewConnection>,
 ) -> laravel::Result<Redirect> {
     let key = read_key(input.key)?;
@@ -65,12 +68,13 @@ pub async fn store(
 
     models::save(&user, &Login::of(&session), connect(access).await?).await?;
 
-    Ok(redirect!(index))
+    Ok(back(&headers))
 }
 
 pub async fn update(
     model_connection: ModelConnection,
     session: Session,
+    headers: HeaderMap,
     Valid(input): Valid<EditConnection>,
 ) -> laravel::Result<Redirect> {
     if model_connection.provider == Provider::ChatGpt {
@@ -86,23 +90,29 @@ pub async fn update(
         )));
     }
 
-    Ok(redirect!(index))
+    Ok(back(&headers))
 }
 
 pub async fn destroy(
     Authenticated(user): Authenticated<User>,
     model_connection: ModelConnection,
+    headers: HeaderMap,
 ) -> laravel::Result<Redirect> {
     user.authorize(ModelConnectionPolicy::manage, &model_connection).await?;
 
     let signed_out = models::remove(model_connection).await?;
-    let page = redirect!(index);
+    let page = back(&headers);
 
     Ok(if signed_out {
         page
     } else {
         page.with(chatgpt_sign_ins::REFUSAL, NOT_SIGNED_OUT)
     })
+}
+
+/// The page a form about models was on: this one, or the welcome.
+pub fn back(headers: &HeaderMap) -> Redirect {
+    welcome::back(welcome::is_from(headers), Step::Model, redirect!(index))
 }
 
 /// Nothing is saved until the provider has answered.

@@ -1789,6 +1789,58 @@ async fn who_may_use_it_is_kept_while_someone_signs_in(app: Application) -> lara
 }
 
 #[laravel::test(app = at_home)]
+async fn whoever_left_from_the_welcome_comes_back_to_it(app: Application) -> laravel::Result<()> {
+    let user = User::factory().newcomer().create().await?;
+    let server = FakeServer::start().await;
+    server.change().token = Some("first".to_owned());
+    server.change().grants.push_back(grant("first", 3600));
+    let leave = async |from: &str| {
+        let away = app
+            .post("/settings/connections")
+            .from(from)
+            .acting_as(&user)
+            .header("X-Inertia", "true")
+            .json(sign_in_to(&server))
+            .await;
+        let place = away.header("x-inertia-location").expect("a page").to_string();
+        let place = laravel::http::client::reqwest::Url::parse(&place).expect("an address");
+        let query: Vec<_> = place.query_pairs().into_owned().collect();
+
+        (away, way_back(&server, &query))
+    };
+    let welcome = "/welcome/apps";
+
+    let (away, back) = leave(welcome).await;
+    come_back(&app, &user, pending(&away), &format!("error=access_denied&{back}"))
+        .await
+        .assert_redirect_to(welcome)
+        .assert_session_where("inertia.flash_data", |flash: Value| flash["problem"].is_string());
+
+    // The next one starts in the settings, and so ends there...
+    let (away, back) = leave("/settings/connections").await;
+    come_back(&app, &user, pending(&away), &format!("error=access_denied&{back}"))
+        .await
+        .assert_redirect_to("/settings/connections");
+
+    let (away, back) = leave(welcome).await;
+    come_back(&app, &user, pending(&away), &back)
+        .await
+        .assert_redirect_to(welcome);
+    assert_eq!(McpServer::query().count().await?, 1);
+
+    // Without a sign-in there's nowhere to go in between...
+    let other = FakeServer::start().await;
+    app.post("/settings/connections")
+        .from(welcome)
+        .acting_as(&user)
+        .json(json!({ "name": "Other", "address": other.address(), "sign_in": "none" }))
+        .await
+        .assert_redirect_to(welcome);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
 async fn an_answer_from_another_issuer_is_not_used(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let server = FakeServer::start().await;

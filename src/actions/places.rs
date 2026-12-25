@@ -568,15 +568,8 @@ pub async fn choose(
     }
 
     // Otherwise nobody notices until a nano needs its computer...
-    match timeout(CHECK_LIMIT, sandbox.check(place)).await {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => return Ok(Err(Refusal(explain(&error)))),
-        Err(_) => {
-            return Ok(Err(Refusal::new(format!(
-                "{} isn't answering. Try again.",
-                place.label()
-            ))));
-        }
+    if let Err(refusal) = check(place, sandbox).await {
+        return Ok(Err(refusal));
     }
 
     while_nanos_rest(owner, sandbox, runner, feed, async || {
@@ -688,6 +681,17 @@ async fn save_choice(place: Place) -> laravel::Result<()> {
         Ok(())
     })
     .await
+}
+
+/// Whether a place answers and takes the key, if it needs one. It starts nothing there and wakes no machine,
+/// so a computer can still fail to start: only `test` finds that out. What's said is for whoever runs the
+/// install.
+pub async fn check(place: Place, sandbox: &Sandbox) -> Result<(), Refusal> {
+    match timeout(CHECK_LIMIT, sandbox.check(place)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(Refusal(explain(&error))),
+        Err(_) => Err(Refusal::new(format!("{} isn't answering. Try again.", place.label()))),
+    }
 }
 
 /// Really start a computer in a place, use it and remove it.

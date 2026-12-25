@@ -20,11 +20,15 @@ interface Props {
 
 /** Connects someone's ChatGPT plan. */
 export default function ChatGptSignIn({ connection, onClose }: Props) {
-    const { chatGptReturnsHere } = usePage<{ chatGptReturnsHere: boolean }>().props;
+    const { props, component } = usePage<{ chatGptReturnsHere: boolean }>();
+    const { chatGptReturnsHere } = props;
     const [pasting, setPasting] = useState(!chatGptReturnsHere);
-    const url = connection
-        ? `/settings/chatgpt/sign-in?connection=${connection.id}`
-        : '/settings/chatgpt/sign-in';
+    const query = new URLSearchParams({
+        ...(connection && { connection: String(connection.id) }),
+        // A new tab doesn't say where it was opened...
+        ...(component === 'Welcome' && { welcome: 'true' }),
+    });
+    const url = `/settings/chatgpt/sign-in?${query}`;
 
     return (
         <div className="space-y-4 rounded-xl border p-4">

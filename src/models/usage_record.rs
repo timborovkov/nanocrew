@@ -10,7 +10,8 @@ use super::{Provider, User};
 pub struct UsageRecord {
     pub id: u64,
     pub user_id: u64,
-    /// The nano it was for, which may be gone by now. Dictating and reading aloud are for none in particular.
+    /// The nano it was for, which may be gone by now. Dictating, reading aloud and trying
+    /// out a model are for none in particular.
     pub nano_id: Option<u64>,
     pub nano_name: String,
     /// Empty for the server's own key.
@@ -56,6 +57,8 @@ pub enum Purpose {
     Speak,
     /// Speaking to someone on the phone.
     Call,
+    /// Trying out whether a model answers.
+    Test,
     /// Talking with its person.
     Talk,
 }

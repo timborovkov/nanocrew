@@ -4,6 +4,7 @@
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/chat-dark.webp"><img src="images/chat-light.webp" alt="Mara asks what November cost. Ledger, one of three nanos in the list on the left, answers with a page that has a chart, and says in two points what went up." width="980"></picture>
 
+- A new nano's chat starts with a few ideas for a first message. Pick one, and it's in the message box for you to change and send.
 - Send messages while a nano works, and it reads them at its next step. Or stop it. You can go on chatting while it waits for your OK.
 - Or queue a message, with Queue or Ctrl+Enter (⌘+Enter on a Mac). It gets a turn of its own when the work is done, in a group once everyone is done. Until then you can edit, move or delete it, or send it after all, and only you see it. After a stop or a problem, the queue waits until you press Resume. Up to 20 can wait in each chat.
 - **Keep at it.** For something big, press ∞ in the message box before you send. The nano goes on by itself until it's done, for days or weeks if it takes that.

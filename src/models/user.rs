@@ -48,6 +48,10 @@ pub struct User {
     pub limit_told_at: Option<Timestamp>,
     /// Since when none of their nanos may work.
     pub nanos_paused_at: Option<Timestamp>,
+    /// When they finished the welcome, or skipped it. A new account starts there.
+    pub welcomed_at: Option<Timestamp>,
+    /// When they put away the list of what's left to set up.
+    pub setup_ended_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[has_many]
@@ -100,11 +104,18 @@ impl UserFactory {
             email: fake.unique().email(),
             email_verified_at: laravel::now(),
             password: "password",
+            welcomed_at: laravel::now(),
+            setup_ended_at: laravel::now(),
             memberships: [SpaceMember {
                 space: Space::factory(),
                 role: Role::Owner
             }],
         })
+    }
+
+    /// Someone who just made their account.
+    pub fn newcomer(self) -> Self {
+        self.state(|user, _| user.welcomed_at(None::<Timestamp>).setup_ended_at(None::<Timestamp>))
     }
 
     pub fn unverified(self) -> Self {

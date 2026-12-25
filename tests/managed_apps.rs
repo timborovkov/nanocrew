@@ -142,6 +142,30 @@ async fn connect(app: &Application, user: &User, broker: &Broker) -> laravel::Re
 }
 
 #[laravel::test(app = at_home)]
+async fn whoever_left_from_the_welcome_comes_back_to_it(app: Application) -> laravel::Result<()> {
+    let user = User::factory().newcomer().create().await?;
+    let broker = Broker::open(&app).await;
+    turn_on(&app, &user, false).await;
+
+    for (status, count) in [("FAILED", 0), ("ACTIVE", 1)] {
+        broker.signed_in("one", status);
+        let away = app
+            .post("/settings/composio/apps")
+            .from("/welcome/apps")
+            .acting_as(&user)
+            .header("X-Inertia", "true")
+            .json(json!({ "app": "gmail", "name": "Gmail" }))
+            .await;
+        come_back(&app, &user, &away, &state(&broker, "one"))
+            .await
+            .assert_redirect_to("/welcome/apps");
+        assert_eq!(McpServer::query().count().await?, count);
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
 async fn someone_connects_an_app_and_removes_it(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let broker = Broker::open(&app).await;

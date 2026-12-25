@@ -59,6 +59,9 @@ pub struct Attempt {
     pub connection_id: Option<u64>,
     /// The account it has to be, if it's known.
     again: Option<Registration>,
+    /// Whether they left from the welcome, and so come back to it.
+    #[serde(default)]
+    pub from_welcome: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -145,6 +148,7 @@ impl Attempt {
                 client_id: account.client_id.clone(),
                 subject: account.subject.clone(),
             }),
+            from_welcome: false,
         }
     }
 

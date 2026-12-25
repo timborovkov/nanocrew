@@ -23,7 +23,9 @@ docker compose up --build --detach --wait
 
 The lines in `.env` make every `docker compose` command use your own build. `.env` can hold secrets, and `chmod 600` makes sure that only you can read it.
 
-Open <http://localhost:8000> and sign up. The first account owns the install, and sign-up closes after that. Then [connect a model](models.md) in Settings, under Models, and hire your first nano.
+Open <http://localhost:8000> and sign up. The first account owns the install, and sign-up closes after that.
+
+Nanocrew then takes you through the rest: [connect a model](models.md) and try it, see whether your nanos can have computers, connect apps if you like, and hire your first nano. You can skip any of it. What's left waits in the sidebar, under Finish setting up, until it's done or you put it away. All of it is in Settings too.
 
 If something else uses port 8000, set `NANOCREW_PORT` to another one in `.env`. [Settings](configure.md) says how, and lists the others.
 

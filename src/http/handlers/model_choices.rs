@@ -1,3 +1,4 @@
+use axum::http::HeaderMap;
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::invalid;
@@ -20,6 +21,7 @@ pub struct ModelChoice {
 /// Set the model someone's nanos use when they don't have their own.
 pub async fn main(
     Authenticated(mut user): Authenticated<User>,
+    headers: HeaderMap,
     Valid(input): Valid<ModelChoice>,
 ) -> laravel::Result<Redirect> {
     let (connection_id, model) = read(&user, input).await?.map(by_id).unzip();
@@ -30,7 +32,7 @@ pub async fn main(
     })
     .await?;
 
-    Ok(redirect!(model_connections::index))
+    Ok(model_connections::back(&headers))
 }
 
 /// Set the model someone's nanos go on with when theirs doesn't answer.
