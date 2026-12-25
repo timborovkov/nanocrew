@@ -50,6 +50,15 @@ TEST_COMPUTER_IMAGE=nanocrew-desktop cargo test --test sandbox -- --include-igno
 
 The last line tests the desktop's image as an ordinary computer too.
 
+## Update the built-in search
+
+Each Tuesday, [a workflow](../.github/workflows/searxng.yml) looks for a SearXNG that has been out for five days, tries it, and opens a pull request. Search engines often refuse GitHub's servers, so search once yourself before you merge. To do the same by hand you need [uv](https://docs.astral.sh/uv/):
+
+```sh
+docker/search/update.sh
+docker/search/test.sh
+```
+
 ## Make the pictures again
 
 The pictures in the README and the guides show the real app with a made-up story. When a screen changes, make them again:

@@ -3,7 +3,7 @@
 # using anything. So a server that never searches doesn't pay for it, and it ends with Nanocrew.
 set -u
 
-cd /opt/searxng
+cd /opt/searxng || exit
 export SEARXNG_SETTINGS_PATH=/opt/searxng/settings.yml PYTHONDONTWRITEBYTECODE=1
 
 while :; do
