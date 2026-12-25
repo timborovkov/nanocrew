@@ -25,10 +25,13 @@ pub struct Start<'a> {
     starts: &'a Starts,
     name: &'a str,
     parts: Mutex<Parts>,
+    /// Whether a prepared disk was used, and why not.
+    disk: Mutex<Option<String>>,
 }
 
 /// How long each part of some work took, for the log. That says nothing about whose it is.
 pub struct Parts {
+    began: Instant,
     since: Instant,
     done: Vec<String>,
 }
@@ -36,6 +39,7 @@ pub struct Parts {
 impl Parts {
     pub fn new() -> Self {
         Self {
+            began: Instant::now(),
             since: Instant::now(),
             done: Vec::new(),
         }
@@ -49,7 +53,9 @@ impl Parts {
     }
 
     pub fn told(&self) -> String {
-        self.done.join(", ")
+        let all = self.since.duration_since(self.began).as_secs_f64();
+
+        format!("{all:.1} s: {}", self.done.join(", "))
     }
 }
 
@@ -70,6 +76,7 @@ impl Starts {
             starts: self,
             name,
             parts: Mutex::new(Parts::new()),
+            disk: Mutex::default(),
         }
     }
 
@@ -105,6 +112,11 @@ impl Start<'_> {
     pub fn did(&self, part: &str) {
         self.parts.lock().unwrap_or_else(PoisonError::into_inner).did(part);
     }
+
+    /// Note whether a new machine came from a prepared disk, and why not.
+    pub fn disk(&self, what: impl Into<String>) {
+        *self.disk.lock().unwrap_or_else(PoisonError::into_inner) = Some(what.into());
+    }
 }
 
 impl Drop for Start<'_> {
@@ -112,7 +124,9 @@ impl Drop for Start<'_> {
         let parts = self.parts.get_mut().unwrap_or_else(PoisonError::into_inner);
 
         if !parts.done.is_empty() {
-            tracing::info!(took = parts.told(), "started a computer, or got this far");
+            let disk = self.disk.get_mut().unwrap_or_else(PoisonError::into_inner);
+            let disk = disk.as_deref().unwrap_or("not needed");
+            tracing::info!(took = parts.told(), disk, "started a computer, or got this far");
         }
 
         let shown = self.starts.stages().remove(self.name);

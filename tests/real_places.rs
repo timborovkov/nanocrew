@@ -349,7 +349,7 @@ async fn measure(sandbox: &Sandbox, account: &Account, names: &[String; 2]) -> l
     println!("without a prepared disk: {:?}, {:?}", since.elapsed(), ran.output);
 
     let since = Instant::now();
-    sandbox.prepare().await;
+    sandbox.prepare(true).await;
     println!("preparing the disk: {:?}", since.elapsed());
     let disks = account.disks().await?;
     println!("the disks: {disks:?}");

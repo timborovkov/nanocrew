@@ -49,9 +49,11 @@ Give Nanocrew a project of its own. The token it needs can change everything in 
 
 An image with a browser is more than 600 MB to download. So when Nanocrew starts, and whenever there's a new version of `SANDBOX_IMAGE`, it prepares a disk that has it already, and new computers start from that. For a few minutes this needs a sandbox of its own, called `nanocrew-prepares-…`, which no nano ever uses.
 
-The disk is a checkpoint in the same environment, called `nanocrew-image-…`. Nanocrew deletes the ones it no longer needs, and leaves all others alone. If it can't make one, a new computer downloads the image itself, and the log says why.
+The disk is a checkpoint in the same environment, called `nanocrew-image-…`. Nanocrew deletes the ones it no longer needs, and leaves all others alone. If a disk can't be made or doesn't work, a new computer downloads the image itself. After three failures, Nanocrew stops trying until it restarts or there's a new image.
 
-The log also says how long each part of a start took, after `started a computer`.
+`RAILWAY_PREPARED_DISKS=false` turns this off and deletes the disks of that image.
+
+After `started a computer`, the log says how long each part of a start took, whether it used a prepared disk, and if not, why.
 
 ## A newer image
 

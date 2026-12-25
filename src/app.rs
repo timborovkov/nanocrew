@@ -9,7 +9,7 @@ use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
     backup_schedules, bringing, github_deliveries, lists, members, nanos, places, push, routine_runs, uploads, usage,
 };
-use crate::config::services::{Proxies, TrustedProxies};
+use crate::config::services::{Proxies, RailwayConfig, TrustedProxies};
 use crate::http::middleware::{HandleInertiaRequests, encrypt_history, guard_shared_pages, refuse_nanos_browser};
 use crate::models::User;
 use crate::routes;
@@ -165,8 +165,8 @@ async fn recover_runs(runner: Inject<Runner>) -> laravel::Result<()> {
 }
 
 /// On its own, because the server would wait for a tick when it stops.
-async fn prepare_computers(sandbox: Inject<Sandbox>) {
-    task::spawn(async move { sandbox.prepare().await });
+async fn prepare_computers(sandbox: Inject<Sandbox>, config: Section<RailwayConfig>) {
+    task::spawn(async move { sandbox.prepare(config.prepared_disks).await });
 }
 
 pub fn create() -> Application {

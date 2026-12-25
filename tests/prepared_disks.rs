@@ -1,5 +1,6 @@
 //! How nanos' computers start on Railway without a download, with Railway and the image's registry faked.
 
+use std::fmt::{Debug, Write};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -11,7 +12,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use laravel::http::client::{self, Client, FakeResponse, HttpFake, Request};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
+use tracing::field::{Field, Visit};
+use tracing::{Event, Metadata, Subscriber, span};
 
 const IMAGE: &str = "ghcr.io/someone/computer:latest";
 const OLD: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
@@ -47,6 +50,9 @@ struct Machine {
     status: &'static str,
     from_disk: bool,
     has_image: bool,
+    /// Whether a nano has files on it.
+    has_files: bool,
+    created_at: &'static str,
     /// Whether its container is on, and the settings it was made with.
     container: Option<(bool, String)>,
 }
@@ -55,6 +61,45 @@ struct Machine {
 struct Disk {
     name: String,
     created_at: &'static str,
+}
+
+/// What Nanocrew logs about computers.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<String>>);
+
+impl Log {
+    fn lines(&self) -> String {
+        self.0.lock().expect("the log").clone()
+    }
+}
+
+struct Line<'a>(&'a mut String);
+
+impl Visit for Line<'_> {
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        let _ = write!(self.0, " {field}={value:?}");
+    }
+}
+
+impl Subscriber for Log {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        metadata.target().starts_with("app::services::sandbox")
+    }
+
+    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+        span::Id::from_u64(1)
+    }
+
+    fn event(&self, event: &Event<'_>) {
+        let mut log = self.0.lock().expect("the log");
+        event.record(&mut Line(&mut log));
+        log.push('\n');
+    }
+
+    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+    fn enter(&self, _: &span::Id) {}
+    fn exit(&self, _: &span::Id) {}
 }
 
 type Shared = Arc<Mutex<Railway>>;
@@ -184,6 +229,7 @@ impl Railway {
             let disk = input["template"]["name"].as_str();
             let is_known = disk.is_none_or(|disk| self.disks.iter().any(|there| there.name == disk));
             let is_taken = self.machines.iter().any(|machine| machine.name == name);
+            let is_from_disk = disk.is_some();
             let is_refused = match self.fails {
                 "create" => is_for_a_disk(&name),
                 "disk refused" => disk.is_some(),
@@ -197,16 +243,24 @@ impl Railway {
             let machine = Machine {
                 id: format!("machine-{}", self.created.len()),
                 name,
-                status: if self.fails == "disk failed" && disk.is_some() {
-                    "FAILED"
-                } else {
-                    "RUNNING"
+                status: match self.fails {
+                    "disk failed" if is_from_disk => "FAILED",
+                    "disk never on" if is_from_disk => "CREATING",
+                    _ => "RUNNING",
                 },
                 from_disk: disk.is_some(),
                 has_image: disk.is_some(),
+                has_files: false,
+                created_at: "2999-01-01T00:00:00.000Z",
                 container: None,
             };
             self.machines.push(machine.clone());
+
+            // It's made, but the answer never gets here...
+            if self.fails == "disk lost" && is_from_disk {
+                return refused;
+            }
+
             json!({ "sandboxCreate": machine.shown() })
         } else if query.contains("sandboxDestroy(") {
             if self.fails == "destroy" {
@@ -239,7 +293,11 @@ impl Railway {
 
         let is_for_a_disk = is_for_a_disk(&machine.name);
         let missing = (1, "Error: No such image: computer".to_owned());
-        let (code, said) = if command.contains("docker info") {
+        let (code, said) = if command.contains("DockerRootDir") {
+            (i32::from(self.fails == "sync"), String::new())
+        } else if command.contains("-mindepth 1") {
+            (i32::from(!machine.from_disk || machine.has_files), String::new())
+        } else if command.contains("docker info") {
             let is_off = match self.fails {
                 "docker" => is_for_a_disk,
                 "disk docker" => machine.from_disk,
@@ -247,8 +305,6 @@ impl Railway {
                 _ => false,
             };
             (i32::from(is_off), String::new())
-        } else if command.contains("'sync'") || command.ends_with("sync'") {
-            (i32::from(self.fails == "sync"), String::new())
         } else if command.contains("'pull'") {
             if self.fails == "pull" && is_for_a_disk {
                 (1, "manifest unknown".to_owned())
@@ -337,12 +393,14 @@ impl Machine {
             status: "RUNNING",
             from_disk: false,
             has_image,
+            has_files: true,
+            created_at: "2020-01-01T00:00:00.000Z",
             container: Some((true, settings.to_owned())),
         }
     }
 
     fn shown(&self) -> Value {
-        json!({ "id": self.id, "name": self.name, "status": self.status, "failureReason": null })
+        json!({ "id": self.id, "name": self.name, "status": self.status, "failureReason": null, "createdAt": self.created_at })
     }
 }
 
@@ -360,7 +418,7 @@ async fn a_new_computer_starts_from_a_disk_with_its_image(_app: Application) -> 
     let _http = fake(&railway);
     let computers = computers();
 
-    computers.prepare().await;
+    computers.prepare(true).await;
 
     {
         let railway = at(&railway);
@@ -377,7 +435,19 @@ async fn a_new_computer_starts_from_a_disk_with_its_image(_app: Application) -> 
         assert_eq!(railway.disks.len(), 1);
     }
 
+    let log = Log::default();
+    let logging = tracing::subscriber::set_default(log.clone());
     computers.start("nano-1").await?;
+    drop(logging);
+
+    let log = log.lines();
+    assert!(log.contains("disk=\"used\""), "{log}");
+
+    for part in ["new machine", "Docker", "container"] {
+        assert!(log.contains(part), "{log}");
+    }
+
+    assert!(!log.contains("nano-1") && !log.contains("the-project-token"), "{log}");
 
     let railway = at(&railway);
     let made = &railway.created[1];
@@ -407,7 +477,7 @@ async fn whatever_goes_wrong_a_computer_still_starts(_app: Application) -> larav
         let _http = fake(&railway);
         let computers = computers();
 
-        computers.prepare().await;
+        computers.prepare(true).await;
         assert!(at(&railway).disks.is_empty(), "{step}");
         assert!(at(&railway).machines.is_empty(), "{step}");
 
@@ -429,7 +499,7 @@ async fn a_disk_is_used_though_its_machine_could_not_be_deleted(_app: Applicatio
     let _http = fake(&railway);
     let computers = computers();
 
-    computers.prepare().await;
+    computers.prepare(true).await;
     computers.start("nano-1").await?;
 
     assert_eq!(at(&railway).ran("nano-1", "'pull'"), 0);
@@ -439,15 +509,27 @@ async fn a_disk_is_used_though_its_machine_could_not_be_deleted(_app: Applicatio
 
 #[laravel::test]
 async fn a_disk_that_does_not_start_is_left_alone(_app: Application) -> laravel::Result<()> {
-    for step in ["disk refused", "disk failed", "disk docker"] {
+    for step in ["disk refused", "disk failed", "disk docker", "disk lost", "disk gone"] {
         let railway = railway();
         let _http = fake(&railway);
         let computers = computers();
-        computers.prepare().await;
+        computers.prepare(true).await;
         at(&railway).fails = step;
 
+        if step == "disk gone" {
+            at(&railway).disks.clear();
+        }
+
+        let log = Log::default();
+        let logging = tracing::subscriber::set_default(log.clone());
         computers.start("nano-1").await?;
         computers.start("nano-2").await?;
+        drop(logging);
+
+        let log = log.lines();
+        assert!(log.contains("not used, because it didn't start"), "{step}: {log}");
+        assert!(log.contains("not used, because it failed a while ago"), "{step}: {log}");
+        assert!(!log.contains("the-project-token"), "{log}");
 
         let railway = at(&railway);
         let tries: Vec<_> = railway.created[1..]
@@ -464,11 +546,113 @@ async fn a_disk_that_does_not_start_is_left_alone(_app: Application) -> laravel:
 }
 
 #[laravel::test]
+#[ignore = "takes a minute"]
+async fn nobody_waits_long_for_a_disk_that_never_starts(_app: Application) -> laravel::Result<()> {
+    let railway = railway();
+    let _http = fake(&railway);
+    let computers = computers();
+    computers.prepare(true).await;
+    at(&railway).fails = "disk never on";
+
+    let since = Instant::now();
+    computers.start("nano-1").await?;
+
+    assert!(since.elapsed() < Duration::from_secs(60), "{:?}", since.elapsed());
+    let railway = at(&railway);
+    assert_eq!(railway.names(), ["nano-1"]);
+    assert!(!railway.machines[0].from_disk);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_start_that_the_server_did_not_finish_is_started_over(_app: Application) {
+    for has_files in [false, true] {
+        let railway = railway();
+        {
+            let mut railway = at(&railway);
+            railway.fails = "disk docker";
+            railway.machines.push(Machine {
+                from_disk: true,
+                has_files,
+                container: None,
+                ..Machine::of_nano("", true)
+            });
+        }
+        let _http = fake(&railway);
+
+        let started = computers().start("nano-1").await;
+
+        // Whatever a nano may have files on stays, though it doesn't start...
+        assert_eq!(started.is_err(), has_files);
+        let railway = at(&railway);
+        assert_eq!(railway.machines.len(), 1);
+        assert_eq!(railway.machines[0].id == "machine-of-nano", has_files);
+    }
+}
+
+#[laravel::test]
+async fn a_disk_that_a_server_did_not_finish_is_made_again_later(_app: Application) {
+    let railway = railway();
+    let _http = fake(&railway);
+    computers().prepare(true).await;
+    let name = at(&railway).created[0]["name"].as_str().unwrap_or_default().to_owned();
+
+    for (created_at, disks) in [("2999-01-01T00:00:00.000Z", 0), ("2020-01-01T00:00:00.000Z", 1)] {
+        {
+            let mut railway = at(&railway);
+            railway.disks.clear();
+            railway.machines = vec![Machine {
+                name: name.clone(),
+                created_at,
+                ..Machine::of_nano("", false)
+            }];
+        }
+
+        computers().prepare(true).await;
+
+        let railway = at(&railway);
+        assert_eq!(railway.disks.len(), disks);
+        // Another server may still be at it...
+        assert_eq!(railway.machines.len(), 1 - disks);
+    }
+}
+
+#[laravel::test]
+async fn prepared_disks_can_be_turned_off(_app: Application) -> laravel::Result<()> {
+    let railway = railway();
+    let _http = fake(&railway);
+    computers().prepare(true).await;
+    at(&railway).disks.push(Disk {
+        name: "after-deps".to_owned(),
+        created_at: "2020-01-01T00:00:00.000Z",
+    });
+    let computers = computers();
+    let log = Log::default();
+    let _logging = tracing::subscriber::set_default(log.clone());
+
+    computers.prepare(false).await;
+    computers.start("nano-1").await?;
+
+    let railway = at(&railway);
+    assert_eq!(railway.disk_names(), ["after-deps"]);
+    assert!(!railway.machines[0].from_disk);
+    assert_eq!(railway.created.len(), 2);
+    assert!(
+        log.lines().contains("not used, because they're turned off"),
+        "{}",
+        log.lines()
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_computer_with_files_is_never_replaced_by_a_disk(_app: Application) {
     let railway = railway();
     let _http = fake(&railway);
     let computers = computers();
-    computers.prepare().await;
+    computers.prepare(true).await;
     {
         let mut railway = at(&railway);
         railway.fails = "any docker";
@@ -492,8 +676,8 @@ async fn several_servers_make_one_disk(_app: Application) -> laravel::Result<()>
     let _http = fake(&railway);
     let (one, two, three) = (computers(), computers(), computers());
 
-    tokio::join!(one.prepare(), one.prepare(), two.prepare());
-    three.prepare().await;
+    tokio::join!(one.prepare(true), one.prepare(true), two.prepare(true));
+    three.prepare(true).await;
 
     {
         let railway = at(&railway);
@@ -513,7 +697,7 @@ async fn a_new_image_gets_a_new_disk_and_only_our_old_ones_go(_app: Application)
     let railway = railway();
     at(&railway).version = OLD;
     let _http = fake(&railway);
-    computers().prepare().await;
+    computers().prepare(true).await;
     let old = at(&railway).disk_names()[0].to_owned();
 
     {
@@ -538,14 +722,14 @@ async fn a_new_image_gets_a_new_disk_and_only_our_old_ones_go(_app: Application)
 
     // Until there's a new one, the old one still saves the download...
     let computers = computers();
-    computers.prepare().await;
+    computers.prepare(true).await;
     computers.start("nano-1").await?;
     assert_eq!(at(&railway).disks.len(), 5);
     assert_eq!(at(&railway).machines[0].name, "nano-1");
     assert!(at(&railway).machines[0].from_disk);
 
     at(&railway).fails = "";
-    self::computers().prepare().await;
+    self::computers().prepare(true).await;
 
     let railway = at(&railway);
     let names = railway.disk_names();

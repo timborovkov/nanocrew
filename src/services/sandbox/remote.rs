@@ -112,10 +112,18 @@ impl Remote {
     }
 
     /// Have what new machines start from hold the image already, where that can be done.
-    pub async fn prepare(&self, image: &str) -> laravel::Result<Build> {
+    pub async fn prepare(&self, image: &str, with_disks: bool) -> laravel::Result<Build> {
         match self {
-            Self::Railway(railway) => railway.prepare(image).boxed().await,
+            Self::Railway(railway) => railway.prepare(image, with_disks).boxed().await,
             Self::E2b(_) | Self::Daytona(_) => Ok(Build::Ready),
+        }
+    }
+
+    /// Whether a nano's machine is on and Docker answered there. Asking never wakes it.
+    pub async fn is_ready(&self, name: &str) -> laravel::Result<bool> {
+        match self {
+            Self::Railway(railway) => railway.is_ready(name).boxed().await,
+            Self::E2b(_) | Self::Daytona(_) => self.is_awake(name, true).await,
         }
     }
 

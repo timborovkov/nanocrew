@@ -49,6 +49,10 @@ pub struct RailwayConfig {
     #[env("RAILWAY_SANDBOX_TOKEN")]
     pub token: Option<String>,
 
+    /// Whether new machines start from a disk that has the image already.
+    #[env("RAILWAY_PREPARED_DISKS", default = true)]
+    pub prepared_disks: bool,
+
     /// Set by Railway.
     #[env("RAILWAY_ENVIRONMENT_ID")]
     pub environment: Option<String>,

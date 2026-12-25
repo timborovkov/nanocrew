@@ -253,7 +253,7 @@ impl Docker {
     /// has to replace it. Its workspace is a volume, which carries over.
     pub async fn ensure_running(&self, name: &str, start: &Start<'_>) -> laravel::Result<()> {
         if let Host::Remote(remote) = &self.host
-            && !remote.is_awake(name, true).await?
+            && !remote.is_ready(name).await?
         {
             start.is(Stage::Starting);
             remote.wake(name, start).await?;
@@ -530,7 +530,7 @@ impl Docker {
     }
 
     /// Get what new computers need before one waits for it. Does nothing if it isn't time for that yet.
-    pub async fn prepare(&self) {
+    pub async fn prepare(&self, with_disks: bool) {
         // One that's still at it is enough...
         let Ok(mut ahead) = self.ahead.try_lock() else {
             return;
@@ -542,7 +542,7 @@ impl Docker {
 
         let prepared = match &self.host {
             Host::Local => self.download_ahead().await.map(|()| Build::Ready),
-            Host::Remote(remote) => remote.prepare(&self.config.image).await,
+            Host::Remote(remote) => remote.prepare(&self.config.image, with_disks).await,
         };
         let wait = match prepared {
             Ok(Build::Going) => LOOK_AGAIN_AFTER,
@@ -1430,8 +1430,8 @@ mod tests {
         let docker = Docker::new(config, Host::Local).with_program(program);
 
         // Nobody looks again a minute later...
-        docker.prepare().await;
-        docker.prepare().await;
+        docker.prepare(true).await;
+        docker.prepare(true).await;
 
         let asked = std::fs::read_to_string(&asked).expect("what it was asked");
         std::fs::remove_dir_all(&folder).expect("it goes");
