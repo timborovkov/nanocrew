@@ -109,7 +109,7 @@ export default function Sidebar({ path, className }: Props) {
                 <span className="min-w-0 flex-1 truncate px-2 text-body-sm text-muted-foreground">
                     {props.userName}
                 </span>
-                <Link href="/settings/appearance" aria-label="Settings" className={iconLink}>
+                <Link href="/settings" aria-label="Settings" className={iconLink}>
                     <SettingsIcon />
                 </Link>
                 <Link

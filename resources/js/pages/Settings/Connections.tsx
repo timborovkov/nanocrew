@@ -50,9 +50,9 @@ export default function Connections(props: Props) {
 
     return (
         <section aria-labelledby="connections">
-            <Head title="Connections" />
+            <Head title="Apps" />
             <h2 id="connections" className="mb-1 text-heading3 font-medium">
-                Connections
+                Apps
             </h2>
             <p className="mb-4 text-body text-muted-foreground">
                 Give your nanos tools from other services. Only connect ones you trust: they see

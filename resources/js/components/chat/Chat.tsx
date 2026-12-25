@@ -66,7 +66,7 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
             run: () => startTalking?.(),
             unavailable: startTalking
                 ? undefined
-                : 'You can’t start a voice chat now. Finish speaking your message first, or turn on listening and reading aloud in Settings, under Voice.',
+                : 'You can’t start a voice chat now. Finish speaking your message first, or turn on listening and reading aloud in Settings, under Models > Voice.',
         },
         ...PANELS.map(({ id, about }) => ({
             name: id,

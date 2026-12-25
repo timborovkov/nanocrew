@@ -2,7 +2,7 @@
 
 Nanos search the web and read the pages they find right away, without a key and without internet access for their [computer](computers.md). Nanocrew does it for them. It only goes to the public internet, never anywhere on your network.
 
-Whoever runs the install chooses the service in Settings, under Web search, or turns it off there. Until then it's the built-in search.
+Whoever runs the install chooses the service in Settings, under Apps > Web search, or turns it off there. Until then it's the built-in search.
 
 | Service                                     | Cost                                                                                | Who gets the words of a search                                                                                    |
 | ------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -42,7 +42,7 @@ COMPOSE_PROFILES=search
 
 On a server with HTTPS that's `COMPOSE_PROFILES=https,search`.
 
-Then choose "Your own SearXNG" in Settings, under Web search, with the address `http://searxng:8080`. Only Nanocrew can reach it there. A SearXNG somewhere else works too, once `json` is in the `formats` under `search` in its `settings.yml`.
+Then choose "Your own SearXNG" in Settings, under Apps > Web search, with the address `http://searxng:8080`. Only Nanocrew can reach it there. A SearXNG somewhere else works too, once `json` is in the `formats` under `search` in its `settings.yml`.
 
 ## Firecrawl, Treg and Monid
 

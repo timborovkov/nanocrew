@@ -1,6 +1,6 @@
 # Single sign-on
 
-People can log in with an account they have already, at any provider with OpenID Connect: Google, Microsoft, Authentik, Keycloak and others. It's off until whoever set the server up connects one provider in Settings, under Single sign-on. SAML isn't supported.
+People can log in with an account they have already, at any provider with OpenID Connect: Google, Microsoft, Authentik, Keycloak and others. It's off until whoever set the server up connects one provider in Settings, under Server > Single sign-on. SAML isn't supported.
 
 ## Set it up
 
@@ -37,7 +37,7 @@ docker compose exec nanocrew nanocrew stop-requiring-sso
 
 Browsers that were logged out because they came another way may be logged in again after that. If one is lost, log out everywhere else in Settings, under Login.
 
-If someone gets a new account at the provider, theirs here still knows the old one. Disconnect them in Settings, under Single sign-on. That logs them out everywhere, and they can connect again with their password.
+If someone gets a new account at the provider, theirs here still knows the old one. Disconnect them in Settings, under Server > Single sign-on. That logs them out everywhere, and they can connect again with their password.
 
 People who never set a password or added a passkey can't log in without the provider, so set one for yourself. This gives anyone a new password, and logs them out everywhere:
 

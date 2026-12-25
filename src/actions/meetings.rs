@@ -32,7 +32,7 @@ const SENDING: SignedDuration = SignedDuration::from_mins(2);
 const MOST_CHARS: usize = 80_000;
 
 const NOT_SET_UP: &str = "Nanos can't join meetings here yet. Whoever installed Nanocrew can set that up in Settings, \
-    under Meetings.";
+    under Apps > Meetings.";
 
 /// A meeting a nano is in, for whoever sent it there.
 #[derive(Serialize)]
@@ -85,7 +85,7 @@ pub async fn join(nano: &Nano, person: Person, text: &str, purpose: &str) -> lar
     let service = setting.open().ok_or_else(|| {
         refuse(format!(
             "The key for {} can't be read any more. Whoever installed Nanocrew can enter it again in Settings, under \
-             Meetings.",
+             Apps > Meetings.",
             setting.service.label()
         ))
     })?;

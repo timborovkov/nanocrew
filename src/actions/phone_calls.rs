@@ -45,7 +45,7 @@ const SPARE_SECONDS: u32 = 30;
 const MOST_CHARS: usize = 80_000;
 
 const NOT_SET_UP: &str = "Nanos can't call anyone here yet. Whoever installed Nanocrew can set that up in Settings, \
-    under Calls.";
+    under Apps > Calls.";
 const NO_VOICE: &str = "Speaking on the phone takes a voice model from OpenRouter. Your owner can connect OpenRouter in \
     Settings, under Models.";
 
@@ -115,7 +115,7 @@ pub async fn place(nano: &Nano, person: Person, wanted: Wanted<'_>) -> laravel::
     if !numbers::may_call(&number, &setting.allowed, &setting.refused) || number == setting.number {
         return Err(refuse(
             "Whoever installed Nanocrew didn't allow calls to numbers like that. They can change it in Settings, under \
-             Calls."
+             Apps > Calls."
                 .to_owned(),
         ));
     }
@@ -123,7 +123,7 @@ pub async fn place(nano: &Nano, person: Person, wanted: Wanted<'_>) -> laravel::
     let api = setting.open().ok_or_else(|| {
         refuse(
             "The token for Twilio can't be read any more. Whoever installed Nanocrew can enter it again in Settings, \
-             under Calls."
+             under Apps > Calls."
                 .to_owned(),
         )
     })?;
@@ -162,7 +162,7 @@ pub async fn place(nano: &Nano, person: Person, wanted: Wanted<'_>) -> laravel::
         if today >= u64::from(setting.most_a_day) {
             return Err(refuse(format!(
                 "Your owner's nanos made {today} calls in the last 24 hours, and more aren't allowed. Whoever installed \
-                 Nanocrew can change that in Settings, under Calls."
+                 Nanocrew can change that in Settings, under Apps > Calls."
             )));
         }
 

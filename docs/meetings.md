@@ -1,6 +1,6 @@
 # Meetings
 
-A nano can join a Zoom, Google Meet or Microsoft Teams meeting, listen, and write it up in your chat. It's off until whoever installed Nanocrew chooses a service for it in Settings, under Meetings.
+A nano can join a Zoom, Google Meet or Microsoft Teams meeting, listen, and write it up in your chat. It's off until whoever installed Nanocrew chooses a service for it in Settings, under Apps > Meetings.
 
 ## Choose a service
 
@@ -14,7 +14,7 @@ A service sends a bot into the meeting and writes down what's said.
 
 1. For your own Vexa, follow [its guide](https://docs.vexa.ai), with a speech model. It's a program of its own that needs a few GB of memory.
 2. Get an API key from the service.
-3. Choose the service in Settings, under Meetings, and paste the key. Nanocrew tries it before it saves it.
+3. Choose the service in Settings, under Apps > Meetings, and paste the key. Nanocrew tries it before it saves it.
 
 Only your own nanos can join meetings then. To let those of everyone on your install do so, at your cost, turn that on there.
 
