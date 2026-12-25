@@ -99,6 +99,7 @@ pub mod subagent_stops;
 pub mod task_comments;
 pub mod task_moves;
 pub mod tasks;
+pub mod teams;
 pub mod telegram;
 pub mod telegram_accounts;
 pub mod telegram_bots;

@@ -1,3 +1,4 @@
+use laravel::http::Download;
 use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::invalid;
@@ -6,11 +7,11 @@ use serde_json::{Value, json};
 use crate::actions::chat_apps::setup;
 use crate::actions::devices::Login;
 use crate::actions::telegram::bots;
-use crate::http::handlers::telegram_accounts;
-use crate::http::handlers::whatsapp;
+use crate::http::handlers::{teams, telegram_accounts, whatsapp};
 use crate::models::{ChatApp, ChatAppPolicy, ChatKind, User};
 use crate::services::chat_apps::Keys;
 use crate::services::slack::Tokens;
+use crate::services::teams::{Keys as TeamsKeys, package};
 use crate::services::twilio::Keys as TwilioKeys;
 use crate::services::whatsapp::Keys as WhatsappKeys;
 
@@ -22,6 +23,7 @@ pub async fn shown(kind: ChatKind, manages: bool) -> laravel::Result<Option<Valu
     let address = match kind {
         ChatKind::Slack => format!("https://slack.com/app_redirect?app={}&team={}", app.app, app.workspace),
         ChatKind::Whatsapp => format!("https://wa.me/{}", app.app),
+        ChatKind::Teams => format!("https://teams.microsoft.com/l/chat/0/0?users=28:{}", app.app),
         ChatKind::Sms => format!("sms:{}", app.app),
     };
 
@@ -29,7 +31,7 @@ pub async fn shown(kind: ChatKind, manages: bool) -> laravel::Result<Option<Valu
         "workspace": app.workspace_name,
         "address": address,
         "number": match kind {
-            ChatKind::Slack => None,
+            ChatKind::Slack | ChatKind::Teams => None,
             ChatKind::Whatsapp => Some(format!("+{}", app.app)),
             ChatKind::Sms => Some(app.app.clone()),
         },
@@ -38,15 +40,17 @@ pub async fn shown(kind: ChatKind, manages: bool) -> laravel::Result<Option<Valu
     })))
 }
 
-/// What Meta has to be told so that it calls us, until it did.
+/// What Meta or Microsoft has to be told so that it calls us, and whether it did.
 fn callback(app: &ChatApp) -> Option<Value> {
-    let Some(Keys::WhatsApp(keys)) = setup::keys(app) else {
-        return None;
+    let (address, token) = match setup::keys(app)? {
+        Keys::WhatsApp(keys) => (whatsapp::address(), Some(keys.greeting)),
+        Keys::Teams(_) => (teams::address(), None),
+        _ => return None,
     };
 
     Some(json!({
-        "address": whatsapp::address(),
-        "token": keys.greeting,
+        "address": address,
+        "token": token,
         "works": app.heard_at.is_some(),
     }))
 }
@@ -111,6 +115,48 @@ pub async fn whatsapp(session: Session, Valid(input): Valid<WhatsappSetup>) -> l
     }
 
     Ok(redirect!(telegram_accounts::index))
+}
+
+#[laravel::input]
+#[validate(authorize(ChatAppPolicy::manage))]
+pub struct TeamsSetup {
+    #[validate(required, max_length(60))]
+    pub app_id: String,
+    #[validate(required, max_length(60))]
+    pub tenant_id: String,
+    #[validate(required, max_length(200))]
+    pub client_secret: String,
+}
+
+pub async fn teams(session: Session, Valid(input): Valid<TeamsSetup>) -> laravel::Result<Redirect> {
+    if !bots::can_be_called() {
+        invalid!("client_secret" => "Teams only calls public https addresses, and APP_URL isn’t one.");
+    }
+
+    let keys = TeamsKeys {
+        app: input.app_id.trim().to_lowercase(),
+        tenant: input.tenant_id.trim().to_lowercase(),
+        secret: input.client_secret.trim().to_owned(),
+    };
+
+    if let Err(problem) = setup::save(&Login::of(&session), Keys::Teams(keys)).await? {
+        invalid!("client_secret" => problem);
+    }
+
+    Ok(redirect!(telegram_accounts::index))
+}
+
+/// The app to upload in Teams.
+pub async fn teams_package(Authenticated(user): Authenticated<User>) -> laravel::Result<Download> {
+    user.authorize(ChatAppPolicy::manage, ()).await?;
+    let app = setup::current(ChatKind::Teams)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+
+    Ok(Download::new(
+        "nanocrew-teams.zip",
+        package::build(&app.app, &laravel::config().app.url),
+    ))
 }
 
 #[laravel::input]

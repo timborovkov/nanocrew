@@ -34,6 +34,7 @@ pub mod search_words;
 pub mod server_lock;
 pub mod slack;
 pub mod tarball;
+pub mod teams;
 pub mod telegram;
 pub mod twilio;
 pub mod voice;

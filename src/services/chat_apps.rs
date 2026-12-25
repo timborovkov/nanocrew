@@ -2,10 +2,13 @@
 
 use std::fmt::Write as _;
 
+use laravel::http::client::PendingRequest;
+use laravel::http::client::reqwest::redirect::Policy;
+use laravel::stream::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::models::ChatKind;
-use crate::services::{chat_text, slack, twilio, whatsapp};
+use crate::services::{chat_text, slack, teams, twilio, whatsapp};
 
 /// Why something didn't work.
 #[derive(Debug, PartialEq, Eq)]
@@ -65,6 +68,7 @@ pub struct Attached {
 pub enum Keys {
     Slack(slack::Tokens),
     WhatsApp(whatsapp::Keys),
+    Teams(teams::Keys),
     Twilio(twilio::Keys),
 }
 
@@ -73,6 +77,7 @@ impl Keys {
         match kind {
             ChatKind::Slack => serde_json::from_str(text).ok().map(Self::Slack),
             ChatKind::Whatsapp => serde_json::from_str(text).ok().map(Self::WhatsApp),
+            ChatKind::Teams => serde_json::from_str(text).ok().map(Self::Teams),
             ChatKind::Sms => serde_json::from_str(text).ok().map(Self::Twilio),
         }
     }
@@ -81,6 +86,7 @@ impl Keys {
         match self {
             Self::Slack(tokens) => serde_json::to_string(tokens),
             Self::WhatsApp(keys) => serde_json::to_string(keys),
+            Self::Teams(keys) => serde_json::to_string(keys),
             Self::Twilio(keys) => serde_json::to_string(keys),
         }
     }
@@ -92,6 +98,7 @@ impl Keys {
                 "Those don’t look like the two tokens. The app-level one starts with xapp-, the bot’s with xoxb-.",
             ),
             Self::WhatsApp(keys) => keys.problem(),
+            Self::Teams(keys) => keys.problem(),
             Self::Twilio(keys) => keys.problem(),
         }
     }
@@ -108,6 +115,7 @@ impl Keys {
         match self {
             Self::Slack(_) => ChatKind::Slack,
             Self::WhatsApp(_) => ChatKind::Whatsapp,
+            Self::Teams(_) => ChatKind::Teams,
             Self::Twilio(_) => ChatKind::Sms,
         }
     }
@@ -117,6 +125,7 @@ impl Keys {
 pub enum Api {
     Slack(slack::Api),
     WhatsApp(whatsapp::Api),
+    Teams(teams::Api),
     Twilio(twilio::Api),
 }
 
@@ -125,6 +134,7 @@ impl Api {
         match keys {
             Keys::Slack(tokens) => Self::Slack(slack::Api::new(tokens)),
             Keys::WhatsApp(keys) => Self::WhatsApp(whatsapp::Api::new(keys)),
+            Keys::Teams(keys) => Self::Teams(teams::Api::new(keys)),
             Keys::Twilio(keys) => Self::Twilio(twilio::Api::new(keys)),
         }
     }
@@ -134,6 +144,7 @@ impl Api {
         match self {
             Self::Slack(api) => api.me().await,
             Self::WhatsApp(api) => api.me().await,
+            Self::Teams(api) => api.me().await,
             Self::Twilio(api) => api.me().await,
         }
     }
@@ -143,6 +154,7 @@ impl Api {
         match self {
             Self::Slack(api) => api.say(chat, text).await,
             Self::WhatsApp(api) => api.say(chat, text).await,
+            Self::Teams(api) => api.say(chat, text).await,
             Self::Twilio(api) => api.say(chat, text).await,
         }
     }
@@ -152,6 +164,7 @@ impl Api {
         match self {
             Self::Slack(api) => api.mark_seen(chat, message).await,
             Self::WhatsApp(api) => api.mark_seen(message).await,
+            Self::Teams(api) => api.mark_seen(chat).await,
             Self::Twilio(_) => Ok(()),
         }
     }
@@ -160,7 +173,7 @@ impl Api {
     pub async fn name_of(&self, message: &Incoming) -> Option<String> {
         let name = match self {
             Self::Slack(api) => api.name_of(&message.sender).await.ok(),
-            Self::WhatsApp(_) | Self::Twilio(_) => message.name.clone(),
+            Self::WhatsApp(_) | Self::Teams(_) | Self::Twilio(_) => message.name.clone(),
         }?;
         let name: String = name.chars().filter(|char| !char.is_control()).take(80).collect();
 
@@ -172,6 +185,7 @@ impl Api {
         match self {
             Self::Slack(api) => api.download(address, most).await,
             Self::WhatsApp(api) => api.download(address, most).await,
+            Self::Teams(api) => api.download(address, most).await,
             Self::Twilio(_) => Err(Refusal::Rejected("a file".to_owned())),
         }
     }
@@ -182,8 +196,36 @@ pub fn pieces(kind: ChatKind, markdown: &str) -> Vec<String> {
     match kind {
         ChatKind::Slack => vec![markdown.to_owned()],
         ChatKind::Whatsapp => chat_text::whatsapp(markdown),
+        ChatKind::Teams => vec![teams::written(markdown)],
         ChatKind::Sms => chat_text::sms(markdown),
     }
+}
+
+/// Read a file that a request leads to, or nothing if it's larger than `most`. It doesn't go anywhere else,
+/// because the request has our token.
+pub async fn read_file(request: PendingRequest, most: usize) -> Result<Option<Vec<u8>>, Refusal> {
+    let response = request
+        .configure_transport(|transport| transport.redirect(Policy::none()))
+        .stream()
+        .await
+        .map_err(|_| Refusal::Down)?;
+
+    if !response.successful() {
+        return Err(Refusal::Down);
+    }
+
+    let mut chunks = std::pin::pin!(response.chunks());
+    let mut bytes = Vec::new();
+
+    while let Some(chunk) = chunks.next().await {
+        bytes.extend_from_slice(&chunk.map_err(|_| Refusal::Down)?);
+
+        if bytes.len() > most {
+            return Ok(None);
+        }
+    }
+
+    Ok(Some(bytes))
 }
 
 pub fn hex(bytes: &[u8]) -> String {

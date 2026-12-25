@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::actions::telegram::bots;
-use crate::http::handlers::{github_deliveries, telegram, webhooks, whatsapp};
+use crate::http::handlers::{github_deliveries, teams, telegram, webhooks, whatsapp};
 
 pub fn routes(route: &mut Router) {
     route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
@@ -19,6 +19,11 @@ pub fn routes(route: &mut Router) {
         .post(whatsapp::ROUTE, whatsapp::store)
         .middleware(LimitBody::bytes(whatsapp::MAX_BODY_BYTES))
         .middleware(LimitUploads::bytes(whatsapp::MAX_BODY_BYTES));
+
+    route
+        .post(teams::ROUTE, teams::store)
+        .middleware(LimitBody::bytes(teams::MAX_BODY_BYTES))
+        .middleware(LimitUploads::bytes(teams::MAX_BODY_BYTES));
 
     route
         .post("/webhooks/{webhook}", webhooks::store)

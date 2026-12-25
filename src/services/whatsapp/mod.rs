@@ -5,14 +5,12 @@ use std::time::Duration;
 
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::http::client::reqwest::Url;
-use laravel::http::client::reqwest::redirect::Policy;
 use laravel::http::client::{self, PendingRequest, Response};
-use laravel::stream::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
 
-use crate::services::chat_apps::{Me, Refusal, hex};
+use crate::services::chat_apps::{Me, Refusal, hex, read_file};
 
 pub mod incoming;
 
@@ -180,30 +178,7 @@ impl Api {
             return Err(Refusal::Rejected("a file somewhere else".to_owned()));
         }
 
-        let response = client::get(address)
-            .token(&self.keys.token)
-            .configure_transport(|transport| transport.redirect(Policy::none()))
-            .timeout(FILE_TIMEOUT)
-            .stream()
-            .await
-            .map_err(|_| Refusal::Down)?;
-
-        if !response.successful() {
-            return Err(Refusal::Down);
-        }
-
-        let mut chunks = std::pin::pin!(response.chunks());
-        let mut bytes = Vec::new();
-
-        while let Some(chunk) = chunks.next().await {
-            bytes.extend_from_slice(&chunk.map_err(|_| Refusal::Down)?);
-
-            if bytes.len() > most {
-                return Ok(None);
-            }
-        }
-
-        Ok(Some(bytes))
+        read_file(client::get(address).token(&self.keys.token).timeout(FILE_TIMEOUT), most).await
     }
 
     async fn message(&self, body: &Value) -> Result<(), Refusal> {

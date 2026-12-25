@@ -92,6 +92,8 @@ Slack is asked for a line that this server opens, so nobody needs a public addre
 
 Meta calls this server for WhatsApp, and signs what it sends with the app's secret. A message is saved before Meta hears that it arrived, so Meta sends it again if that fails. People are known by Meta's ID for them, because their number can be hidden or go to someone else.
 
+Microsoft calls this server for Teams, with a token that it signs for this one bot. The key has to be one for Teams, because others vouch for less. A chat is known by its whole address, and the bot's token only goes to Teams' own hosts. People are known by their ID in the company, and nobody from another company gets in.
+
 For SMS, the server asks Twilio for new messages, because Twilio only calls once and doesn't bring back what was missed. What comes in is treated like a mail: it's from outside, and what it leads to is always checked.
 
 Anyone can write a mail in someone else's name, so only its signature (DKIM) counts. Most providers sign who wrote it, to whom, about what and the text, but not how it's laid out, and they let spaces change. Someone who passes a mail on could use that to have it read in another way. So a mail only counts if every way to read it says the same. It can also come back days later with fewer lines or signatures, which is why everything that was proven of it is remembered until it's too old. One case stays open: if a copy without the line that says a program wrote it comes before the original, it looks like a person's.
