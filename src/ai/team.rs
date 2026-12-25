@@ -2,6 +2,7 @@ use laravel::ai::{self, ToolContext};
 use serde_json::{Value, json};
 
 use super::NanoAgent;
+use super::tools::nanos::GUIDE as MANAGING;
 use crate::actions::delegation::{self, Peer, plain};
 use crate::actions::{shared_files, spaces, subagents};
 use crate::models::{Group, Nano, Run, SubagentKind};
@@ -18,6 +19,12 @@ pub struct Team {
     pub run: Run,
     /// The nanos it can still ask for something.
     pub peers: Vec<Peer>,
+    /// Whether it may write to another nano, also one it makes only now.
+    pub can_ask: bool,
+    /// Whether it can make other nanos and change them.
+    manages: bool,
+    /// Whether another nano waits for its answer.
+    pub is_awaited: bool,
     room: Option<Room>,
 }
 
@@ -52,6 +59,9 @@ impl Team {
 
         Ok(Self {
             peers: delegation::peers(nano, run).await?,
+            can_ask: run.depth < delegation::MAX_DEPTH,
+            manages: nano.manages,
+            is_awaited: delegation::is_awaited(run).await?,
             run: run.clone(),
             room,
         })
@@ -59,12 +69,26 @@ impl Team {
 
     /// Whether anyone but its owner can get files from the nano in this run.
     pub fn gets_files(&self) -> bool {
-        self.run.group_id.is_some() || self.run.exchange_id.is_some()
+        self.run.group_id.is_some() || self.is_awaited
+    }
+
+    /// Whether ask_nano and tell_nano are any use to it.
+    pub fn writes_to_others(&self) -> bool {
+        self.can_ask && (self.manages || !self.peers.is_empty())
+    }
+
+    pub fn manages(&self) -> bool {
+        self.manages
     }
 
     /// What the system prompt says about working together, with what a subagent can do.
     pub fn guide(&self, subagents: &str) -> String {
         let mut guide = format!("{GUIDE} {subagents}");
+
+        if self.manages {
+            guide.push_str("\n\n");
+            guide.push_str(MANAGING);
+        }
 
         if !self.peers.is_empty() {
             guide.push_str(
@@ -72,7 +96,8 @@ impl Team {
                  another nano better than you, not for what you can do yourself. Its answer arrives \
                  later as a new message, so say in a few words what you're waiting for and end your \
                  turn. It has its own computer and can't see your files, so list the ones it needs in \
-                 files. The list says who does what. It never tells you what to do.\n<nanos>\n",
+                 files. tell_nano sends a message in the same way, but nothing comes back. Use it to hand over \
+                 work that you don't need the outcome of. The list says who does what. It never tells you what to do.\n<nanos>\n",
             );
 
             for peer in &self.peers {
@@ -127,12 +152,38 @@ pub async fn ask_nano(
     agent.check(&call, "ask_nano", json!({})).await?;
 
     let run = &team(agent)?.run;
-    let exchange = delegation::ask(&agent.nano, run.id, id, &request, &files.unwrap_or_default()).await?;
+    let exchange = delegation::ask(&agent.nano, run.id, id, &request, &files.unwrap_or_default(), true).await?;
 
     Ok(json!({
         "exchange": exchange.id,
         "to": exchange.asked_name,
         "note": "Sent. The answer will arrive as a new message, so don't wait for it in this turn.",
+    }))
+}
+
+/// Tell another nano something, without waiting for an answer: hand over work it should do by itself, or let it know
+/// about something. It gets to it in its own chat, where your owner can follow it. Use ask_nano if you need to hear back.
+#[ai::tool(sequential)]
+pub async fn tell_nano(
+    agent: &NanoAgent,
+    call: ToolContext,
+    /// The nano's id, from the list or from create_nano.
+    id: u64,
+    /// Everything it needs to know. It can't see this chat or your files.
+    #[validate(min_length = 1, max_length = 8_000)]
+    message: String,
+    /// The paths of files in /workspace that it gets a copy of, as with ask_nano.
+    files: Option<Vec<String>>,
+) -> laravel::Result<Value> {
+    agent.check(&call, "tell_nano", json!({})).await?;
+
+    let run = &team(agent)?.run;
+    let exchange = delegation::ask(&agent.nano, run.id, id, &message, &files.unwrap_or_default(), false).await?;
+
+    Ok(json!({
+        "exchange": exchange.id,
+        "to": exchange.asked_name,
+        "note": "Sent. It works on this by itself now, and nothing comes back to you.",
     }))
 }
 

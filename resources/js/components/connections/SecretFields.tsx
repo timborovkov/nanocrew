@@ -31,9 +31,6 @@ export function SecretField({ label, value, error, hint, required = true, onChan
 }
 
 interface ClientProps {
-    /** How to make an app at a service that needs one. */
-    guide?: { name: string; address: string };
-
     clientId: string;
     clientSecret: string;
     redirectAddress: string;
@@ -44,27 +41,11 @@ interface ClientProps {
 }
 
 /** For servers that only let in apps someone made there by hand. */
-export function ClientFields({ guide, ...props }: ClientProps) {
+export function ClientFields(props: ClientProps) {
     return (
         <div className="space-y-4 rounded-xl border p-4">
             <p className="text-body-sm text-muted-foreground">
-                {guide ? (
-                    <>
-                        {guide.name} only lets in apps that someone made there. Make one for
-                        yourself as in{' '}
-                        <a
-                            href={guide.address}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-link hover:underline"
-                        >
-                            {guide.name}’s guide
-                        </a>
-                        , and give it this redirect address:
-                    </>
-                ) : (
-                    'Create an app at the server, and give it this redirect address:'
-                )}
+                Create an app at the server, and give it this redirect address:
             </p>
             <CopyLine label="Redirect address" text={props.redirectAddress} />
             <Field label="Client ID" error={props.error}>

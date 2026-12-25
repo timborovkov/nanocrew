@@ -23,6 +23,7 @@ pub mod prices;
 pub mod providers;
 pub mod public_web;
 pub mod push;
+pub mod registrars;
 pub mod registry;
 pub mod runner;
 pub mod sandbox;

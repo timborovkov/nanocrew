@@ -23,9 +23,11 @@ import {
     resumeReading,
     stopReading,
     useAloud,
+    useQuiet,
 } from '@/lib/aloud';
 import type { Playing, Reading } from '@/lib/aloud';
 import type { SharedProps } from '@/lib/types';
+import { cn } from '@/lib/utils';
 import { whereTextGoes } from '@/lib/voices';
 
 interface Props {
@@ -34,19 +36,11 @@ interface Props {
     name: string;
 }
 
-/** Reads a message aloud, unless they turned that off. */
-export function ListenButton({ place, name }: Props) {
-    const { voice } = usePage<SharedProps>().props;
-
-    return voice && voice.aloud.speaks !== 'off' ? (
-        <PlayButtons reading={{ place, key: name }} label="Read aloud" />
-    ) : null;
-}
-
 /** Play, and once it plays, pause and stop. */
 export function PlayButtons({ reading, label }: { reading: Reading; label: string }) {
     const { voice } = usePage<SharedProps>().props;
     const playing = useAloud(reading.place, reading.key);
+    const isQuiet = useQuiet();
     const button = useRef<HTMLButtonElement>(null);
     const step = playing?.step;
     const isOn = step === 'loading' || step === 'playing' || step === 'paused';
@@ -71,8 +65,8 @@ export function PlayButtons({ reading, label }: { reading: Reading; label: strin
                 variant="ghost"
                 size="icon-sm"
                 aria-label={step === 'playing' ? 'Pause' : step === 'paused' ? 'Go on' : label}
-                aria-disabled={step === 'loading'}
-                className="text-muted-foreground"
+                aria-disabled={step === 'loading' || isQuiet}
+                className={cn('text-muted-foreground', isQuiet && 'opacity-50')}
                 onClick={press}
             >
                 {step === 'loading' ? (

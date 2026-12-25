@@ -66,7 +66,11 @@ export default function ToolLine({
                     <Sign icon={icon} logo={logo} />
                     <span className={cn(text, 'flex-1 break-words whitespace-pre-wrap')}>
                         {title}
-                        {detail && <span className="block text-muted-foreground">{detail}</span>}
+                        {detail && (
+                            <span className="block font-mono text-label break-all text-muted-foreground">
+                                {detail}
+                            </span>
+                        )}
                     </span>
                     <span className="text-muted-foreground">{aside}</span>
                 </p>

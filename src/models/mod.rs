@@ -22,6 +22,7 @@ pub mod passkey;
 pub mod person;
 pub mod push_subscription;
 pub mod queued_message;
+mod registered_app;
 pub mod routine;
 pub mod run;
 pub mod schedule;
@@ -65,8 +66,12 @@ pub use passkey::{Passkey, PasskeyPolicy};
 pub use person::Person;
 pub use push_subscription::{PushKey, PushMessage, PushSubscription, PushSubscriptionPolicy};
 pub use queued_message::{Pause, QueuedMessage, QueuedMessagePolicy};
+pub use registered_app::{RegisteredApp, RegisteredAppPolicy};
 pub use routine::{OnBehalf, Routine, RoutinePolicy};
-pub use run::{ChatId, Entry, Finding, ListChange, Reviewed, Run, RunStatus, SkillBefore, Trigger, YesToList};
+pub use run::{
+    ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName, Reviewed, Run, RunStatus, SkillBefore, Trigger,
+    YesToList,
+};
 pub use schedule::{BadSchedule, Kind, MIN_MINUTES, Schedule, When};
 pub use screenshot::Screenshot;
 pub use search_setting::{SearchService, SearchSetting};

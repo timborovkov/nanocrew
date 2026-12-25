@@ -285,7 +285,9 @@ impl Railway {
         };
 
         // Nothing answers there yet...
-        if machine.status != "RUNNING" && machine.status != "SLEEPING" {
+        let is_silent = self.fails == "disk silent" && machine.from_disk;
+
+        if is_silent || machine.status != "RUNNING" && machine.status != "SLEEPING" {
             return;
         }
 
@@ -670,6 +672,35 @@ async fn a_new_machine_that_got_files_meanwhile_is_kept(_app: Application) -> la
     assert_eq!(railway.created.len(), 2);
     assert_eq!(railway.names(), ["nano-1"]);
     assert!(railway.machines[0].from_disk);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_machine_that_never_answers_only_goes_if_this_start_made_it(_app: Application) -> laravel::Result<()> {
+    let railway = railway();
+    let _http = fake(&railway);
+    let computers = computers();
+    computers.prepare(true).await;
+    at(&railway).fails = "disk silent";
+
+    computers.start("nano-1").await?;
+
+    {
+        let mut railway = at(&railway);
+        assert_eq!(railway.names(), ["nano-1"]);
+        assert!(!railway.machines[0].from_disk);
+
+        // One from a disk that was there before can hold files...
+        railway.machines = vec![Machine {
+            name: "nano-2".to_owned(),
+            from_disk: true,
+            ..Machine::of_nano("", true)
+        }];
+    }
+
+    assert!(computers.start("nano-2").await.is_err());
+    assert_eq!(at(&railway).machines[0].id, "machine-of-nano");
 
     Ok(())
 }

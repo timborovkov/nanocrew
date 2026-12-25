@@ -5,14 +5,17 @@ pub mod connections;
 pub(crate) mod memory;
 pub mod nano_agent;
 pub mod page_pictures;
+pub mod repeats;
 pub mod reviewer;
 pub(crate) mod skills;
+pub mod summary;
 pub mod team;
 pub(crate) mod thinking;
 pub mod tools;
 
 pub use chosen_model::{ChosenModel, RunFailure};
 pub use connections::Connections;
-pub use nano_agent::{MAX_STEPS, NanoAgent};
+pub use nano_agent::NanoAgent;
+pub use repeats::SAME_STEPS;
 pub use reviewer::Reviewer;
 pub use team::Team;

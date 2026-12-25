@@ -438,7 +438,7 @@ async fn only_plain_whole_files_are_copied_between_computers() -> laravel::Resul
         &giver,
         "ln -s /etc/hostname link; ln -s /dev/zero zero; ln -s /etc folder; mkfifo pipe; mkdir dir; : > empty
          truncate -s 26214401 huge; truncate -s 26214400 fits; echo real > real; ln -s real inner
-         (while :; do echo more >> busy; done) >/dev/null 2>&1 &",
+         truncate -s 20000000 busy; (while :; do echo more >> busy; done) >/dev/null 2>&1 &",
     )
     .await?;
     from.add_file(&giver, odd, b"odd").await?;

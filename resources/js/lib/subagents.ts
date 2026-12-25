@@ -120,7 +120,7 @@ const STATES: Record<Subagent['state'], string> = {
     in_line: 'Waiting for its turn',
     working: 'Working',
     done: 'Done',
-    unfinished: 'Reached its limit',
+    unfinished: 'Got stuck',
     failed: 'Failed',
     stopped: 'Stopped',
 };

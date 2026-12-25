@@ -131,7 +131,7 @@ async fn running(nano: &Nano, trigger: Trigger) -> laravel::Result<Run> {
 async fn ask(nano: &Nano, run: &Run, other: &Nano, files: &[&str]) -> laravel::Result<Exchange> {
     let files: Vec<String> = files.iter().map(|&file| file.to_owned()).collect();
 
-    delegation::ask(nano, run.id, other.id, "Look at these", &files).await
+    delegation::ask(nano, run.id, other.id, "Look at these", &files, true).await
 }
 
 async fn give(nano: &Nano, run: &Run, files: &[&str]) -> laravel::Result<Vec<String>> {

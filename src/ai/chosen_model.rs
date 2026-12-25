@@ -125,10 +125,10 @@ impl ChosenModel {
             connection: self.connected.as_ref().map(|to| (to.id, to.access.provider)),
         };
         let prompt = prompt.middleware(meter.middleware());
-        // A check is one request that nothing follows, so there's nothing to gain...
+        // These are single requests that nothing follows, so there's nothing to gain...
         let prompt = match purpose {
             Purpose::Work => self.caching().ask(prompt),
-            Purpose::Check | Purpose::Listen | Purpose::Speak => prompt,
+            Purpose::Check | Purpose::Summary | Purpose::Listen | Purpose::Speak => prompt,
         };
 
         match &self.connected {
@@ -358,9 +358,15 @@ impl RunFailure {
 
     pub fn out_of_time() -> Self {
         Self::new(
-            "It ran out of time for what it can do in one go, and didn’t say what is done and what isn’t. Write “go on” \
-             to let it carry on.",
-            "the run took too long",
+            "The model took too long to answer, so it stopped. Write “go on” to let it carry on.",
+            "the model took too long",
+        )
+    }
+
+    pub fn no_summary() -> Self {
+        Self::new(
+            "This conversation got too long for the model, and it couldn’t sum it up. Try another model.",
+            "the model gave no summary",
         )
     }
 

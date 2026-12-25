@@ -47,11 +47,6 @@ impl Steering {
 /// message was delivered before it's saved, so a crash could lose one. Here the message and the
 /// run it came with change in one transaction.
 pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> laravel::Result<PendingStep> {
-    // The last step only says how far it got, so let the next run answer...
-    if step.is_final() {
-        return Ok(step);
-    }
-
     // Only a new run reads the messages held since a stop, and those come first...
     if !runs::held_for(nano, steering.person).await?.is_empty() {
         return Ok(step);

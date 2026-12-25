@@ -304,12 +304,13 @@ impl Railway {
 
     /// The machine with this name, if it was made from a prepared disk and no nano has had files on it. Those
     /// are in one of Docker's volumes, and the disk says where Docker keeps them. Any doubt means none. The
-    /// one `made` in this start has none either as long as it was never on.
+    /// one `made` in this start has none either as long as it was never on, or nothing ever answered there.
     async fn unused(self: &Arc<Self>, name: &str, made: Option<&str>) -> Option<String> {
         let machine = self.machine(name);
         let Found { id, status, .. } = self.find(name, &mut *machine.lock().await).await.ok()??;
+        let is_ours = made == Some(&id);
 
-        if matches!(status, Status::Creating | Status::Failed) && made == Some(&id) {
+        if is_ours && matches!(status, Status::Creating | Status::Failed) {
             return Some(id);
         }
 
@@ -321,7 +322,13 @@ impl Railway {
         })
         .await;
 
-        matches!(looked, Ok(Ok(exit)) if exit.code == Some(0)).then_some(id)
+        let is_unused = match looked {
+            Ok(Ok(exit)) => exit.code == Some(0),
+            // Unless Docker answered someone else who uses it...
+            _ => is_ours && !machine.lock().await.was_ready,
+        };
+
+        is_unused.then_some(id)
     }
 
     /// Delete a machine that costs money and is no use.

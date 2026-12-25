@@ -48,12 +48,24 @@ const TEXT: &[&str] = &[
 /// What makes a draft, together with that word.
 const SAVES: &[&str] = &["create", "save", "write", "make", "update", "compose", "new"];
 
+/// What says that a tool is for email, whoever it writes to.
+const MAIL: &[&str] = &["mail", "email", "emails", "mails", "gmail"];
+
 impl Email {
     /// None if it isn't plainly one. Then the card shows the call as it is.
     pub fn of(tool: &str, arguments: &Value) -> Option<Self> {
-        let does = Does::of(tool)?;
+        let (_, name) = tool.split_once("__")?;
+        let name = words(name);
         let mut rest = arguments.as_object()?.clone();
-        let mut lines = vec![("To", take(&mut rest, TO, addresses)?)];
+        let does = Does::of(&name, &rest)?;
+        let to = take(&mut rest, TO, addresses)?;
+
+        // A payment can go to someone about something, too...
+        if !name.iter().any(|word| MAIL.contains(&word.as_str())) && !to.split(',').all(is_address) {
+            return None;
+        }
+
+        let mut lines = vec![("To", to)];
         let copies = [("Cc", CC), ("Bcc", BCC)];
 
         for (label, names) in copies {
@@ -74,16 +86,21 @@ impl Email {
 }
 
 impl Does {
-    /// Going by the words in the tool's name, because its owner says yes to exactly this.
-    fn of(tool: &str) -> Option<Self> {
-        let (_, name) = tool.split_once("__")?;
-        let words = words(name);
-        let has = |word: &str| words.iter().any(|known| known == word);
+    /// Going by the words in the tool's name, because its owner says yes to exactly this. None if an input
+    /// says something else, such as `send` for a draft.
+    fn of(name: &[String], inputs: &Map<String, Value>) -> Option<Self> {
+        let has = |word: &str| name.iter().any(|known| known == word);
+        let is_on = |word: &str| {
+            inputs
+                .iter()
+                .any(|(name, value)| !is_off(value) && words(name).iter().any(|known| known == word))
+        };
 
         match (has("send"), has("draft")) {
-            (true, false) => Some(Self::Send),
+            (true, false) if !is_on("draft") => Some(Self::Send),
             (false, true)
-                if words.first().is_some_and(|word| word == "draft") || SAVES.iter().any(|word| has(word)) =>
+                if !is_on("send")
+                    && (name.first().is_some_and(|word| word == "draft") || SAVES.iter().any(|word| has(word))) =>
             {
                 Some(Self::Draft)
             }
@@ -144,6 +161,33 @@ fn addresses(value: &Value) -> Option<String> {
     };
 
     (!all.is_empty() && all.iter().all(|address| address.contains('@'))).then(|| all.join(", "))
+}
+
+/// Whether it's `name@domain`, or that in angle brackets after a name.
+fn is_address(text: &str) -> bool {
+    let text = text.trim();
+    let address = text
+        .strip_suffix('>')
+        .and_then(|text| text.rsplit_once('<'))
+        .map_or(text, |(_, address)| address);
+    let is_plain = |part: &str| {
+        !part.is_empty()
+            && !part
+                .chars()
+                .any(|letter| letter.is_whitespace() || matches!(letter, '@' | '<' | '>'))
+    };
+
+    address.split_once('@').is_some_and(|(name, domain)| {
+        let has_dot = domain
+            .split_once('.')
+            .is_some_and(|(start, end)| !start.is_empty() && !end.is_empty());
+
+        is_plain(name) && is_plain(domain) && has_dot
+    })
+}
+
+fn is_off(value: &Value) -> bool {
+    is_empty(value) || *value == Value::Bool(false) || value.as_i64() == Some(0) || value == "false"
 }
 
 fn line(value: &Value) -> Option<String> {

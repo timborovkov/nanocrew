@@ -113,43 +113,55 @@ impl PagePictures {
 
     /// Put them behind what their calls returned, for this step only.
     pub fn include(&self, step: PendingStep) -> PendingStep {
-        let shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        let messages = self.place(step.messages());
+
+        step.with_messages(messages)
+    }
+
+    fn place(&self, before: &[Message]) -> Vec<Message> {
+        let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
 
         if shown.pages.is_empty() {
-            return step;
+            return before.to_vec();
         }
 
         let mut messages = Vec::new();
-        let mut waiting: Vec<&Pages> = Vec::new();
+        let mut waiting: Vec<Pages> = Vec::new();
+        let mut placed: Vec<Pages> = Vec::new();
 
-        for message in step.messages() {
+        for message in before {
             // All results of a step stay together, or providers refuse it...
             if message.role != Role::Tool && !waiting.is_empty() {
                 messages.extend(in_words(&waiting));
-                waiting.clear();
+                placed.append(&mut waiting);
             }
 
-            let returned = |of: &&Pages| {
+            // Providers reuse the IDs of calls, so the address has to be there too...
+            waiting.extend(shown.pages.extract_if(.., |of| {
                 message.content.iter().any(|part| match part {
-                    ContentPart::ToolResult(result) => result.id == of.call,
+                    ContentPart::ToolResult(result) => {
+                        result.id == of.call && result.output.as_text().contains(&of.address)
+                    }
                     _ => false,
                 })
-            };
-
-            waiting.extend(shown.pages.iter().filter(returned));
+            }));
             messages.push(message.clone());
         }
 
         if !waiting.is_empty() {
             messages.extend(in_words(&waiting));
+            placed.append(&mut waiting);
         }
 
-        step.with_messages(messages)
+        // Those whose results were summed up are gone, so the nano can look at them again...
+        shown.pages = placed;
+
+        messages
     }
 }
 
 /// Some providers refuse a person's message right after a result, so the nano says something first.
-fn in_words(pages: &[&Pages]) -> [Message; 2] {
+fn in_words(pages: &[Pages]) -> [Message; 2] {
     let mut message = Message::user("");
     message.content.clear();
 
@@ -173,4 +185,59 @@ fn in_words(pages: &[&Pages]) -> [Message; 2] {
     }
 
     [Message::assistant(LOOK), message]
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::ai::{ToolOutput, ToolResult};
+    use serde_json::json;
+
+    use super::*;
+
+    fn result(address: &str) -> Message {
+        let mut message = Message::user("");
+        message.role = Role::Tool;
+        message.content = vec![ContentPart::ToolResult(ToolResult {
+            id: "call_0".to_owned(),
+            name: "fetch_page".to_owned(),
+            arguments: json!({}),
+            output: ToolOutput::Json(json!({ "page": { "address": address } })),
+            result_id: None,
+            failed: false,
+            denied: false,
+        })];
+
+        message
+    }
+
+    #[test]
+    fn pictures_go_with_their_own_result() {
+        let pictures = PagePictures::default();
+        let picture = || vec![(0, Attachment::from_bytes(b"a", "image/jpeg"))];
+        let (one, other) = ("https://a.test/one.pdf", "https://a.test/other.pdf");
+        pictures.show("call_0", one, picture());
+        pictures.show("call_0", other, picture());
+
+        let messages = pictures.place(&[result(one), Message::assistant("Next."), result(other)]);
+        let roles: Vec<_> = messages.iter().map(|message| message.role).collect();
+        assert_eq!(
+            roles,
+            [
+                Role::Tool,
+                Role::Assistant,
+                Role::User,
+                Role::Assistant,
+                Role::Tool,
+                Role::Assistant,
+                Role::User
+            ]
+        );
+        assert!(messages[2].text().contains(one) && messages[6].text().contains(other));
+        assert!(pictures.missing(one, 0..1).is_empty());
+
+        // The older part was summed up...
+        pictures.place(&[result(other)]);
+        assert_eq!(pictures.missing(one, 0..1), [0]);
+        assert!(pictures.missing(other, 0..1).is_empty());
+    }
 }
