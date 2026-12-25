@@ -346,6 +346,7 @@ impl NanoAgent {
             tools.push(browser::click::tool());
             tools.push(browser::type_text::tool());
             tools.push(browser::choose::tool());
+            tools.push(browser::fill_form::tool());
             tools.push(browser::upload_file::tool());
             tools.push(browser::use_tab::tool());
             tools.push(browser::take_screenshot::tool());

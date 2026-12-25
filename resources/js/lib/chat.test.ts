@@ -41,6 +41,7 @@ const chat = (entries: Entry[], saved: Draft = draft(1)): Chat => ({
     goal: null,
     meetings: [],
     calls: [],
+    commands: [],
     draft: saved,
     working: true,
     starting_computer: false,

@@ -51,6 +51,8 @@ Click its picture in its Profile, or while you make a new one.
 
 A command that takes long, such as a build, goes on in the background. Meanwhile the nano does something else or waits for it, and you can write to it. **Stop** ends the command too.
 
+For one that takes very long, the nano can end its turn. It goes on by itself once the command is over, also if Nanocrew restarted meanwhile. Until then its computer stays on, for a day at most, and a card above the message box shows what it waits for. **Stop** there ends the command and the wait. If you turn the computer off, the nano hears that the command didn't get to its end.
+
 Browse, preview, upload, download and delete the files on a nano's computer, or stop and reset it. You can give nanos [more tools, a browser or a desktop](computers.md), and let them [work in your repositories](computers.md#github-gitlab-and-other-tools). Watch it work in its browser or on its desktop, and take over whenever you like.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/browser-dark.webp"><img src="images/browser-light.webp" alt="The nano’s browser, live, on a supplier’s shop with two sacks of coffee filled in. A button below says Take control." width="700"></picture>

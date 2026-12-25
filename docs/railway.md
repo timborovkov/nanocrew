@@ -59,4 +59,4 @@ After `started a computer`, the log says how long each part of a start took, whe
 
 ## A newer image
 
-A nano keeps the version of `SANDBOX_IMAGE` its sandbox first had. For a newer one, name it by its digest, like `ghcr.io/timborovkov/nanocrew-computer@sha256:…`. Every nano downloads it while it goes on with the old one, and moves to it once nothing runs on its computer any more, or after a day. Files in `/workspace` are kept. Resetting a computer also gets a newer image, but deletes its files.
+Nanos move to a newer version of `SANDBOX_IMAGE` by themselves, unless you named one version by its digest, with `@sha256:…` at the end. [Keep the image up to date](computers.md#keep-the-image-up-to-date) says how.

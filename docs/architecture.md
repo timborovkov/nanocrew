@@ -162,9 +162,10 @@ The home folder of its commands is a volume too, `{name}-home`, so tools stay in
 - Switching places keeps all computers from starting. One that started meanwhile could stay on in an account nobody has a key for any more.
 - After a reset, files from an old computer don't come back. Otherwise anyone could undo it.
 - A nano and its subagents share one computer. What one run started is found by `NANOCREW_RUN` in its environment, so stopping that run leaves the others' commands alone. A program that clears or overwrites its environment, as some servers do, and outlives its command goes on until the computer stops. So does one that keeps replacing itself faster than it can be found. And a program that one run left there, such as a server or a queue, keeps that run's mark. What it does later for another run isn't found when that other one is stopped.
-- A command that takes longer than `SANDBOX_COMMAND_TIMEOUT` goes on in the background, and how it ended is written down next to its output. Nothing about it is kept outside the computer, so `Sandbox::wait_for_command` looks again and again, and a message from the nano's person ends that wait. `NANOCREW_COMMAND` in its environment tells it from the run's other commands. The end of a turn doesn't end it, but Stop and a restart of Nanocrew do.
+- A command that takes longer than `SANDBOX_COMMAND_TIMEOUT` goes on in the background, and how it ended is written down next to its output. Nothing about it is kept outside the computer, so `Sandbox::wait_for_command` looks again and again, and a message from the nano's person ends that wait. If the nano ends its turn instead, `actions::awaited_commands` keeps a row and looks every 20 seconds, and the nano goes on in a run with `Trigger::Command`, in the same chain. `NANOCREW_COMMAND` in its environment tells it from the run's other commands. The end of a turn doesn't end it, but Stop and a restart of Nanocrew do.
 - Of a long output, a nano gets the start and the end, with the command's exit code, because a build says what went wrong last. The first 10 MB, and the end, stay in a file in `/tmp`, for the last ten commands that needed one. It's outside `/workspace`, so it's not in backups or among the nano's files.
 - Changes to files with the nano's file tools wait for each other (`Sandbox::hold_edits`), or two at once could lose one. That's one lock for the whole computer, because a file can have many paths. A command that changes a file doesn't wait for it.
+- `latest` alone wouldn't bring a newer image anywhere: Docker only downloads a name it doesn't have yet. So `prepare` asks the registry about once an hour which version the name stands for, and a computer whose image is another one downloads it beside its work. After that the name means the newer image, whose ID is part of the container's settings, and it's replaced like for any other new image. What was already downloaded is what counts, so a restart or a registry that's away never moves anyone back. Old versions are deleted once nothing uses them, or a new one each week would fill the disk.
 - A provider charges while a machine is awake, so looking at one never wakes it or keeps it on.
 - A copy of a disk has everything that was on it. So the one that new machines on Railway start from is only made on a machine nobody used, or one nano's files and sign-ins would end up with all others.
 
@@ -185,7 +186,7 @@ A model that takes pictures can also look at the page and point at it (`ai/tools
 
 ### The desktop
 
-Here it's the other way around: whatever a nano runs can see it all. So nobody signs in there, and it's kept apart from the browser.
+A nano uses it too, with `use_desktop`, if its model can see. Here it's the other way around: whatever a nano runs can see it all. So nobody signs in there, and it's kept apart from the browser.
 
 - Chromium hands every link and file it doesn't open itself to `xdg-open`. If that opened LibreOffice, a stranger's document would be open next to the nano's sign-ins.
 - The screen has a user, a size and settings of its own. Otherwise a program on it could end it, make it huge or pass it on.

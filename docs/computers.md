@@ -2,11 +2,11 @@
 
 Each nano has a computer: a Docker container of its own, with a folder called `/workspace` for its files. It starts out plain: Debian without extra tools, internet access or a browser. The steps here are for whoever runs the install. All settings go in [`.env`](configure.md).
 
-| What you want                                                | Image               | Memory | Internet access |
-| ------------------------------------------------------------ | ------------------- | ------ | --------------- |
-| [Tools for code, documents and charts](#an-image-with-tools) | `nanocrew-computer` | `512m` | not needed      |
-| [A web browser](#a-web-browser)                              | `nanocrew-computer` | `1g`   | needed          |
-| [A desktop for you and your nanos](#a-desktop)               | `nanocrew-desktop`  | `2g`   | not needed      |
+| What you want                                                | Image                                   | Memory | Internet access |
+| ------------------------------------------------------------ | --------------------------------------- | ------ | --------------- |
+| [Tools for code, documents and charts](#an-image-with-tools) | `ghcr.io/timborovkov/nanocrew-computer` | `512m` | not needed      |
+| [A web browser](#a-web-browser)                              | `ghcr.io/timborovkov/nanocrew-computer` | `1g`   | needed          |
+| [A desktop for you and your nanos](#a-desktop)               | `ghcr.io/timborovkov/nanocrew-desktop`  | `2g`   | not needed      |
 
 ## An image with tools
 
@@ -20,21 +20,13 @@ Building larger projects takes more than the usual limits. Set `SANDBOX_MEMORY=2
 
 Docker doesn't work on a nano's computer, because it needs rights that nobody has there.
 
-Build it in your copy of this repository:
+Put this in `.env` and run `docker compose up --detach --wait`:
 
 ```sh
-docker build --tag nanocrew-computer docker/computer
+SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
 ```
 
-Then put this in `.env` and run `docker compose up --detach --wait`:
-
-```sh
-SANDBOX_IMAGE=nanocrew-computer
-```
-
-Build it again now and then with `--pull --no-cache` added, to get security updates. Nanos move to the new image the next time they use their computer.
-
-When computers run [at a provider](places.md), name the published one instead: `ghcr.io/timborovkov/nanocrew-computer`.
+Nanocrew downloads it, and [keeps it up to date](#keep-the-image-up-to-date). You can also [build it yourself](#build-the-image-yourself).
 
 ## Internet access
 
@@ -47,17 +39,17 @@ A computer starts out offline, so a nano can't install anything on it. Nanos can
 
 ## A web browser
 
-Build `nanocrew-computer` as above, then set these and restart:
+Set these and restart:
 
 ```sh
-SANDBOX_IMAGE=nanocrew-computer
+SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-computer
 SANDBOX_NETWORK=bridge
 SANDBOX_MEMORY=1g
 ```
 
 While the browser is open, you can watch it live in a nano's Computer panel. Take control to use it yourself, and hand it back when you're done. The nano waits meanwhile. It can also ask you to step in, for example to sign in or to solve a CAPTCHA. Its model doesn't see your part, but it does see what's on the page afterwards.
 
-A nano can fill in forms, choose from lists, work in several tabs and upload files from `/workspace`. What the browser downloads goes to `Downloads` among the nano's files, up to 25 MB each. That includes what you download there while you have control.
+A nano can fill in a whole form in one step, choose from lists, work in several tabs and upload files from `/workspace`. What the browser downloads goes to `Downloads` among the nano's files, up to 25 MB each. That includes what you download there while you have control.
 
 The browser stays signed in, also after the computer slept or stopped. Resetting the computer signs it out everywhere. Before you sign in to anything, read [what a nano can do with that](security.md#the-browser).
 
@@ -100,38 +92,56 @@ This needs a newer image of `nanocrew-computer`. Build or download it again if C
 
 ## A desktop
 
-The desktop is for you and the nano: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. If its model can look at pictures, the nano clicks, types and opens files there by itself, and you can watch. The image has everything `nanocrew-computer` has and is about 0.7 GB larger:
+The desktop is for you and the nano: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. If its model can look at pictures, the nano clicks, types and opens files there by itself, and you can watch. The image has everything `nanocrew-computer` has and is about 0.7 GB larger. Set these and restart:
 
 ```sh
-docker build --target desktop --tag nanocrew-desktop docker/computer
-```
-
-Then set these and restart:
-
-```sh
-SANDBOX_IMAGE=nanocrew-desktop
+SANDBOX_IMAGE=ghcr.io/timborovkov/nanocrew-desktop
 SANDBOX_MEMORY=2g
 SANDBOX_PROCESSES=512
 ```
 
-Computers with less than 1.5 GB of memory have no desktop. At a provider, use `ghcr.io/timborovkov/nanocrew-desktop`. Its button shows up there once the computer has been started.
+Computers with less than 1.5 GB of memory have no desktop. At a provider, its button shows up once the computer has been started.
 
 In a nano's Computer panel, press Desktop under the screen, then Open desktop. The nano waits until you hand it back. Everyone in the space can watch while nobody has control. What you left open stays open until the computer turns off, which also happens when someone stops the nano. Save your work, or it's lost then.
 
 > [!WARNING]
 > **Never sign in to anything on the desktop.** Everything a nano runs can see it, and what you type there. That's also why it has no web browser. The nano's own browser stays apart: nothing on the desktop can get to it.
 
+## Keep the image up to date
+
+With `ghcr.io/timborovkov/nanocrew-computer` or `-desktop` there's nothing to do. There's a new version when we add something, and every Monday with Debian's security updates. Nanocrew asks once an hour, downloads it, and moves each nano to it as [below](#when-a-computer-is-replaced). If it can't ask, nanos go on with what they have.
+
+To choose for yourself when that happens, name one version by its digest: `ghcr.io/timborovkov/nanocrew-computer@sha256:…`. Nanos then stay on it until you name another one.
+
+An image of your own that's based on one of ours is kept up to date in the same way, if its name says where it's from, like `ghcr.io/you/computer`, and anyone can download it. For any other image, a nano keeps the version its computer first had.
+
+### Build the image yourself
+
+In your copy of this repository:
+
+```sh
+docker build --pull --no-cache --tag nanocrew-computer docker/computer
+```
+
+For the one with a desktop:
+
+```sh
+docker build --pull --no-cache --target desktop --tag nanocrew-desktop docker/computer
+```
+
+Then set `SANDBOX_IMAGE` to `nanocrew-computer` or `nanocrew-desktop`. This only works with computers on this machine, and Nanocrew can't update such an image. So build it again now and then, to get security updates, and after you update Nanocrew.
+
 ## When a computer is replaced
 
 A nano gets a new container when its image or one of the settings above changes, and once after some updates. That happens the next time it uses its computer. If a command is still running there or someone controls the screen, it waits for that, unless `SANDBOX_NETWORK` changed. Files in `/workspace` are kept, and so is the nano's home folder, with the tools it installed and what they're signed in to, and its connection to Tailscale. With another image than ours, only `/workspace` is.
 
-For a new image, it goes on with the old one while the new one downloads, and moves once nothing runs there any more, or after a day. Other settings count right away, and so does an image that [keeps commands and browser apart](#if-you-have-an-older-image) for the first time. A computer from before Nanocrew kept the home folder moves right away too.
+For a new image, it goes on with the old one while the new one downloads, and moves once nothing runs there any more, or after a day. Whatever still runs then is stopped, such as a server a nano left on. Nanocrew deletes the versions of our images that no computer uses any more. Other settings count right away, and so does an image that [keeps commands and browser apart](#if-you-have-an-older-image) for the first time. A computer from before Nanocrew kept the home folder moves right away too.
 
 Resetting a computer, in its panel, deletes all of it.
 
 ## If you have an older image
 
-An image of `nanocrew-computer` from before commands and browser were kept apart lets programs on the computer see and use the browser, also while you type. Nanocrew tells you so before you take control. Build the image again to move, or on Railway [name the newer one](railway.md#a-newer-image).
+An image of `nanocrew-computer` from before commands and browser were kept apart lets programs on the computer see and use the browser, also while you type. Nanocrew tells you so before you take control. To move, [use the published image](#keep-the-image-up-to-date) without a digest, or build yours again.
 
 After that, commands no longer run as root, `pip` and `npm` install into the nano's own home folder, and every nano's browser is signed out once.
 

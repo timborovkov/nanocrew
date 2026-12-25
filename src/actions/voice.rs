@@ -7,6 +7,7 @@ use laravel::config::ai::{Ai, ProviderConfig};
 use laravel::model::{create, update};
 use laravel::task;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use super::devices::{self, Login};
 use super::models::{self, ModelGroup};
@@ -286,6 +287,25 @@ pub(super) async fn agreed(
     Ok(true)
 }
 
+/// Remember that they said yes in a chat app to what listens now. Returns false if that's another one by now.
+/// Do it in a transaction.
+pub async fn agree_from_afar(user: &User, mark: &str) -> laravel::Result<bool> {
+    let choice = saved(user.id).await?;
+    let listener = model_for(Part::Listen, user, choice.as_ref())
+        .await?
+        .filter(|listener| listener.mark() == mark);
+
+    if let Some(listener) = &listener {
+        let mut choice = ensure(user).await?;
+        update!(choice {
+            told: Some(listener.id.clone())
+        })
+        .await?;
+    }
+
+    Ok(listener.is_some())
+}
+
 fn knows(choice: Option<&VoiceChoice>, part: Part, model: &VoiceModel) -> bool {
     let told = choice.and_then(|choice| match part {
         Part::Listen => choice.told.as_deref(),
@@ -314,6 +334,21 @@ pub async fn hear(
     told: Option<&str>,
     turn: Turn,
 ) -> laravel::Result<Result<String, Unheard>> {
+    write_down(user, Some(login), sound, told, Some(turn)).await
+}
+
+/// `hear`, for what someone said in a chat app, where they have no login. Those take one after the other.
+pub async fn hear_from_afar(user: &User, sound: Sound) -> laravel::Result<Result<String, Unheard>> {
+    write_down(user, None, sound, None, None).await
+}
+
+async fn write_down(
+    user: &User,
+    login: Option<&Login>,
+    sound: Sound,
+    told: Option<&str>,
+    turn: Option<Turn>,
+) -> laravel::Result<Result<String, Unheard>> {
     let choice = saved(user.id).await?;
     let Some(listener) = model_for(Part::Listen, user, choice.as_ref()).await? else {
         let reason = if choice.as_ref().and_then(|choice| gone(Part::Listen, choice)).is_some() {
@@ -325,7 +360,12 @@ pub async fn hear(
         return Ok(Err(Unheard::NotSetUp(reason.to_owned())));
     };
 
-    if !agreed(Part::Listen, user, login, &listener, told).await? {
+    let is_told = match login {
+        Some(login) => agreed(Part::Listen, user, login, &listener, told).await?,
+        None => knows(choice.as_ref(), Part::Listen, &listener),
+    };
+
+    if !is_told {
         return Ok(Err(Unheard::Moved(Box::new(listener))));
     }
 
@@ -339,7 +379,7 @@ pub async fn hear(
     };
 
     let user_id = user.id;
-    let logged_out = devices::until_logged_out(Person::from(user), login.device_id());
+    let logged_out = devices::until_logged_out(Person::from(user), login.and_then(Login::device_id));
 
     // Its own task, because closing the page wouldn't take back what the provider charges for...
     task::spawn(async move {
@@ -542,6 +582,15 @@ async fn found(
 }
 
 impl VoiceModel {
+    /// Its id, short enough for a button in a chat app.
+    pub fn mark(&self) -> String {
+        Sha256::digest(&self.id)
+            .iter()
+            .take(16)
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
     fn through(part: Part, connection: ModelConnection, label: String, model: &str, picked: bool) -> Self {
         let place = connection
             .address

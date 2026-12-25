@@ -1,11 +1,12 @@
 use laravel::ai::{self, ToolContext};
 use laravel::container::Inject;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::actions::browser_files;
 use crate::actions::computers::take_screenshot as keep_screenshot;
 use crate::ai::NanoAgent;
-use crate::services::sandbox::{Act, Page, Sandbox, Target, UNTRUSTED};
+use crate::services::sandbox::{Act, Filling, Page, Sandbox, Target, UNTRUSTED};
 
 /// Open a web page in your browser and read it.
 #[ai::tool(sequential)]
@@ -138,6 +139,58 @@ pub async fn choose(
     };
     let page = browser(agent, &sandbox)
         .use_control(&agent.nano.sandbox, &target, Act::Choose(&options))
+        .await;
+
+    untrusted(agent, &sandbox, agent.used(page)?).await
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ai::Schema)]
+pub struct FormField {
+    /// The field's ref from the page, such as e5.
+    pub target: String,
+    /// The field's name, exactly as the page lists it.
+    pub label: String,
+    /// The text to type, the option to choose exactly as the page lists it, or yes or no for a box to tick.
+    pub value: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ai::Schema)]
+pub struct FormButton {
+    pub target: String,
+    pub label: String,
+}
+
+/// Fill in several fields of the open page in one go, and press a button at the end if you say which. Much faster
+/// than one by one. It stops at the first field that doesn't work and never presses the button then. Use
+/// upload_file for files, and leave passwords and cards to your owner, with request_takeover.
+#[ai::tool(sequential)]
+pub async fn fill_form(
+    agent: &NanoAgent,
+    call: ToolContext,
+    sandbox: Inject<Sandbox>,
+    /// The site it's on: the start of the page's address, such as https://example.com. Nothing happens
+    /// if the browser is on another site by then.
+    #[validate(min_length = 1, max_length = 2000)]
+    site: String,
+    /// What to fill in, in this order.
+    #[validate(min_items = 1, max_items = 20)]
+    fields: Vec<FormField>,
+    /// The button to press once everything is filled in. Leave it out to look at the form first.
+    button: Option<FormButton>,
+) -> laravel::Result<Value> {
+    agent.check(&call, "fill_form", json!({ "site": site })).await?;
+
+    let fields: Vec<_> = fields
+        .iter()
+        .map(|field| Filling {
+            reference: &field.target,
+            label: &field.label,
+            value: &field.value,
+        })
+        .collect();
+    let button = button.as_ref().map(|button| (&*button.target, &*button.label));
+    let page = browser(agent, &sandbox)
+        .fill_form(&agent.nano.sandbox, &site, &fields, button)
         .await;
 
     untrusted(agent, &sandbox, agent.used(page)?).await
