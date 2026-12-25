@@ -214,6 +214,18 @@ async fn is_read(subagent: &Subagent) -> laravel::Result<bool> {
     Ok(Run::find(id).await?.is_none_or(|run| run.prompt_saved))
 }
 
+/// Whether any subagent works for this person beside the nano's own chat.
+pub async fn has_any_at_work(nano: &Nano, person: Person) -> laravel::Result<bool> {
+    Subagent::query()
+        .filter(Subagent::nano_id.eq(nano.id))
+        .filter(Subagent::user_id.eq(person.id()))
+        .filter(Subagent::group_id.is_null())
+        .filter(Subagent::exchange_id.is_null())
+        .filter(Subagent::outcome.is_null())
+        .exists()
+        .await
+}
+
 async fn has_steps(subagent: &Subagent) -> laravel::Result<bool> {
     db::table("agent_conversations")
         .filter(db::col("id").eq(subagent.conversation_id.as_str()))

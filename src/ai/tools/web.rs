@@ -57,7 +57,9 @@ pub async fn fetch_page(
 
     let page = web_pages::read(&agent.gate, &address, from.unwrap_or(0) as usize).await?;
 
-    if let Some(PdfPages { file, pages }) = page.pdf.clone() {
+    if let Some(PdfPages { file, pages }) = page.pdf.clone()
+        && agent.pictures.can_see().await?
+    {
         let missing = agent.pictures.missing(&page.address, pages);
 
         // Without them, the text is still there...

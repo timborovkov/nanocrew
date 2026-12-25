@@ -5,22 +5,22 @@
 //! the pages stays.
 
 use std::collections::HashSet;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::ai::{Attachment, ContentPart, Message, PendingStep, Role};
+
+use super::chosen_model::ChosenModel;
 
 /// How many pictures a run sends at most. Dropping one means that everything after it is no longer in the
 /// provider's cache, so half of them go at once.
 const MAX_IN_SIGHT: usize = 20;
 
-/// Models that turned pictures down, until the next restart.
-static CANT_SEE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
-
 const LOOK: &str = "I'll look at the pages too.";
 
 #[derive(Clone, Default)]
 pub struct PagePictures {
-    model: String,
+    /// The one that looks at them.
+    model: Option<Arc<ChosenModel>>,
     shown: Arc<Mutex<Shown>>,
 }
 
@@ -38,15 +38,17 @@ struct Pages {
 }
 
 impl PagePictures {
-    pub fn for_model(model: String) -> Self {
-        let is_off = CANT_SEE.lock().unwrap_or_else(PoisonError::into_inner).contains(&model);
-
+    pub fn for_model(model: Arc<ChosenModel>) -> Self {
         Self {
-            model,
-            shown: Arc::new(Mutex::new(Shown {
-                is_off,
-                ..Shown::default()
-            })),
+            model: Some(model),
+            ..Self::default()
+        }
+    }
+
+    pub async fn can_see(&self) -> laravel::Result<bool> {
+        match &self.model {
+            Some(model) => model.can_see().await,
+            None => Ok(false),
         }
     }
 
@@ -92,8 +94,8 @@ impl PagePictures {
     }
 
     /// Go on with text only, because the provider turned a request with pictures down. Returns whether
-    /// there were any in it. `for_good` is for one that said so, and other runs keep to that too.
-    pub fn give_up(&self, for_good: bool) -> bool {
+    /// there were any in it.
+    pub fn give_up(&self) -> bool {
         let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
 
         if shown.pages.is_empty() {
@@ -102,11 +104,6 @@ impl PagePictures {
 
         shown.is_off = true;
         shown.pages.clear();
-
-        if for_good {
-            let mut cant_see = CANT_SEE.lock().unwrap_or_else(PoisonError::into_inner);
-            cant_see.insert(self.model.clone());
-        }
 
         true
     }

@@ -26,12 +26,14 @@ interface Props {
     isAlone: boolean;
     /** Who gets it, unless they pick others. */
     access: Access;
+    /** Connects the same app through Composio, if that's on and has it. */
+    onManaged?: () => void;
     onClose: () => void;
 }
 
 /** Connects a server, after registering an app for it if there has to be one. */
 export default function ServerForm(props: Props) {
-    const { preset, registrar, redirectAddress, isAlone, onClose } = props;
+    const { preset, registrar, redirectAddress, isAlone, onManaged, onClose } = props;
 
     if (!registrar || registrar.ready) {
         return <Connect {...props} />;
@@ -42,6 +44,11 @@ export default function ServerForm(props: Props) {
             <h3 id="set-up" className="text-body font-medium">
                 Set up {preset.name}
             </h3>
+            {onManaged && (
+                <Button type="button" variant="outline" onClick={onManaged}>
+                    Connect through Composio instead
+                </Button>
+            )}
             <RegisterApp
                 registrar={registrar}
                 redirectAddress={redirectAddress}

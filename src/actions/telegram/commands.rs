@@ -1,14 +1,10 @@
-use laravel::auth::Authorizable;
 use serde_json::json;
 
 use super::{accounts, replies};
-use crate::actions::spaces;
-use crate::models::{Nano, NanoPolicy, TelegramAccount, User};
+use crate::actions::messaging::pick;
+use crate::models::{Nano, TelegramAccount};
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::Rich;
-
-/// How many nanos fit under a message as buttons.
-const MAX_CHOICES: u64 = 50;
 
 pub const HELP: &str = "Write to your nano here, or send photos and files. It’s the same chat as in the app.\n\n\
     /switch: choose which nano answers\n\
@@ -54,38 +50,14 @@ impl<'a> Command<'a> {
 /// The nano that answers someone, if they may still use it.
 pub async fn chosen(account: &TelegramAccount) -> laravel::Result<Option<Nano>> {
     match account.nano_id {
-        Some(id) => usable(account, id).await,
+        Some(id) => pick::usable(account, id).await,
         None => Ok(None),
     }
 }
 
-/// One of the nanos someone may pick.
-pub async fn usable(account: &TelegramAccount, nano_id: u64) -> laravel::Result<Option<Nano>> {
-    let Some(nano) = Nano::find(nano_id).await? else {
-        return Ok(None);
-    };
-    let user = User::find_or_fail(account.user_id).await?;
-    let is_allowed = user.can(NanoPolicy::manage, &nano).await?;
-
-    Ok(Some(nano).filter(|nano| is_allowed && nano.archived_at.is_none()))
-}
-
-/// Every nano in every space they're in.
-async fn choices(account: &TelegramAccount) -> laravel::Result<Vec<Nano>> {
-    let spaces = spaces::of(account).await?;
-
-    Nano::query()
-        .filter(Nano::space_id.is_in(spaces.iter().map(|space| space.id)))
-        .filter(Nano::archived_at.is_null())
-        .order_by(Nano::id.asc())
-        .limit(MAX_CHOICES)
-        .get()
-        .await
-}
-
 /// Switch to the nano with this name, or ask which one if that isn't clear.
 pub async fn switch(account: TelegramAccount, name: &str) -> laravel::Result<()> {
-    let choices = choices(&account).await?;
+    let choices = pick::choices(&account).await?;
     let wanted = name.to_lowercase();
     let mut named = choices.iter().filter(|nano| nano.name.to_lowercase() == wanted);
 
@@ -114,7 +86,7 @@ pub async fn switch_to(account: TelegramAccount, nano: &Nano) -> laravel::Result
 pub async fn ask_who(account: &TelegramAccount) -> laravel::Result<()> {
     offer(
         account,
-        &choices(account).await?,
+        &pick::choices(account).await?,
         "Your nano is archived or deleted. Who should answer you here?",
     )
     .await

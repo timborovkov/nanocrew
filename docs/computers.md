@@ -6,7 +6,7 @@ Each nano has a computer: a Docker container of its own, with a folder called `/
 | ----------------------------------------------------------------------------------------------------------------- | ------------------- | ------ | --------------- |
 | [Python, Node.js, Git, and libraries for Excel, Word, PowerPoint and PDF files, and charts](#an-image-with-tools) | `nanocrew-computer` | `512m` | not needed      |
 | [A web browser](#a-web-browser)                                                                                   | `nanocrew-computer` | `1g`   | needed          |
-| [A desktop for you to use](#a-desktop)                                                                            | `nanocrew-desktop`  | `2g`   | not needed      |
+| [A desktop for you and your nanos](#a-desktop)                                                                    | `nanocrew-desktop`  | `2g`   | not needed      |
 
 ## An image with tools
 
@@ -49,11 +49,13 @@ While the browser is open, you can watch it live in a nano's Computer panel. Tak
 
 The browser stays signed in, also after the computer slept or stopped. Resetting the computer signs it out everywhere. Before you sign in to anything, read [what a nano can do with that](security.md#the-browser).
 
+If a nano's model can look at pictures, it sees pages as you do. Then it can also use what has no name in a page's code: a map, a drawing, a game, a calendar. It clicks at a point, drags, scrolls and types there. The chat shows the picture it went by, with the point marked, and so does the card when it asks you first. Models without that go by the page's text and controls. That includes models on your own server.
+
 Commands can't get to this browser. A script that needs one, with Playwright or `agent-browser` for example, has to start its own, which isn't signed in to anything. For two browsers to run at once, set `SANDBOX_PROCESSES=512`.
 
 ## A desktop
 
-The desktop is for you: a nano's files, a terminal, a text editor, and LibreOffice for documents, tables and slides. Nanos don't use it themselves yet. The image has everything `nanocrew-computer` has and is about 0.7 GB larger:
+The desktop is for you and the nano: its files, a terminal, a text editor, and LibreOffice for documents, tables and slides. If its model can look at pictures, the nano clicks, types and opens files there by itself, and you can watch. The image has everything `nanocrew-computer` has and is about 0.7 GB larger:
 
 ```sh
 docker build --target desktop --tag nanocrew-desktop docker/computer

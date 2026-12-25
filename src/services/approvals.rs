@@ -54,7 +54,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 51] = [
+const TOOLS: [&str; 61] = [
     "run_command",
     "write_file",
     "edit_file",
@@ -63,9 +63,16 @@ const TOOLS: [&str; 51] = [
     "open_page",
     "click",
     "type_text",
+    "click_at",
+    "drag_at",
+    "press_keys",
     "list_files",
     "read_file",
     "read_page",
+    "see_page",
+    "scroll_page",
+    "see_desktop",
+    "use_desktop",
     "take_screenshot",
     "request_takeover",
     "remember",
@@ -106,6 +113,9 @@ const TOOLS: [&str; 51] = [
     "save_skill",
     "change_skill",
     "offer_app",
+    "finish_goal",
+    "wait_for",
+    "ask_owner",
 ];
 
 #[derive(Serialize)]
@@ -180,15 +190,20 @@ impl Declared {
             "offer_app" => Self::LOOKS,
             // Subagents only get tools that need no yes, and what shows their words hands on their mark...
             "start_subagent" | "message_subagent" | "look_at_subagents" | "stop_subagent" => Self::LOOKS,
+            // They only say where its own work is. The check uses what needs no yes, and tells the gate what it read...
+            "finish_goal" | "wait_for" | "ask_owner" => Self::LOOKS,
             // The last one is in chats from before there were subagents...
-            "list_files" | "read_file" | "read_page" | "split_off" => Self::READS,
-            "run_command" => Self::new(Reach::Acts, true),
+            "list_files" | "read_file" | "read_page" | "see_page" | "scroll_page" | "see_desktop" | "split_off" => {
+                Self::READS
+            }
+            // There's a terminal on it, so whoever uses it can run anything...
+            "run_command" | "use_desktop" => Self::new(Reach::Acts, true),
             "write_file" | "edit_file" => Self::new(Reach::Acts, false),
             "web_search" => Self::new(Reach::Searches("query"), true),
             "open_page" | "fetch_page" => Self::new(Reach::Visits("address"), true),
             // It only says where the picture is, in our own words...
             "save_picture" => Self::new(Reach::Visits("address"), false),
-            "click" | "type_text" => Self::new(Reach::Visits("site"), true),
+            "click" | "type_text" | "click_at" | "drag_at" | "press_keys" => Self::new(Reach::Visits("site"), true),
             "request_takeover" => Self::new(Reach::HandsOver, false),
             "remember" | "correct_memory" | "forget_memory" => Self::new(Reach::Lasts(Lasting::Memory), false),
             "create_routine" | "change_routine" | "delete_routine" => Self::new(Reach::Lasts(Lasting::Routine), false),
@@ -200,13 +215,22 @@ impl Declared {
 
     /// The tools that can leave the browser on another page, or change the one it's on. The owner
     /// can too, when they take over. So can `RUN_COMMANDS`, but only where those get to the browser.
-    pub const MOVE_THE_BROWSER: [&'static str; 4] = ["open_page", "click", "type_text", "request_takeover"];
+    pub const MOVE_THE_BROWSER: [&'static str; 8] = [
+        "open_page",
+        "click",
+        "type_text",
+        "click_at",
+        "drag_at",
+        "press_keys",
+        "scroll_page",
+        "request_takeover",
+    ];
     /// The tools that run commands, or did in chats from before there were subagents.
-    pub const RUN_COMMANDS: [&'static str; 2] = ["run_command", "split_off"];
+    pub const RUN_COMMANDS: [&'static str; 3] = ["run_command", "use_desktop", "split_off"];
 
     /// Whether a call uses something on the page that's open, so it means nothing on another one.
     pub fn uses_page(tool: &str) -> bool {
-        matches!(tool, "click" | "type_text")
+        matches!(tool, "click" | "type_text" | "click_at" | "drag_at" | "press_keys")
     }
 
     /// The site a call goes to, if it goes to one.
@@ -580,7 +604,18 @@ impl Standing {
     fn has_for(&self, tool: &str, effect: Effect) -> bool {
         let counts = tool == "fetch_page" && !(self.offline && effect == Effect::Allow);
 
-        self.has(RuleKind::Tool, tool, effect) || (counts && self.has(RuleKind::Tool, "open_page", effect))
+        // A no to clicking or typing isn't one to only one way of it, but a yes is...
+        let stands_for: &[&str] = match tool {
+            _ if effect == Effect::Allow => &[],
+            "click_at" | "drag_at" => &["click"],
+            "press_keys" => &["type_text", "click"],
+            "use_desktop" => &["run_command"],
+            _ => &[],
+        };
+
+        self.has(RuleKind::Tool, tool, effect)
+            || (counts && self.has(RuleKind::Tool, "open_page", effect))
+            || stands_for.iter().any(|tool| self.has(RuleKind::Tool, tool, effect))
     }
 
     /// Exactly this site. A name under it can belong to someone else.
@@ -732,6 +767,18 @@ mod tests {
         }
 
         assert!(Declared::of("launch").brings_outside);
+    }
+
+    #[test]
+    fn a_no_to_commands_is_one_to_the_desktop_but_a_yes_is_not() {
+        let decide = |effect| {
+            let rules = vec![rule(RuleKind::Tool, "run_command", effect)];
+
+            standing(ApprovalMode::Ask, false, rules).decide("use_desktop", &json!({}))
+        };
+
+        assert!(matches!(decide(Effect::Block), Verdict::Refuse(_)));
+        assert_eq!(decide(Effect::Allow), Verdict::Ask);
     }
 
     #[test]

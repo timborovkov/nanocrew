@@ -1,4 +1,10 @@
-import { CodeXmlIcon, FileChartColumnIcon, FileTextIcon, PenToolIcon } from 'lucide-react';
+import {
+    AppWindowIcon,
+    CodeXmlIcon,
+    FileChartColumnIcon,
+    FileTextIcon,
+    PenToolIcon,
+} from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 import type { Kind } from '@/lib/artifacts';
@@ -8,4 +14,5 @@ export const KIND_ICONS: Record<Kind, LucideIcon> = {
     document: FileTextIcon,
     code: CodeXmlIcon,
     drawing: PenToolIcon,
+    html: AppWindowIcon,
 };

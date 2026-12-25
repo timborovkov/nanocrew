@@ -7,7 +7,7 @@ use laravel::task;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::devices::Login;
-use crate::actions::{connection_names, connections, registered_apps};
+use crate::actions::{connection_names, connections, managed_apps, registered_apps};
 use crate::models::{McpServer, Person, SignIn};
 use crate::services::addresses::Address;
 use crate::services::apps;
@@ -251,6 +251,10 @@ pub async fn credential(
         return Ok(Ok(Credential::None));
     }
 
+    if server.sign_in == SignIn::Managed {
+        return managed_apps::credential(server).await;
+    }
+
     if server.sign_in == SignIn::Oauth {
         return match read_grant(server) {
             Some(grant) if grant.is_fresh(rejected) => Ok(Ok(Credential::Bearer(grant.access_token))),
@@ -413,6 +417,10 @@ pub fn read_grant(server: &McpServer) -> Option<Grant> {
 
 /// Remove a server, and end its sign-in where the server can do that.
 pub async fn remove(server: McpServer) -> laravel::Result<()> {
+    if server.sign_in == SignIn::Managed {
+        return managed_apps::remove(server).await;
+    }
+
     let address = connections::read_address(server.user_id, &server.address).await?;
     let person = Person::from(&server);
 

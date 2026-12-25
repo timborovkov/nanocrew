@@ -6,7 +6,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::actions::devices::Login;
-use crate::actions::{apis, connection_names, registered_apps, sign_ins, spaces, tool_places, unread_tools};
+use crate::actions::{
+    apis, connection_names, managed_apps, registered_apps, sign_ins, spaces, tool_places, unread_tools,
+};
 use crate::config::services::Connections as Settings;
 use crate::models::{McpServer, McpTool, Nano, Person, Review, ServerKind, SignIn, ToolRule, User};
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
@@ -447,6 +449,16 @@ pub async fn add(
 /// Use a new secret for a server, and start over with whether it works. Returns the server as it
 /// was, unless it's gone.
 pub async fn replace_secret(server: &McpServer, login: &Login, secret: &str) -> laravel::Result<Option<McpServer>> {
+    replace_way_in(server, login, None, secret).await
+}
+
+/// The same, for one that's at another address from now on.
+pub async fn replace_way_in(
+    server: &McpServer,
+    login: &Login,
+    address: Option<&str>,
+    secret: &str,
+) -> laravel::Result<Option<McpServer>> {
     let secret = laravel::crypt::encrypt_string(secret)?;
 
     let before = login
@@ -455,6 +467,7 @@ pub async fn replace_secret(server: &McpServer, login: &Login, secret: &str) -> 
             McpServer::query()
                 .filter(McpServer::id.eq(server.id))
                 .update()
+                .address(address.unwrap_or(&server.address))
                 .encrypted_secret(Some(secret.clone()))
                 .version(new_version())
                 .needs_sign_in(false)
@@ -501,6 +514,15 @@ async fn open(server: &McpServer, rejected: Option<&str>) -> laravel::Result<Res
         Err(failure) => return Ok(Err(failure)),
     };
     let opened = connect(server.user_id, &address, &credential).await?;
+
+    if server.sign_in == SignIn::Managed {
+        return Ok(match opened {
+            // It lists the tools whether they work or not...
+            Ok(_) if managed_apps::has_ended(server).await? => Err(Failure::NeedsSignIn),
+            Err(Failure::Status(404)) => Err(Failure::NeedsSignIn),
+            opened => opened,
+        });
+    }
 
     // It may have ended early, or on another clock...
     if let (Err(Failure::NeedsSignIn), None, SignIn::Oauth, Credential::Bearer(rejected)) =

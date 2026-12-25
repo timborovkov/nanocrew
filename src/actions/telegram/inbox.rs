@@ -11,8 +11,9 @@ use super::accounts::{self, Linked};
 use super::cards::{self, Pressed};
 use super::commands::{self, Command, HELP};
 use super::{bots, replies};
-use crate::actions::{delegation, message_queue, runs, uploads};
-use crate::models::{self, ChatId, MessageRequest, RunStatus, TelegramAccount, TelegramBot, Trigger};
+use crate::actions::messaging::{pick, stops};
+use crate::actions::{runs, uploads};
+use crate::models::{MessageRequest, TelegramAccount, TelegramBot, Trigger};
 use crate::services::hidden::reveal;
 use crate::services::telegram::updates::{Attached, Message, Person, Press, Update};
 use crate::services::telegram::{Api, Refusal};
@@ -504,48 +505,8 @@ async fn stop(rows: &[&Row], account: &TelegramAccount) -> laravel::Result<()> {
             return Ok(None);
         }
 
-        // Stopping ends what's in progress for whoever it is, and otherwise only what's theirs...
-        let person = models::Person::from(account);
-        let mut open = runs::unfinished(vec![nano.id]).await?;
-        open.retain(|run| run.status == RunStatus::Running || models::Person::from(run) == person);
-        let is_stopped = open.iter().any(|run| match run.status {
-            // What its subagents do for others goes on...
-            _ if run.subagent_id.is_some() => run.group_id.is_none() && models::Person::from(run) == person,
-            RunStatus::Waiting => runs::asks_for_owner(run),
-            RunStatus::Queued => matches!(run.trigger, Trigger::Message | Trigger::Answer | Trigger::Report),
-            _ => run.group_id.is_none(),
-        });
-        // It may have asked another nano, and be waiting for the answer...
-        let is_stopped = is_stopped || !delegation::open_for(&nano, None, person).await?.is_empty();
-        let aftermath = Box::pin(runs::record_stop(&nano, person, None)).await?;
-        let still_waits = runs::unfinished(vec![nano.id])
-            .await?
-            .into_iter()
-            .find(|run| run.status == RunStatus::Waiting && models::Person::from(run) == person);
-
-        let name = reveal(&nano.name);
-        let mut answer = if is_stopped {
-            format!("{name} stopped.")
-        } else {
-            format!("{name} isn’t doing anything right now.")
-        };
-
-        if drop_messages(&earlier).await? {
-            answer.push_str(" What you sent just before that wasn’t passed on.");
-        }
-
-        if let Some(run) = still_waits {
-            answer.push_str(if run.trigger == Trigger::Routine {
-                " A routine still waits for your answer."
-            } else {
-                " It still waits for your answer about something else."
-            });
-        }
-
-        if message_queue::has_any(ChatId::Nano(nano.id), person).await? {
-            answer.push_str(" What you queued in Nanocrew is paused.");
-        }
-
+        let is_dropped = drop_messages(&earlier).await?;
+        let (answer, aftermath) = stops::stop(&nano, account.into(), is_dropped).await?;
         replies::tell(account.telegram_id, &answer).await?;
 
         Ok(Some(aftermath))
@@ -773,7 +734,7 @@ async fn pressed(api: &Api, rows: &[&Row], press: &Press) -> laravel::Result<()>
                 Pressed::Over => "This isn’t waiting any more.",
             },
             "n" => match value.parse() {
-                Ok(id) => match commands::usable(&account, id).await? {
+                Ok(id) => match pick::usable(&account, id).await? {
                     Some(nano) => {
                         commands::switch_to(account, &nano).await?;
                         ""

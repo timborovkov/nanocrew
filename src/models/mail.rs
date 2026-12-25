@@ -132,9 +132,12 @@ pub struct IncomingMail {
     pub thread: Option<Json<Thread>>,
     /// The nanos it was sent to by an address of their own.
     pub tagged: Option<Json<Vec<u64>>>,
+    /// How often it was tried itself, and not only put off with another one.
     #[default]
     pub attempts: u32,
     pub not_before: Option<Timestamp>,
+    /// The name of the key it needs, if nobody answered for that the last time.
+    pub silent_key: Option<String>,
     /// Whether later mails of the same person wait until this one is through. Never because of one that
     /// may not be theirs.
     #[default]

@@ -1190,7 +1190,8 @@ async fn a_new_mail_takes_the_place_of_one_that_failed(app: Application) -> lara
             500 | 600 => (3, false),
             // That one is theirs...
             700 => (4, true),
-            _ => (1, false),
+            // One of theirs can fail this often...
+            _ => (2, false),
         };
         create!(IncomingMail {
             mail_account_id: Some(account.id),
@@ -1216,6 +1217,62 @@ async fn a_new_mail_takes_the_place_of_one_that_failed(app: Application) -> lara
     assert_eq!(given_up().await?, [600]);
     assert_eq!(count_runs().await?, 1);
     assert!(home.problem().await?.contains("send it again"));
+
+    // None failed often enough now, but the key that many need did...
+    let left = || {
+        IncomingMail::query()
+            .filter(IncomingMail::handled.eq(false))
+            .filter(IncomingMail::holds_others.eq(false))
+    };
+    left()
+        .update()
+        .attempts(0_u32)
+        .silent_key(Some("many".to_owned()))
+        .not_before(Some(
+            laravel::now().timestamp() + laravel::time::SignedDuration::from_hours(1),
+        ))
+        .await?;
+    let missing = 2000
+        - IncomingMail::query()
+            .filter(IncomingMail::handled.eq(false))
+            .count()
+            .await?;
+    for _ in 0..missing {
+        create!(IncomingMail {
+            mail_account_id: Some(account.id),
+            number: 1_u32,
+            silent_key: Some("theirs".to_owned()),
+            not_before: Some(laravel::now().timestamp() + laravel::time::SignedDuration::from_hours(1)),
+        })
+        .await?;
+    }
+    let mut ids = left()
+        .filter(IncomingMail::silent_key.eq(Some("many".to_owned())))
+        .pluck(IncomingMail::id)
+        .await?;
+    ids.sort_unstable();
+    let fail = async |ids: &[u64]| {
+        IncomingMail::query()
+            .filter(IncomingMail::id.is_in(ids.to_vec()))
+            .update()
+            .attempts(1_u32)
+            .await
+    };
+    let last = async || {
+        let id = *ids.last().expect("one");
+
+        IncomingMail::find_or_fail(id).await.map(|mail| mail.handled)
+    };
+    // Below three it could be one of theirs...
+    fail(&ids[..2]).await?;
+    home.hear(&app, &draft("Dropped", "Hello").sign(&home.provider.key))
+        .await?;
+    assert_eq!((last().await?, count_runs().await?), (false, 1));
+    fail(&ids[..3]).await?;
+    let _model = NanoAgent::fake().reply("Hello.").prevent_stray_prompts();
+    home.hear(&app, &draft("Mine too", "Hello").sign(&home.provider.key))
+        .await?;
+    assert_eq!((last().await?, count_runs().await?), (true, 2));
 
     Ok(())
 }
@@ -1280,9 +1337,14 @@ async fn a_mail_nobody_can_check_holds_up_no_other(app: Application) -> laravel:
     };
     let tried = async || {
         IncomingMail::query()
-            .filter(IncomingMail::attempts.gt(0_u32))
+            .filter(IncomingMail::not_before.is_not_null())
             .count()
             .await
+    };
+    let failures = async || {
+        let all = IncomingMail::query().pluck(IncomingMail::attempts).await;
+
+        all.map(|all| all.iter().sum::<u32>())
     };
 
     // Nobody is asked twice in a round for the same key, so these cost no more than one...
@@ -1293,6 +1355,8 @@ async fn a_mail_nobody_can_check_holds_up_no_other(app: Application) -> laravel:
     home.hear(&app, &draft("Mine", "Hello").sign(&home.provider.key))
         .await?;
     assert_eq!((tried().await?, count_runs().await?), (20, 1));
+    // One key that failed once is one failure, whoever else needs it...
+    assert_eq!(failures().await?, 1);
 
     for selector in 1..6 {
         forge(selector);
@@ -1305,6 +1369,7 @@ async fn a_mail_nobody_can_check_holds_up_no_other(app: Application) -> laravel:
     assert_eq!((tried().await?, count_runs().await?), (23, 1));
     home.go_round(&app).await?;
     assert_eq!((tried().await?, count_runs().await?), (25, 2));
+    assert_eq!(failures().await?, 6);
 
     // Also once they're due again, a new one goes first...
     app.travel(laravel::time::SignedDuration::from_mins(1));
@@ -1312,6 +1377,12 @@ async fn a_mail_nobody_can_check_holds_up_no_other(app: Application) -> laravel:
     home.hear(&app, &draft("Mine too", "Hello").sign(&home.provider.key))
         .await?;
     assert_eq!(count_runs().await?, 3);
+
+    // Those that never have a try of their own don't wait for ever...
+    app.travel(laravel::time::SignedDuration::from_hours(2));
+    home.go_round(&app).await?;
+    let waits = IncomingMail::query().filter(IncomingMail::handled.eq(false));
+    assert!(waits.count().await? <= 6);
 
     Ok(())
 }

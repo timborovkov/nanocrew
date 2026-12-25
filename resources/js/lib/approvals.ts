@@ -48,9 +48,16 @@ const TOOLS: Record<string, string> = {
     fetch_page: 'Read web pages without its browser',
     click: 'Click on web pages',
     type_text: 'Type on web pages',
+    click_at: 'Click at a point on web pages',
+    drag_at: 'Drag things on web pages',
+    press_keys: 'Type and press keys on web pages',
     list_files: 'List files',
     read_file: 'Read files',
     read_page: 'Read the open page',
+    see_page: 'Look at the open page',
+    scroll_page: 'Scroll the open page',
+    see_desktop: 'Look at its desktop',
+    use_desktop: 'Use its desktop',
     take_screenshot: 'Take screenshots',
     request_takeover: 'Ask you to use its browser',
     remember: 'Save to memory',
@@ -74,8 +81,11 @@ const TOOLS: Record<string, string> = {
     message_subagent: 'Give its subagents more to do',
     look_at_subagents: 'Check on its subagents',
     stop_subagent: 'Stop its subagents',
-    make_artifact: 'Make documents, code and drawings',
-    change_artifact: 'Change its documents, code and drawings',
+    finish_goal: 'Say that it’s done with what it keeps at',
+    wait_for: 'Wait before it goes on',
+    ask_owner: 'Say that it needs you',
+    make_artifact: 'Make HTML, documents, code and drawings',
+    change_artifact: 'Change its HTML, documents, code and drawings',
     make_page: 'Make pages',
     change_page: 'Change its pages',
     list_pages: 'List artifacts',
@@ -164,6 +174,8 @@ export function ruleScope({ kind, value, effect }: RuleTarget & Pick<Rule, 'effe
     switch (value) {
         case 'run_command':
             return 'Every nano can run any command without asking. That includes commands that delete its files or send data to the internet.';
+        case 'use_desktop':
+            return 'Every nano can do anything on its desktop without asking. It has a terminal, so that includes any command.';
         case 'write_file':
         case 'edit_file':
             return 'Every nano can change any file on its computer without asking.';
@@ -243,6 +255,10 @@ const QUESTIONS: Record<string, string> = {
     fetch_page: 'Read this page?',
     click: 'Click this?',
     type_text: 'Type this?',
+    click_at: 'Click here?',
+    drag_at: 'Drag this?',
+    press_keys: 'Type this?',
+    use_desktop: 'Do this on its desktop?',
     create_routine: 'Set up this routine?',
     change_routine: 'Change this routine?',
     delete_routine: 'Delete this routine?',

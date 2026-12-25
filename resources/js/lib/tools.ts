@@ -34,6 +34,8 @@ export interface ToolView {
     exitCode?: number | null;
     /** The ID of the screenshot it took. */
     screenshot?: number;
+    /** The picture of a page that it goes by, and where on it. */
+    picture?: Seen;
     /** The pages on the web that this came from. */
     sources?: Source[];
 }
@@ -45,6 +47,13 @@ export interface Source {
     /** The site it's on, which is what a title can lie about. */
     site: string;
     text: string;
+}
+
+/** A picture of a page as a nano saw it. */
+export interface Seen {
+    id: number;
+    /** Where it clicked, or where it dragged something from and to, in the picture's pixels. */
+    points: Array<[number, number]>;
 }
 
 /** What's known about a call that waits for an answer. */
@@ -62,9 +71,66 @@ const FOR_OTHERS: Record<string, string> = {
     message_subagent: 'Write to a subagent',
     stop_subagent: 'Stop a subagent',
     split_off: 'Split off work',
+    finish_goal: 'Have its work checked',
 };
 
 const EMAILS = { send: 'Send an email', draft: 'Save a draft of an email' };
+
+/** A model writes the numbers, so they can be anything. */
+function seen(picture: unknown, ...points: unknown[][]): Seen | undefined {
+    const isPoint = (point: unknown[]): point is [number, number] => point.every(Number.isFinite);
+
+    return typeof picture === 'number'
+        ? { id: picture, points: points.filter(isPoint) }
+        : undefined;
+}
+
+const ON_THE_DESKTOP: Record<string, string> = {
+    click: 'click',
+    double_click: 'double-click',
+    right_click: 'right-click',
+    drag: 'drag something',
+    scroll: 'scroll',
+    type: 'type',
+    press: 'press keys',
+    open: 'open a file',
+};
+
+/** The points of a picture that an action on the desktop goes to. */
+function pointsOnDesktop({ action, x, y, to_x, to_y }: Record<string, unknown>): unknown[][] {
+    switch (action) {
+        case 'click':
+        case 'double_click':
+        case 'right_click':
+        case 'scroll':
+            return [[x, y]];
+        case 'drag':
+            return [
+                [x, y],
+                [to_x, to_y],
+            ];
+        default:
+            return [];
+    }
+}
+
+/** What an action on the desktop types, presses or opens, and then what the nano says it's for. */
+function doneOnDesktop({ action, text, keys, turns, what }: Record<string, unknown>): string {
+    const [name, value] =
+        action === 'type'
+            ? ['Text', text]
+            : action === 'open'
+              ? ['File', text]
+              : action === 'press'
+                ? ['Keys', Array.isArray(keys) ? keys.map(asText).join(', ') : '']
+                : action === 'scroll'
+                  ? ['Turns of the wheel', turns]
+                  : [];
+
+    return [name && `${name}: ${reveal(asText(value))}`, reveal(asText(what))]
+        .filter(Boolean)
+        .join('\n\n');
+}
 
 /** Describe a tool call for the chat. A model writes the arguments, so they can be anything. */
 export function describeTool(
@@ -212,6 +278,55 @@ export function describeTool(
                 input: text('text'),
                 output: page(result.page) || plain,
             };
+        case 'see_page':
+        case 'scroll_page':
+            return {
+                title: use.tool === 'see_page' ? 'Look at the page' : 'Scroll the page',
+                output: plain,
+                picture: seen(result.picture),
+            };
+        case 'click_at':
+            return {
+                title: `On ${site(text('site'))}: click at a point`,
+                input: text('what'),
+                output: plain,
+                picture: seen(use.arguments.picture, [use.arguments.x, use.arguments.y]),
+            };
+        case 'drag_at':
+            return {
+                title: `On ${site(text('site'))}: drag something`,
+                input: text('what'),
+                output: plain,
+                picture: seen(
+                    use.arguments.picture,
+                    [use.arguments.x, use.arguments.y],
+                    [use.arguments.to_x, use.arguments.to_y],
+                ),
+            };
+        case 'press_keys': {
+            const keys = Array.isArray(use.arguments.keys) ? use.arguments.keys.map(asText) : [];
+
+            return {
+                title: `On ${site(text('site'))}: ${text('text') ? 'type' : 'press keys'}`,
+                input: [
+                    text('text'),
+                    keys.length > 0 ? `Then press ${reveal(keys.join(', '))}` : '',
+                ]
+                    .filter(Boolean)
+                    .join('\n'),
+                output: plain,
+                picture: seen(result.picture),
+            };
+        }
+        case 'see_desktop':
+            return { title: 'Look at its desktop', output: plain, picture: seen(result.picture) };
+        case 'use_desktop':
+            return {
+                title: `On its desktop: ${ON_THE_DESKTOP[text('action')] ?? 'do something'}`,
+                input: doneOnDesktop(use.arguments),
+                output: plain,
+                picture: seen(use.arguments.picture, ...pointsOnDesktop(use.arguments)),
+            };
         case 'take_screenshot':
             return {
                 title: 'Take a screenshot',
@@ -274,6 +389,23 @@ export function describeTool(
             return { title: 'Check on its subagents', output: plain };
         case 'stop_subagent':
             return { title: `Stop ${asText(result.name) || 'a subagent'}`, output: plain };
+        case 'finish_goal':
+            return {
+                title: 'Have its work checked',
+                input: text('proof'),
+                output:
+                    result.done === true
+                        ? 'It’s done.'
+                        : asText(result.missing) || asText(result.unclear) || plain,
+            };
+        case 'wait_for':
+            return {
+                title: 'Wait before it goes on',
+                input: text('reason'),
+                output: asText(result.until) ? `Until ${asText(result.until)}` : plain,
+            };
+        case 'ask_owner':
+            return { title: 'Say that it needs you', input: text('question'), output: '' };
         case 'split_off':
             return { title: 'Split off work', output: plain };
         case 'request_takeover':
@@ -649,6 +781,7 @@ const MADE = new Map([
     ['document', 'a document'],
     ['code', 'code'],
     ['drawing', 'a drawing'],
+    ['html', 'HTML'],
 ]);
 
 /** What a nano makes, in words. */

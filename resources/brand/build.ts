@@ -58,6 +58,10 @@ await Bun.write(`${icons}/512.png`, png(tile(512, 256, 112)));
 await Bun.write(`${icons}/maskable.png`, png(tile(512, 256)));
 await Bun.write(`${icons}/apple-touch.png`, png(tile(180, 96)));
 await Bun.write(`${icons}/badge.png`, png(square(96, 80, '#fff')));
+// Teams wants one in colour, and one that's only white lines...
+const teams = `${here}/../teams`;
+await Bun.write(`${teams}/color.png`, png(tile(192, 96)));
+await Bun.write(`${teams}/outline.png`, png(square(32, 32, '#fff')));
 // It can't tell a dark tab from a light one, so it brings its own ground...
 await Bun.write(
     `${here}/../../public/favicon.ico`,

@@ -82,6 +82,9 @@ pub struct Run {
     /// The owner passed on a message that someone else wrote.
     #[default]
     pub forwarded: bool,
+    /// They said it in a voice chat, and a model wrote it down.
+    #[default]
+    pub spoken: bool,
     pub attempts: u32,
     /// How many records it changed or deleted that were there already. See `Standing::changed`.
     #[default]
@@ -221,6 +224,8 @@ pub enum Trigger {
     Group,
     /// Someone's linked address sent a mail. It's proven to be from there, but it can hold anyone's words.
     Mail,
+    /// Someone's linked number sent a text message, or someone who made it look like that.
+    Sms,
     /// Another nano asked for something.
     Request,
     /// Another nano answered.
@@ -231,9 +236,19 @@ pub enum Trigger {
     Subagent,
     /// Subagents have ended, and the nano reads what came of it.
     Report,
+    /// The nano goes on with what it keeps at. See `Goal`.
+    Goal,
 }
 
 impl Trigger {
+    /// What someone wrote in a nano's own chat, from wherever that was.
+    pub const WRITTEN: [Self; 3] = [Self::Message, Self::Mail, Self::Sms];
+
+    /// Whether it came some way that doesn't prove who wrote it as well as signing in here does.
+    pub const fn is_unproven(self) -> bool {
+        matches!(self, Self::Mail | Self::Sms)
+    }
+
     /// Whether the owner wrote the message themselves. Only their own words count when a model
     /// judges what a nano does.
     pub fn is_owner(self) -> bool {
@@ -241,11 +256,13 @@ impl Trigger {
             Self::Message | Self::Group => true,
             Self::Recovery
             | Self::Mail
+            | Self::Sms
             | Self::Request
             | Self::Answer
             | Self::Routine
             | Self::Subagent
-            | Self::Report => false,
+            | Self::Report
+            | Self::Goal => false,
         }
     }
 
@@ -253,7 +270,7 @@ impl Trigger {
     /// depends on who sent it, say so with `marks::give` instead.
     pub fn brings_outside(self) -> bool {
         match self {
-            Self::Mail => true,
+            Self::Mail | Self::Sms => true,
             Self::Message
             | Self::Recovery
             | Self::Group
@@ -261,7 +278,8 @@ impl Trigger {
             | Self::Answer
             | Self::Routine
             | Self::Subagent
-            | Self::Report => false,
+            | Self::Report
+            | Self::Goal => false,
         }
     }
 }

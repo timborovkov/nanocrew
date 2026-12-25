@@ -2,13 +2,14 @@ import type { Block, OwnPage, Version } from '@/lib/pages';
 import type { ListView } from '@/lib/records';
 
 /** What a nano can make for someone to look at. Pages were there first, so the server calls all of them that. */
-export type Kind = 'page' | 'document' | 'code' | 'drawing';
+export type Kind = 'page' | 'document' | 'code' | 'drawing' | 'html';
 
 export const KINDS: Record<Kind, string> = {
     page: 'Page',
     document: 'Document',
     code: 'Code',
     drawing: 'Drawing',
+    html: 'HTML',
 };
 
 /** One version of an artifact. A page has blocks, and everything else has its source. */
@@ -17,11 +18,8 @@ export interface Shown {
     saved_at: string;
     blocks: Block[];
     source: string | null;
-    /**
-     * What it costs to show, if it's a drawing. A slow one waits until someone asks for it, and one that's
-     * too much could freeze the browser, so it's never shown.
-     */
-    drawing: 'easy' | 'slow' | 'too_much' | null;
+    /** Not for a drawing that would freeze the browser. */
+    can_show: boolean;
 }
 
 /** An artifact that's open, as whoever may use its nano sees it. */
@@ -36,7 +34,7 @@ export interface Opened {
 
 /** Whether its source isn't what people came to see. */
 export function hasPreview(kind: Kind): boolean {
-    return kind === 'document' || kind === 'drawing';
+    return kind === 'document' || kind === 'drawing' || kind === 'html';
 }
 
 /** The kinds there are among some, to choose one of. */
@@ -97,6 +95,10 @@ const ENDINGS = new Map(
 
 /** The ending of a file with this in it. Most short names of languages are one already, like `css`. */
 function endingOf(kind: Kind, language: string | null): string {
+    if (kind === 'html') {
+        return 'html';
+    }
+
     if (kind !== 'code') {
         return kind === 'drawing' ? 'svg' : 'md';
     }

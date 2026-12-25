@@ -29,6 +29,9 @@ interface BubbleProps extends Actions {
     author?: string;
 }
 
+/** What a message says about how it got here, if it wasn't written in the app. */
+const SOURCES: Partial<Record<Said['trigger'], string>> = { mail: 'By email', sms: 'By SMS' };
+
 /** Something that was said, by a person or the nano. */
 export function Bubble({ entry, author, ...actions }: BubbleProps) {
     const {
@@ -70,6 +73,10 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
         return <RoutineStart name={routine} instruction={text} />;
     }
 
+    if (trigger === 'goal') {
+        return <p className="chat-note wrap-anywhere">{text}</p>;
+    }
+
     return trigger === 'recovery' ? (
         <p className="chat-note">The server restarted, so it picked up where it left off.</p>
     ) : (
@@ -81,7 +88,7 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
             files={files}
             quote={quote}
             forwarded={forwarded}
-            mailed={trigger === 'mail'}
+            source={SOURCES[trigger]}
             skill={skill}
         />
     );
@@ -135,7 +142,8 @@ interface UserBubbleProps extends Actions {
     quote: Quote | null;
     forwarded?: boolean;
     /** Whether it came by email. */
-    mailed?: boolean;
+    /** How it got here, if it wasn't written in the app. */
+    source?: string;
     /** Whether the nano hasn't read it yet. */
     queued?: boolean;
     /** The skill that went along with it. */
@@ -151,7 +159,7 @@ export function UserBubble({
     files,
     quote,
     forwarded = false,
-    mailed = false,
+    source,
     queued = false,
     skill,
     onReply,
@@ -166,7 +174,7 @@ export function UserBubble({
             text={text}
             label={writer ? `Message from ${writer}` : undefined}
             first={first}
-            heading={[first && writer, forwarded && 'Forwarded', mailed && 'By email']
+            heading={[first && writer, forwarded && 'Forwarded', source]
                 .filter(Boolean)
                 .join(' · ')}
             quote={quote && onJump && <QuoteLine quote={quote} nano={nano.name} onJump={onJump} />}

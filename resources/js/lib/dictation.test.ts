@@ -11,7 +11,6 @@ import {
     finishDictation,
     forgetDictation,
     isDictating,
-    learnPlace,
     retryDictation,
     startDictation,
     takeWords,
@@ -20,6 +19,7 @@ import { currentWork, mayLeave, mayReload } from '@/lib/busy';
 import { changeDraft, forgetDrafts, readDraft } from '@/lib/drafts';
 import { fill } from '@/lib/message';
 import { chooseChat, drop, isSharing, receive } from '@/lib/share';
+import { learnPlace } from '@/lib/transcribe';
 import type { VoiceModel, Voice } from '@/lib/types';
 import { fakeMicrophone, refuseToRecognise } from '@/lib/microphone.fake';
 import type { FakeMicrophone } from '@/lib/microphone.fake';

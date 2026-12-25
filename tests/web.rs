@@ -22,6 +22,7 @@ use laravel::crypt::{decrypt_string, encrypt_string};
 use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
 const KEENABLE: &str = "api.keenable.ai/v1/search/public";
@@ -37,6 +38,8 @@ async fn nano(mode: ApprovalMode) -> laravel::Result<(User, Nano)> {
     .await?;
     let nano = Nano::factory().of(&user).create().await?;
     open_conversation(&nano).await?;
+    // So nothing asks for the list of models, and only what's on the web is counted...
+    laravel::cache::put("model-prices-failed", &true, 1.hour()).await?;
 
     Ok((user, nano))
 }

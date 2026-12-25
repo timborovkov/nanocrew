@@ -73,6 +73,8 @@ struct Machine {
     was_ready: bool,
     awake_until: Option<Instant>,
     gateway: Option<(Gateway, Instant)>,
+    /// The machine that failed before it was ever on, if it couldn't be deleted. So it holds nobody's files.
+    never_on: Option<String>,
 }
 
 impl Machine {
@@ -233,6 +235,8 @@ impl Railway {
             return Ok(());
         }
 
+        self.clear_up(name).await?;
+
         let mut from_disk = FromDisk::default();
         let result = match self.disks.current() {
             Ok(disk) => {
@@ -273,6 +277,28 @@ impl Railway {
         let reason = "not used, because it didn't start";
 
         self.wake_up(name, true, None, Some((start, reason))).await.map(drop)
+    }
+
+    /// Try again to delete a machine that failed before it was ever on, because it's in the way of a new one.
+    async fn clear_up(&self, name: &str) -> laravel::Result<()> {
+        let machine = self.machine(name);
+        let mut machine = machine.lock().await;
+        let Some(id) = machine.never_on.clone() else {
+            return Ok(());
+        };
+
+        // It can also be gone by now, or be on after all...
+        if let Some(found) = self.find(name, &mut machine).await?
+            && found.id == id
+            && found.status == Status::Failed
+        {
+            self.delete_surely(&id).await?;
+            *machine = Machine::default();
+        }
+
+        machine.never_on = None;
+
+        Ok(())
     }
 
     /// Start a machine, from this disk if it's a new one, and give up soon in that case.
@@ -411,6 +437,7 @@ impl Railway {
             if found.status == Status::Failed {
                 // It was never on, and would only be in the way of the next try...
                 if is_new {
+                    machine.never_on = Some(found.id.clone());
                     self.delete_surely(&found.id).await?;
                     *machine = Machine::default();
                 }

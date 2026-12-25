@@ -1,3 +1,5 @@
+import type { ScreenKind } from '@/lib/screen';
+
 /** What the server shares with every signed-in page. */
 export interface SharedProps {
     [key: string]: unknown;
@@ -425,13 +427,15 @@ export interface Said {
     trigger:
         | 'message'
         | 'mail'
+        | 'sms'
         | 'recovery'
         | 'group'
         | 'request'
         | 'answer'
         | 'routine'
         | 'subagent'
-        | 'report';
+        | 'report'
+        | 'goal';
     /** The exchange with another nano that this is part of. */
     exchange_id?: number | null;
     /** The routine it belongs to. */
@@ -608,6 +612,19 @@ export interface Queue {
     messages: QueuedMessage[];
 }
 
+/** What a nano keeps at until it's done. */
+export interface Goal {
+    id: number;
+    text: string;
+    status: 'active' | 'needs_you' | 'paused';
+    /** What it waits for or needs. */
+    note: string | null;
+    wakes_at: string | null;
+    created_at: string;
+    /** What the nano used since then, in dollars. Null if there are no prices. */
+    cost: number | null;
+}
+
 export interface Chat {
     entries: Entry[];
     /** How the runs behind the entries went, by their ID. */
@@ -636,6 +653,7 @@ export interface Chat {
     /** Something to know about the latest run, though it did not fail. */
     note: string | null;
     queue: Queue;
+    goal: Goal | null;
 }
 
 export interface Group {
@@ -689,7 +707,8 @@ export interface Server {
     name: string;
     address: string;
     host: string;
-    sign_in: ServerSignIn;
+    /** `managed` goes through Composio. */
+    sign_in: ServerSignIn | 'managed';
     header_name: string | null;
     needs_sign_in: boolean;
     problem: string | null;
@@ -764,6 +783,8 @@ export interface Computer {
     desktop: 'ready' | 'small' | 'missing';
     /** The name of someone else who has control of its browser or desktop. There’s no picture until they’re done. */
     used_by: string | null;
+    /** The screen the nano used last. */
+    last_used: ScreenKind;
     /** It lost its sign-ins, not long ago. */
     browser_moved: boolean;
     screenshot: { id: number; address: string; created_at: string } | null;

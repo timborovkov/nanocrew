@@ -72,7 +72,7 @@ Nanocrew reads pages as itself and never pretends to be a person's browser. So s
 
 ### PDFs
 
-Nanos read PDFs of up to 20 MB, five pages at a time. They get the text, and pictures of the pages for a model that can see. So charts, drawings and scanned pages count too. A model that can't see goes by the text alone. The pictures are only sent while the nano works on that message, and are never saved. Each costs about as much as a page of text or two, depending on the model.
+Nanos read PDFs of up to 20 MB, five pages at a time. They get the text, and pictures of the pages for a model that can see. So charts, drawings and scanned pages count too. A model that can't see goes by the text alone, and so does one on a server of your own, because Nanocrew can't tell what it does with pictures. The pictures are only sent while the nano works on that message, and are never saved. Each costs about as much as a page of text or two, depending on the model.
 
 Nanocrew reads PDFs itself, so no other service gets them, only your model.
 

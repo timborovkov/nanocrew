@@ -74,6 +74,10 @@ impl Aftermath {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.wake.is_empty() && self.interrupt.is_empty()
+    }
+
     pub fn add(&mut self, other: Self) {
         self.wake.extend(other.wake);
         self.interrupt.extend(other.interrupt);

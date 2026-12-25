@@ -1,10 +1,13 @@
 pub mod apps;
 pub mod artifacts;
 pub mod browser;
+pub mod desktop;
 pub mod files;
+pub mod goals;
 pub mod lists;
 pub mod nanos;
 pub mod pages;
 pub mod routines;
+pub mod seeing;
 pub mod skills;
 pub mod web;

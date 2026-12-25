@@ -251,7 +251,7 @@ async fn of_runs(nano: &Nano, run_ids: Vec<u64>) -> laravel::Result<Vec<Original
     let runs = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::id.is_in(&run_ids))
-        .filter(Run::trigger.is_in([Trigger::Message, Trigger::Mail]))
+        .filter(Run::trigger.is_in(Trigger::WRITTEN))
         .get()
         .await?;
     let places: Vec<Place> = db::query!(

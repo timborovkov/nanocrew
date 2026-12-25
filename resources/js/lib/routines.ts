@@ -83,7 +83,7 @@ export function isUnchecked(routine?: Routine): routine is Routine {
 
 /** What it means for a routine's runs that another nano asked for it, or a mail led to it. */
 export function askedFor({ name, mode, by_mail }: Omit<OnBehalf, 'nano_id'>): string {
-    const why = by_mail ? 'An email led to this' : `${name} asked for this`;
+    const why = by_mail ? 'An email or text message led to this' : `${name} asked for this`;
 
     switch (mode) {
         case 'ask':
