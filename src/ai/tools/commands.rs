@@ -46,7 +46,7 @@ pub(crate) async fn run_command(
 
 /// See how far a command is that went on in the background. Returns once it's over, with its exit code and the
 /// end of its output, or after `wait` seconds with what it said last. Wait long for something long, instead of
-/// looking often. While you have other work, do that first. After you end your turn, nobody tells you when a
+/// looking often. While you have other work, do that first. Once you end your turn, nobody tells you when a
 /// command is over, and your computer may turn off, so stay with one that matters.
 #[ai::tool(sequential)]
 pub(crate) async fn check_command(
