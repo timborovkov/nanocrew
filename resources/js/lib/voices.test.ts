@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import { SPEAKER } from '@/lib/aloud.fake';
-import { voiceName, whereTextGoes } from '@/lib/voices';
+import { keepVoices, voiceName, whereTextGoes } from '@/lib/voices';
 
 test('it says who gets the text and what that costs', () => {
     const said = whereTextGoes(SPEAKER);
@@ -20,4 +20,15 @@ test('it only names a price it knows', () => {
 test('a plain name starts with a capital letter', () => {
     expect(voiceName('eve')).toBe('Eve');
     expect(voiceName('af_heart')).toBe('af_heart');
+});
+
+test('a model keeps its voices when a save answers without them', () => {
+    const known = { model: 'gemini', voices: ['Kore', 'Charon'] };
+
+    expect(keepVoices(known, 'gemini', undefined)).toEqual(known);
+    expect(keepVoices(known, 'gemini', ['Puck']).voices).toEqual(['Puck']);
+    // One that's empty means that only its owner knows them...
+    expect(keepVoices(known, 'gemini', []).voices).toEqual([]);
+    // Another model has others.
+    expect(keepVoices(known, 'grok', undefined).voices).toBeUndefined();
 });
