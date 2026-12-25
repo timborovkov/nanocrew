@@ -7,6 +7,7 @@ use laravel::time::{SignedDuration, Timestamp};
 
 use super::accounts::{self, CODE_CHARS, Linked};
 use super::{outbox, setup};
+use crate::actions::approvals::Sight;
 use crate::actions::messaging::written::escaped;
 use crate::actions::messaging::{pick, stops};
 use crate::actions::{runs, uploads};
@@ -47,6 +48,7 @@ const TOO_LARGE: &str = "I can only take files up to 10 MB, so your nano didn’
 const NO_ROOM: &str = "This chat has no room for more files, so your nano didn’t get this message. All the files in \
     it can be up to 1 GB together.";
 const ELSEWHERE: &str = "I can only take files that are uploaded here, so your nano didn’t get this message.";
+const NO_PICTURES: &str = "I can’t take pictures by text message, so your nano didn’t get this one.";
 const UNREADABLE: &str = "I can’t read this kind of message yet. Send text or files.";
 const TOO_LONG: &str =
     "That’s too long for one message, so your nano didn’t get it. Split it up, or send it as a file.";
@@ -57,6 +59,10 @@ fn help(kind: ChatKind) -> String {
     match kind {
         ChatKind::Slack => format!("{HELP} To use a skill, type a space before the slash."),
         ChatKind::Whatsapp => HELP.to_owned(),
+        // Each character costs, and `stop` and `help` belong to the carriers...
+        ChatKind::Sms => "Text your nano here. “switch” shows who can answer, “halt” stops the work, “commands” \
+            shows this. It can only be unlinked in the app."
+            .to_owned(),
     }
 }
 
@@ -73,7 +79,7 @@ enum Command<'a> {
 }
 
 impl<'a> Command<'a> {
-    fn read(text: &'a str) -> Option<Self> {
+    fn read(kind: ChatKind, text: &'a str) -> Option<Self> {
         let text = text.trim();
         let (command, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
         let rest = rest.trim();
@@ -84,8 +90,11 @@ impl<'a> Command<'a> {
             }
             ("switch", name) => Some(Self::Switch(name)),
             ("stop", "") => Some(Self::Stop),
-            ("unlink", "") => Some(Self::Unlink),
-            ("help", "") => Some(Self::Help),
+            ("halt", "") if kind == ChatKind::Sms => Some(Self::Stop),
+            // Anyone can write from someone else's number...
+            ("unlink", "") if kind != ChatKind::Sms => Some(Self::Unlink),
+            ("help", "") if kind != ChatKind::Sms => Some(Self::Help),
+            ("commands", "") if kind == ChatKind::Sms => Some(Self::Help),
             _ => None,
         }
     }
@@ -111,7 +120,7 @@ impl Row {
 pub async fn receive(app: &ChatApp, message: &Incoming) -> laravel::Result<()> {
     let kind = app.kind;
 
-    if kind == ChatKind::Whatsapp && is_old(&message.moment) {
+    if kind != ChatKind::Slack && is_old(&message.moment) {
         return Ok(());
     }
 
@@ -147,6 +156,19 @@ pub async fn receive(app: &ChatApp, message: &Incoming) -> laravel::Result<()> {
         Ok(())
     })
     .await
+}
+
+/// The messages that came already, by what they're called there.
+pub async fn known(kind: ChatKind) -> laravel::Result<HashSet<String>> {
+    let keys: Vec<String> = db::table(INCOMING)
+        .filter(db::col("kind").eq(kind))
+        .pluck("key")
+        .await?;
+
+    Ok(keys
+        .iter()
+        .filter_map(|key| Some(key.rsplit_once(':')?.1.to_owned()))
+        .collect())
 }
 
 /// Whether one message came after another. Their numbers are seconds, all equally long for centuries.
@@ -271,7 +293,7 @@ async fn stops_in(kind: ChatKind) -> laravel::Result<Vec<Row>> {
             continue;
         };
 
-        match order(&message) {
+        match order(kind, &message) {
             Some(Command::Switch(_)) => {
                 switched.insert(row.sender);
             }
@@ -285,8 +307,8 @@ async fn stops_in(kind: ChatKind) -> laravel::Result<Vec<Row>> {
 
 /// What someone wants done instead of telling their nano something. Only what they typed themselves can be
 /// an order.
-fn order(message: &Incoming) -> Option<Command<'_>> {
-    Command::read(&message.words).filter(|_| !message.forwarded && message.files.is_empty())
+fn order(kind: ChatKind, message: &Incoming) -> Option<Command<'_>> {
+    Command::read(kind, &message.words).filter(|_| !message.forwarded && message.files.is_empty())
 }
 
 /// Returns whether it worked. If not, it's tried again later, and after a few times they hear that it didn't
@@ -357,7 +379,7 @@ async fn take(desk: &Desk<'_>, row: &Row) -> laravel::Result<()> {
     let Some(message) = row.message() else {
         return mark(&[row.id]).await.map(drop);
     };
-    let command = order(&message);
+    let command = order(desk.app.kind, &message);
 
     if let Some(Command::Link(code)) = command {
         return link(desk, row, code, &message).await;
@@ -433,6 +455,8 @@ async fn link(desk: &Desk<'_>, row: &Row, code: &str, message: &Incoming) -> lar
                     help(kind)
                 )
             }
+            // Strangers don't get to spend anyone's money...
+            Linked::NoSuchCode | Linked::Taken if kind == ChatKind::Sms => return Ok(()),
             Linked::NoSuchCode => BAD_CODE.to_owned(),
             Linked::Taken => TAKEN.to_owned(),
         };
@@ -446,7 +470,8 @@ async fn link(desk: &Desk<'_>, row: &Row, code: &str, message: &Incoming) -> lar
 async fn turn_away(desk: &Desk<'_>, row: &Row, message: &Incoming) -> laravel::Result<()> {
     let stranger = format!("chat-strangers:{}:{}", desk.app.kind.name(), message.sender);
 
-    if rate_limit::attempt(&stranger, Limit::per_day(1)).await?.is_err() {
+    // Each answer costs, and anyone could have many numbers...
+    if desk.app.kind == ChatKind::Sms || rate_limit::attempt(&stranger, Limit::per_day(1)).await?.is_err() {
         return mark(&[row.id]).await.map(drop);
     }
 
@@ -553,7 +578,7 @@ async fn drop_earlier(kind: ChatKind, stop: &Row) -> laravel::Result<bool> {
     .await?;
     let ids: Vec<_> = earlier
         .iter()
-        .filter(|row| row.message().is_some_and(|message| order(&message).is_none()))
+        .filter(|row| row.message().is_some_and(|message| order(kind, &message).is_none()))
         .map(|row| row.id)
         .collect();
 
@@ -592,7 +617,12 @@ async fn deliver(desk: &Desk<'_>, row: &Row, account: &ChatAccount, message: &In
 
     for file in &message.files {
         let Some(address) = &file.address else {
-            return refuse(ELSEWHERE).await;
+            return refuse(if desk.app.kind == ChatKind::Sms {
+                NO_PICTURES
+            } else {
+                ELSEWHERE
+            })
+            .await;
         };
 
         match desk.api.download(address, MAX_FILE_BYTES).await {
@@ -630,6 +660,11 @@ async fn deliver(desk: &Desk<'_>, row: &Row, account: &ChatAccount, message: &In
         }
     }
 
+    let trigger = if desk.app.kind == ChatKind::Sms {
+        Trigger::Sms
+    } else {
+        Trigger::Message
+    };
     let saved = db::transaction(async |_tx| {
         if !mark(&[row.id]).await? {
             return Ok(false);
@@ -637,7 +672,11 @@ async fn deliver(desk: &Desk<'_>, row: &Row, account: &ChatAccount, message: &In
 
         let work = runs::Work {
             forwarded: message.forwarded,
-            ..runs::Work::new(account, Trigger::Message, words)
+            seen: Sight {
+                outside: trigger.brings_outside(),
+                ..Sight::default()
+            },
+            ..runs::Work::new(account, trigger, words)
         };
         let run = runs::save(&nano, &work, &kept).await?;
 
@@ -693,8 +732,16 @@ mod tests {
             ("help me with this", None),
             ("unlink", Some(Command::Unlink)),
         ] {
-            assert_eq!(Command::read(text), command, "{text}");
+            assert_eq!(Command::read(ChatKind::Slack, text), command, "{text}");
         }
+
+        // Carriers have words of their own...
+        let text = |text| Command::read(ChatKind::Sms, text);
+        assert_eq!(
+            (text("halt"), text("commands")),
+            (Some(Command::Stop), Some(Command::Help))
+        );
+        assert_eq!((text("unlink"), text("help")), (None, None));
     }
 
     #[test]

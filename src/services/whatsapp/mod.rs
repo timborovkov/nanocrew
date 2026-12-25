@@ -14,7 +14,6 @@ use sha2::Sha256;
 
 use crate::services::chat_apps::{Me, Refusal, hex};
 
-pub mod format;
 pub mod incoming;
 
 const ADDRESS: &str = "https://graph.facebook.com/v27.0";

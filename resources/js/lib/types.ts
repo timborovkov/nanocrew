@@ -427,6 +427,7 @@ export interface Said {
     trigger:
         | 'message'
         | 'mail'
+        | 'sms'
         | 'recovery'
         | 'group'
         | 'request'

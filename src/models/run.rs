@@ -224,6 +224,8 @@ pub enum Trigger {
     Group,
     /// Someone's linked address sent a mail. It's proven to be from there, but it can hold anyone's words.
     Mail,
+    /// Someone's linked number sent a text message, or someone who made it look like that.
+    Sms,
     /// Another nano asked for something.
     Request,
     /// Another nano answered.
@@ -239,6 +241,14 @@ pub enum Trigger {
 }
 
 impl Trigger {
+    /// What someone wrote in a nano's own chat, from wherever that was.
+    pub const WRITTEN: [Self; 3] = [Self::Message, Self::Mail, Self::Sms];
+
+    /// Whether it came some way that doesn't prove who wrote it as well as signing in here does.
+    pub const fn is_unproven(self) -> bool {
+        matches!(self, Self::Mail | Self::Sms)
+    }
+
     /// Whether the owner wrote the message themselves. Only their own words count when a model
     /// judges what a nano does.
     pub fn is_owner(self) -> bool {
@@ -246,6 +256,7 @@ impl Trigger {
             Self::Message | Self::Group => true,
             Self::Recovery
             | Self::Mail
+            | Self::Sms
             | Self::Request
             | Self::Answer
             | Self::Routine
@@ -259,7 +270,7 @@ impl Trigger {
     /// depends on who sent it, say so with `marks::give` instead.
     pub fn brings_outside(self) -> bool {
         match self {
-            Self::Mail => true,
+            Self::Mail | Self::Sms => true,
             Self::Message
             | Self::Recovery
             | Self::Group

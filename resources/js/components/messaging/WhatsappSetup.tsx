@@ -5,10 +5,9 @@ import type { FormEvent } from 'react';
 import ConfirmButton from '@/components/ConfirmButton';
 import { SecretField } from '@/components/connections/SecretFields';
 import CopyLine from '@/components/CopyLine';
-import Field from '@/components/Field';
+import TextField from '@/components/messaging/TextField';
 import type { Callback, ChatApp } from '@/components/messaging/types';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { ifOffline, inBackground } from '@/lib/saves';
 
 const URL = '/settings/messaging/apps/whatsapp';
@@ -48,14 +47,16 @@ export default function WhatsappSetup({ app }: { app: ChatApp | null }) {
             {app?.callback && <CallHere callback={app.callback} />}
             {!app && <Steps />}
             <form autoComplete="off" onSubmit={save} className="space-y-4">
-                <IdField
+                <TextField
                     label="Phone number ID"
+                    inputMode="numeric"
                     value={data.phone_id}
                     error={errors.phone_id}
                     onChange={(id) => setData('phone_id', id)}
                 />
-                <IdField
+                <TextField
                     label="WhatsApp Business Account ID"
+                    inputMode="numeric"
                     value={data.account_id}
                     error={errors.account_id}
                     onChange={(id) => setData('account_id', id)}
@@ -165,29 +166,5 @@ function Link({ to, children }: { to: string; children: string }) {
         >
             {children}
         </a>
-    );
-}
-
-interface IdProps {
-    label: string;
-    value: string;
-    error?: string;
-    onChange: (value: string) => void;
-}
-
-function IdField({ label, value, error, onChange }: IdProps) {
-    return (
-        <Field label={label} error={error}>
-            {(control) => (
-                <Input
-                    {...control}
-                    inputMode="numeric"
-                    autoComplete="off"
-                    required
-                    value={value}
-                    onChange={(event) => onChange(event.target.value)}
-                />
-            )}
-        </Field>
     );
 }

@@ -34,6 +34,8 @@ export default function LinkChat({ url, open, label, owner }: Props) {
         post(url).catch(() => setError('That didn’t work. Check your connection and try again.'));
     }
 
+    const address = response ? open(`link ${response.code}`) : '';
+
     return (
         <div className="space-y-4">
             <NanoSelect
@@ -47,8 +49,8 @@ export default function LinkChat({ url, open, label, owner }: Props) {
             {response && (
                 <CodeToSend text={`link ${response.code}`}>
                     <a
-                        href={open(`link ${response.code}`)}
-                        target="_blank"
+                        href={address}
+                        target={address.startsWith('https:') ? '_blank' : undefined}
                         rel="noreferrer"
                         className="font-medium text-link hover:underline"
                     >

@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 
 use crate::models::ChatKind;
-use crate::services::{slack, whatsapp};
+use crate::services::{chat_text, slack, twilio, whatsapp};
 
 /// Why something didn't work.
 #[derive(Debug, PartialEq, Eq)]
@@ -65,6 +65,7 @@ pub struct Attached {
 pub enum Keys {
     Slack(slack::Tokens),
     WhatsApp(whatsapp::Keys),
+    Twilio(twilio::Keys),
 }
 
 impl Keys {
@@ -72,6 +73,7 @@ impl Keys {
         match kind {
             ChatKind::Slack => serde_json::from_str(text).ok().map(Self::Slack),
             ChatKind::Whatsapp => serde_json::from_str(text).ok().map(Self::WhatsApp),
+            ChatKind::Sms => serde_json::from_str(text).ok().map(Self::Twilio),
         }
     }
 
@@ -79,6 +81,7 @@ impl Keys {
         match self {
             Self::Slack(tokens) => serde_json::to_string(tokens),
             Self::WhatsApp(keys) => serde_json::to_string(keys),
+            Self::Twilio(keys) => serde_json::to_string(keys),
         }
     }
 
@@ -89,6 +92,7 @@ impl Keys {
                 "Those don’t look like the two tokens. The app-level one starts with xapp-, the bot’s with xoxb-.",
             ),
             Self::WhatsApp(keys) => keys.problem(),
+            Self::Twilio(keys) => keys.problem(),
         }
     }
 
@@ -104,6 +108,7 @@ impl Keys {
         match self {
             Self::Slack(_) => ChatKind::Slack,
             Self::WhatsApp(_) => ChatKind::Whatsapp,
+            Self::Twilio(_) => ChatKind::Sms,
         }
     }
 }
@@ -112,6 +117,7 @@ impl Keys {
 pub enum Api {
     Slack(slack::Api),
     WhatsApp(whatsapp::Api),
+    Twilio(twilio::Api),
 }
 
 impl Api {
@@ -119,6 +125,7 @@ impl Api {
         match keys {
             Keys::Slack(tokens) => Self::Slack(slack::Api::new(tokens)),
             Keys::WhatsApp(keys) => Self::WhatsApp(whatsapp::Api::new(keys)),
+            Keys::Twilio(keys) => Self::Twilio(twilio::Api::new(keys)),
         }
     }
 
@@ -127,6 +134,7 @@ impl Api {
         match self {
             Self::Slack(api) => api.me().await,
             Self::WhatsApp(api) => api.me().await,
+            Self::Twilio(api) => api.me().await,
         }
     }
 
@@ -135,6 +143,7 @@ impl Api {
         match self {
             Self::Slack(api) => api.say(chat, text).await,
             Self::WhatsApp(api) => api.say(chat, text).await,
+            Self::Twilio(api) => api.say(chat, text).await,
         }
     }
 
@@ -143,6 +152,7 @@ impl Api {
         match self {
             Self::Slack(api) => api.mark_seen(chat, message).await,
             Self::WhatsApp(api) => api.mark_seen(message).await,
+            Self::Twilio(_) => Ok(()),
         }
     }
 
@@ -150,7 +160,7 @@ impl Api {
     pub async fn name_of(&self, message: &Incoming) -> Option<String> {
         let name = match self {
             Self::Slack(api) => api.name_of(&message.sender).await.ok(),
-            Self::WhatsApp(_) => message.name.clone(),
+            Self::WhatsApp(_) | Self::Twilio(_) => message.name.clone(),
         }?;
         let name: String = name.chars().filter(|char| !char.is_control()).take(80).collect();
 
@@ -162,6 +172,7 @@ impl Api {
         match self {
             Self::Slack(api) => api.download(address, most).await,
             Self::WhatsApp(api) => api.download(address, most).await,
+            Self::Twilio(_) => Err(Refusal::Rejected("a file".to_owned())),
         }
     }
 }
@@ -170,7 +181,8 @@ impl Api {
 pub fn pieces(kind: ChatKind, markdown: &str) -> Vec<String> {
     match kind {
         ChatKind::Slack => vec![markdown.to_owned()],
-        ChatKind::Whatsapp => whatsapp::format::pieces(markdown),
+        ChatKind::Whatsapp => chat_text::whatsapp(markdown),
+        ChatKind::Sms => chat_text::sms(markdown),
     }
 }
 

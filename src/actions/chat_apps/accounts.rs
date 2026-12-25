@@ -126,7 +126,8 @@ pub async fn link(kind: ChatKind, code: &str, sent: &Incoming, name: &str) -> la
             unlink(account).await?;
             notices
         }
-        None => true,
+        // Each text message costs...
+        None => kind != ChatKind::Sms,
     };
 
     create!(ChatAccount {

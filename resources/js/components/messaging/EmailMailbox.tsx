@@ -4,11 +4,10 @@ import type { FormEvent } from 'react';
 
 import ConfirmButton from '@/components/ConfirmButton';
 import { SecretField } from '@/components/connections/SecretFields';
-import Field from '@/components/Field';
+import TextField from '@/components/messaging/TextField';
 import type { Mailbox } from '@/components/messaging/types';
 import SwitchField from '@/components/SwitchField';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { ifOffline, inBackground } from '@/lib/saves';
 
 const URL = '/settings/messaging/mailbox';
@@ -174,35 +173,5 @@ export default function EmailMailbox({ mailbox }: { mailbox: Mailbox | null }) {
                 </div>
             </form>
         </>
-    );
-}
-
-interface TextProps {
-    label: string;
-    value: string;
-    hint?: string;
-    error?: string;
-    type?: string;
-    inputMode?: 'numeric';
-    required?: boolean;
-    onChange: (value: string) => void;
-}
-
-function TextField({ label, hint, error, required = true, onChange, ...input }: TextProps) {
-    return (
-        <Field label={label} hint={hint} error={error}>
-            {(control) => (
-                <Input
-                    {...control}
-                    {...input}
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    maxLength={250}
-                    required={required}
-                    onChange={(event) => onChange(event.target.value)}
-                />
-            )}
-        </Field>
     );
 }

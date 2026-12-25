@@ -161,6 +161,7 @@ pub async fn note_refusal(kind: ChatKind, refusal: &Refusal) -> laravel::Result<
         Refusal::BadToken => match kind {
             ChatKind::Slack => "Slack doesn’t take these tokens any more. Paste new ones.",
             ChatKind::Whatsapp => "Meta doesn’t take this access token any more. Paste a new one.",
+            ChatKind::Sms => "Twilio doesn’t take this auth token any more. Paste a new one.",
         },
         Refusal::NotAllowed => not_allowed(kind),
         _ => return Ok(false),
@@ -203,6 +204,7 @@ fn not_allowed(kind: ChatKind) -> &'static str {
             "The access token may not do all it needs. Make a new one with whatsapp_business_messaging and \
             whatsapp_business_management, for a system user who may use the app and the WhatsApp account."
         }
+        ChatKind::Sms => "Twilio doesn’t allow this. See whether the account there is active.",
     }
 }
 
@@ -218,6 +220,11 @@ fn explain(kind: ChatKind, refusal: &Refusal) -> &'static str {
         (ChatKind::Whatsapp, Refusal::Rejected(_)) => {
             "Meta doesn’t find that WhatsApp Business account. Copy its id again."
         }
+        (ChatKind::Sms, Refusal::BadToken | Refusal::Rejected(_)) => {
+            "Twilio doesn’t know this account and token. Copy both again."
+        }
+        (ChatKind::Sms, Refusal::TooFast { .. }) => "Twilio wants a short break. Try again in a minute.",
+        (ChatKind::Sms, Refusal::Down) => "Twilio can’t be reached right now. Try again in a minute.",
         (ChatKind::Slack, Refusal::TooFast { .. }) => "Slack wants a short break. Try again in a minute.",
         (ChatKind::Whatsapp, Refusal::TooFast { .. }) => "Meta wants a short break. Try again in a minute.",
         (ChatKind::Slack, Refusal::Down) => "Slack can’t be reached right now. Try again in a minute.",

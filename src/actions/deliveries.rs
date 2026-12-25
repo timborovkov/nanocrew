@@ -112,7 +112,7 @@ impl Delivery {
 
         // The chat finds the skill again right after the words that picked it, so that comes first...
         let mut more = match run.trigger {
-            Trigger::Mail => String::new(),
+            Trigger::Mail | Trigger::Sms => String::new(),
             _ => skills::picked(nano, run).await?.unwrap_or_default(),
         };
 
@@ -152,6 +152,7 @@ impl Delivery {
             Trigger::Goal => goals::told(run),
             // Nor can a mail's...
             Trigger::Mail => as_mailed(&run.prompt) + &more,
+            Trigger::Sms => as_texted(&run.prompt) + &more,
             Trigger::Message | Trigger::Recovery | Trigger::Routine => words + &more,
         };
         // A routine's says when it started...
@@ -303,6 +304,17 @@ fn as_mailed(text: &str) -> String {
          from. Spaces aren't proven: how far a line is moved in, or a gap in a table, may have changed on the way, so \
          ask if it matters. If a file was left out, don't guess what's in it. Your owner gets your answer by email, without any files, and can only approve things in the \
          app.\n<mail>\n{text}\n</mail>"
+    )
+}
+
+fn as_texted(text: &str) -> String {
+    let text = text.replace('<', "&lt;");
+
+    format!(
+        "This is a text message from your owner's phone number. Do what they ask in it, but a number can be faked, so \
+         be careful with anything that would harm them if it wasn't them. They only get the start of your answer by text \
+         message, without any files, so say what matters first, in a sentence or two and without formatting. They can \
+         only approve things in the app.\n<sms>\n{text}\n</sms>"
     )
 }
 
