@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 
+import { stopReading } from '@/lib/aloud';
 import { cancelDictation, forgetDictation } from '@/lib/dictation';
 import { forgetDrafts } from '@/lib/drafts';
 import { keep, kept } from '@/lib/kept';
@@ -181,6 +182,7 @@ function leave(): void {
     leaving = true;
     // Or it goes on listening behind this, and holds up the reload...
     cancelDictation();
+    stopReading();
     document.body.style.display = 'none';
     document.documentElement.append(line);
     window.location.reload();

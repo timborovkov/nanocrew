@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use app::actions::nanos::open_conversation;
 use app::actions::tasks::Change;
-use app::actions::{groups, invites, lists, members, spaces, tasks};
+use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, Can, Effect, FieldKind, GroupMessage, IncomingMail, MailAccount, McpServer, Memory,
@@ -202,6 +202,12 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /settings/voice", SignedIn),
     ("PATCH /settings/voice", SignedIn),
     ("PUT /settings/voice/model", SignedIn),
+    ("PUT /settings/voice/speaker", SignedIn),
+    ("POST /settings/voice/sample", SignedIn),
+    ("POST /nanos/{nano}/readings", Members),
+    ("POST /groups/{group}/readings", Members),
+    ("GET /readings/{reading}/{piece}", Theirs),
+    ("DELETE /readings/{reading}", SignedIn),
     ("GET /settings/messaging", SignedIn),
     ("POST /settings/messaging/code", SignedIn),
     ("PATCH /settings/messaging/account", Theirs),
@@ -313,6 +319,8 @@ struct World {
     holder: User,
     owner: User,
     picture: String,
+    /// What someone has read to them.
+    reading: String,
     ids: Vec<(&'static str, u64)>,
 }
 
@@ -504,6 +512,12 @@ impl World {
             .state(move |made, _| made.user_id(holder_id).provider(Provider::Compatible))
             .create()
             .await?;
+        let login = app::testing::login();
+        voice::pick_speaker(&holder, &login, Some((&connection, "private-voice".to_owned()))).await?;
+        let Ok(readings::Started::Model { id: reading, .. }) = readings::sample(&holder, &login, None, None).await?
+        else {
+            panic!("nothing to hear");
+        };
         let server = McpServer::factory()
             .state(move |made, _| made.user_id(holder_id).name("Private notes").address(NOWHERE))
             .create()
@@ -610,6 +624,7 @@ impl World {
             holder,
             owner,
             picture: format!("{PICTURE}{}", page.id),
+            reading,
             ids: vec![
                 ("{nano}", nano.id),
                 ("{group}", group.id),
@@ -661,6 +676,8 @@ impl World {
             .iter()
             .fold(path.to_owned(), |path, (name, id)| path.replace(name, &id.to_string()))
             .replace("{picture}", &self.picture)
+            .replace("{reading}/{piece}", &format!("{}/0", self.reading))
+            .replace("{reading}", &self.reading)
             .replace("{place}", "railway")
             .replace("{backup}", "nanocrew-0.1.0-20261230-030000.tar")
             .replace("starters/{name}", "starters/weekly-report");

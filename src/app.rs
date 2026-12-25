@@ -1,9 +1,10 @@
+use laravel::config::Section;
 use laravel::cookie::EncryptCookies;
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::TrimStrings;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
-use laravel::{Application, inertia, model};
+use laravel::{Application, inertia, model, task};
 use serde_json::json;
 
 use crate::actions::devices;
@@ -13,7 +14,7 @@ use crate::actions::{
     backup_schedules, bringing, github_deliveries, lists, members, nanos, places, push, routine_runs, subagents, tasks,
     uploads, usage,
 };
-use crate::config::services::{Proxies, TrustedProxies};
+use crate::config::services::{Proxies, RailwayConfig, TrustedProxies};
 use crate::http::middleware::{
     HandleInertiaRequests, encrypt_history, guard_shared_pages, keep_built_files, keep_new_cookies, know_device,
     limit_permissions, refuse_nanos_browser,
@@ -22,6 +23,7 @@ use crate::models::User;
 use crate::routes;
 use crate::services::addresses;
 use crate::services::runner::Runner;
+use crate::services::sandbox::Sandbox;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -144,6 +146,11 @@ pub fn configure() -> ApplicationBuilder {
                 .immediately()
                 .when(|host| host.is_server());
             ticks
+                .every(1.minute(), prepare_computers)
+                .name("prepare-computers")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
                 .every(10.minutes(), bringing::clear_cut_off)
                 .name("clear-files-cut-off")
                 .when(|host| host.is_server());
@@ -191,6 +198,11 @@ pub fn configure() -> ApplicationBuilder {
 
 async fn recover_runs(runner: Inject<Runner>) -> laravel::Result<()> {
     runner.recover().await
+}
+
+/// On its own, because the server would wait for a tick when it stops.
+async fn prepare_computers(sandbox: Inject<Sandbox>, config: Section<RailwayConfig>) {
+    task::spawn(async move { sandbox.prepare(config.prepared_disks).await });
 }
 
 pub fn create() -> Application {
