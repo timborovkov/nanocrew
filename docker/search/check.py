@@ -3,8 +3,10 @@
 import json
 import os
 import subprocess
+import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 PIPE = os.environ["BUILT_IN_SEARCH"]
@@ -42,6 +44,16 @@ def as_search(*command):
     return subprocess.run([*user, *command], capture_output=True, check=False)
 
 
+def search(words):
+    """What really searching finds, in a line."""
+    address = "http://127.0.0.1:18088/search?" + urllib.parse.urlencode({"q": words, "format": "json"})
+    found = json.load(urllib.request.urlopen(address, timeout=30))
+    silent = [": ".join(engine) for engine in found["unresponsive_engines"]]
+    return f"{len(found['results'])} results for “{words}”. Without an answer: {', '.join(silent) or 'none'}."
+
+
+searched = False
+
 # Twice, because it has to wait for the next time too.
 for _ in range(2):
     assert not answers(), "It runs before anyone wants it."
@@ -65,6 +77,11 @@ for _ in range(2):
         urllib.request.urlopen("http://127.0.0.1:18088/search?q=&format=json", timeout=5)
     except urllib.error.HTTPError as refused:
         assert refused.code == 400, "It doesn't answer in JSON."
+
+    # Only asked for once, and never a reason to fail, because search engines refuse whole cloud providers.
+    if "search" in sys.argv and not searched:
+        searched = True
+        print(search("how long do oats keep"))
 
     os.close(pipe)
     assert becomes(False), "It never stopped."
