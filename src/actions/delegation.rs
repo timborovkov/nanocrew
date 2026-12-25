@@ -227,6 +227,7 @@ pub async fn on_behalf(run: &Run) -> laravel::Result<Option<OnBehalf>> {
             nano_id: asker.map(|asker| asker.id),
             name: exchange.asker_name,
             mode: found.map_or(mode, |found| found.mode.stricter(mode)),
+            by_mail: false,
         });
         next = exchange.parent_id;
     }

@@ -6,10 +6,12 @@ use laravel::validation::{Sometimes, invalid};
 use serde_json::json;
 
 use crate::actions::devices::Login;
+use crate::actions::mail;
 use crate::actions::telegram::{accounts, bots};
+use crate::http::handlers::{mail_accounts, mailboxes};
 use crate::models::{Nano, NanoPolicy, TelegramBotPolicy, User};
 
-/// The Messaging page. Everyone sees which bot to write to, and only the install's owner can change it.
+/// The Messaging page. Everyone sees which bot and address to write to, and only the install's owner can change it.
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let manages_bot = user.can(TelegramBotPolicy::manage, ()).await?;
     let bot = bots::current().await?.map(|bot| {
@@ -20,6 +22,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         })
     });
 
+    let mailbox = mail::mailbox::current().await?;
+
     Ok(inertia::render(
         "Settings/Messaging",
         props! {
@@ -29,6 +33,12 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
                 "nano_id": account.nano_id,
                 "notices": account.notices,
                 "blocked": account.blocked,
+            })),
+            mailbox => mailbox.as_ref().map(|mailbox| mailboxes::shown(mailbox, manages_bot)),
+            mailAccount => mail_accounts::shown(&user, mailbox.as_ref()).await?,
+            mailCode => mail::accounts::pending(user.id).await?.map(|code| json!({
+                "address": code.address,
+                "problem": code.problem,
             })),
             managesBot => manages_bot,
             webhookPossible => bots::can_be_called(),
